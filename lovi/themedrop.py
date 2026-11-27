@@ -14,47 +14,36 @@ DURATION, FALL = 1500, .34  # вся анимация, мс; доля на па�
 
 
 def paint_theme_icon(p, center, night, ink, hover, clock):
-    """night 0 луна, 1 солнце (его показывает тёмная тема)."""
+    """night 0 луна, 1 круг-половинка (его показывает тёмная тема). Под курсором переворачиваются."""
     p.save()
     p.translate(center)
-    p.scale(1 + .12 * hover, 1 + .12 * hover)
-    p.setBrush(Qt.NoBrush)
-    ink = QColor(ink)
-    if night < .999:
+    p.scale(20 / 24, 20 / 24)
+    ink, base = QColor(ink), p.opacity()
+    pen = QPen(ink, 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    for share, name in ((1 - night, "moon"), (night, "contrast")):
+        if share <= .001:
+            continue
         p.save()
-        p.setOpacity(p.opacity() * (1 - night))
-        p.rotate(math.degrees(night * 2.2 - hover * .38))
-        s = (1 - night * .6) * 20 / 24
+        p.setOpacity(base * share)
+        p.rotate(180 * hover + (1 - share) * (-120 if name == "moon" else 120))
+        s = .4 + .6 * share
         p.scale(s, s)
-        p.translate(-12, -12)
-        p.setPen(QPen(ink, 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(icon_path("moon"))
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        if name == "moon":
+            p.translate(-12, -12)
+            p.drawPath(icon_path(name))
+        else:
+            circle = QRectF(-8.5, -8.5, 17, 17)
+            p.drawEllipse(circle)
+            p.setBrush(ink)
+            p.drawChord(circle, -90 * 16, 180 * 16)
         p.restore()
-        if hover > .02 and night < .1:  # искры рядом с луной
-            p.save()
-            p.setOpacity(p.opacity() * min(1.0, hover))
-            p.setPen(QPen(ink, 1.1, Qt.SolidLine, Qt.RoundCap))
-            for x, y, phase in ((8, -8, 0), (10, 2, 2), (2, -11, 4)):
-                r = hover * (1.2 + math.sin(clock * 4.3 + phase))
-                p.drawLine(QPointF(x - r, y), QPointF(x + r, y))
-                p.drawLine(QPointF(x, y - r), QPointF(x, y + r))
-            p.restore()
-    if night > .001:
-        p.setOpacity(p.opacity() * night)
-        p.rotate(math.degrees((1 - night) * -2.2 + hover * clock * 1.1))
-        p.setPen(QPen(ink, 1.75, Qt.SolidLine, Qt.RoundCap))
-        r = 3.9 * (.4 + .6 * night)
-        p.drawEllipse(QPointF(0, 0), r, r)
-        for k in range(8):
-            a = k * math.pi / 4
-            far = 6.2 + (1.9 + hover * 1.2 * (k % 2)) * night
-            p.drawLine(QPointF(math.cos(a) * 6.2, math.sin(a) * 6.2),
-                       QPointF(math.cos(a) * far, math.sin(a) * far))
     p.restore()
 
 
 class ThemeButton(LiveButton):
-    """Луна, которая превращается в солнце и оживает под курсором."""
+    """Луна, которая превращается в круг-половинку и переворачивается под курсором."""
 
     def __init__(self, tip, size=34):
         super().__init__("moon", tip, size)

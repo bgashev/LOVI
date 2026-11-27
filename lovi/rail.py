@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect, QVBoxLayout,
                                QWidget)
 
-from .depth import IconButton, icon_path
+from .depth import IconButton, icon_path, slider
 from .livebutton import LiveButton
 from .widgets import T, animate, label, window_shape
 
@@ -31,20 +31,22 @@ def _mix(a, b, k):
 
 
 class GearButton(LiveButton):
-    """Шестерёнка спокойно доворачивается под курсором."""
+    """Пульт настроек: под курсором ручки разъезжаются."""
 
     def __init__(self, tip, size=34):
         super().__init__("gear", tip, size)
 
     def paint_icon(self, p, center):
+        path = QPainterPath()
+        for x, y, move in ((5, 15, -7), (12, 8, 8), (19, 13, -5)):
+            slider(path, x, y + move * self.hover)
         p.save()
         p.translate(center)
-        p.rotate(45 * self.hover)
         p.scale(20 / 24, 20 / 24)
         p.translate(-12, -12)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(T["fg"]), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(icon_path("gear"))
+        p.drawPath(path)
         p.restore()
 
 

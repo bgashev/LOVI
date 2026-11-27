@@ -1,6 +1,5 @@
 """«Перелив»: кнопка «Улов» надувается каплей и перетекает в панель."""
 import math
-import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
@@ -33,24 +32,23 @@ def _mix(a, b, k):
 
 
 def paint_list_icon(p, center, cross, ink, hover=0.0, clock=0.0):
-    """Три полоски; cross 0..1 складывает их в крестик."""
+    """Список с точками; cross 0..1 складывает полоски в крестик. Под курсором они выезжают."""
     p.save()
     p.translate(center)
     p.setPen(QPen(QColor(ink), 1.75, Qt.SolidLine, Qt.RoundCap))
     k, base = _out(cross), p.opacity()
-    for index, y in enumerate((-4.2, 0.0, 4.2)):
-        y1 = _mix(y, (-5, 0, 5)[index], k)
-        y2 = _mix(y, (5, 0, -5)[index], k)
+    rows = ((-5.0, 6.7, 1.5), (0.0, 4.2, 2.5), (5.0, 6.7, .85))  # высота, конец, выезд
+    for index, (y, end, slide) in enumerate(rows):
+        shift = hover * slide * (1 - k)
+        p.setOpacity(base * (1 - k))
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ink))
+        p.drawEllipse(QPointF(-6.25, y), 1.25, 1.25)
+        p.restore()
         p.setOpacity(base * (1 - k if index == 1 else 1))
-        p.drawLine(QPointF(_mix(-6, -5, k), y1), QPointF(_mix(6, 5, k), y2))
-        swell = hover * (1 - k) * max(0.0, math.sin(clock * 4.3 - index * 1.2))
-        if swell > .05:  # капля пробегает по полоске
-            at = _mix(-6, 6, (clock * 1.1 + index * .33) % 1)
-            p.save()
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(ink))
-            p.drawEllipse(QPointF(at, y), 2.4 * swell, 2.4 * swell)
-            p.restore()
+        y2 = _mix(y, (5, 0, -5)[index], k)
+        p.drawLine(QPointF(_mix(-2.1, -5, k) + shift, y), QPointF(_mix(end, 5, k) + shift, y2))
     p.restore()
 
 
@@ -59,7 +57,7 @@ class ListButton(LiveButton):
         super().__init__("list", tip, size)
 
     def paint_icon(self, p, center):
-        paint_list_icon(p, center, 0.0, T["fg"], self.hover, time.monotonic())
+        paint_list_icon(p, center, 0.0, T["fg"], self.hover)
 
 
 def blob(t, start: QRectF, panel: QRectF, opening) -> tuple:

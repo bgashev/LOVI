@@ -1388,7 +1388,7 @@ class Window(QWidget):
             item.setMinimumHeight(18 * (text.count("\n") + 1))
             return item
 
-        page = self.sheet.add_page("sun", "Тема")
+        page = self.sheet.add_page("contrast", "Тема")
         self.sun = Sun()
         page.insertWidget(0, self.sun)
         page.insertSpacing(1, 6)

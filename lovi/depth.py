@@ -55,6 +55,15 @@ class Stage(QWidget):
         p.drawPixmap(spot.adjusted(-grow_x, -grow_y, grow_x, grow_y), glow, QRectF(glow.rect()))
 
 
+def slider(path, x, y, knob=2.6):
+    """Вертикальный ползунок: дорожка разрывается под круглой ручкой."""
+    for top, bottom in ((3, y - knob), (y + knob, 21)):
+        if bottom - top > .1:
+            path.moveTo(x, top)
+            path.lineTo(x, bottom)
+    path.addEllipse(QPointF(x, y), knob, knob)
+
+
 def icon_path(name) -> QPainterPath:
     """Линейные значки в сетке 24×24."""
     p = QPainterPath()
@@ -104,15 +113,18 @@ def icon_path(name) -> QPainterPath:
         p.cubicTo(4.5, 5.5, 2.5, 10, 4, 14.5)
         p.cubicTo(6.5, 21.5, 16.5, 22, 20, 14.5)
     elif name == "list":
-        for y in (7, 12, 17):
-            line((5, y), (19, y))
-    elif name == "gear":
-        p.addEllipse(QPointF(12, 12), 3.2, 3.2)
-        p.addEllipse(QPointF(12, 12), 7, 7)
-        for a, b in (((12, 2.5), (12, 5)), ((12, 19), (12, 21.5)), ((2.5, 12), (5, 12)),
-                     ((19, 12), (21.5, 12)), ((5.3, 5.3), (7, 7)), ((17, 17), (18.7, 18.7)),
-                     ((18.7, 5.3), (17, 7)), ((7, 17), (5.3, 18.7))):
-            line(a, b)
+        for y, end in ((6, 20), (12, 17), (18, 20)):
+            p.addEllipse(QPointF(4.5, y), .7, .7)
+            line((9.5, y), (end, y))
+    elif name == "gear":  # пульт из трёх ползунков
+        for x, y in ((5, 15), (12, 8), (19, 13)):
+            slider(p, x, y)
+    elif name == "contrast":
+        p.addEllipse(QPointF(12, 12), 8.5, 8.5)
+        for x in (13.3, 14.8, 16.3, 17.8):  # залитая половина набирается линиями
+            half = math.sqrt(8.5 ** 2 - (x - 12) ** 2)
+            line((x, 12 - half), (x, 12 + half))
+        line((12, 3.5), (12, 20.5))
     elif name == "back":
         line((19.5, 12), (5, 12))
         line((11, 6), (5, 12), (11, 18))
