@@ -1,192 +1,87 @@
 <!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LOVI — видео и фото из соцсетей</title>
-<meta name="description" content="Программа для Windows: скачивает видео и фото из соцсетей прямо на компьютер.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='64' fill='%23F5F1EA'/%3E%3Ccircle cx='128' cy='128' r='76' fill='none' stroke='%23FF5C39' stroke-width='18'/%3E%3Ccircle cx='128' cy='128' r='28' fill='%23FF5C39'/%3E%3Ccircle cx='188' cy='68' r='24' fill='%231D1B18'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;900&display=swap">
+<meta name="description" content="LOVI скачивает видео и фото из соцсетей на компьютер. Windows и Mac. Без рекламы и платных функций."><meta name="theme-color" content="#12100F">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='64' fill='%23FFFDF9'/%3E%3Ccircle cx='128' cy='128' r='76' fill='none' stroke='%23FF5C39' stroke-width='18'/%3E%3Ccircle cx='128' cy='128' r='28' fill='%23FF5C39'/%3E%3Ccircle cx='188' cy='68' r='24' fill='%231D1B18'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@200;300;500;700;900&display=swap">
 <style>
-body{margin:0}a{color:inherit}a:hover{opacity:.82}
-.lv{--bg:#F5F1EA;--fg:#1D1B18;--mu:#625C55;--card:#FFFDF9;--line:#E2DCD2}
-.lv.dk{--bg:#161412;--fg:#F4F0E9;--mu:#ADA59A;--card:#221F1C;--line:#34302B}
-.lv{transition:background .5s,color .5s}
-.ring{position:absolute;inset:0;border-radius:50%;border:2px solid #FF5C39;opacity:0;animation:rip 3.6s cubic-bezier(.2,.6,.3,1) infinite}
-@keyframes rip{0%{transform:scale(.25);opacity:.9}100%{transform:scale(1);opacity:0}}
-.drop{animation:fall 3.6s cubic-bezier(.55,0,1,.5) infinite}
-@keyframes fall{0%{transform:translateY(-190px) rotate(45deg) scale(.7);opacity:0}15%{opacity:1}30%{transform:translateY(0) rotate(45deg) scale(1);opacity:1}38%,100%{transform:translateY(8px) rotate(45deg) scale(0);opacity:0}}
-.run{animation:slide 28s linear infinite}
-@keyframes slide{to{transform:translateX(-50%)}}
-.btn{transition:transform .25s cubic-bezier(.2,1.6,.4,1)}.btn:hover{transform:translateY(-3px) scale(1.03)}
-@media (prefers-reduced-motion:reduce){.ring,.drop,.run{animation:none}}
-</style>
-<style>
-.shot{display:block;width:100%;height:auto;filter:drop-shadow(0 30px 40px rgba(40,20,10,.22))}
-.tilt{transform:perspective(1400px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .25s ease-out}
-.stage{display:grid}.stage img{grid-area:1/1;clip-path:circle(0% at 50% 30%);transition:clip-path 0s .9s}
-.stage img.on{clip-path:circle(120% at 50% 30%);transition:clip-path .9s cubic-bezier(.7,0,.2,1);z-index:2}
-.stage img.was{z-index:1;clip-path:circle(120% at 50% 30%)}
-.tab{position:relative;overflow:hidden;min-height:48px;padding:0 24px;border-radius:24px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:700 14px Montserrat,sans-serif;cursor:pointer}
-.tab i{position:absolute;left:0;bottom:0;height:4px;width:0;background:#FF5C39}
-.tab.on{border-color:#FF5C39}.tab.on i{animation:fill 4.5s linear forwards}
-@keyframes fill{to{width:100%}}
-.js .rv{opacity:0;translate:0 60px;filter:blur(10px);transition:opacity .8s,translate .8s cubic-bezier(.2,.8,.2,1),filter .8s}
-.js .rv.in{opacity:1;translate:0 0;filter:none}
-#prog{position:fixed;left:0;top:0;height:4px;width:100%;background:#FF5C39;transform-origin:left;transform:scaleX(0);z-index:9}
-.splash{position:fixed;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid #FF5C39;pointer-events:none;z-index:9;animation:sp .7s ease-out forwards}
-@keyframes sp{to{transform:scale(6);opacity:0}}
-@media (prefers-reduced-motion:reduce){.js .rv{opacity:1;translate:0 0;filter:none;transition:none}.stage img,.stage img.on{transition:none}.splash{display:none}}
-</style>
-<style>
-.no{position:relative;display:inline-block}
-.no::after{content:"";position:absolute;left:-4%;right:-4%;top:52%;height:.12em;border-radius:1em;background:#FF5C39;transform:rotate(-4deg) scaleX(0);transform-origin:left;transition:transform .55s cubic-bezier(.7,0,.2,1)}
-.in .no::after,html:not(.js) .no::after{transform:rotate(-4deg) scaleX(1)}
-.in .no:nth-child(1)::after{transition-delay:.7s}.in .no:nth-child(2)::after{transition-delay:1.2s}.in .no:nth-child(3)::after{transition-delay:1.7s}
-</style>
-<style>
-.mac{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:10px;border:2px dashed currentColor;background:transparent;font-family:Montserrat,sans-serif;font-weight:900;cursor:pointer}
-.mac::before{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);translate:-100% 0;animation:shine 3.4s ease-in-out infinite;pointer-events:none}
-@keyframes shine{55%,100%{translate:100% 0}}
-.mac b{font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:5px 10px;border-radius:20px;background:#1D1B18;color:#F4F0E9}
-.mac.hit{animation:no .5s}
-@keyframes no{20%{translate:-8px 0}40%{translate:7px 0}60%{translate:-4px 0}80%{translate:2px 0}}
-@media (prefers-reduced-motion:reduce){.mac::before,.mac.hit{animation:none}}
-</style>
-<style>
-.mac{cursor:default;opacity:.8}
-.macbox{position:relative;display:inline-flex;flex-direction:column;align-items:center}
-.how{position:absolute;top:calc(100% - 22px);z-index:5;min-height:44px;padding:0 22px;border:0;border-radius:22px;background:#1D1B18;color:#F4F0E9;box-shadow:0 10px 26px rgba(0,0,0,.25),0 0 0 3px #F5F1EA;font:900 14px Montserrat,sans-serif;white-space:nowrap;cursor:pointer;opacity:0;visibility:hidden;transform:scale(.3,.2);transform-origin:top;transition:all .4s cubic-bezier(.2,1.6,.4,1)}
-.macbox:hover .how,.macbox:focus-within .how{opacity:1;visibility:visible;transform:translateY(32px)}
-.macbox::after{content:"";position:absolute;left:0;right:0;top:100%;height:0}.macbox:hover::after{height:56px}
-@media (hover:none){.macbox{margin-bottom:56px}.how{opacity:1;visibility:visible;transform:translateY(32px)}}
-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:32px;border:0;border-radius:36px;background:#FFFDF9;color:#1D1B18;font-family:Montserrat,sans-serif;text-align:left}
-dialog[open]{animation:pop .5s cubic-bezier(.2,1.5,.4,1)}
-dialog::backdrop{background:rgba(22,20,18,.6);backdrop-filter:blur(8px)}
-@keyframes pop{from{opacity:0;transform:scale(.6) translateY(40px);border-radius:50%}}
-dialog h3{margin:0 0 6px;font-size:24px;font-weight:900}
-dialog small{display:block;margin-bottom:22px;color:#625C55;line-height:1.5}
-dialog ol{list-style:none;margin:0 0 24px;padding:0;display:flex;flex-direction:column;gap:18px}
-dialog li{display:flex;gap:16px;align-items:center;animation:row .5s both}
-dialog li:nth-child(2){animation-delay:.12s}dialog li:nth-child(3){animation-delay:.24s}dialog li:nth-child(4){animation-delay:.36s}
-@keyframes row{from{opacity:0;transform:translateX(30px)}}
-dialog li svg{flex:none;width:56px;height:56px;padding:13px;box-sizing:border-box;border-radius:18px;background:#FF5C39;fill:none;stroke:#1D1B18;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-dialog li div{font-size:13px;line-height:1.5;color:#625C55}dialog li strong{display:block;font-size:15px;color:#1D1B18}
-dialog form button{width:100%;min-height:52px;border:0;border-radius:26px;background:#1D1B18;color:#F4F0E9;font:900 15px Montserrat,sans-serif;cursor:pointer}
-@media (prefers-reduced-motion:reduce){dialog[open],dialog li{animation:none}.how{transition:none}}
-</style>
-<style>a.mac{cursor:pointer;opacity:1;text-decoration:none}a.mac{display:inline-flex}</style>
-</head>
-<body>
-<div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
-  <header style="max-width: 1120px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
-    <div style="display: flex; align-items: center; gap: 12px">
-      <svg width="44" height="44" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="64" fill="#F5F1EA"/><circle cx="128" cy="128" r="76" fill="none" stroke="#FF5C39" stroke-width="18"/><circle cx="128" cy="128" r="28" fill="#FF5C39"/><circle cx="188" cy="68" r="24" fill="#1D1B18"/></svg>
-      <div style="display: flex; flex-direction: column"><span style="font-weight: 900; font-size: 22px; line-height: 1">LOVI</span><span style="font-size: 9px; font-weight: 700; letter-spacing: .32em; color: var(--mu)">DOWNLOADER</span></div>
-    </div>
-    <button id="flip" type="button" class="btn" style="min-height: 44px; padding: 0 20px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 700 14px Montserrat, sans-serif; cursor: pointer">Тёмная тема</button>
-  </header>
-
-  <section style="max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 28px">
-    <div aria-hidden="true" style="position: relative; width: 260px; height: 260px; margin-top: 40px">
-      <div class="ring"></div><div class="ring" style="animation-delay: 1.2s"></div><div class="ring" style="animation-delay: 2.4s"></div>
-      <div class="drop" style="position: absolute; left: 93px; top: 93px; width: 74px; height: 74px; border-radius: 0 50% 50% 50%; background: #FF5C39"></div>
-      <div style="position: absolute; left: 116px; top: 116px; width: 28px; height: 28px; border-radius: 50%; background: #FF5C39"></div>
-    </div>
-    <h1 style="margin: 0; font-size: clamp(40px, 8vw, 92px); line-height: 1.02; font-weight: 900; letter-spacing: -.03em">Кинул ссылку.<br><span style="color: #FF5C39">Поймал файл.</span></h1>
-    <p style="margin: 0; max-width: 34rem; font-size: 19px; line-height: 1.6; color: var(--mu)">Видео и фото из соцсетей прямо на твой компьютер. Одно поле, одна капля и никаких лишних кнопок.</p>
-    <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="mac" style="min-height: 64px; padding: 0 28px; border-radius: 32px; color: var(--fg); font-size: 16px">Скачать для Mac</a><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
-    <span style="font-size: 13px; color: var(--mu)">Бесплатно и без рекламы. Windows 10 / 11 и Mac на M1 и новее.</span>
-  </section>
-
-  <div style="background: #FF5C39; color: #1D1B18; padding: 20px 0; transform: rotate(-2deg) scale(1.04); white-space: nowrap">
-    <div class="run" style="display: inline-flex; font-weight: 900; font-size: 30px">
-      <span style="padding-right: 32px">YouTube • Instagram • TikTok • VK • X • Facebook • Pinterest • Threads • Reddit • Vimeo • SoundCloud • Telegram •</span>
-      <span aria-hidden="true" style="padding-right: 32px">YouTube • Instagram • TikTok • VK • X • Facebook • Pinterest • Threads • Reddit • Vimeo • SoundCloud • Telegram •</span>
-    </div>
-  </div>
-
-  <section class="rv" style="max-width: 984px; margin: 0 auto; padding: 100px 24px 20px; display: flex; flex-direction: column; gap: 24px">
-<h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Смотри, как ловит</h2>
-<p style="margin: 0; text-align: center; color: var(--mu); line-height: 1.6">Ссылка влетает в каплю, ты выбираешь качество, файл уже у тебя. Это сама программа с демо-роликом.</p>
-<div class="tilt"><img class="shot" src="img/flow.webp?v=2" width="936" height="640" alt="Анимация: ссылка вставляется в LOVI и открывается окно действий"></div>
-</section>
-
-  <section style="max-width: 1120px; margin: 0 auto; padding: 120px 24px 40px; display: flex; flex-direction: column; gap: 48px">
-    <h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Капля камень точит.<br>И качает.</h2>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px">
-      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">01</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Скопируй</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Ссылку на видео, фото или профиль в любой из поддерживаемых соцсетей.</p></div>
-      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">02</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Вставь в LOVI</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">В программе на старте только капля, фраза и поле для ссылки.</p></div>
-      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">03</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Забирай</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Выбираешь, что сделать с файлом, и он уже на твоём компьютере.</p></div>
-    </div>
-  </section>
-
-  <section class="rv" id="gal" style="max-width: 984px; margin: 0 auto; padding: 80px 24px 20px; display: flex; flex-direction: column; gap: 28px">
-<h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Заглянуть внутрь</h2>
-<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px"><button type="button" class="tab">Старт<i></i></button><button type="button" class="tab">Качество<i></i></button><button type="button" class="tab">Тёмная тема<i></i></button><button type="button" class="tab">Настройки<i></i></button></div>
-<div class="tilt"><div class="stage"><img class="shot" src="img/home.webp?v=2" width="936" height="640" alt="Стартовый экран: капля и поле ссылки"><img class="shot" src="img/sheet.webp?v=2" width="936" height="640" alt="Выбор качества видео"><img class="shot" src="img/dark.webp?v=2" width="936" height="640" alt="Окно действий в тёмной теме"><img class="shot" src="img/settings.webp" width="936" height="640" alt="Настройки программы"></div></div>
-</section>
-
-  <section style="max-width: 1120px; margin: 0 auto; padding: 80px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
-    <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">8K</div><h3 style="margin: 20px 0 8px; font-size: 22px">Качество без компромиссов</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">До 4320p: берём максимум, который есть у самого ролика. 4K и 1440p тоже на месте.</p></article>
-    <article class="btn" style="padding: 36px; border-radius: 36px; background: #1D1B18; color: #F4F0E9"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">@</div><h3 style="margin: 20px 0 8px; font-size: 22px">Целые профили</h3><p style="margin: 0; line-height: 1.6; color: #ADA59A">Instagram: публикации, хайлайты, аватар. TikTok: видео, истории, аватар.</p></article>
-    <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="width: 64px; height: 64px; border-radius: 0 50% 50% 50%; transform: rotate(45deg); background: #FF5C39"></div><h3 style="margin: 20px 0 8px; font-size: 22px">Вход внутри LOVI</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Если площадка просит авторизацию, входишь во встроенном браузере. Куки лежат на твоём ПК.</p></article>
-  </section>
-
-  <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 80px; display: flex; flex-direction: column; align-items: center; gap: 32px; text-align: center">
-<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 48px; font-size: clamp(30px, 5.5vw, 60px); font-weight: 900; color: var(--mu)"><span class="no">Реклама</span><span class="no">Подписки</span><span class="no">Pro-версия</span></div>
-<h2 style="margin: 0; font-size: clamp(30px, 5vw, 52px); line-height: 1.2; font-weight: 900">Никакой рекламы.<br><span style="color: #FF5C39">Никаких платных функций.</span></h2>
-<p style="margin: 0; line-height: 1.6; color: var(--mu)">Всё, что умеет LOVI, доступно сразу и бесплатно.</p>
-</section>
-
-  <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px">
-    <div style="border-radius: 48px; background: #FF5C39; color: #1D1B18; padding: 72px 24px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center">
-      <h2 style="margin: 0; font-size: clamp(34px, 6vw, 68px); font-weight: 900; line-height: 1.08">Пора ловить.<br>Ставь LOVI.</h2>
-      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="mac" style="min-height: 60px; padding: 0 28px; border-radius: 30px; color: #1D1B18; font-size: 16px">Скачать для Mac</a><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
-    </div>
-  </section>
-  <footer style="padding: 0 24px 40px; text-align: center; font-size: 13px; color: var(--mu)">LOVI by BGASHEV</footer>
-</div>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#12100F;color:#F4F0E9;font:500 15px/1.6 Montserrat,sans-serif;overflow-x:clip}
+canvas{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;pointer-events:none}
+header{position:absolute;z-index:3;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;padding:28px clamp(20px,5vw,64px);font-weight:900;font-size:19px;letter-spacing:.14em}
+header span{font-weight:500;font-size:12px;letter-spacing:.04em;color:#ADA59A}
+section{position:relative;z-index:2;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:28px;padding:90px 20px 9svh;text-align:center}
+section.mid{justify-content:center}
+h1,h2{font-weight:200;font-size:clamp(28px,4.4vw,54px);line-height:1.25;letter-spacing:-.01em}h1 b,h2 b{font-weight:900}
+p{color:#ADA59A;max-width:36rem}
+.js section>*{opacity:0;translate:0 30px;filter:blur(8px);transition:opacity .8s,translate .8s,filter .8s}.js section.in>*{opacity:1;translate:0 0;filter:none}.js section.in>:nth-child(2){transition-delay:.12s}.js section.in>:nth-child(3){transition-delay:.24s}
+img{width:min(880px,92vw,100svh);height:auto;filter:drop-shadow(0 40px 60px rgba(0,0,0,.55))}
+.dl{display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.btn{position:relative;width:290px;height:60px;border-radius:30px;font-weight:700}
+a{color:inherit;text-decoration:none}
+.win,.one button,.two a{display:flex;align-items:center;justify-content:center;gap:10px}
+.win{background:#F4F0E9;color:#12100F;transition:background .3s,translate .3s}.win:hover{background:#FF5C39;translate:0 -3px}
+.mac{overflow:hidden;overflow:clip;border:1.5px solid #6B635A;background:rgba(18,16,15,.7)}
+.one,.two{position:absolute;inset:0;transition:translate .5s cubic-bezier(.7,0,.2,1)}.one button{width:100%;height:100%;font-weight:700}
+.two{display:flex;gap:5px;padding:5px;translate:0 105%}.two>*{flex:1;border-radius:26px;font-size:13px;font-weight:700}
+.two a{background:#F4F0E9;color:#12100F}.two button{background:#2C2825}.two a:hover,.two button:hover{background:#FF5C39;color:#12100F}
+.mac:hover .one,.mac:focus-within .one,.mac.open .one{translate:0 -105%}.mac:hover .two,.mac:focus-within .two,.mac.open .two{translate:0 0}
+.win::before,.one button::before,.two a::before{content:"";flex:none;width:20px;height:20px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%275%27%20y%3D%275%27%20width%3D%2714%27%20height%3D%2710%27%20rx%3D%271.5%27/%3E%3Cpath%20d%3D%27M2%2019h20%27/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%275%27%20y%3D%275%27%20width%3D%2714%27%20height%3D%2710%27%20rx%3D%271.5%27/%3E%3Cpath%20d%3D%27M2%2019h20%27/%3E%3C/svg%3E") center/contain no-repeat}
+.win::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%273%27%20y%3D%274%27%20width%3D%2718%27%20height%3D%2713%27%20rx%3D%272%27/%3E%3Cpath%20d%3D%27M8%2021h8M12%2017v4%27/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%273%27%20y%3D%274%27%20width%3D%2718%27%20height%3D%2713%27%20rx%3D%272%27/%3E%3Cpath%20d%3D%27M8%2021h8M12%2017v4%27/%3E%3C/svg%3E")}
+.names{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 26px;max-width:640px;font-size:14px}
+footer{position:relative;z-index:2;text-align:center;padding:30px;font-size:12px;color:#ADA59A}
+dialog{margin:auto;width:min(420px,calc(100vw - 32px));max-height:calc(100svh - 32px);padding:32px;border:0;border-radius:32px;background:#FFFDF9;color:#1D1B18}dialog[open]{animation:pop .45s cubic-bezier(.2,1.4,.4,1)}@keyframes pop{from{opacity:0;scale:.7}}
+dialog::backdrop{background:rgba(0,0,0,.7);backdrop-filter:blur(8px)}dialog small{display:block;color:#625C55;margin-top:6px}
+dialog ol{padding-left:20px;margin:18px 0 24px;display:flex;flex-direction:column;gap:12px;font-size:14px}dialog form button{width:100%;min-height:52px;border-radius:26px;background:#1D1B18;color:#F4F0E9;font-weight:700}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<canvas aria-hidden="true"></canvas>
+<header>LOVI<span>Windows · Mac M1+</span></header>
+<main>
+<section data-w="LOVI"><h1>Видео и фото <b>из соцсетей.</b></h1><div class="dl"><a class="btn win" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows</a><div class="btn mac"><div class="one"><button type="button">Скачать для Mac</button></div><div class="two"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg">Скачать</a><button type="button" class="how">Как установить</button></div></div></div></section>
+<section class="mid"><img src="img/flow.webp?v=2" width="936" height="640" alt="LOVI: ссылка, выбор качества, загрузка и готовый файл"><h2>Вставил. Выбрал. <b>Поймал.</b></h2></section>
+<section data-w="8K"><h2>Качество <b>до 4320p.</b></h2><p>Берём максимум, который есть у самого ролика.</p></section>
+<section data-w="▶"><h2>Двенадцать площадок. <b>Одно поле.</b></h2><div class="names"><span>YouTube</span><span>Instagram</span><span>TikTok</span><span>VK</span><span>X</span><span>Facebook</span><span>Pinterest</span><span>Threads</span><span>Reddit</span><span>Vimeo</span><span>SoundCloud</span><span>Telegram</span></div><p>Если площадка просит вход, войдёшь во встроенном браузере. Куки остаются на твоём компьютере.</p></section>
+<section data-w="0 ₸"><h2>Без рекламы <b>и платных функций.</b></h2></section>
+<section data-w="LOVI"><h2>Ссылка есть? <b>Лови.</b></h2><div class="dl"><a class="btn win" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows</a><div class="btn mac"><div class="one"><button type="button">Скачать для Mac</button></div><div class="two"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg">Скачать</a><button type="button" class="how">Как установить</button></div></div></div></section>
+</main>
+<footer>LOVI by BGASHEV</footer>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt">Установка на Mac</h3><small>Только Apple Silicon (M1 и новее).</small><ol><li>Открой скачанный файл LOVI-mac.dmg.</li><li>Перетащи LOVI в «Программы».</li><li>Запусти. macOS напишет, что не может проверить приложение: закрой это окно, программу не удаляй.</li><li>«Системные настройки» → «Конфиденциальность и безопасность» → внизу «Всё равно открыть», затем пароль. Нужно один раз.</li></ol><form method="dialog"><button>Понятно</button></form></dialog>
 <script>
-const root=document.getElementById('lv'),btn=document.getElementById('flip');
-function theme(dark){root.classList.toggle('dk',dark);btn.textContent=dark?'Светлая тема':'Тёмная тема';}
-let saved=null;try{saved=localStorage.getItem('lovi-theme')}catch(e){}
-theme(saved==='dark');
-btn.onclick=()=>{const d=!root.classList.contains('dk');theme(d);try{localStorage.setItem('lovi-theme',d?'dark':'light')}catch(e){}};
-</script>
-<div id="prog" aria-hidden="true"></div>
-<script>
-(()=>{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
-if('IntersectionObserver'in window){
-  document.documentElement.classList.add('js');
-  const els=[...document.querySelectorAll('section:not(:first-of-type),article')];
-  const io=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
-  els.forEach(e=>{if(e.tagName==='SECTION'){e.classList.add('rv');io.observe(e)}});
-}
-const tabs=[...document.querySelectorAll('.tab')],pics=[...document.querySelectorAll('.stage img')];let cur=0;
-function show(n){pics.forEach((p,i)=>{p.classList.toggle('was',i===cur&&i!==n);p.classList.toggle('on',i===n)});
-  tabs.forEach((t,i)=>{t.classList.remove('on');t.setAttribute('aria-pressed',i===n)});void tabs[n].offsetWidth;tabs[n].classList.add('on');cur=n}
-tabs.forEach((t,i)=>{t.onclick=()=>show(i);t.querySelector('i').addEventListener('animationend',()=>show((i+1)%tabs.length))});
-show(0);
-const bar=document.getElementById('prog');
-addEventListener('scroll',()=>{const h=document.documentElement;bar.style.transform=`scaleX(${h.scrollTop/(h.scrollHeight-h.clientHeight||1)})`},{passive:true});
-if(calm)return;
-document.querySelectorAll('.tilt').forEach(el=>{
-  el.onpointermove=e=>{if(e.pointerType!=='mouse')return;const r=el.getBoundingClientRect();el.style.setProperty('--ry',((e.clientX-r.left)/r.width-.5)*9+'deg');el.style.setProperty('--rx',(.5-(e.clientY-r.top)/r.height)*9+'deg')};
-  el.onpointerleave=()=>{el.style.setProperty('--rx','0deg');el.style.setProperty('--ry','0deg')};
-});
-addEventListener('pointerdown',e=>{const d=document.createElement('span');d.className='splash';d.style.left=e.clientX+'px';d.style.top=e.clientY+'px';document.body.append(d);setTimeout(()=>d.remove(),700)});
-})();
-</script>
-<dialog id="macdlg" aria-labelledby="mact">
-<h3 id="mact">Установка на macOS</h3>
-<small>Только Apple Silicon (M1 и новее). Дальше LOVI обновляется сама.</small>
-<ol><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><div><strong>Скачай и открой</strong>Файл LOVI-mac.dmg появится в «Загрузках».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><div><strong>Перетащи LOVI</strong>В открывшемся окне перенеси его в «Программы».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-14 9z"/></svg><div><strong>Открой LOVI</strong>macOS напишет, что не может проверить приложение. Закрой это окно, программу не удаляй.</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg><div><strong>Разреши запуск</strong>«Системные настройки» → «Конфиденциальность и безопасность» → внизу «Всё равно открыть», затем пароль. Нужно один раз.</div></li></ol>
-<form method="dialog"><button>Понятно</button></form>
-</dialog>
-<script>
-(()=>{const d=document.getElementById('macdlg');document.querySelectorAll('.how').forEach(b=>b.onclick=()=>{b.blur();d.showModal()});d.onclick=e=>{if(e.target!==d)return;const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close()}})();
-</script>
-</body>
-</html>
+const cv=$('canvas'),cx=cv.getContext('2d'),secs=$$('section');
+let W=0,H=0,pts=[],cur=-1,mx=-999,my=-999,moved=-1e9,alpha=1;
+function aim(){const sec=secs[cur],word=sec.dataset.w;
+ const o=document.createElement('canvas');o.width=W;o.height=H;const g=o.getContext('2d',{willReadFrequently:true});
+ const step=Math.max(5,Math.round(W/190)),t=[];
+ if(word){const vh=Math.min(H,innerHeight);let f=Math.min(vh*.36,W*.5);const font=()=>g.font=`900 ${f}px Montserrat,sans-serif`;font();f*=Math.min(1,W*.84/g.measureText(word).width);font();g.textAlign='center';g.textBaseline='middle';
+  g.fillText(word,W/2,vh*(word==='▶'?.27:.34));const a=g.getImageData(0,0,W,H).data;for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)if(a[(y*W+x)*4+3]>128)t.push([x,y]);t.sort(()=>Math.random()-.5)}
+ else for(let i=0;i<260;i++)t.push([Math.random()*W,Math.random()*H]);
+ while(pts.length<t.length){const s=pts[Math.random()*pts.length|0];pts.push({x:s?s.x:Math.random()*W,y:s?s.y:Math.random()*H,vx:0,vy:0})}
+ pts.length=t.length;pts.forEach((p,i)=>{p.tx=t[i][0];p.ty=t[i][1];p.r=word?step*.34:1.5;p.c=i%11===0;p.f=!word;if(!calm){p.vx+=(Math.random()-.5)*7;p.vy+=(Math.random()-.5)*7}})}
+function pick(force){const mid=innerHeight/2;let n=secs.findIndex(s=>{const r=s.getBoundingClientRect();return r.top<=mid&&r.bottom>mid});if(n<0)n=secs.length-1;if(n!==cur||force){cur=n;aim()}}
+function size(){const w=cv.clientWidth,h=cv.clientHeight;if(w===W&&h===H)return;W=w;H=h;const d=Math.min(2,devicePixelRatio||1);cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);pick(true)}
+addEventListener('resize',size);addEventListener('scroll',()=>pick(),{passive:true});
+const point=e=>{mx=e.clientX;my=e.clientY;moved=performance.now()};addEventListener('pointermove',point);
+addEventListener('pointerdown',e=>{point(e);if(e.target.closest('a,button,dialog,.mac'))return;for(const p of pts){const dx=p.x-mx,dy=p.y-my,d=Math.hypot(dx,dy)||1,k=Math.max(0,1-d/320)*38;p.vx+=dx/d*k;p.vy+=dy/d*k}});
+function frame(t){alpha+=((secs[cur].dataset.w?1:.35)-alpha)*.05;cx.clearRect(0,0,W,H);cx.globalAlpha=alpha;
+ for(const c of [false,true]){cx.fillStyle=c?'#FF5C39':'#F4F0E9';cx.beginPath();for(const p of pts){if(p.c!==c)continue;
+  if(calm){p.x=p.tx;p.y=p.ty}else{const dx=p.x-mx,dy=p.y-my,q=dx*dx+dy*dy;if(q<11000&&t-moved<1500){const m=(1-q/11000)*5/(Math.sqrt(q)+1);p.vx+=dx*m;p.vy+=dy*m}
+  const wx=p.f?Math.sin(t/2400+p.ty)*24:0,wy=p.f?Math.cos(t/2900+p.tx)*24:0;p.vx=(p.vx+(p.tx+wx-p.x)*.018)*.85;p.vy=(p.vy+(p.ty+wy-p.y)*.018)*.85;p.x+=p.vx;p.y+=p.vy}
+  cx.moveTo(p.x+p.r,p.y);cx.arc(p.x,p.y,p.r,0,6.284)}cx.fill()}
+ requestAnimationFrame(frame)}
+let started=false;function start(){if(started)return;started=true;size();requestAnimationFrame(frame)}
+document.fonts.load('900 80px Montserrat').finally(start);setTimeout(start,1500);
+document.fonts.ready.then(()=>{if(started)pick(true)});document.fonts.addEventListener('loadingdone',()=>{if(started)pick(true)});
+if('IntersectionObserver'in window){document.documentElement.classList.add('js');const io=new IntersectionObserver(l=>l.forEach(e=>e.target.classList.toggle('in',e.isIntersecting)),{threshold:.35});secs.forEach(s=>io.observe(s))}
+$$('.mac').forEach(m=>{let at=0,touch=false;const open=()=>{if(!m.classList.contains('open')){m.classList.add('open');at=performance.now()}};
+ m.addEventListener('pointerdown',e=>{touch=e.pointerType!=='mouse';if(touch&&!m.matches('.open'))at=performance.now()});
+ m.querySelector('.one button').onclick=open;
+ m.querySelector('.two').addEventListener('click',e=>{if(touch&&performance.now()-at<400){e.preventDefault();e.stopPropagation()}},true);
+ m.onpointerleave=e=>{if(e.pointerType==='mouse'){m.classList.remove('open');if(m.contains(document.activeElement))document.activeElement.blur()}};
+ document.addEventListener('pointerdown',e=>{if(!m.contains(e.target))m.classList.remove('open')})});
+const dlg=$('#dlg');$$('.how').forEach(b=>b.onclick=()=>{b.blur();b.closest('.mac').classList.remove('open');dlg.showModal()});
+dlg.onclick=e=>{const r=dlg.getBoundingClientRect();if(e.target===dlg&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dlg.close()};
+</script></body></html>
