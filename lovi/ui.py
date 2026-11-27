@@ -23,6 +23,7 @@ from .feed import BARS, Feed, save_thumb
 from .depth import WIDE, Gauge, IconButton, ModeRow, Poster, Stage
 from .frame import Drops, Edge, make_grips, place_grips
 from .intro import Intro
+from .orbit import Orbit
 from .outro import Outro
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
@@ -36,7 +37,6 @@ from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate,
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
            "Мемы без очереди", "Капля камень точит. И качает", "Ссылка есть? Давай сюда"]
-BUSY = ["Разглядываю ссылку…", "Принюхиваюсь…", "Ныряю за файлом…"]
 
 
 def mix(a, b, t):
@@ -237,6 +237,7 @@ class Window(QWidget):
         self.t0 = time.monotonic()
         self.drop_y = 0.0      # 0: дома, 1: в центре
         self.drop_scale = 1.0
+        self.orbit, self.waiting = None, 0.0  # экран ожидания и когда он начался
         self.ghost = None      # 0..1: ссылка летит в каплю
         self.rings = []
         self.hot = False
@@ -333,10 +334,6 @@ class Window(QWidget):
         self.login_btn.hide()
         box.addWidget(self.login_btn, 0, Qt.AlignHCenter)
         box.addStretch()
-        self.status = label("", "muted")
-        self.status.setParent(self)
-        self.status.setAlignment(Qt.AlignCenter)
-        self.status.hide()
         self.fade = QGraphicsOpacityEffect(self.home)
         self.fade.setOpacity(1)
         self.fade.setEnabled(False)
@@ -389,7 +386,6 @@ class Window(QWidget):
             self.theme_drop.finish()
         self.drops.move(self.width() - self.drops.width() - 18, 6)
         place_grips(self.grips, self.width(), self.height())
-        self.status.setGeometry(0, int(self.height() * .47 + 96), self.width(), 24)
         if self.panel:
             self.reveal.stop()
             self.reveal.hide()
@@ -430,7 +426,8 @@ class Window(QWidget):
             return
         home = self.drop_home()
         cy = mix(home.y(), self.height() * .47, self.drop_y)
-        area = QRect(int(home.x()) - 115, int(cy) - 105, 230, 210)
+        area = (Orbit.area(home.x(), cy, self.height()) if self.state == "busy" else
+                QRect(int(home.x()) - 115, int(cy) - 105, 230, 210))
         state, last = self.painted
         if self.rings or self.reveal.isVisible() or state != self.state:
             self.update()
@@ -463,12 +460,8 @@ class Window(QWidget):
         if self.state != "sheet" and self.drop_scale > .02:
             t = now - self.t0
             if self.state == "busy":
-                wave = (1 - math.cos(t * math.pi * 2.6)) / 2
-                p.save()
-                p.translate(cx, cy)
-                p.rotate(14 * wave)
-                p.drawPath(drop_path(0, 0, 104 * (1.1 - .18 * wave), 104 * (.9 + .18 * wave), .15))
-                p.restore()
+                self.orbit.paint(p, cx, cy, now - self.waiting, min(self.drop_y, 1.0),
+                                 self.height(), drop_path)
             else:
                 wave = (1 - math.cos(t * math.pi / 2)) / 2
                 size = 104 * self.drop_scale * (1.12 if self.hot else 1)
@@ -509,7 +502,6 @@ class Window(QWidget):
     # --- поимка ссылки ----------------------------------------------------
     def fail(self, text):
         self.state = "home"
-        self.status.hide()
         self.ghost = None
         self.update()
         animate(self, self.drop_y, 0.0, 500, lambda v: setattr(self, "drop_y", v))
@@ -577,9 +569,8 @@ class Window(QWidget):
         def look():
             if token != self.token:
                 return
+            self.orbit, self.waiting = Orbit(engine.platform_of(url)), time.monotonic()
             self.state = "busy"
-            self.status.setText(random.choice(BUSY) + "   Esc: отмена")
-            self.status.show()
             animate(self, 0.0, 1.0, 750, lambda v: token == self.token and setattr(self, "drop_y", v),
                     QEasingCurve.InOutCubic)
             started = time.monotonic()
@@ -606,7 +597,6 @@ class Window(QWidget):
             return
         self.info = info
         self.state = "sheet"
-        self.status.hide()
         self.input.clear()
         self.build_panel()
 
@@ -1142,7 +1132,6 @@ class Window(QWidget):
         self.corners(True)
         self.ghost = None
         self.update()
-        self.status.hide()
         self.input.clear()
         self.error.setText("")
         self.drop_y, self.drop_scale = 0.0, 1.0
