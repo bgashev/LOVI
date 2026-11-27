@@ -2123,7 +2123,9 @@ def run():
     if not MAC:  # на Mac остаётся системный шрифт его обычного размера
         app.setFont(QFont("Segoe UI", 10))
     window = Window()
-    if MAC:
+    if MAC:  # Mac сам не ставит безрамочное окно по центру
+        free = app.primaryScreen().availableGeometry()
+        window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
     window.play_intro()
     window.show()

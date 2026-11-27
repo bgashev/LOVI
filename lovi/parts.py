@@ -12,7 +12,7 @@ from .widgets import FAMILIES, T, animate
 
 def font(size, bold=True):
     item = QFont()
-    item.setFamilies([*FAMILIES, "sans-serif"])
+    item.setFamilies(FAMILIES)
     item.setPixelSize(size)
     item.setWeight(QFont.Bold if bold else QFont.Normal)
     return item

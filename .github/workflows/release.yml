@@ -126,6 +126,11 @@ jobs:
       - name: Update over the air
         run: bash installer/test_mac_update.sh
 
+      - name: Live YouTube check
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash installer/mac_live.sh
+
       - name: Screenshots
         continue-on-error: true
         run: bash installer/mac_shots.sh

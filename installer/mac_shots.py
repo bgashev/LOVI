@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.getcwd())
 os.environ["LOVI_DATA"] = tempfile.mkdtemp()
@@ -41,7 +42,7 @@ QTest.qWait(900)
 
 
 def slow(url, settings):
-    QTest.qSleep(6000)
+    time.sleep(6)  # не держит интерпретатор, окно продолжает двигаться
     return engine.describe_playlist(url, {"title": "Вечерний плейлист", "entries": entries})
 
 
@@ -54,10 +55,10 @@ QTest.qWait(6000)
 shot("playlist")
 window.showMinimized()
 QTest.qWait(1500)
-print("свёрнуто:", window.isMinimized())
+print("свёрнуто:", window.isMinimized(), flush=True)
 window.showNormal()
 QTest.qWait(1500)
 window.toggle_max()
 QTest.qWait(1500)
-print("развёрнуто:", window.isMaximized(), window.size())
+print("развёрнуто:", window.isMaximized(), window.size(), flush=True)
 os._exit(0)

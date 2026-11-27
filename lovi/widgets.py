@@ -39,7 +39,7 @@ def window_shape(rect, radius=None) -> QPainterPath:
 
 def style() -> str:
     return f"""
-* {{ font-family: {CSS_FAMILIES}, sans-serif; color: {T['fg']}; font-size: 14px; }}
+* {{ font-family: {CSS_FAMILIES}; color: {T['fg']}; font-size: 14px; }}
 QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-size: 27px; font-weight: 800; }}
