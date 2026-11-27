@@ -67,8 +67,11 @@ def photo_first(url: str) -> bool:
 
 
 def ffmpeg_path():
-    if getattr(sys, "frozen", False):  # свой FFmpeg лежит рядом с LOVI.exe
-        own = Path(sys.executable).parent / "ffmpeg" / "ffmpeg.exe"
+    if getattr(sys, "frozen", False):  # свой FFmpeg лежит внутри программы
+        if sys.platform == "darwin":  # внутри LOVI.app
+            own = Path(sys._MEIPASS) / "ffmpeg" / "ffmpeg"
+        else:                         # рядом с LOVI.exe
+            own = Path(sys.executable).parent / "ffmpeg" / "ffmpeg.exe"
         if own.is_file():
             return str(own)
     found = shutil.which("ffmpeg")

@@ -13,7 +13,10 @@ MARKER = "lovi-version.txt"
 def data_dir() -> Path:
     base = os.environ.get("LOVI_DATA")
     if not base:
-        root = os.environ.get("APPDATA") or str(Path.home() / ".config")
+        if sys.platform == "darwin":
+            root = str(Path.home() / "Library" / "Application Support")
+        else:
+            root = os.environ.get("APPDATA") or str(Path.home() / ".config")
         base = str(Path(root) / "LOVI")
     path = Path(base)
     path.mkdir(parents=True, exist_ok=True)

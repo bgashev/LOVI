@@ -1,0 +1,57 @@
+#!/bin/bash
+# Собирает LOVI.app и образ release/LOVI-mac.dmg. Запускать на Mac с Apple Silicon из корня проекта.
+set -euo pipefail
+VERSION=$(python -c "import lovi; print(lovi.__version__)")
+
+mkdir -p ffmpeg-bin release
+for tool in ffmpeg ffprobe; do
+  url="https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/$tool.zip"
+  curl -fsSL --retry 5 -o "$tool.zip" "$url"
+  unzip -o -q "$tool.zip" -d ffmpeg-bin
+  chmod +x "ffmpeg-bin/$tool"
+  "ffmpeg-bin/$tool" -version | head -1
+  # внутри не должно быть ссылок на библиотеки, которых нет на чистом Mac
+  if otool -L "ffmpeg-bin/$tool" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/)'; then
+    echo "$tool зависит от сторонних библиотек"; exit 1
+  fi
+done
+
+python make_icon.py --mac
+iconutil -c icns lovi.iconset -o lovi.icns
+
+DENO=$(python -c "import deno; print(deno.find_deno_bin())")
+python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
+  --osx-bundle-identifier bgashev.lovi \
+  --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
+  --collect-all curl_cffi --collect-all certifi \
+  --exclude-module imageio_ffmpeg --exclude-module deno \
+  --add-binary "$DENO:." \
+  --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
+  main.py
+
+APP=dist/LOVI.app
+PLIST="$APP/Contents/Info.plist"
+setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$PLIST"; }
+setkey CFBundleShortVersionString "$VERSION"
+setkey CFBundleVersion "$VERSION"
+setkey LSApplicationCategoryType public.app-category.utilities
+# самая старая macOS, на которой запустится встроенный Qt
+QTCORE=$(find "$APP" -type f -name QtCore -path '*QtCore.framework*' | head -1)
+MINOS=$(otool -l "$QTCORE" | awk '/minos/ {print $2; exit}')
+echo "Минимальная macOS: $MINOS"
+setkey LSMinimumSystemVersion "$MINOS"
+
+# подпись «для себя»: без неё программы на Apple Silicon не запускаются
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+
+rm -rf dmgroot && mkdir dmgroot
+ditto "$APP" dmgroot/LOVI.app
+ln -s /Applications dmgroot/Applications
+cp installer/mac-readme.txt "dmgroot/Как открыть.txt"
+for attempt in 1 2 3 4 5; do
+  hdiutil create -volname LOVI -srcfolder dmgroot -ov -format UDZO release/LOVI-mac.dmg && break
+  [ "$attempt" = 5 ] && exit 1
+  sleep 10
+done
+(cd release && shasum -a 256 LOVI-mac.dmg > LOVI-mac.dmg.sha256 && ls -l)

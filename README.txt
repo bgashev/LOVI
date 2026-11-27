@@ -4,6 +4,9 @@
 Скачай LOVI-Setup.exe из релизов: github.com/bgashev/LOVI/releases/latest
 Ничего другого ставить не нужно (Windows 10/11, 64 бита).
 
+MAC (Apple Silicon: M1 и новее)
+Скачай LOVI-mac.dmg из тех же релизов. Как открыть в первый раз: installer/mac-readme.txt.
+
 НОВАЯ ВЕРСИЯ
 Поменять номер в lovi/__init__.py и отправить в main: GitHub соберёт и выложит сам.
 

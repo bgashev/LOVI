@@ -1,5 +1,5 @@
 """Бесшовная рамка: окно без полосы заголовка."""
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -126,11 +126,38 @@ class Grip(QWidget):
         super().__init__(parent)
         self.edges = edges
         self.setCursor(cursor)
+        self.held = None  # (мышь, окно) в начале ручного изменения размера
 
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
         if event.button() == Qt.LeftButton and handle:
-            handle.startSystemResize(self.edges)
+            if not handle.startSystemResize(self.edges):  # macOS так не умеет: тянем сами
+                self.held = (event.globalPosition().toPoint(), self.window().geometry())
+
+    def mouseMoveEvent(self, event):
+        if not self.held:
+            return
+        start, box = self.held
+        moved = event.globalPosition().toPoint() - start
+        self.window().setGeometry(resized(box, moved.x(), moved.y(), self.edges,
+                                          self.window().minimumSize()))
+
+    def mouseReleaseEvent(self, _):
+        self.held = None
+
+
+def resized(box, dx, dy, edges, smallest):
+    """Новые границы окна, если тянуть за указанные кромки; не меньше наименьшего размера."""
+    result = QRect(box)
+    if edges & Qt.LeftEdge:
+        result.setLeft(min(box.left() + dx, box.right() - smallest.width() + 1))
+    if edges & Qt.RightEdge:
+        result.setRight(max(box.right() + dx, box.left() + smallest.width() - 1))
+    if edges & Qt.TopEdge:
+        result.setTop(min(box.top() + dy, box.bottom() - smallest.height() + 1))
+    if edges & Qt.BottomEdge:
+        result.setBottom(max(box.bottom() + dy, box.top() + smallest.height() - 1))
+    return result
 
 
 def make_grips(parent):

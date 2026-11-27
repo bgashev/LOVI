@@ -33,7 +33,7 @@ from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       restyle, style, window_shape)
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
@@ -1529,6 +1529,8 @@ class Window(QWidget):
                 target = target.parent.parent
             if os.name == "nt":
                 subprocess.Popen(f'explorer /select,"{os.path.normpath(target)}"')
+            elif MAC:  # Finder открывает папку и выделяет файл
+                subprocess.Popen(["open", "-R", str(target)])
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
 
@@ -1651,7 +1653,7 @@ class Window(QWidget):
                                     self.settings["theme"], 112, 40, True)
         self.theme_pick.changed.connect(self.set_theme)
         page.addLayout(row(self.theme_pick))
-        page.addWidget(note("«Авто» повторяет тему Windows."))
+        page.addWidget(note(f"«Авто» повторяет тему {'macOS' if MAC else 'Windows'}."))
         hue = accent.clean(self.settings.get("hue"))
         self.hue_name = label(accent.name(hue), "accent")
         title = row(label("Цвет", "head"))
@@ -1964,6 +1966,8 @@ class Window(QWidget):
         if stage == "ready":
             self.setup_path = value
             return self.show_update()
+        if stage == "quit":  # замена подготовлена: выходим, новая версия откроется сама
+            return self.close()
         self.show_update(value)
 
     def install_update(self):
@@ -1972,6 +1976,18 @@ class Window(QWidget):
             return self.show_update("Дождись конца загрузки и нажми ещё раз.")
         self.stage = "install"
         self.show_update()
+        if MAC:  # распаковка образа занимает секунды: окно не должно замирать
+            path, signal = self.setup_path, self.bridge.upgrade
+
+            def work():
+                try:
+                    appupdate.install(path)
+                    signal.emit("quit", None)
+                except Exception as exc:
+                    signal.emit("error", f"Не удалось обновить. {appupdate.reason(exc)}")
+
+            threading.Thread(target=work, daemon=True).start()
+            return
         try:
             appupdate.install(self.setup_path)
         except Exception as exc:
@@ -2104,8 +2120,11 @@ def run():
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setFont(QFont("Segoe UI", 10))
+    if not MAC:  # на Mac остаётся системный шрифт его обычного размера
+        app.setFont(QFont("Segoe UI", 10))
     window = Window()
+    if MAC:
+        QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
     window.play_intro()
     window.show()
     return app.exec()

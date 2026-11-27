@@ -14,14 +14,15 @@ from . import __version__
 from .store import data_dir
 
 REPO = "bgashev/LOVI"
-SETUP = "LOVI-Setup.exe"
+MAC = sys.platform == "darwin"
+SETUP = "LOVI-mac.dmg" if MAC else "LOVI-Setup.exe"  # у каждой системы свой файл релиза
 RELEASES = f"https://github.com/{REPO}/releases"
 LATEST = RELEASES + "/latest"  # переадресует на страницу свежего релиза
 
 
 def enabled() -> bool:
-    """Обновляется только установленная .exe-версия."""
-    return os.name == "nt" and bool(getattr(sys, "frozen", False))
+    """Обновляется только собранная программа, не запуск из исходников."""
+    return (os.name == "nt" or MAC) and bool(getattr(sys, "frozen", False))
 
 
 def _open(url):
@@ -71,6 +72,8 @@ def reason(error: Exception) -> str:
     if isinstance(error, urllib.error.URLError) or isinstance(inner, (TimeoutError, ConnectionError)):
         return "Нет связи с github.com. Проверь интернет или VPN."
     if isinstance(error, PermissionError):
+        if MAC:
+            return "macOS не дала заменить программу. Перетащи LOVI в «Программы»."
         return "Windows не дал записать файл обновления. Проверь антивирус."
     return str(error)[:160] or type(error).__name__
 
@@ -112,6 +115,9 @@ def download(release: dict, report=lambda done, total: None):
 
 def install(path) -> None:
     """Запускает тихую установку. Программу после этого нужно сразу закрыть."""
+    if MAC:
+        from . import macupdate
+        return macupdate.install(path)
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
              | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))

@@ -2,17 +2,17 @@ name: Release
 # Новая версия выходит сама: поменяли номер в lovi/__init__.py и отправили в main.
 on:
   push:
-    branches: [main]
+    branches: [main, mac]  # ветка mac: только проверочная сборка, без выпуска
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -24,15 +24,9 @@ jobs:
 
       - name: Version
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $v = python -c "import lovi; print(lovi.__version__)"
           "VERSION=$v" >> $env:GITHUB_ENV
-          gh release view "v$v" *> $null
-          $new = if ($LASTEXITCODE -eq 0) { 'false' } else { 'true' }
-          "NEW=$new" >> $env:GITHUB_ENV
-          exit 0
 
       - name: Dependencies
         run: |
@@ -91,11 +85,77 @@ jobs:
           Get-Content $report -Encoding utf8
           if ($test.ExitCode) { throw "selftest: $($test.ExitCode)" }
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/
+          retention-days: 7
+
+  mac:
+    runs-on: macos-15  # Apple Silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Dependencies
+        run: |
+          python -m pip install -U pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Unit tests
+        run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+
+      - name: Build program and disk image
+        run: bash installer/build_mac.sh
+
+      # Ставим как человек: из образа в «Программы», запускаем без Python и Homebrew в PATH
+      - name: Install and self-test
+        run: |
+          hdiutil attach release/LOVI-mac.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image"
+          ditto "$RUNNER_TEMP/image/LOVI.app" /Applications/LOVI.app
+          hdiutil detach "$RUNNER_TEMP/image"
+          code=0
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin /Applications/LOVI.app/Contents/MacOS/LOVI --selftest "$RUNNER_TEMP/selftest.json" || code=$?
+          cat "$RUNNER_TEMP/selftest.json"
+          exit $code
+
+      - name: Update over the air
+        run: bash installer/test_mac_update.sh
+
+      - name: Screenshots
+        continue-on-error: true
+        run: bash installer/mac_shots.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: release/
+          retention-days: 7
+
+  publish:
+    needs: [windows, mac]  # обе системы выходят только вместе
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
       - name: Publish release
-        if: env.NEW == 'true' && github.ref == 'refs/heads/main'
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "v$env:VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256
-          --title "LOVI $env:VERSION" --notes "LOVI $env:VERSION" --target $env:GITHUB_SHA
+        run: |
+          VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
+          printf '%s\n' "LOVI $VERSION" "" \
+            "Windows: LOVI-Setup.exe" \
+            "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
+          gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
+            release/LOVI-mac.dmg release/LOVI-mac.dmg.sha256 \
+            --title "LOVI $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

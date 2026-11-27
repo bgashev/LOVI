@@ -1,5 +1,6 @@
 """Рисованные элементы «Капли»: темы, капля, переключатель, тост, шторка."""
 import math
+import sys
 import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer,
@@ -18,6 +19,13 @@ THEMES = {
 T = dict(THEMES["light"])
 
 
+MAC = sys.platform == "darwin"
+# шрифт системы: на Windows Segoe UI, на Mac фирменный San Francisco
+FAMILIES = [".AppleSystemUIFont", "Helvetica Neue"] if MAC else [
+    "Segoe UI Variable Display", "Segoe UI"]
+CSS_FAMILIES = ", ".join(f"'{name}'" for name in FAMILIES)
+
+
 WINDOW = {"radius": 24}
 
 
@@ -31,7 +39,7 @@ def window_shape(rect, radius=None) -> QPainterPath:
 
 def style() -> str:
     return f"""
-* {{ font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; color: {T['fg']}; font-size: 14px; }}
+* {{ font-family: {CSS_FAMILIES}, sans-serif; color: {T['fg']}; font-size: 14px; }}
 QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-size: 27px; font-weight: 800; }}

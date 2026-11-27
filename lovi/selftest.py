@@ -49,10 +49,12 @@ def run_selftest(report_path) -> int:
 
     def ffmpeg(tool):
         path = engine.ffmpeg_path()
-        own = os.path.dirname(sys.executable)
+        own = sys._MEIPASS if sys.platform == "darwin" else os.path.dirname(sys.executable)
         if not path or not path.startswith(own):
             raise RuntimeError(f"FFmpeg не из программы: {path}")
-        return _run([os.path.join(os.path.dirname(path), tool), "-version"]).splitlines()[0]
+        suffix = ".exe" if os.name == "nt" else ""
+        return _run([os.path.join(os.path.dirname(path), tool + suffix),
+                     "-version"]).splitlines()[0]
 
     def deno():
         path = engine.deno_path()
@@ -96,8 +98,8 @@ def run_selftest(report_path) -> int:
             return response.status
 
     check("libraries", libraries)
-    check("ffmpeg", lambda: ffmpeg("ffmpeg.exe"))
-    check("ffprobe", lambda: ffmpeg("ffprobe.exe"))
+    check("ffmpeg", lambda: ffmpeg("ffmpeg"))
+    check("ffprobe", lambda: ffmpeg("ffprobe"))
     check("deno", deno)
     check("gallery-dl", gallery)
     check("probe", probe_child)

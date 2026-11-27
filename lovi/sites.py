@@ -6,14 +6,14 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QWidget
 
 from .logos import LOGOS
-from .widgets import T
+from .widgets import FAMILIES, T
 
 PILL, MARK, HEIGHT = 46, 36, 56
 
 
 def face(pixels):
     font = QFont()
-    font.setFamilies(["Segoe UI Variable Display", "Segoe UI"])
+    font.setFamilies(FAMILIES)
     font.setPixelSize(pixels)
     font.setWeight(QFont.ExtraBold)
     return font

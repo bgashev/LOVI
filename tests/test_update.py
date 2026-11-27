@@ -25,7 +25,7 @@ class Update(unittest.TestCase):
 
     def test_links(self):
         found = appupdate.pick(release("v2.20"), "2.19")
-        self.assertTrue(found["url"].endswith("/releases/download/v2.20/LOVI-Setup.exe"))
+        self.assertTrue(found["url"].endswith(f"/releases/download/v2.20/{appupdate.SETUP}"))
         self.assertEqual(found["sum"], found["url"] + ".sha256")
 
     def test_reasons(self):

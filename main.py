@@ -16,6 +16,13 @@ def attach_streams():
             setattr(sys, name, stream)
 
 
+def mac_certificates():
+    """У собранной под Mac программы нет своих корневых сертификатов: берём набор certifi."""
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        import certifi
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+
+
 def run_gallery_dl(args):
     attach_streams()
     sys.argv = ["gallery-dl", *args]
@@ -24,7 +31,14 @@ def run_gallery_dl(args):
 
 
 if __name__ == "__main__":
+    mac_certificates()
     activate_libs()
+    if len(sys.argv) > 2 and sys.argv[1] == "--update-test" and os.environ.get("LOVI_UPDATE_TEST"):
+        # проверка на сборке: обновить себя из готового образа и выйти
+        attach_streams()
+        from lovi.appupdate import install
+        install(sys.argv[2])
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "--gallery-dl":
         sys.exit(run_gallery_dl(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "--probe":

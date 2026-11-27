@@ -7,12 +7,12 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantA
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from .widgets import T, animate
+from .widgets import FAMILIES, T, animate
 
 
 def font(size, bold=True):
     item = QFont()
-    item.setFamilies(["Segoe UI Variable Display", "Segoe UI", "sans-serif"])
+    item.setFamilies([*FAMILIES, "sans-serif"])
     item.setPixelSize(size)
     item.setWeight(QFont.Bold if bold else QFont.Normal)
     return item
