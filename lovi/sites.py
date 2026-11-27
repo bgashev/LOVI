@@ -75,7 +75,7 @@ class SiteDrop(QAbstractButton):
         self.setToolTip(name)
         self.setAccessibleName(name)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.NoFocus)  # иначе первая капля сама получает рамку
         self.setFixedSize(PILL + 6, HEIGHT)
 
     def move_to(self, key, target, duration, curve):
