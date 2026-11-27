@@ -1,6 +1,8 @@
-"""Обновление самой программы из релизов GitHub."""
+"""Обновление самой программы из релизов GitHub.
+
+Ходим по обычным ссылкам github.com, а не в API: у API лимит 60 запросов в час
+на один IP, а у провайдера один адрес бывает общим на многих."""
 import hashlib
-import json
 import os
 import ssl
 import subprocess
@@ -13,7 +15,8 @@ from .store import data_dir
 
 REPO = "bgashev/LOVI"
 SETUP = "LOVI-Setup.exe"
-LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES = f"https://github.com/{REPO}/releases"
+LATEST = RELEASES + "/latest"  # переадресует на страницу свежего релиза
 
 
 def enabled() -> bool:
@@ -39,29 +42,37 @@ def number(version: str) -> tuple:
     return tuple(parts)
 
 
-def pick(release: dict, current: str = __version__):
-    """Описание обновления из ответа GitHub или None, если обновляться нечем."""
+def pick(address: str, current: str = __version__):
+    """Описание обновления по адресу свежего релиза или None, если обновляться нечем."""
+    head, mark, tag = address.partition("/releases/tag/")
+    if not mark:  # релизов ещё нет
+        return None
     try:
-        tag = release["tag_name"]
         if number(tag) <= number(current):
             return None
-    except (KeyError, ValueError, AttributeError):
+    except ValueError:
         return None
-    files = {a.get("name"): a for a in release.get("assets") or []}
-    if SETUP not in files or SETUP + ".sha256" not in files:
-        return None
-    return {"version": tag.lstrip("vV"), "url": files[SETUP]["browser_download_url"],
-            "sum": files[SETUP + ".sha256"]["browser_download_url"]}
+    files = f"{RELEASES}/download/{tag}/{SETUP}"
+    return {"version": tag.lstrip("vV"), "url": files, "sum": files + ".sha256"}
 
 
 def check():
-    try:
-        with _open(LATEST) as response:
-            return pick(json.load(response))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:  # релизов ещё нет
-            return None
-        raise
+    with _open(LATEST) as response:
+        return pick(response.geturl())
+
+
+def reason(error: Exception) -> str:
+    """Настоящая причина неудачи человеческими словами."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f"GitHub ответил ошибкой {error.code}. Попробуй позже."
+    inner = getattr(error, "reason", error)
+    if isinstance(inner, ssl.SSLCertVerificationError):
+        return "Сертификат GitHub не прошёл проверку. Проверь дату, VPN, антивирус и файл hosts."
+    if isinstance(error, urllib.error.URLError) or isinstance(inner, (TimeoutError, ConnectionError)):
+        return "Нет связи с github.com. Проверь интернет или VPN."
+    if isinstance(error, PermissionError):
+        return "Windows не дал записать файл обновления. Проверь антивирус."
+    return str(error)[:160] or type(error).__name__
 
 
 def download(release: dict, report=lambda percent: None):

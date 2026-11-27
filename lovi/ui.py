@@ -1594,7 +1594,7 @@ class Window(QWidget):
             try:
                 self.bridge.release.emit(appupdate.check(), asked, "")
             except Exception as exc:
-                self.bridge.release.emit(None, asked, str(exc) or "ошибка")
+                self.bridge.release.emit(None, asked, appupdate.reason(exc))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1609,8 +1609,7 @@ class Window(QWidget):
             self.release_btn.show()
             self.app_label.setText(f"Сейчас стоит LOVI {__version__}")
         elif asked:
-            self.app_label.setText("Не получилось проверить. Есть интернет?" if error
-                                   else f"LOVI {__version__}: самая свежая")
+            self.app_label.setText(error or f"LOVI {__version__}: самая свежая")
 
     def start_upgrade(self):
         if self.upgrading or not self.release:
@@ -1629,7 +1628,7 @@ class Window(QWidget):
                     release, lambda p: self.bridge.upgrade.emit(f"Качаю обновление: {p}%", ""))
                 self.bridge.upgrade.emit("Устанавливаю…", str(path))
             except Exception as exc:
-                self.bridge.upgrade.emit(f"Не удалось обновить: {exc}", "-")
+                self.bridge.upgrade.emit(f"Не удалось обновить. {appupdate.reason(exc)}", "-")
 
         threading.Thread(target=work, daemon=True).start()
 

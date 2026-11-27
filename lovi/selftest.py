@@ -91,6 +91,7 @@ def run_selftest(report_path) -> int:
     check("probe", probe_child)
     check("window", window)
     check("https", https)
+    check("update", appupdate.check)
     with open(report_path, "w", encoding="utf-8") as file:
         json.dump(results, file, ensure_ascii=False, indent=1)
     prober.drop()
