@@ -21,6 +21,23 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
 .btn{transition:transform .25s cubic-bezier(.2,1.6,.4,1)}.btn:hover{transform:translateY(-3px) scale(1.03)}
 @media (prefers-reduced-motion:reduce){.ring,.drop,.run{animation:none}}
 </style>
+<style>
+.shot{display:block;width:100%;height:auto;filter:drop-shadow(0 30px 40px rgba(40,20,10,.22))}
+.tilt{transform:perspective(1400px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .25s ease-out}
+.stage{display:grid}.stage img{grid-area:1/1;clip-path:circle(0% at 50% 30%);transition:clip-path 0s .9s}
+.stage img.on{clip-path:circle(120% at 50% 30%);transition:clip-path .9s cubic-bezier(.7,0,.2,1);z-index:2}
+.stage img.was{z-index:1;clip-path:circle(120% at 50% 30%)}
+.tab{position:relative;overflow:hidden;min-height:48px;padding:0 24px;border-radius:24px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:700 14px Montserrat,sans-serif;cursor:pointer}
+.tab i{position:absolute;left:0;bottom:0;height:4px;width:0;background:#FF5C39}
+.tab.on{border-color:#FF5C39}.tab.on i{animation:fill 4.5s linear forwards}
+@keyframes fill{to{width:100%}}
+.js .rv{opacity:0;translate:0 60px;filter:blur(10px);transition:opacity .8s,translate .8s cubic-bezier(.2,.8,.2,1),filter .8s}
+.js .rv.in{opacity:1;translate:0 0;filter:none}
+#prog{position:fixed;left:0;top:0;height:4px;width:100%;background:#FF5C39;transform-origin:left;transform:scaleX(0);z-index:9}
+.splash{position:fixed;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid #FF5C39;pointer-events:none;z-index:9;animation:sp .7s ease-out forwards}
+@keyframes sp{to{transform:scale(6);opacity:0}}
+@media (prefers-reduced-motion:reduce){.js .rv{opacity:1;translate:0 0;filter:none;transition:none}.stage img,.stage img.on{transition:none}.splash{display:none}}
+</style>
 </head>
 <body>
 <div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
@@ -51,6 +68,12 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
     </div>
   </div>
 
+  <section class="rv" style="max-width: 984px; margin: 0 auto; padding: 100px 24px 20px; display: flex; flex-direction: column; gap: 24px">
+<h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Смотри, как ловит</h2>
+<p style="margin: 0; text-align: center; color: var(--mu); line-height: 1.6">Ссылка влетает в каплю, капля приносит файл. Это сама программа с демо-роликом.</p>
+<div class="tilt"><img class="shot" src="img/flow.webp" width="936" height="640" alt="Анимация: ссылка вставляется в LOVI и открывается окно действий"></div>
+</section>
+
   <section style="max-width: 1120px; margin: 0 auto; padding: 120px 24px 40px; display: flex; flex-direction: column; gap: 48px">
     <h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Капля камень точит.<br>И качает.</h2>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px">
@@ -59,6 +82,12 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
       <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">03</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Забирай</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Выбираешь, что сделать с файлом, и он уже на твоём компьютере.</p></div>
     </div>
   </section>
+
+  <section class="rv" id="gal" style="max-width: 984px; margin: 0 auto; padding: 80px 24px 20px; display: flex; flex-direction: column; gap: 28px">
+<h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Заглянуть внутрь</h2>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px"><button type="button" class="tab">Старт<i></i></button><button type="button" class="tab">Качество<i></i></button><button type="button" class="tab">Тёмная тема<i></i></button><button type="button" class="tab">Настройки<i></i></button></div>
+<div class="tilt"><div class="stage"><img class="shot" src="img/home.webp" width="936" height="640" alt="Стартовый экран: капля и поле ссылки"><img class="shot" src="img/sheet.webp" width="936" height="640" alt="Выбор качества видео"><img class="shot" src="img/dark.webp" width="936" height="640" alt="Окно действий в тёмной теме"><img class="shot" src="img/settings.webp" width="936" height="640" alt="Настройки программы"></div></div>
+</section>
 
   <section style="max-width: 1120px; margin: 0 auto; padding: 80px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
     <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">2160p</div><h3 style="margin: 20px 0 8px; font-size: 22px">Качество без компромиссов</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">1440p и 2160p, если такое есть у самого ролика.</p></article>
@@ -80,6 +109,31 @@ function theme(dark){root.classList.toggle('dk',dark);btn.textContent=dark?'Св
 let saved=null;try{saved=localStorage.getItem('lovi-theme')}catch(e){}
 theme(saved==='dark');
 btn.onclick=()=>{const d=!root.classList.contains('dk');theme(d);try{localStorage.setItem('lovi-theme',d?'dark':'light')}catch(e){}};
+</script>
+<div id="prog" aria-hidden="true"></div>
+<script>
+(()=>{
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+if('IntersectionObserver'in window){
+  document.documentElement.classList.add('js');
+  const els=[...document.querySelectorAll('section:not(:first-of-type),article')];
+  const io=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
+  els.forEach(e=>{if(e.tagName==='SECTION'){e.classList.add('rv');io.observe(e)}});
+}
+const tabs=[...document.querySelectorAll('.tab')],pics=[...document.querySelectorAll('.stage img')];let cur=0;
+function show(n){pics.forEach((p,i)=>{p.classList.toggle('was',i===cur&&i!==n);p.classList.toggle('on',i===n)});
+  tabs.forEach((t,i)=>{t.classList.remove('on');t.setAttribute('aria-pressed',i===n)});void tabs[n].offsetWidth;tabs[n].classList.add('on');cur=n}
+tabs.forEach((t,i)=>{t.onclick=()=>show(i);t.querySelector('i').addEventListener('animationend',()=>show((i+1)%tabs.length))});
+show(0);
+const bar=document.getElementById('prog');
+addEventListener('scroll',()=>{const h=document.documentElement;bar.style.transform=`scaleX(${h.scrollTop/(h.scrollHeight-h.clientHeight||1)})`},{passive:true});
+if(calm)return;
+document.querySelectorAll('.tilt').forEach(el=>{
+  el.onpointermove=e=>{if(e.pointerType!=='mouse')return;const r=el.getBoundingClientRect();el.style.setProperty('--ry',((e.clientX-r.left)/r.width-.5)*9+'deg');el.style.setProperty('--rx',(.5-(e.clientY-r.top)/r.height)*9+'deg')};
+  el.onpointerleave=()=>{el.style.setProperty('--rx','0deg');el.style.setProperty('--ry','0deg')};
+});
+addEventListener('pointerdown',e=>{const d=document.createElement('span');d.className='splash';d.style.left=e.clientX+'px';d.style.top=e.clientY+'px';document.body.append(d);setTimeout(()=>d.remove(),700)});
+})();
 </script>
 </body>
 </html>
