@@ -38,6 +38,12 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
 @keyframes sp{to{transform:scale(6);opacity:0}}
 @media (prefers-reduced-motion:reduce){.js .rv{opacity:1;translate:0 0;filter:none;transition:none}.stage img,.stage img.on{transition:none}.splash{display:none}}
 </style>
+<style>
+.no{position:relative;display:inline-block}
+.no::after{content:"";position:absolute;left:-4%;right:-4%;top:52%;height:.12em;border-radius:1em;background:#FF5C39;transform:rotate(-4deg) scaleX(0);transform-origin:left;transition:transform .55s cubic-bezier(.7,0,.2,1)}
+.in .no::after,html:not(.js) .no::after{transform:rotate(-4deg) scaleX(1)}
+.in .no:nth-child(1)::after{transition-delay:.7s}.in .no:nth-child(2)::after{transition-delay:1.2s}.in .no:nth-child(3)::after{transition-delay:1.7s}
+</style>
 </head>
 <body>
 <div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
@@ -58,7 +64,7 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
     <h1 style="margin: 0; font-size: clamp(40px, 8vw, 92px); line-height: 1.02; font-weight: 900; letter-spacing: -.03em">Кинул ссылку.<br><span style="color: #FF5C39">Поймал файл.</span></h1>
     <p style="margin: 0; max-width: 34rem; font-size: 19px; line-height: 1.6; color: var(--mu)">Видео и фото из соцсетей прямо на твой компьютер. Одно поле, одна капля и никаких лишних кнопок.</p>
     <a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a>
-    <span style="font-size: 13px; color: var(--mu)">Windows 10 / 11, 64 бита. Ничего больше ставить не нужно.</span>
+    <span style="font-size: 13px; color: var(--mu)">Бесплатно и без рекламы. Windows 10 / 11, 64 бита.</span>
   </section>
 
   <div style="background: #FF5C39; color: #1D1B18; padding: 20px 0; transform: rotate(-2deg) scale(1.04); white-space: nowrap">
@@ -94,6 +100,12 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
     <article class="btn" style="padding: 36px; border-radius: 36px; background: #1D1B18; color: #F4F0E9"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">@</div><h3 style="margin: 20px 0 8px; font-size: 22px">Целые профили</h3><p style="margin: 0; line-height: 1.6; color: #ADA59A">Instagram: публикации, хайлайты, аватар. TikTok: видео, истории, аватар.</p></article>
     <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="width: 64px; height: 64px; border-radius: 0 50% 50% 50%; transform: rotate(45deg); background: #FF5C39"></div><h3 style="margin: 20px 0 8px; font-size: 22px">Вход внутри LOVI</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Если площадка просит авторизацию, входишь во встроенном браузере. Куки лежат на твоём ПК.</p></article>
   </section>
+
+  <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 80px; display: flex; flex-direction: column; align-items: center; gap: 32px; text-align: center">
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 48px; font-size: clamp(30px, 5.5vw, 60px); font-weight: 900; color: var(--mu)"><span class="no">Реклама</span><span class="no">Подписки</span><span class="no">Pro-версия</span></div>
+<h2 style="margin: 0; font-size: clamp(30px, 5vw, 52px); line-height: 1.2; font-weight: 900">Никакой рекламы.<br><span style="color: #FF5C39">Никаких платных функций.</span></h2>
+<p style="margin: 0; line-height: 1.6; color: var(--mu)">Всё, что умеет LOVI, доступно сразу и бесплатно.</p>
+</section>
 
   <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px">
     <div style="border-radius: 48px; background: #FF5C39; color: #1D1B18; padding: 72px 24px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center">
