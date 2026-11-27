@@ -1,12 +1,51 @@
 """Настройки «Рельса»: разделы слева, один раздел крупно справа."""
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QVBoxLayout, QWidget)
+import math
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect, QVBoxLayout,
+                               QWidget)
 
 from .depth import IconButton, icon_path
+from .livebutton import LiveButton
 from .widgets import T, animate, label, window_shape
 
 STEP, SIZE = 72, 58
+OPEN_MS, CLOSE_MS = 720, 480  # «Точка»
+
+
+def _part(t, a, b):
+    return max(0.0, min(1.0, (t - a) / (b - a)))
+
+
+def _smooth(t):
+    return 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2
+
+
+def _out(t):
+    return 1 - (1 - t) ** 3
+
+
+def _mix(a, b, k):
+    return a + (b - a) * k
+
+
+class GearButton(LiveButton):
+    """Шестерёнка спокойно доворачивается под курсором."""
+
+    def __init__(self, tip, size=34):
+        super().__init__("gear", tip, size)
+
+    def paint_icon(self, p, center):
+        p.save()
+        p.translate(center)
+        p.rotate(45 * self.hover)
+        p.scale(20 / 24, 20 / 24)
+        p.translate(-12, -12)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["fg"]), 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(icon_path("gear"))
+        p.restore()
 
 
 class RailButton(QAbstractButton):
@@ -134,12 +173,14 @@ class Sun(QWidget):
 
 
 class RailSettings(QWidget):
-    """Окно настроек на всё окно программы, раскрывается кругом из угла."""
+    """Окно настроек на всё окно программы, вырастает из точки у шестерёнки."""
 
     def __init__(self, parent, on_close=None):
         super().__init__(parent)
         self.opened, self.progress, self.index = False, 0.0, 0
         self.anim = self.page_anim = None
+        self.icons, self.pieces = [], []  # снимки на время анимации
+        self.source = QPointF(105, 27)    # центр шестерёнки
         self.on_close = on_close
         self.pages = []
         self.rail = Rail(self)
@@ -170,17 +211,25 @@ class RailSettings(QWidget):
     def stage(self):
         return self.rect().adjusted(128, 24, -24, -24)
 
-    def show_page(self, index):
-        self.index = index
-        self.rail.select(index)
+    def settle(self):
+        """Останавливает перелистывание и ставит раздел ровно на место."""
         if self.page_anim:
             try:
                 self.page_anim.stop()
             except RuntimeError:  # уже отыграла и удалена
                 pass
+            self.page_anim = None
         for i, page in enumerate(self.pages):
-            page.setVisible(i == index)
+            page.setVisible(i == self.index)
             page.setGraphicsEffect(None)
+        self.pages[self.index].setGeometry(self.stage())
+
+    def show_page(self, index):
+        if self.pieces:  # настройки ещё выезжают
+            return
+        self.index = index
+        self.rail.select(index)
+        self.settle()
         page = self.pages[index]
         effect = QGraphicsOpacityEffect(page)
         effect.setOpacity(0)
@@ -202,49 +251,83 @@ class RailSettings(QWidget):
         if opened == self.opened:
             return
         self.opened = opened
-        if opened:
-            self.setGeometry(self.parentWidget().rect())
-            self.show_page(0)
-            self.show()
-            self.raise_()
-            self.setFocus()
         if self.anim:
             self.anim.stop()
+        if not self.pieces:  # иначе передумали на полпути: снимки уже есть
+            if opened:
+                self.setGeometry(self.parentWidget().rect())
+                self.index = 0
+                self.rail.select(0)
+                self.rail.anim.stop()
+                self.rail.pos_ = 0.0
+                self.show()
+                self.raise_()
+            self.snapshot()
+        if opened:
+            self.setFocus()
+        goal = 1.0 if opened else 0.0
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(float(self.progress))
-        self.anim.setEndValue(1.0 if opened else 0.0)
-        self.anim.setDuration(520)
-        self.anim.setEasingCurve(QEasingCurve.InOutCubic)
-        self.anim.valueChanged.connect(self._reveal)
+        self.anim.setEndValue(goal)
+        self.anim.setDuration(max(1, int((OPEN_MS if opened else CLOSE_MS)
+                                         * abs(goal - self.progress))))
+        self.anim.valueChanged.connect(self._step)
         self.anim.finished.connect(self._finished)
-        self._reveal(self.progress)
         self.anim.start()
         if not opened and self.on_close:
             self.on_close()
 
-    def _reveal(self, value):
+    def _picture(self, widget):
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap(round(widget.width() * ratio), round(widget.height() * ratio))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        widget.render(pix, QPoint(), QRegion(), QWidget.DrawChildren)
+        return QPointF(widget.mapTo(self, QPoint(0, 0))), pix
+
+    def snapshot(self):
+        """Снимает кнопки и раздел, а сами их прячет: дальше рисуем только снимки."""
+        self.settle()
+        self.rail.show()
+        self.close_btn.show()
+        QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+        page = self.pages[self.index]
+        page.layout().activate()
+        self.icons = [self._picture(item) for item in self.rail.buttons]
+        items = [w for w in page.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+                 if not (w.isHidden() and w.testAttribute(Qt.WA_WState_ExplicitShowHide))
+                 and w.width() and w.height()]
+        rows = sorted({w.y() for w in items})
+        self.pieces = [(rows.index(w.y()), *self._picture(w)) for w in items]
+        self.pieces.append((0, *self._picture(self.close_btn)))
+        for widget in (self.rail, self.close_btn, page):
+            widget.hide()
+
+    def _step(self, value):
         self.progress = value
-        if value >= .999:
-            self.clearMask()
-            return
-        radius = max(1, int(value * (self.width() ** 2 + self.height() ** 2) ** .5))
-        x, y = 105, 27  # шестерёнка
-        self.setMask(QRegion(x - radius, y - radius, radius * 2, radius * 2, QRegion.Ellipse))
+        self.update()
 
     def _finished(self):
+        self.icons, self.pieces = [], []
         if self.opened:
-            self.clearMask()
+            self.progress = 1.0
+            self.rail.show()
+            self.close_btn.show()
+            self.settle()
+            self.close_btn.raise_()
         else:
+            self.progress = 0.0
             self.hide()
+        self.update()
 
     def resizeEvent(self, _):
         self.rail.setGeometry(16, 64, 84, self.height() - 80)
         self.close_btn.move(self.width() - 64, 60)
         for page in self.pages:
             page.setGeometry(self.stage())
-        if self.opened:
-            self.progress = 1.0
-            self.clearMask()
+        if self.pieces:  # окно изменили на ходу: доводим анимацию сразу
+            self.anim.stop()
+            self._finished()
 
     def keyPressEvent(self, event):
         # клавиши не должны доходить до главного экрана (иначе Ctrl+V начнёт загрузку)
@@ -257,4 +340,52 @@ class RailSettings(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(window_shape(self.rect()), QColor(T["bg"]))
+        shape = window_shape(self.rect())
+        if not self.pieces:
+            p.fillPath(shape, QColor(T["bg"]))
+            return
+        t = self.progress
+        p.setClipPath(shape)
+        back = QColor(T["bg"])
+        back.setAlphaF(_out(_part(t, 0, .4)))
+        p.fillPath(shape, back)
+        self.paint_dot(p, t)
+        for index, (at, pix) in enumerate(self.icons):
+            k = _out(_part(t, .45 + index * .07, .75 + index * .07))
+            if k > 0:
+                p.setOpacity(k)
+                p.drawPixmap(at + QPointF(0, 8 * (1 - k)), pix)
+        appear = _part(t, .5, 1)
+        for row, at, pix in self.pieces:  # раздел поднимается строка за строкой
+            k = _out(max(0.0, min(1.0, appear * 1.8 - min(row, 3) * .25)))
+            if k > 0:
+                p.setOpacity(k)
+                p.drawPixmap(at + QPointF(0, 14 * (1 - k)), pix)
+
+    def paint_dot(self, p, t):
+        """Точка летит от шестерёнки к разделу, и из неё вытягивается колонка."""
+        rail = QRectF(self.rail.geometry())
+        goal = QPointF(rail.center().x(),
+                       rail.top() + self.rail.top() + self.rail.pos_ * STEP + SIZE / 2)
+        grow = _smooth(_part(t, .38, .75))
+        p.setPen(Qt.NoPen)
+        if grow > 0:
+            start = QRectF(goal.x() - SIZE / 2, goal.y() - SIZE / 2, SIZE, SIZE)
+            column = QRectF(_mix(start.x(), rail.x(), grow), _mix(start.y(), rail.y(), grow),
+                            _mix(start.width(), rail.width(), grow),
+                            _mix(start.height(), rail.height(), grow))
+            p.setOpacity(min(1.0, grow * 3))
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(column, column.width() / 2, column.width() / 2)
+        m = _smooth(_part(t, 0, .42))
+        way = goal - self.source
+        stretch = math.sin(math.pi * m)
+        radius = _mix(7, SIZE / 2, m)
+        p.save()
+        p.setOpacity(_part(t, 0, .08))
+        p.translate(self.source.x() + way.x() * m, self.source.y() + way.y() * m * m)
+        p.rotate(math.degrees(math.atan2(way.y(), way.x())) - 90)
+        p.scale(1 - .25 * stretch, 1 + .7 * stretch)  # капля вытягивается по ходу
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(QPointF(0, 0), radius, radius)
+        p.restore()

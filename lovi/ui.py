@@ -23,7 +23,7 @@ from .frame import Drops, Edge, make_grips, place_grips
 from .intro import Intro
 from .outro import Outro
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
-from .rail import RailSettings, Sun
+from .rail import GearButton, RailSettings, Sun
 from .sites import SiteGrid
 from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
@@ -237,7 +237,7 @@ class Window(QWidget):
         self.theme_btn = ThemeButton("Сменить тему", 34)
         self.theme_drop, self.drop_theme = None, False
         self.hist_btn = ListButton("Улов", 34)
-        self.gear_btn = IconButton("gear", "Настройки", 34)
+        self.gear_btn = GearButton("Настройки", 34)
         for item, slot in ((self.theme_btn, self.toggle_theme), (self.hist_btn, self.toggle_drawer),
                            (self.gear_btn, self.toggle_settings)):
             item.setParent(self)
