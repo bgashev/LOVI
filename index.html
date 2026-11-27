@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOVI — видео и фото из соцсетей</title>
+<meta name="description" content="Программа для Windows: скачивает видео и фото из соцсетей прямо на компьютер.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='64' fill='%23F5F1EA'/%3E%3Ccircle cx='128' cy='128' r='76' fill='none' stroke='%23FF5C39' stroke-width='18'/%3E%3Ccircle cx='128' cy='128' r='28' fill='%23FF5C39'/%3E%3Ccircle cx='188' cy='68' r='24' fill='%231D1B18'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;900&display=swap">
+<style>
+body{margin:0}a{color:inherit}a:hover{opacity:.82}
+.lv{--bg:#F5F1EA;--fg:#1D1B18;--mu:#625C55;--card:#FFFDF9;--line:#E2DCD2}
+.lv.dk{--bg:#161412;--fg:#F4F0E9;--mu:#ADA59A;--card:#221F1C;--line:#34302B}
+.lv{transition:background .5s,color .5s}
+.ring{position:absolute;inset:0;border-radius:50%;border:2px solid #FF5C39;opacity:0;animation:rip 3.6s cubic-bezier(.2,.6,.3,1) infinite}
+@keyframes rip{0%{transform:scale(.25);opacity:.9}100%{transform:scale(1);opacity:0}}
+.drop{animation:fall 3.6s cubic-bezier(.55,0,1,.5) infinite}
+@keyframes fall{0%{transform:translateY(-190px) rotate(45deg) scale(.7);opacity:0}15%{opacity:1}30%{transform:translateY(0) rotate(45deg) scale(1);opacity:1}38%,100%{transform:translateY(8px) rotate(45deg) scale(0);opacity:0}}
+.run{animation:slide 28s linear infinite}
+@keyframes slide{to{transform:translateX(-50%)}}
+.btn{transition:transform .25s cubic-bezier(.2,1.6,.4,1)}.btn:hover{transform:translateY(-3px) scale(1.03)}
+@media (prefers-reduced-motion:reduce){.ring,.drop,.run{animation:none}}
+</style>
+</head>
+<body>
+<div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
+  <header style="max-width: 1120px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <svg width="44" height="44" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="64" fill="#F5F1EA"/><circle cx="128" cy="128" r="76" fill="none" stroke="#FF5C39" stroke-width="18"/><circle cx="128" cy="128" r="28" fill="#FF5C39"/><circle cx="188" cy="68" r="24" fill="#1D1B18"/></svg>
+      <div style="display: flex; flex-direction: column"><span style="font-weight: 900; font-size: 22px; line-height: 1">LOVI</span><span style="font-size: 9px; font-weight: 700; letter-spacing: .32em; color: var(--mu)">DOWNLOADER</span></div>
+    </div>
+    <button id="flip" type="button" class="btn" style="min-height: 44px; padding: 0 20px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: 700 14px Montserrat, sans-serif; cursor: pointer">Тёмная тема</button>
+  </header>
+
+  <section style="max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 28px">
+    <div aria-hidden="true" style="position: relative; width: 260px; height: 260px; margin-top: 40px">
+      <div class="ring"></div><div class="ring" style="animation-delay: 1.2s"></div><div class="ring" style="animation-delay: 2.4s"></div>
+      <div class="drop" style="position: absolute; left: 93px; top: 93px; width: 74px; height: 74px; border-radius: 0 50% 50% 50%; background: #FF5C39"></div>
+      <div style="position: absolute; left: 116px; top: 116px; width: 28px; height: 28px; border-radius: 50%; background: #FF5C39"></div>
+    </div>
+    <h1 style="margin: 0; font-size: clamp(40px, 8vw, 92px); line-height: 1.02; font-weight: 900; letter-spacing: -.03em">Кинул ссылку.<br><span style="color: #FF5C39">Поймал файл.</span></h1>
+    <p style="margin: 0; max-width: 34rem; font-size: 19px; line-height: 1.6; color: var(--mu)">Видео и фото из соцсетей прямо на твой компьютер. Одно поле, одна капля и никаких лишних кнопок.</p>
+    <a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a>
+    <span style="font-size: 13px; color: var(--mu)">Windows 10 / 11, 64 бита. Ничего больше ставить не нужно.</span>
+  </section>
+
+  <div style="background: #FF5C39; color: #1D1B18; padding: 20px 0; transform: rotate(-2deg) scale(1.04); white-space: nowrap">
+    <div class="run" style="display: inline-flex; font-weight: 900; font-size: 30px">
+      <span style="padding-right: 32px">YouTube • Instagram • TikTok • VK • X • Facebook • Pinterest • Threads • Reddit • Vimeo • SoundCloud • Telegram •</span>
+      <span aria-hidden="true" style="padding-right: 32px">YouTube • Instagram • TikTok • VK • X • Facebook • Pinterest • Threads • Reddit • Vimeo • SoundCloud • Telegram •</span>
+    </div>
+  </div>
+
+  <section style="max-width: 1120px; margin: 0 auto; padding: 120px 24px 40px; display: flex; flex-direction: column; gap: 48px">
+    <h2 style="margin: 0; text-align: center; font-size: clamp(30px, 5vw, 52px); font-weight: 900; line-height: 1.15">Капля камень точит.<br>И качает.</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px">
+      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">01</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Скопируй</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Ссылку на видео, фото или профиль в любой из поддерживаемых соцсетей.</p></div>
+      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">02</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Вставь в LOVI</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">В программе на старте только капля, фраза и поле для ссылки.</p></div>
+      <div style="display: flex; flex-direction: column; gap: 12px; border-top: 3px solid #FF5C39; padding-top: 24px"><span style="font-size: 14px; font-weight: 900; color: var(--mu)">03</span><h3 style="margin: 0; font-size: 26px; font-weight: 900">Забирай</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Выбираешь, что сделать с файлом, и он уже на твоём компьютере.</p></div>
+    </div>
+  </section>
+
+  <section style="max-width: 1120px; margin: 0 auto; padding: 80px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
+    <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">2160p</div><h3 style="margin: 20px 0 8px; font-size: 22px">Качество без компромиссов</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">1440p и 2160p, если такое есть у самого ролика.</p></article>
+    <article class="btn" style="padding: 36px; border-radius: 36px; background: #1D1B18; color: #F4F0E9"><div style="font-size: 64px; font-weight: 900; color: #FF5C39; line-height: 1">@</div><h3 style="margin: 20px 0 8px; font-size: 22px">Целые профили</h3><p style="margin: 0; line-height: 1.6; color: #ADA59A">Instagram: публикации, хайлайты, аватар. TikTok: видео, истории, аватар.</p></article>
+    <article class="btn" style="padding: 36px; border-radius: 36px; background: var(--card); border: 1px solid var(--line)"><div style="width: 64px; height: 64px; border-radius: 0 50% 50% 50%; transform: rotate(45deg); background: #FF5C39"></div><h3 style="margin: 20px 0 8px; font-size: 22px">Вход внутри LOVI</h3><p style="margin: 0; line-height: 1.6; color: var(--mu)">Если площадка просит авторизацию, входишь во встроенном браузере. Куки лежат на твоём ПК.</p></article>
+  </section>
+
+  <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px">
+    <div style="border-radius: 48px; background: #FF5C39; color: #1D1B18; padding: 72px 24px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center">
+      <h2 style="margin: 0; font-size: clamp(34px, 6vw, 68px); font-weight: 900; line-height: 1.08">Пора ловить.<br>Ставь LOVI.</h2>
+      <a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a>
+    </div>
+  </section>
+  <footer style="padding: 0 24px 40px; text-align: center; font-size: 13px; color: var(--mu)">LOVI by BGASHEV</footer>
+</div>
+<script>
+const root=document.getElementById('lv'),btn=document.getElementById('flip');
+function theme(dark){root.classList.toggle('dk',dark);btn.textContent=dark?'Светлая тема':'Тёмная тема';}
+let saved=null;try{saved=localStorage.getItem('lovi-theme')}catch(e){}
+theme(saved==='dark');
+btn.onclick=()=>{const d=!root.classList.contains('dk');theme(d);try{localStorage.setItem('lovi-theme',d?'dark':'light')}catch(e){}};
+</script>
+</body>
+</html>
