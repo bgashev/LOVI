@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>LOVI — лови видео и фото</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght@8..144,25..151,100..1000&display=swap">
+<style>
+:root{--bg:#EFEBE2;--fg:#141311;--o:#FF5C39;--ln:rgba(20,19,17,.2);--p:clamp(16px,4vw,56px)}
+body.inv{--bg:#141311;--fg:#EFEBE2;--ln:rgba(239,235,226,.2)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--fg);font:500 17px/1.5 "Roboto Flex",Arial,sans-serif;overflow-x:clip;transition:background .5s,color .5s}
+body::before{content:"";position:fixed;inset:0 var(--p);pointer-events:none;background:repeating-linear-gradient(90deg,var(--ln) 0 1px,transparent 1px calc(100%/6));border-right:1px solid var(--ln)}
+section,header,footer{position:relative;padding:0 var(--p)}
+a{color:inherit;text-decoration:none}button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:2px solid var(--fg);min-height:72px;font-weight:800}
+.hero{min-height:calc(100svh - 72px);display:flex;flex-direction:column;justify-content:space-between;padding-top:24px;padding-bottom:32px;gap:32px}
+.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;font-size:13px;text-transform:uppercase;letter-spacing:.08em}
+h1{font-size:clamp(72px,min(22vw,25svh),340px);line-height:1;text-transform:uppercase;white-space:nowrap}
+.line{display:block;height:1.04em}
+.line span{display:inline-block;transform-origin:left}
+.line i{font-style:normal;display:inline-block}
+.sun{position:absolute;right:8vw;top:12%;width:clamp(110px,22vw,320px);aspect-ratio:1;border-radius:50%;background:var(--o);z-index:-1;transition:border-radius .6s}
+.cta{display:flex;flex-wrap:wrap;gap:0;align-items:stretch;border-top:2px solid var(--fg);border-bottom:2px solid var(--fg)}
+.cta p{flex:1 1 280px;padding:20px 20px 20px 0;max-width:30rem}
+.btn{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:32px;min-height:80px;padding:0 32px;font-weight:900;font-size:20px;text-transform:uppercase;isolation:isolate}
+.btn::before{content:"";position:absolute;inset:0;background:var(--fg);transform:scaleY(0);transform-origin:bottom;transition:transform .45s cubic-bezier(.8,0,.1,1);z-index:-1}
+a.btn{background:var(--o);color:#141311;flex:1 1 320px;transition:color .3s}a.btn:hover{color:var(--bg)}a.btn:hover::before{transform:scaleY(1)}
+.macbox{position:relative;display:flex;flex:0 1 300px;flex-direction:column}
+.mac{cursor:default;opacity:.55;flex:1}
+.how{position:absolute;left:0;right:0;top:100%;min-height:52px;background:var(--fg);color:var(--bg);font-weight:800;clip-path:inset(0 0 100% 0);visibility:hidden;transition:clip-path .4s cubic-bezier(.8,0,.1,1),visibility .4s;z-index:5}
+.macbox:hover .how,.macbox:focus-within .how{clip-path:inset(0);visibility:visible}
+@media(hover:none){.macbox{margin-bottom:52px}.how{clip-path:none;visibility:visible}}
+.tick{background:var(--fg);color:var(--bg);overflow:hidden;white-space:nowrap;padding:14px 0;font-weight:900;font-size:clamp(28px,5vw,64px);text-transform:uppercase}
+.tick div{display:inline-block;will-change:transform}.tick b{color:var(--o)}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;border-bottom:2px solid var(--fg);padding:120px 0 16px;margin-bottom:40px}
+h2{font-size:clamp(40px,8vw,120px);line-height:.9;font-weight:1000;font-stretch:75%;text-transform:uppercase}
+.num{font-weight:900;color:var(--o);font-size:24px;white-space:nowrap}
+.shot{display:block;width:100%;height:auto;filter:drop-shadow(18px 18px 0 var(--o))}
+.film{max-width:1100px;margin:0 auto}
+.pin{height:320vh;padding:0}.stick{position:sticky;top:0;height:100svh;display:flex;flex-direction:column;justify-content:center;gap:32px;overflow:hidden}
+.stick h2{padding:0 var(--p)}
+.track{display:flex;gap:6vw;padding:0 var(--p);width:max-content}
+.track figure{width:min(78vw,90svh,1000px)}
+figcaption{display:flex;gap:16px;padding-top:32px;font-weight:900;text-transform:uppercase;font-size:20px}figcaption span{color:var(--o)}
+.k{display:flex;justify-content:center;align-items:center;font-size:44vw;line-height:.85;font-weight:1000;letter-spacing:-.04em;padding-top:80px;will-change:font-variation-settings}
+.k em{font-style:normal;color:var(--o)}
+.sub{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));border-top:2px solid var(--fg)}
+.sub div{padding:24px 24px 24px 0}.sub h3{font-size:26px;font-weight:900;text-transform:uppercase;margin-bottom:8px}
+.rows li{list-style:none;position:relative;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--fg);padding:10px 0;font-size:clamp(34px,6vw,84px);font-weight:900;text-transform:uppercase;isolation:isolate;transition:padding .35s,color .35s}
+.rows li::before{content:"";position:absolute;inset:0;background:var(--o);transform:scaleX(0);transform-origin:left;transition:transform .45s cubic-bezier(.8,0,.1,1);z-index:-1}
+.rows li:hover{padding-left:24px;padding-right:24px;color:#141311}.rows li:hover::before{transform:scaleX(1)}
+.rows small{font-size:14px}
+.no div{position:relative;width:max-content;max-width:100%;font-size:clamp(40px,11vw,180px);line-height:1;font-weight:1000;font-stretch:70%;text-transform:uppercase}
+.no div::after{content:"";position:absolute;left:0;right:0;top:46%;height:.13em;background:var(--o);transform:scaleX(0);transform-origin:left;transition:transform .6s cubic-bezier(.8,0,.1,1)}
+.no.in div::after{transform:scaleX(1)}.no.in div:nth-child(2)::after{transition-delay:.25s}.no.in div:nth-child(3)::after{transition-delay:.5s}
+.final{margin-top:140px;background:var(--o);color:#141311;padding-top:80px;padding-bottom:140px}
+.final h2{font-size:clamp(64px,17vw,280px);margin-bottom:40px}
+.final .cta{border-color:#141311}.final a.btn{background:#141311;color:#EFEBE2}.final a.btn::before{background:#EFEBE2}.final a.btn:hover{color:#141311}
+footer{display:flex;justify-content:space-between;padding-top:24px;padding-bottom:24px;font-weight:800;font-size:13px;text-transform:uppercase}
+.rv{clip-path:inset(0 0 100% 0);translate:0 40px;transition:clip-path .9s cubic-bezier(.8,0,.1,1),translate .9s}.rv.in{clip-path:inset(-10% -10%);translate:0 0}
+#cur{position:fixed;left:0;top:0;width:28px;height:28px;margin:-14px;border-radius:50%;background:#fff;mix-blend-mode:difference;pointer-events:none;z-index:20;display:none;transition:width .25s,height .25s,margin .25s}
+#cur.big{width:90px;height:90px;margin:-45px}
+.curtain{position:fixed;inset:0;display:flex;pointer-events:none;z-index:30}
+.curtain i{flex:1;background:var(--o);animation:up .8s cubic-bezier(.8,0,.1,1) forwards}
+.curtain i:nth-child(2){animation-delay:.07s}.curtain i:nth-child(3){animation-delay:.14s}.curtain i:nth-child(4){animation-delay:.21s}.curtain i:nth-child(5){animation-delay:.28s}.curtain i:nth-child(6){animation-delay:.35s}
+@keyframes up{to{transform:translateY(-101%)}}
+dialog{margin:auto;width:min(480px,calc(100vw - 32px));max-height:calc(100svh - 32px);padding:32px;border:3px solid #141311;background:#EFEBE2;color:#141311;box-shadow:14px 14px 0 var(--o)}
+dialog[open]{animation:op .5s cubic-bezier(.8,0,.1,1)}@keyframes op{from{clip-path:inset(50% 0)}to{clip-path:inset(-10%)}}
+dialog::backdrop{background:rgba(20,19,17,.75)}
+dialog h3{font-size:30px;font-weight:1000;text-transform:uppercase;line-height:1}dialog small{display:block;margin:8px 0 16px}
+dialog li{list-style:none;display:flex;gap:18px;padding:14px 0;border-top:2px solid #141311;font-size:14px}
+dialog li>b{font-size:38px;line-height:1;color:var(--o);min-width:28px}dialog li strong{display:block;font-size:17px}
+dialog form button{width:100%;min-height:56px;background:#141311;color:#EFEBE2;font-weight:900;text-transform:uppercase}
+@media(max-width:760px),(prefers-reduced-motion:reduce){.pin{height:auto!important}.stick{position:static;height:auto;overflow:visible;padding-top:100px}.track{flex-direction:column;width:auto;transform:none!important;gap:56px}.track figure{width:100%}}
+@media(max-width:600px){.meta{grid-template-columns:1fr}.macbox{flex-basis:100%}.sun{top:18%}}
+@media(prefers-reduced-motion:reduce){.curtain,#cur{display:none!important}.rv{clip-path:none;translate:0}.no div::after{transform:scaleX(1)}}
+</style>
+</head>
+<body>
+<div class="curtain" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="cur" aria-hidden="true"></div>
+<header class="bar"><span>LOVI®</span><span>Downloader</span><button type="button" id="inv">◐ Инверсия</button></header>
+<main>
+<section class="hero">
+  <div class="sun" aria-hidden="true"></div>
+  <div class="meta"><span>№ 01 — загрузчик</span><span>Видео и фото из соцсетей</span><span>Windows 10 / 11</span></div>
+  <h1 aria-label="Лови файл"><span class="line" aria-hidden="true"><span>Лови</span></span><span class="line" aria-hidden="true"><span>файл</span></span></h1>
+  <div class="cta"><p>Кинул ссылку в программу, поймал файл. Бесплатно, без рекламы и лишних кнопок.</p>
+    <a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows <span>↓</span></a>
+    <span class="macbox" tabindex="0"><button type="button" class="btn mac" disabled>Для Mac <small>скоро</small></button><button type="button" class="how">Как установить →</button></span>
+  </div>
+</section>
+<div class="tick" aria-label="YouTube, Instagram, TikTok, VK, X, Facebook, Pinterest, Threads, Reddit, Vimeo, SoundCloud, Telegram"><div id="tick" aria-hidden="true"></div></div>
+<section><div class="head"><h2>Смотри,<br>как ловит</h2><span class="num">02</span></div>
+  <div class="film rv"><img class="shot" src="../img/flow.webp?v=2" width="936" height="640" alt="LOVI: ссылка, выбор качества, загрузка и готовый файл"></div>
+  <p style="max-width:34rem;margin-top:48px">Ссылка влетает в каплю, ты выбираешь качество, файл уже у тебя. Это сама программа с демо-роликом.</p>
+</section>
+<section class="pin" id="pin"><div class="stick"><h2>Внутри</h2><div class="track" id="track">
+  <figure><img class="shot" src="../img/home.webp?v=2" width="936" height="640" alt="Стартовый экран"><figcaption><span>A</span>Капля и поле</figcaption></figure>
+  <figure><img class="shot" src="../img/sheet.webp?v=2" width="936" height="640" alt="Выбор качества"><figcaption><span>B</span>Выбор качества</figcaption></figure>
+  <figure><img class="shot" src="../img/dark.webp?v=2" width="936" height="640" alt="Тёмная тема"><figcaption><span>C</span>Тёмная тема</figcaption></figure>
+  <figure><img class="shot" src="../img/settings.webp" width="936" height="640" alt="Настройки"><figcaption><span>D</span>Настройки</figcaption></figure>
+</div></div></section>
+<section><div class="k" id="k" aria-label="8K">8<em>K</em></div>
+  <div class="sub"><div><h3>До 4320p</h3><p>Берём максимум, который есть у самого ролика. 4K и 1440p тоже на месте.</p></div><div><h3>Целые профили</h3><p>Instagram: публикации, хайлайты, аватар. TikTok: видео, истории, аватар.</p></div><div><h3>Вход внутри</h3><p>Если площадка просит авторизацию, входишь во встроенном браузере. Куки лежат на твоём ПК.</p></div></div>
+</section>
+<section><div class="head"><h2>Три<br>движения</h2><span class="num">03</span></div>
+  <ol class="rows"><li>Скопируй <small>ссылку</small></li><li>Вставь <small>в LOVI</small></li><li>Забирай <small>файл</small></li></ol>
+</section>
+<section><div class="head"><h2>Чего тут<br>нет</h2><span class="num">04</span></div>
+  <div class="no" id="no"><div>Рекламы</div><div>Подписок</div><div>Pro-версии</div></div>
+  <p style="margin-top:32px;font-size:22px;font-weight:800">Никакой рекламы и никаких платных функций.</p>
+</section>
+<section class="final"><h2>Пора<br>ловить</h2>
+  <div class="cta"><p>Всё, что умеет LOVI, доступно сразу.</p>
+    <a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать LOVI <span>↓</span></a>
+    <span class="macbox" tabindex="0"><button type="button" class="btn mac" disabled>Для Mac <small>скоро</small></button><button type="button" class="how">Как установить →</button></span>
+  </div>
+</section>
+</main>
+<footer><span>LOVI by BGASHEV</span><a href="#">Наверх ↑</a></footer>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt">Установка на macOS</h3><small>Версия для Mac ещё не вышла. Так будет выглядеть установка, шаги могут измениться.</small>
+<ol><li><b>1</b><div><strong>Скачай файл</strong>LOVI.dmg появится в «Загрузках».</div></li><li><b>2</b><div><strong>Перетащи LOVI</strong>Открой файл и перенеси значок в «Программы».</div></li><li><b>3</b><div><strong>Запусти</strong>Открой LOVI из «Программ».</div></li><li><b>4</b><div><strong>Если Mac не пускает</strong>«Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</div></li></ol>
+<form method="dialog"><button>Понятно</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,fine=matchMedia('(pointer:fine)').matches;
+let mx=-999,my=-999,moved=0;
+const lines=$$('.line>span').map(el=>{const ch=[...el.textContent].map(c=>{const i=document.createElement('i');i.textContent=c;return i});el.replaceChildren(...ch);return{el,ch,w:ch.map(()=>0)}});
+const names='YouTube · Instagram · TikTok · VK · X · Facebook · Pinterest · Threads · Reddit · Vimeo · SoundCloud · Telegram · '.replace(/·/g,'<b>●</b>');
+const tick=$('#tick');tick.innerHTML='<span>'+names+'</span><span>'+names+'</span>';
+const pin=$('#pin'),track=$('#track'),k=$('#k'),sun=$('.sun'),cur=$('#cur'),hero=$('.hero');
+let tx=0,speed=1,last=scrollY;
+function frame(t){
+  if(hero.getBoundingClientRect().bottom>0){
+    lines.forEach((l,n)=>{
+      l.ch.forEach((c,i)=>{const r=c.getBoundingClientRect();
+        let f=t-moved<2500?Math.max(0,1-Math.hypot(mx-(r.left+r.width/2),(my-(r.top+r.height/2))*.8)/(innerWidth*.28)):Math.max(0,Math.sin(t/600-i*.8-n*1.6))*.9;
+        if(calm)f=.4;
+        l.w[i]+=(f-l.w[i])*.14;const v=l.w[i];
+        c.style.fontVariationSettings=`"wght" ${350+650*v},"wdth" ${50+100*v},"opsz" 144`});
+      const room=l.el.parentElement.clientWidth;l.el.style.transform=`scaleX(${room/(l.el.offsetWidth||room)})`;
+    });
+    if(!calm)sun.style.transform=`translate(${fine&&mx>0?(mx/innerWidth-.5)*-60:0}px,${scrollY*.35}px) scale(${1+Math.sin(t/900)*.04})`;
+  }
+  const d=scrollY-last;last=scrollY;speed+=((1+Math.min(14,Math.abs(d)*.35))-speed)*.08;
+  if(!calm){const half=tick.firstChild.offsetWidth;tx=(tx-speed*1.1)%(half||1);tick.style.transform=`translateX(${tx}px) skewX(${Math.max(-12,Math.min(12,-d*.3))}deg)`}
+  if(!calm&&innerWidth>760){const r=pin.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/(r.height-innerHeight)));track.style.transform=`translateX(${-p*Math.max(0,track.scrollWidth-innerWidth)}px)`}
+  const q=k.getBoundingClientRect(),s=Math.min(1,Math.max(0,(innerHeight-q.top)/(innerHeight*.9)));
+  k.style.fontVariationSettings=`"wght" ${200+800*s},"wdth" ${35+70*s},"opsz" 144`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY;moved=performance.now();if(fine&&!calm&&!$('#dlg').open){cur.style.display='block';cur.style.transform=`translate(${mx}px,${my}px)`;cur.classList.toggle('big',!!e.target.closest('a,button,li,h1'))}});
+document.documentElement.addEventListener('pointerleave',()=>cur.style.display='none');
+const io=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.25});
+io.observe($('#no'));
+const film=$('.film'),fo=new IntersectionObserver(l=>{if(l[0].isIntersecting){film.classList.add('in');fo.disconnect()}});fo.observe(film.parentElement);
+$('#inv').onclick=()=>{const on=document.body.classList.toggle('inv');try{localStorage.setItem('lovi-inv',on?1:'')}catch(e){}};
+try{if(localStorage.getItem('lovi-inv'))document.body.classList.add('inv')}catch(e){}
+const dlg=$('#dlg');$$('.how').forEach(b=>b.onclick=()=>{b.blur();cur.style.display='none';dlg.showModal()});
+dlg.onclick=e=>{const r=dlg.getBoundingClientRect();if(e.target===dlg&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dlg.close()};
+</script>
+</body>
+</html>
