@@ -7,7 +7,7 @@ from .store import data_dir
 SITES = [
     ("Instagram", "https://www.instagram.com/accounts/login/", ("instagram.com",), "sessionid"),
     ("TikTok", "https://www.tiktok.com/login", ("tiktok.com",), "sessionid"),
-    ("VK", "https://vk.com/", ("vk.com", "vk.ru"), "remixsid"),
+    ("VK", "https://m.vk.com/", ("vk.com", "vk.ru"), "remixsid"),
     ("X", "https://x.com/i/flow/login", ("x.com", "twitter.com"), "auth_token"),
     ("Facebook", "https://www.facebook.com/login/", ("facebook.com",), "c_user"),
     ("Pinterest", "https://www.pinterest.com/login/", ("pinterest.com",), "_auth"),
