@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>LOVI — 4 варианта</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@200;300;500;900&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--o:#FF5C39;--bg:#F5F1EA;--fg:#1D1B18}
+body{height:100svh;overflow:hidden;font:500 15px/1.6 Montserrat,sans-serif;background:var(--bg);color:var(--fg);transition:background .5s,color .5s}
+body.dk{--bg:#12100F;--fg:#F4F0E9}
+header{position:fixed;z-index:20;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:28px clamp(20px,5vw,64px);pointer-events:none;font-weight:900;font-size:19px;letter-spacing:.14em}
+header span{font-weight:500;font-size:12px;letter-spacing:.04em;opacity:.65}
+nav{position:fixed;z-index:20;bottom:18px;left:50%;translate:-50% 0;display:flex;gap:4px;padding:5px;border-radius:40px;background:var(--fg);white-space:nowrap}
+nav button{min-width:44px;min-height:40px;padding:0 16px;border:0;border-radius:30px;background:none;color:var(--bg);font:500 13px Montserrat,sans-serif;cursor:pointer}
+nav button[aria-pressed=true]{background:var(--o);color:#1D1B18}
+@media(max-width:620px){nav em{display:none}}nav em{font-style:normal}
+.scene{position:fixed;inset:0;display:none}.scene.on{display:block;animation:in .7s ease}@keyframes in{from{opacity:0}}
+.foot{position:absolute;left:0;right:0;bottom:92px;z-index:5;display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center;padding:0 20px}
+h1{font-weight:200;font-size:clamp(24px,3.6vw,46px);line-height:1.25;letter-spacing:-.01em}h1 b{font-weight:900}
+.dl{display:flex;gap:28px;flex-wrap:wrap;justify-content:center}
+.dl a{color:inherit;text-decoration:none;font-weight:500;padding:10px 0;background:linear-gradient(var(--o),var(--o)) left bottom/100% 2px no-repeat;transition:background-size .35s,color .35s}
+.dl a:hover{background-size:100% 100%;color:#1D1B18}
+canvas,#str{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#str path{fill:none;stroke:var(--fg);stroke-width:1.5}#str circle{fill:var(--o)}
+.chip{position:absolute;z-index:4;translate:-50% -50%;padding:8px 18px;border-radius:30px;background:var(--o);color:#1D1B18;font-weight:900;font-size:13px;pointer-events:none}
+.hint{position:absolute;left:0;right:0;top:92px;text-align:center;font-size:12px;opacity:.6;pointer-events:none}
+.big{position:absolute;inset:0 0 120px;display:grid;place-items:center;font-weight:900;font-size:min(30vw,44svh);letter-spacing:-.07em;user-select:none}
+#lens{position:absolute;inset:0;z-index:3;background:#1D1B18;display:grid;place-items:center;padding-bottom:120px;clip-path:circle(0 at 50% 40%);pointer-events:none}
+#lens img{width:min(900px,92vw,100svh);height:auto}
+#s2{cursor:crosshair;touch-action:none}
+#s4{overflow-y:auto}.track{height:330svh}.pin{position:sticky;top:0;height:100svh;overflow:hidden}
+#shape{position:absolute;left:50%;top:46%;translate:-50% -50%;background:var(--o);overflow:hidden}
+#shape img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#F5F1EA}
+.say{position:absolute;left:0;right:0;top:104px;line-height:1.2;text-align:center;font-weight:200;font-size:clamp(24px,min(4.6vw,5.4svh),52px);padding:0 20px}
+#s4 .foot{transition:opacity .4s}
+@media(prefers-reduced-motion:reduce){.scene{animation:none!important}}
+.dl a{display:inline-flex;align-items:center;gap:9px}.dl a::before{content:'';flex:none;width:20px;height:20px;background:currentColor;order:-1;-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%273%27%20y%3D%274%27%20width%3D%2718%27%20height%3D%2713%27%20rx%3D%272%27/%3E%3Cpath%20d%3D%27M8%2021h8M12%2017v4%27/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%273%27%20y%3D%274%27%20width%3D%2718%27%20height%3D%2713%27%20rx%3D%272%27/%3E%3Cpath%20d%3D%27M8%2021h8M12%2017v4%27/%3E%3C/svg%3E") center/contain no-repeat}.dl a+a::before{-webkit-mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%275%27%20y%3D%275%27%20width%3D%2714%27%20height%3D%2710%27%20rx%3D%271.5%27/%3E%3Cpath%20d%3D%27M2%2019h20%27/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Crect%20x%3D%275%27%20y%3D%275%27%20width%3D%2714%27%20height%3D%2710%27%20rx%3D%271.5%27/%3E%3Cpath%20d%3D%27M2%2019h20%27/%3E%3C/svg%3E") center/contain no-repeat}
+</style></head><body>
+<header>LOVI<span>Windows · Mac M1+</span></header>
+
+<section class="scene" id="s1"><svg id="str" aria-hidden="true"><path/><circle r="9"/></svg><p class="hint">Оттяни струну и отпусти</p><div class="foot"><h1>Одна ссылка.<br><b>Один щелчок.</b></h1><div class="dl"></div></div></section>
+<section class="scene" id="s2"><div class="big" aria-hidden="true">лови</div><div id="lens"><img src="../img/flow.webp?v=2" width="936" height="640" alt="Программа LOVI в работе"></div><p class="hint">Веди линзой, зажми, чтобы раскрыть</p><div class="foot"><h1>Под словом — <b>программа.</b></h1><div class="dl"></div></div></section>
+<section class="scene" id="s3"><canvas></canvas><p class="hint">Разгони точки курсором, клик меняет слово</p><div class="foot"><h1 id="cap" aria-live="polite"></h1><div class="dl"></div></div></section>
+<section class="scene" id="s4"><div class="track"><div class="pin"><p class="say"></p><div id="shape"><img src="../img/flow.webp?v=2" alt="Программа LOVI в работе"></div><p class="hint">Крути вниз</p><div class="foot"><div class="dl"></div></div></div></div></section>
+
+<nav aria-label="Варианты"><button>1<em> Струна</em></button><button>2<em> Линза</em></button><button>3<em> Пыль</em></button><button>4<em> Капля</em></button></nav>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],R='https://github.com/bgashev/LOVI/releases/latest/download/';
+$$('.dl').forEach(d=>d.innerHTML=`<a href="${R}LOVI-Setup.exe">Скачать для Windows</a><a href="${R}LOVI-mac.dmg">Скачать для Mac</a>`);
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let on=1,mx=innerWidth/2,my=innerHeight*.4,moved=-1e9,down=false;
+addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY;moved=performance.now()});
+addEventListener('pointerdown',e=>{mx=e.clientX;my=e.clientY;if(!e.target.closest('a,nav')){down=true;moved=performance.now()}});
+addEventListener('pointerup',()=>down=false);addEventListener('pointercancel',()=>down=false);
+
+/* 1 струна */
+const path=$('#str path'),dot=$('#str circle');let px=0,py=0,vy=0,grab=false,idle=0;
+function chip(x,y,power){const c=document.createElement('div');c.className='chip';c.textContent=['MP4 8K','MP3','JPG'][Math.random()*3|0];c.style.left=x+'px';c.style.top=y+'px';$('#s1').append(c);const h=Math.min(y-110,90+power*1.8);c.animate([{transform:'translateY(0) scale(.3)'},{transform:`translateY(${-h}px) scale(1)`,offset:.7},{transform:`translateY(${-h-30}px)`,opacity:0}],{duration:1500,easing:'cubic-bezier(.15,.8,.3,1)'}).onfinish=()=>c.remove()}
+function s1(t,dt){const W=innerWidth,y0=innerHeight*.4;if(!px)px=W/2;
+ if(down&&(grab||Math.abs(my-y0)<110)){grab=true;px+=(mx-px)*.4;py+=(Math.max(-170,Math.min(150,my-y0))-py)*.4;vy=0;idle=t}
+ else{if(grab){grab=false;if(Math.abs(py)>25)chip(px,y0,Math.abs(py))}
+  if(t-idle>3200&&!calm){idle=t;px=W*(.3+Math.random()*.4);py=110;chip(px,y0,110)}
+  vy+=-py*.09;vy*=.93;py+=vy}
+ path.setAttribute('d',`M0 ${y0} Q ${px} ${y0+py*2} ${W} ${y0}`);dot.setAttribute('cx',px);dot.setAttribute('cy',y0+py)}
+
+/* 2 линза */
+const lens=$('#lens');let lx=mx,ly=my,lr=0;
+function s2(t){const auto=t-moved>2500&&!calm,tx=auto?innerWidth*(.5+.28*Math.sin(t/1300)):mx,ty=auto?innerHeight*(.4+.1*Math.sin(t/800)):my,base=Math.min(innerWidth,innerHeight)*.2;
+ lx+=(tx-lx)*.1;ly+=(ty-ly)*.1;lr+=((down?Math.hypot(innerWidth,innerHeight):base)-lr)*.08;lens.style.clipPath=`circle(${lr}px at ${lx}px ${ly}px)`}
+
+/* 3 пыль */
+const cv=$('canvas'),cx=cv.getContext('2d');let pts=[],word=0,since=0;
+const words=[['ЛОВИ','Видео и фото <b>из соцсетей.</b>'],['8K','Качество <b>до 4320p.</b>'],['▶','YouTube, TikTok, Instagram <b>и не только.</b>'],['0 ₸','Без рекламы <b>и платных функций.</b>']];
+function aim(){const W=innerWidth,H=innerHeight,d=Math.min(2,devicePixelRatio||1);cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);
+ const o=document.createElement('canvas');o.width=W;o.height=H;const g=o.getContext('2d'),w=words[word][0];let f=Math.min(H*.36,W*.5);g.font=`900 ${f}px Montserrat,sans-serif`;f*=Math.min(1,W*.84/g.measureText(w).width);g.font=`900 ${f}px Montserrat,sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(w,W/2,H*.38);
+ const a=g.getImageData(0,0,W,H).data,step=Math.max(5,Math.round(W/190)),t=[];for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)if(a[(y*W+x)*4+3]>128)t.push([x,y]);
+ t.sort(()=>Math.random()-.5);while(pts.length<t.length)pts.push({x:Math.random()*W,y:Math.random()*H,vx:0,vy:0});pts.length=t.length;pts.forEach((p,i)=>{p.tx=t[i][0];p.ty=t[i][1];p.r=step*.34;p.c=i%11===0});$('#cap').innerHTML=words[word][1]}
+function next(t){word=(word+1)%4;since=t;aim()}
+$('#s3').addEventListener('click',e=>{if(!e.target.closest('a'))next(performance.now())});
+function s3(t){if(t-since>4200&&!calm)next(t);cx.clearRect(0,0,innerWidth,innerHeight);
+ for(const c of [false,true]){cx.fillStyle=c?'#FF5C39':'#F4F0E9';cx.beginPath();for(const p of pts){if(p.c!==c)continue;const dx=p.x-mx,dy=p.y-my,q=dx*dx+dy*dy;if(q<11000&&t-moved<1500){const m=(1-q/11000)*5/(Math.sqrt(q)+1);p.vx+=dx*m;p.vy+=dy*m}
+  p.vx=(p.vx+(p.tx-p.x)*.018)*.85;p.vy=(p.vy+(p.ty-p.y)*.018)*.85;p.x+=p.vx;p.y+=p.vy;if(calm){p.x=p.tx;p.y=p.ty}cx.moveTo(p.x+p.r,p.y);cx.arc(p.x,p.y,p.r,0,6.284)}cx.fill()}}
+
+/* 4 капля */
+const s4el=$('#s4'),shape=$('#shape'),say=$('.say'),img=$('#shape img');let sp=0;
+const lines=['Всё начинается <b>с капли.</b>','Вставил ссылку.','Выбрал качество.','<b>Поймал.</b>'];
+function s4(){const max=s4el.scrollHeight-s4el.clientHeight;sp+=((max?s4el.scrollTop/max:0)-sp)*.12;
+ const k=Math.min(1,sp/.5),e=k*k*(3-2*k),W=Math.max(300,Math.min(880,innerWidth*.92,(innerHeight-370)*936/640)),H=W*640/936,a=110;
+ shape.style.width=a+(W-a)*e+'px';shape.style.height=a+(H-a)*e+'px';
+ const r=(1-e)*50;shape.style.borderRadius=e<.98?`${r+1}% ${r+1}%`:'20px';shape.style.rotate=Math.sin(e*Math.PI)*-5+'deg';shape.style.boxShadow=`0 ${30*e}px ${70*e}px rgba(40,20,10,${.18*e}),0 0 0 ${(1-e)*18}px rgba(255,92,57,.15)`;img.style.opacity=Math.max(0,(e-.55)/.45);
+ const i=sp<.2?0:sp<.55?1:sp<.8?2:3;if(say.dataset.i!=i){say.dataset.i=i;say.innerHTML=lines[i];say.animate([{opacity:0,translate:'0 24px',filter:'blur(8px)'},{opacity:1,translate:'0 0',filter:'blur(0)'}],{duration:600,easing:'ease-out'})}
+ const f=$('#s4 .foot');f.style.opacity=sp<.08||sp>.85?1:0;f.style.visibility=f.style.opacity==='1'?'visible':'hidden'}
+
+const fns=[s1,s2,s3,s4],tabs=$$('nav button');
+function go(n){on=n;down=false;$$('.scene').forEach((s,i)=>s.classList.toggle('on',i===n-1));tabs.forEach((b,i)=>b.setAttribute('aria-pressed',i===n-1));document.body.classList.toggle('dk',n===3);history.replaceState(0,'','#'+n);if(n===3){since=performance.now();aim()}}
+tabs.forEach((b,i)=>b.onclick=()=>go(i+1));
+addEventListener('resize',()=>{px=0;if(on===3)aim()});
+document.fonts.load('900 80px Montserrat').finally(()=>{if(on===3)aim()});
+go(+location.hash.slice(1)||1);
+let last=0;(function loop(t){fns[on-1](t,t-last);last=t;requestAnimationFrame(loop)})(0);
+</script></body></html>
