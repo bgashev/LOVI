@@ -547,6 +547,9 @@ NEED_LOGIN = "Площадка просит вход в аккаунт."
 def explain(error: str) -> str:
     """Переводит техническую ошибку на человеческий."""
     low = error.lower()
+    # так Instagram отвечает гостю или после частых запросов, даже если профиль открыт
+    if "requested user could not be found" in low:
+        return f"{NEED_LOGIN} Или попробуй позже."
     rules = [
         (("login", "log in", "sign in", "cookies", "rate-limit", "private", "authoriz"),
          NEED_LOGIN),

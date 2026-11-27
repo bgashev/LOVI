@@ -501,7 +501,7 @@ class Window(QWidget):
         self.drop_scale = 1.0
         self.home_to(1)
         self.error.setText(text)
-        self.login_btn.setVisible(text == engine.NEED_LOGIN)
+        self.login_btn.setVisible(text.startswith(engine.NEED_LOGIN))
 
         def shake(v):
             self.field.move(int((self.width() - 500) / 2 + math.sin(v * math.pi * 5) * 11 * (1 - v)), 1)
@@ -916,7 +916,7 @@ class Window(QWidget):
             return
         self.section_jobs.discard(key)
         if not info:
-            info = self.section_info(key, note=error, login=error == engine.NEED_LOGIN)
+            info = self.section_info(key, note=error, login=error.startswith(engine.NEED_LOGIN))
         if not info["profile"]["note"]:
             self.section_cache[key] = info
         if self.loading and self.info["profile"]["section"] == key:
