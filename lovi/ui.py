@@ -25,6 +25,7 @@ from .outro import Outro
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import RailSettings, Sun
 from .sites import SiteGrid
+from .themedrop import ThemeButton, ThemeDrop
 from .zoom import Zoom
 from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       restyle, style, window_shape)
@@ -232,7 +233,8 @@ class Window(QWidget):
         self.resize(936, 640)
         self.setMinimumSize(720, 620)
         self.build_home()
-        self.theme_btn = IconButton("moon", "Сменить тему", 34)
+        self.theme_btn = ThemeButton("Сменить тему", 34)
+        self.theme_drop, self.drop_theme = None, False
         self.hist_btn = IconButton("list", "Улов", 34)
         self.gear_btn = IconButton("gear", "Настройки", 34)
         for item, slot in ((self.theme_btn, self.toggle_theme), (self.hist_btn, self.toggle_drawer),
@@ -367,6 +369,8 @@ class Window(QWidget):
         self.edge.setGeometry(self.rect())
         if self.intro:
             self.intro.setGeometry(self.rect())
+        if self.theme_drop:  # окно изменили: снимок старой темы больше не подходит
+            self.theme_drop.finish()
         self.drops.move(self.width() - self.drops.width() - 18, 6)
         place_grips(self.grips, self.width(), self.height())
         self.status.setGeometry(0, int(self.height() * .47 + 96), self.width(), 24)
@@ -1464,7 +1468,14 @@ class Window(QWidget):
         return mode == "dark"
 
     def apply_theme(self, animated=True):
-        fade = Fade(self) if animated and self.isVisible() else None
+        show = animated and self.isVisible()
+        if self.theme_drop:
+            self.theme_drop.finish()
+        drop = fade = None
+        if show and self.drop_theme:
+            drop = self.theme_drop = ThemeDrop(self, self.theme_btn)
+        elif show:
+            fade = Fade(self)
         T.update(THEMES["dark" if self.dark_now() else "light"])
         QApplication.instance().setStyleSheet(style())
         self.badge.setStyleSheet(f"background:{T['ac']};color:{T['on']};border-radius:8px;"
@@ -1472,19 +1483,32 @@ class Window(QWidget):
         for widget in self.findChildren(QWidget):
             widget.update()
         self.sun.set_night(self.dark_now())
+        if not drop:
+            self.theme_btn.set_night(self.dark_now(), 600 if show else 0)
         if self.browser and self.browser.isVisible():
             self.browser.open()
         self.update()
         title_bar(self, self.dark_now())
         if fade:
             fade.start()
+        if drop:
+            drop.start(self.dark_now(), self.theme_dropped)
+
+    def theme_dropped(self):
+        self.theme_drop = None
 
     def set_theme(self, mode):
         self.set_option("theme", mode)
         self.apply_theme()
 
     def toggle_theme(self):
-        self.theme_pick.select("light" if self.dark_now() else "dark")
+        if self.theme_drop:  # капля ещё летит
+            return
+        self.drop_theme = True
+        try:
+            self.theme_pick.select("light" if self.dark_now() else "dark")
+        finally:
+            self.drop_theme = False
 
     def system_changed(self, *_):
         if self.settings["theme"] == "system":
