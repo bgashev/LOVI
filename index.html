@@ -44,6 +44,15 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
 .in .no::after,html:not(.js) .no::after{transform:rotate(-4deg) scaleX(1)}
 .in .no:nth-child(1)::after{transition-delay:.7s}.in .no:nth-child(2)::after{transition-delay:1.2s}.in .no:nth-child(3)::after{transition-delay:1.7s}
 </style>
+<style>
+.mac{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:10px;border:2px dashed currentColor;background:transparent;font-family:Montserrat,sans-serif;font-weight:900;cursor:pointer}
+.mac::before{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);translate:-100% 0;animation:shine 3.4s ease-in-out infinite;pointer-events:none}
+@keyframes shine{55%,100%{translate:100% 0}}
+.mac b{font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:5px 10px;border-radius:20px;background:#1D1B18;color:#F4F0E9}
+.mac.hit{animation:no .5s}
+@keyframes no{20%{translate:-8px 0}40%{translate:7px 0}60%{translate:-4px 0}80%{translate:2px 0}}
+@media (prefers-reduced-motion:reduce){.mac::before,.mac.hit{animation:none}}
+</style>
 </head>
 <body>
 <div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
@@ -63,7 +72,7 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
     </div>
     <h1 style="margin: 0; font-size: clamp(40px, 8vw, 92px); line-height: 1.02; font-weight: 900; letter-spacing: -.03em">Кинул ссылку.<br><span style="color: #FF5C39">Поймал файл.</span></h1>
     <p style="margin: 0; max-width: 34rem; font-size: 19px; line-height: 1.6; color: var(--mu)">Видео и фото из соцсетей прямо на твой компьютер. Одно поле, одна капля и никаких лишних кнопок.</p>
-    <a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a>
+    <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a><button type="button" class="mac btn" style="min-height: 64px; padding: 0 28px; border-radius: 32px; color: var(--fg); font-size: 16px">Для Mac <b>скоро</b></button></div>
     <span style="font-size: 13px; color: var(--mu)">Бесплатно и без рекламы. Windows 10 / 11, 64 бита.</span>
   </section>
 
@@ -110,7 +119,7 @@ body{margin:0}a{color:inherit}a:hover{opacity:.82}
   <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px">
     <div style="border-radius: 48px; background: #FF5C39; color: #1D1B18; padding: 72px 24px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center">
       <h2 style="margin: 0; font-size: clamp(34px, 6vw, 68px); font-weight: 900; line-height: 1.08">Пора ловить.<br>Ставь LOVI.</h2>
-      <a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a>
+      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a><button type="button" class="mac btn" style="min-height: 60px; padding: 0 28px; border-radius: 30px; color: #1D1B18; font-size: 16px">Для Mac <b>скоро</b></button></div>
     </div>
   </section>
   <footer style="padding: 0 24px 40px; text-align: center; font-size: 13px; color: var(--mu)">LOVI by BGASHEV</footer>
@@ -146,6 +155,9 @@ document.querySelectorAll('.tilt').forEach(el=>{
 });
 addEventListener('pointerdown',e=>{const d=document.createElement('span');d.className='splash';d.style.left=e.clientX+'px';d.style.top=e.clientY+'px';document.body.append(d);setTimeout(()=>d.remove(),700)});
 })();
+</script>
+<script>
+document.querySelectorAll('.mac').forEach(b=>{const html=b.innerHTML;let t;b.onclick=()=>{b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit');b.textContent='Капля ещё летит к Mac';clearTimeout(t);t=setTimeout(()=>{b.innerHTML=html;b.classList.remove('hit')},2200)}});
 </script>
 </body>
 </html>
