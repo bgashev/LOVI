@@ -1443,7 +1443,7 @@ class Window(QWidget):
         page.addWidget(note("Перестало качать? Обнови и перезапусти LOVI."))
         self.app_btn = button("Проверить версию LOVI", "soft", self.app_button)
         page.addLayout(row(self.app_btn))
-        self.app_label = note(f"LOVI {__version__}")
+        self.app_label = note("")
         page.addWidget(self.app_label)
         self.sheet.resize(self.size())
 

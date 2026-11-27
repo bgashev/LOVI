@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect, QVBoxLayout,
                                QWidget)
 
+from . import __version__
 from .depth import IconButton, icon_path, slider
 from .livebutton import LiveButton
 from .widgets import T, animate, label, window_shape
@@ -189,6 +190,8 @@ class RailSettings(QWidget):
         self.close_btn = IconButton("close", "Закрыть настройки", 40, True)
         self.close_btn.setParent(self)
         self.close_btn.clicked.connect(lambda: self.set_open(False))
+        self.version = label(f"LOVI {__version__}", "muted")  # внизу любого раздела
+        self.version.setParent(self)
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
 
@@ -292,6 +295,7 @@ class RailSettings(QWidget):
         self.settle()
         self.rail.show()
         self.close_btn.show()
+        self.version.show()
         QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         page = self.pages[self.index]
         page.layout().activate()
@@ -302,7 +306,8 @@ class RailSettings(QWidget):
         rows = sorted({w.y() for w in items})
         self.pieces = [(rows.index(w.y()), *self._picture(w)) for w in items]
         self.pieces.append((0, *self._picture(self.close_btn)))
-        for widget in (self.rail, self.close_btn, page):
+        self.pieces.append((3, *self._picture(self.version)))
+        for widget in (self.rail, self.close_btn, self.version, page):
             widget.hide()
 
     def _step(self, value):
@@ -315,6 +320,7 @@ class RailSettings(QWidget):
             self.progress = 1.0
             self.rail.show()
             self.close_btn.show()
+            self.version.show()
             self.settle()
             self.close_btn.raise_()
         else:
@@ -325,6 +331,7 @@ class RailSettings(QWidget):
     def resizeEvent(self, _):
         self.rail.setGeometry(16, 64, 84, self.height() - 80)
         self.close_btn.move(self.width() - 64, 60)
+        self.version.setGeometry(148, self.height() - 46, 200, 20)
         for page in self.pages:
             page.setGeometry(self.stage())
         if self.pieces:  # окно изменили на ходу: доводим анимацию сразу
