@@ -45,16 +45,15 @@ class Drop(QAbstractButton):
         self.setToolTip(tip)
         self.setAccessibleName(tip)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.NoFocus)  # кнопки окна не перехватывают фокус
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         close = self.kind == "close"
-        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
-        p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1) if self.hasFocus()
-                      else QRectF(self.rect()))
+        p.drawEllipse(QRectF(self.rect()))
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
@@ -86,7 +85,6 @@ class Drops(QWidget):
                                 ("close", "Закрыть", close)):
             item = Drop(kind, tip, self)
             item.clicked.connect(lambda _=False, slot=slot: slot())
-            item.installEventFilter(self)
             self.items.append(item)
         self._step(0.0)
 
@@ -115,13 +113,6 @@ class Drops(QWidget):
 
     def leaveEvent(self, _):
         self._to(0.0)
-
-    def eventFilter(self, _, event):
-        if event.type() == event.Type.FocusIn:
-            self._to(1.0)
-        elif event.type() == event.Type.FocusOut and not self.underMouse():
-            self._to(0.0)
-        return False
 
 
 class Grip(QWidget):
