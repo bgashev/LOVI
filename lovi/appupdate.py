@@ -75,13 +75,23 @@ def reason(error: Exception) -> str:
     return str(error)[:160] or type(error).__name__
 
 
-def download(release: dict, report=lambda percent: None):
+def checksum(path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        while chunk := file.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(release: dict, report=lambda done, total: None):
     """Качает установщик и сверяет контрольную сумму."""
     folder = data_dir() / "update"
     folder.mkdir(parents=True, exist_ok=True)
     target, part = folder / SETUP, folder / (SETUP + ".part")
     with _open(release["sum"]) as response:
         expected = response.read(200).decode("ascii").split()[0].lower()
+    if target.is_file() and checksum(target) == expected:  # уже скачан в прошлый раз
+        return target
     digest, done, shown = hashlib.sha256(), 0, -1
     with _open(release["url"]) as response, open(part, "wb") as file:
         total = int(response.headers.get("Content-Length") or 0)
@@ -92,7 +102,7 @@ def download(release: dict, report=lambda percent: None):
             percent = done * 100 // total if total else 0
             if percent != shown:
                 shown = percent
-                report(percent)
+                report(done, total)
     if digest.hexdigest() != expected:
         part.unlink(missing_ok=True)
         raise RuntimeError("файл скачался с ошибкой, попробуй ещё раз")

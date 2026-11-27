@@ -28,6 +28,7 @@ from .rail import GearButton, RailSettings, Sun
 from .sites import SiteGrid
 from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
+from .updateline import UpdateLine
 from .zoom import Zoom
 from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       restyle, style, window_shape)
@@ -194,7 +195,7 @@ class Bridge(QObject):
     updated = Signal(str, bool)
     installed = Signal(str)
     release = Signal(object, bool, str)
-    upgrade = Signal(str, str)
+    upgrade = Signal(str, object)
 
 
 class Window(QWidget):
@@ -229,7 +230,8 @@ class Window(QWidget):
         self.bridge.installed.connect(self.on_installed)
         self.bridge.release.connect(self.on_release)
         self.bridge.upgrade.connect(self.on_upgrade)
-        self.release, self.upgrading = None, False
+        self.release, self.stage, self.dismissed = None, "offer", ""
+        self.setup_path = None
         # состояние капли
         self.t0 = time.monotonic()
         self.drop_y = 0.0      # 0: дома, 1: в центре
@@ -314,6 +316,11 @@ class Window(QWidget):
         self.field.setParent(self.field_holder)
         box.addWidget(self.field_holder)
         box.addSpacing(10)
+        self.update_line = UpdateLine()
+        self.update_line.hide()
+        self.update_line.action.connect(self.update_action)
+        self.update_line.dismissed.connect(self.dismiss_update)
+        box.addWidget(self.update_line)
         self.error = label("", "bad")
         self.error.setAlignment(Qt.AlignCenter)
         self.error.setWordWrap(True)
@@ -321,9 +328,6 @@ class Window(QWidget):
         box.addWidget(self.error)
         self.install_btn = button("Установить компоненты", "go", self.install)
         box.addWidget(self.install_btn, 0, Qt.AlignHCenter)
-        self.release_btn = button("Обновить LOVI", "go", self.start_upgrade)
-        self.release_btn.hide()
-        box.addWidget(self.release_btn, 0, Qt.AlignHCenter)
         self.login_btn = button("Войти в аккаунт", "go", self.open_browser)
         self.login_btn.hide()
         box.addWidget(self.login_btn, 0, Qt.AlignHCenter)
@@ -366,7 +370,7 @@ class Window(QWidget):
 
     def place_home(self):
         top = int(self.drop_home().y() + 92 + 40 * (1 - self.home_shown))
-        self.home.setGeometry(0, top, self.width(), 230)
+        self.home.setGeometry(0, top, self.width(), 260)
         self.field.move((self.width() - self.field.width()) // 2, 1)
 
     def resizeEvent(self, _):
@@ -1588,7 +1592,7 @@ class Window(QWidget):
     # --- обновление самой программы -----------------------------------
     def app_button(self):
         if self.release:
-            self.start_upgrade()
+            self.update_action()
         elif not appupdate.enabled():
             self.app_label.setText("Обновления работают в установленной LOVI.")
         else:
@@ -1596,7 +1600,7 @@ class Window(QWidget):
             self.check_release(True)
 
     def check_release(self, asked=False):
-        if self.upgrading:
+        if self.stage in ("load", "install"):
             return
 
         def work():
@@ -1608,59 +1612,85 @@ class Window(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def on_release(self, release, asked, error):
-        if self.upgrading:
+        if self.stage in ("load", "install"):
             return
-        if release:
-            self.release = release
-            text = f"Обновить LOVI до {release['version']}"
-            self.release_btn.setText(text)
-            self.app_btn.setText(text)
-            self.release_btn.show()
-            self.app_label.setText(f"Сейчас стоит LOVI {__version__}")
-        elif asked:
-            self.app_label.setText(error or f"LOVI {__version__}: самая свежая")
+        if not release:
+            if asked:
+                self.app_label.setText(error or f"LOVI {__version__}: самая свежая")
+            return
+        if not self.release or self.release["version"] != release["version"]:
+            self.stage, self.setup_path = "offer", None
+        self.release = release
+        if asked:
+            self.dismissed = ""
+        self.show_update()
 
-    def start_upgrade(self):
-        if self.upgrading or not self.release:
+    def show_update(self, detail="", progress=0.0):
+        """Одно состояние обновления сразу в строке на главном и в настройках."""
+        version = self.release["version"]
+        line, setting, note = {
+            "offer": (f"Вышла LOVI {version}", f"Скачать LOVI {version}",
+                      f"Сейчас стоит LOVI {__version__}"),
+            "load": (f"Качаю… {progress * 100:.0f}%", f"Качаю… {progress * 100:.0f}%", detail),
+            "ready": (f"{version} скачана", f"Обновить LOVI до {version}",
+                      "Поставлю, когда нажмёшь"),
+            "install": ("Обновляю…", "Обновляю…", "LOVI сейчас перезапустится"),
+            "error": (detail, "Повторить обновление", detail),
+        }[self.stage]
+        self.app_btn.setText(setting)
+        self.app_btn.setEnabled(self.stage not in ("load", "install"))
+        self.app_label.setText(note)
+        if self.dismissed != version:
+            self.update_line.show_state(self.stage, line, detail if self.stage == "load" else "",
+                                        progress)
+
+    def dismiss_update(self):
+        self.dismissed = self.release["version"]
+        self.update_line.hide()
+
+    def update_action(self):
+        """Один щелчок качает, второй (уже по кнопке «Обновить») ставит."""
+        if not self.release or self.stage in ("load", "install"):
             return
-        if self.installing or self.updating() or any(t.status == "run" for t in self.tasks):
-            self.upgrade_note("Дождись конца загрузки.")
-            return
-        self.upgrading = True
-        self.release_btn.setEnabled(False)
-        self.app_btn.setEnabled(False)
+        if self.setup_path and os.path.isfile(self.setup_path):
+            return self.install_update()
+        self.stage = "load"
+        self.show_update()
         release = self.release
 
         def work():
             try:
                 path = appupdate.download(
-                    release, lambda p: self.bridge.upgrade.emit(f"Качаю обновление: {p}%", ""))
-                self.bridge.upgrade.emit("Устанавливаю…", str(path))
+                    release, lambda *state: self.bridge.upgrade.emit("load", state))
+                self.bridge.upgrade.emit("ready", str(path))
             except Exception as exc:
-                self.bridge.upgrade.emit(f"Не удалось обновить. {appupdate.reason(exc)}", "-")
+                self.bridge.upgrade.emit("error", f"Не удалось скачать. {appupdate.reason(exc)}")
 
         threading.Thread(target=work, daemon=True).start()
 
-    def upgrade_note(self, text):
-        self.app_label.setText(text)
-        self.release_btn.setText(text)
+    def on_upgrade(self, stage, value):
+        self.stage = stage
+        if stage == "load":
+            done, total = value
+            detail = f"{done // 1048576} из {total // 1048576} МБ" if total else ""
+            return self.show_update(detail, done / total if total else 0.0)
+        if stage == "ready":
+            self.setup_path = value
+            return self.show_update()
+        self.show_update(value)
 
-    def on_upgrade(self, text, path):
-        self.upgrade_note(text)
-        if not path:
-            return
-        if path != "-":
-            try:
-                if any(t.status == "run" for t in self.tasks):
-                    raise RuntimeError("идёт загрузка, нажми позже")
-                appupdate.install(path)
-                self.close()  # установщик сам запустит новую версию
-                return
-            except Exception as exc:
-                self.upgrade_note(f"Не удалось обновить: {exc}")
-        self.upgrading = False
-        self.release_btn.setEnabled(True)
-        self.app_btn.setEnabled(True)
+    def install_update(self):
+        if self.installing or self.updating() or any(t.status == "run" for t in self.tasks):
+            self.stage = "error"
+            return self.show_update("Дождись конца загрузки и нажми ещё раз.")
+        self.stage = "install"
+        self.show_update()
+        try:
+            appupdate.install(self.setup_path)
+        except Exception as exc:
+            self.stage = "error"
+            return self.show_update(f"Не удалось обновить. {appupdate.reason(exc)}")
+        self.close()  # установщик сам запустит новую версию
 
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
