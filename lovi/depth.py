@@ -2,8 +2,10 @@
 import math
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import (QColor, QFontMetricsF, QGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QRadialGradient)
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from .parts import font
@@ -11,12 +13,46 @@ from .widgets import T, animate, window_shape
 
 
 class Stage(QWidget):
-    """Подложка окна действий на всё окно."""
+    """Подложка окна действий на всё окно, с мягким свечением от кадра."""
+    poster = None
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.glow, self.source = QPixmap(), 0
+
+    def halo(self):
+        """Размытый кадр, плавно тающий к краям. Считается один раз на картинку."""
+        blur = self.poster.blur
+        if blur.cacheKey() != self.source:
+            self.source = blur.cacheKey()
+            self.glow = QPixmap(128, 160)
+            self.glow.fill(Qt.transparent)
+            p = QPainter(self.glow)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(self.glow.rect(), blur)
+            fade = QRadialGradient(.5, .5, .5)
+            fade.setCoordinateMode(QGradient.ObjectBoundingMode)
+            for stop, alpha in ((0, 255), (.45, 200), (.75, 70), (1, 0)):
+                fade.setColorAt(stop, QColor(0, 0, 0, alpha))
+            p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            p.fillRect(self.glow.rect(), fade)
+            p.end()
+        return self.glow
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(window_shape(self.rect()), QColor(T["bg"]))
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        shape = window_shape(self.rect())
+        p.fillPath(shape, QColor(T["bg"]))
+        poster = self.poster
+        if not poster or poster.blur.isNull():
+            return
+        spot = QRectF(poster.mapTo(self, QPoint()), QSizeF(poster.size()))
+        grow_x, grow_y = spot.width() * .55, spot.height() * .3
+        p.setClipPath(shape)
+        p.setOpacity(poster.alpha * (.6 if QColor(T["bg"]).lightness() < 128 else .45))
+        glow = self.halo()
+        p.drawPixmap(spot.adjusted(-grow_x, -grow_y, grow_x, grow_y), glow, QRectF(glow.rect()))
 
 
 def icon_path(name) -> QPainterPath:
@@ -138,6 +174,7 @@ WIDE = 1.15  # всё, что шире, показываем горизонта�
 class Poster(QWidget):
     """Большое превью в пропорциях ролика."""
     shaped = Signal(float)  # пропорции стали известны по самой картинке
+    glowed = Signal()  # изменилось свечение вокруг кадра
 
     def __init__(self, aspect=None):
         super().__init__()
@@ -165,12 +202,14 @@ class Poster(QWidget):
     def _fade(self, value):
         self.alpha = value
         self.update()
+        self.glowed.emit()
 
     def reset(self, aspect=None):
         """Другой раздел: прежняя картинка и её пропорции больше не годятся."""
         self.aspect = aspect
         self.pix = self.blur = QPixmap()
         self.update()
+        self.glowed.emit()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -192,15 +231,19 @@ class Poster(QWidget):
         target = QRectF((rect.width() - w * scale) / 2, (rect.height() - h * scale) / 2,
                         w * scale, h * scale)
         p.drawPixmap(target, self.pix, QRectF(self.pix.rect()))
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 29.5, 29.5)
 
 
 class ModeButton(QAbstractButton):
-    """Значок действия. Подложку и каплю выбора рисует ряд."""
+    """Значок с подписью. Дорожку и каплю выбора рисует ряд."""
+    WIDTH, HEIGHT = 108, 40
 
-    def __init__(self, name, tip):
+    def __init__(self, name, text, tip):
         super().__init__()
         self.name, self.heat = name, 0.0
-        self.setFixedSize(56, 56)
+        self.setText(text)
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tip)
@@ -210,31 +253,38 @@ class ModeButton(QAbstractButton):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        if self.hasFocus() or (self.underMouse() and self.heat < .5):
-            p.setPen(QPen(QColor(T["ac" if self.hasFocus() else "line"]), 2))
-            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
-        a, b = QColor(T["fg"]), QColor(T["on"])
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["fg" if self.heat > .5 else "ac"]), 1.5))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 19, 19)
+        a, b = QColor(T["fg" if self.underMouse() else "mu"]), QColor(T["on"])
         ink = QColor.fromRgbF(*(x + (y - x) * self.heat
                                 for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])))
-        grow = 1 + .12 * math.sin(math.pi * self.heat)
-        p.translate(self.width() / 2, self.height() / 2)
-        p.scale(20 / 24 * grow, 20 / 24 * grow)
+        face = font(14)
+        wide = QFontMetricsF(face).horizontalAdvance(self.text())
+        left = (self.width() - 18 - 7 - wide) / 2
+        p.setFont(face)
+        p.setPen(ink)
+        p.drawText(QRectF(left + 25, 0, wide + 2, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.text())
+        grow = 1 + .18 * math.sin(math.pi * self.heat)
+        p.translate(left + 9, self.height() / 2)
+        p.scale(18 / 24 * grow, 18 / 24 * grow)
         p.translate(-12, -12)
-        p.setPen(QPen(ink, 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(ink, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPath(icon_path(self.name))
 
 
 class ModeRow(QWidget):
-    """Ряд действий: цветная капля перетекает от кнопки к кнопке."""
+    """Переключатель действий: цветная капля перетекает от кнопки к кнопке."""
     DURATION = 480
 
     def __init__(self, modes, choose):
         super().__init__()
-        self.setFixedHeight(56)
+        self.setFixedHeight(ModeButton.HEIGHT + 8)
         self.buttons = {}
-        for key, tip in modes:
-            item = ModeButton(key, tip)
+        for key, text, tip in modes:
+            item = ModeButton(key, text, tip)
             item.setParent(self)
             item.clicked.connect(lambda _=False, key=key: choose(key))
             self.buttons[key] = item
@@ -243,9 +293,9 @@ class ModeRow(QWidget):
         self.anim = None
 
     def resizeEvent(self, _):
-        left = (self.width() - (68 * len(self.buttons) - 12)) // 2
+        left = (self.width() - ModeButton.WIDTH * len(self.buttons)) // 2
         for i, item in enumerate(self.buttons.values()):
-            item.move(left + 68 * i, 0)
+            item.move(left + ModeButton.WIDTH * i, 4)
 
     def select(self, key):
         for name, item in self.buttons.items():
@@ -289,14 +339,15 @@ class ModeRow(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         spots = [item.geometry() for item in self.buttons.values()]
-        for spot in spots:
-            p.drawEllipse(QRectF(spot).adjusted(1, 1, -1, -1))
+        track = QRectF(spots[0].united(spots[-1])).adjusted(-4, -4, 4, 4)
+        p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         if self.current is None:
             return
         low, high = sorted((self.head, self.tail))
-        x0 = spots[0].x()
-        thin = min(14.0, (high - low) * 20)  # растянутая капля становится тоньше
-        blob = QRectF(x0 + 68 * low + 1, 1 + thin / 2, 68 * (high - low) + 54, 54 - thin)
+        step = ModeButton.WIDTH
+        thin = min(10.0, (high - low) * 14)  # растянутая капля становится тоньше
+        blob = QRectF(spots[0].x() + step * low, 4 + thin / 2,
+                      step * (high - low) + step, ModeButton.HEIGHT - thin)
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(blob, blob.height() / 2, blob.height() / 2)
 
@@ -307,14 +358,15 @@ class Gauge(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(250)
+        self.setFixedWidth(310)
         self.setMinimumHeight(200)
         self.setMaximumHeight(300)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Качество")
-        self.names, self.index, self.done = [], 0, False
+        self.names, self.sizes, self.index, self.done = [], [], 0, False
+        self.keyed = False  # рамка фокуса только для клавиатуры
         self.level = 0.0
         self.appear = 1.0  # проявление подписей после смены действия
         self.anim = None
@@ -326,8 +378,14 @@ class Gauge(QWidget):
         count = len(self.names)
         return .86 if count < 2 else .86 - self.index * (.64 / (count - 1))
 
-    def set_levels(self, names, index):
+    def focusInEvent(self, event):
+        self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        super().focusInEvent(event)
+
+    def set_levels(self, names, index, sizes=None):
         self.names, self.index = list(names), index
+        if sizes is not None:
+            self.sizes = list(sizes)
         self.setAccessibleDescription(self.names[index])
         if self.anim:
             self.anim.stop()
@@ -392,16 +450,23 @@ class Gauge(QWidget):
             color.setAlpha(alpha)
             p.fillPath(wave, color)
         p.restore()
-        if self.hasFocus():
+        if self.hasFocus() and self.keyed:
             p.setPen(QPen(QColor(T["ac"]), 1.5))
             p.setBrush(Qt.NoBrush)
             p.drawPath(shape)
         for i, name in enumerate(self.names):
             on = i == self.index
-            p.setFont(font(26 if on else 18, on))
+            face = font(26 if on else 18, on)
+            p.setFont(face)
             p.setPen(QColor(T["fg" if on else "mu"]))
             band = height / len(self.names)
             shown = max(0.0, min(1.0, self.appear * 1.4 - i * .12))
             p.setOpacity(shown)
-            p.drawText(QRectF(142 + 16 * (1 - shown), i * band, self.width() - 142, band),
-                       Qt.AlignLeft | Qt.AlignVCenter, name)
+            x = 138 + 16 * (1 - shown)
+            base = (i + .5) * band + (9 if on else 6)  # общая линия для качества и веса
+            p.drawText(QPointF(x, base), name)
+            if i < len(self.sizes) and self.sizes[i]:
+                x += QFontMetricsF(face).horizontalAdvance(name) + 10
+                p.setFont(font(12, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QPointF(x, base), self.sizes[i])

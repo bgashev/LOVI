@@ -77,6 +77,12 @@ class ActButton(QAbstractButton):
         self.mode, self.progress, self.shown = "ready", 0.0, 0.0
         self.appear = 1.0
         self.anim = None
+        self.keyed = False  # рамка фокуса только для клавиатуры
+        self.setAttribute(Qt.WA_Hover)
+
+    def focusInEvent(self, event):
+        self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        super().focusInEvent(event)
 
     def set_state(self, mode, text, progress=None):
         if mode != self.mode:
@@ -107,6 +113,8 @@ class ActButton(QAbstractButton):
         fill = {"ready": T["ac"], "run": T["soft"], "done": T["ok"], "error": T["soft"]}[self.mode]
         if not self.isEnabled():
             fill = T["soft"]
+        elif self.mode == "ready" and self.underMouse():
+            fill = T["ac2"]
         p.fillPath(shape, QColor(fill))
         if self.mode == "run":
             color = QColor(T["ac"])
@@ -114,7 +122,8 @@ class ActButton(QAbstractButton):
             p.setClipPath(shape)
             p.fillRect(QRectF(0, 0, self.width() * self.shown, self.height()), color)
             p.setClipping(False)
-        if self.hasFocus() or (self.underMouse() and self.isEnabled()):
+        if (self.hasFocus() and self.keyed) or (
+                self.mode != "ready" and self.underMouse() and self.isEnabled()):
             p.setPen(QPen(QColor(T["fg"]), 1.2))
             p.drawPath(shape)
         text = {"ready": T["on"], "run": T["fg"], "done": "#FFFFFF", "error": T["bad"]}[self.mode]

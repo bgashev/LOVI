@@ -1,4 +1,5 @@
 """LOVI 2.0: капля, поле для ссылки и окно действий."""
+import html
 import math
 import os
 import random
@@ -42,6 +43,15 @@ def mix(a, b, t):
 
 def megabytes(value):
     return f"{value / 1048576:.0f} МБ" if value >= 1048576 else "<1 МБ"
+
+
+def big_size(text):
+    """Вес под колбой: крупное число и маленькая единица."""
+    small = f"font-size:18px;font-weight:800;color:{T['mu']}"
+    if not text.endswith(" МБ"):
+        return f"<span style='{small}'>{html.escape(text)}</span>"
+    return (f"<span style='font-size:44px;font-weight:800'>{text[:-3]}</span>"
+            f"<span style='{small}'>&nbsp;МБ</span>")
 
 
 def total_size(files):
@@ -641,6 +651,8 @@ class Window(QWidget):
         side.addStretch(0)
         columns.addWidget(left)
         poster.shaped.connect(lambda _: self.shape_panel())
+        panel.poster = poster
+        poster.glowed.connect(panel.update)
 
         # справа: действия
         box = QVBoxLayout()
@@ -667,9 +679,9 @@ class Window(QWidget):
             keys = [c[0] for c in self.choices["video"]]
             preferred = self.settings.get("quality")
             self.picked["video"] = keys.index(preferred) if preferred in keys else 0
-            modes = [("video", "Видео")]
+            modes = [("video", "Видео", "Видео")]
             if info.get("audio"):
-                modes.append(("audio", "Только звук"))
+                modes.append(("audio", "Звук", "Только звук"))
                 m4a = info.get("audio_size")
                 mp3 = duration * 30000 if duration else 0  # MP3 V0 ≈ 240 кбит/с
                 self.choices["audio"] = [
@@ -677,15 +689,12 @@ class Window(QWidget):
                     ("m4a", "M4A", megabytes(m4a) if m4a else "")]
                 self.picked["audio"] = 0
             if info.get("thumb"):
-                modes.append(("thumb", "Обложка"))
+                modes.append(("thumb", "Обложка", "Обложка"))
                 self.choices["thumb"] = [("thumb", "JPG", "картинка")]
                 self.picked["thumb"] = 0
             self.mode_row = ModeRow(modes, self.choose)
             self.tiles = self.mode_row.buttons
             box.addWidget(self.mode_row)
-            self.mode_name = label("", "muted")
-            self.mode_name.setAlignment(Qt.AlignCenter)
-            box.addWidget(self.mode_name)
             box.addStretch()
             self.gauge = Gauge()
             self.gauge.changed.connect(self.level_picked)
@@ -693,7 +702,8 @@ class Window(QWidget):
             box.addStretch()
             self.weight = label("", "weight")
             self.weight.setAlignment(Qt.AlignCenter)
-            self.weight.setFixedHeight(48)
+            self.weight.setFixedHeight(58)
+            self.weight.setTextFormat(Qt.RichText)
             box.addWidget(self.weight)
         else:
             pictures.append((poster, next((i["url"] for i in info["items"] if i["url"]), None)))
@@ -992,11 +1002,10 @@ class Window(QWidget):
             index = self.picked[action]
             names = [c[1] for c in self.choices[action]]
             if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
-                self.gauge.set_levels(names, index)
+                self.gauge.set_levels(names, index, [c[2] for c in self.choices[action]])
             size = self.choices[action][index][2]
-            self.weight.setText(size or "вес неизвестен")
+            self.weight.setText(big_size(size) if size else "вес неизвестен")
             restyle(self.weight, "weight" if size else "muted")
-            self.mode_name.setText(self.tiles[action].toolTip())
         if action == "photos":
             self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
                                  else "Выбрать все")
@@ -1011,7 +1020,7 @@ class Window(QWidget):
 
     def appear(self):
         """Новые подписи всплывают, пока капля перетекает к своей кнопке."""
-        labels = (self.mode_name, self.weight)
+        labels = (self.weight,)
         effects = []
         for item in labels:
             effect = QGraphicsOpacityEffect(item)

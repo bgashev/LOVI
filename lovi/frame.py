@@ -39,6 +39,8 @@ class Edge(QWidget):
 
 
 class Drop(QAbstractButton):
+    SIZE = 18  # размер капли постоянный, под курсором проявляется только значок
+
     def __init__(self, kind, tip, parent):
         super().__init__(parent)
         self.kind, self.grow = kind, 0.0
@@ -53,7 +55,8 @@ class Drop(QAbstractButton):
         close = self.kind == "close"
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
-        p.drawEllipse(QRectF(self.rect()))
+        c = QPointF(self.width() / 2, self.height() / 2)
+        p.drawEllipse(c, self.SIZE / 2, self.SIZE / 2)
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
@@ -61,7 +64,9 @@ class Drop(QAbstractButton):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(T["on" if close else "fg"]), 2, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
-        c = QPointF(self.width() / 2, self.height() / 2)
+        p.translate(c)
+        p.scale(.8, .8)
+        p.translate(-c)
         if self.kind == "min":
             p.drawLine(c + QPointF(-5, 0), c + QPointF(5, 0))
         elif self.kind == "max":
@@ -72,7 +77,7 @@ class Drop(QAbstractButton):
 
 
 class Drops(QWidget):
-    """Три капли управления окном, вырастают под курсором."""
+    """Три капли управления окном: под курсором проявляются значки."""
     WIDTH, HEIGHT = 112, 42
 
     def __init__(self, parent, minimize, maximize, close):
@@ -85,8 +90,10 @@ class Drops(QWidget):
                                 ("close", "Закрыть", close)):
             item = Drop(kind, tip, self)
             item.clicked.connect(lambda _=False, slot=slot: slot())
+            i, step = len(self.items), Drop.SIZE + 10
+            # область нажатия чуть шире самой капли
+            item.setGeometry(self.WIDTH - (3 - i) * step + 5, 0, step, self.HEIGHT)
             self.items.append(item)
-        self._step(0.0)
 
     def _to(self, target):
         if self.anim:
@@ -94,18 +101,15 @@ class Drops(QWidget):
         self.anim = QVariantAnimation(self)
         self.anim.setStartValue(float(self.grow))
         self.anim.setEndValue(target)
-        self.anim.setDuration(320)
-        self.anim.setEasingCurve(QEasingCurve.OutBack)
+        self.anim.setDuration(180)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self._step)
         self.anim.start()
 
     def _step(self, value):
         self.grow = value
-        size = max(18, min(31, round(18 + 12 * value)))
-        for i, item in enumerate(self.items):
+        for item in self.items:
             item.grow = value
-            item.setGeometry(self.WIDTH - (3 - i) * size - (2 - i) * 10,
-                             round(self.HEIGHT / 2 - size / 2), size, size)
             item.update()
 
     def enterEvent(self, _):
