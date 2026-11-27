@@ -2,6 +2,7 @@
 import datetime as dt
 import hashlib
 import os
+import math
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QEvent, QMimeData, QPoint, QRectF, Qt, QTimer, QUrl
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLineEdit, QMenu, QScr
 
 from . import engine, sites, store
 from .parts import font
-from .widgets import T, animate, button, label, restyle, window_shape
+from .widgets import T, animate, button, label, window_shape
 
 FILTERS = [("all", "Всё"), ("run", "Идут"), ("video", "Видео"), ("audio", "Звук"), ("photo", "Фото")]
 BARS = 28
@@ -392,6 +393,83 @@ class Side(QWidget):
         self.setFocus()  # клик по панели не должен её закрывать
 
 
+class TabGlide(QWidget):
+    """Капля-ползунок вкладок: перетекает с кнопки на кнопку.
+
+    Лежит поверх кнопок и пропускает клики. Передний край капли летит быстрее
+    заднего, а подписи внутри неё перекрашиваются ровно по её контуру."""
+
+    def __init__(self, parent, tabs, current):
+        super().__init__(parent)
+        self.tabs, self.current = tabs, current
+        self.start, self.t, self.anim = None, 1.0, None
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        for widget in (parent, *tabs.values()):
+            widget.installEventFilter(self)
+
+    def go(self, key):
+        if key == self.current:
+            return
+        start = self.pill()
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:  # прошлая анимация уже удалена
+                pass
+        self.current = key
+        if not self.isVisible():
+            self.start, self.t = None, 1.0
+            return
+        self.start, self.t = start, 0.0
+        self.anim = animate(self, 0.0, 1.0, 460, self._step, QEasingCurve.Linear)
+
+    def _step(self, value):
+        self.t = value
+        self.update()
+
+    def pill(self) -> QRectF:
+        end = QRectF(self.tabs[self.current].geometry())
+        if self.start is None or self.t >= 1:
+            return end
+        t = self.t
+        fast = 1 - (1 - t) ** 4                                   # передний край
+        slow = 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2  # задний край
+        right = end.center().x() > self.start.center().x()
+        a, b = (slow, fast) if right else (fast, slow)
+        left = self.start.left() + (end.left() - self.start.left()) * a
+        edge = self.start.right() + (end.right() - self.start.right()) * b
+        # растянутая капля чуть худеет
+        thin = min(3.0, abs(end.center().x() - self.start.center().x()) / 40) * math.sin(math.pi * t)
+        return QRectF(left, end.top() + thin, edge - left, end.height() - 2 * thin)
+
+    def eventFilter(self, source, event):
+        if event.type() in (event.Type.Resize, event.Type.Move, event.Type.Show,
+                            event.Type.LayoutRequest):
+            self.setGeometry(self.parentWidget().rect())
+            self.raise_()
+            self.update()
+        elif event.type() in (event.Type.FocusIn, event.Type.FocusOut):
+            self.update()
+        return False
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pill = self.pill()
+        radius = pill.height() / 2
+        shape = QPainterPath()
+        shape.addRoundedRect(pill, radius, radius)
+        p.fillPath(shape, QColor(T["fg"]))
+        p.setClipPath(shape)
+        p.setPen(QColor(T["bg"]))
+        for tab in self.tabs.values():
+            p.setFont(tab.font())
+            p.drawText(QRectF(tab.geometry()), Qt.AlignCenter, tab.text())
+        if self.tabs[self.current].hasFocus():
+            p.setPen(QPen(QColor(T["ac"]), 2))
+            p.drawPath(shape)
+
+
 class Feed(QWidget):
     """Затемнение на всё окно и панель, выезжающая слева."""
 
@@ -418,16 +496,18 @@ class Feed(QWidget):
         self.cross.setAccessibleName("Закрыть")
         head.addWidget(self.cross)
         box.addLayout(head)
-        tabs = QHBoxLayout()
+        strip = QWidget()
+        tabs = QHBoxLayout(strip)
         tabs.setContentsMargins(0, 0, 6, 0)
         tabs.setSpacing(2)
         self.tabs = {}
         for key, text in FILTERS:
-            tab = button(text, "tabon" if key == "all" else "tab", lambda k=key: self.pick(k))
+            tab = button(text, "tab", lambda k=key: self.pick(k))
             self.tabs[key] = tab
             tabs.addWidget(tab)
         tabs.addStretch()
-        box.addLayout(tabs)
+        box.addWidget(strip)
+        self.glide = TabGlide(strip, self.tabs, "all")
         self.search = QLineEdit()
         self.search.setObjectName("search")
         self.search.setPlaceholderText("Найти по названию")
@@ -530,8 +610,7 @@ class Feed(QWidget):
 
     def pick(self, key, refill=True):
         self.filter = key
-        for name, tab in self.tabs.items():
-            restyle(tab, "tabon" if name == key else "tab")
+        self.glide.go(key)
         if refill:
             self.fill()
             self.scroll.verticalScrollBar().setValue(0)
