@@ -1,0 +1,1761 @@
+"""LOVI 2.0: капля, поле для ссылки и окно действий."""
+import math
+import os
+import random
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
+                           QPainterPath, QPen, QPixmap, QRegion, QShortcut)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect,
+                               QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
+                               QWidget)
+
+from . import __version__, appupdate, components, cookiejar, engine, prober, store, updater
+from .feed import BARS, Feed, save_thumb
+from .depth import WIDE, Gauge, IconButton, ModeRow, Poster, Stage
+from .frame import Drops, Edge, make_grips, place_grips
+from .intro import Intro
+from .outro import Outro
+from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
+from .rail import RailSettings, Sun
+from .sites import SiteGrid
+from .zoom import Zoom
+from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+                      restyle, style, window_shape)
+
+PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
+           "Мемы без очереди", "Капля камень точит. И качает", "Ссылка есть? Давай сюда"]
+BUSY = ["Разглядываю ссылку…", "Принюхиваюсь…", "Ныряю за файлом…"]
+
+
+def mix(a, b, t):
+    return a + (b - a) * t
+
+
+def megabytes(value):
+    return f"{value / 1048576:.0f} МБ" if value >= 1048576 else "<1 МБ"
+
+
+def total_size(files):
+    return sum(os.path.getsize(f) for f in files if os.path.isfile(f))
+
+
+class Task(QObject):
+    """Одна загрузка. Живёт своей жизнью, даже если окно действий закрыто."""
+    changed = Signal()
+    _progress = Signal(dict)
+    _finished = Signal(str, list, str)
+
+    def __init__(self, record):
+        super().__init__()
+        self.url = record["url"]
+        self.title = str(record.get("title") or self.url)
+        self.label = str(record.get("label") or "Файл")
+        self.key = str(record.get("key") or "")
+        self.files = [str(f) for f in record.get("files") or []]
+        self.status = record.get("status", "stopped")
+        if self.status == "run":
+            self.status = "stopped"
+        self.message = str(record.get("message") or "")
+        self.progress, self.detail, self.job = 0.0, "", None
+        self.speed, self.eta, self.speeds = None, None, deque(maxlen=BARS)
+        self.at = float(record.get("at") or 0)
+        self.thumb = str(record.get("thumb") or "")
+        self.quality = str(record.get("quality") or "")
+        self.items = [int(i) for i in record.get("items") or []]
+        self.size = int(record.get("size") or 0)
+        if self.status == "done" and not self.size:
+            self.size = total_size(self.files)
+        self._progress.connect(self._on_progress)
+        self._finished.connect(self._on_finished)
+
+    def start(self, quality, items, settings):
+        self.status, self.progress, self.detail, self.message = "run", 0.0, "Ищу файл…", ""
+        self.quality, self.items, self.at = quality, list(items), time.time()
+        self.files, self.size, self.speed, self.eta = [], 0, None, None
+        self.speeds.clear()
+        job = engine.Job(self.url, quality, settings, self._progress.emit, items)
+        self.job = job
+
+        def work():
+            try:
+                self._finished.emit("done", job.run(), "")
+            except engine.Cancelled:
+                self._finished.emit("stopped", [], "")
+            except Exception as exc:
+                self._finished.emit("error", [], str(exc) or "Не получилось")
+
+        threading.Thread(target=work, daemon=True).start()
+        self.changed.emit()
+
+    def stop(self):
+        if self.status == "run":
+            self.job.stop()
+            self.status = "stopped"
+            self.changed.emit()
+
+    def _on_progress(self, data):
+        if self.status != "run":
+            return
+        if data.get("progress") is not None:
+            self.progress = data["progress"]
+        self.detail = " · ".join(x for x in (data.get("state"), data.get("detail")) if x)
+        self.speed, self.eta = data.get("speed"), data.get("eta")
+        self.changed.emit()
+
+    def _on_finished(self, status, files, message):
+        if self.status != "run":  # уже отменена
+            return
+        self.status, self.files, self.message = status, files, message
+        self.size = total_size(files)
+        self.changed.emit()
+
+    def record(self):
+        return {"url": self.url, "title": self.title, "label": self.label, "key": self.key,
+                "files": self.files, "status": self.status, "message": self.message,
+                "at": self.at, "thumb": self.thumb, "quality": self.quality,
+                "items": self.items, "size": self.size}
+
+
+class Reveal(QWidget):
+    """Окно действий раскрывается кругом (и так же сворачивается)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.pix, self.t = QPixmap(), 0.0
+        self.anim = None
+        self.hide()
+
+    def run(self, panel, opening, done):
+        ratio = panel.devicePixelRatioF()
+        self.pix = QPixmap(panel.size() * ratio)
+        self.pix.setDevicePixelRatio(ratio)
+        self.pix.fill(Qt.transparent)
+        panel.render(self.pix, QPoint(), QRegion(), QWidget.DrawChildren)
+        self.setGeometry(panel.geometry())
+        self.t = 0.0 if opening else 1.0
+        self.show()
+        self.raise_()
+        self.stop()
+        self.anim = animate(self, self.t, 1.0 if opening else 0.0, 620 if opening else 420,
+                            self._step, QEasingCurve.InOutCubic, lambda: self._end(done))
+
+    def stop(self):
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:
+                pass
+            self.anim = None
+
+    def _step(self, value):
+        self.t = value
+        self.update()
+
+    def _end(self, done):
+        self.anim = None
+        self.hide()
+        done()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        center = QPointF(self.width() / 2, self.height() * .4)
+        radius = self.t * math.hypot(self.width() / 2, self.height() * .6)
+        circle = QPainterPath()
+        circle.addEllipse(center, radius, radius)
+        p.setClipPath(circle.intersected(window_shape(self.rect())))
+        p.drawPixmap(0, 0, self.pix)
+
+
+class Bridge(QObject):
+    probed = Signal(int, object, str)
+    image = Signal(object, bytes)
+    section = Signal(int, str, object, str)
+    updated = Signal(str, bool)
+    installed = Signal(str)
+    release = Signal(object, bool, str)
+    upgrade = Signal(str, str)
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)  # скруглённые углы
+        self.press_at, self.done_until = None, 0.0
+        self.intro = None
+        self.outro = None
+        self.zoom = None
+        self.settings = store.load_settings()
+        self.tasks = []
+        for record in store.load_history():
+            if isinstance(record, dict) and isinstance(record.get("url"), str):
+                try:
+                    self.tasks.append(self.watch(Task(record)))
+                except (TypeError, ValueError):
+                    pass
+        self.state, self.token = "home", 0
+        self.info, self.panel, self.current = None, None, None
+        self.missing = components.missing()
+        self.installing = False
+        self.browser = None
+        self.bridge = Bridge()
+        self.bridge.probed.connect(self.on_probed)
+        self.bridge.image.connect(self.on_image)
+        self.bridge.section.connect(self.on_section)
+        self.loading, self.visit, self.size_label = False, 0, None
+        self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
+        self.bridge.updated.connect(self.on_updated)
+        self.bridge.installed.connect(self.on_installed)
+        self.bridge.release.connect(self.on_release)
+        self.bridge.upgrade.connect(self.on_upgrade)
+        self.release, self.upgrading = None, False
+        # состояние капли
+        self.t0 = time.monotonic()
+        self.drop_y = 0.0      # 0: дома, 1: в центре
+        self.drop_scale = 1.0
+        self.ghost = None      # 0..1: ссылка летит в каплю
+        self.rings = []
+        self.hot = False
+
+        self.setWindowTitle("LOVI")
+        self.setWindowIcon(make_icon())
+        self.setAcceptDrops(True)
+        self.resize(936, 640)
+        self.setMinimumSize(720, 620)
+        self.build_home()
+        self.theme_btn = IconButton("moon", "Сменить тему", 34)
+        self.hist_btn = IconButton("list", "Улов", 34)
+        self.gear_btn = IconButton("gear", "Настройки", 34)
+        for item, slot in ((self.theme_btn, self.toggle_theme), (self.hist_btn, self.toggle_drawer),
+                           (self.gear_btn, self.toggle_settings)):
+            item.setParent(self)
+            item.clicked.connect(lambda _=False, slot=slot: slot())
+        self.badge = label("", "")
+        self.badge.setParent(self)
+        self.badge.setAlignment(Qt.AlignCenter)
+        self.badge.setFixedSize(17, 17)
+        self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.reveal = Reveal(self)
+        self.build_drawer()
+        self.sheet = RailSettings(self, lambda: self.state == "home" and self.input.setFocus())
+        self.build_settings()
+        self.edge = Edge(self)
+        self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
+        self.grips = make_grips(self)
+        self.apply_theme(False)
+        QShortcut(QKeySequence("Escape"), self, activated=self.escape)
+        hints = QApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(self.system_changed)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.painted = (None, QRect())  # что перерисовано в прошлый кадр
+        self.timer.start(16)  # 60 кадров в секунду
+        self.phrase_index = random.randrange(len(PHRASES))
+        self.phrase.show_text(PHRASES[self.phrase_index])
+        self.phrase_timer = QTimer(self)
+        self.phrase_timer.timeout.connect(self.next_phrase)
+        self.phrase_timer.start(6000)
+        self.refresh_badge()
+        self.show_missing()
+        self.input.setFocus()
+        if appupdate.enabled():
+            QTimer.singleShot(2500, self.check_release)
+            self.release_timer = QTimer(self)  # окно могут не закрывать днями
+            self.release_timer.timeout.connect(self.check_release)
+            self.release_timer.start(6 * 3600 * 1000)
+
+    # --- главный экран --------------------------------------------------
+    def build_home(self):
+        self.home = QWidget(self)
+        box = QVBoxLayout(self.home)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.phrase = Phrase()
+        box.addWidget(self.phrase)
+        box.addSpacing(26)
+        self.field = Pill(31)
+        self.field.setFixedSize(500, 62)
+        row = QHBoxLayout(self.field)
+        row.setContentsMargins(26, 8, 8, 8)
+        self.input = LinkInput(self)
+        self.input.setPlaceholderText("Вставь ссылку")
+        self.input.returnPressed.connect(self.submit)
+        go = button("↑", "arrow", self.submit)
+        go.setFixedSize(46, 46)
+        go.setAccessibleName("Поймать")
+        row.addWidget(self.input, 1)
+        row.addWidget(go)
+        self.field_holder = QWidget()
+        self.field_holder.setFixedHeight(64)
+        self.field.setParent(self.field_holder)
+        box.addWidget(self.field_holder)
+        box.addSpacing(10)
+        self.error = label("", "bad")
+        self.error.setAlignment(Qt.AlignCenter)
+        self.error.setWordWrap(True)
+        self.error.setFixedHeight(36)
+        box.addWidget(self.error)
+        self.install_btn = button("Установить компоненты", "go", self.install)
+        box.addWidget(self.install_btn, 0, Qt.AlignHCenter)
+        self.release_btn = button("Обновить LOVI", "go", self.start_upgrade)
+        self.release_btn.hide()
+        box.addWidget(self.release_btn, 0, Qt.AlignHCenter)
+        self.login_btn = button("Войти в аккаунт", "go", self.open_browser)
+        self.login_btn.hide()
+        box.addWidget(self.login_btn, 0, Qt.AlignHCenter)
+        box.addStretch()
+        self.status = label("", "muted")
+        self.status.setParent(self)
+        self.status.setAlignment(Qt.AlignCenter)
+        self.status.hide()
+        self.fade = QGraphicsOpacityEffect(self.home)
+        self.fade.setOpacity(1)
+        self.fade.setEnabled(False)
+        self.home.setGraphicsEffect(self.fade)
+        self.home_shown = 1.0
+
+    def home_to(self, target):
+        self.fade.setEnabled(True)
+        if target:
+            self.home.show()
+
+        def step(v):
+            self.home_shown = v
+            self.fade.setOpacity(v)
+            self.place_home()
+
+        def done():
+            if self.home_shown <= .01:
+                self.home.hide()
+            elif self.home_shown >= .99:
+                self.fade.setEnabled(False)
+
+        if getattr(self, "home_anim", None):
+            try:
+                self.home_anim.stop()
+            except RuntimeError:
+                pass
+        self.home_anim = animate(self, self.home_shown, float(target), 450, step, done=done)
+
+    def drop_home(self):
+        return QPointF(self.width() / 2, self.height() * .30)
+
+    def place_home(self):
+        top = int(self.drop_home().y() + 92 + 40 * (1 - self.home_shown))
+        self.home.setGeometry(0, top, self.width(), 230)
+        self.field.move((self.width() - self.field.width()) // 2, 1)
+
+    def resizeEvent(self, _):
+        if not hasattr(self, "sheet"):
+            return
+        self.place_home()
+        self.theme_btn.move(16, 10)
+        self.hist_btn.move(52, 10)
+        self.gear_btn.move(88, 10)
+        self.badge.move(74, 8)
+        self.edge.setGeometry(self.rect())
+        if self.intro:
+            self.intro.setGeometry(self.rect())
+        self.drops.move(self.width() - self.drops.width() - 18, 6)
+        place_grips(self.grips, self.width(), self.height())
+        self.status.setGeometry(0, int(self.height() * .47 + 96), self.width(), 24)
+        if self.panel:
+            self.reveal.stop()
+            self.reveal.hide()
+            self.panel.setGeometry(self.panel_rect())
+            self.panel.show()
+            self.shape_panel()
+        self.drawer.setGeometry(self.rect())
+        self.sheet.setGeometry(self.rect())
+
+    def panel_rect(self):
+        return self.rect()
+
+    def next_phrase(self):
+        if self.state == "home" and not self.input.text() and self.isVisible():
+            self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
+            self.phrase.show_text(PHRASES[self.phrase_index])
+
+    # --- капля ------------------------------------------------------------
+    def tick(self):
+        running = [t.progress for t in self.tasks if t.status == "run"]
+        if running:
+            self.edge.set_progress(sum(running) / len(running))
+        elif time.monotonic() < self.done_until:
+            self.edge.set_progress(1.0, True)
+        else:
+            self.edge.set_progress(None)
+        self.repaint_drop()
+
+    def repaint_drop(self):
+        """Всё окно перерисовывается только при крупном движении, иначе лишь место капли."""
+        if self.ghost is not None:  # кадры полёта задаёт сама анимация
+            return
+        if self.drawer.settled:  # под панелью каплю не шевелим: бережём кадры панели
+            self.painted = (None, QRect())
+            return
+        if self.state == "sheet" and not (self.reveal.isVisible() or self.rings):
+            self.painted = (self.state, QRect())
+            return
+        home = self.drop_home()
+        cy = mix(home.y(), self.height() * .47, self.drop_y)
+        area = QRect(int(home.x()) - 115, int(cy) - 105, 230, 210)
+        state, last = self.painted
+        if self.rings or self.reveal.isVisible() or state != self.state:
+            self.update()
+        else:
+            self.update(area.united(last))
+        self.painted = (self.state, area)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        shape = window_shape(self.rect())
+        p.fillPath(shape, QColor(T["bg"]))
+        p.setClipPath(shape)
+        now = time.monotonic()
+        home = self.drop_home()
+        cx, cy = home.x(), mix(home.y(), self.height() * .47, self.drop_y)
+        self.rings = [r for r in self.rings if now - r[0] < .9]
+        for start, x, y in self.rings:
+            v = (now - start) / .9
+            if v < 0:
+                continue
+            color = QColor(T["ac"])
+            color.setAlphaF(.7 * (1 - v))
+            p.setPen(QPen(color, 2))
+            p.setBrush(Qt.NoBrush)
+            radius = 40 + 290 * (1 - (1 - v) ** 3)
+            p.drawEllipse(QPointF(x, y), radius, radius)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        if self.state != "sheet" and self.drop_scale > .02:
+            t = now - self.t0
+            if self.state == "busy":
+                wave = (1 - math.cos(t * math.pi * 2.6)) / 2
+                p.save()
+                p.translate(cx, cy)
+                p.rotate(14 * wave)
+                p.drawPath(drop_path(0, 0, 104 * (1.1 - .18 * wave), 104 * (.9 + .18 * wave), .15))
+                p.restore()
+            else:
+                wave = (1 - math.cos(t * math.pi / 2)) / 2
+                size = 104 * self.drop_scale * (1.12 if self.hot else 1)
+                p.drawPath(drop_path(cx, cy + 7 * wave, size * (1 + .04 * wave),
+                                     size * (1.08 - .12 * wave), 1 - wave))
+        if self.ghost is not None:
+            # поле сворачивается в шарик, а шарик ныряет в каплю
+            v = self.ghost
+            start = self.field.mapTo(self, QPoint(0, 0))
+            if v < .5:
+                k = v * 2
+                width = mix(500, 62, k)
+                rect = QRectF(self.width() / 2 - width / 2, start.y(), width, 62)
+            else:
+                k = (v - .5) * 2
+                width, height = mix(62, 24, k), mix(62, 34, k)
+                rect = QRectF(self.width() / 2 - width / 2,
+                              mix(start.y(), home.y() - height / 2, k * k), width, height)
+            color = QColor(T["ac"])
+            color.setAlphaF(min(.3 + v * 2, 1.0))
+            p.setBrush(color)
+            p.drawRoundedRect(rect, min(rect.width(), rect.height()) / 2,
+                              min(rect.width(), rect.height()) / 2)
+
+    def mousePressEvent(self, event):
+        self.close_drawer()
+        top = event.button() == Qt.LeftButton and event.position().y() < 56
+        self.press_at = event.position() if top else None
+        if self.state == "home" and not self.sheet.opened:
+            offset = event.position() - self.drop_home()
+            if math.hypot(offset.x(), offset.y()) < 62:
+                self.paste()
+
+    def splash(self, x, y):
+        now = time.monotonic()
+        self.rings += [(now, x, y), (now + .14, x, y)]
+
+    # --- поимка ссылки ----------------------------------------------------
+    def fail(self, text):
+        self.state = "home"
+        self.status.hide()
+        self.ghost = None
+        self.update()
+        animate(self, self.drop_y, 0.0, 500, lambda v: setattr(self, "drop_y", v))
+        self.drop_scale = 1.0
+        self.home_to(1)
+        self.error.setText(text)
+        self.login_btn.setVisible(text == engine.NEED_LOGIN)
+
+        def shake(v):
+            self.field.move(int((self.width() - 500) / 2 + math.sin(v * math.pi * 5) * 11 * (1 - v)), 1)
+
+        animate(self, 0.0, 1.0, 420, shake, QEasingCurve.Linear, self.place_home)
+        self.input.setFocus()
+
+    def paste(self):
+        self.skip_intro()
+        if self.state != "home":
+            return
+        urls = engine.find_urls(QApplication.clipboard().text())
+        if urls:
+            self.input.setText(urls[0])
+            self.submit()
+        else:
+            self.fail("В буфере нет ссылки")
+
+    def submit(self):
+        self.skip_intro()
+        if self.state != "home":
+            return
+        urls = engine.find_urls(self.input.text())
+        if not urls:
+            self.fail("Это не ссылка. Мне нужна та, что с http" if self.input.text().strip()
+                      else "Сначала вставь ссылку")
+            return
+        if self.missing:
+            self.fail("Сначала установим компоненты, это один раз.")
+            return
+        url = urls[0]
+        self.token += 1
+        token = self.token
+        self.state = "catch"
+        self.close_drawer()
+        self.error.setText("")
+        self.login_btn.hide()
+        self.input.setText(url)
+        self.input.setCursorPosition(0)
+        self.setFocus()
+        self.home_to(0)
+
+        def fly(v):
+            if token == self.token:
+                self.ghost = v
+                self.update()
+
+        def landed():
+            if token != self.token:
+                return
+            self.ghost = None
+            home = self.drop_home()
+            self.splash(home.x(), home.y())
+            animate(self, 0.0, 1.0, 420,
+                    lambda v: setattr(self, "drop_scale", 1 + .3 * math.sin(v * math.pi)))
+            QTimer.singleShot(320, look)
+
+        def look():
+            if token != self.token:
+                return
+            self.state = "busy"
+            self.status.setText(random.choice(BUSY) + "   Esc: отмена")
+            self.status.show()
+            animate(self, 0.0, 1.0, 750, lambda v: token == self.token and setattr(self, "drop_y", v),
+                    QEasingCurve.InOutCubic)
+            started = time.monotonic()
+            settings = dict(self.settings)
+
+            def work():
+                try:
+                    info, error = prober.probe(url, settings), ""
+                except Exception as exc:
+                    info, error = None, str(exc) or "Не получилось"
+                time.sleep(max(0.0, 1.3 - (time.monotonic() - started)))
+                self.bridge.probed.emit(token, info, error)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        animate(self, 0.0, 1.0, 620, fly, QEasingCurve.InOutCubic, landed)
+
+    def on_probed(self, token, info, error):
+        QTimer.singleShot(1500, self.warm_probe)  # запасной процесс для следующей ссылки
+        if token != self.token or self.state != "busy":
+            return
+        if not info:
+            self.fail(error)
+            return
+        self.info = info
+        self.state = "sheet"
+        self.status.hide()
+        self.input.clear()
+        self.build_panel()
+
+    # --- окно действий ------------------------------------------------
+    def corners(self, visible):
+        for widget in (self.theme_btn, self.hist_btn, self.gear_btn):
+            widget.setVisible(visible)
+        if visible:
+            self.refresh_badge()
+        else:
+            self.badge.hide()
+
+    def build_panel(self):
+        info = self.info
+        self.loading, self.segment = False, None
+        self.visit += 1  # ответы по прошлой ссылке больше не нужны
+        self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
+        panel = Stage(self)
+        panel.setGeometry(self.panel_rect())
+        self.panel, self.current = panel, None
+        self.close_drawer()
+        self.corners(False)
+        video = info["kind"] == "video"
+        columns = QHBoxLayout(panel)
+        columns.setContentsMargins(24, 7, 24, 12)
+        columns.setSpacing(24)
+
+        # слева: постер и название
+        left = QWidget()
+        left.setFixedWidth(310)
+        side = QVBoxLayout(left)
+        side.setContentsMargins(0, 17, 0, 8)
+        side.setSpacing(6)
+        avatar = (info.get("profile") or {}).get("section") == "avatar"
+        poster = Poster(1.0 if avatar else info.get("aspect"))
+        self.left, self.side, self.poster = left, side, poster
+        side.addStretch(0)
+        side.addWidget(poster, 1000)
+        side.addSpacing(8)
+        side.addWidget(Title(info["title"]))
+        duration = info.get("duration")
+        extra = (f"{int(duration) // 60}:{int(duration) % 60:02d}" if video and duration else
+                 "" if video else f"файлов: {len(info['items'])}")
+        self.extra = label(" · ".join(x for x in (engine.platform_of(info["url"]), extra) if x),
+                           "muted")
+        side.addWidget(self.extra)
+        side.addStretch(0)
+        columns.addWidget(left)
+        poster.shaped.connect(lambda _: self.shape_panel())
+
+        # справа: действия
+        box = QVBoxLayout()
+        box.setSpacing(10)
+        columns.addLayout(box, 1)
+        top = QHBoxLayout()
+        top.addStretch()
+        copy = IconButton("link", "Скопировать ссылку")
+        copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
+        close = IconButton("back", "Новая ссылка")
+        close.clicked.connect(self.go_home)
+        top.addWidget(copy)
+        top.addWidget(close)
+        top.addSpacing(112)  # место под капли окна
+        box.addLayout(top)
+
+        pictures = []
+        self.pictures, self.tiles, self.choices, self.picked = [], {}, {}, {}
+        self.mode_row, self.action = None, None
+        self.gauge = self.weight = None
+        if video:
+            pictures.append((poster, info.get("thumb")))
+            self.choices["video"] = [(k, n, megabytes(v) if v else "") for k, n, v in info["qualities"]]
+            keys = [c[0] for c in self.choices["video"]]
+            preferred = self.settings.get("quality")
+            self.picked["video"] = keys.index(preferred) if preferred in keys else 0
+            modes = [("video", "Видео")]
+            if info.get("audio"):
+                modes.append(("audio", "Только звук"))
+                m4a = info.get("audio_size")
+                mp3 = duration * 30000 if duration else 0  # MP3 V0 ≈ 240 кбит/с
+                self.choices["audio"] = [
+                    ("mp3", "MP3", "≈ " + megabytes(mp3) if mp3 else ""),
+                    ("m4a", "M4A", megabytes(m4a) if m4a else "")]
+                self.picked["audio"] = 0
+            if info.get("thumb"):
+                modes.append(("thumb", "Обложка"))
+                self.choices["thumb"] = [("thumb", "JPG", "картинка")]
+                self.picked["thumb"] = 0
+            self.mode_row = ModeRow(modes, self.choose)
+            self.tiles = self.mode_row.buttons
+            box.addWidget(self.mode_row)
+            self.mode_name = label("", "muted")
+            self.mode_name.setAlignment(Qt.AlignCenter)
+            box.addWidget(self.mode_name)
+            box.addStretch()
+            self.gauge = Gauge()
+            self.gauge.changed.connect(self.level_picked)
+            box.addWidget(self.gauge, 20, Qt.AlignHCenter)
+            box.addStretch()
+            self.weight = label("", "weight")
+            self.weight.setAlignment(Qt.AlignCenter)
+            self.weight.setFixedHeight(48)
+            box.addWidget(self.weight)
+        else:
+            pictures.append((poster, next((i["url"] for i in info["items"] if i["url"]), None)))
+            profile = info.get("profile")
+            if profile:
+                self.add_sections(box, profile)
+                if not profile["note"]:
+                    self.section_cache[profile["section"]] = info
+            content = QWidget()
+            self.content = QVBoxLayout(content)
+            self.content.setContentsMargins(0, 0, 0, 0)
+            self.content.setSpacing(10)
+            box.addWidget(content, 1)
+            self.all_btn = button("Снять все", "soft", self.toggle_all)
+            self.all_btn.setMinimumWidth(130)
+            box.addWidget(self.all_btn, 0, Qt.AlignHCenter)
+            pictures += self.fill_section(info)
+
+        self.act = ActButton()
+        self.act.clicked.connect(self.act_clicked)
+        box.addWidget(self.act)
+        after = QWidget()
+        after.setFixedHeight(32)
+        row = QHBoxLayout(after)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch()
+        self.fail_text = Elided("", "bad")
+        row.addWidget(self.fail_text, 20)
+        self.open_btn = button("Открыть", "main", lambda: self.open_file(self.current))
+        self.dir_btn = button("В папке", "", lambda: self.show_in_folder(self.current))
+        self.new_btn = button("Новая ссылка", "", self.go_home)
+        for item in (self.open_btn, self.dir_btn, self.new_btn):
+            row.addWidget(item)
+        row.addStretch()
+        box.addWidget(after)
+        self.choose("video" if video else "photos")
+        self.shape_panel()
+        columns.activate()
+
+        def shown():
+            if self.panel is panel:
+                panel.show()
+                self.act.setFocus()
+
+        panel.show()  # раскладка должна рассчитаться до снимка
+        panel.hide()
+        self.reveal.run(panel, True, shown)
+        self.drawer.raise_()
+        self.sheet.raise_()
+        self.raise_chrome()
+        self.load_images(pictures, info.get("headers"))
+
+    def load_images(self, pictures, headers):
+        """Превью тянутся в несколько потоков и запоминаются до новой ссылки."""
+        token, cache = self.token, self.image_cache
+        wanted = {}
+        for picture, link in pictures[:engine.HIGHLIGHTS_LIMIT + 1]:
+            if link:
+                wanted.setdefault(link, []).append(picture)
+        queue = list(wanted.items())
+
+        def load():
+            while token == self.token:
+                try:
+                    link, targets = queue.pop(0)
+                except IndexError:
+                    return
+                data = cache.get(link) or engine.fetch_image(link, headers)
+                if data and token == self.token:
+                    cache[link] = data
+                    for picture in targets:
+                        self.bridge.image.emit(picture, data)
+
+        for _ in range(min(5, len(queue))):
+            threading.Thread(target=load, daemon=True).start()
+
+    # --- разделы профиля ----------------------------------------------
+    def add_sections(self, box, profile):
+        """Разделы профиля: публикации, хайлайты (или истории), аватар."""
+        options = [tuple(s) for s in profile["sections"]]
+        self.segment = Segmented(options, profile["section"], width=108, height=36, track=True)
+        self.segment.changed.connect(self.open_section)
+        box.addWidget(self.segment, 0, Qt.AlignHCenter)
+
+    def fill_section(self, info):
+        """Заполняет середину правой колонки и возвращает, какие превью загрузить."""
+        while self.content.count():
+            widget = self.content.takeAt(0).widget()
+            if widget:
+                widget.hide()
+                widget.deleteLater()
+        profile = info.get("profile") or {}
+        self.loading = bool(profile.get("loading"))
+        self.pictures, wanted = [], []
+        if self.loading:
+            what = {"highlights": "Ныряю за хайлайтами", "stories": "Ловлю истории",
+                    "avatar": "Ловлю аватар"}.get(profile["section"], "Ныряю за публикациями")
+            self.content.addWidget(Loader(what, profile["section"] == "avatar"), 1)
+            self.all_btn.hide()
+            return wanted
+        if profile.get("note"):
+            self.content.addWidget(self.section_note(profile))
+        for i, item in enumerate(info["items"]):
+            caption = "▶" if item["video"] else ""
+            group = item.get("group", "")
+            if group:
+                caption = group if len(group) <= 9 else group[:8].rstrip() + "…"
+            picture = Picture(104, 104, caption, True, i + 1)
+            if group:
+                picture.setToolTip(group)
+            picture.clicked.connect(lambda _=False: self.choose("photos"))
+            self.pictures.append(picture)
+            wanted.append((picture, item["url"]))
+        self.size_label = None
+        if profile.get("section") == "avatar" and len(self.pictures) == 1:
+            self.content.addWidget(self.avatar_facts(), 1)
+        else:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setWidget(Tiles(self.pictures))
+            self.content.addWidget(scroll, 1)
+        self.all_btn.setVisible(len(self.pictures) > 1)
+        return wanted
+
+    def avatar_facts(self):
+        """Сам аватар уже крупно слева, поэтому справа только его размер."""
+        holder = QWidget()
+        self.pictures[0].setParent(holder)  # остаётся выбранным, но не рисуется
+        self.pictures[0].hide()
+        box = QVBoxLayout(holder)
+        box.addStretch()
+        self.size_label = label("", "weight")
+        self.size_label.setAlignment(Qt.AlignCenter)
+        self.size_label.setMinimumHeight(48)
+        box.addWidget(self.size_label)
+        note = label("Аватар в том размере, в каком его отдаёт площадка", "muted")
+        note.setAlignment(Qt.AlignCenter)
+        note.setWordWrap(True)
+        box.addWidget(note)
+        box.addStretch()
+        return holder
+
+    def show_size(self, picture, data):
+        if picture is not self.poster or not getattr(self, "size_label", None):
+            return
+        image = QImage.fromData(data)
+        if not image.isNull():
+            self.size_label.setText(f"{image.width()} × {image.height()}")
+
+    def section_note(self, profile):
+        holder = QWidget()
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(0, 0, 0, 0)
+        note = label(profile["note"], "muted")
+        note.setAlignment(Qt.AlignCenter)
+        note.setWordWrap(True)
+        box.addWidget(note)
+        if profile["login"]:
+            site = next(x[1] for x in cookiejar.SITES if x[0] == profile["platform"])
+            row = QHBoxLayout()
+            row.addStretch()
+            row.addWidget(button("Войти в " + profile["platform"], "acc",
+                                 lambda: self.open_browser(site)))
+            row.addWidget(button("Проверить снова", "soft",
+                                 lambda: self.open_section(self.segment.key())))
+            row.addStretch()
+            box.addLayout(row)
+        return holder
+
+    def show_section(self, info):
+        """Меняет только содержимое: переключатель и кнопки остаются на месте."""
+        self.info = info
+        self.poster.reset(1.0 if info["profile"]["section"] == "avatar" else None)
+        self.shape_panel()
+        self.token += 1  # прошлые превью больше не нужны
+        pictures = self.fill_section(info)
+        first = next((i["url"] for i in info["items"] if i["url"]), None)
+        if first:
+            pictures.insert(0, (self.poster, first))
+        count = "загрузка" if self.loading else f"файлов: {len(info['items'])}"
+        self.extra.setText(f"{engine.platform_of(info['url'])} · {count}")
+        self.current = None
+        self.choose("photos")
+        self.load_images(pictures, info.get("headers"))
+
+    def section_info(self, key, **state):
+        """Заготовка раздела без файлов: «грузится» или «не вышло»."""
+        profile = self.info["profile"]
+        profile = {**profile, "section": key, "note": "", "login": False, "loading": False,
+                   **state}
+        return dict(self.info, url=profile["base"] + key + "/", items=[], profile=profile)
+
+    def open_section(self, key):
+        profile = (self.info or {}).get("profile")
+        if self.state != "sheet" or not profile or self.updating():
+            return
+        if key == profile["section"] and (self.loading or not profile["note"]):
+            return
+        if key in self.section_cache:
+            return self.show_section(self.section_cache[key])
+        self.show_section(self.section_info(key, loading=True))
+        if key in self.section_jobs:  # уже грузится: просто ждём
+            return
+        self.section_jobs.add(key)
+        visit, url, settings = self.visit, self.info["url"], dict(self.settings)
+
+        def work():
+            try:
+                info, error = prober.probe(url, settings), ""
+            except Exception as exc:
+                info, error = None, str(exc) or "Не получилось"
+            self.bridge.section.emit(visit, key, info, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_section(self, visit, key, info, error):
+        QTimer.singleShot(1500, self.warm_probe)
+        if visit != self.visit or self.state != "sheet":
+            return
+        self.section_jobs.discard(key)
+        if not info:
+            info = self.section_info(key, note=error, login=error == engine.NEED_LOGIN)
+        if not info["profile"]["note"]:
+            self.section_cache[key] = info
+        if self.loading and self.info["profile"]["section"] == key:
+            self.show_section(info)
+
+    def shape_panel(self):
+        """Кадр по формату: аватар квадратный, горизонтальный ролик широкий, прочее вертикально."""
+        if not self.panel:
+            return
+        aspect = self.poster.aspect
+        profile = (self.info or {}).get("profile") or {}
+        if profile.get("section") == "avatar":
+            side = max(310, min(int(self.width() * .4), self.width() - 450, 460))
+            width, height = side, min(side, self.height() - 200)
+        elif aspect and aspect > WIDE:
+            width = max(310, min(int(self.width() * .46), self.width() - 450, 460))
+            height = max(150, min(round(width / aspect), self.height() - 200))
+        else:  # обычный высокий кадр на всю колонку
+            self.left.setFixedWidth(310)
+            self.poster.setMinimumHeight(200)
+            self.poster.setMaximumHeight(16777215)
+            for index, stretch in ((0, 0), (1, 1000), (self.side.count() - 1, 0)):
+                self.side.setStretch(index, stretch)
+            return
+        self.left.setFixedWidth(width)
+        self.poster.setFixedHeight(height)
+        for index, stretch in ((0, 1), (1, 0), (self.side.count() - 1, 1)):
+            self.side.setStretch(index, stretch)
+
+    def level_picked(self, index):
+        self.picked[self.action] = index
+        if self.action == "video":
+            self.set_option("quality", self.choices["video"][index][0])
+        self.choose(self.action)
+
+    def on_image(self, picture, data):
+        try:
+            picture.load(data)
+            self.late_cover(picture)
+            self.show_size(picture, data)
+        except RuntimeError:  # окно уже закрыто
+            pass
+
+    def late_cover(self, picture):
+        """Картинка пришла после нажатия «Скачать»: дописываем её в список."""
+        if not self.info or picture is not self.poster or picture.pix.isNull():
+            return
+        waiting = [t for t in self.tasks if t.url == self.info["url"] and not t.thumb]
+        if waiting:
+            path = save_thumb(self.info["url"], picture.pix)
+            for task in waiting:
+                task.thumb = path
+            self.save()
+            self.fill_drawer()
+
+    def selection(self):
+        """(качество, номера файлов, подпись, ключ) для выбранного действия."""
+        if self.action != "photos":
+            quality, name, _ = self.choices[self.action][self.picked[self.action]]
+            title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": "Обложка"}[self.action]
+            return quality, [], title, quality
+        items = [p.index for p in self.pictures if p.isChecked()]
+        profile = self.info.get("profile")
+        name = dict(map(tuple, profile["sections"]))[profile["section"]] if profile else "Файлы"
+        return "photos", items, f"{name}: {len(items)}", "photos:" + ",".join(map(str, items))
+
+    def choose(self, action):
+        switched = bool(self.mode_row) and self.action not in (None, action)
+        self.action = action
+        if self.mode_row:
+            self.mode_row.select(action)
+        if self.gauge and action in self.choices:
+            index = self.picked[action]
+            names = [c[1] for c in self.choices[action]]
+            if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
+                self.gauge.set_levels(names, index)
+            size = self.choices[action][index][2]
+            self.weight.setText(size or "вес неизвестен")
+            restyle(self.weight, "weight" if size else "muted")
+            self.mode_name.setText(self.tiles[action].toolTip())
+        if action == "photos":
+            self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
+                                 else "Выбрать все")
+        key = self.selection()[3]
+        same = next((t for t in self.tasks if t.url == self.info["url"] and t.key == key
+                     and (t.status == "run" or (t.status == "done" and t.files
+                                                and all(map(os.path.isfile, t.files))))), None)
+        self.current = same
+        self.sync()
+        if switched:
+            self.appear()
+
+    def appear(self):
+        """Новые подписи всплывают, пока капля перетекает к своей кнопке."""
+        labels = (self.mode_name, self.weight)
+        effects = []
+        for item in labels:
+            effect = QGraphicsOpacityEffect(item)
+            item.setGraphicsEffect(effect)
+            effects.append(effect)
+        gauge, act, panel = self.gauge, self.act, self.panel
+
+        def step(v):
+            if self.panel is not panel:
+                return
+            for effect in effects:
+                try:
+                    effect.setOpacity(v)
+                except RuntimeError:  # уже заменён следующим переключением
+                    pass
+            gauge.appear = act.appear = v
+            gauge.update()
+            act.update()
+
+        def done():
+            if self.panel is panel:
+                for item in labels:
+                    item.setGraphicsEffect(None)
+
+        if getattr(self, "appear_anim", None):
+            try:
+                self.appear_anim.stop()
+            except RuntimeError:
+                pass
+        step(0.0)
+        self.appear_anim = animate(self, 0.0, 1.0, 420, step, done=done)
+
+    def toggle_all(self):
+        on = not all(p.isChecked() for p in self.pictures)
+        for picture in self.pictures:
+            picture.setChecked(on)
+        self.choose("photos")
+
+    def sync(self):
+        """Приводит кнопку действия в соответствие с загрузкой."""
+        if self.state != "sheet" or not self.panel:
+            return
+        if self.loading:
+            self.act.setEnabled(False)
+            self.act.set_state("ready", "Разглядываю…")
+            for item in (self.open_btn, self.dir_btn, self.new_btn, self.fail_text):
+                item.hide()
+            return
+        task = self.current
+        quality, items, _, _ = self.selection()
+        self.act.setEnabled(True)
+        if task is None:
+            text = {"video": "Скачать видео", "audio": "Скачать звук", "thumb": "Скачать обложку",
+                    "photos": f"Скачать выбранные: {len(items)}"}[self.action]
+            if self.action == "photos" and not items:
+                text = "Выбери хотя бы один файл" if self.pictures else "Тут нечего скачивать"
+                self.act.setEnabled(False)
+            self.act.set_state("ready", text)
+        elif task.status == "run":
+            percent = f"{task.progress * 100:.0f}% · " if task.progress else ""
+            self.act.set_state("run", percent + "нажми, чтобы отменить", task.progress)
+            self.act.setToolTip(task.detail)
+        elif task.status == "done":
+            self.act.set_state("done", "✓ Готово")
+        elif task.status == "error":
+            self.act.set_state("error", "Не вышло. Ещё раз")
+            self.act.setToolTip(task.message)
+        else:
+            self.act.set_state("ready", "Скачать ещё раз")
+        if task is None or task.status != "error":
+            if task is None or task.status != "run":
+                self.act.setToolTip("")
+        done = bool(task and task.status == "done")
+        if self.gauge:
+            self.gauge.done = done
+        self.open_btn.setVisible(done)
+        self.dir_btn.setVisible(done)
+        self.new_btn.setVisible(bool(task))
+        failed = bool(task and task.status == "error")
+        self.fail_text.setVisible(failed)
+        self.fail_text.set(task.message if failed else "")
+
+    def act_clicked(self):
+        task = self.current
+        if task and task.status == "run":
+            task.stop()
+            return
+        if task and task.status == "done":
+            return
+        if self.updating():
+            return
+        quality, items, text, key = self.selection()
+        if quality == "photos" and not items:
+            return
+        # прежнюю неудачную попытку заменяем
+        for old in [t for t in self.tasks if t.url == self.info["url"] and t.key == key
+                    and t.status != "run"]:
+            self.tasks.remove(old)
+        task = self.watch(Task({"url": self.info["url"], "title": self.info["title"],
+                                "label": text, "key": key,
+                                "thumb": save_thumb(self.info["url"], self.cover_for(items))}))
+        self.tasks.insert(0, task)
+        self.current = task
+        task.start(quality, items, self.settings)
+
+    def go_home(self):
+        if self.state == "home":
+            return
+        self.token += 1
+        panel, self.panel = self.panel, None
+        was_sheet = self.state == "sheet"
+        self.state = "home"
+        self.current = None
+        self.corners(True)
+        self.ghost = None
+        self.update()
+        self.status.hide()
+        self.input.clear()
+        self.error.setText("")
+        self.drop_y, self.drop_scale = 0.0, 1.0
+        if was_sheet and panel:
+            self.reveal.stop()
+            panel.hide()
+            self.reveal.run(panel, False, panel.deleteLater)
+            self.raise_chrome()
+        elif panel:
+            panel.deleteLater()
+        animate(self, 0.0, 1.0, 600, lambda v: setattr(self, "drop_scale", v), QEasingCurve.OutBack)
+        self.home_to(1)
+        self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
+        self.phrase.show_text(PHRASES[self.phrase_index])
+        self.input.setFocus()
+
+    def escape(self):
+        if self.sheet.opened:
+            self.sheet.set_open(False)
+        elif self.drawer.opened:
+            self.close_drawer()
+        else:
+            self.go_home()
+
+    # --- загрузки и улов ------------------------------------------------
+    def watch(self, task):
+        previous = [task.status]
+
+        def changed():
+            if previous[0] != task.status:
+                previous[0] = task.status
+                self.save()
+                self.refresh_badge()
+                self.fill_drawer()
+                if task.status == "done":
+                    self.done_until = time.monotonic() + 2.6
+                    QApplication.alert(self)
+            else:
+                self.drawer.touch(task)
+            if task is self.current:
+                self.sync()
+
+        task.changed.connect(changed)
+        return task
+
+    def build_drawer(self):
+        self.drawer = Feed(self)
+
+    def fill_drawer(self):
+        self.drawer.fill()
+
+    def toggle_drawer(self):
+        if self.drawer.opened:
+            return self.close_drawer()
+        self.skip_intro()
+        self.sheet.set_open(False)
+        self.drawer.open()
+        self.raise_chrome()
+
+    def close_drawer(self):
+        self.drawer.shut()
+
+    def again(self, task):
+        """Повтор прямо из списка; старые записи без качества идут через окно действий."""
+        if not task.quality or self.missing:
+            self.close_drawer()
+            self.go_home()
+            self.input.setText(task.url)
+            return self.submit()
+        if task.status == "run" or self.updating():
+            return
+        self.tasks.remove(task)
+        self.tasks.insert(0, task)
+        task.start(task.quality, task.items, self.settings)
+
+    def cancel_task(self, task):
+        task.stop()
+
+    def forget(self, task):
+        task.stop()
+        if task in self.tasks:
+            self.tasks.remove(task)
+        if task.thumb and not any(t.thumb == task.thumb for t in self.tasks):
+            Path(task.thumb).unlink(missing_ok=True)
+        if task is self.current:
+            self.current = None
+            self.sync()
+        self.save()
+        self.refresh_badge()
+        self.fill_drawer()
+
+    def clear_history(self):
+        for task in [t for t in self.tasks if t.status != "run"]:
+            self.forget(task)
+
+    def cover_for(self, items):
+        """Картинка для списка: то, что человек сейчас видит в окне действий."""
+        for picture in getattr(self, "pictures", []) if items else []:
+            try:
+                if picture.index in items and not picture.pix.isNull():
+                    return picture.pix
+            except RuntimeError:
+                pass
+        return self.poster.pix
+
+    def refresh_badge(self):
+        running = sum(t.status == "run" for t in self.tasks)
+        self.badge.setText(str(running))
+        self.badge.setVisible(running > 0 and getattr(self, "state", "home") != "sheet")
+
+    def save(self):
+        try:
+            store.save_history([t.record() for t in self.tasks])
+        except OSError:
+            pass
+
+    def open_file(self, task):
+        if task and task.files and os.path.exists(task.files[0]):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(task.files[0]))
+        else:
+            self.notice("Файл перемещён или удалён")
+
+    def show_in_folder(self, task):
+        if not (task and task.files and os.path.exists(task.files[0])):
+            self.notice("Файл перемещён или удалён")
+        else:
+            target = Path(task.files[0])
+            if engine.highlights_of(task.url):  # показываем папку аккаунта целиком
+                target = target.parent.parent
+            if os.name == "nt":
+                subprocess.Popen(f'explorer /select,"{os.path.normpath(target)}"')
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
+
+    def notice(self, text):
+        if self.drawer.opened:
+            self.drawer.toast(text)
+        elif self.panel:
+            self.fail_text.set(text)
+            self.fail_text.show()
+        else:
+            self.error.setText(text)
+
+    # --- настройки ------------------------------------------------------
+    def open_settings(self):
+        self.close_drawer()
+        self.sun.night = float(self.dark_now())
+        self.sheet.set_open(True)
+        self.raise_chrome()
+
+    def toggle_settings(self):
+        self.skip_intro()
+        if self.sheet.opened:
+            self.sheet.set_open(False)
+        else:
+            self.open_settings()
+
+    # --- заставка -----------------------------------------------------------
+    def warm_probe(self):
+        if self.isVisible() and not self.missing and not self.updating():
+            prober.warm()
+
+    def play_intro(self):
+        self.home_shown = 0.0
+        self.home.hide()
+        self.intro = Intro(self, drop_path)
+        self.intro.setGeometry(self.rect())
+        self.intro.done.connect(self.intro_done)
+        self.intro.show()
+        self.raise_chrome()
+
+    def skip_intro(self):
+        if self.intro:
+            self.intro.finish()
+
+    def intro_done(self):
+        self.intro = None
+        QTimer.singleShot(700, self.warm_probe)
+        self.t0 = time.monotonic()  # капля начинает с той же формы, что на заставке
+        self.home_to(1)
+        self.phrase.show_text(PHRASES[self.phrase_index])
+        self.input.setFocus()
+
+    # --- рамка окна -------------------------------------------------------
+    def raise_chrome(self):
+        for widget in (self.edge, self.theme_btn, self.hist_btn, self.gear_btn, self.badge):
+            widget.raise_()
+        if self.drawer.isVisible():
+            self.drawer.raise_()
+        if self.intro:  # заставка закрывает всё, кроме кнопок окна
+            self.intro.raise_()
+        for widget in (self.drops, *self.grips):
+            widget.raise_()
+
+    def toggle_max(self):
+        if self.zoom:
+            return
+        if not self.isVisible() or self.isMinimized() or self.intro:
+            return self.showNormal() if self.isMaximized() else self.showMaximized()
+        self.zoom = Zoom(self, self.zoomed)
+        self.zoom.start()
+
+    def zoomed(self):
+        self.zoom = None
+
+    def changeEvent(self, event):
+        if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
+            full = self.isMaximized() or self.isFullScreen()
+            WINDOW["radius"] = 0 if full else 24
+            for grip in self.grips:
+                grip.setVisible(not full)
+            for widget in self.findChildren(QWidget):
+                widget.update()
+            self.update()
+        super().changeEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.press_at is not None and (event.position() - self.press_at).manhattanLength() > 4:
+            self.press_at = None
+            if self.windowHandle():
+                self.windowHandle().startSystemMove()
+
+    def mouseReleaseEvent(self, _):
+        self.press_at = None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() < 56:
+            self.press_at = None
+            self.toggle_max()
+
+    def build_settings(self):
+        def row(*items):
+            line = QHBoxLayout()
+            line.setSpacing(6)
+            for item in items:
+                line.addWidget(item)
+            line.addStretch()
+            return line
+
+        def note(text):
+            item = label(text, "muted")
+            item.setWordWrap(True)
+            item.setMinimumHeight(18 * (text.count("\n") + 1))
+            return item
+
+        page = self.sheet.add_page("sun", "Тема")
+        self.sun = Sun()
+        page.insertWidget(0, self.sun)
+        page.insertSpacing(1, 6)
+        self.theme_pick = Segmented([("light", "Светлая"), ("dark", "Тёмная"), ("system", "Авто")],
+                                    self.settings["theme"], 112, 40, True)
+        self.theme_pick.changed.connect(self.set_theme)
+        page.addLayout(row(self.theme_pick))
+        page.addWidget(note("«Авто» повторяет тему Windows."))
+
+        page = self.sheet.add_page("folder", "Папка")
+        self.folder_label = Elided(self.settings["folder"], "path")
+        page.addWidget(self.folder_label)
+        page.addLayout(row(button("Выбрать…", "go", self.choose_folder),
+                           button("Открыть", "soft", self.open_folder)))
+        self.folder_note = note("Сюда складываются загрузки.")
+        page.addWidget(self.folder_note)
+
+        page = self.sheet.add_page("user", "Вход")
+        self.tiles = SiteGrid(cookiejar.SITES, self.open_browser)
+        page.addWidget(self.tiles, 0, Qt.AlignLeft)
+        self.cookie_label = Elided("", "muted")
+        page.addWidget(self.cookie_label)
+        page.addWidget(note("Вход нужен, только если сайт его требует.\n"
+                            "Бери запасной аккаунт: его могут заблокировать. Куки никому не передавай."))
+        self.refresh_login()
+
+        page = self.sheet.add_page("refresh", "Свежесть")
+        self.update_btn = button("Обновить загрузчики", "go", self.start_update)
+        page.addLayout(row(self.update_btn))
+        self.update_label = note(versions())
+        page.addWidget(self.update_label)
+        page.addWidget(note("Перестало качать? Обнови и перезапусти LOVI."))
+        self.app_btn = button("Проверить версию LOVI", "soft", self.app_button)
+        page.addLayout(row(self.app_btn))
+        self.app_label = note(f"LOVI {__version__}")
+        page.addWidget(self.app_label)
+        self.sheet.resize(self.size())
+
+    def set_option(self, key, value):
+        self.settings[key] = value
+        try:
+            store.save_settings(self.settings)
+        except OSError:
+            self.notice("Не удалось сохранить настройки")
+
+    def choose_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Куда складывать улов", self.settings["folder"])
+        if path:
+            self.set_option("folder", path)
+            self.folder_label.set(path)
+
+    def refresh_login(self):
+        done = cookiejar.logged_in(cookiejar.load())
+        self.tiles.set_logged(done)
+        self.cookie_label.set("Вход выполнен: " + ", ".join(done) if done
+                              else "Нажми на площадку, чтобы войти")
+
+    def open_browser(self, site=None):
+        if self.browser is None:
+            try:
+                from .browser import BrowserWindow
+            except ImportError:
+                self.notice("Нет модуля браузера. Переустанови компоненты через run.bat")
+                return
+            self.browser = BrowserWindow(self)
+            self.browser.closed.connect(self.browser_closed)
+        self.browser.open()
+        if isinstance(site, str):
+            self.browser.go(site)
+
+    def browser_closed(self, done):
+        if done:
+            if self.state == "home" and self.login_btn.isVisibleTo(self):
+                self.login_btn.hide()
+                self.error.setText("Вход есть. Нажми Enter, попробуем ещё раз.")
+                self.input.setFocus()
+        self.refresh_login()
+
+    def open_folder(self):
+        try:
+            Path(self.settings["folder"]).mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.settings["folder"]))
+        except OSError:
+            self.folder_note.setText("Папка недоступна, выбери другую")
+
+    # --- тема -------------------------------------------------------------
+    def dark_now(self):
+        mode = self.settings["theme"]
+        if mode == "system":
+            hints = QApplication.styleHints()
+            return hasattr(hints, "colorScheme") and hints.colorScheme() == Qt.ColorScheme.Dark
+        return mode == "dark"
+
+    def apply_theme(self, animated=True):
+        fade = Fade(self) if animated and self.isVisible() else None
+        T.update(THEMES["dark" if self.dark_now() else "light"])
+        QApplication.instance().setStyleSheet(style())
+        self.badge.setStyleSheet(f"background:{T['ac']};color:{T['on']};border-radius:8px;"
+                                 "font-size:10px;font-weight:800;")
+        for widget in self.findChildren(QWidget):
+            widget.update()
+        self.sun.set_night(self.dark_now())
+        if self.browser and self.browser.isVisible():
+            self.browser.open()
+        self.update()
+        title_bar(self, self.dark_now())
+        if fade:
+            fade.start()
+
+    def set_theme(self, mode):
+        self.set_option("theme", mode)
+        self.apply_theme()
+
+    def toggle_theme(self):
+        self.theme_pick.select("light" if self.dark_now() else "dark")
+
+    def system_changed(self, *_):
+        if self.settings["theme"] == "system":
+            self.apply_theme()
+
+    # --- компоненты и обновление ---------------------------------------
+    def show_missing(self):
+        self.install_btn.setVisible(bool(self.missing))
+        if self.missing:
+            self.error.setText("Не хватает компонентов загрузки.")
+
+    def install(self):
+        if self.installing:
+            return
+        self.installing = True
+        self.install_btn.setEnabled(False)
+        self.install_btn.setText("Ставлю…")
+        self.error.setText("Это займёт несколько минут.")
+        packages = list(self.missing)
+
+        def work():
+            try:
+                components.install(packages)
+                self.bridge.installed.emit("")
+            except Exception as exc:
+                self.bridge.installed.emit(str(exc) or "ошибка установки")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_installed(self, error):
+        self.installing = False
+        self.install_btn.setEnabled(True)
+        self.install_btn.setText("Установить компоненты")
+        if error:
+            self.error.setText(f"Не получилось: {error}")
+            return
+        self.missing = []
+        self.warm_probe()
+        self.install_btn.hide()
+        self.error.setText("Готово. Давай ссылку.")
+        self.update_label.setText(versions())
+
+    def updating(self):
+        return not self.update_btn.isEnabled()
+
+    def start_update(self):
+        if self.installing or any(t.status == "run" for t in self.tasks):
+            self.update_label.setText("Дождись конца загрузки.")
+            return
+        self.update_btn.setEnabled(False)
+        prober.drop()  # запасной процесс держит старые файлы
+
+        def work():
+            try:
+                done = updater.update_all(lambda t: self.bridge.updated.emit(t, False))
+                self.bridge.updated.emit(f"Готово: {done}. Перезапусти LOVI.", True)
+            except Exception as exc:
+                self.bridge.updated.emit(f"Не удалось обновить: {exc}", True)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_updated(self, text, final):
+        self.update_label.setText(text)
+        if final:
+            self.update_btn.setEnabled(True)
+
+    # --- обновление самой программы -----------------------------------
+    def app_button(self):
+        if self.release:
+            self.start_upgrade()
+        elif not appupdate.enabled():
+            self.app_label.setText("Обновления работают в установленной LOVI.")
+        else:
+            self.app_label.setText("Проверяю…")
+            self.check_release(True)
+
+    def check_release(self, asked=False):
+        if self.upgrading:
+            return
+
+        def work():
+            try:
+                self.bridge.release.emit(appupdate.check(), asked, "")
+            except Exception as exc:
+                self.bridge.release.emit(None, asked, str(exc) or "ошибка")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_release(self, release, asked, error):
+        if self.upgrading:
+            return
+        if release:
+            self.release = release
+            text = f"Обновить LOVI до {release['version']}"
+            self.release_btn.setText(text)
+            self.app_btn.setText(text)
+            self.release_btn.show()
+            self.app_label.setText(f"Сейчас стоит LOVI {__version__}")
+        elif asked:
+            self.app_label.setText("Не получилось проверить. Есть интернет?" if error
+                                   else f"LOVI {__version__}: самая свежая")
+
+    def start_upgrade(self):
+        if self.upgrading or not self.release:
+            return
+        if self.installing or self.updating() or any(t.status == "run" for t in self.tasks):
+            self.upgrade_note("Дождись конца загрузки.")
+            return
+        self.upgrading = True
+        self.release_btn.setEnabled(False)
+        self.app_btn.setEnabled(False)
+        release = self.release
+
+        def work():
+            try:
+                path = appupdate.download(
+                    release, lambda p: self.bridge.upgrade.emit(f"Качаю обновление: {p}%", ""))
+                self.bridge.upgrade.emit("Устанавливаю…", str(path))
+            except Exception as exc:
+                self.bridge.upgrade.emit(f"Не удалось обновить: {exc}", "-")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def upgrade_note(self, text):
+        self.app_label.setText(text)
+        self.release_btn.setText(text)
+
+    def on_upgrade(self, text, path):
+        self.upgrade_note(text)
+        if not path:
+            return
+        if path != "-":
+            try:
+                if any(t.status == "run" for t in self.tasks):
+                    raise RuntimeError("идёт загрузка, нажми позже")
+                appupdate.install(path)
+                self.close()  # установщик сам запустит новую версию
+                return
+            except Exception as exc:
+                self.upgrade_note(f"Не удалось обновить: {exc}")
+        self.upgrading = False
+        self.release_btn.setEnabled(True)
+        self.app_btn.setEnabled(True)
+
+    # --- события окна -------------------------------------------------
+    def dragEnterEvent(self, event):
+        data = event.mimeData()
+        if engine.find_urls(data.text() or " ".join(u.toString() for u in data.urls())):
+            event.acceptProposedAction()
+            self.hot = True
+
+    def dragLeaveEvent(self, _):
+        self.hot = False
+
+    def dropEvent(self, event):
+        data = event.mimeData()
+        urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())
+        self.hot = False
+        self.sheet.set_open(False)
+        if urls:
+            self.go_home()
+            self.input.setText(urls[0])
+            self.submit()
+
+    def keyPressEvent(self, event):
+        if is_paste(event):
+            self.paste()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        if self.zoom:
+            self.zoom.finish()
+        app = QApplication.instance()
+        if self.isVisible() and not self.isMinimized() and not app.isSavingSession():
+            self.outro = Outro(self, drop_path)
+            self.outro.show()
+            self.outro.repaint()  # без пустого кадра между окнами
+        self.token += 1
+        prober.drop()
+        for task in self.tasks:
+            task.stop()
+        self.save()
+        if self.browser:
+            self.browser.shutdown()
+            self.browser = None
+        event.accept()
+
+
+def is_paste(event):
+    return event.matches(QKeySequence.Paste) or bool(
+        event.modifiers() & Qt.ControlModifier and event.key() == 0x041C)
+
+
+class LinkInput(QLineEdit):
+    """Ctrl+V сразу запускает поимку."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window_ = window
+
+    def keyPressEvent(self, event):
+        if is_paste(event):
+            self.window_.paste()
+        else:
+            super().keyPressEvent(event)
+
+
+def drop_path(cx, cy, w, h, sharp):
+    """Капля: sharp 0 почти круг, 1 с заострённой верхушкой."""
+    top, k = cy - h / 2, .55
+    tip = 1 - .26 * sharp
+    path = QPainterPath(QPointF(cx, top))
+    path.cubicTo(cx + w / 2 * k * tip, top, cx + w / 2, cy - h / 2 * k, cx + w / 2, cy + h * .04)
+    path.cubicTo(cx + w / 2, cy + h / 2 * .8, cx + w / 2 * k, cy + h / 2, cx, cy + h / 2)
+    path.cubicTo(cx - w / 2 * k, cy + h / 2, cx - w / 2, cy + h / 2 * .8, cx - w / 2, cy + h * .04)
+    path.cubicTo(cx - w / 2, cy - h / 2 * k, cx - w / 2 * k * tip, top, cx, top)
+    return path
+
+
+def title_bar(window, dark):
+    """Тёмный заголовок окна в Windows 10/11."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        value = ctypes.c_int(int(dark))
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(int(window.winId())), 20, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        pass
+
+
+def versions():
+    try:
+        from yt_dlp.version import __version__ as video
+        from gallery_dl.version import __version__ as photo
+        return f"yt-dlp {video} · gallery-dl {photo}"
+    except Exception:
+        return "Версии загрузчиков определить не удалось"
+
+
+def make_icon():
+    pix = QPixmap(256, 256)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#F5F1EA"))
+    p.drawRoundedRect(0, 0, 256, 256, 64, 64)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor("#FF5C39"), 18))
+    p.drawEllipse(QPointF(128, 128), 76, 76)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#FF5C39"))
+    p.drawEllipse(QPointF(128, 128), 28, 28)
+    p.setBrush(QColor("#1D1B18"))
+    p.drawEllipse(QPointF(188, 68), 24, 24)
+    p.end()
+    return QIcon(pix)
+
+
+def run():
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("bgashev.lovi")
+    QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
+    window = Window()
+    window.play_intro()
+    window.show()
+    return app.exec()

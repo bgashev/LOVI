@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+release/
+*.spec
+lovi.ico
+ffmpeg.zip
+ffmpeg-src/
