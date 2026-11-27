@@ -1,4 +1,4 @@
-﻿LOVI 2.20 - видео и фото из соцсетей
+﻿LOVI 2.21 - видео и фото из соцсетей
 
 УСТАНОВКА
 Скачай LOVI-Setup.exe из релизов: github.com/bgashev/LOVI/releases/latest
