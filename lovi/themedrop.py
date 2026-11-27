@@ -2,11 +2,12 @@
 import math
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .depth import IconButton, icon_path
+from .depth import icon_path
+from .livebutton import LiveButton
 from .widgets import T, animate, window_shape
 
 DURATION, FALL = 1500, .34  # вся анимация, мс; доля на падение капли
@@ -52,15 +53,12 @@ def paint_theme_icon(p, center, night, ink, hover, clock):
     p.restore()
 
 
-class ThemeButton(IconButton):
+class ThemeButton(LiveButton):
     """Луна, которая превращается в солнце и оживает под курсором."""
 
     def __init__(self, tip, size=34):
         super().__init__("moon", tip, size)
-        self.night, self.hover, self.quiet = 0.0, 0.0, False
-        self.anim = None
-        self.pulse = QTimer(self)
-        self.pulse.timeout.connect(self._pulse)
+        self.night, self.anim = 0.0, None
 
     def set_night(self, night, ms):
         if self.anim:
@@ -81,33 +79,7 @@ class ThemeButton(IconButton):
         self.night = value
         self.update()
 
-    def enterEvent(self, event):
-        self.pulse.start(16)
-        super().enterEvent(event)
-
-    def _pulse(self):
-        goal = 1.0 if self.underMouse() else 0.0
-        self.hover += (goal - self.hover) * .18
-        if not goal and self.hover < .01:
-            self.hover = 0.0
-            self.pulse.stop()
-        self.update()
-
-    def paintEvent(self, _):
-        if self.quiet:  # пока идёт смена темы, значок рисует она
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        center = QRectF(self.rect()).center()
-        if self.hover > .01:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["soft"]))
-            r = (self.width() / 2 - 1) * (.6 + .4 * self.hover)
-            p.drawEllipse(center, r, r)
-        if self.hasFocus():
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+    def paint_icon(self, p, center):
         paint_theme_icon(p, center, self.night, T["fg"], self.hover, time.monotonic())
 
 

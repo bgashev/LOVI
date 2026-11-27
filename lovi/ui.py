@@ -25,6 +25,7 @@ from .outro import Outro
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import RailSettings, Sun
 from .sites import SiteGrid
+from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
 from .zoom import Zoom
 from .widgets import (T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
@@ -235,7 +236,7 @@ class Window(QWidget):
         self.build_home()
         self.theme_btn = ThemeButton("Сменить тему", 34)
         self.theme_drop, self.drop_theme = None, False
-        self.hist_btn = IconButton("list", "Улов", 34)
+        self.hist_btn = ListButton("Улов", 34)
         self.gear_btn = IconButton("gear", "Настройки", 34)
         for item, slot in ((self.theme_btn, self.toggle_theme), (self.hist_btn, self.toggle_drawer),
                            (self.gear_btn, self.toggle_settings)):

@@ -6,11 +6,12 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QEvent, QMimeData, QPoint, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (QColor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QPixmap, QRegion)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from . import engine, sites, store
+from . import engine, sites, spill, store
 from .parts import font
 from .widgets import T, animate, button, label, window_shape
 
@@ -477,6 +478,7 @@ class Feed(QWidget):
         super().__init__(window)
         self.window_ = window
         self.opened, self.t, self.anim, self.dragging = False, 0.0, None, False
+        self.pieces, self.offset = [], (QRectF(), 0.0, 0.0)  # снимки на время «перелива»
         self.filter, self.rows, self.shape_of = "all", {}, None
         self.side = Side(self)
         box = QVBoxLayout(self.side)
@@ -552,9 +554,9 @@ class Feed(QWidget):
         self.raise_()
         self.fill()
         self.scroll.verticalScrollBar().setValue(0)
-        self.run(1.0, 620)
+        self.run(1.0)
         self.clock.start(500)
-        self.side.setFocus()
+        self.setFocus()
 
     def shut(self):
         if not self.opened:
@@ -562,47 +564,115 @@ class Feed(QWidget):
         self.opened = False
         self.clock.stop()
         self.note.hide()
-        self.run(0.0, 260)
+        self.run(0.0)
 
-    def run(self, target, ms):
+    def run(self, target):
         stop(self.anim)
-        self.anim = animate(self, self.t, target, ms, self._step, QEasingCurve.Linear,
-                            lambda: None if self.opened else self.hide())
+        moving = bool(self.pieces)
+        before = self.blob_now() if moving else None
+        if not moving:
+            self.snapshot()
+        if before:  # передумали на полпути: капля продолжает с того же места
+            rect, radius = spill.blob(self.t, self.button_rect(), self.panel_rect(), self.opened)
+            old = before[0]
+            self.offset = (QRectF(old.x() - rect.x(), old.y() - rect.y(),
+                                  old.width() - rect.width(), old.height() - rect.height()),
+                           before[1] - radius, self.t)
+        else:
+            self.offset = (QRectF(), 0.0, self.t)
+        full = spill.OPEN_MS if self.opened else spill.CLOSE_MS
+        ms = max(1, int(full * abs(target - self.t)))
+        self.anim = animate(self, self.t, target, ms, self._step, QEasingCurve.Linear, self.arrive)
+        self.update()
+
+    def snapshot(self):
+        """Снимает части панели и прячет её саму: дальше рисуем только снимки."""
+        self.place()
+        self.side.show()
+        for index in range(self.list.count()):  # только что добавленные строки Qt покажет позже
+            item = self.list.itemAt(index).widget()
+            if item and not (item.isHidden() and item.testAttribute(Qt.WA_WState_ExplicitShowHide)):
+                item.show()
+        QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
+        ratio = self.devicePixelRatioF()
+        parts = [item for item in self.side.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+                 if item is not self.scroll and not item.isHidden()]
+        view, body = self.scroll.viewport(), self.scroll.widget()
+        floor = view.mapTo(self.side, QPoint(0, 0)).y() + view.height()  # ниже список обрезан
+        for index in range(self.list.count()):
+            item = self.list.itemAt(index).widget()
+            if item and not item.isHidden():
+                parts.append(item)
+        parts.sort(key=lambda item: item.mapTo(self.side, QPoint(0, 0)).y())
+        self.pieces = []
+        for item in parts:
+            at = item.mapTo(self.side, QPoint(0, 0))
+            height = min(item.height(), floor - at.y()) if item.parentWidget() is body else item.height()
+            if height <= 0 or item.width() <= 0:
+                continue
+            pix = QPixmap(round(item.width() * ratio), round(height * ratio))
+            pix.setDevicePixelRatio(ratio)
+            pix.fill(Qt.transparent)
+            item.render(pix, QPoint(), QRegion(0, 0, item.width(), height), QWidget.DrawChildren)
+            self.pieces.append((at.x(), at.y(), pix))
+        self.side.hide()
+
+    def arrive(self):
+        self.anim, self.pieces = None, []
+        if self.opened:
+            self.t = 1.0
+            self.side.show()
+            self.side.setFocus()
+        else:
+            self.t = 0.0
+            self.hide()
+        self.update()
 
     def _step(self, value):
         self.t = value
-        self.place()
-        rows = list(self.rows.values())
-        for index, row in enumerate(rows):
-            if self.opened:  # строки въезжают одна за другой
-                k = max(0.0, min(1.0, value * 2.2 - .35 - min(index, 9) * .09))
-                row.appear = 1 - (1 - k) ** 3
-            else:
-                row.appear = 1.0
-            row.update()
         self.update()
 
+    def button_rect(self) -> QRectF:
+        return QRectF(self.window_.hist_btn.geometry())
+
+    def panel_rect(self) -> QRectF:
+        return QRectF(10, 10, min(470, self.width() - 80), self.height() - 20)
+
+    def blob_now(self):
+        rect, radius = spill.blob(self.t, self.button_rect(), self.panel_rect(), self.opened)
+        delta, extra, since = self.offset
+        goal = 1.0 if self.opened else 0.0
+        left = abs(goal - self.t) / abs(goal - since) if goal != since else 0.0
+        return (QRectF(rect.x() + delta.x() * left, rect.y() + delta.y() * left,
+                       rect.width() + delta.width() * left, rect.height() + delta.height() * left),
+                max(0.0, radius + extra * left))
+
     def place(self):
-        width = min(470, self.width() - 80)
-        if self.opened:
-            k = min(self.t / .75, 1.0) - 1
-            eased = 1 + 1.9 * k ** 3 + .9 * k ** 2  # лёгкий перелёт и посадка
-        else:
-            eased = 1 - (1 - self.t) ** 3
-        x = int(-width - 12 + (width + 22) * eased)
-        self.side.setGeometry(x, 10, width, self.height() - 20)
+        panel = self.panel_rect().toRect()
+        self.side.setGeometry(panel)
         self.note.adjustSize()
-        self.note.move(10 + (width - self.note.width()) // 2, self.height() - 62)
+        self.note.move(10 + (panel.width() - self.note.width()) // 2, self.height() - 62)
 
     def resizeEvent(self, _):
-        self.place()
+        if self.pieces:  # окно изменили на ходу: доводим анимацию сразу
+            stop(self.anim)
+            self.place()
+            self.arrive()
+        else:
+            self.place()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        p.setClipPath(window_shape(self.window_.rect()))
         shade = QColor(T["bg"])
-        shade.setAlphaF(.74 * min(self.t * 1.6, 1.0))
+        shade.setAlphaF(.74 * max(0.0, min(self.t * 1.6, 1.0)))
         p.fillPath(window_shape(self.window_.rect()), shade)
+        if self.pieces:
+            if not self.opened:  # в самом конце капля тает на кнопке
+                p.setOpacity(min(1.0, self.t / .1))
+            rect, radius = self.blob_now()
+            spill.paint_spill(p, self.t, rect, radius, self.panel_rect(), self.pieces)
 
     def mousePressEvent(self, event):
         if not self.side.geometry().contains(event.position().toPoint()):
