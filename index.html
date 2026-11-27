@@ -36,7 +36,7 @@ dialog::backdrop{background:rgba(0,0,0,.7);backdrop-filter:blur(8px)}dialog smal
 dialog ol{padding-left:20px;margin:18px 0 24px;display:flex;flex-direction:column;gap:12px;font-size:14px}dialog form button{width:100%;min-height:52px;border-radius:26px;background:#1D1B18;color:#F4F0E9;font-weight:700}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
-<canvas aria-hidden="true"></canvas>
+<canvas aria-label="LOVI Downloader" role="img"></canvas>
 <header>LOVI<span>Windows · Mac M1+</span></header>
 <main>
 <section data-w="LOVI"><h1>Видео и фото <b>из соцсетей.</b></h1><div class="dl"><a class="btn win" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows</a><div class="btn mac"><div class="one"><button type="button">Скачать для Mac</button></div><div class="two"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg">Скачать</a><button type="button" class="how">Как установить</button></div></div></div></section>
@@ -52,12 +52,12 @@ dialog ol{padding-left:20px;margin:18px 0 24px;display:flex;flex-direction:colum
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const cv=$('canvas'),cx=cv.getContext('2d'),secs=$$('section');
-let W=0,H=0,pts=[],cur=-1,mx=-999,my=-999,moved=-1e9,alpha=1;
+let W=0,H=0,pts=[],cur=-1,mx=-999,my=-999,moved=-1e9,alpha=1,sub=null,subA=0;
 function aim(){const sec=secs[cur],word=sec.dataset.w;
  const o=document.createElement('canvas');o.width=W;o.height=H;const g=o.getContext('2d',{willReadFrequently:true});
  const step=Math.max(5,Math.round(W/190)),t=[];
  if(word){const vh=Math.min(H,innerHeight);let f=Math.min(vh*.36,W*.5);const font=()=>g.font=`900 ${f}px Montserrat,sans-serif`;font();f*=Math.min(1,W*.84/g.measureText(word).width);font();g.textAlign='center';g.textBaseline='middle';
-  g.fillText(word,W/2,vh*(word==='▶'?.27:.34));const a=g.getImageData(0,0,W,H).data;for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)if(a[(y*W+x)*4+3]>128)t.push([x,y]);t.sort(()=>Math.random()-.5)}
+  g.fillText(word,W/2,vh*(word==='▶'?.27:.34));if(word==='LOVI'){const s=Math.max(13,f*.14);sub={s,w:g.measureText(word).width,y:vh*.34+f*.36+s*1.5}}const a=g.getImageData(0,0,W,H).data;for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)if(a[(y*W+x)*4+3]>128)t.push([x,y]);t.sort(()=>Math.random()-.5)}
  else for(let i=0;i<260;i++)t.push([Math.random()*W,Math.random()*H]);
  while(pts.length<t.length){const s=pts[Math.random()*pts.length|0];pts.push({x:s?s.x:Math.random()*W,y:s?s.y:Math.random()*H,vx:0,vy:0})}
  pts.length=t.length;pts.forEach((p,i)=>{p.tx=t[i][0];p.ty=t[i][1];p.r=word?step*.34:1.5;p.c=i%11===0;p.f=!word;if(!calm){p.vx+=(Math.random()-.5)*7;p.vy+=(Math.random()-.5)*7}})}
@@ -71,6 +71,8 @@ function frame(t){alpha+=((secs[cur].dataset.w?1:.35)-alpha)*.05;cx.clearRect(0,
   if(calm){p.x=p.tx;p.y=p.ty}else{const dx=p.x-mx,dy=p.y-my,q=dx*dx+dy*dy;if(q<11000&&t-moved<1500){const m=(1-q/11000)*5/(Math.sqrt(q)+1);p.vx+=dx*m;p.vy+=dy*m}
   const wx=p.f?Math.sin(t/2400+p.ty)*24:0,wy=p.f?Math.cos(t/2900+p.tx)*24:0;p.vx=(p.vx+(p.tx+wx-p.x)*.018)*.85;p.vy=(p.vy+(p.ty+wy-p.y)*.018)*.85;p.x+=p.vx;p.y+=p.vy}
   cx.moveTo(p.x+p.r,p.y);cx.arc(p.x,p.y,p.r,0,6.284)}cx.fill()}
+ subA+=((secs[cur].dataset.w==='LOVI'?1:0)-subA)*(calm?1:.04);
+ if(sub&&subA>.01){const l=[...'DOWNLOADER'];cx.globalAlpha=subA;cx.fillStyle='#F4F0E9';cx.font=`500 ${sub.s}px Montserrat,sans-serif`;cx.textAlign='left';cx.textBaseline='middle';const ws=l.map(c=>cx.measureText(c).width),gap=(sub.w*.97-ws.reduce((a,b)=>a+b,0))/(l.length-1);let x=W/2-sub.w*.485;l.forEach((c,i)=>{cx.fillText(c,x,sub.y+(1-subA)*14);x+=ws[i]+gap})}
  requestAnimationFrame(frame)}
 let started=false;function start(){if(started)return;started=true;size();requestAnimationFrame(frame)}
 document.fonts.load('900 80px Montserrat').finally(start);setTimeout(start,1500);
