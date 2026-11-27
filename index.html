@@ -75,6 +75,7 @@ dialog li div{font-size:13px;line-height:1.5;color:#625C55}dialog li strong{disp
 dialog form button{width:100%;min-height:52px;border:0;border-radius:26px;background:#1D1B18;color:#F4F0E9;font:900 15px Montserrat,sans-serif;cursor:pointer}
 @media (prefers-reduced-motion:reduce){dialog[open],dialog li{animation:none}.how{transition:none}}
 </style>
+<style>a.mac{cursor:pointer;opacity:1;text-decoration:none}a.mac{display:inline-flex}</style>
 </head>
 <body>
 <div class="lv" id="lv" style="background: var(--bg); color: var(--fg); font-family: Montserrat, sans-serif; font-weight: 500; overflow: hidden; min-height: 100vh">
@@ -94,8 +95,8 @@ dialog form button{width:100%;min-height:52px;border:0;border-radius:26px;backgr
     </div>
     <h1 style="margin: 0; font-size: clamp(40px, 8vw, 92px); line-height: 1.02; font-weight: 900; letter-spacing: -.03em">Кинул ссылку.<br><span style="color: #FF5C39">Поймал файл.</span></h1>
     <p style="margin: 0; max-width: 34rem; font-size: 19px; line-height: 1.6; color: var(--mu)">Видео и фото из соцсетей прямо на твой компьютер. Одно поле, одна капля и никаких лишних кнопок.</p>
-    <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a><span class="macbox" tabindex="0"><button type="button" class="mac" disabled style="min-height: 64px; padding: 0 28px; border-radius: 32px; color: var(--fg); font-size: 16px">Скачать для Mac <b>скоро</b></button><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
-    <span style="font-size: 13px; color: var(--mu)">Бесплатно и без рекламы. Windows 10 / 11, 64 бита.</span>
+    <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 64px; padding: 0 40px; border-radius: 32px; background: #FF5C39; color: #1D1B18; text-decoration: none; font-weight: 900; font-size: 18px">Скачать для Windows</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="mac" style="min-height: 64px; padding: 0 28px; border-radius: 32px; color: var(--fg); font-size: 16px">Скачать для Mac</a><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
+    <span style="font-size: 13px; color: var(--mu)">Бесплатно и без рекламы. Windows 10 / 11 и Mac на M1 и новее.</span>
   </section>
 
   <div style="background: #FF5C39; color: #1D1B18; padding: 20px 0; transform: rotate(-2deg) scale(1.04); white-space: nowrap">
@@ -141,7 +142,7 @@ dialog form button{width:100%;min-height:52px;border:0;border-radius:26px;backgr
   <section style="max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px">
     <div style="border-radius: 48px; background: #FF5C39; color: #1D1B18; padding: 72px 24px; display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center">
       <h2 style="margin: 0; font-size: clamp(34px, 6vw, 68px); font-weight: 900; line-height: 1.08">Пора ловить.<br>Ставь LOVI.</h2>
-      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a><span class="macbox" tabindex="0"><button type="button" class="mac" disabled style="min-height: 60px; padding: 0 28px; border-radius: 30px; color: #1D1B18; font-size: 16px">Скачать для Mac <b>скоро</b></button><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
+      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe" class="btn" style="display: inline-flex; align-items: center; min-height: 60px; padding: 0 36px; border-radius: 30px; background: #1D1B18; color: #F4F0E9; text-decoration: none; font-weight: 900">Скачать LOVI</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="mac" style="min-height: 60px; padding: 0 28px; border-radius: 30px; color: #1D1B18; font-size: 16px">Скачать для Mac</a><button type="button" class="how" aria-haspopup="dialog">Как установить</button></span></div>
     </div>
   </section>
   <footer style="padding: 0 24px 40px; text-align: center; font-size: 13px; color: var(--mu)">LOVI by BGASHEV</footer>
@@ -180,8 +181,8 @@ addEventListener('pointerdown',e=>{const d=document.createElement('span');d.clas
 </script>
 <dialog id="macdlg" aria-labelledby="mact">
 <h3 id="mact">Установка на macOS</h3>
-<small>Версия для Mac ещё не вышла. Так будет выглядеть установка, шаги могут измениться.</small>
-<ol><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><div><strong>1. Скачай файл</strong>LOVI.dmg появится в «Загрузках».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><div><strong>2. Перетащи LOVI</strong>Открой файл и перенеси значок в «Программы».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-14 9z"/></svg><div><strong>3. Запусти</strong>Открой LOVI из «Программ».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg><div><strong>4. Если Mac не пускает</strong>«Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</div></li></ol>
+<small>Только Apple Silicon (M1 и новее). Дальше LOVI обновляется сама.</small>
+<ol><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><div><strong>Скачай и открой</strong>Файл LOVI-mac.dmg появится в «Загрузках».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><div><strong>Перетащи LOVI</strong>В открывшемся окне перенеси его в «Программы».</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-14 9z"/></svg><div><strong>Открой LOVI</strong>macOS напишет, что не может проверить приложение. Закрой это окно, программу не удаляй.</div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5"/></svg><div><strong>Разреши запуск</strong>«Системные настройки» → «Конфиденциальность и безопасность» → внизу «Всё равно открыть», затем пароль. Нужно один раз.</div></li></ol>
 <form method="dialog"><button>Понятно</button></form>
 </dialog>
 <script>

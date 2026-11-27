@@ -76,6 +76,7 @@ dialog form button{width:100%;min-height:56px;background:#141311;color:#EFEBE2;f
 @media(max-width:600px){.meta{grid-template-columns:1fr}.macbox{flex-basis:100%}.sun{top:18%}}
 @media(prefers-reduced-motion:reduce){.curtain,#cur{display:none!important}.rv{clip-path:none;translate:0}.no div::after{transform:scaleX(1)}}
 </style>
+<style>a.mac{cursor:pointer;opacity:1;text-decoration:none}a.btn.mac{background:transparent;color:inherit;flex:1}.final a.btn.mac{background:transparent;color:#141311}.final a.btn.mac:hover{color:#EFEBE2}</style>
 </head>
 <body>
 <div class="curtain" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -84,11 +85,11 @@ dialog form button{width:100%;min-height:56px;background:#141311;color:#EFEBE2;f
 <main>
 <section class="hero">
   <div class="sun" aria-hidden="true"></div>
-  <div class="meta"><span>№ 01 — загрузчик</span><span>Видео и фото из соцсетей</span><span>Windows 10 / 11</span></div>
+  <div class="meta"><span>№ 01 — загрузчик</span><span>Видео и фото из соцсетей</span><span>Windows 10 / 11 · Mac M1+</span></div>
   <h1 aria-label="Лови файл"><span class="line" aria-hidden="true"><span>Лови</span></span><span class="line" aria-hidden="true"><span>файл</span></span></h1>
   <div class="cta"><p>Кинул ссылку в программу, поймал файл. Бесплатно, без рекламы и лишних кнопок.</p>
     <a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows <span>↓</span></a>
-    <span class="macbox" tabindex="0"><button type="button" class="btn mac" disabled>Для Mac <small>скоро</small></button><button type="button" class="how">Как установить →</button></span>
+    <span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="btn mac">Для Mac <small>M1+</small></a><button type="button" class="how">Как установить →</button></span>
   </div>
 </section>
 <div class="tick" aria-label="YouTube, Instagram, TikTok, VK, X, Facebook, Pinterest, Threads, Reddit, Vimeo, SoundCloud, Telegram"><div id="tick" aria-hidden="true"></div></div>
@@ -115,13 +116,13 @@ dialog form button{width:100%;min-height:56px;background:#141311;color:#EFEBE2;f
 <section class="final"><h2>Пора<br>ловить</h2>
   <div class="cta"><p>Всё, что умеет LOVI, доступно сразу.</p>
     <a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать LOVI <span>↓</span></a>
-    <span class="macbox" tabindex="0"><button type="button" class="btn mac" disabled>Для Mac <small>скоро</small></button><button type="button" class="how">Как установить →</button></span>
+    <span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="btn mac">Для Mac <small>M1+</small></a><button type="button" class="how">Как установить →</button></span>
   </div>
 </section>
 </main>
 <footer><span>LOVI by BGASHEV</span><a href="#">Наверх ↑</a></footer>
-<dialog id="dlg" aria-labelledby="dt"><h3 id="dt">Установка на macOS</h3><small>Версия для Mac ещё не вышла. Так будет выглядеть установка, шаги могут измениться.</small>
-<ol><li><b>1</b><div><strong>Скачай файл</strong>LOVI.dmg появится в «Загрузках».</div></li><li><b>2</b><div><strong>Перетащи LOVI</strong>Открой файл и перенеси значок в «Программы».</div></li><li><b>3</b><div><strong>Запусти</strong>Открой LOVI из «Программ».</div></li><li><b>4</b><div><strong>Если Mac не пускает</strong>«Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».</div></li></ol>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt">Установка на macOS</h3><small>Только Apple Silicon (M1 и новее). Дальше LOVI обновляется сама.</small>
+<ol><li><b>1</b><div><strong>Скачай и открой</strong>Файл LOVI-mac.dmg появится в «Загрузках».</div></li><li><b>2</b><div><strong>Перетащи LOVI</strong>В открывшемся окне перенеси его в «Программы».</div></li><li><b>3</b><div><strong>Открой LOVI</strong>macOS напишет, что не может проверить приложение. Закрой это окно, программу не удаляй.</div></li><li><b>4</b><div><strong>Разреши запуск</strong>«Системные настройки» → «Конфиденциальность и безопасность» → внизу «Всё равно открыть», затем пароль. Нужно один раз.</div></li></ol>
 <form method="dialog"><button>Понятно</button></form></dialog>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];

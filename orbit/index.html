@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>LOVI — видео и фото из соцсетей</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;900&display=swap">
+<style>
+:root{--bg:#F5F1EA;--fg:#1D1B18;--mu:#625C55;--card:#FFFDF9;--ln:#DDD6CA;--o:#FF5C39}
+.dk{--bg:#141211;--fg:#F4F0E9;--mu:#ADA59A;--card:#221F1C;--ln:#37322D}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--fg);font:500 17px/1.6 Montserrat,sans-serif;overflow-x:clip;transition:background .6s,color .6s}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{color:inherit;text-decoration:none}
+header{max-width:1120px;margin:auto;padding:24px;display:flex;justify-content:space-between;align-items:center}
+.logo{display:flex;gap:12px;align-items:center;font-weight:900;font-size:22px}
+.pill{min-height:44px;padding:0 20px;border-radius:22px;border:1px solid var(--ln);background:var(--card);font-weight:700;font-size:14px}
+.sky{position:relative;height:min(620px,72svh);min-height:420px;max-width:1200px;margin:auto}
+.sky svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}ellipse{fill:none;stroke:var(--ln)}
+.planet{position:absolute;left:0;top:0;white-space:nowrap;padding:8px 18px;border-radius:30px;border:1px solid var(--ln);background:var(--card);font-weight:700;font-size:14px;box-shadow:0 8px 22px rgba(40,20,10,.1);transition:border-color .2s,background .2s,color .2s}
+.planet:hover,.planet:focus-visible{background:var(--o);border-color:var(--o);color:#1D1B18}
+#core{position:absolute;left:0;top:0;width:128px;height:128px;border-radius:50%;background:var(--o);z-index:50;color:#1D1B18;font-weight:900;font-size:15px;box-shadow:0 0 0 14px rgba(255,92,57,.18),0 0 0 32px rgba(255,92,57,.08)}
+#core.gulp{animation:gulp .6s cubic-bezier(.2,1.6,.4,1)}@keyframes gulp{35%{scale:1.3;border-radius:42% 58% 55% 45%}}
+.file{position:absolute;z-index:60;padding:10px 18px;border-radius:14px;background:var(--fg);color:var(--bg);font-weight:900;font-size:14px;pointer-events:none;animation:out 1.5s cubic-bezier(.2,.9,.3,1) forwards}
+@keyframes out{from{transform:translate(-50%,-50%) scale(.2)}60%{opacity:1}to{transform:translate(-50%,150px) scale(1);opacity:0}}
+.intro{text-align:center;padding:24px 24px 100px;display:flex;flex-direction:column;align-items:center;gap:24px}
+h1{font-size:clamp(34px,6.4vw,76px);line-height:1.06;font-weight:900;letter-spacing:-.03em}h1 em{font-style:normal;color:var(--o)}
+.intro p,.lead{color:var(--mu);max-width:34rem}
+.dl{display:flex;flex-wrap:wrap;gap:14px;justify-content:center}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:60px;padding:0 34px;border-radius:30px;font-weight:900;transition:transform .3s cubic-bezier(.2,1.6,.4,1)}
+a.btn{background:var(--o);color:#1D1B18}a.btn:hover{transform:translateY(-4px)}
+.mac{cursor:default;border:2px dashed currentColor;opacity:.6}
+.macbox{position:relative;display:inline-flex;flex-direction:column;align-items:center}
+.how{position:absolute;top:calc(100% - 20px);white-space:nowrap;min-height:44px;padding:0 20px;border-radius:22px;background:var(--fg);color:var(--bg);font-weight:900;font-size:14px;opacity:0;visibility:hidden;transform:scale(.3);transition:.4s cubic-bezier(.2,1.6,.4,1);z-index:70}
+.macbox:hover .how,.macbox:focus-within .how{opacity:1;visibility:visible;transform:translateY(30px)}
+.macbox:hover::after{content:"";position:absolute;top:100%;left:0;right:0;height:54px}
+@media(hover:none){.macbox{margin-bottom:52px}.how{opacity:1;visibility:visible;transform:translateY(30px)}}
+section.s{max-width:1040px;margin:auto;padding:90px 24px;display:flex;flex-direction:column;align-items:center;gap:32px;text-align:center}
+h2{font-size:clamp(30px,5vw,54px);line-height:1.15;font-weight:900;letter-spacing:-.02em}
+.shot{display:block;width:100%;height:auto;filter:drop-shadow(0 28px 38px rgba(40,20,10,.2))}
+.tabs{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}.tabs button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+.arc{position:relative;width:100%;aspect-ratio:936/640;max-width:820px}
+.arc img{position:absolute;inset:0;transition:transform .8s cubic-bezier(.7,0,.2,1),opacity .8s;cursor:pointer}
+.rings{position:relative;width:min(520px,100%);aspect-ratio:1}
+.rings div{position:absolute;inset:var(--i);border-radius:50%;border:2px solid var(--ln);animation:spin var(--d) linear infinite}
+.rings span{position:absolute;left:50%;top:0;translate:-50% -50%;padding:4px 12px;border-radius:20px;background:var(--card);border:1px solid var(--ln);font-weight:700;font-size:13px;animation:spin var(--d) linear infinite reverse}
+@keyframes spin{to{rotate:360deg}}
+.rings b{position:absolute;inset:34%;display:grid;place-items:center;border-radius:50%;background:var(--o);color:#1D1B18;font-size:clamp(40px,9vw,72px);font-weight:900}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px;width:100%;text-align:left}
+.cards article{padding:30px;border-radius:32px;background:var(--card);border:1px solid var(--ln)}.cards h3{font-size:20px;margin-bottom:8px}.cards p{color:var(--mu);font-size:15px}
+.cards i{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:var(--o);color:#1D1B18;font-style:normal;font-weight:900;margin-bottom:18px}
+.no{display:flex;flex-wrap:wrap;justify-content:center;gap:12px 40px;font-size:clamp(26px,4.6vw,48px);font-weight:900;color:var(--mu)}
+.no span{position:relative}.no span::after{content:"";position:absolute;left:-4%;right:-4%;top:52%;height:5px;border-radius:5px;background:var(--o);rotate:-4deg;scale:0 1;transform-origin:left;transition:scale .6s}
+.in .no span::after{scale:1 1}.in .no span:nth-child(2)::after{transition-delay:.3s}.in .no span:nth-child(3)::after{transition-delay:.6s}
+.js .rv{opacity:0;translate:0 50px;transition:opacity .8s,translate .8s}.js .rv.in{opacity:1;translate:0 0}
+footer{padding:40px;text-align:center;font-size:13px;color:var(--mu)}
+dialog{margin:auto;width:min(440px,calc(100vw - 32px));max-height:calc(100svh - 32px);padding:32px;border:0;border-radius:36px;background:#FFFDF9;color:#1D1B18}
+dialog[open]{animation:pop .5s cubic-bezier(.2,1.5,.4,1)}@keyframes pop{from{opacity:0;scale:.5;border-radius:50%}}
+dialog::backdrop{background:rgba(20,18,17,.65);backdrop-filter:blur(8px)}
+dialog small{display:block;color:#625C55;margin:6px 0 20px}dialog ol{list-style:none;display:flex;flex-direction:column;gap:16px;margin-bottom:22px}
+dialog li{display:flex;gap:14px;align-items:center;font-size:13px;color:#625C55}dialog li>b{flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:#FF5C39;color:#1D1B18;font-size:18px}dialog strong{display:block;color:#1D1B18;font-size:15px}
+dialog form button{width:100%;min-height:52px;border-radius:26px;background:#1D1B18;color:#F4F0E9;font-weight:900}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<style>a.mac{cursor:pointer;opacity:1;text-decoration:none}a.btn.mac{background:transparent;color:inherit;border-style:solid}a.btn.mac:hover{transform:translateY(-4px)}.sky{overflow-x:clip}</style>
+</head>
+<body>
+<header><span class="logo"><svg width="42" height="42" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="64" fill="#FFFDF9"/><circle cx="128" cy="128" r="76" fill="none" stroke="#FF5C39" stroke-width="18"/><circle cx="128" cy="128" r="28" fill="#FF5C39"/><circle cx="188" cy="68" r="24" fill="#1D1B18"/></svg>LOVI</span><button type="button" class="pill" id="theme">Тёмная тема</button></header>
+<main>
+<div class="sky" id="sky"><svg id="orb" aria-hidden="true"></svg><button type="button" id="core" aria-label="Поймать файл">ЛОВИ</button></div>
+<div class="intro"><h1>Всё притягивается<br><em>сюда</em></h1><p>Видео и фото из соцсетей прямо на твой компьютер. Нажми на любую площадку наверху и смотри, что будет.</p>
+<div class="dl"><a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать для Windows</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="btn mac">Скачать для Mac</a><button type="button" class="how">Как установить</button></span></div></div>
+<section class="s rv"><h2>Смотри, как ловит</h2><p class="lead">Ссылка влетает в каплю, ты выбираешь качество, файл уже у тебя. Это сама программа с демо-роликом.</p><img class="shot" src="../img/flow.webp?v=2" width="936" height="640" alt="LOVI: ссылка, выбор качества, загрузка и готовый файл" style="max-width:880px"></section>
+<section class="s rv"><h2>Заглянуть внутрь</h2><div class="tabs"><button type="button" class="pill">Старт</button><button type="button" class="pill">Качество</button><button type="button" class="pill">Тёмная тема</button><button type="button" class="pill">Настройки</button></div>
+<div class="arc"><img class="shot" src="../img/home.webp?v=2" alt="Стартовый экран"><img class="shot" src="../img/sheet.webp?v=2" alt="Выбор качества"><img class="shot" src="../img/dark.webp?v=2" alt="Тёмная тема"><img class="shot" src="../img/settings.webp" alt="Настройки"></div></section>
+<section class="s rv"><h2>До 8K на орбите</h2><div class="rings" aria-label="Качество до 4320p"><div style="--i:0%;--d:40s"><span>4320p</span></div><div style="--i:9%;--d:28s"><span>2160p</span></div><div style="--i:18%;--d:20s"><span>1440p</span></div><div style="--i:26%;--d:13s"><span>1080p</span></div><b>8K</b></div><p class="lead">Берём максимум, который есть у самого ролика.</p></section>
+<section class="s rv"><h2>Три движения</h2><div class="cards"><article><i>1</i><h3>Скопируй</h3><p>Ссылку на видео, фото или профиль.</p></article><article><i>2</i><h3>Вставь в LOVI</h3><p>Если площадка просит вход, войдёшь во встроенном браузере. Куки лежат на твоём ПК.</p></article><article><i>3</i><h3>Забирай</h3><p>Файл на компьютере. Из Instagram и TikTok можно разбирать целые профили.</p></article></div></section>
+<section class="s rv"><div class="no"><span>Реклама</span><span>Подписки</span><span>Pro-версия</span></div><h2>Никакой рекламы.<br>Никаких платных функций.</h2></section>
+<section class="s rv"><h2>Ссылка есть?<br>Пора ловить.</h2><div class="dl"><a class="btn" href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-Setup.exe">Скачать LOVI</a><span class="macbox" tabindex="0"><a href="https://github.com/bgashev/LOVI/releases/latest/download/LOVI-mac.dmg" class="btn mac">Скачать для Mac</a><button type="button" class="how">Как установить</button></span></div></section>
+</main>
+<footer>LOVI by BGASHEV</footer>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt">Установка на macOS</h3><small>Только Apple Silicon (M1 и новее). Дальше LOVI обновляется сама.</small>
+<ol><li><b>1</b><div><strong>Скачай и открой</strong>Файл LOVI-mac.dmg появится в «Загрузках».</div></li><li><b>2</b><div><strong>Перетащи LOVI</strong>В открывшемся окне перенеси его в «Программы».</div></li><li><b>3</b><div><strong>Открой LOVI</strong>macOS напишет, что не может проверить приложение. Закрой это окно, программу не удаляй.</div></li><li><b>4</b><div><strong>Разреши запуск</strong>«Системные настройки» → «Конфиденциальность и безопасность» → внизу «Всё равно открыть», затем пароль. Нужно один раз.</div></li></ol><form method="dialog"><button>Понятно</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const sky=$('#sky'),svg=$('#orb'),core=$('#core');
+const NS='http://www.w3.org/2000/svg';
+const rings=[{r:.36,s:.00022,n:['YouTube','TikTok','Telegram']},{r:.66,s:-.00015,n:['Instagram','VK','Reddit','Facebook']},{r:.97,s:.0001,n:['Pinterest','Vimeo','X','Threads','SoundCloud']}];
+const list=[];
+rings.forEach((g,k)=>{g.el=svg.appendChild(document.createElementNS(NS,'ellipse'));g.n.forEach((n,j)=>{const b=document.createElement('button');b.type='button';b.className='planet';b.textContent=n;sky.append(b);const p={b,g,a:j/g.n.length*6.283+k*.9,pull:0,go:false,x:0,y:0};b.onclick=()=>p.go=true;b.onpointerenter=()=>p.hold=true;b.onpointerleave=()=>p.hold=false;list.push(p)})});
+let W=0,H=0,mx=0,my=0,cx=0,cy=0,prev=0;
+const size=()=>{W=sky.clientWidth;H=sky.clientHeight};addEventListener('resize',size);size();
+addEventListener('pointermove',e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5});
+function catchFile(){core.classList.remove('gulp');void core.offsetWidth;core.classList.add('gulp');const f=document.createElement('div');f.className='file';f.textContent=['MP4','JPG','MP3'][Math.random()*3|0]+' пойман';f.style.left=cx+'px';f.style.top=cy+'px';sky.append(f);setTimeout(()=>f.remove(),1500)}
+core.onclick=()=>{const free=list.filter(p=>!p.go);if(free.length)free[Math.random()*free.length|0].go=true};
+function frame(t){const dt=Math.min(50,t-prev);prev=t;
+if(sky.getBoundingClientRect().bottom>0){cx+=(W/2+mx*50-cx)*.06;cy+=(H/2+my*40-cy)*.06;if(!cx||calm){cx=W/2;cy=H/2}
+core.style.transform=`translate(${cx-64}px,${cy-64}px)`;
+rings.forEach(g=>{g.rx=Math.max(g.r*(W/2-62),70+g.r*80);g.ry=g.r*(H/2-30)+30*(1-g.r);const e=g.el;e.setAttribute('cx',cx);e.setAttribute('cy',cy);e.setAttribute('rx',g.rx);e.setAttribute('ry',g.ry)});
+list.forEach(p=>{if(!p.hold&&!calm)p.a+=p.g.s*dt;if(p.go){p.pull+=dt/650;if(p.pull>=1){p.go=false;p.pull=-1;catchFile()}}else if(p.pull<0)p.pull=Math.min(0,p.pull+dt/900);
+const q=p.pull>0?p.pull*p.pull:0,R=1-q,a=p.a+q*3,x=cx+Math.cos(a)*p.g.rx*R,y=cy+Math.sin(a)*p.g.ry*R,depth=(Math.sin(a)+1)/2,s=p.pull<0?1+p.pull:(.82+.26*depth)*(1-q*.8);
+p.b.style.transform=`translate(${x}px,${y}px) translate(-50%,-50%) scale(${Math.max(0,s)})`;p.b.style.zIndex=Math.sin(a)>0?80:10;p.b.style.opacity=.65+.35*depth})}
+requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+setInterval(()=>{if(!document.hidden&&!calm&&scrollY<200)core.onclick()},3600);
+const tabs=$$('.tabs button'),pics=$$('.arc img');let cur=0,auto;
+function show(n){cur=n;pics.forEach((p,i)=>{let d=(i-n+4)%4;if(d===3)d=-1;p.style.transform=d?`translateX(${d*22}%) scale(${1-Math.abs(d)*.18}) rotate(${d*5}deg)`:'none';p.style.opacity=Math.abs(d)<2?1:0;p.style.filter=`drop-shadow(0 24px 30px rgba(40,20,10,.2)) brightness(${d?.82:1})`;p.style.zIndex=3-Math.abs(d)});tabs.forEach((b,i)=>b.setAttribute('aria-pressed',i===n))}
+const restart=()=>{clearInterval(auto);if(!calm)auto=setInterval(()=>show((cur+1)%4),4000)};
+tabs.forEach((b,i)=>b.onclick=()=>{show(i);restart()});pics.forEach((p,i)=>p.onclick=()=>{show(i);restart()});show(0);restart();
+if('IntersectionObserver'in window){document.documentElement.classList.add('js');const io=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.15});$$('.rv').forEach(e=>io.observe(e))}
+const th=$('#theme');function theme(d){document.body.classList.toggle('dk',d);th.textContent=d?'Светлая тема':'Тёмная тема'}
+try{theme(localStorage.getItem('lovi-theme')==='dark')}catch(e){}
+th.onclick=()=>{const d=!document.body.classList.contains('dk');theme(d);try{localStorage.setItem('lovi-theme',d?'dark':'light')}catch(e){}};
+const dlg=$('#dlg');$$('.how').forEach(b=>b.onclick=()=>{b.blur();dlg.showModal()});
+dlg.onclick=e=>{const r=dlg.getBoundingClientRect();if(e.target===dlg&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dlg.close()};
+</script>
+</body>
+</html>
