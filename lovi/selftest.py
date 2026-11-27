@@ -17,6 +17,18 @@ def _run(command, text=None):
     return result.stdout.strip()
 
 
+def _leave(code):
+    """Мгновенный выход. Даже os._exit выгружает DLL, и встроенный браузер иногда на этом падает."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel.TerminateProcess(kernel.GetCurrentProcess(), code)
+    os._exit(code)
+
+
 def run_selftest(report_path) -> int:
     from . import appupdate, engine, prober
 
@@ -96,4 +108,4 @@ def run_selftest(report_path) -> int:
         json.dump(results, file, ensure_ascii=False, indent=1)
     prober.drop()
     # отчёт уже записан: выходим сразу, не разбирая встроенный браузер
-    os._exit(0 if all(r["ok"] for r in results.values()) else 1)
+    _leave(0 if all(r["ok"] for r in results.values()) else 1)
