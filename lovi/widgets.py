@@ -43,6 +43,7 @@ QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}
 QLabel#name {{ font-weight: 700; }}
 QLabel#muted {{ color: {T['mu']}; font-size: 12px; }}
+QLabel#accent {{ color: {T['ac']}; font-size: 13px; font-weight: 700; }}
 QLabel#bad {{ color: {T['bad']}; font-size: 12px; }}
 QLineEdit {{ background: transparent; border: none; font-size: 15px; selection-background-color: {T['ac']}; selection-color: {T['on']}; }}
 QPushButton {{ background: transparent; border: none; border-radius: 14px; padding: 5px 12px; min-height: 18px; color: {T['mu']}; font-size: 13px; }}

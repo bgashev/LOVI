@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget)
 
-from . import __version__, appupdate, components, cookiejar, engine, prober, store, updater
+from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
+               updater)
 from .feed import BARS, Feed, save_thumb
 from .depth import WIDE, Gauge, IconButton, ModeRow, Poster, Stage
 from .frame import Drops, Edge, make_grips, place_grips
@@ -1396,6 +1397,26 @@ class Window(QWidget):
         self.theme_pick.changed.connect(self.set_theme)
         page.addLayout(row(self.theme_pick))
         page.addWidget(note("«Авто» повторяет тему Windows."))
+        hue = accent.clean(self.settings.get("hue"))
+        self.hue_name = label(accent.name(hue), "accent")
+        title = row(label("Цвет", "head"))
+        title.addWidget(self.hue_name)
+        holder = QWidget()
+        holder.setFixedWidth(336)
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(0, 8, 0, 0)
+        box.setSpacing(6)
+        title.setContentsMargins(4, 0, 4, 0)
+        box.addLayout(title)
+        self.hue_slider = accent.HueSlider(hue)
+        self.hue_slider.picked.connect(self.hue_picked)
+        box.addWidget(self.hue_slider)
+        page.addWidget(holder)
+        # перекраска всей программы не чаще раза за кадр-другой
+        self.hue_timer = QTimer(self)
+        self.hue_timer.setSingleShot(True)
+        self.hue_timer.setInterval(30)
+        self.hue_timer.timeout.connect(self.apply_hue)
 
         page = self.sheet.add_page("folder", "Папка")
         self.folder_label = Elided(self.settings["folder"], "path")
@@ -1491,6 +1512,7 @@ class Window(QWidget):
         elif show:
             fade = Fade(self)
         T.update(THEMES["dark" if self.dark_now() else "light"])
+        T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
         QApplication.instance().setStyleSheet(style())
         self.badge.setStyleSheet(f"background:{T['ac']};color:{T['on']};border-radius:8px;"
                                  "font-size:10px;font-weight:800;")
@@ -1514,6 +1536,16 @@ class Window(QWidget):
     def set_theme(self, mode):
         self.set_option("theme", mode)
         self.apply_theme()
+
+    def hue_picked(self, hue):
+        self.settings["hue"] = hue
+        self.hue_name.setText(accent.name(hue))
+        if not self.hue_timer.isActive():
+            self.hue_timer.start()
+
+    def apply_hue(self):
+        self.set_option("hue", self.settings["hue"])
+        self.apply_theme(False)
 
     def toggle_theme(self):
         if self.theme_drop:  # капля ещё летит
