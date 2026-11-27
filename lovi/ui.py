@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget)
 
@@ -25,6 +25,7 @@ from .frame import Drops, Edge, make_grips, place_grips
 from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
+from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
 from .sites import SiteGrid
@@ -83,6 +84,10 @@ class Task(QObject):
         self.thumb = str(record.get("thumb") or "")
         self.quality = str(record.get("quality") or "")
         self.items = [int(i) for i in record.get("items") or []]
+        playlist = record.get("playlist")
+        self.playlist = (playlist if isinstance(playlist, dict)
+                         and isinstance(playlist.get("videos"), list) else None)
+        self.marks, self.step = {}, None  # ход плейлиста: номер ролика -> (состояние, доля)
         self.size = int(record.get("size") or 0)
         if self.status == "done" and not self.size:
             self.size = total_size(self.files)
@@ -94,12 +99,13 @@ class Task(QObject):
         self.quality, self.items, self.at = quality, list(items), time.time()
         self.files, self.size, self.speed, self.eta = [], 0, None, None
         self.speeds.clear()
-        job = engine.Job(self.url, quality, settings, self._progress.emit, items)
+        self.marks, self.step = {}, None
+        job = engine.Job(self.url, quality, settings, self._progress.emit, items, self.playlist)
         self.job = job
 
         def work():
             try:
-                self._finished.emit("done", job.run(), "")
+                self._finished.emit("done", job.run(), job.note)
             except engine.Cancelled:
                 self._finished.emit("stopped", [], "")
             except Exception as exc:
@@ -119,6 +125,9 @@ class Task(QObject):
             return
         if data.get("progress") is not None:
             self.progress = data["progress"]
+        if data.get("item") is not None:
+            self.marks[data["item"]] = (data["mark"], data["part"])
+            self.step = data["step"]
         self.detail = " · ".join(x for x in (data.get("state"), data.get("detail")) if x)
         self.speed, self.eta = data.get("speed"), data.get("eta")
         self.changed.emit()
@@ -131,7 +140,8 @@ class Task(QObject):
         self.changed.emit()
 
     def record(self):
-        return {"url": self.url, "title": self.title, "label": self.label, "key": self.key,
+        extra = {"playlist": self.playlist} if self.playlist else {}
+        return {**extra, "url": self.url, "title": self.title, "label": self.label, "key": self.key,
                 "files": self.files, "status": self.status, "message": self.message,
                 "at": self.at, "thumb": self.thumb, "quality": self.quality,
                 "items": self.items, "size": self.size}
@@ -226,6 +236,7 @@ class Window(QWidget):
         self.bridge.image.connect(self.on_image)
         self.bridge.section.connect(self.on_section)
         self.loading, self.visit, self.size_label = False, 0, None
+        self.videos = None  # список роликов, когда открыт плейлист
         self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
         self.bridge.updated.connect(self.on_updated)
         self.bridge.installed.connect(self.on_installed)
@@ -619,6 +630,9 @@ class Window(QWidget):
         self.panel, self.current = panel, None
         self.close_drawer()
         self.corners(False)
+        self.videos = None
+        if info["kind"] == "playlist":
+            return self.build_playlist(panel)
         video = info["kind"] == "video"
         columns = QHBoxLayout(panel)
         columns.setContentsMargins(24, 7, 24, 12)
@@ -717,6 +731,14 @@ class Window(QWidget):
             box.addWidget(self.all_btn, 0, Qt.AlignHCenter)
             pictures += self.fill_section(info)
 
+        self.add_actions(box)
+        self.choose("video" if video else "photos")
+        self.shape_panel()
+        columns.activate()
+        self.present(panel, pictures)
+
+    def add_actions(self, box):
+        """Кнопка действия и ряд под ней: общие для всех окон действий."""
         self.act = ActButton()
         self.act.clicked.connect(self.act_clicked)
         box.addWidget(self.act)
@@ -734,9 +756,167 @@ class Window(QWidget):
             row.addWidget(item)
         row.addStretch()
         box.addWidget(after)
-        self.choose("video" if video else "photos")
-        self.shape_panel()
+
+    def build_playlist(self, panel):
+        """«Колода»: слева обложки, качество и кнопка, справа ролики."""
+        info = self.info
+        columns = QHBoxLayout(panel)
+        columns.setContentsMargins(30, 7, 12, 8)
+        columns.setSpacing(18)
+        left = QWidget()
+        left.setFixedWidth(300)
+        side = QVBoxLayout(left)
+        side.setContentsMargins(0, 7, 0, 0)
+        side.setSpacing(8)
+        top = QHBoxLayout()
+        close = IconButton("back", "Новая ссылка")
+        close.clicked.connect(self.go_home)
+        copy = IconButton("link", "Скопировать ссылку")
+        copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
+        top.addWidget(close)
+        top.addWidget(copy)
+        top.addStretch()
+        side.addLayout(top)
+
+        self.pictures, self.tiles, self.picked = [], {}, {"video": 0, "audio": 0}
+        self.size_label = None
+        self.choices = {"video": [(k, n, "") for k, n in VIDEO],
+                        "audio": [(k, n, "") for k, n in AUDIO]}
+        self.action, self.weight = None, None
+        deck = self.poster = Deck()
+        channel = info.get("channel")
+        self.videos = self.video_list(info)
+        deck.behind = self.videos.live()[1:4]
+        panel.poster = deck
+        deck.glowed.connect(panel.update)
+        side.addWidget(deck, 10)
+        side.addWidget(Title(info["title"]))
+        self.meta = label("", "muted")
+        side.addWidget(self.meta)
+        self.mode_row = ModeRow([("video", "Видео", "Видео"), ("audio", "Звук", "Только звук")],
+                                self.choose)
+        self.tiles = self.mode_row.buttons
+        side.addWidget(self.mode_row)
+        self.gauge = Flask()
+        self.gauge.changed.connect(self.level_picked)
+        side.addWidget(self.gauge, 0, Qt.AlignHCenter)
+        side.addStretch(1)
+        self.add_actions(side)
+        columns.addWidget(left)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 48, 0, 0)
+        right.setSpacing(6)
+        self.tabs = None
+        if channel:
+            self.tabs = Segmented(engine.CHANNEL_TABS, channel["tab"], width=96, height=34,
+                                  track=True)
+            self.tabs.changed.connect(self.open_tab)
+            right.addWidget(self.tabs, 0, Qt.AlignHCenter)
+        head = QHBoxLayout()
+        head.setContentsMargins(14, 0, 14, 0)
+        self.count = label("", "muted")
+        head.addWidget(self.count)
+        head.addStretch()
+        self.all_btn = button("", "soft", self.toggle_all)
+        self.all_btn.setMinimumWidth(130)
+        head.addWidget(self.all_btn)
+        right.addLayout(head)
+        self.lists = QStackedWidget()
+        self.lists.addWidget(self.videos)
+        self.tab_lists = {channel["tab"]: (info, self.videos)} if channel else {}
+        right.addWidget(self.lists, 1)
+        columns.addLayout(right, 1)
+
+        # открыт тот же плейлист, что уже качается: показываем его настройки
+        running = self.running_list()
+        action = "video"
+        preferred = self.settings.get("quality")
+        if running:
+            preferred = running.quality
+            for row in self.videos.rows:
+                row.on = row.item["n"] in running.items
+        for name, choices in self.choices.items():
+            keys = [c[0] for c in choices]
+            if preferred in keys:
+                self.picked[name] = keys.index(preferred)
+                action = name if running else action
+        self.choose(action)
         columns.activate()
+        self.present(panel, [(deck, info.get("thumb"))])
+
+    def video_list(self, info):
+        """Список роликов плейлиста или раздела канала. На канале сначала ничего не отмечено."""
+        channel = info.get("channel")
+        videos = VideoList(info["items"], lambda wanted: self.load_images(wanted, {}),
+                           not channel, info.get("note") or "Тут пока пусто")
+        running = next((t for t in self.tasks if t.url == info["url"] and t.playlist
+                        and t.status == "run"), None)
+        if running:
+            for row in videos.rows:
+                row.on = row.item["n"] in running.items
+        videos.arrived.connect(lambda: self.poster.update())
+        videos.toggled.connect(lambda: self.choose(self.action))
+        return videos
+
+    def open_tab(self, tab):
+        """Другой раздел канала: из памяти или разбираем заново."""
+        base = self.info["channel"]["base"]
+        if tab in self.tab_lists:
+            return self.show_tab(*self.tab_lists[tab])
+        blank = {**self.info, "url": f"{base}/{tab}", "items": [], "thumb": "",
+                 "channel": {"base": base, "tab": tab, "full": False}}
+        self.loading = True
+        waiting = self.video_list({**blank, "note": "Разглядываю раздел…"})
+        self.lists.addWidget(waiting)
+        self.show_tab(blank, waiting)
+        if tab in self.section_jobs:
+            return
+        self.section_jobs.add(tab)
+        visit, url, settings = self.visit, blank["url"], dict(self.settings)
+
+        def work():
+            try:
+                info, error = prober.probe(url, settings), ""
+            except Exception as exc:
+                info, error = None, str(exc) or "Не получилось"
+            self.bridge.section.emit(visit, tab, info, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_tab(self, tab, info, error):
+        self.section_jobs.discard(tab)
+        wanted = self.info["channel"]["tab"] == tab
+        if info:
+            videos = self.video_list(info)
+            self.tab_lists[tab] = (info, videos)
+        else:  # ошибку не запоминаем: повторный выбор раздела попробует ещё раз
+            info = {**self.info, "note": error}
+            videos = self.video_list({**info, "items": [], "note": error}) if wanted else None
+        if videos:
+            self.lists.addWidget(videos)
+            if wanted:
+                self.show_tab(info, videos)
+
+    def show_tab(self, info, videos):
+        self.info, self.videos = info, videos
+        self.loading = info["channel"]["tab"] not in self.tab_lists and not info.get("note")
+        self.lists.setCurrentWidget(videos)
+        deck = self.poster
+        deck.behind, deck.front = videos.live()[1:4], None
+        deck.pix = deck.blur = QPixmap()
+        deck.update()
+        deck.glowed.emit()
+        if info.get("thumb"):
+            self.load_images([(deck, info["thumb"])], {})
+        self.choose(self.action)
+
+    def running_list(self):
+        return next((t for t in self.tasks if t.url == self.info["url"] and t.playlist
+                     and t.status == "run"), None)
+
+    def present(self, panel, pictures):
+        info = self.info
 
         def shown():
             if self.panel is panel:
@@ -919,6 +1099,8 @@ class Window(QWidget):
         QTimer.singleShot(1500, self.warm_probe)
         if visit != self.visit or self.state != "sheet":
             return
+        if self.videos:
+            return self.on_tab(key, info, error)
         self.section_jobs.discard(key)
         if not info:
             info = self.section_info(key, note=error, login=error.startswith(engine.NEED_LOGIN))
@@ -929,7 +1111,7 @@ class Window(QWidget):
 
     def shape_panel(self):
         """Кадр по формату: аватар квадратный, горизонтальный ролик широкий, прочее вертикально."""
-        if not self.panel:
+        if not self.panel or self.videos:
             return
         aspect = self.poster.aspect
         profile = (self.info or {}).get("profile") or {}
@@ -979,6 +1161,11 @@ class Window(QWidget):
 
     def selection(self):
         """(качество, номера файлов, подпись, ключ) для выбранного действия."""
+        if self.videos:
+            quality, name, _ = self.choices[self.action][self.picked[self.action]]
+            items = [v["n"] for v in self.videos.chosen()]
+            title = f"{len(items)} {plural(len(items))} · {name}"
+            return quality, items, title, f"list:{quality}:" + ",".join(map(str, items))
         if self.action != "photos":
             quality, name, _ = self.choices[self.action][self.picked[self.action]]
             title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": "Обложка"}[self.action]
@@ -993,14 +1180,21 @@ class Window(QWidget):
         self.action = action
         if self.mode_row:
             self.mode_row.select(action)
+        if self.videos:  # вес зависит от отмеченных роликов
+            seconds = sum(v["duration"] for v in self.videos.chosen())
+            self.choices[action] = [(k, n, weight(k, seconds))
+                                    for k, n, _ in self.choices[action]]
         if self.gauge and action in self.choices:
             index = self.picked[action]
             names = [c[1] for c in self.choices[action]]
             if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
                 self.gauge.set_levels(names, index, [c[2] for c in self.choices[action]])
-            size = self.choices[action][index][2]
-            self.weight.setText(big_size(size) if size else "вес неизвестен")
-            restyle(self.weight, "weight" if size else "muted")
+            self.gauge.sizes = [c[2] for c in self.choices[action]]
+            self.gauge.update()
+            if self.weight:
+                size = self.choices[action][index][2]
+                self.weight.setText(big_size(size) if size else "вес неизвестен")
+                restyle(self.weight, "weight" if size else "muted")
         if action == "photos":
             self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
                                  else "Выбрать все")
@@ -1008,6 +1202,8 @@ class Window(QWidget):
         same = next((t for t in self.tasks if t.url == self.info["url"] and t.key == key
                      and (t.status == "run" or (t.status == "done" and t.files
                                                 and all(map(os.path.isfile, t.files))))), None)
+        if self.videos:
+            same = self.running_list() or same
         self.current = same
         self.sync()
         if switched:
@@ -1015,7 +1211,7 @@ class Window(QWidget):
 
     def appear(self):
         """Новые подписи всплывают, пока капля перетекает к своей кнопке."""
-        labels = (self.weight,)
+        labels = [item for item in (self.weight,) if item]
         effects = []
         for item in labels:
             effect = QGraphicsOpacityEffect(item)
@@ -1049,6 +1245,8 @@ class Window(QWidget):
         self.appear_anim = animate(self, 0.0, 1.0, 420, step, done=done)
 
     def toggle_all(self):
+        if self.videos:
+            return self.videos.set_all(len(self.videos.chosen()) < len(self.videos.live()))
         on = not all(p.isChecked() for p in self.pictures)
         for picture in self.pictures:
             picture.setChecked(on)
@@ -1058,6 +1256,8 @@ class Window(QWidget):
         """Приводит кнопку действия в соответствие с загрузкой."""
         if self.state != "sheet" or not self.panel:
             return
+        if self.videos:
+            return self.sync_playlist()
         if self.loading:
             self.act.setEnabled(False)
             self.act.set_state("ready", "Разглядываю…")
@@ -1098,23 +1298,89 @@ class Window(QWidget):
         self.fail_text.setVisible(failed)
         self.fail_text.set(task.message if failed else "")
 
+    def sync_playlist(self):
+        task, videos = self.current, self.videos
+        _, items, _, _ = self.selection()
+        running = bool(task and task.status == "run")
+        done = bool(task and task.status == "done")
+        partial = done and bool(task.message)
+        marks = task.marks if task else {}
+        videos.show_marks(marks, running)
+        active = next((n for n, m in marks.items() if m[0] == "run"), None) if running else None
+        videos.follow(active)
+        self.poster.set_front(next((r for r in videos.rows if r.item["n"] == active), None))
+        self.act.setEnabled(True)
+        self.act.setToolTip("")
+        if running:
+            at, count = task.step or (1, len(task.items))
+            self.act.set_state("run", f"Качаю {at} из {count} · отменить", task.progress)
+            self.act.setToolTip(task.detail)
+        elif partial:
+            failed = sum(m[0] == "fail" for m in marks.values())
+            self.act.set_state("error", f"Не скачались: {failed} · повторить" if failed
+                               else "Повторить неудачные")
+            self.act.setToolTip(task.message)
+        elif done:
+            self.act.set_state("done", "✓ Готово")
+        elif task and task.status == "error":
+            self.act.set_state("error", "Не вышло. Ещё раз")
+            self.act.setToolTip(task.message)
+        elif not items:
+            self.act.setEnabled(False)
+            self.act.set_state("ready", "Разглядываю…" if self.loading else "Отметь ролики")
+        else:
+            again = "Скачать ещё раз" if task else f"Скачать {len(items)} {plural(len(items))}"
+            self.act.set_state("ready", again)
+        self.gauge.done = done and not partial
+        self.gauge.setEnabled(not running)
+        self.mode_row.setEnabled(not running)
+        self.all_btn.setEnabled(not running and bool(videos.live()))
+        live = videos.live()
+        self.all_btn.setText("Снять все" if live and len(items) == len(live) else "Выбрать все")
+        self.count.setText(f"Выбрано {len(items)} из {len(live)}")
+        total = len(videos.rows)
+        seconds = sum(v["duration"] for v in videos.chosen())
+        channel = self.info.get("channel")
+        if channel:
+            head = (f"Канал · свежие {total}" if channel["full"] else
+                    f"Канал · {total} {plural(total)}") if total else "Канал YouTube"
+        else:
+            head = f"YouTube · {total} {plural(total)}"
+        self.meta.setText(head + (f" · выбрано на {clock(seconds)}" if seconds else ""))
+        self.open_btn.hide()
+        self.dir_btn.setVisible(bool(task and task.files and task.status == "done"))
+        self.new_btn.setVisible(bool(task) and not running)
+        failed = bool(task and (task.status == "error" or partial))
+        self.fail_text.setVisible(failed and not partial)
+        self.fail_text.set(task.message if failed else "")
+
     def act_clicked(self):
         task = self.current
         if task and task.status == "run":
             task.stop()
             return
-        if task and task.status == "done":
+        if task and task.status == "done" and not (self.videos and task.message):
             return
         if self.updating():
             return
         quality, items, text, key = self.selection()
-        if quality == "photos" and not items:
+        if (quality == "photos" or self.videos) and not items:
             return
+        extra = {}
+        title = self.info["title"]
+        channel = self.info.get("channel") if self.videos else None
+        if channel and channel["tab"] != "videos":
+            title += " · " + dict(engine.CHANNEL_TABS)[channel["tab"]]
+        if self.videos:
+            extra["playlist"] = {
+                "title": title, "total": len(self.videos.rows), "numbered": not channel,
+                "videos": [{"n": v["n"], "url": v["url"], "title": v["title"]}
+                           for v in self.videos.chosen()]}
         # прежнюю неудачную попытку заменяем
         for old in [t for t in self.tasks if t.url == self.info["url"] and t.key == key
                     and t.status != "run"]:
             self.tasks.remove(old)
-        task = self.watch(Task({"url": self.info["url"], "title": self.info["title"],
+        task = self.watch(Task({**extra, "url": self.info["url"], "title": title,
                                 "label": text, "key": key,
                                 "thumb": save_thumb(self.info["url"], self.cover_for(items))}))
         self.tasks.insert(0, task)

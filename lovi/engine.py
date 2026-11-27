@@ -8,7 +8,7 @@ import sys
 import threading
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import cookiejar
 
@@ -49,6 +49,11 @@ def platform_of(url: str) -> str:
         if host == domain or host.endswith("." + domain):
             return name
     return host.removeprefix("www.") or "Ссылка"
+
+
+PLAYLIST_LIMIT = 1000
+CHANNEL_LIMIT = 300  # свежие ролики канала: весь большой канал разбирался бы минутами
+CHANNEL_TABS = [("videos", "Видео"), ("shorts", "Shorts"), ("streams", "Эфиры")]
 
 
 def photo_first(url: str) -> bool:
@@ -105,13 +110,15 @@ class _Log:
 class Job:
     """Одна загрузка. on_update(dict) вызывается из рабочего потока."""
 
-    def __init__(self, url, quality, settings, on_update, items=None):
+    def __init__(self, url, quality, settings, on_update, items=None, playlist=None):
         self.url, self.quality = url, quality  # best|высота|mp3|m4a|thumb|photos
         self.items = sorted(items or [])        # номера выбранных фото, с 1
         self.settings = dict(settings)
         self.on_update = on_update
         self.cancel = threading.Event()
         self.files = []
+        self.playlist = playlist  # {"title", "videos": [{"n", "url", "title"}], "total"}
+        self.note = ""            # что не получилось, когда остальное скачано
         self._proc = None
 
     def stop(self):
@@ -123,6 +130,8 @@ class Job:
     def run(self) -> list:
         folder = Path(self.settings["folder"])
         folder.mkdir(parents=True, exist_ok=True)
+        if self.playlist:
+            return self._playlist(folder)
         if self.quality == "photos":
             order = [self._gallery]
         else:
@@ -147,15 +156,67 @@ class Job:
                 errors.append(str(exc))
         raise RuntimeError(explain(" | ".join(errors)))
 
+    def _playlist(self, root):
+        """Ролики по очереди в папку плейлиста. Сбой одного не останавливает остальные."""
+        folder = root / folder_name(self.playlist.get("title"))
+        folder.mkdir(parents=True, exist_ok=True)
+        videos = self.playlist["videos"]
+        count = len(videos)
+        digits = max(2, len(str(self.playlist.get("total") or count)))
+        report, errors = self.on_update, []
+        try:
+            for done, video in enumerate(videos):
+                if self.cancel.is_set():
+                    raise Cancelled()
+                number, best = video["n"], [0.0]
+
+                def send(data, mark="run", number=number, done=done, best=best):
+                    best[0] = max(best[0], data.get("progress") or 0.0)
+                    report({"item": number, "mark": mark, "part": best[0],
+                            "step": (done + 1, count),
+                            "progress": (done + (best[0] if mark == "run" else 1)) / count,
+                            "state": f"Ролик {done + 1} из {count}",
+                            "detail": data.get("detail", ""),
+                            "speed": data.get("speed"), "eta": data.get("eta")})
+
+                self.on_update = send
+                send({})
+                before = len(self.files)
+                try:
+                    prefix = (f"{number:0{digits}d}. "
+                              if self.playlist.get("numbered", True) else "")
+                    self._video(folder, video["url"], prefix)
+                    if len(self.files) == before:
+                        raise RuntimeError("файлы не найдены")
+                    send({}, "ok")
+                except Cancelled:
+                    raise
+                except Exception as exc:
+                    if self.cancel.is_set():
+                        raise Cancelled()
+                    errors.append(str(exc))
+                    send({}, "fail")
+        finally:
+            self.on_update = report
+        if self.cancel.is_set():
+            raise Cancelled()
+        if not self.files:
+            raise RuntimeError(explain(errors[0] if errors else "файлы не найдены"))
+        if errors:
+            self.note = f"Не скачались: {len(errors)} из {count}. {explain(errors[0])}"
+        return self.files
+
     # --- yt-dlp -------------------------------------------------------
-    def video_options(self, folder, log):
+    def video_options(self, folder, log, prefix=""):
         suffix = f" {self.quality}p" if self.quality.isdigit() else ""
         if self.quality in ("mp3", "m4a"):
             # своё имя: конвертация не должна задеть уже скачанное видео
             suffix = f" audio-{self.quality}"
         opts = {
             # метка качества в имени: иначе 720p «уже скачан» после 1080p
-            "outtmpl": str(folder / f"%(title).80B [%(id).40B]{suffix}.%(ext)s"),
+            # знак % в названии папки не должен стать частью шаблона
+            "outtmpl": os.path.join(str(folder).replace("%", "%%"),
+                                    f"{prefix}%(title).80B [%(id).40B]{suffix}.%(ext)s"),
             "noplaylist": True, "quiet": True, "no_warnings": True,
             "noprogress": True, "logger": log, "windowsfilenames": True,
             "retries": 5, "socket_timeout": 30,
@@ -189,11 +250,11 @@ class Job:
         opts.update(cookie_options(self.settings))
         return opts
 
-    def _video(self, folder):
+    def _video(self, folder, url=None, prefix=""):
         import yt_dlp
         log = _Log()
-        with yt_dlp.YoutubeDL(self.video_options(folder, log)) as ydl:
-            info = ydl.extract_info(self.url, download=True)
+        with yt_dlp.YoutubeDL(self.video_options(folder, log, prefix)) as ydl:
+            info = ydl.extract_info(url or self.url, download=True)
         if self.quality == "thumb":
             for thumb in (info or {}).get("thumbnails") or []:
                 path = thumb.get("filepath")
@@ -412,6 +473,11 @@ def preview_of(link, meta, image):
 
 def probe(url, settings) -> dict:
     """Ничего не скачивает, только узнаёт, что лежит по ссылке."""
+    if playlist_of(url) or channel_of(url):
+        try:
+            return (probe_playlist if playlist_of(url) else probe_channel)(url, settings)
+        except Exception as exc:
+            raise RuntimeError(explain(str(exc))) from None
     profile = profile_of(url)
     if profile:
         return probe_profile(profile, settings)
@@ -423,6 +489,127 @@ def probe(url, settings) -> dict:
         except Exception as exc:
             errors.append(str(exc))
     raise RuntimeError(explain(" | ".join(errors)))
+
+
+def playlist_of(url):
+    """Номер плейлиста, если это ссылка на плейлист YouTube целиком.
+
+    Ссылка на ролик внутри плейлиста (watch?v=...&list=...) по-прежнему качает один ролик."""
+    parts = urlparse(url)
+    if platform_of(url) != "YouTube" or parts.path.rstrip("/") != "/playlist":
+        return None
+    return parse_qs(parts.query).get("list", [None])[0]
+
+
+def channel_of(url):
+    """(адрес канала, раздел из ссылки или None), если это ссылка на канал YouTube."""
+    address = urlparse(url)
+    if platform_of(url) != "YouTube" or address.netloc.lower().endswith("youtu.be"):
+        return None
+    parts = [p for p in address.path.split("/") if p]
+    if parts and parts[0].startswith("@") and len(parts[0]) > 1:
+        size = 1
+    elif len(parts) > 1 and parts[0] in ("channel", "c", "user"):
+        size = 2
+    else:
+        return None
+    tab = parts[size] if len(parts) > size else None
+    known = dict(CHANNEL_TABS)
+    return ("https://www.youtube.com/" + "/".join(parts[:size]), tab if tab in known else None)
+
+
+def folder_name(title) -> str:
+    """Название плейлиста, годное для имени папки в Windows."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", str(title or ""))
+    name = " ".join(name.split())[:80].strip(" .")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
+        name = "_" + name
+    return name or "Плейлист"
+
+
+DEAD_TITLES = ("[Private video]", "[Deleted video]", "[Unavailable video]")
+
+
+def probe_playlist(url, settings) -> dict:
+    return describe_playlist(url, flat_list(url, settings, PLAYLIST_LIMIT))
+
+
+def probe_channel(url, settings) -> dict:
+    """Раздел канала. Без раздела в ссылке берётся первый, где что-то есть."""
+    base, asked = channel_of(url)
+    found = None
+    for tab, _ in ([(asked, "")] if asked else CHANNEL_TABS):
+        try:
+            info = flat_list(f"{base}/{tab}", settings, CHANNEL_LIMIT)
+        except Exception as exc:
+            if "does not have a" not in str(exc):
+                raise
+            info = {}
+        found = describe_channel(base, tab, info)
+        if found["items"]:
+            return found
+    if not asked:
+        raise RuntimeError("На этом канале пока нет роликов.")
+    return found
+
+
+def flat_list(url, settings, limit) -> dict:
+    """Только перечень роликов, без разбора каждого."""
+    import yt_dlp
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "logger": _Log(),
+            "extract_flat": "in_playlist", "playlistend": limit, "socket_timeout": 30}
+    deno = deno_path()
+    if deno:
+        opts["js_runtimes"] = {"deno": {"path": deno}}
+    opts.update(cookie_options(settings))
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(url, download=False) or {}
+
+
+def describe_channel(base, tab, info) -> dict:
+    name = str(info.get("channel") or info.get("uploader") or "").strip()
+    if not name:
+        name = unquote(base.rsplit("/", 1)[-1]).lstrip("@")
+    items = list_items(info)
+    live = [item for item in items if not item["dead"]]
+    return {"kind": "playlist", "url": f"{base}/{tab}", "title": name,
+            "channel": {"base": base, "tab": tab, "full": len(items) >= CHANNEL_LIMIT},
+            "items": items, "aspect": 16 / 9, "headers": {}, "thumb": big_thumb(live)}
+
+
+def big_thumb(live):
+    return live[0]["thumb"].replace("mqdefault", "hqdefault") if live else ""
+
+
+def list_items(info) -> list:
+    items = []
+    for number, entry in enumerate(info.get("entries") or [], 1):
+        entry = entry or {}
+        ident = str(entry.get("id") or "")
+        title = str(entry.get("title") or "")
+        note = ""
+        if not ident or title in DEAD_TITLES:
+            note, title = "удалено или скрыто автором", "Видео недоступно"
+        elif entry.get("live_status") in ("is_live", "is_upcoming"):
+            note = ("эфир ещё идёт" if entry["live_status"] == "is_live"
+                    else "эфир ещё не начался")
+        dead = bool(note)
+        items.append({
+            "n": number, "dead": dead, "note": note, "title": title or "Без названия",
+            "url": entry.get("url") or f"https://www.youtube.com/watch?v={ident}",
+            "duration": int(entry.get("duration") or 0),
+            "thumb": "" if dead else f"https://i.ytimg.com/vi/{ident}/mqdefault.jpg"})
+    return items
+
+
+def describe_playlist(url, info) -> dict:
+    items = list_items(info)
+    live = [item for item in items if not item["dead"]]
+    if not live:
+        raise RuntimeError("В этом плейлисте нет доступных роликов.")
+    return {"kind": "playlist", "url": url, "title": str(info.get("title") or "Плейлист"),
+            "items": items, "aspect": 16 / 9, "headers": {},
+            "thumb": big_thumb(live)}
 
 
 def probe_video(url, settings) -> dict:
