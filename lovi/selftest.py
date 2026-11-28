@@ -1,4 +1,5 @@
 """Самопроверка собранной программы: всё ли лежит внутри и запускается."""
+import faulthandler
 import json
 import os
 import subprocess
@@ -35,7 +36,10 @@ def run_selftest(report_path) -> int:
     results = {}
     os.environ["LOVI_DATA"] = tempfile.mkdtemp(prefix="lovi-test-")  # не трогаем настоящие данные
 
+    faulthandler.enable()  # если программа упадёт молча, в журнале сборки будет место падения
+
     def check(name, action):
+        print("check:", name, file=sys.stderr, flush=True)
         try:
             results[name] = {"ok": True, "info": str(action())[:200]}
         except BaseException:
