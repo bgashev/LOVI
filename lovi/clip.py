@@ -259,13 +259,44 @@ def blend(a, b, t):
                            mix(one.blueF(), two.blueF(), t))
 
 
-def offers(info, settings):
+def height_of(item):
+    """Высота качества (key, подпись, вес); непонятное считаем самым крупным."""
+    for text in (item[1].rstrip("p"), item[0]):
+        if text.isdigit():
+            return int(text)
+    return 10000
+
+
+def preferred(known, wanted):
+    """Номер качества из настроек; если такого нет, ближайшее поменьше."""
+    for i, item in enumerate(known):
+        if item[0] == wanted:
+            return i
+    if str(wanted).isdigit():
+        return next((i for i, item in enumerate(known) if height_of(item) <= int(wanted)),
+                    len(known) - 1)
+    return 0
+
+
+def spread(known, wanted, count):
+    """Не больше count качеств по всему диапазону: своё, 720p, самое лёгкое и соседи по спросу."""
+    if not known:
+        return []
+    heights = [height_of(item) for item in known]
+    order = [preferred(known, wanted)]
+    order += [heights.index(720)] if 720 in heights else []
+    order.append(len(known) - 1)
+    order += [heights.index(h) for h in (1080, 360, 480) if h in heights]
+    order += range(len(known))
+    return [known[i] for i in sorted(list(dict.fromkeys(order))[:count])]
+
+
+def offers(info, settings, count=3):
     """Капсулы выбора: (подпись, качество, номера файлов, название задачи, вес)."""
     if info.get("kind") == "video":
         known = [q for q in info.get("qualities") or []]
-        wanted = settings.get("quality")
-        start = next((i for i, q in enumerate(known) if q[0] == wanted), 0)
-        found = [(name, key, [], f"Видео {name}", size) for key, name, size in known[start:start + 3]]
+        found = [(name, key, [], f"Видео {name}", size)
+                 for key, name, size in spread(known, settings.get("quality"), count)]
         if info.get("audio"):
             rate = settings.get("smart_audio") or "mp3"
             found.append(("Звук", rate, [], "Звук " + rate.split("-")[0].upper(), 0))
@@ -287,6 +318,8 @@ class Drop(QWidget):
     open_app = Signal(str)
     open_file = Signal()
     closed = Signal()
+    COUNT = 3  # сколько качеств видео помещается в окошко
+    SIZE = (CARD_W, CARD_H)
 
     def __init__(self):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -296,7 +329,7 @@ class Drop(QWidget):
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setMouseTracking(True)
         self.setAccessibleName("LOVI предлагает скачать ссылку")
-        self.setFixedSize(CARD_W + 2 * PAD, CARD_H + 2 * PAD)
+        self.setFixedSize(self.SIZE[0] + 2 * PAD, self.SIZE[1] + 2 * PAD)
         self.url, self.info, self.state = "", None, "gone"
         self.choices, self.pick, self.cover = [], 0, QPixmap()
         self.progress, self.error = 0.0, ""
@@ -329,9 +362,18 @@ class Drop(QWidget):
     def fill(self, info, settings):
         if self.state != "look":
             return
-        self.info, self.choices = info, offers(info, settings)
+        self.info, self.choices = info, offers(info, settings, self.COUNT)
+        self.pick = self.start(info, settings)
         self.state, self.left = "ask", LIFE
         self.update()
+
+    def start(self, info, settings):
+        """Какая капсула выбрана сразу: качество из настроек."""
+        known = info.get("qualities") or []
+        if info.get("kind") != "video" or not known or not self.choices:
+            return 0
+        key = known[preferred(known, settings.get("quality"))][0]
+        return next((i for i, c in enumerate(self.choices) if c[1] == key), 0)
 
     def set_cover(self, data):
         pix = QPixmap()
@@ -417,7 +459,7 @@ class Drop(QWidget):
 
     # --- мышь ---
     def card(self):
-        return QRectF(PAD, PAD, CARD_W, CARD_H)
+        return QRectF(PAD, PAD, *self.SIZE)
 
     def target(self, pos):
         return next((name for name, rect in self.hits.items() if rect.contains(pos)), None)
@@ -698,3 +740,11 @@ class Drop(QWidget):
             if self.state == "ask":
                 self.hits[f"chip{i}"] = rect
             x += wide + 6
+
+
+def make_drop():
+    """На Mac окошко из стеклянных капель, на Windows прежняя карточка."""
+    if MAC:
+        from .glassdrop import GlassDrop
+        return GlassDrop()
+    return Drop()

@@ -44,6 +44,8 @@ info = {"kind": "video", "url": "https://youtu.be/x", "title": "Выходные
                       (("2160", "4K", 296), ("1080", "1080p", 90), ("720", "720p", 48),
                        ("480", "480p", 20))]}
 assert [c[0] for c in clip.offers(info, {"quality": "1080"})] == ["1080p", "720p", "480p", "Звук"]
+low = dict(info, qualities=[(k, k + "p", 1) for k in ("1080", "720", "480", "360", "240", "144")])
+assert [c[0] for c in clip.offers(low, {"quality": "360"})] == ["720p", "360p", "144p", "Звук"]
 photo = {"kind": "photo", "items": [{"url": "", "video": False}] * 3}
 assert clip.offers(photo, {})[0][2] == [1, 2, 3]
 assert not clip.offers({"kind": "playlist", "items": [1]}, {})
@@ -96,10 +98,10 @@ assert drop.button_face()[0] == "Скачать · 296 МБ", drop.button_face()
 if SHOTS:
     drop.grab().save(os.path.join(SHOTS, "drop-ask.png"))
 drop.press("chip1")
-assert drop.button_face()[0] == "Скачать · 90 МБ"
+assert drop.button_face()[0] == "Скачать · 48 МБ"
 drop.press("go")
 until(lambda: drop.state == "load" and drop.progress > 0)
-assert w.tasks[0].key == "1080" and asked == ["https://youtu.be/x"]
+assert w.tasks[0].key == "720" and asked == ["https://youtu.be/x"]
 if SHOTS:
     drop.grab().save(os.path.join(SHOTS, "drop-load.png"))
 gate.release()

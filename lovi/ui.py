@@ -390,11 +390,12 @@ class Window(QWidget):
                 clip.set_autostart(True)
             except OSError:
                 pass
+        self.release_checked = float("-inf")
         if appupdate.enabled():
             QTimer.singleShot(2500, self.check_release)
             self.release_timer = QTimer(self)  # окно могут не закрывать днями
             self.release_timer.timeout.connect(self.check_release)
-            self.release_timer.start(6 * 3600 * 1000)
+            self.release_timer.start(15 * 60 * 1000)
 
     # --- главный экран --------------------------------------------------
     def build_home(self):
@@ -2294,7 +2295,7 @@ class Window(QWidget):
                 self.tray.off.connect(lambda: self.tray_switch.setChecked(False))
                 self.watcher = clip.Watcher(self)
                 self.watcher.found.connect(self.offer_link)
-                self.drop = clip.Drop()
+                self.drop = clip.make_drop()
                 self.drop.download.connect(self.drop_download)
                 self.drop.open_app.connect(self.drop_open)
                 self.drop.open_file.connect(lambda: self.open_file(self.drop_task))
@@ -2330,6 +2331,9 @@ class Window(QWidget):
         self.activateWindow()
         if self.state == "home":
             self.input.setFocus()
+        # открыли окно: заодно смотрим обновление, но не чаще раза в минуту
+        if appupdate.enabled() and time.monotonic() - self.release_checked >= 60:
+            self.check_release()
 
     def really_quit(self):
         self.quitting = True
@@ -3004,6 +3008,8 @@ class Window(QWidget):
         if self.stage in ("load", "install"):
             return
 
+        self.release_checked = time.monotonic()
+
         def work():
             try:
                 self.bridge.release.emit(appupdate.check(), asked, "")
@@ -3019,13 +3025,15 @@ class Window(QWidget):
             if asked:
                 self.app_label.setText(error or f"LOVI {__version__}: самая свежая")
             return
-        if not self.release or self.release["version"] != release["version"]:
+        fresh = not self.release or self.release["version"] != release["version"]
+        if fresh:
             self.stage, self.setup_path = "offer", None
         self.release = release
         self.paint_tray()
         if asked:
             self.dismissed = ""
-        self.show_update()
+        if fresh or asked:  # фоновая проверка не стирает «скачано» и текст ошибки
+            self.show_update()
 
     def show_update(self, detail="", progress=0.0):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
