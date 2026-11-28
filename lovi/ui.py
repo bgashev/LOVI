@@ -25,6 +25,7 @@ from .smart import SmartField, bolt, halt
 from .compressor import Compressor
 from .converter import Converter
 from .feed import BARS, Feed, save_thumb
+from .assemble import Scene, worth
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
@@ -35,9 +36,10 @@ from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weigh
 from .island import COMPRESSOR, CONVERTER, LOADER, Island, Soon, describe_files, glyph, GLYPHS
 from .comet import Shine
 from .receipt import Receipt
+from .logout import LogoutVeil
+from .passes import About, LoginFoot, LoginHead, PassGrid
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
-from .sites import SiteGrid
 from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
 from .updateline import UpdateLine
@@ -112,13 +114,20 @@ class Task(QObject):
         self.playlist = (playlist if isinstance(playlist, dict)
                          and isinstance(playlist.get("videos"), list) else None)
         self.marks, self.step = {}, None  # ход плейлиста: номер ролика -> (состояние, доля)
+        self.forget_flow()
         self.size = int(record.get("size") or 0)
         if self.status == "done" and not self.size:
             self.size = total_size(self.files)
         self._progress.connect(self._on_progress)
         self._finished.connect(self._on_finished)
 
+    def forget_flow(self):
+        """Замеры для сцены загрузки: когда пошли байты и сколько их уже было."""
+        self.first, self.second = None, False  # second: качается уже вторая дорожка
+        self.bytes, self.past = 0, 0
+
     def start(self, quality, items, settings):
+        self.forget_flow()
         self.status, self.progress, self.detail, self.message = "run", 0.0, "Ищу файл…", ""
         self.stage, self.note = "", ""
         self.quality, self.items, self.at = quality, list(items), time.time()
@@ -149,7 +158,16 @@ class Task(QObject):
         if self.status != "run":
             return
         if data.get("progress") is not None:
+            if not self.playlist and self.progress > .9 and data["progress"] < self.progress - .3:
+                self.second = True
             self.progress = data["progress"]
+            if self.progress > 0 and self.first is None:
+                self.first = time.monotonic()
+        got = data.get("bytes")
+        if got is not None:
+            if got < self.bytes:
+                self.past += self.bytes
+            self.bytes = got
         if data.get("item") is not None:
             self.marks[data["item"]] = (data["mark"], data["part"])
             self.step = data["step"]
@@ -274,7 +292,7 @@ class Window(QWidget):
         self.info, self.panel, self.current = None, None, None
         self.missing = components.missing()
         self.installing = False
-        self.browser = None
+        self.browser = self.logout_veil = None
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -312,6 +330,7 @@ class Window(QWidget):
         self.converter.busy.connect(self.show_sections)
         self.compressor = Compressor(self, self.settings, self.set_option)
         self.compressor.emptied.connect(self.show_sections)
+        self.compressor.busy.connect(self.show_sections)
         self.island = Island(self)
         self.island.picked.connect(self.set_section)
         self.theme_btn = ThemeButton("Сменить тему", 34)
@@ -329,7 +348,7 @@ class Window(QWidget):
         self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.reveal = Reveal(self)
         self.build_drawer()
-        self.sheet = RailSettings(self, lambda: self.state == "home" and self.input.setFocus())
+        self.sheet = RailSettings(self, self.settings_closed)
         self.build_settings()
         self.edge = Edge(self)
         self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
@@ -497,6 +516,11 @@ class Window(QWidget):
             self.shape_panel()
         self.drawer.setGeometry(self.rect())
         self.sheet.setGeometry(self.rect())
+        self.about.setGeometry(self.sheet.rect())
+        if self.logout_veil:
+            self.logout_veil.radius = WINDOW["radius"]
+            self.logout_veil.setGeometry(self.rect())
+            self.logout_veil.raise_()
 
     def panel_rect(self):
         return self.rect()
@@ -699,9 +723,9 @@ class Window(QWidget):
                     screen.list.wake()
             elif not full:
                 screen.hide()
-        if hasattr(self, "island"):  # «Песку» нужен весь экран
-            self.island.blocked = (self.converter.isVisible()
-                                   and self.converter.state != "setup")
+        if hasattr(self, "island"):  # «Мозаике» нужен весь экран
+            self.island.blocked = any(screen.isVisible() and screen.state != "setup"
+                                      for screen in (self.converter, self.compressor))
             self.island.place(self.width(), self.height(), self.home_shown)
 
     def compress_file(self, path):
@@ -990,6 +1014,7 @@ class Window(QWidget):
         self.loading, self.segment = False, None
         self.visit += 1  # ответы по прошлой ссылке больше не нужны
         self.body = self.receipt = self.set_aside = None
+        self.scene = self.back_btn = None
         self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
         panel = Stage(self)
         panel.setGeometry(self.panel_rect())
@@ -1039,6 +1064,7 @@ class Window(QWidget):
         copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
         close = IconButton("back", "Новая ссылка")
         close.clicked.connect(self.go_home)
+        self.back_btn = close
         top.addWidget(copy)
         top.addWidget(close)
         top.addSpacing(112)  # место под капли окна
@@ -1252,6 +1278,7 @@ class Window(QWidget):
         top = QHBoxLayout()
         close = IconButton("back", "Новая ссылка")
         close.clicked.connect(self.go_home)
+        self.back_btn = close
         copy = IconButton("link", "Скопировать ссылку")
         copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
         top.addWidget(close)
@@ -1901,6 +1928,8 @@ class Window(QWidget):
         """Приводит кнопку действия в соответствие с загрузкой."""
         if self.state != "sheet" or not self.panel:
             return
+        if self.drive_scene():
+            return  # мозаика ещё доигрывает: итог покажется, когда она уйдёт
         if self.videos:
             return self.sync_playlist()
         if self.loading:
@@ -1960,6 +1989,67 @@ class Window(QWidget):
         failed = bool(task and task.status == "error")
         self.fail_text.setVisible(failed)
         self.fail_text.set(task.message if failed else "")
+
+    # --- сцена долгой загрузки -------------------------------------------------
+    def drive_scene(self):
+        """Открывает, доигрывает и убирает «Сборку». True: с итогом пока подождать."""
+        task, scene = self.current, self.scene
+        if scene is not None and scene.task is not task:
+            self.close_scene()
+            scene = None
+        if scene is not None:
+            if scene.leaving is not None:
+                if task.status == "run":  # новая попытка того же файла
+                    self.close_scene()
+                return False
+            if task.status == "done":
+                scene.finish()
+                return True
+            if task.status != "run":
+                scene.drop()
+            return False
+        if task and not self.loading and worth(task, bool(self.videos)):
+            self.open_scene(task)
+        return False
+
+    def open_scene(self, task):
+        items = []
+        if self.videos:
+            rows = {row.item["n"]: row for row in self.videos.rows}
+            items = [(n, rows[n].item["title"], lambda row=rows[n]: row.pix)
+                     for n in task.items if n in rows]
+        scene = Scene(self.panel, task, self.poster, engine.platform_of(self.info["url"]), items)
+        scene.leave.connect(lambda: self.scene_leaves(scene))
+        scene.destroyed.connect(lambda: self.scene_gone(scene))
+        self.scene = scene
+        back = self.back_btn
+        if back and back.parentWidget() is not self.panel:  # в плейлисте стрелка внутри колонки
+            twin = IconButton("back", "Новая ссылка")
+            twin.setParent(scene)
+            twin.clicked.connect(self.go_home)
+            twin.move(back.mapTo(self.panel, QPoint()))
+            twin.show()
+        elif back:
+            back.raise_()
+
+    def scene_leaves(self, scene):
+        if self.scene is not scene:
+            return
+        self.sync()
+        scene.raise_()
+        if self.back_btn and self.back_btn.parentWidget() is self.panel:
+            self.back_btn.raise_()
+
+    def scene_gone(self, scene):
+        if self.scene is scene:
+            self.scene = None
+
+    def close_scene(self):
+        scene, self.scene = self.scene, None
+        if scene is not None:
+            scene.timer.stop()
+            scene.hide()
+            scene.deleteLater()
 
     def shine(self, on):
         """Блик по крупному весу, пока идёт загрузка."""
@@ -2094,7 +2184,12 @@ class Window(QWidget):
         self.input.setFocus()
 
     def escape(self):
-        if self.sheet.opened:
+        if self.logout_veil:
+            if not self.logout_veil.running:
+                self.logout_veil.dismiss()
+        elif self.about.shown:
+            self.about.dismiss()
+        elif self.sheet.opened:
             self.sheet.set_open(False)
         elif self.drawer.opened:
             self.close_drawer()
@@ -2415,6 +2510,11 @@ class Window(QWidget):
         self.sheet.set_open(True)
         self.raise_chrome()
 
+    def settings_closed(self):
+        self.about.dismiss()
+        if self.state == "home":
+            self.input.setFocus()
+
     def toggle_settings(self):
         self.skip_intro()
         if self.sheet.opened:
@@ -2548,13 +2648,16 @@ class Window(QWidget):
         self.folder_note = note("Сюда складываются загрузки.")
         page.addWidget(self.folder_note)
 
-        page = self.sheet.add_page("user", "Вход")
-        self.tiles = SiteGrid(cookiejar.SITES, self.open_browser)
-        page.addWidget(self.tiles, 0, Qt.AlignLeft)
-        self.cookie_label = Elided("", "muted")
-        page.addWidget(self.cookie_label)
-        page.addWidget(note("Вход нужен, только если сайт его требует.\n"
-                            "Бери запасной аккаунт: его могут заблокировать. Куки никому не передавай."))
+        page = self.sheet.add_page("user", "Вход", bare=True)
+        page.setSpacing(10)
+        head = LoginHead()
+        head.why.connect(self.explain_login)
+        page.addWidget(head)
+        self.passes = PassGrid(cookiejar.SITES, self.open_browser)
+        page.addWidget(self.passes)
+        self.login_foot = LoginFoot(self.ask_logout)
+        page.addWidget(self.login_foot)
+        self.about = About(self.sheet)
         self.refresh_login()
 
         page = self.sheet.add_page("link", "Трей")
@@ -2605,22 +2708,53 @@ class Window(QWidget):
 
     def refresh_login(self):
         done = cookiejar.logged_in(cookiejar.load())
-        self.tiles.set_logged(done)
-        self.cookie_label.set("Вход выполнен: " + ", ".join(done) if done
-                              else "Нажми на площадку, чтобы войти")
+        self.passes.set_logged(done)
+        self.login_foot.set_logged(done, len(cookiejar.SITES))
 
-    def open_browser(self, site=None):
+    def explain_login(self, source):
+        self.about.open(source)
+
+    def ensure_browser(self):
         if self.browser is None:
             try:
                 from .browser import BrowserWindow
             except ImportError:
                 self.notice("Нет модуля браузера. Переустанови компоненты через run.bat")
-                return
+                return None
             self.browser = BrowserWindow(self)
             self.browser.closed.connect(self.browser_closed)
+        return self.browser
+
+    def open_browser(self, site=None):
+        if not self.ensure_browser():
+            return
         self.browser.open()
         if isinstance(site, str):
+            # вход YouTube идёт через Google: по адресу площадку не узнать
+            for name, url, _, _ in cookiejar.SITES:
+                if url == site:
+                    self.browser.bar.select(name)
             self.browser.go(site)
+
+    def ask_logout(self):
+        done = cookiejar.logged_in(cookiejar.load())
+        if self.logout_veil or not done:
+            return
+        self.logout_veil = LogoutVeil(self, done, WINDOW["radius"])
+        self.logout_veil.confirmed.connect(self.logout_all)
+        self.logout_veil.finished.connect(self.logout_gone)
+
+    def logout_gone(self):
+        self.logout_veil = None
+
+    def logout_all(self):
+        """Чистит и файл cookies, и профиль встроенного браузера: иначе вход вернётся."""
+        browser = self.ensure_browser()
+        if browser:
+            browser.logout()
+        else:
+            cookiejar.wipe()
+        self.refresh_login()
 
     def browser_closed(self, done):
         if done:

@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
@@ -20,8 +20,8 @@ from . import compress, convert, pdfmaker
 from .converter import Choice, clock, files, natural, weight
 from .island import faded
 from .parts import font
-from .smart import halt
-from .widgets import T, WINDOW, animate, button, label, window_shape
+from .press import PressStage, Unit
+from .widgets import T, WINDOW, button, label, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ZOOMS = (2, 3, 4, 6, 8, 12)
@@ -149,7 +149,6 @@ class Loupe(QWidget):
         self.point, self.locked = None, False
         self.text, self.busy = "", False
         self.since, self.landed = 0.0, -9.0  # когда начали проявлять и когда проявилось
-        self.progress = None  # ход настоящего сжатия
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
 
@@ -258,14 +257,6 @@ class Loupe(QWidget):
             p.drawImage(frame, self.mosaic(SHARPEN[int(max(grown, 0) * len(SHARPEN))], size))
         else:
             p.drawImage(frame, self.fitted(1, size))  # сравнение живёт в лупе под курсором
-        if self.progress is not None:  # идёт сжатие: резкое наступает вместе с ним
-            edge = frame.left() + frame.width() * self.progress
-            rest = QRectF(edge, frame.top(), frame.right() - edge, frame.height())
-            p.save()
-            p.setClipRect(rest, Qt.IntersectClip)
-            p.drawImage(frame, self.mosaic(.06, size))
-            p.restore()
-            p.fillRect(QRectF(edge - 1, frame.top(), 2.5, frame.height()), QColor(T["ac"]))
         since = now - self.landed - RESOLVE
         if not self.busy and 0 <= since < .45:
             p.fillRect(frame, QColor(255, 255, 255, int(150 * (1 - since / .45))))
@@ -571,97 +562,6 @@ class Scrub(QWidget):
                    clock(self.value * self.length))
 
 
-class Report(QWidget):
-    """Итог: вес, четыре цифры и что делать дальше."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.big, self.sub, self.stats, self.errors, self.good = "", "", [], [], True
-        self.shown, self.anim = 1.0, None
-        self.open_btn = button("Открыть", "go")
-        self.folder_btn = button("Показать в папке", "soft")
-        self.again_btn = button("Ещё раз", "soft")
-        self.new_btn = button("Новые файлы", "soft")
-        self.buttons = (self.open_btn, self.folder_btn, self.again_btn, self.new_btn)
-        for item in self.buttons:
-            item.setParent(self)
-
-    def start(self, big, sub, stats, errors, good):
-        self.big, self.sub, self.stats, self.errors, self.good = big, sub, stats, errors, good
-        self.open_btn.setVisible(good)
-        self.folder_btn.setVisible(good)
-        halt(self.anim)
-
-        def step(v):
-            self.shown = v
-            self.update()
-
-        self.shown = 0.0
-        curve = QEasingCurve(QEasingCurve.OutBack)
-        self.anim = animate(self, 0.0, 1.0, 640, step, curve)
-        self.place()
-
-    def middle(self):
-        return max((self.height() - 330 - 18 * len(self.errors)) / 2, 8)
-
-    def place(self):
-        shown = [b for b in self.buttons if not b.isHidden()]
-        widths = [b.sizeHint().width() + 8 for b in shown]
-        x = (self.width() - sum(widths) - 8 * (len(shown) - 1)) // 2
-        y = int(self.middle() + 262 + 18 * len(self.errors))
-        for item, width in zip(shown, widths):
-            item.setGeometry(x, y, width, 44)
-            x += width + 8
-
-    def resizeEvent(self, _):
-        self.place()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        k, centre, y = self.shown, self.width() / 2, self.middle()
-        seal = QPointF(centre, y + 34)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac" if self.good else "bad"]))
-        p.drawEllipse(seal, 30 * k, 30 * k)
-        p.setPen(QPen(QColor(T["on"]), 3.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        if self.good:
-            p.drawPolyline([seal + QPointF(-12 * k, 1 * k), seal + QPointF(-3 * k, 10 * k),
-                            seal + QPointF(13 * k, -8 * k)])
-        else:
-            p.drawLine(seal + QPointF(-9, -9), seal + QPointF(9, 9))
-            p.drawLine(seal + QPointF(9, -9), seal + QPointF(-9, 9))
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(44 if self.good else 24))
-        p.drawText(QRectF(20, y + 76, self.width() - 40, 58), Qt.AlignCenter, self.big)
-        p.setFont(font(12))
-        p.setPen(QColor(T["mu"]))
-        sub = QFontMetricsF(p.font()).elidedText(self.sub, Qt.ElideMiddle, self.width() - 60)
-        p.drawText(QRectF(20, y + 134, self.width() - 40, 20), Qt.AlignCenter, sub)
-        if self.stats:
-            wide = min(134.0, (self.width() - 40 - 8 * (len(self.stats) - 1)) / len(self.stats))
-            x = centre - (wide * len(self.stats) + 8 * (len(self.stats) - 1)) / 2
-            for index, (value, text) in enumerate(self.stats):
-                rise = 18 * (1 - min(max(k * 1.4 - index * .12, 0), 1))
-                box = QRectF(x, y + 168 + rise, wide, 64)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["card"]))
-                p.drawRoundedRect(box, 18, 18)
-                p.setPen(QColor(T["fg"]))
-                p.setFont(font(15 if len(value) < 14 else 11))
-                p.drawText(box.adjusted(4, 8, -4, -26), Qt.AlignCenter, value)
-                p.setPen(QColor(T["mu"]))
-                p.setFont(font(11))
-                p.drawText(box.adjusted(4, 36, -4, -8), Qt.AlignCenter, text)
-                x += wide + 8
-        p.setFont(font(12))
-        p.setPen(QColor(T["bad"]))
-        for index, line in enumerate(self.errors):
-            text = QFontMetricsF(p.font()).elidedText(line, Qt.ElideMiddle, self.width() - 60)
-            p.drawText(QRectF(20, y + 244 + 18 * index, self.width() - 40, 18), Qt.AlignCenter,
-                       text)
-
-
 # ------------------------------------------------------------------ экран
 class Entry:
     count = 0
@@ -677,6 +577,7 @@ class Compressor(QWidget):
     loaded = Signal(int, object)
     drawn = Signal(object, object)
     report_in = Signal(int, str, object)
+    busy = Signal()  # открылся или закрылся «Фильтр»
 
     def __init__(self, parent, settings, save):
         super().__init__(parent)
@@ -727,6 +628,14 @@ class Compressor(QWidget):
         self.badge = Badge(self)
         self.capsule = Capsule(self)
         self.capsule.moved.connect(self.slid)
+        self.mode = Choice((("soft", "Обычное"), ("hard", "Жёстче"), ("flat", "Картинками")),
+                           "hard" if self.settings.get("comp_hard") else "soft", 90, 28, True)
+        self.mode.changed.connect(self.pick_mode)
+        self.mode.setToolTip("«Жёстче» жмёт сильнее: качество заметно ниже, "
+                             "а служебные данные из копии убираются")
+        self.mode.buttons[2].setToolTip("Каждая страница PDF станет картинкой: помогает с тяжёлой "
+                                        "векторной графикой, но текст перестанет выделяться")
+        self.fit_mode()
         self.warn = label("", "muted")
         self.warn.setWordWrap(True)
         self.dest = Choice((("near", "Рядом с файлом"), ("own", "Своя папка…")),
@@ -736,20 +645,19 @@ class Compressor(QWidget):
         self.add_btn = button("+ Файлы", "main", self.browse)
         self.drop_btn = button("Убрать", "main", self.remove)
         self.go = button("Сжать", "go", self.start)
-        self.cancel_btn = button("Отменить", "soft", self.cancel)
         for item in (self.prev_btn, self.next_btn, self.name, self.note, self.about, self.unit,
-                     self.warn, self.dest, self.add_btn, self.drop_btn, self.go,
-                     self.cancel_btn):
+                     self.mode, self.warn, self.dest, self.add_btn, self.drop_btn, self.go):
             item.setParent(self)
         for item in (self.name, self.note, self.about, self.warn):
             item.setAlignment(Qt.AlignCenter)
-        self.report = Report(self)
-        self.report.hide()
+        self.report = PressStage(self)
+        self.report.on_open = self.open_unit
+        self.cancel_btn = self.report.cancel_btn
+        self.cancel_btn.clicked.connect(self.cancel)
         self.report.open_btn.clicked.connect(self.open_result)
         self.report.folder_btn.clicked.connect(self.show_result)
         self.report.again_btn.clicked.connect(lambda: self.set_state("setup"))
         self.report.new_btn.clicked.connect(self.clear)
-        self.cancel_btn.hide()
         self.recolor()
 
     # --- раскладка ---
@@ -758,7 +666,7 @@ class Compressor(QWidget):
         return QRect(self.width() - SIDE - wide, TOP, wide, self.height() - TOP - BOTTOM)
 
     def resizeEvent(self, _=None):
-        self.report.setGeometry(QRect(0, TOP - 12, self.width(), self.height() - TOP - BOTTOM + 24))
+        self.report.setGeometry(self.rect())
         panel = self.panel()
         left = QRect(SIDE, TOP, panel.left() - SIDE - 16, panel.height())
         entry = self.entry()
@@ -783,7 +691,6 @@ class Compressor(QWidget):
         self.note.setGeometry(x + 26, top + 22, w - 52, 18)
         go_y = panel.bottom() + 1 - 20 - 44
         self.go.setGeometry(x, go_y, w, 44)
-        self.cancel_btn.setGeometry(x, go_y - 40, w, 32)
         self.dest.set_cell(min(150, w // 2))
         self.dest.move(x + (w - self.dest.width()) // 2, go_y - 42)
         adds = self.add_btn.sizeHint().width()
@@ -792,14 +699,15 @@ class Compressor(QWidget):
         self.add_btn.setGeometry(start, go_y - 76, adds, 28)
         self.drop_btn.setGeometry(start + adds + 8, go_y - 76, drops, 28)
         room_top, room_bottom = top + 48, go_y - 82
-        block = 74 + 8 + 28 + 18 + 14 + 68 + 8 + 34
+        block = 74 + 4 + 28 + 18 + 10 + 68 + 6 + 28 + 6 + 32
         y = room_top + max((room_bottom - room_top - block) // 2, 0)
         self.field_y = y
         self.place_weight()
-        self.badge.setGeometry(x, y + 82, w, 28)
-        self.about.setGeometry(x, y + 112, w, 18)
-        self.capsule.setGeometry(x, y + 140, w, Capsule.HIGH)
-        self.warn.setGeometry(x, y + 214, w, 36)
+        self.badge.setGeometry(x, y + 76, w, 28)
+        self.about.setGeometry(x, y + 105, w, 18)
+        self.capsule.setGeometry(x, y + 130, w, Capsule.HIGH)
+        self.mode.move(x + (w - self.mode.width()) // 2, y + 204)
+        self.warn.setGeometry(x, y + 236, w, 32)
         self.update()
 
     def place_weight(self):
@@ -817,7 +725,7 @@ class Compressor(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
                    QColor(T["bg"]))
-        if self.state != "done":
+        if self.state == "setup":
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(QRectF(self.panel()), 28, 28)
@@ -878,12 +786,51 @@ class Compressor(QWidget):
         self.entries += found
         self.limit = None
         self.select(first)
+        if not self.fit_mode():  # при смене режима всё уже перечитывается
+            self.enqueue(found)
+        return skipped
+
+    def modes(self):
+        """(жёстче, страницы картинками)."""
+        key = self.mode.key()
+        return key != "soft", key == "flat"
+
+    def fit_mode(self):
+        """«Картинками» есть только когда в списке одни PDF."""
+        entries = getattr(self, "entries", [])
+        paged = bool(entries) and all(compress.kind_of(e.path) == "pdf" for e in entries)
+        self.mode.buttons[2].setVisible(paged)
+        self.mode.setFixedWidth(self.mode.cell * (3 if paged else 2))
+        if not paged and self.mode.key() == "flat":
+            self.mode.blockSignals(True)
+            self.mode.select("hard")
+            self.mode.blockSignals(False)
+            self.reread()
+            return True
+        return False
+
+    def enqueue(self, entries):
         with self.lock:
-            self.queue += [(e.id, e.path) for e in found]
+            self.queue += [(e.id, e.path, *self.modes()) for e in entries]
             if not self.reading:
                 self.reading = True
                 threading.Thread(target=self.read, daemon=True).start()
-        return skipped
+
+    def pick_mode(self, key):
+        """«Обычное» или «Жёстче»: у каждого своя кривая веса, файлы читаются заново."""
+        self.save("comp_hard", key != "soft")
+        self.reread()
+
+    def reread(self):
+        self.limit, self.want = None, None
+        self.weight.clearFocus()
+        with self.lock:
+            self.queue = []
+        for entry in self.entries:
+            entry.source, entry.error = None, ""
+        if self.entries:
+            self.enqueue(self.entries)
+            self.select(self.index)
 
     def read(self):
         while True:
@@ -891,9 +838,9 @@ class Compressor(QWidget):
                 if not self.queue or self.closing:
                     self.reading = False
                     return
-                number, path = self.queue.pop(0)
+                number, path, hard, flat = self.queue.pop(0)
             try:
-                result = compress.load(path, lambda: self.closing)
+                result = compress.load(path, lambda: self.closing, hard, flat)
             except pdfmaker.Cancelled:
                 continue
             except Exception as error:
@@ -905,8 +852,8 @@ class Compressor(QWidget):
 
     def on_loaded(self, number, result):
         entry = next((e for e in self.entries if e.id == number), None)
-        if not entry:
-            return
+        if not entry or not isinstance(result, str) and (result.hard, result.flat) != self.modes():
+            return  # файл убрали или режим успели переключить
         if isinstance(result, str):
             entry.error = result
         else:
@@ -937,6 +884,7 @@ class Compressor(QWidget):
             return
         del self.entries[self.index]
         self.limit = None
+        self.fit_mode()
         if self.entries:
             return self.select(min(self.index, len(self.entries) - 1))
         self.clear()
@@ -947,6 +895,7 @@ class Compressor(QWidget):
         self.entries, self.index, self.limit, self.want = [], 0, None, None
         with self.lock:
             self.queue = []
+        self.fit_mode()
         self.player.stop()
         self.delay.stop()
         self.loupe.show_pair(None, None)
@@ -1151,26 +1100,25 @@ class Compressor(QWidget):
 
     def set_state(self, state):
         self.state = state
-        done, work = state == "done", state == "work"
-        self.report.setVisible(done)
+        setup = state == "setup"
+        if setup:
+            self.report.reset()
+            self.report.hide()
         for item in (self.loupe, self.name, self.note, self.about, self.weight, self.unit,
-                     self.badge, self.capsule, self.warn, self.go):
-            item.setVisible(not done)
-        for item in (self.dest, self.add_btn, self.drop_btn):
-            item.setVisible(state == "setup")
-        self.cancel_btn.setVisible(work)
-        self.cancel_btn.setEnabled(True)
-        self.loupe.locked = work
-        self.loupe.progress = 0.0 if work else None
-        if done:
+                     self.badge, self.capsule, self.mode, self.warn, self.go, self.dest,
+                     self.add_btn,
+                     self.drop_btn):
+            item.setVisible(setup)
+        self.loupe.locked = not setup
+        if not setup:
             for item in (self.prev_btn, self.next_btn, *self.pages, self.page_text, self.scrub,
                          *self.plays):
                 item.hide()
             self.report.raise_()
         elif self.entries:
             self.refresh()
-            if state == "setup":
-                self.draw()
+            self.draw()
+        self.busy.emit()
         self.update()
 
     def start(self):
@@ -1192,8 +1140,14 @@ class Compressor(QWidget):
         plans = [(s, self.folder_for(s.path),
                   None if limit is None else int(limit * compress.size_at(s, k) / total))
                  for s in sources]
+        units = []
+        for source, _, cap in plans:
+            ext = os.path.splitext(source.name)[1].lstrip(".").upper()
+            guess = compress.size_at(source, k) if cap is None else min(cap, compress.size_at(source, k))
+            units.append(Unit(source.kind, ext, source.name, source.size, int(guess)))
+        own = self.dest.key() == "own"
+        self.report.start(units, "Сохранил в выбранную папку" if own else "Сохранил рядом с оригиналами")
         self.set_state("work")
-        self.go.setText("Сжимаю… 0 %")
 
         def work():
             def send(what, value):
@@ -1225,44 +1179,26 @@ class Compressor(QWidget):
     def on_report(self, run, what, value):
         if run != self.job or self.state != "work":
             return
+        units = self.report.units
         if what == "progress":
-            index, count, part = value
-            done = (index + part) / count
-            lead = f"{index + 1} из {count} · " if count > 1 else ""
-            self.go.setText(f"Сжимаю… {lead}{int(done * 100)} %")
-            self.loupe.progress = done
-            self.loupe.update()
+            index, _, part = value
+            units[index].state, units[index].progress = "run", part
         elif what == "result":
+            unit = units[len(self.results)]
             self.results.append(value)
+            result = value[1]
+            unit.path, unit.detail, unit.new_size = result.path, result.detail, result.size
+            unit.new_name = os.path.basename(result.path)
+            unit.error = result.error or ("" if result.path else "не сжалось")
+            unit.state = "done" if result.path else "fail"
         elif what == "end":
-            self.finish()
+            self.state = "done"  # «Фильтр» доигрывает и показывает итог сам
+            self.report.work_done()
         else:
             ready = sum(1 for _, r in self.results if r.path)
             self.set_state("setup")
             self.warn.setText(f"Отменил. Готовые файлы остались: {ready}" if ready else
                               "Отменил. Недоделанный файл удалён")
-
-    def finish(self):
-        good = [(s, r) for s, r in self.results if r.path]
-        errors = [f"{s.name}: {r.error}" for s, r in self.results if r.error]
-        seconds = sum(r.seconds for _, r in self.results)
-        spent = f"{seconds:.1f} с".replace(".", ",") if seconds < 60 else clock(seconds)
-        if good:
-            before = sum(r.before for _, r in good)
-            after = sum(r.size for _, r in good)
-            big = weight(after)
-            sub = (f"{os.path.basename(good[0][1].path)} · оригинал не тронут" if len(good) == 1
-                   else f"{files(len(good))} · оригиналы не тронуты")
-            last = ((good[0][1].detail, "стало") if len(self.results) == 1
-                    else (f"{len(good)} из {len(self.results)}", "готово"))
-            saved = max(round((1 - after / max(before, 1)) * 100), 0)
-            stats = [(weight(before), "было"), (f"−{saved} %", "легче"), (spent, "заняло"), last]
-        else:
-            big, sub, stats = "Не сжалось", "оригиналы не тронуты", []
-        more = len(errors) - 3
-        errors = errors[:3] + ([f"и ещё {more}"] if more > 0 else [])
-        self.set_state("done")
-        self.report.start(big, sub, stats, errors, bool(good))
 
     def cancel(self):
         if self.state == "work" and self.stop_event:
@@ -1270,23 +1206,24 @@ class Compressor(QWidget):
             self.cancel_btn.setEnabled(False)
 
     # --- итог ---
-    def first_output(self):
-        path = next((r.path for _, r in self.results if r.path), "")
+    def reveal(self, path, action):
         if path and os.path.exists(path):
-            return path
-        self.report.sub = "Файл перемещён или удалён"
-        self.report.update()
-        return ""
+            action(path)
+        else:
+            self.report.where = "Файл перемещён или удалён"
+            self.report.update()
+
+    def first_output(self):
+        return next((r.path for _, r in self.results if r.path), "")
 
     def open_result(self):
-        path = self.first_output()
-        if path:
-            self.window().open_path(path)
+        self.reveal(self.first_output(), lambda p: self.window().open_path(p))
 
     def show_result(self):
-        path = self.first_output()
-        if path:
-            self.window().reveal_path(Path(path))
+        self.reveal(self.first_output(), lambda p: self.window().reveal_path(Path(p)))
+
+    def open_unit(self, unit):
+        self.reveal(unit.path, lambda p: self.window().open_path(p))
 
     def shutdown(self):
         """Окно закрывают: прерываем работу и убираем черновики."""
@@ -1299,5 +1236,6 @@ class Compressor(QWidget):
                 thread.join(4)
         self.player.stop()
         self.loupe.timer.stop()
+        self.report.timer.stop()
         if self.temp:
             shutil.rmtree(self.temp, ignore_errors=True)

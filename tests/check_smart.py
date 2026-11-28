@@ -8,7 +8,8 @@ home = tempfile.mkdtemp()
 os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtCore import QEventLoop, QPoint, QTimer, Qt  # noqa: E402
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication([])
@@ -52,6 +53,21 @@ w.smart_option("smart_video", "2160")
 wait(900)
 assert w.field.height() == smart.HIGH
 shot("on")
+drum = w.field.levels
+assert drum.width() == 300 and drum.options[drum.index][0] == "2160"
+QTest.mouseClick(drum, Qt.LeftButton, pos=QPoint(150 + 76, 23))  # соседняя капсула справа
+wait(500)
+assert w.settings["smart_video"] == "1080" and abs(drum.pos_ - drum.index) < .01
+QTest.keyClick(drum, Qt.Key_Left)
+wait(500)
+assert w.settings["smart_video"] == "2160"
+QTest.mousePress(drum, Qt.LeftButton, pos=QPoint(200, 23))
+QTest.mouseMove(drum, QPoint(48, 23))
+QTest.mouseRelease(drum, Qt.LeftButton, pos=QPoint(48, 23))  # протянули на два деления
+wait(500)
+assert w.settings["smart_video"] == "720", w.settings["smart_video"]
+w.smart_option("smart_video", "2160")
+wait(500)
 w.input.setText("https://youtu.be/x")
 w.submit()
 wait(700)

@@ -133,14 +133,16 @@ shot("c3-typed")
 comp.go.click()
 assert comp.state == "work" and comp.cancel_btn.isVisible()
 shot("c4-work")
-until(lambda: comp.state == "done")
-wait(900)
+until(lambda: comp.state == "done" and comp.report.report is not None)
+wait(1800)
 result = comp.results[0][1]
 assert result.error == "" and result.size <= comp.limit * 1.005 and os.path.exists(result.path)
 shot("c5-report")
 comp.report.open_btn.click()
 comp.report.folder_btn.click()
-assert len(opened) == 2
+rect = comp.report.hot[0][0]
+QTest.mouseClick(comp.report, Qt.LeftButton, pos=comp.report.spot(rect.x(), rect.y(), rect.width(), rect.height()).center())
+assert len(opened) == 3 and not w.island.isVisible() and not comp.report.timer.isActive()
 comp.report.again_btn.click()
 assert comp.state == "setup" and comp.capsule.isVisible()
 
@@ -176,6 +178,34 @@ w.set_theme("dark")
 wait(1200)
 shot("c10-dark")
 
+# «Жёстче»: другая кривая веса, переключатель не налезает на соседей
+until(lambda: all(e.source or e.error for e in comp.entries))
+soft = compress.total(comp.sources(), 0)
+assert comp.mode.isVisible() and comp.mode.geometry().top() > comp.capsule.geometry().bottom() - 2
+assert comp.mode.geometry().bottom() < comp.warn.geometry().top() + 2
+comp.mode.buttons[1].click()
+until(lambda: len(comp.sources()) == 3 and not comp.drawing)
+wait(700)
+assert comp.settings.get("comp_hard") and compress.total(comp.sources(), 0) < soft * .8, (soft, compress.total(comp.sources(), 0))
+assert comp.warn.geometry().bottom() < comp.add_btn.y()
+shot("c9-hard")
+
+# «Картинками» видно только для списка из одних PDF
+assert not comp.mode.buttons[2].isVisible()
+keep = [e.path for e in comp.entries if e.source]
+comp.clear(quiet=True)
+wait(300)
+w.take_files(2, [book])
+until(lambda: len(comp.sources()) == 1 and not comp.drawing)
+assert comp.mode.buttons[2].isVisible() and comp.mode.width() == 270
+comp.mode.buttons[2].click()
+until(lambda: comp.sources() and comp.sources()[0].flat and not comp.drawing)
+wait(900)
+shot("c10-flat")
+comp.add([p for p in keep if not p.endswith(".pdf")])
+until(lambda: len(comp.sources()) == len(keep) + 1 and not comp.drawing)
+assert comp.mode.key() == "hard" and not any(s.flat for s in comp.sources())
+
 # отмена не оставляет черновиков
 comp.go.click()
 comp.cancel_btn.click()
@@ -183,8 +213,8 @@ until(lambda: comp.state != "work")
 assert not [n for n in os.listdir(home) if n.startswith(".lovi-")]
 if comp.state == "setup":
     comp.go.click()
-until(lambda: comp.state == "done")
-assert sum(1 for _, r in comp.results if r.path) == 3, [r.error for _, r in comp.results]
+until(lambda: comp.state == "done" and comp.report.report is not None)
+assert sum(1 for _, r in comp.results if r.path) == len(comp.sources()), [r.error for _, r in comp.results]
 wait(900)
 shot("c11-batch")
 

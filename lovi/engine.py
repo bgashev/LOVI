@@ -236,7 +236,8 @@ class Job:
                             "progress": (done + (best[0] if mark == "run" else 1)) / count,
                             "state": f"Ролик {done + 1} из {count}",
                             "detail": data.get("detail", ""),
-                            "speed": data.get("speed"), "eta": data.get("eta")})
+                            "speed": data.get("speed"), "eta": data.get("eta"),
+                            "bytes": data.get("bytes")})
 
                 self.on_update = send
                 send({})
@@ -445,6 +446,7 @@ class Job:
             parts.append(f"ещё {int(eta)} с")
         update["detail"] = " · ".join(parts)
         update["speed"], update["eta"] = speed, eta
+        update["bytes"] = data.get("downloaded_bytes")
         self.on_update(update)
 
     def _post(self, data):

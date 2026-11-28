@@ -1,4 +1,4 @@
-"""Конвертер в окне: вкладки, порядок страниц PDF, «Песок», отмена, отчёт, компрессор.
+"""Конвертер в окне: вкладки, порядок страниц PDF, «Мозаика», отмена, отчёт, компрессор.
 Если стоит poppler, ещё и сверяет отрисованные страницы с оригиналами."""
 import os
 import shutil
@@ -278,9 +278,9 @@ opened = []
 w.open_path = opened.append
 w.reveal_path = opened.append
 stage.open_btn.click()
-done = next(i for i, c in enumerate(stage.cards) if c.unit.state == "done")
-spot = stage.spot(760 - 104, stage.line(done) - 36, 208, 72).center()
-QTest.mouseClick(stage, Qt.LeftButton, pos=spot)
+assert stage.hot, "плашки итога должны открывать файлы"
+rect = stage.hot[0][0]
+QTest.mouseClick(stage, Qt.LeftButton, pos=stage.spot(rect.x(), rect.y(), rect.width(), rect.height()).center())
 assert len(opened) == 2
 w.set_theme("dark")
 w.resize(720, 620)
@@ -297,7 +297,7 @@ stage.again_btn.click()
 wait(900)
 assert not conv.isVisible() and w.pick_btn.isVisible() and w.island.isVisible()
 
-# большая пачка листается шестёрками
+# большая пачка едет списком и не тянется дольше самой работы
 many = []
 for n in range(15):
     many.append(os.path.join(folder, f"пачка {n}.png"))
@@ -309,7 +309,7 @@ conv.go.click()
 wait(900)
 shot("9-batch-dark")
 until(lambda: stage.report is not None)
-assert stage.page == 2 and len(stage.cards) == 3 and stage.totals()[:2] == (15, 15)
+assert stage.index == 15 and len(stage.cards) == 15 and stage.totals()[:2] == (15, 15)
 wait(1700)
 shot("10-batch-done")
 print("OK")

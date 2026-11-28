@@ -1,7 +1,7 @@
 """Конвертер «Мост»: файлы слева, формат и настройки справа.
 
 Фото, видео и звук живут в своих вкладках. Фото можно собрать в один PDF в порядке
-списка. Ход работы и отчёт показывает «Песок»."""
+списка. Ход работы и отчёт показывает «Мозаика»."""
 import os
 import re
 import threading
@@ -666,7 +666,7 @@ class Range(QWidget):
 class Converter(QWidget):
     compress = Signal(str)   # готовый PDF уходит в компрессор
     emptied = Signal()       # список пуст: вернуть пустой экран раздела
-    busy = Signal()          # открылся или закрылся «Песок»
+    busy = Signal()          # открылся или закрылся «Мозаика»
     report = Signal(int, int, str, object)
 
     def __init__(self, parent, settings, save):
@@ -1007,8 +1007,11 @@ class Converter(QWidget):
                     bitrate=self.option("vid_bitrate"))
 
     def plan(self):
-        """Задачи в порядке списка и их карточки для «Песка»."""
+        """Задачи в порядке списка и их карточки для «Мозаики»."""
         jobs, units, bundled = [], [], False
+        def size_of(paths):
+            return sum(os.path.getsize(x) for x in paths if os.path.isfile(x))
+
         for item in self.good():
             fmt = self.fmt(item.kind)
             note = dict(convert.FORMATS[item.kind])[fmt]
@@ -1024,12 +1027,13 @@ class Converter(QWidget):
                 many = len(photos) > 1
                 units.append(Unit("img", "ФОТО" if many else item.ext,
                                   f"{len(photos)} фото" if many else item.name, "PDF",
-                                  name + ".pdf", "один документ", len(photos)))
+                                  name + ".pdf", "один документ", len(photos),
+                                  size_of([i.path for i in photos])))
             else:
                 jobs.append(convert.Job([item.path], item.kind, fmt, self.folder_for(item.path),
                                         "", self.options_for(item.kind, fmt)))
                 units.append(Unit(item.kind, item.ext, item.name, fmt,
-                                  f"{stem}.{fmt.lower()}", note))
+                                  f"{stem}.{fmt.lower()}", note, 1, size_of([item.path])))
         return jobs, units
 
     def set_state(self, state):
@@ -1096,10 +1100,11 @@ class Converter(QWidget):
             unit.seconds, unit.error = value.seconds, value.error
             unit.outputs, unit.lost = value.outputs, len(value.skipped)
             unit.state = "fail" if value.error else "done"
+            unit.new_size = sum(os.path.getsize(x) for x in value.outputs if os.path.isfile(x))
             if value.outputs:
                 unit.new_name = os.path.basename(value.outputs[0])
         elif what == "end":
-            self.state = "done"  # «Песок» доигрывает и показывает отчёт сам
+            self.state = "done"  # «Мозаика» доигрывает и показывает итог сама
             self.stage.work_done()
         else:
             ready = sum(len(u.outputs) for u in units)

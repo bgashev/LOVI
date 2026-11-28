@@ -5,6 +5,8 @@ from .store import data_dir
 
 # имя, страница входа, домены, cookie, который появляется только после входа
 SITES = [
+    ("YouTube", "https://accounts.google.com/ServiceLogin?service=youtube"
+                "&continue=https%3A%2F%2Fwww.youtube.com%2F", ("youtube.com",), "LOGIN_INFO"),
     ("Instagram", "https://www.instagram.com/accounts/login/", ("instagram.com",), "sessionid"),
     ("TikTok", "https://www.tiktok.com/login", ("tiktok.com",), "sessionid"),
     ("VK", "https://m.vk.com/", ("vk.com", "vk.ru"), "remixsid"),

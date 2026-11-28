@@ -195,7 +195,7 @@ class RailSettings(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
 
-    def add_page(self, icon, title):
+    def add_page(self, icon, title, bare=False):
         page = QWidget(self)
         box = QVBoxLayout(page)
         box.setContentsMargins(20, 0, 0, 0)
@@ -208,8 +208,9 @@ class RailSettings(QWidget):
         self.pages.append(page)
         self.rail.add(icon, title, self.show_page)
         page.hide()
-        content.addWidget(label(title, "huge"))
-        content.addSpacing(8)
+        if not bare:  # иначе раздел сам рисует свой заголовок
+            content.addWidget(label(title, "huge"))
+            content.addSpacing(8)
         self.close_btn.raise_()
         return content
 

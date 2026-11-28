@@ -23,6 +23,16 @@ PIC_SCALE = (.35, .55, .75, 1.0, 1.0)
 PIC_QUALITY = (30, 50, 68, 82, 92)
 SIDES = (2160, 1440, 1080, 720, 480, 360, 240)
 SMALL_IMAGE = 8192  # картинки легче этого не трогаем: выигрыш ничтожный
+# «Жёстче»: те же пять ступеней, но дно заметно ниже
+HARD_PDF_DPI = (36, 56, 80, 120, 180)
+HARD_PDF_QUALITY = (14, 28, 44, 60, 76)
+HARD_PIC_SCALE = (.2, .32, .5, .72, 1.0)
+HARD_PIC_QUALITY = (16, 28, 44, 62, 80)
+HARD_SIDES = SIDES + (144,)
+# «Картинками»: каждая страница PDF целиком превращается в одну картинку
+FLAT_DPI = (50, 72, 96, 130, 170)
+FLAT_QUALITY = (24, 40, 56, 70, 82)
+FLAT_SIDE = 5000  # больше по длинной стороне не рисуем даже очень крупные листы
 KIND_WORDS = {"pdf": "PDF", "img": "Фото", "vid": "Видео", "aud": "Звук"}
 
 
@@ -38,6 +48,8 @@ class Source:
     warn: str = ""      # что стоит знать заранее
     curve: list = field(default_factory=list)
     data: dict = field(default_factory=dict)
+    hard: bool = False  # режим «Жёстче»
+    flat: bool = False  # страницы PDF картинками
 
     @property
     def name(self):
@@ -217,9 +229,29 @@ def _filters(item):
     return [str(v) for v in value] if isinstance(value, pikepdf.Array) else [str(value)]
 
 
-def _decode_picture(item):
+def _decode_jpx(item):
+    """JPEG 2000: берём только простые серые и цветные без своих масок."""
+    try:
+        if item.get("/ImageMask", False) or "/SMaskInData" in item or "/Decode" in item:
+            return None
+        space = item.get("/ColorSpace")
+        if space is not None and (_channels(space) or (0, True))[1]:
+            return None
+        image = Image.open(io.BytesIO(item.read_raw_bytes()))
+        image.load()
+        if image.mode not in ("L", "RGB") or (space is not None and
+                                               _channels(space)[0] != len(image.getbands())):
+            return None
+        return image, True
+    except Exception:
+        return None
+
+
+def _decode_picture(item, hard=False):
     """(PIL-картинка, это был JPEG) или None, если картинку лучше не трогать."""
     import pikepdf
+    if hard and _filters(item) == ["/JPXDecode"]:
+        return _decode_jpx(item)
     try:
         if item.get("/ImageMask", False) or "/SMaskInData" in item:
             return None
@@ -267,9 +299,10 @@ def _decode_picture(item):
         return None
 
 
-def _pack_picture(image, wide, high, k):
+def _pack_picture(image, wide, high, k, hard=False):
     """JPEG картинки на уровне k с учётом того, как крупно она стоит на листе."""
-    cap, quality = _mix(k, PDF_DPI), int(round(_mix(k, PDF_QUALITY)))
+    cap = _mix(k, HARD_PDF_DPI if hard else PDF_DPI)
+    quality = int(round(_mix(k, HARD_PDF_QUALITY if hard else PDF_QUALITY)))
     scale = 1.0
     if wide > 1 and high > 1:
         dpi = min(image.width / wide, image.height / high) * 72
@@ -290,13 +323,22 @@ def _raw_length(item):
         return 0
 
 
-def _squeeze_image(item, wide, high, k):
+def _small(hard):
+    return SMALL_IMAGE // 4 if hard else SMALL_IMAGE
+
+
+def _gain(hard):
+    """Во сколько раз легче должна стать картинка, чтобы её стоило менять."""
+    return .97 if hard else .92
+
+
+def _squeeze_image(item, wide, high, k, hard=False):
     """Пережимает картинку на месте, если так выходит заметно легче."""
     import pikepdf
     old = _raw_length(item)
-    if old < SMALL_IMAGE:
+    if old < _small(hard):
         return
-    opened = _decode_picture(item)
+    opened = _decode_picture(item, hard)
     if not opened:
         return
     image, was_jpeg = opened
@@ -304,9 +346,11 @@ def _squeeze_image(item, wide, high, k):
     matte = mask is not None and "/Matte" in mask
     if matte:  # маска привязана к размеру картинки
         wide = high = 0
-    data, size = _pack_picture(image, wide, high, k)
-    if len(data) > old * .92:
+    data, size = _pack_picture(image, wide, high, k, hard)
+    if len(data) > old * _gain(hard):
         return
+    if item.get("/ColorSpace") is None:  # у JPEG 2000 цвет бывает записан только внутри
+        item.ColorSpace = pikepdf.Name.DeviceGray if image.mode == "L" else pikepdf.Name.DeviceRGB
     indexed = _channels(item.ColorSpace)[1]
     if indexed:
         item.ColorSpace = item.ColorSpace[1]
@@ -342,6 +386,126 @@ def _shrink_mask(mask, size):
         pass
 
 
+# то, что нужно только редакторам: на страницах этого не видно
+EXTRAS = ("/PieceInfo", "/Thumb", "/Metadata", "/LastModified")
+
+
+def _holders(pdf):
+    """Все словари документа, у которых может быть служебный груз."""
+    import pikepdf
+    for item in pdf.objects:
+        if isinstance(item, (pikepdf.Dictionary, pikepdf.Stream)):
+            yield item
+
+
+def _extra_weight(pdf, cancelled):
+    """Сколько весят данные для редактирования и миниатюры."""
+    import pikepdf
+    seen, total = set(), 0
+    stack = [item[key] for item in _holders(pdf) for key in EXTRAS[:3] if key in item]
+    while stack:
+        _check(cancelled)
+        item = stack.pop()
+        if not isinstance(item, (pikepdf.Dictionary, pikepdf.Stream, pikepdf.Array)):
+            continue
+        if item.is_indirect:
+            if item.objgen in seen:
+                continue
+            seen.add(item.objgen)
+        if isinstance(item, pikepdf.Stream):
+            total += _raw_length(item)
+        if isinstance(item, pikepdf.Array):
+            stack.extend(item)
+        elif str(item.get("/Type", "")) not in ("/Page", "/Pages", "/XObject"):
+            stack.extend(value for _, value in item.items())
+    return total
+
+
+def _strip(pdf):
+    for item in list(_holders(pdf)):
+        for key in EXTRAS:
+            if key in item:
+                del item[key]
+
+
+def _render(path):
+    """Открытый PDF для отрисовки страниц; закрывать должен вызвавший."""
+    from PySide6.QtPdf import QPdfDocument
+    document = QPdfDocument(None)
+    if document.load(path) != QPdfDocument.Error.None_:
+        document.close()
+        raise Failed("этот PDF не получается нарисовать постранично")
+    return document
+
+
+def _flat_page(document, number, k):
+    """(JPEG страницы, размер в точках, размер в пикселях)."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt
+    from PySide6.QtGui import QImage, QPainter
+    points = document.pagePointSize(number)
+    long = max(points.width(), points.height(), 1)
+    scale = min(_mix(k, FLAT_DPI) / 72, FLAT_SIDE / long)
+    size = QSize(max(round(points.width() * scale), 1), max(round(points.height() * scale), 1))
+    drawn = document.render(number, size)
+    if drawn.isNull():
+        raise Failed(f"страница {number + 1} не рисуется")
+    sheet = QImage(drawn.size(), QImage.Format_RGB32)
+    sheet.fill(Qt.white)
+    painter = QPainter(sheet)
+    painter.drawImage(0, 0, drawn)
+    painter.end()
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    sheet.save(buffer, "JPG", int(round(_mix(k, FLAT_QUALITY))))
+    return bytes(data.data()), (points.width(), points.height()), (sheet.width(), sheet.height())
+
+
+def _flat_book(document, numbers, k, cancelled, progress=lambda v: None):
+    import pikepdf
+    book = pikepdf.new()
+    for done, number in enumerate(numbers):
+        _check(cancelled)
+        data, (wide, high), (width, height) = _flat_page(document, number, k)
+        picture = book.make_stream(data)
+        picture.Type, picture.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+        picture.Width, picture.Height, picture.BitsPerComponent = width, height, 8
+        picture.ColorSpace, picture.Filter = pikepdf.Name.DeviceRGB, pikepdf.Name.DCTDecode
+        book.add_blank_page(page_size=(wide, high))
+        page = book.pages[-1].obj
+        page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(P=picture))
+        page.Contents = book.make_stream(
+            f"q {wide:.3f} 0 0 {high:.3f} 0 0 cm /P Do Q".encode())
+        progress((done + 1) / len(numbers))
+    return book
+
+
+def _load_flat(source, cancelled):
+    """Вес прикидываем по нескольким страницам, взятым равномерно."""
+    with _open_pdf(source.path) as pdf:
+        source.pages = len(pdf.pages)
+    document = _render(source.path)
+    try:
+        take = min(source.pages, 5)
+        picked = sorted({int((i + .5) * source.pages / take) for i in range(take)})
+        sizes = []
+        for k in ANCHORS:
+            total = 0
+            for number in picked:
+                _check(cancelled)
+                total += len(_flat_page(document, number, k)[0]) + 700
+            sizes.append(total * source.pages / len(picked))
+    finally:
+        document.close()
+    source.curve = _monotone(sizes, source.size * 4)
+    source.fmt = "PDF"
+    source.note = f"{source.pages} стр."
+    if source.curve[0] >= source.size * .95:
+        source.warn = "Картинками выйдет не легче: попробуй «Жёстче»"
+    else:
+        source.warn = "Текст перестанет выделяться и копироваться"
+
+
 def _load_pdf(source, cancelled):
     with _open_pdf(source.path) as pdf:
         count = len(pdf.pages)
@@ -350,7 +514,8 @@ def _load_pdf(source, cancelled):
         found, pages = _scan(pdf, cancelled)
         placed = {key: (wide, high) for key, (_, wide, high) in found.items()}
         weights = {key: _raw_length(item) for key, (item, _, _) in found.items()}
-        big = sorted((k for k in weights if weights[k] >= SMALL_IMAGE), key=lambda k: -weights[k])
+        hard = source.hard
+        big = sorted((k for k in weights if weights[k] >= _small(hard)), key=lambda k: -weights[k])
         # проба: самые тяжёлые картинки и понемногу из остальных
         rest = big[6:]
         chosen = big[:6] + rest[::max(len(rest) // 6, 1)][:6]
@@ -358,18 +523,19 @@ def _load_pdf(source, cancelled):
         for key in chosen:
             _check(cancelled)
             item, wide, high = found[key]
-            opened = _decode_picture(item)
+            opened = _decode_picture(item, hard)
             if not opened:
                 useless += weights[key]
                 continue
             sampled += weights[key]
             for index, k in enumerate(ANCHORS):
-                data, _ = _pack_picture(opened[0], wide, high, k)
-                sizes[index] += len(data) if len(data) <= weights[key] * .92 else weights[key]
+                data, _ = _pack_picture(opened[0], wide, high, k, hard)
+                sizes[index] += len(data) if len(data) <= weights[key] * _gain(hard) else weights[key]
         heavy = sum(weights[k] for k in big)
         share = sampled / (sampled + useless) if sampled + useless else 0
         movable = int(heavy * share)
-        fixed = max(source.size - movable, 1024)
+        extra = _extra_weight(pdf, cancelled) if hard else 0
+        fixed = max(source.size - movable - extra, 1024)
         curve = [fixed + (movable * s / sampled if sampled else 0) for s in sizes]
         source.curve = _monotone(curve, source.size)
         source.pages = count
@@ -390,14 +556,25 @@ def _load_pdf(source, cancelled):
 
 def _write_pdf(source, k, target, progress, cancelled):
     import pikepdf
+    if source.flat:
+        document = _render(source.path)
+        try:
+            with _flat_book(document, range(source.pages), k, cancelled,
+                            lambda v: progress(.95 * v)) as book:
+                book.save(target, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+        finally:
+            document.close()
+        return
     placed = source.data["placed"]
     with _open_pdf(source.path) as pdf:
         found, _ = _scan(pdf, cancelled)
         for number, (key, (item, wide, high)) in enumerate(found.items()):
             _check(cancelled)
-            _squeeze_image(item, *placed.get(key, (wide, high)), k)
+            _squeeze_image(item, *placed.get(key, (wide, high)), k, source.hard)
             progress(.9 * (number + 1) / len(found))
         _check(cancelled)
+        if source.hard:
+            _strip(pdf)
         try:
             pdf.remove_unreferenced_resources()
         except Exception:
@@ -409,19 +586,30 @@ def _write_pdf(source, k, target, progress, cancelled):
 def _preview_pdf(source, k, page, cancelled):
     import pikepdf
     results = []
-    for squeeze in (False, True):
+    for squeeze in (False,) if source.flat else (False, True):
         with _open_pdf(source.path) as pdf:
             page = min(max(int(page), 0), len(pdf.pages) - 1)
             if squeeze:
                 for key, (item, wide, high) in _page_images(pdf.pages[page], cancelled).items():
                     _check(cancelled)
-                    _squeeze_image(item, *source.data["placed"].get(key, (wide, high)), k)
+                    _squeeze_image(item, *source.data["placed"].get(key, (wide, high)), k,
+                                   source.hard)
             single = pikepdf.new()
             single.pages.append(pdf.pages[page])
             buffer = io.BytesIO()
             single.save(buffer)
             single.close()
             results.append(buffer.getvalue())
+    if source.flat:
+        document = _render(source.path)
+        try:
+            number = min(max(int(page), 0), source.pages - 1)
+            with _flat_book(document, [number], k, cancelled) as book:
+                buffer = io.BytesIO()
+                book.save(buffer)
+                results.append(buffer.getvalue())
+        finally:
+            document.close()
     return Preview(*results)
 
 
@@ -448,9 +636,10 @@ def _open_picture(path):
         raise Failed(pdfmaker.reason(error))
 
 
-def _pack_photo(image, fmt, k):
-    scale, quality = _mix(k, PIC_SCALE), int(round(_mix(k, PIC_QUALITY)))
-    icc, exif = image.info.get("icc_profile"), image.info.get("exif")
+def _pack_photo(image, fmt, k, hard=False):
+    scale = _mix(k, HARD_PIC_SCALE if hard else PIC_SCALE)
+    quality = int(round(_mix(k, HARD_PIC_QUALITY if hard else PIC_QUALITY)))
+    icc, exif = image.info.get("icc_profile"), None if hard else image.info.get("exif")
     if image.mode == "CMYK" and fmt != "JPG":
         image, icc = convert._rgb_from_cmyk(image), None
     if image.mode != "CMYK":
@@ -496,7 +685,7 @@ def _load_photo(source, cancelled):
     sizes = []
     for k in ANCHORS:
         _check(cancelled)
-        sizes.append(len(_pack_photo(image, source.fmt, k)[0]))
+        sizes.append(len(_pack_photo(image, source.fmt, k, source.hard)[0]))
     source.curve = _monotone(sizes, source.size)
     source.note = f"{image.width}×{image.height}"
     source.data = {"size": image.size}
@@ -508,7 +697,7 @@ def _load_photo(source, cancelled):
 
 def _preview_photo(source, k):
     image = _open_picture(source.path)
-    data, _ = _pack_photo(image, source.fmt, k)
+    data, _ = _pack_photo(image, source.fmt, k, source.hard)
     after = Image.open(io.BytesIO(data))
     after.load()
     return Preview(image, after)
@@ -535,8 +724,9 @@ def _load_media(source, cancelled):
                        "audio": bool(info["audio"])}
         source.fmt = "MP4"
         source.note += f" · {min(width, height)}p"
-        floor = (90_000 + (48_000 if info["audio"] else 0)) * length / 8
-        top = max(source.size * .92, floor * 1.15)
+        low, voice = (50_000, 24_000) if source.hard else (90_000, 48_000)
+        floor = (low + (voice if info["audio"] else 0)) * length / 8
+        top = max(source.size * (.6 if source.hard else .92), floor * 1.15)
         source.curve = _monotone([floor * (top / floor) ** k for k in ANCHORS], source.size)
         if floor >= source.size * .8:
             source.warn = "Ролик уже сжат очень сильно"
@@ -548,7 +738,10 @@ def _load_media(source, cancelled):
                       ".opus": "OPUS"}.get(ext, "MP3")
         current = source.size * 8 / length
         top = max(min(320_000, current * .92), 40_000)
-        source.curve = _monotone([32_000 * (top / 32_000) ** k * length / 8 for k in ANCHORS],
+        bottom = 16_000 if source.hard else 32_000
+        if source.hard:
+            top = max(min(top, 128_000, current * .7), bottom * 1.5)
+        source.curve = _monotone([bottom * (top / bottom) ** k * length / 8 for k in ANCHORS],
                                  source.size)
         if source.fmt.lower() != ext[1:]:
             source.warn = f"Сжатая копия будет в {source.fmt}"
@@ -559,12 +752,16 @@ def _load_media(source, cancelled):
 def video_plan(source, bytes_wanted):
     """Битрейты и сторона кадра под нужный вес."""
     rate = bytes_wanted * 8 / source.duration * .975  # запас на контейнер
-    sound = min(max(rate * .12, 48_000), 160_000) if source.data["audio"] else 0
-    picture = max(rate - sound, 40_000)
+    hard = source.hard
+    sound = (min(max(rate * .12, 24_000 if hard else 48_000), 96_000 if hard else 160_000)
+             if source.data["audio"] else 0)
+    picture = max(rate - sound, 24_000 if hard else 40_000)
     width, height = source.data["size"]
     fps, short = source.data["fps"] or 30, min(width, height)
     side = short
-    for step in (short, *[s for s in SIDES if s < short]):
+    if hard:
+        fps = min(fps, 24)
+    for step in (short, *[s for s in (HARD_SIDES if hard else SIDES) if s < short]):
         side = step
         pixels = width * height * (step / short) ** 2
         if picture / (pixels * fps) >= .045:
@@ -574,21 +771,27 @@ def video_plan(source, bytes_wanted):
 
 def _video_filter(source, side):
     if side >= min(source.data["size"]):
-        return "scale=trunc(iw/2)*2:trunc(ih/2)*2"
-    return convert._scale(str(side))
+        chain = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+    else:
+        chain = convert._scale(str(side))
+    if source.hard and (source.data["fps"] or 30) > 24:
+        chain += ",fps=24"
+    return chain
 
 
 def _audio_rate(source, k):
     return int(size_at(source, k) * 8 / source.duration)
 
 
-def _audio_codec(fmt, rate):
+def _audio_codec(fmt, rate, hard=False):
     codec = {"MP3": "libmp3lame", "M4A": "aac", "OGG": "libvorbis", "OPUS": "libopus"}[fmt]
-    result = ["-c:a", codec, "-b:a", str(max(rate, 32_000))]
-    if rate < 56_000 and fmt in ("OGG", "M4A"):
+    result = ["-c:a", codec, "-b:a", str(max(rate, 16_000 if hard else 32_000))]
+    if rate < 56_000 and (hard or fmt in ("OGG", "M4A")):
         result += ["-ac", "1"]
     if fmt == "OPUS":
         result += ["-ar", "48000"]
+    elif hard and rate < 40_000:
+        result += ["-ar", "22050"]
     return result
 
 
@@ -629,7 +832,7 @@ def _preview_audio(source, k, spot, folder):
                              ("before.wav", f"clip.{source.fmt.lower()}", "after.wav"))
     cut = ("-ss", f"{start:.2f}", "-t", f"{span:.2f}", "-i", source.path, "-map", "0:a:0", "-vn")
     _ffmpeg(*cut, "-c:a", "pcm_s16le", "-ar", "44100", before)
-    _ffmpeg(*cut, *_audio_codec(source.fmt, _audio_rate(source, k)), packed)
+    _ffmpeg(*cut, *_audio_codec(source.fmt, _audio_rate(source, k), source.hard), packed)
     _ffmpeg("-i", packed, "-c:a", "pcm_s16le", "-ar", "44100", after)
     pictures = []
     for wav in (before, after):
@@ -663,23 +866,23 @@ def _write_video(source, bytes_wanted, target, progress, cancelled):
 def _write_audio(source, bytes_wanted, target, progress, cancelled):
     rate = int(bytes_wanted * 8 / source.duration * .985)
     command = [convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", source.path,
-               "-map", "0:a:0", "-vn", *_audio_codec(source.fmt, rate),
+               "-map", "0:a:0", "-vn", *_audio_codec(source.fmt, rate, source.hard),
                "-progress", "pipe:1", "-nostats", target]
     convert.run_ffmpeg(command, source.duration, progress, cancelled)
-    return f"{max(rate, 32_000) // 1000} кбит/с"
+    return f"{max(rate, 16_000 if source.hard else 32_000) // 1000} кбит/с"
 
 
 # ===================================================================== общее
-def load(path, cancelled=lambda: False):
+def load(path, cancelled=lambda: False, hard=False, flat=False):
     """Читает файл и строит кривую веса. Ошибка бросается как Failed."""
     kind = kind_of(path)
     if not kind:
         raise Failed("такой файл сжимать не умею")
     try:
-        source = Source(path, kind, os.path.getsize(path))
+        source = Source(path, kind, os.path.getsize(path), hard=hard or flat, flat=flat)
         if not source.size:
             raise Failed("файл пустой")
-        {"pdf": _load_pdf, "img": _load_photo, "vid": _load_media, "aud": _load_media}[kind](
+        {"pdf": _load_flat if flat else _load_pdf, "img": _load_photo, "vid": _load_media, "aud": _load_media}[kind](
             source, cancelled)
     except (Failed, pdfmaker.Cancelled):
         raise
@@ -692,13 +895,19 @@ def load(path, cancelled=lambda: False):
 
 def grade(source, k):
     """(оценка словами, тон 0 хорошо / 1 терпимо / 2 потери, подробности)."""
+    if source.kind == "pdf" and source.flat:
+        dpi = int(round(_mix(k, FLAT_DPI)))
+        word, tone = (("Отлично на экране", 0) if dpi >= 130
+                      else ("Читается хорошо", 1) if dpi >= 90 else ("Заметны потери", 2))
+        return word, tone, f"страницы картинками, {dpi} dpi"
     if source.kind == "pdf":
-        dpi = int(round(_mix(k, PDF_DPI)))
+        dpi = int(round(_mix(k, HARD_PDF_DPI if source.hard else PDF_DPI)))
         word, tone = (("Для печати", 0) if dpi >= 220 else ("Отлично на экране", 0) if dpi >= 130
                       else ("Читается хорошо", 1) if dpi >= 90 else ("Заметны потери", 2))
         return word, tone, f"картинки до {dpi} dpi"
     if source.kind == "img":
-        quality, scale = _mix(k, PIC_QUALITY), _mix(k, PIC_SCALE)
+        quality = _mix(k, HARD_PIC_QUALITY if source.hard else PIC_QUALITY)
+        scale = _mix(k, HARD_PIC_SCALE if source.hard else PIC_SCALE)
         word, tone = (("Не отличить", 0) if quality >= 80 and scale > .97
                       else ("Отличное", 0) if quality >= 66
                       else ("Заметно вблизи", 1) if quality >= 46 else ("Заметны потери", 2))
@@ -748,7 +957,7 @@ def compress(source, k, folder, limit=None, progress=lambda v: None, cancelled=l
                 _write_pdf(source, k, draft, span, cancelled)
                 detail = grade(source, k)[2]
             elif source.kind == "img":
-                data, size = _pack_photo(photo, source.fmt, k)
+                data, size = _pack_photo(photo, source.fmt, k, source.hard)
                 with open(draft, "wb") as file:
                     file.write(data)
                 detail = f"{size[0]}×{size[1]}"

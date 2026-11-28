@@ -3,7 +3,7 @@ from PySide6.QtCore import QByteArray, QEasingCurve, QPointF, QRectF, Qt, QVaria
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
                            QPen)
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
 
 from .logos import LOGOS
 from .widgets import FAMILIES, T
@@ -186,82 +186,3 @@ class SiteBar(QWidget):
     def set_logged(self, names):
         for name, item in self.items.items():
             item.set_logged(name in names)
-
-
-class SiteTile(QAbstractButton):
-    """Крупная кнопка площадки в настройках."""
-    WIDTH, HEIGHT = 124, 128
-
-    def __init__(self, name, parent):
-        super().__init__(parent)
-        self.name, self.icon = name, renderer(name)
-        self.logged, self.lift, self.anim = False, 0.0, None
-        self.setText(name)
-        self.setFixedSize(self.WIDTH, self.HEIGHT)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.set_logged(False)
-
-    def set_logged(self, logged):
-        self.logged = logged
-        self.setAccessibleName(f"{self.name}, вход выполнен" if logged else f"Войти в {self.name}")
-        self.setToolTip(self.accessibleName())
-        self.update()
-
-    def raise_to(self, target):
-        if self.anim:
-            self.anim.stop()
-        self.anim = QVariantAnimation(self)
-        self.anim.setStartValue(float(self.lift))
-        self.anim.setEndValue(float(target))
-        self.anim.setDuration(280)
-        self.anim.setEasingCurve(QEasingCurve.OutBack)
-        self.anim.valueChanged.connect(self.step)
-        self.anim.start()
-
-    def step(self, value):
-        self.lift = value
-        self.update()
-
-    def enterEvent(self, _):
-        self.raise_to(1)
-
-    def leaveEvent(self, _):
-        self.raise_to(0)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        card = QRectF(2, 6 - 4 * self.lift, self.width() - 4, self.height() - 8)
-        edge = "fg" if self.hasFocus() else "ok" if self.logged else "ac" if self.lift > .5 else "line"
-        p.setPen(QPen(QColor(T[edge]), 1.5))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(card, 26, 26)
-        size = 54 + 5 * self.lift
-        mark = QRectF(card.center().x() - size / 2, card.y() + 42 - size / 2, size, size)
-        draw_mark(p, mark, self.name, self.icon)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(face(14))
-        p.drawText(QRectF(card.x(), card.y() + 74, card.width(), 20), Qt.AlignCenter, self.name)
-        p.setPen(QColor(T["ok" if self.logged else "mu"]))
-        p.setFont(face(11))
-        p.drawText(QRectF(card.x(), card.y() + 94, card.width(), 16), Qt.AlignCenter,
-                   "✓ в аккаунте" if self.logged else "войти")
-
-
-class SiteGrid(QWidget):
-    def __init__(self, sites, open_site, columns=4, parent=None):
-        super().__init__(parent)
-        grid = QGridLayout(self)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(8)
-        self.items = {}
-        for i, (name, url, _, _) in enumerate(sites):
-            tile = SiteTile(name, self)
-            tile.clicked.connect(lambda _=False, url=url: open_site(url))
-            grid.addWidget(tile, i // columns, i % columns)
-            self.items[name] = tile
-
-    def set_logged(self, names):
-        for name, tile in self.items.items():
-            tile.set_logged(name in names)
