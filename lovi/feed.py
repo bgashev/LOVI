@@ -45,7 +45,7 @@ def remaining(seconds):
 def kind_of(task):
     if task.key.startswith("sub:"):
         return "video" if task.key.startswith("sub:in:") else "text"
-    if task.key.startswith("photos") or task.key == "thumb":
+    if task.key.startswith("photos") or task.key.startswith("thumb"):
         return "photo"
     if task.key.partition("-")[0] in ("orig", "mp3", "m4a", "flac", "wav"):
         return "audio"

@@ -912,8 +912,10 @@ class Window(QWidget):
                 self.picked["audio"] = keys.index(saved if saved in keys else "mp3")
             if info.get("thumb"):
                 modes.append(("thumb", "Обложка", "Обложка"))
-                self.choices["thumb"] = [("thumb", "JPG", "картинка")]
-                self.picked["thumb"] = 0
+                self.choices["thumb"] = [(k, n, "") for k, n in engine.THUMBS]
+                keys = [k for k, _ in engine.THUMBS]
+                saved = self.settings.get("thumb_format")
+                self.picked["thumb"] = keys.index(saved) if saved in keys else 0
             tracks = info.get("subs") or []
             if tracks:  # перед обложкой; без дорожек кнопки нет вовсе
                 spot = next((i for i, m in enumerate(modes) if m[0] == "thumb"), len(modes))
@@ -1380,6 +1382,8 @@ class Window(QWidget):
             self.set_option("quality", self.choices["video"][index][0])
         if self.action == "audio":
             self.set_option("audio_format", self.choices["audio"][index][0])
+        if self.action == "thumb" and not self.videos:
+            self.set_option("thumb_format", self.choices["thumb"][index][0])
         self.choose(self.action)
 
     # --- субтитры --------------------------------------------------------
@@ -1453,7 +1457,29 @@ class Window(QWidget):
             saved = engine.RATE_DEFAULT.get(name)
         return rates, rates.index(saved) if rates else 0
 
+    def video_boxes(self):
+        """Контейнеры для этого ролика: WEBM только там, где есть такие дорожки."""
+        webm = self.info.get("webm")
+        # MOV не принимает VP9: прячем, если у ролика вообще нет H.264
+        mov = self.info.get("h264_top") or not webm
+        return [k for k, _ in engine.VIDEO_FORMATS
+                if (k != "webm" or webm) and (k != "mov" or mov)]
+
+    def video_box(self):
+        saved = self.settings.get("video_format")
+        return saved if saved in self.video_boxes() else "mp4"
+
+    def box_notes(self, res):
+        height = self.info.get("top", 0) if res == "best" else int(res)
+        top = self.info.get("h264_top", 0)
+        mov = f"до {top}p" if top and height > top else "для Apple"
+        notes = {"mp4": "везде", "mkv": "всё внутри", "webm": "для веба", "mov": mov}
+        return [notes[k] for k in self.video_boxes()]
+
     def rate_picked(self, index):
+        if self.action == "video":
+            self.set_option("video_format", self.video_boxes()[index])
+            return self.choose("video")
         name = self.choices["audio"][self.picked["audio"]][0]
         self.set_option(f"{name}_rate", engine.AUDIO_RATES[name][index])
         self.choose("audio")
@@ -1502,7 +1528,13 @@ class Window(QWidget):
             if self.action == "audio":
                 quality = self.audio_quality(quality)
                 name = audio_title(quality)
-            title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": "Обложка"}[self.action]
+            if self.action == "video":
+                box = self.video_box()
+                quality = engine.join_video(quality, box)
+                if box != "mp4":
+                    name += " · " + box.upper()
+            cover = "Обложка" if quality == "thumb" else f"Обложка {name}"
+            title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": cover}[self.action]
             return quality, [], title, quality
         items = [p.index for p in self.pictures if p.isChecked()]
         profile = self.info.get("profile")
@@ -1519,16 +1551,26 @@ class Window(QWidget):
             self.choices[action] = [(k, n, weight(
                 self.audio_quality(k) if action == "audio" else k, seconds))
                                     for k, n, _ in self.choices[action]]
-        if self.rate:  # битрейт есть только у MP3 и M4A
-            name = (self.choices["audio"][self.picked["audio"]][0]
-                    if action == "audio" else "")
-            rates, spot = self.rates_of(name)
-            if rates:
+        if self.rate:  # вторая колба: битрейт у MP3 и M4A, формат файла у видео
+            names, spot, notes = [], 0, []
+            if action == "audio":
+                rates, spot = self.rates_of(self.choices["audio"][self.picked["audio"]][0])
                 names = [{"v0": "V0", "auto": "Авто"}.get(r, r) for r in rates]
+            elif action == "video":
+                boxes = self.video_boxes()
+                names, spot = [b.upper() for b in boxes], boxes.index(self.video_box())
+                notes = self.box_notes(self.choices["video"][self.picked["video"]][0])
+            if names:
+                self.rate.notes = notes
                 if self.rate.names != names or self.rate.index != spot or not self.rate.level:
                     self.rate.set_levels(names, spot)
-            self.rate.reveal(bool(rates))
-            self.gauge.setFixedWidth(264 if action == "audio" else 310)
+                self.rate.update()
+            small = self.width() < 880
+            self.gauge.compact = self.rate.compact = small and bool(names)
+            if self.rate.shown == 1:
+                self.rate.setFixedWidth(146 if self.rate.compact else self.rate.WIDE)
+            self.rate.reveal(bool(names))
+            self.gauge.setFixedWidth((190 if small else 264) if names else 310)
         if self.gauge and action in self.choices:
             index = self.picked[action]
             names = [c[1] for c in self.choices[action]]
@@ -1536,7 +1578,9 @@ class Window(QWidget):
                 self.gauge.set_levels(names, index, [c[2] for c in self.choices[action]])
             # у звука вес виден только крупно: рядом с колбой вторая
             beside = self.rate and action == "audio"
-            self.gauge.sizes = [] if beside else [c[2] for c in self.choices[action]]
+            # в узком окне рядом с форматом веса не помещаются: крупный вес есть снизу
+            tight = self.rate and action == "video" and self.gauge.compact
+            self.gauge.sizes = [] if beside or tight else [c[2] for c in self.choices[action]]
             self.gauge.notes = [AUDIO_NOTES[c[0]] for c in self.choices[action]] if beside else []
             self.gauge.update()
             if self.weight:
@@ -1546,7 +1590,11 @@ class Window(QWidget):
                     heavy = engine.audio_size(quality, self.info.get("duration"),
                                               self.info.get("audio_size"))
                     size = ("≈ " + megabytes(heavy)) if heavy else ""
-                self.weight.setText(big_size(size) if size else "вес неизвестен")
+                note = ""
+                if action == "thumb":
+                    note = ["открывается везде", "без потерь при сохранении", "лёгкий файл",
+                            "как отдаёт сайт, без пережатия"][index]
+                self.weight.setText(big_size(size) if size else note or "вес неизвестен")
                 restyle(self.weight, "weight" if size else "muted")
         if action == "photos":
             self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
@@ -1631,6 +1679,11 @@ class Window(QWidget):
                 name = "текст" if kind == "txt" else dict(subs.FORMATS)[kind]
                 text = (f"Скачать видео с субтитрами · {language}" if kind == "in" else
                         f"Скачать {name} · {language}")
+            if self.action == "video" and engine.split_video(quality)[1] not in ("", "mp4"):
+                text += " · " + engine.split_video(quality)[1].upper()
+            if self.action == "thumb" and quality != "thumb":
+                end = quality.partition("-")[2]
+                text += " · " + ("оригинал" if end == "orig" else end.upper())
             if self.action == "audio":
                 title = audio_title(quality)
                 text = "Скачать " + ("оригинал" if quality == "orig" else title)

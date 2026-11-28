@@ -150,7 +150,7 @@ wait(900)
 assert w.sheet_subs.isHidden() and w.gauge.isVisible() and w.rate.isVisible()
 w.choose("video")
 wait(900)
-assert w.rate.isHidden() and w.weight.isVisible()
+assert w.rate.names[0] == "MP4" and w.rate.isVisible() and w.weight.isVisible()
 w.info = dict(info, subs=[])
 w.build_panel()
 assert "subs" not in w.mode_row.buttons

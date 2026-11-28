@@ -10,10 +10,12 @@ from .widgets import T, Pill, animate
 KINDS = [("video", "Видео"), ("audio", "Звук"), ("thumb", "Обложка")]
 CHOICES = {
     "video": [("best", "Макс."), ("4320", "8K"), ("2160", "4K"), ("1080", "1080p"),
-              ("720", "720p"), ("480", "480p")],
+              ("720", "720p"), ("480", "480p"), ("360", "360p"), ("240", "240p"),
+              ("144", "144p")],
     "audio": [("mp3-320", "MP3 320"), ("mp3", "MP3 V0"), ("orig", "Оригинал"),
               ("flac", "FLAC")],
-    "thumb": [("thumb", "JPG")],
+    "thumb": [("thumb", "JPG"), ("thumb-png", "PNG"), ("thumb-webp", "WEBP"),
+              ("thumb-orig", "Оригинал")],
 }
 DEFAULT = {"video": "best", "audio": "mp3-320", "thumb": "thumb"}
 LOW, HIGH = 62, 196
@@ -28,7 +30,9 @@ def preset(settings):
     quality = settings.get(f"smart_{kind}")
     if quality not in names:
         quality = DEFAULT[kind]
-    title = "Обложка" if kind == "thumb" else f"{dict(KINDS)[kind]} {names[quality]}"
+    title = f"{dict(KINDS)[kind]} {names[quality]}"
+    if quality == "thumb":
+        title = "Обложка"
     return kind, quality, title
 
 
@@ -100,6 +104,7 @@ class Bolt(QAbstractButton):
 class Chips(QWidget):
     """Капсула вариантов с перетекающим ползунком."""
     picked = Signal(str)
+    LIMIT = 480
 
     def __init__(self, thumb="ac", ink="on"):
         super().__init__()
@@ -117,10 +122,12 @@ class Chips(QWidget):
         self.options = list(options)
         self.index = [k for k, _ in options].index(current)
         metrics = QFontMetricsF(font(13))
-        pad = 24 if len(options) > 5 else 30
+        words = [metrics.horizontalAdvance(text) for _, text in options]
+        room = self.LIMIT - 6 - 2 * len(words)
+        pad = min(24 if len(options) > 5 else 30, max(8.0, (room - sum(words)) / len(words)))
         self.cells, x = [], 4.0
-        for _, text in options:
-            wide = metrics.horizontalAdvance(text) + pad
+        for (_, text), word in zip(options, words):
+            wide = word + pad
             self.cells.append((x, wide))
             x += wide + 2
         self.setFixedWidth(round(x + 2))

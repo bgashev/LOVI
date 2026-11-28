@@ -62,6 +62,25 @@ def audio_size(quality, duration, source=0):
     return KBPS.get(join_audio(name, rate), KBPS.get(f"{name}-{rate}", 0)) * 125 * (duration or 0)
 
 
+# видео: качество и контейнер. "1080" — это MP4, остальное пишется "1080.mkv"
+VIDEO_FORMATS = [("mp4", "MP4"), ("mkv", "MKV"), ("webm", "WEBM"), ("mov", "MOV")]
+RESOLUTIONS = (2160, 1440, 1080, 720, 480, 360, 240, 144)
+THUMBS = [("thumb", "JPG"), ("thumb-png", "PNG"), ("thumb-webp", "WEBP"),
+          ("thumb-orig", "Оригинал")]
+
+
+def split_video(quality):
+    """(высота или best, контейнер) из строки качества; не видео даёт ("", "")."""
+    res, _, name = str(quality).partition(".")
+    if res != "best" and not res.isdigit():
+        return "", ""
+    return res, name if name in dict(VIDEO_FORMATS) else "mp4"
+
+
+def join_video(res, name="mp4"):
+    return res if name == "mp4" or name not in dict(VIDEO_FORMATS) else f"{res}.{name}"
+
+
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 
@@ -248,7 +267,13 @@ class Job:
 
     # --- yt-dlp -------------------------------------------------------
     def video_options(self, folder, log, prefix=""):
-        suffix = f" {self.quality}p" if self.quality.isdigit() else ""
+        res, box = split_video(self.quality)
+        suffix = f" {res}p" if res.isdigit() else ""
+        if box not in ("", "mp4"):
+            # своё имя: перепаковка не должна задеть уже скачанный MP4
+            suffix += f" {box}"
+        if self.quality.startswith("thumb-"):
+            suffix = " cover-" + self.quality[6:]
         audio, rate = split_audio(self.quality)
         if audio:
             # своё имя: конвертация не должна задеть уже скачанное видео
@@ -281,21 +306,29 @@ class Job:
                 # best: дорожка вынимается без перекодирования
                 "preferredcodec": "best" if audio == "orig" else audio,
                 "preferredquality": rate if rate.isdigit() else "0"}]
-        elif self.quality == "thumb":
+        elif self.quality.startswith("thumb"):
             opts["skip_download"] = True
             opts["writethumbnail"] = True
-            opts["postprocessors"] = [{"key": "FFmpegThumbnailsConvertor",
-                                       "format": "jpg", "when": "before_dl"}]
+            kind = self.quality.partition("-")[2] or "jpg"
+            if kind != "orig":
+                opts["postprocessors"] = [{"key": "FFmpegThumbnailsConvertor",
+                                           "format": kind, "when": "before_dl"}]
         else:
             opts["format"] = "bv*+ba/b" if ffmpeg else "b"
-            opts["merge_output_format"] = "mp4"
-            # H.264 + AAC открываются в любом монтажном софте
-            sort = ["vcodec:h264", "acodec:m4a"]
-            if self.quality != "best":
-                sort = [f"res:{self.quality}"] + sort
+            box = box or "mp4"
+            order = [f"res:{res}" if res.isdigit() else "res"]
+            if box == "webm":  # свои дорожки VP9 и Opus; если их нет, берём что есть
+                opts["format"] = "bv*[ext=webm]+ba[ext=webm]/b[ext=webm]/" + opts["format"]
+                opts["merge_output_format"] = "webm/mkv"
+                opts["format_sort"] = order + ["vcodec:vp9", "acodec:opus"]
             else:
-                sort = ["res"] + sort
-            opts["format_sort"] = sort
+                opts["merge_output_format"] = box
+                # H.264 + AAC открываются в любом монтажном софте; для MOV кодек важнее высоты
+                opts["format_sort"] = (["vcodec:h264"] + order if box == "mov"
+                                       else order + ["vcodec:h264"]) + ["acodec:m4a"]
+                if box != "mp4" and ffmpeg:
+                    opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer",
+                                               "preferedformat": box}]
         opts.update(cookie_options(self.settings))
         return opts
 
@@ -307,7 +340,7 @@ class Job:
             options["outtmpl"] = options["outtmpl"].replace(".%(ext)s", f"{suffix}.%(ext)s")
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url or self.url, download=True)
-        if self.quality == "thumb":
+        if self.quality.startswith("thumb"):
             for thumb in (info or {}).get("thumbnails") or []:
                 path = thumb.get("filepath")
                 if path and os.path.isfile(path):
@@ -786,8 +819,8 @@ def describe_video(url, info) -> dict:
     choices = []
     if sizes:
         top = max(sizes)
-        picked = [top] + [r for r in (2160, 1440, 1080, 720, 480, 360) if r < top and r in sizes]
-        for index, res in enumerate(picked[:6]):
+        picked = [top] + [r for r in RESOLUTIONS if r < top and r in sizes]
+        for index, res in enumerate(picked[:9]):
             # максимум качаем без ограничения, остальное по высоте
             key = "best" if index == 0 else str(res)
             choices.append((key, f"{res}p", sizes[res]))
@@ -796,7 +829,10 @@ def describe_video(url, info) -> dict:
     frames = [(f["width"], f["height"]) for f in formats + [info]
               if f.get("vcodec") != "none" and f.get("width") and f.get("height")]
     frame = max(frames, key=lambda s: s[0] * s[1]) if frames else None
-    return {"kind": "video", "aspect": frame[0] / frame[1] if frame else None, "url": url, "title": info.get("title") or platform_of(url),
+    webm = any(f.get("ext") == "webm" and f.get("vcodec") != "none" for f in formats)
+    h264 = max((min(f["width"], f["height"]) for f in formats if f.get("width") and f.get("height")
+                and str(f.get("vcodec")).startswith(("avc", "h264", "hvc", "hev"))), default=0)
+    return {"webm": webm, "h264_top": h264, "top": max(sizes, default=0), "kind": "video", "aspect": frame[0] / frame[1] if frame else None, "url": url, "title": info.get("title") or platform_of(url),
             "duration": duration, "thumb": info.get("thumbnail"),
             "headers": info.get("http_headers") or {},
             "qualities": choices or [("best", "Максимум", 0)], "audio": has_audio,

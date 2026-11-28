@@ -390,6 +390,7 @@ class Gauge(QWidget):
         self.setAccessibleName("Качество")
         self.names, self.sizes, self.index, self.done = [], [], 0, False
         self.notes = []  # пояснение под выбранной строкой
+        self.compact = False  # узкое окно: колбы и подписи ужимаются, чтобы не налезать
         self.keyed = False  # рамка фокуса только для клавиатуры
         self.level = 0.0
         self.appear = 1.0  # проявление подписей после смены действия
@@ -456,9 +457,10 @@ class Gauge(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         height = self.height()
-        tube = QRectF(14, 1, 96, height - 2)
+        tube = QRectF(4, 1, 60, height - 2) if self.compact else QRectF(14, 1, 96, height - 2)
+        left = 76 if self.compact else 138
         shape = QPainterPath()
-        shape.addRoundedRect(tube, 48, 48)
+        shape.addRoundedRect(tube, tube.width() / 2, tube.width() / 2)
         p.fillPath(shape, QColor(T["card"]))
         p.save()
         p.setClipPath(shape)
@@ -466,7 +468,7 @@ class Gauge(QWidget):
         top = tube.bottom() - tube.height() * self.level
         for shift, alpha in ((2.1, 110), (0.0, 255)):
             wave = QPainterPath(QPointF(tube.left(), tube.bottom()))
-            for step in range(0, 25):
+            for step in range(0, int(tube.width() // 4) + 1):
                 x = tube.left() + step * 4
                 wave.lineTo(x, top + math.sin(step * .33 + t * 3 + shift) * 4.5 - (5 if shift else 0))
             wave.lineTo(tube.right(), tube.bottom())
@@ -480,14 +482,17 @@ class Gauge(QWidget):
             p.drawPath(shape)
         for i, name in enumerate(self.names):
             on = i == self.index
-            face = font(26 if on else 18, on)
+            dense = len(self.names) > 6  # девять качеств не должны слипаться
+            face = font((20 if dense or self.compact else 26) if on
+                        else (14 if dense else 16 if self.compact else 18), on)
             p.setFont(face)
             p.setPen(QColor(T["fg" if on else "mu"]))
             band = height / len(self.names)
-            shown = max(0.0, min(1.0, self.appear * 1.4 - i * .12))
+            lag = min(.12, .4 / max(1, len(self.names) - 1))  # последняя строка тоже доходит до 1
+            shown = max(0.0, min(1.0, self.appear * 1.4 - i * lag))
             p.setOpacity(shown)
-            x = 138 + 16 * (1 - shown)
-            base = (i + .5) * band + (9 if on else 6)  # общая линия для качества и веса
+            x = left + 16 * (1 - shown)
+            base = (i + .5) * band + ((7 if on else 5) if dense else (9 if on else 6))
             p.drawText(QPointF(x, base), name)
             if i < len(self.sizes) and self.sizes[i]:
                 x += QFontMetricsF(face).horizontalAdvance(name) + 10
@@ -495,9 +500,9 @@ class Gauge(QWidget):
                 p.setPen(QColor(T["mu"]))
                 p.drawText(QPointF(x, base), self.sizes[i])
             if on and i < len(self.notes):
-                p.setFont(font(11, False))
+                p.setFont(font(10 if self.compact else 11, False))
                 p.setPen(QColor(T["mu"]))
-                p.drawText(QPointF(138 + 16 * (1 - shown), base + 16), self.notes[i])
+                p.drawText(QPointF(left + 16 * (1 - shown), base + 16), self.notes[i])
 
 
 class RateGauge(Gauge):
@@ -508,7 +513,7 @@ class RateGauge(Gauge):
         super().__init__()
         self.shown = 0.0  # 0 — спрятана, 1 — выехала целиком
         self.slide = None
-        self.setAccessibleName("Битрейт")
+        self.setAccessibleName("Битрейт или формат")
         self.setFixedWidth(0)
         self.hide()
 
@@ -543,7 +548,7 @@ class RateGauge(Gauge):
 
     def _slide(self, value):
         self.shown = value
-        self.setFixedWidth(round(self.WIDE * value))
+        self.setFixedWidth(round((146 if self.compact else self.WIDE) * value))
         self.setVisible(value > 0)
         self.update()
 
@@ -553,9 +558,10 @@ class RateGauge(Gauge):
         p.setOpacity(self.shown)
         p.translate((1 - self.shown) * 36, 0)
         height = self.height()
-        tube = QRectF(10, 1, 66, height - 2)
+        tube = QRectF(6, 1, 52, height - 2) if self.compact else QRectF(10, 1, 66, height - 2)
+        left = 68 if self.compact else 90
         shape = QPainterPath()
-        shape.addRoundedRect(tube, 33, 33)
+        shape.addRoundedRect(tube, tube.width() / 2, tube.width() / 2)
         p.fillPath(shape, QColor(T["card"]))
         p.save()
         p.setClipPath(shape)
@@ -563,7 +569,7 @@ class RateGauge(Gauge):
         top = tube.bottom() - tube.height() * self.level
         for shift, alpha in ((2.1, 110), (0.0, 255)):
             wave = QPainterPath(QPointF(tube.left(), tube.bottom()))
-            for step in range(0, 18):
+            for step in range(0, int(tube.width() // 4) + 2):
                 x = tube.left() + step * 4
                 wave.lineTo(x, top + math.sin(step * .33 + t * 3 + shift + 1.7) * 4.5
                             - (5 if shift else 0))
@@ -582,10 +588,11 @@ class RateGauge(Gauge):
             base = (i + .5) * band + (5 if on else 5)
             p.setFont(font(22 if on else 15, on))
             p.setPen(QColor(T["fg" if on else "mu"]))
-            p.drawText(QPointF(90, base), name)
+            p.drawText(QPointF(left, base), name)
             if on:
-                note = "переменный" if name == "V0" else "без пережатия" if name == "Авто" else "кбит/с"
+                note = (self.notes[i] if i < len(self.notes) else "переменный" if name == "V0"
+                        else "без пережатия" if name == "Авто" else "кбит/с")
                 p.setFont(font(11, False))
                 p.setPen(QColor(T["mu"]))
-                p.drawText(QPointF(90, base + 16), note)
+                p.drawText(QPointF(left, base + 16), note)
 

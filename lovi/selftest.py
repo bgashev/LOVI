@@ -56,6 +56,12 @@ def run_selftest(report_path) -> int:
         return _run([os.path.join(os.path.dirname(path), tool + suffix),
                      "-version"]).splitlines()[0]
 
+    def webp():  # обложки в WEBP: без этого кодировщика конвертация упадёт
+        listing = _run([engine.ffmpeg_path(), "-hide_banner", "-encoders"])
+        if "libwebp" not in listing:
+            raise RuntimeError("в FFmpeg нет libwebp")
+        return "есть"
+
     def deno():
         path = engine.deno_path()
         return _run([path, "--version"]).splitlines()[0]
@@ -100,6 +106,7 @@ def run_selftest(report_path) -> int:
     check("libraries", libraries)
     check("ffmpeg", lambda: ffmpeg("ffmpeg"))
     check("ffprobe", lambda: ffmpeg("ffprobe"))
+    check("webp", webp)
     check("deno", deno)
     check("gallery-dl", gallery)
     check("probe", probe_child)
