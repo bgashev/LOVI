@@ -86,7 +86,10 @@ def run_selftest(report_path) -> int:
         QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWidgets import QApplication
-        app = QApplication.instance() or QApplication([])
+        from . import tips
+        from .clip import App
+        app = QApplication.instance() or App([])
+        tips.install(app)  # как при обычном запуске: подсказки тоже должны уживаться с браузером
         from .ui import Window
         main = Window()
         main.show()

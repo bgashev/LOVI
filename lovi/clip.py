@@ -74,17 +74,18 @@ class Watcher(QObject):
             self.found.emit(url)
 
 
-class QuitAware(QObject):
-    """Cmd+Q и «Завершить» в Dock должны закрывать по-настоящему, а не прятать в трей."""
+class App(QApplication):
+    """Cmd+Q и «Завершить» в Dock должны закрывать по-настоящему, а не прятать в трей.
 
-    def __init__(self, parent, mark):
-        super().__init__(parent)
-        self.mark = mark
+    Свой event() вместо фильтра на всё приложение: такой фильтр на Python получает события
+    и от внутренних объектов встроенного браузера, и на Mac программа падала."""
 
-    def eventFilter(self, _, event):
-        if event.type() == QEvent.Quit:
-            self.mark()
-        return False
+    on_quit = None
+
+    def event(self, event):
+        if event.type() == QEvent.Quit and self.on_quit:
+            self.on_quit()
+        return super().event(event)
 
 
 class Tray(QObject):

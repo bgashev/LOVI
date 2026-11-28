@@ -2301,8 +2301,8 @@ class Window(QWidget):
                 self.drop.closed.connect(self.drop_closed)
                 self.drop.nest = lambda: self.tray.icon.geometry() if self.tray else None
                 self.server = clip.listen(self, self.wake)
-                app.installEventFilter(clip.QuitAware(
-                    self.tray, lambda: setattr(self, "quitting", True)))
+                if isinstance(app, clip.App):
+                    app.on_quit = lambda: setattr(self, "quitting", True)
             self.tray.icon.show()
             self.watcher.set_on(True)
             app.setQuitOnLastWindowClosed(False)
@@ -3305,7 +3305,7 @@ def run():
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("bgashev.lovi")
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
-    app = QApplication(sys.argv)
+    app = clip.App(sys.argv)
     app.setStyle("Fusion")
     tips.install(app)
     typeface.load()
