@@ -72,8 +72,6 @@ QPushButton#chip {{ border: 1px solid {T['line']}; color: {T['fg']}; font-size: 
 QPushButton#chipon {{ background: {T['ac']}; color: {T['on']}; font-size: 12px; font-weight: 700; padding: 4px 9px; }}
 QPushButton#chip:hover {{ border: 1px solid {T['ac']}; }}
 QPushButton#corner {{ font-size: 18px; padding: 0; border-radius: 17px; }}
-QPushButton#arrow {{ background: {T['ac']}; color: {T['on']}; font-size: 21px; font-weight: 800; border-radius: 23px; padding: 0; }}
-QPushButton#arrow:hover {{ background: {T['ac2']}; }}
 QLabel#day {{ color: {T['mu']}; font-size: 11px; font-weight: 800; letter-spacing: 2px; }}
 QLabel#toast {{ background: {T['fg']}; color: {T['bg']}; font-size: 13px; font-weight: 700; border-radius: 17px; padding: 8px 18px; min-height: 18px; }}
 QPushButton#tab {{ font-weight: 700; padding: 5px 13px; border: 1px solid transparent; }}

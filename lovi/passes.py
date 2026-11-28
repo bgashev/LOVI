@@ -1,12 +1,14 @@
-"""Страница «Вход»: пропуска с заливкой цветом площадки и окошко «Про вход, честно»."""
+"""Страница «Вход»: «Созвездие» площадок и окошко «Про вход, честно»."""
+import math
+
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient, QTransform)
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QWidget
 
 from .parts import font
 from .sites import draw_mark, renderer
 from .smart import halt
+from .trayicon import svg_path
 from .typeface import display
 from .widgets import T, animate, button, label, window_shape
 
@@ -21,31 +23,27 @@ PERKS = {
     "Pinterest": ("Твои секретные доски", "Общие доски с друзьями", "Доски закрытых профилей"),
     "Reddit": ("Видео с пометкой 18+", "Видео закрытых сообществ", "Сообщества «на карантине»"),
 }
-# цвета заливки (слева направо) и свечения
-BRANDS = {
-    "YouTube": (("#D90000", "#A80000"), "#FF2020"),
-    "Instagram": (("#E8682F", "#C21E8C", "#4E3FB5"), "#D6249F"),
-    "TikTok": (("#0E4B52", "#121212", "#69122F"), "#25B8C4"),
-    "VK": (("#0A6BE0", "#0450AC"), "#0077FF"),
-    "X": (("#26262A", "#050505"), "#8A8A90"),
-    "Facebook": (("#0B5BD3", "#073F95"), "#0866FF"),
-    "Pinterest": (("#B50D1F", "#7E0714"), "#E60023"),
-    "Reddit": (("#D83C00", "#9E2C00"), "#FF4500"),
-}
-CARD_H = 108  # вместе с полем вокруг карточки
+# фирменный цвет кольца вокруг значка
+RINGS = {"YouTube": "#FF2020", "Instagram": "#D6249F", "TikTok": "#25B8C4", "VK": "#0077FF",
+         "X": "#8A8A90", "Facebook": "#0866FF", "Pinterest": "#E60023", "Reddit": "#FF4500"}
+TILE_H = 160  # вместе с полем вокруг плитки
 EDGE = 5
+MARK, RING = 56, 70
+MORE = "Подробнее"
 
 
 class PassCard(QAbstractButton):
+    """Плитка «Созвездия»: пунктир, пока не вошёл, после входа замыкается фирменное кольцо."""
+
     def __init__(self, name, parent=None):
         super().__init__(parent)
         self.name, self.icon = name, renderer(name)
         self.logged, self.flood, self.hover = False, 0.0, 0.0
-        self.spot = QPointF(.5, .5)
-        self.anims = {}
+        self.open, self.detail = False, 0.0  # раскрыто ли описание
+        self.anims, self.faces = {}, None
         self.setText(name)
-        self.setFixedHeight(CARD_H)
-        self.setMinimumWidth(262)
+        self.setFixedHeight(TILE_H)
+        self.setMinimumWidth(120)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setMouseTracking(True)
@@ -76,123 +74,164 @@ class PassCard(QAbstractButton):
             self.flood = float(logged)
             self.update()
 
+    def more_rect(self):
+        wide = QFontMetrics(font(11)).horizontalAdvance(MORE) + 24
+        return QRectF((self.width() - wide) / 2, self.height() - EDGE - 35, wide, 24)
+
+    def reveal(self, on):
+        if on != self.open:
+            self.open = on
+            self.move_to("detail", on, 460 if on else 300, QEasingCurve.InOutCubic)
+
     def enterEvent(self, _):
         self.move_to("hover", 1, 240)
 
     def leaveEvent(self, _):
         self.move_to("hover", 0, 320)
+        self.reveal(False)
 
     def mouseMoveEvent(self, event):
-        self.spot = QPointF(event.position().x() / max(1, self.width()),
-                            event.position().y() / max(1, self.height()))
-        self.update()
+        if self.more_rect().contains(event.position()):
+            self.reveal(True)
+        super().mouseMoveEvent(event)
+
+    def hitButton(self, pos):  # «Подробнее» не запускает вход
+        if self.more_rect().contains(QPointF(pos)):
+            return False
+        return super().hitButton(pos)
+
+    def mousePressEvent(self, event):
+        if not self.hitButton(event.position().toPoint()):
+            self.reveal(True)  # для сенсорных экранов, где наведения нет
+        super().mousePressEvent(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason):
+            self.reveal(True)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.reveal(False)
+
+    def paint_detail(self, p, card):
+        """Описание разливается кругом из кнопки и накрывает плитку."""
+        if self.detail <= .001:
+            return
+        shape = QPainterPath()
+        shape.addRoundedRect(card, 28, 28)
+        start = self.more_rect().center()
+        wave = QPainterPath()
+        radius = 12 + math.hypot(card.width(), card.height()) * self.detail
+        wave.addEllipse(start, radius, radius)
+        p.save()
+        p.setClipPath(shape.intersected(wave))
+        brand = QColor(RINGS[self.name])
+        p.fillPath(shape, self.mix(QColor(T["card"]), brand, .09))
+        p.setPen(QPen(brand, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(card.adjusted(.75, .75, -.75, -.75), 27.25, 27.25)
+        small = font(11, False)
+        small.setWeight(small.Weight.DemiBold)
+        p.setFont(small)
+        flags = Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap
+        wide = int(card.width() - 16)
+        metrics = QFontMetrics(small)
+        heights = [metrics.boundingRect(0, 0, wide, 200, flags, t).height()
+                   for t in PERKS[self.name]]
+        y = card.center().y() - (sum(heights) + 24) / 2
+        p.setOpacity(max(0.0, min(1.0, (self.detail - .35) / .65)))
+        for i, (text, high) in enumerate(zip(PERKS[self.name], heights)):
+            if i:  # точка-разделитель в цвете площадки
+                p.setPen(Qt.NoPen)
+                p.setBrush(brand)
+                p.drawEllipse(QPointF(card.center().x(), y + 6), 2.2, 2.2)
+                y += 12
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(card.x() + 8, y, wide, high + 2), flags, text)
+            y += high
+        p.restore()
+
+    def pictures(self):
+        """Значок в цвете и серый, под плотность экрана."""
+        ratio = self.devicePixelRatioF()
+        if not self.faces or self.faces[0] != ratio:
+            side = round(MARK * 1.2 * ratio)
+            color = QImage(side, side, QImage.Format_ARGB32_Premultiplied)
+            color.fill(Qt.transparent)
+            p = QPainter(color)
+            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            draw_mark(p, QRectF(1, 1, side - 2, side - 2), self.name, self.icon)
+            p.end()
+            gray = color.convertToFormat(QImage.Format_Grayscale8).convertToFormat(
+                QImage.Format_ARGB32_Premultiplied)
+            p = QPainter(gray)
+            p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            p.drawImage(0, 0, color)
+            p.end()
+            self.faces = (ratio, color, gray)
+        return self.faces[1:]
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                          | QPainter.SmoothPixmapTransform)
         card = QRectF(self.rect()).adjusted(EDGE, EDGE, -EDGE, -EDGE)
-        if self.hover > .001:  # карточка наклоняется за курсором
-            tilt = QTransform()
-            tilt.translate(card.center().x(), card.center().y())
-            tilt.rotate((.5 - self.spot.y()) * 7 * self.hover, Qt.XAxis)
-            tilt.rotate((self.spot.x() - .5) * 5 * self.hover, Qt.YAxis)
-            tilt.translate(-card.center().x(), -card.center().y())
-            p.setTransform(tilt)
-        colors, glow = BRANDS[self.name]
-        tight = card.width() < 316  # в узком окне значок меньше, а кружок со стрелкой убран
-        side = 36 if tight else 44
-        mark = QRectF(card.x() + (9 if tight else 14), card.center().y() - side / 2, side, side)
-        shape = QPainterPath()
-        shape.addRoundedRect(card, 26, 26)
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(self.mix(QColor(T["card"]), QColor(T["soft"]), self.hover))
+        p.drawRoundedRect(card, 28, 28)
 
-        if self.flood > .01:  # свечение вокруг
-            halo = QColor(glow)
-            p.setPen(Qt.NoPen)
-            for step in (4, 3, 2, 1):
-                halo.setAlphaF(.07 * self.flood)
-                p.setBrush(halo)
-                p.drawRoundedRect(card.adjusted(-step, -step + 2, step, step + 1),
-                                  26 + step, 26 + step)
-        p.fillPath(shape, QColor(T["card"]))
-        p.save()
-        p.setClipPath(shape, Qt.IntersectClip)
-        haze = QRadialGradient(mark.center(), 62)
-        tone = QColor(glow)
-        tone.setAlphaF(.30 + .14 * self.hover)
-        haze.setColorAt(0, tone)
-        tone.setAlphaF(0)
-        haze.setColorAt(1, tone)
-        p.fillRect(card, haze)
-        if self.flood > .001:  # цвет площадки разливается от значка
-            paint = QLinearGradient(card.topLeft(), card.bottomRight())
-            for i, color in enumerate(colors):
-                paint.setColorAt(i / (len(colors) - 1), QColor(color))
-            radius = 24 + (card.width() + 20) * self.flood
-            p.setPen(Qt.NoPen)
-            p.setBrush(paint)
-            p.setOpacity(min(1.0, self.flood * 3))
-            p.drawEllipse(mark.center(), radius, radius)
-            p.setOpacity(1)
-        if self.hover > .001:  # блик под курсором
-            shine = QRadialGradient(QPointF(card.x() + card.width() * self.spot.x(),
-                                            card.y() + card.height() * self.spot.y()), 130)
-            light = QColor(255, 255, 255, int(34 * self.hover))
-            shine.setColorAt(0, light)
-            light.setAlpha(0)
-            shine.setColorAt(1, light)
-            p.fillRect(card, shine)
-        p.restore()
-
-        edge = QColor(T["fg"] if self.hasFocus() else T["line"])
-        if not self.hasFocus():
-            edge.setAlphaF(edge.alphaF() * (1 - self.flood))
-        p.setPen(QPen(edge, 1.5))
+        center = QPointF(card.center().x(), card.top() + 47)
+        lit = max(0.0, min(1.0, self.flood))
+        ring = QRectF(center.x() - RING / 2, center.y() - RING / 2, RING, RING)
         p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(card.adjusted(.75, .75, -.75, -.75), 25.5, 25.5)
+        if lit < .999:
+            dash = QPen(QColor(T["line"]), 2, Qt.CustomDashLine, Qt.RoundCap)
+            dash.setDashPattern([2.5, 3.5])
+            p.setPen(dash)
+            p.drawEllipse(ring)
+        if lit > .001:  # кольцо замыкается по часовой стрелке
+            p.setPen(QPen(QColor(RINGS[self.name]), 2.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring, 90 * 16, -round(360 * 16 * lit))
+        side = MARK * (1 + .07 * self.hover)
+        spot = QRectF(center.x() - side / 2, center.y() - side / 2, side, side)
+        color, gray = self.pictures()
+        shown = max(lit, self.hover)
+        if shown < .999:
+            p.setOpacity(.4 * (1 - shown))
+            p.drawImage(spot, gray)
+        if shown > .001:
+            p.setOpacity(shown)
+            p.drawImage(spot, color)
+        p.setOpacity(1)
 
-        draw_mark(p, mark, self.name, self.icon)
-        # текст светлеет, когда заливка до него дошла
-        over = max(0.0, min(1.0, (self.flood - .1) * 2.2))
-        ink = self.mix(QColor(T["fg"]), QColor("#FFFFFF"), over)
-        soft = self.mix(QColor(T["mu"]), QColor(255, 255, 255, 222), over)
-        x = mark.right() + (9 if tight else 13)
-        wide = card.right() - (6 if tight else 50) - x
-        top = card.center().y() - 36
-        p.setPen(ink)
-        p.setFont(font(15))
-        p.drawText(QRectF(x, top, wide, 20), Qt.AlignLeft | Qt.AlignVCenter, self.name)
-        small = font(11, False)
-        small.setWeight(small.Weight.DemiBold)
-        p.setFont(small)
-        for i, perk in enumerate(PERKS[self.name]):
-            y = top + 24 + i * 16
-            p.setPen(Qt.NoPen)
-            p.setBrush(self.mix(QColor(glow), QColor("#FFFFFF"), over))
-            p.drawEllipse(QPointF(x + 2.5, y + 8), 2.2, 2.2)
-            p.setPen(soft)
-            text = p.fontMetrics().elidedText(perk, Qt.ElideRight, int(wide - 11))
-            p.drawText(QRectF(x + 11, y, wide - 11, 16), Qt.AlignLeft | Qt.AlignVCenter, text)
-
-        if tight:
-            return
-        knob = QRectF(card.right() - 46, card.center().y() - 17, 34, 34)
-        grow = 1 + .09 * self.hover
-        knob = QRectF(knob.center().x() - 17 * grow, knob.center().y() - 17 * grow,
-                      34 * grow, 34 * grow)
-        idle = self.mix(QColor(T["soft"]), QColor(T["fg"]), self.hover)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(14))
+        p.drawText(QRectF(card.x(), card.top() + 87, card.width(), 20), Qt.AlignCenter,
+                   self.name)
+        more = self.more_rect()
         p.setPen(Qt.NoPen)
-        p.setBrush(self.mix(idle, QColor("#FFFFFF"), over))
-        p.drawEllipse(knob)
-        sign = self.mix(self.mix(QColor(T["fg"]), QColor(T["bg"]), self.hover),
-                        QColor("#17120F"), over)
-        p.setPen(QPen(sign, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        c = knob.center()
-        if self.logged and self.hover < .5:  # галочка, под курсором снова стрелка
-            p.drawPolyline([c + QPointF(-6, .5), c + QPointF(-1.5, 5), c + QPointF(6.5, -4)])
+        p.setBrush(QColor(T["card" if self.hover > .5 else "soft"]))
+        p.drawRoundedRect(more, 12, 12)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11))
+        p.drawText(more, Qt.AlignCenter, MORE)
+
+        pop = 1 + .16 * math.sin(math.pi * lit)  # знак подпрыгивает в момент входа
+        knob = QPointF(card.right() - 20, card.top() + 20)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.mix(QColor(T["soft" if self.hover < .5 else "card"]),
+                            QColor(T["ok"]), lit))
+        p.drawEllipse(knob, 11 * pop, 11 * pop)
+        p.setPen(QPen(self.mix(QColor(T["fg"]), QColor("#FFFFFF"), lit), 2, Qt.SolidLine,
+                      Qt.RoundCap, Qt.RoundJoin))
+        if lit > .5:
+            p.drawPolyline([knob + QPointF(-4.5, .3), knob + QPointF(-1.2, 3.6),
+                            knob + QPointF(4.8, -3)])
         else:
-            p.drawLine(c + QPointF(-6, 0), c + QPointF(6, 0))
-            p.drawPolyline([c + QPointF(1, -5), c + QPointF(6, 0), c + QPointF(1, 5)])
+            p.drawLine(knob + QPointF(-4, 0), knob + QPointF(4, 0))
+            p.drawLine(knob + QPointF(0, -4), knob + QPointF(0, 4))
+        self.paint_detail(p, card)
 
     @staticmethod
     def mix(a, b, t):
@@ -209,11 +248,11 @@ class PassGrid(QWidget):
         for i, (name, url, _, _) in enumerate(sites):
             card = PassCard(name, self)
             card.clicked.connect(lambda _=False, url=url: open_site(url))
-            grid.addWidget(card, i // 2, i % 2)
+            grid.addWidget(card, i // 4, i % 4)
             self.items[name] = card
-        for column in (0, 1):
-            grid.setColumnStretch(column, 1)
-        self.setFixedHeight(CARD_H * ((len(sites) + 1) // 2))
+        for at in range(4):
+            grid.setColumnStretch(at, 1)
+        self.setFixedHeight(TILE_H * ((len(sites) + 3) // 4))
 
     def set_logged(self, names):
         for name, card in self.items.items():
@@ -289,23 +328,32 @@ class LoginFoot(QWidget):
                               else "Ты пока нигде не вошёл")
 
 
+# «Бенто»: первым идёт предупреждение во всю ширину, дальше четыре плитки
 ANSWERS = [
-    ("1", "Зачем вообще входить?",
-     "Кое-что площадки показывают только своим: личные плейлисты YouTube, истории, закрытые "
-     "аккаунты, на которые ты подписан, ролики 18+. Для обычных открытых ссылок вход не нужен."),
-    ("2", "Логин и пароль мы не сохраняем",
-     "Ты вводишь их на настоящей странице площадки, во встроенном окне. LOVI их не читает "
-     "и никуда не отправляет."),
-    ("3", "Что остаётся на компьютере",
-     "Cookie, «электронный пропуск» в твой аккаунт. Лежит файлом только у тебя: никому его "
-     "не передавай. Кнопка «Выйти везде» удаляет всё."),
-    ("!", "Не входи с основного аккаунта",
+    ("warn", "Не входи с основного аккаунта",
      "Площадки не любят, когда файлы качают программой. Они могут попросить подтверждение, "
      "временно ограничить или заблокировать аккаунт навсегда, вместе с перепиской и подписками. "
      "С YouTube под угрозой весь аккаунт Google, включая почту. Заведи запасной."),
-    ("✓", "Плейлист можно скачать и без входа",
-     "Поставь ему на YouTube доступ «По ссылке» и вставь ссылку в LOVI."),
+    ("key", "Зачем вообще входить?",
+     "Только для закрытого: личные плейлисты, истории, 18+. Обычные открытые ссылки качаются "
+     "без входа."),
+    ("shield", "Логин и пароль не сохраняем",
+     "Вводишь их на настоящей странице площадки. LOVI их не читает и никуда не отправляет."),
+    ("screen", "Что остаётся на компьютере",
+     "Файл cookie, твой пропуск в аккаунт. Никому не передавай. «Выйти везде» удаляет всё."),
+    ("list", "Плейлист можно и без входа",
+     "Открой ему на YouTube доступ «По ссылке» и вставь ссылку в LOVI."),
 ]
+# значки в сетке 24×24
+ICONS = {
+    "warn": "M12 4L21.5 20H2.5ZM12 10V14.5M12 17.4V17.5",
+    "key": "M10 15C7.8 15.6 5 13.6 5 10.5C5 7.5 7.5 5 10.5 5C13.5 5 16 7.5 16 10.5"
+           "C16 13.6 13 15.6 10 15ZM8 14L3 19V21H7V18H10V15M12.5 8.5V8.6",
+    "shield": "M12 3L20 6V11C20 16 16.5 19.5 12 21C7.5 19.5 4 16 4 11V6ZM8.5 12L11 14.5L15.5 9.5",
+    "screen": "M4 6C4 4.5 5 4 6 4H18C19 4 20 4.5 20 6V14C20 15 19 16 18 16H6C5 16 4 15 4 14Z"
+              "M9 20H15M12 16V20",
+    "list": "M4 6H20M4 12H13M4 18H11M15 16L17.5 18.5L21.5 13.5",
+}
 
 
 class About(QWidget):
@@ -316,6 +364,8 @@ class About(QWidget):
         self.progress, self.shown = 0.0, False
         self.anim = None
         self.source = QPointF()
+        self.lift, self.lifts, self.hovered = [0.0] * len(ANSWERS), {}, -1
+        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.ok = button("Понятно", "acc", self.dismiss)
         self.ok.setParent(self)
@@ -351,25 +401,44 @@ class About(QWidget):
         self.anim = animate(self, self.progress, goal, ms, step, curve, done)
 
     def plan(self):
-        """Карточка и строки в ней: высота считается по перенесённому тексту."""
+        """Карточка и плитки в ней: верхняя по высоте текста, остальные делят остаток."""
         wide = min(660, self.width() - 40)
         inner = wide - 44
-        body = font(13, False)
-        rows = []
-        metrics = QFontMetrics(body)
-        for mark, title, text in ANSWERS:
-            high = metrics.boundingRect(0, 0, int(inner - 76), 400, Qt.TextWordWrap, text).height()
-            rows.append((mark, title, text, high + 36))
-        used = sum(r[3] for r in rows)
-        spare = self.height() - 24 - used - 62 - 66
-        gap = max(2.0, min(10.0, spare / (len(rows) - 1)))
-        total = used + gap * (len(rows) - 1) + 62 + 66
+        metrics = QFontMetrics(font(13, False))
+        top = metrics.boundingRect(0, 0, int(inner - 108), 400, Qt.TextWordWrap,
+                                   ANSWERS[0][2]).height() + 58
+        total = min(540, self.height() - 24)
+        row = (total - 62 - top - 20 - 70) / 2
         card = QRectF((self.width() - wide) / 2, (self.height() - total) / 2, wide, total)
-        spots, y = [], card.y() + 62
-        for row in rows:
-            spots.append((QRectF(card.x() + 22, y, inner, row[3]), row))
-            y += row[3] + gap
+        x, y = card.x() + 22, card.y() + 62
+        spots = [(QRectF(x, y, inner, top), ANSWERS[0])]
+        half = (inner - 10) / 2
+        for i, answer in enumerate(ANSWERS[1:]):
+            spots.append((QRectF(x + (i % 2) * (half + 10), y + top + 10 + (i // 2) * (row + 10),
+                                 half, row), answer))
         return card, spots
+
+    def hover(self, index):
+        if index == self.hovered:
+            return
+        for i, goal in ((self.hovered, 0.0), (index, 1.0)):
+            if i > 0:  # приподнимаются только маленькие плитки
+                halt(self.lifts.get(i))
+
+                def step(value, i=i):
+                    self.lift[i] = value
+                    self.update()
+
+                self.lifts[i] = animate(self, self.lift[i], goal, 280, step, QEasingCurve.OutBack)
+        self.hovered = index
+
+    def mouseMoveEvent(self, event):
+        spots = self.plan()[1]
+        self.hover(next((i for i, (rect, _) in enumerate(spots)
+                         if rect.contains(event.position())), -1))
+
+    def leaveEvent(self, _):
+        self.hover(-1)
 
     def resizeEvent(self, _):
         card, _ = self.plan()
@@ -405,27 +474,39 @@ class About(QWidget):
         p.setPen(QColor(T["fg"]))
         p.setFont(display(24))
         p.drawText(card.adjusted(26, 16, -20, 0), Qt.AlignLeft | Qt.AlignTop, "Про вход, честно")
-        for i, (rect, (mark, title, text, _)) in enumerate(spots):
+        for i, (rect, (icon, title, text)) in enumerate(spots):
             part = max(0.0, min(1.0, t * 2 - .5 - i * .1))
+            warn = icon == "warn"
             p.save()
             p.setOpacity(p.opacity() * part)
-            p.translate(0, 14 * (1 - part))
-            p.setBrush(QColor(T["bg"]))
-            p.setPen(QPen(QColor(T["ac"]), 1.5) if mark == "!" else Qt.NoPen)
-            p.drawRoundedRect(rect, 20, 20)
-            dot = QRectF(rect.x() + 14, rect.center().y() - 16, 32, 32)
+            p.translate(0, 14 * (1 - part) - 3 * self.lift[i])
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"]))
-            p.drawEllipse(dot)
-            p.setPen(QColor(T["on"]))
-            p.setFont(font(15))
-            p.drawText(dot, Qt.AlignCenter, mark)
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(14))
-            p.drawText(QRectF(rect.x() + 60, rect.y() + 8, rect.width() - 72, 20),
-                       Qt.AlignLeft | Qt.AlignVCenter, title)
-            p.setPen(QColor(T["mu"]))
+            p.setBrush(QColor(T["ac" if warn else "bg"]))
+            p.drawRoundedRect(rect, 24, 24)
+            ink = QColor(T["on" if warn else "fg"])
+            side = 48 if warn else 26
+            p.save()
+            if warn:
+                p.translate(rect.x() + 20, rect.center().y() - side / 2)
+            else:
+                p.translate(rect.x() + 18, rect.y() + 14)
+            p.scale(side / 24, side / 24)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ink if warn else QColor(T["ac"]), 1.8 if warn else 2, Qt.SolidLine,
+                          Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(svg_path(ICONS[icon]))
+            p.restore()
+            if warn:
+                area = rect.adjusted(88, 14, -20, -10)
+                y = area.y()
+            else:  # заголовки в ряду стоят на одной линии
+                area = rect.adjusted(18, 0, -16, 0)
+                y = rect.y() + 48
+            p.setPen(ink)
+            p.setFont(font(15 if warn else 14))
+            p.drawText(QRectF(area.x(), y, area.width(), 20), Qt.AlignLeft | Qt.AlignVCenter, title)
+            p.setPen(ink if warn else QColor(T["mu"]))
             p.setFont(font(13, False))
-            p.drawText(QRectF(rect.x() + 60, rect.y() + 28, rect.width() - 76, rect.height() - 28),
+            p.drawText(QRectF(area.x(), y + 24, area.width(), rect.bottom() - y - 24),
                        Qt.TextWordWrap, text)
             p.restore()

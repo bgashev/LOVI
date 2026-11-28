@@ -200,6 +200,21 @@ class Now(Row):
         self.cancel.setFixedSize(30, 30)
         self.cancel.setToolTip("Отменить загрузку")
         self.cancel.setAccessibleName("Отменить загрузку")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)  # подсветка кромки: карточку можно открыть
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.feed.window_.open_peek(self.task)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.feed.window_.open_peek(self.task)
+        else:
+            super().keyPressEvent(event)
 
     def resizeEvent(self, _):
         self.cancel.move(self.width() - 42, 20)
@@ -238,10 +253,12 @@ class Now(Row):
         p.setBrush(QColor(T["ac"]))
         done = max(0.0, min(self.task.progress, 1.0)) * rect.width()
         p.drawRoundedRect(QRectF(-7, rect.bottom() - 6, done + 7, 13), 6, 6)
-        if self.hasFocus():
+        if self.hasFocus() or self.underMouse():
             p.setClipping(False)
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            edge = QColor(T["ac"])
+            edge.setAlphaF(1.0 if self.hasFocus() else .55)
+            p.setPen(QPen(edge, 1.5))
             p.drawPath(shape)
 
 

@@ -76,7 +76,7 @@ assert r.isVisible() and w.body.isHidden()
 assert r.zip_tile.isVisible() and r.zip_tile.kind == "hot", r.zip_tile.kind
 assert "84 МБ" in r.zip_tile.note, r.zip_tile.note
 for tile in (r.open_tile, r.folder_tile, r.zip_tile, r.other_tile, r.new_tile):
-    assert r.rect().contains(tile.geometry()) and tile.height() >= 50, (tile.text(), tile.geometry())
+    assert r.rect().contains(tile.geometry()) and tile.height() >= 30, (tile.text(), tile.geometry())
 if SHOTS:
     w.grab().save(os.path.join(SHOTS, "receipt.png"))
     w.resize(720, 620)

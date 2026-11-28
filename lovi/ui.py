@@ -18,14 +18,16 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QWidget, QSystemTrayIcon)
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
-               updater)
+               updater, trayicon, tips)
 from . import clip, compress, smart, subs
 from .sheet import Sheet
 from .smart import SmartField, bolt, halt
+from .nod import ArrowButton
 from .compressor import Compressor
 from .converter import Converter
 from .feed import BARS, Feed, save_thumb
 from .assemble import Scene, worth
+from .peek import Peek
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
@@ -115,6 +117,7 @@ class Task(QObject):
                          and isinstance(playlist.get("videos"), list) else None)
         self.marks, self.step = {}, None  # ход плейлиста: номер ролика -> (состояние, доля)
         self.forget_flow()
+        self.art, self.rows_art = QPixmap(), {}  # крупные обложки для экрана загрузки
         self.size = int(record.get("size") or 0)
         if self.status == "done" and not self.size:
             self.size = total_size(self.files)
@@ -265,6 +268,7 @@ class CatchCover:
     def load(self, data):
         pix = QPixmap()
         if data and pix.loadFromData(data):
+            self.task.art = pix
             self.task.thumb = save_thumb(self.task.url, pix)
             self.window.save()
             self.window.fill_drawer()
@@ -289,6 +293,7 @@ class Window(QWidget):
                 except (TypeError, ValueError):
                     pass
         self.state, self.token = "home", 0
+        self.peek = None  # загрузка, открытая из «Улова»
         self.info, self.panel, self.current = None, None, None
         self.missing = components.missing()
         self.installing = False
@@ -380,6 +385,11 @@ class Window(QWidget):
         self.bridge.offer_cover.connect(self.on_offer_cover)
         if self.settings.get("clip"):
             self.catch_links(True)
+        if self.settings.get("autostart"):  # пока тумблер включён, запись в системе должна быть
+            try:
+                clip.set_autostart(True)
+            except OSError:
+                pass
         if appupdate.enabled():
             QTimer.singleShot(2500, self.check_release)
             self.release_timer = QTimer(self)  # окно могут не закрывать днями
@@ -398,8 +408,7 @@ class Window(QWidget):
         self.input = LinkInput(self)
         self.input.setPlaceholderText("Вставь ссылку")
         self.input.returnPressed.connect(self.submit)
-        go = button("↑", "arrow", self.submit)
-        go.setFixedSize(46, 46)
+        go = ArrowButton(self.submit)
         go.setAccessibleName("Поймать")
         self.field = SmartField(self.input, go)
         self.field.changed.connect(self.smart_option)
@@ -495,6 +504,8 @@ class Window(QWidget):
         if not hasattr(self, "sheet"):
             return
         self.place_home()
+        if self.peek:
+            self.peek.setGeometry(self.rect())
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
         self.theme_btn.move(16, 10)
@@ -547,6 +558,9 @@ class Window(QWidget):
     def repaint_drop(self):
         """Всё окно перерисовывается только при крупном движении, иначе лишь место капли."""
         if self.ghost is not None:  # кадры полёта задаёт сама анимация
+            return
+        if self.peek:  # экран загрузки закрывает всё окно
+            self.painted = (None, QRect())
             return
         if self.drawer.settled:  # под панелью каплю не шевелим: бережём кадры панели
             self.painted = (None, QRect())
@@ -909,7 +923,7 @@ class Window(QWidget):
 
     def paste(self):
         self.skip_intro()
-        if self.state != "home":
+        if self.state != "home" or self.peek:
             return
         urls = engine.find_urls(QApplication.clipboard().text())
         self.set_section(LOADER)
@@ -921,6 +935,7 @@ class Window(QWidget):
 
     def submit(self):
         self.skip_intro()
+        self.close_peek(back=False)
         if self.state != "home":
             return
         urls = engine.find_urls(self.input.text())
@@ -1016,6 +1031,7 @@ class Window(QWidget):
         self.body = self.receipt = self.set_aside = None
         self.scene = self.back_btn = None
         self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
+        self.close_peek(back=False)
         panel = Stage(self)
         panel.setGeometry(self.panel_rect())
         self.panel, self.current = panel, None
@@ -1199,6 +1215,8 @@ class Window(QWidget):
         self.receipt.new.connect(self.go_home)
         self.receipt.other.connect(self.other_choice)
         self.receipt.guessed.connect(self.receipt.estimate)
+        receipt, poster = self.receipt, self.poster
+        poster.glowed.connect(lambda: receipt.isVisible() and receipt.set_thumb(poster.pix))
 
     def other_choice(self):
         """Убрать квитанцию и вернуться к выбору качества."""
@@ -1214,6 +1232,7 @@ class Window(QWidget):
         if not show:
             self.receipt.hide()
             self.body.show()
+            self.showcase(False)
             return
         duration = self.info.get("duration") if self.info["kind"] == "video" else None
         ext = Path(files[0]).suffix[1:].upper()
@@ -1221,12 +1240,14 @@ class Window(QWidget):
         if duration and self.action in ("video", "audio"):
             meta.append(clock(duration))
         folder = Path(files[0]).parent
-        where = f"Лежит в «{os.path.join(folder.parent.name, folder.name)}»"
+        where = os.path.join(folder.parent.name, folder.name)
+        meta.insert(0, engine.platform_of(self.info["url"]))
         packable = [f for f in files if compress.kind_of(f)]
         self.receipt.other_tile.setText(
             {"thumb": "Другой формат", "photos": "Выбрать другие",
              "subs": "Другие субтитры"}.get(self.action, "Другое качество"))
         self.body.hide()
+        self.showcase(True)
         key = tuple(files)
         fresh = self.receipt.show_file(
             key, task.title, " · ".join(meta), where, total_size(files), self.poster.pix,
@@ -1235,6 +1256,25 @@ class Window(QWidget):
             self.receipt.open_tile.setFocus()
             if len(packable) == 1 and len(files) == 1:
                 self.guess_weight(self.receipt, key, packable[0])
+
+    def showcase(self, on):
+        """«Витрина»: левая колонка уходит, обложка размывается на весь фон."""
+        self.left.setVisible(not on)
+        self.panel.set_backdrop(on)
+
+    def land_scene(self, scene):
+        """Мозаика после загрузки улетает туда, где обложка стоит теперь."""
+        receipt = self.receipt
+        if not (receipt and receipt.isVisible() and not scene.items):
+            return
+        self.panel.layout().activate()
+
+        def spot():
+            rect = receipt.picture_rect().toRect()
+            return QRect(receipt.mapTo(self.panel, rect.topLeft()), rect.size())
+
+        scene.landing = spot
+        scene.home = scene.poster_rect()
 
     def guess_weight(self, receipt, key, path):
         """Прикидка компрессора для плитки «Сжать»: считается в фоне."""
@@ -2036,6 +2076,7 @@ class Window(QWidget):
         if self.scene is not scene:
             return
         self.sync()
+        self.land_scene(scene)
         scene.raise_()
         if self.back_btn and self.back_btn.parentWidget() is self.panel:
             self.back_btn.raise_()
@@ -2150,6 +2191,9 @@ class Window(QWidget):
                                 "thumb": save_thumb(self.info["url"], self.cover_for(items))}))
         self.tasks.insert(0, task)
         self.current = task
+        task.art = QPixmap(self.cover_for(items))
+        if self.videos:
+            task.rows_art = {row.item["n"]: row.pix for row in self.videos.rows}
         task.start(quality, items, self.settings)
 
     def go_home(self):
@@ -2193,6 +2237,8 @@ class Window(QWidget):
             self.sheet.set_open(False)
         elif self.drawer.opened:
             self.close_drawer()
+        elif self.peek:
+            self.close_peek()
         elif self.state == "home" and self.section:
             self.set_section(LOADER)
         else:
@@ -2210,6 +2256,19 @@ class Window(QWidget):
             return
         self.set_option("clip", on)
         self.catch_links(on)
+
+    def set_tray_icon(self, key):
+        self.set_option("tray_icon", key)
+        self.paint_tray()
+
+    def paint_tray(self):
+        """Выбранный значок; с кружком, когда вышла новая версия."""
+        if not self.tray:
+            return
+        update = bool(self.release)
+        self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
+        self.tray.icon.setToolTip(f"Вышла LOVI {self.release['version']}" if update
+                                  else "LOVI ловит ссылки из буфера")
 
     def set_autostart(self, on):
         try:
@@ -2229,6 +2288,7 @@ class Window(QWidget):
         if on and self.tray_ready():
             if not self.tray:
                 self.tray = clip.Tray(make_icon(), self)
+                self.paint_tray()
                 self.tray.show_window.connect(self.wake)
                 self.tray.quit.connect(self.really_quit)
                 self.tray.off.connect(lambda: self.tray_switch.setChecked(False))
@@ -2239,6 +2299,7 @@ class Window(QWidget):
                 self.drop.open_app.connect(self.drop_open)
                 self.drop.open_file.connect(lambda: self.open_file(self.drop_task))
                 self.drop.closed.connect(self.drop_closed)
+                self.drop.nest = lambda: self.tray.icon.geometry() if self.tray else None
                 self.server = clip.listen(self, self.wake)
                 app.installEventFilter(clip.QuitAware(
                     self.tray, lambda: setattr(self, "quitting", True)))
@@ -2390,6 +2451,8 @@ class Window(QWidget):
                 self.smart_sync()
             if task is self.drop_task:
                 self.drop_sync()
+            if self.peek and task is self.peek.task:
+                self.peek.sync()
 
         task.changed.connect(changed)
         return task
@@ -2410,6 +2473,28 @@ class Window(QWidget):
 
     def close_drawer(self):
         self.drawer.shut()
+
+    # --- загрузка из «Улова» на весь экран ------------------------------
+    def open_peek(self, task):
+        if task.status != "run" or self.peek or self.state == "sheet":
+            return
+        self.peek = Peek(self, task)
+        self.corners(False)
+        self.close_drawer()
+        self.raise_chrome()
+
+    def close_peek(self, peek=None, back=True):
+        """Уйти с экрана загрузки; back — вернуться к списку."""
+        if self.peek is None or peek not in (None, self.peek):
+            return
+        gone, self.peek = self.peek, None
+        gone.scene.timer.stop()
+        gone.hide()
+        gone.deleteLater()
+        self.corners(self.state != "sheet")
+        self.update()
+        if back and not self.drawer.opened:
+            self.toggle_drawer()
 
     def again(self, task):
         """Повтор прямо из списка; старые записи без качества идут через окно действий."""
@@ -2552,6 +2637,8 @@ class Window(QWidget):
     def raise_chrome(self):
         for widget in (self.edge, self.theme_btn, self.hist_btn, self.gear_btn, self.badge):
             widget.raise_()
+        if self.peek:
+            self.peek.raise_()
         if self.drawer.isVisible():
             self.drawer.raise_()
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
@@ -2610,7 +2697,7 @@ class Window(QWidget):
             item.setMinimumHeight(18 * (text.count("\n") + 1))
             return item
 
-        page = self.sheet.add_page("contrast", "Тема")
+        page = self.sheet.add_page("palette", "Тема")
         self.sun = Sun()
         page.insertWidget(0, self.sun)
         page.insertSpacing(1, 6)
@@ -2656,7 +2743,7 @@ class Window(QWidget):
         self.passes = PassGrid(cookiejar.SITES, self.open_browser)
         page.addWidget(self.passes)
         self.login_foot = LoginFoot(self.ask_logout)
-        page.addWidget(self.login_foot)
+        self.sheet.dock(self.login_foot)
         self.about = About(self.sheet)
         self.refresh_login()
 
@@ -2675,6 +2762,9 @@ class Window(QWidget):
         self.auto_switch.setEnabled(able)
         self.auto_switch.toggled.connect(self.set_autostart)
         page.addWidget(self.auto_switch, 0, Qt.AlignLeft)
+        self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"))
+        self.tray_pick.picked.connect(self.set_tray_icon)
+        page.addWidget(self.tray_pick, 0, Qt.AlignLeft)
         self.clip_note = note("Пока LOVI в трее, крестик прячет окно. Выход через значок.\n"
                               "С обоими тумблерами она стартует сразу в трее, без окна.")
         page.addWidget(self.clip_note)
@@ -2932,6 +3022,7 @@ class Window(QWidget):
         if not self.release or self.release["version"] != release["version"]:
             self.stage, self.setup_path = "offer", None
         self.release = release
+        self.paint_tray()
         if asked:
             self.dismissed = ""
         self.show_update()
@@ -3022,6 +3113,7 @@ class Window(QWidget):
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
         data = event.mimeData()
+        self.close_peek(back=False)
         if local_files(data):
             if self.state not in ("home", "smart") or self.intro:
                 return
@@ -3215,6 +3307,7 @@ def run():
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    tips.install(app)
     typeface.load()
     face = app.font()  # размер остаётся системным, семейство своё
     face.setFamilies(FAMILIES)

@@ -62,6 +62,9 @@ def run(job):
 
 
 engine.Job.run = run
+from lovi import store  # noqa: E402
+
+store.save_settings({**store.load_settings(), "clip": False})  # тест сам включает тумблер
 w = ui.Window()
 w.missing = []
 w.updating = lambda: False

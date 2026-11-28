@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer,
+                            Signal)
 from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QPainter, QPainterPath, QPen,
                            QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -21,6 +22,7 @@ MAC = sys.platform == "darwin"
 LIFE, AFTER = 9.0, 6.0       # сколько секунд висит предложение и готовый результат
 AGAIN = 600                  # ту же ссылку заново предлагаем не раньше чем через 10 минут
 CARD_W, CARD_H, PAD = 340, 188, 30
+BYE = .6                     # сколько секунд карточка каплей уходит в трей
 
 
 def link_in(text):
@@ -299,7 +301,10 @@ class Drop(QWidget):
         self.progress, self.error = 0.0, ""
         self.t, self.leave, self.left, self.anim = 1.0, 0.0, LIFE, None
         self.hits, self.over, self.last = {}, None, 0.0
+        self.origin, self.flight = QPoint(), QPoint()  # откуда и на сколько летит уходящая капля
+        self.nest = lambda: None  # где значок в трее (QRect), задаёт окно программы
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
 
     # --- жизнь ---
@@ -318,7 +323,7 @@ class Drop(QWidget):
         self.raise_()
         self.anim = animate(self, 0.0, 1.0, 750, self.step, QEasingCurve.Linear)
         self.last = time.monotonic()
-        self.timer.start(33)
+        self.timer.start(16)
 
     def fill(self, info, settings):
         if self.state != "look":
@@ -360,7 +365,28 @@ class Drop(QWidget):
 
     def dismiss(self):
         if self.state != "gone" and not self.leave:
+            self.halt()
+            self.t = 1.0
             self.leave = .001
+            self.hits, self.over = {}, None
+            self.origin = self.pos()
+            self.flight = self.way_home()
+
+    def way_home(self):
+        """Смещение окна, при котором капля окажется на значке в трее."""
+        start = self.origin + self.drop_spot().toPoint()
+        icon = self.nest()
+        if icon is not None and not icon.isEmpty():
+            return icon.center() - start
+        # значок спрятан или система не говорит, где он: ныряем к краю экрана у часов
+        screen = QApplication.screenAt(start) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        end = area.top() - 24 if MAC else area.bottom() + 24
+        return QPoint(start.x() - 40, end) - start
+
+    def drop_spot(self):
+        """Центр капли, в которую сжимается карточка."""
+        return self.card().center() + QPointF(0, 14 if MAC else -14)
 
     def vanish(self):
         self.state, self.leave = "gone", 0.0
@@ -373,9 +399,11 @@ class Drop(QWidget):
         now = time.monotonic()
         passed, self.last = min(now - self.last, .1), now
         if self.leave:
-            self.leave += passed / .28
+            self.leave += passed / BYE
             if self.leave >= 1:
                 return self.vanish()
+            fly = max(self.leave - .55, 0.0) / .45
+            self.move(self.origin + self.flight * fly ** 2)
         elif self.state in ("ask", "done", "fail") and not self.under():
             self.left -= passed
             if self.left <= 0:
@@ -465,12 +493,10 @@ class Drop(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                          | QPainter.SmoothPixmapTransform)
-        if self.leave:
-            k = min(self.leave, 1.0)
-            p.setOpacity(1 - k)
-            p.translate(24 * k * k, (-14 if MAC else 14) * k * k)
         card = self.card()
-        if self.t < 1:
+        if self.leave:
+            self.paint_leave(p, card)
+        elif self.t < 1:
             self.paint_drop(p, card)
         else:
             self.paint_card(p, card, 1.0)
@@ -507,6 +533,53 @@ class Drop(QWidget):
             p.setOpacity(p.opacity() * inside)
             self.paint_card(p, card, inside, bare=True)
             p.restore()
+
+    def paint_leave(self, p, card):
+        """«Капля»: появление наоборот. Содержимое гаснет, карточка стягивается и ныряет."""
+        from .ui import drop_path
+        k = min(self.leave, 1.0)
+        q = min(max((k - .1) / .45, 0.0), 1.0)
+        q = q * q * (3 - 2 * q)
+        fly = max(k - .55, 0.0) / .45
+        spot = self.drop_spot()
+        if fly:
+            p.setOpacity(1 - .8 * fly ** 2)
+            p.translate(spot)
+            p.scale(1 - .75 * fly, 1 - .75 * fly)
+            p.translate(-spot)
+        rect = QRectF(mix(card.left(), spot.x() - 23, q), mix(card.top(), spot.y() - 29, q),
+                      mix(card.width(), 46, q), mix(card.height(), 58, q))
+        radius = mix(30, min(rect.width(), rect.height()) / 2, q)
+        colour = blend(T["card"], T["ac"], min(q * 1.3, 1.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 7))
+        if q < 1:
+            for spread in range(14, 0, -2):  # тень тает вместе с карточкой
+                p.setBrush(QColor(0, 0, 0, round(7 * (1 - q))))
+                p.drawRoundedRect(rect.adjusted(-spread, -spread + 7, spread, spread + 7),
+                                  radius + spread, radius + spread)
+        shape = min(max((q - .7) / .3, 0.0), 1.0)  # круглая карточка переходит в каплю
+        base = p.opacity()
+        p.setBrush(colour)
+        if shape < 1:
+            p.setOpacity(base * (1 - shape))
+            p.drawRoundedRect(rect, radius, radius)
+        if shape:
+            p.setOpacity(base * shape)
+            p.drawPath(drop_path(rect.center().x(), rect.center().y(), rect.width(),
+                                 rect.height(), 1))
+        p.setOpacity(base)
+        inside = 1 - min(k / .23, 1.0)
+        if inside:
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, radius, radius)
+            p.save()
+            p.setClipPath(clip)
+            p.setOpacity(base * inside)
+            p.translate(0, 8 * (1 - inside))
+            self.paint_card(p, card, inside, bare=True)
+            p.restore()
+            self.hits = {}
 
     def paint_card(self, p, card, shown, bare=False):
         self.hits = {}

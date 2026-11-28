@@ -6,12 +6,13 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect, QVBoxLayout,
                                QWidget)
 
-from . import __version__
 from .depth import IconButton, icon_path, slider
 from .livebutton import LiveButton
+from .signature import Signature
 from .widgets import T, animate, label, window_shape
 
 STEP, SIZE = 72, 58
+FOOT = 38  # нижняя строка: подпись и всё, что стоит с ней на одной линии
 OPEN_MS, CLOSE_MS = 720, 480  # «Точка»
 
 
@@ -186,12 +187,12 @@ class RailSettings(QWidget):
         self.source = QPointF(105, 27)    # центр шестерёнки
         self.on_close = on_close
         self.pages = []
+        self.docked = set()  # разделы со своей нижней строкой
         self.rail = Rail(self)
         self.close_btn = IconButton("close", "Закрыть настройки", 40, True)
         self.close_btn.setParent(self)
         self.close_btn.clicked.connect(lambda: self.set_open(False))
-        self.version = label(f"LOVI {__version__}", "muted")  # внизу любого раздела
-        self.version.setParent(self)
+        self.version = Signature(self)  # внизу любого раздела
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
 
@@ -214,6 +215,16 @@ class RailSettings(QWidget):
         self.close_btn.raise_()
         return content
 
+    def dock(self, widget):
+        """Прижимает виджет к низу последнего раздела, на одну линию с подписью."""
+        widget.setFixedHeight(FOOT)
+        self.pages[-1].layout().addWidget(widget)
+        self.docked.add(len(self.pages) - 1)
+
+    def place_version(self):
+        x = 153 if self.index in self.docked else 148  # по левому краю содержимого
+        self.version.move(x, self.height() - 24 - (FOOT + self.version.height()) // 2)
+
     def stage(self):
         return self.rect().adjusted(128, 24, -24, -24)
 
@@ -229,6 +240,7 @@ class RailSettings(QWidget):
             page.setVisible(i == self.index)
             page.setGraphicsEffect(None)
         self.pages[self.index].setGeometry(self.stage())
+        self.place_version()
 
     def show_page(self, index):
         if self.pieces:  # настройки ещё выезжают
@@ -262,6 +274,9 @@ class RailSettings(QWidget):
         if not self.pieces:  # иначе передумали на полпути: снимки уже есть
             if opened:
                 self.setGeometry(self.parentWidget().rect())
+                self.version.setChecked(False)
+                self.version.anim.stop()
+                self.version._step(0.0)
                 self.index = 0
                 self.rail.select(0)
                 self.rail.anim.stop()
@@ -332,7 +347,7 @@ class RailSettings(QWidget):
     def resizeEvent(self, _):
         self.rail.setGeometry(16, 64, 84, self.height() - 80)
         self.close_btn.move(self.width() - 64, 60)
-        self.version.setGeometry(148, self.height() - 46, 200, 20)
+        self.place_version()
         for page in self.pages:
             page.setGeometry(self.stage())
         if self.pieces:  # окно изменили на ходу: доводим анимацию сразу

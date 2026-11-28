@@ -4,12 +4,14 @@ import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QFontMetricsF, QGradient, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QColor, QFontMetricsF, QGradient, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap,
                            QRadialGradient)
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from .parts import font
 from . import comet
+from .mosaic import blurred
 from .widgets import T, animate, window_shape
 
 
@@ -20,6 +22,49 @@ class Stage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.glow, self.source = QPixmap(), 0
+        self.backdrop, self.fading = 0.0, None  # 0..1: обложка проступает фоном всего окна
+        self.soft, self.soft_of = QPixmap(), 0
+
+    def set_backdrop(self, on):
+        target = float(on)
+        if self.fading is not None:
+            self.fading.stop()
+        elif self.backdrop == target:
+            return
+        self.fading = QVariantAnimation(self)
+        self.fading.setStartValue(float(self.backdrop))
+        self.fading.setEndValue(target)
+        self.fading.setDuration(600)
+        self.fading.valueChanged.connect(self._backdrop)
+        self.fading.start()
+
+    def _backdrop(self, value):
+        self.backdrop = value
+        self.update()
+
+    def blurred_cover(self):
+        """Мягко размытая обложка: узнаётся, но не спорит с текстом. Считается один раз."""
+        pix = self.poster.pix
+        if pix.cacheKey() != self.soft_of:
+            self.soft_of = pix.cacheKey()
+            small = pix.toImage().scaledToWidth(180, Qt.SmoothTransformation)
+            self.soft = QPixmap.fromImage(blurred(small, 5))
+        return self.soft
+
+    def paint_backdrop(self, p):
+        image = self.blurred_cover()
+        scale = max(self.width() / image.width(), self.height() / image.height()) * 1.08
+        wide, high = image.width() * scale, image.height() * scale
+        p.setOpacity(self.backdrop * self.poster.alpha)
+        p.drawPixmap(QRectF((self.width() - wide) / 2, (self.height() - high) / 2, wide, high),
+                     image, QRectF(image.rect()))
+        dark = QColor(T["bg"]).lightness() < 128
+        veil = QLinearGradient(0, 0, 0, self.height())
+        for at, alpha in ((0, .62), (.45, .58), (1, .86)):
+            color = QColor(T["bg"])
+            color.setAlphaF(alpha if dark else min(alpha + .16, .96))
+            veil.setColorAt(at, color)
+        p.fillRect(self.rect(), veil)
 
     def halo(self):
         """Размытый кадр, плавно тающий к краям. Считается один раз на картинку."""
@@ -51,7 +96,12 @@ class Stage(QWidget):
         spot = QRectF(poster.mapTo(self, QPoint()), QSizeF(poster.size()))
         grow_x, grow_y = spot.width() * .55, spot.height() * .3
         p.setClipPath(shape)
-        p.setOpacity(poster.alpha * (.6 if QColor(T["bg"]).lightness() < 128 else .45))
+        if self.backdrop and not poster.pix.isNull():
+            self.paint_backdrop(p)
+        if self.backdrop >= 1:
+            return
+        p.setOpacity(poster.alpha * (1 - self.backdrop)
+                     * (.6 if QColor(T["bg"]).lightness() < 128 else .45))
         glow = self.halo()
         p.drawPixmap(spot.adjusted(-grow_x, -grow_y, grow_x, grow_y), glow, QRectF(glow.rect()))
 
@@ -118,10 +168,15 @@ def icon_path(name) -> QPainterPath:
         p.moveTo(4, 21)
         p.cubicTo(5, 16.5, 8.5, 15, 12, 15)
         p.cubicTo(15.5, 15, 19, 16.5, 20, 21)
-    elif name == "refresh":
-        p.arcMoveTo(QRectF(4, 4, 16, 16), 45)
-        p.arcTo(QRectF(4, 4, 16, 16), 45, -315)
-        line((19, 3.5), (18, 6.5), (15, 5.8))
+    elif name == "refresh":  # круговорот: две стрелки по кругу
+        p.moveTo(4.5, 10)
+        p.cubicTo(5.5, 6.5, 8.5, 4.5, 12, 4.5)
+        p.cubicTo(15, 4.5, 17.4, 6, 18.9, 8.4)
+        line((19.3, 3.8), (19.3, 8.6), (14.5, 8.6))
+        p.moveTo(19.5, 14)
+        p.cubicTo(18.5, 17.5, 15.5, 19.5, 12, 19.5)
+        p.cubicTo(9, 19.5, 6.6, 18, 5.1, 15.6)
+        line((4.7, 20.2), (4.7, 15.4), (9.5, 15.4))
     elif name == "moon":
         p.moveTo(20, 14.5)
         p.cubicTo(14, 17.5, 6.5, 12, 9.5, 4)
@@ -140,6 +195,18 @@ def icon_path(name) -> QPainterPath:
             half = math.sqrt(8.5 ** 2 - (x - 12) ** 2)
             line((x, 12 - half), (x, 12 + half))
         line((12, 3.5), (12, 20.5))
+    elif name == "palette":  # палитра: тема и цвет
+        p.moveTo(12, 3.5)
+        p.cubicTo(7.3, 3.5, 3.5, 7.3, 3.5, 12)
+        p.cubicTo(3.5, 16.7, 7.3, 20.5, 12, 20.5)
+        p.cubicTo(13.4, 20.5, 14.1, 19.6, 14.1, 18.6)
+        p.cubicTo(14.1, 17.3, 12.9, 17.1, 12.9, 15.9)
+        p.cubicTo(12.9, 14.9, 13.7, 14.2, 14.8, 14.2)
+        p.lineTo(17, 14.2)
+        p.cubicTo(19.2, 14.2, 20.5, 12.8, 20.5, 10.7)
+        p.cubicTo(20.5, 6.6, 16.7, 3.5, 12, 3.5)
+        for x, y in ((7.8, 11.5), (10.3, 7.8), (15, 8)):
+            line((x, y), (x + .01, y))  # сплошная точка
     elif name == "back":
         line((19.5, 12), (5, 12))
         line((11, 6), (5, 12), (11, 18))

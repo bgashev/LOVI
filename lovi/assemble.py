@@ -94,6 +94,7 @@ class Scene(QWidget):
         self.t, self.since, self.flow = 0.0, 0.0, 0.0
         self.leaving, self.quick = None, False
         self.finished = False
+        self.landing = None  # куда улетать, если обложка в окне переехала
         self.scroll, self.drift = float(self.current()), 0.0
         self.cache = {}
         self.under = panel.grab()  # окно выбора, которое растает под сценой
@@ -209,8 +210,11 @@ class Scene(QWidget):
 
     def poster_rect(self):
         """Где обложка стоит в окне выбора, в клетках сцены."""
+        if not isinstance(self.poster, QWidget):  # открыто из «Улова»: переезжать некуда
+            return self.stage_rect()
         try:
-            spot = QRect(self.poster.mapTo(self.parentWidget(), QPoint()), self.poster.size())
+            spot = (self.landing() if self.landing else
+                    QRect(self.poster.mapTo(self.parentWidget(), QPoint()), self.poster.size()))
         except RuntimeError:
             return QRectF(*SINGLE[:4])
         if self.items:

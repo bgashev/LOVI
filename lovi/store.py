@@ -64,6 +64,8 @@ def load_settings() -> dict:
         "cookies_mode": "none",
         "cookies_file": "",
         "theme": "light",
+        "clip": True,  # трей и слежение за ссылками включены с первого запуска
+        "autostart": True,
     }
     settings.update(_read("settings.json", {}))
     settings["cookies_mode"] = "browser"  # вход только через встроенный браузер

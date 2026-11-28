@@ -4,7 +4,7 @@ import math
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient, QRegion
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 
 from .widgets import T
@@ -82,55 +82,37 @@ def _dot(p, point, radius, color):
     p.drawEllipse(point, radius, radius)
 
 
-def _trail(p, rect, head, length, width, parts=40):
+def _trail(p, rect, head, length, width=2.0, parts=18):
     before = edge(rect, head)
     for i in range(1, parts + 1):
         k = i / parts
         after = edge(rect, head - length * k)
-        strength = (1 - k) ** 1.5
-        for extra, alpha in ((6.0, .16), (0.0, 1.0)):  # ореол и сама нить
-            p.setPen(QPen(_color(strength * alpha), width * (1 - k * .75) + extra * (1 - k),
-                          Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(before, after)
+        p.setPen(QPen(_color(.9 * (1 - k) ** 1.5), width * (1 - k * .6), Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(before, after)
         before = after
 
 
 def _head(p, point):
-    glow = QRadialGradient(point, 11)
-    glow.setColorAt(0, _color(.7))
-    glow.setColorAt(1, _color(0))
-    _dot(p, point, 11, glow)
-    _dot(p, point, 4, _color(1))
-    _dot(p, point, 1.7, QColor("#FFFFFF"))
+    _dot(p, point, 5, _color(.22))
+    _dot(p, point, 2.2, _color(1))
 
 
 def paint(p, rect, t, phase, progress):
     """Свет на кнопке. rect — сама кнопка, обрезка по её форме уже стоит."""
-    inner = rect.adjusted(4, 4, -4, -4)
+    inner = rect.adjusted(3, 3, -3, -3)
     around = perimeter(inner)
     if phase == "load":
         p.fillRect(QRectF(rect.left(), rect.top(), rect.width() * progress, rect.height()),
-                   _color(.22))
+                   _color(.18))
         head = around * progress
-        _trail(p, inner, head, head, 3.2, 60)
+        _trail(p, inner, head, min(head, 90))
         _head(p, edge(inner, head))
         return
-    comets = 3 if phase == "merge" else 2
-    run = t * (330 if phase == "merge" else 240) + math.sin(t * 2.4) * 55
-    spot = QPointF(edge(inner, run).x(), rect.center().y())
-    wash = QRadialGradient(spot, 130)
-    wash.setColorAt(0, _color(.2))
-    wash.setColorAt(1, _color(0))
-    p.fillRect(rect, wash)
-    for j in range(comets):
-        head = run + j * around / comets
-        _trail(p, inner, head, around * (.2 if phase == "merge" else .32), 3.4)
+    # ждём или склеиваем: ровный неспешный ход без рывков и искр
+    for j in range(2 if phase == "merge" else 1):
+        head = t * (150 if phase == "merge" else 120) + j * around / 2
+        _trail(p, inner, head, around * .18)
         _head(p, edge(inner, head))
-        for i in range(8):
-            k = (t * 2 + noise(i + j)) % 1
-            point = edge(inner, head - k * 110)
-            point += QPointF((noise(i) - .5) * 18 * k, (noise(i + .5) - .5) * 18 * k)
-            _dot(p, point, 1.8 * (1 - k), _color(1 - k))
 
 
 def bubbles(p, tube, t):

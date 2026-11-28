@@ -81,10 +81,12 @@ class ActButton(QAbstractButton):
         self.anim = None
         self.keyed = False  # рамка фокуса только для клавиатуры
         self.setAttribute(Qt.WA_Hover)
+        self.spread, self.spreading = 0.0, None  # «Кивок»: буквы чуть расходятся
         self.phase, self.stage, self.detail, self.caption = "wait", "", "", None
         self.since = 0.0  # когда начался этап: фразы и секунды считаются отсюда
         self.pulse = QTimer(self)
-        self.pulse.setInterval(33)
+        self.pulse.setTimerType(Qt.PreciseTimer)
+        self.pulse.setInterval(16)  # ровные 60 кадров: на 33 мс свет шёл рывками
         self.pulse.timeout.connect(self.update)
 
     def run(self, progress, stage="", detail="", caption=None):
@@ -107,6 +109,29 @@ class ActButton(QAbstractButton):
         if self.mode != "run":
             return self.text()
         return "Нажми, чтобы отменить" if self.underMouse() else self.words()[0]
+
+    def spread_to(self, goal):
+        if self.spreading:
+            self.spreading.stop()
+        self.spreading = QVariantAnimation(self)
+        self.spreading.setStartValue(float(self.spread))
+        self.spreading.setEndValue(float(goal))
+        self.spreading.setDuration(300)
+        self.spreading.setEasingCurve(QEasingCurve.OutCubic)
+        self.spreading.valueChanged.connect(self._spread)
+        self.spreading.start()
+
+    def _spread(self, value):
+        self.spread = value
+        self.update()
+
+    def enterEvent(self, event):
+        self.spread_to(1)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.spread_to(0)
+        super().leaveEvent(event)
 
     def focusInEvent(self, event):
         self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
@@ -166,6 +191,10 @@ class ActButton(QAbstractButton):
         p.setOpacity(self.appear)
         if self.mode == "run":
             return self.paint_words(p, rect)
+        if self.mode == "ready" and self.isEnabled() and self.spread:
+            face = p.font()
+            face.setLetterSpacing(QFont.AbsoluteSpacing, .8 * self.spread)
+            p.setFont(face)
         p.drawText(rect.translated(0, 9 * (1 - self.appear)), Qt.AlignCenter, self.text())
 
     def paint_words(self, p, rect):

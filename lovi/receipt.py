@@ -1,14 +1,12 @@
-"""«Квитанция»: экран скачанного файла. Карточка с итогом и крупные плитки действий."""
-import math
-import time
+"""«Витрина»: экран скачанного файла. Обложка по центру, под ней три кнопки."""
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .island import glyph
+from .nod import Nod
 from .parts import font
-from .typeface import display
 from .widgets import T, animate
 
 HEAVY = 100 * 1048576  # с этого веса «Сжать» предлагается настойчиво
@@ -52,7 +50,7 @@ def _elide(p, text, width):
 
 
 class Tile(QAbstractButton):
-    """Плитка действия. kind: main — зелёная, soft, hot — оранжевая, line — одна рамка."""
+    """Кнопка действия. kind: main — главная, soft, hot — «сжать стоит», line — просто подпись."""
 
     def __init__(self, parent, icon, title, note="", kind="soft"):
         super().__init__(parent)
@@ -60,75 +58,52 @@ class Tile(QAbstractButton):
         self.setText(title)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
-        self.t, self.home = 1.0, 0.0
+        self.setToolTip(note)
+        self.t = 1.0
         self.keyed = False
-        self.pulse = QTimer(self)  # столбики «лишнего веса» покачиваются
-        self.pulse.timeout.connect(self.update)
+        self.nod = Nod(self)  # значок кивает под курсором
+
+    def enterEvent(self, event):
+        self.nod.start()
+        super().enterEvent(event)
 
     def focusInEvent(self, event):
         self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
         super().focusInEvent(event)
 
-    def showEvent(self, event):
-        if self.kind == "hot":
-            self.pulse.start(50)
-        super().showEvent(event)
-
-    def hideEvent(self, event):
-        self.pulse.stop()
-        super().hideEvent(event)
+    def width_wanted(self):
+        wide = QFontMetricsF(font(14)).horizontalAdvance(self.text())
+        return int(wide + (28 if self.kind == "line" else 74))
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         p.setOpacity(self.t)
         hover = self.underMouse() and self.isEnabled()
-        lift = (1 - self.t) * 16 + (0 if hover else 2)
-        rect = QRectF(1, lift, self.width() - 2, self.height() - 3)
-        flat = rect.height() < 64
-        radius = rect.height() / 2 if flat else 28
-        fill = {"main": "ok", "soft": "soft", "hot": "ac", "line": None}[self.kind]
-        ink = QColor({"main": T["bg"], "hot": T["on"]}.get(self.kind, T["fg"]))
-        if self.kind == "main":
-            ink = QColor("#FFFFFF" if QColor(T["bg"]).lightness() > 128 else "#07251A")
-        if hover:
-            fill, ink = "fg", QColor(T["bg"])
-        p.setPen(Qt.NoPen if fill else QPen(QColor(T["line"]), 1.4))
-        p.setBrush(QColor(T[fill]) if fill else Qt.NoBrush)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        radius = rect.height() / 2
+        focus = self.hasFocus() and self.keyed
+        p.setFont(font(14 if self.kind != "line" else 13))
+        if self.kind == "line":
+            p.setPen(QColor(T["fg" if hover or focus else "mu"]))
+            p.drawText(rect, Qt.AlignCenter, self.text())
+            return
+        main = self.kind == "main"
+        fill = ("ac2" if hover else "ac") if main else ("line" if hover else "soft")
+        p.setPen(QPen(QColor(T["ac"]), 1.4) if self.kind == "hot" else Qt.NoPen)
+        p.setBrush(QColor(T[fill]))
         p.drawRoundedRect(rect, radius, radius)
-        if self.hasFocus() and self.keyed:
+        if focus:
             p.setPen(QPen(QColor(T["fg"]), 1.4))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), radius - 2, radius - 2)
-        if flat:  # значок и подпись в строку по центру
-            p.setFont(font(15))
-            wide = QFontMetricsF(p.font()).horizontalAdvance(self.text())
-            x = rect.center().x() - (wide + 28) / 2
-            draw_icon(p, self.icon_name, QPointF(x + 9, rect.center().y()), 18, ink)
-            p.setPen(ink)
-            p.drawText(QRectF(x + 28, rect.top(), wide + 4, rect.height()), Qt.AlignVCenter,
-                       self.text())
-            return
-        inner = rect.adjusted(20, 16, -16, -14)
-        icon = min(28.0, inner.height() * .34)
-        draw_icon(p, self.icon_name, QPointF(inner.left() + icon / 2, inner.top() + icon / 2),
-                  icon, ink)
+        ink = QColor(T["on" if main else "fg"])
+        wide = QFontMetricsF(p.font()).horizontalAdvance(self.text())
+        x = rect.center().x() - (wide + 27) / 2
+        draw_icon(p, self.icon_name, QPointF(x + 8, rect.center().y() + self.nod.lift(3)), 18, ink)
         p.setPen(ink)
-        p.setFont(font(17))
-        base = inner.bottom() - (18 if self.note else 2)
-        p.drawText(QPointF(inner.left(), base), _elide(p, self.text(), inner.width()))
-        if self.note:
-            p.setOpacity(self.t * .72)
-            p.setFont(font(12, False))
-            p.drawText(QPointF(inner.left(), inner.bottom()), _elide(p, self.note, inner.width()))
-        if self.kind == "hot":  # «лишний вес» столбиками
-            p.setOpacity(self.t)
-            p.setPen(Qt.NoPen)
-            p.setBrush(ink)
-            for i, high in enumerate((28, 23, 18, 13, 9)):
-                high *= .78 + .22 * math.sin(time.monotonic() * 4.2 - i * .8)
-                p.drawRoundedRect(QRectF(rect.right() - 72 + i * 11, inner.top() + 30 - high,
-                                         6, high), 3, 3)
+        p.drawText(QRectF(x + 27, rect.top(), wide + 4, rect.height()), Qt.AlignVCenter,
+                   self.text())
 
 
 class Receipt(QWidget):
@@ -138,6 +113,8 @@ class Receipt(QWidget):
     new = Signal()
     other = Signal()
     guessed = Signal(object, int)  # (набор файлов, примерный вес после сжатия)
+
+    BELOW = 176  # всё, что стоит под обложкой: название, подробности, кнопки, ссылки
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -163,16 +140,12 @@ class Receipt(QWidget):
         self.size_, self.thumb, self.can_zip = size, thumb, can_zip
         self.zip_tile.setVisible(can_zip)
         if fresh:
-            heavy = size >= HEAVY
-            self.zip_tile.kind = "hot" if heavy else "soft"
-            self.zip_tile.setText("Тяжеловат? Сжать" if heavy else "Сжать")
+            self.zip_tile.kind = "hot" if size >= HEAVY else "soft"
+            self.zip_tile.setText("Сжать")
             self.zip_tile.note = "открыть в компрессоре"
+            self.zip_tile.setToolTip(self.zip_tile.note)
         self.show()
         self.raise_()
-        if self.zip_tile.kind == "hot" and can_zip:
-            self.zip_tile.pulse.start(50)
-        else:
-            self.zip_tile.pulse.stop()
         self.arrange()
         if fresh:
             self.enter()
@@ -183,7 +156,15 @@ class Receipt(QWidget):
         if key == self.key and 0 < size < self.size_ * .85:
             number, unit = weight_parts(size)
             self.zip_tile.note = f"примерно до {number} {unit}, оригинал останется"
-            self.zip_tile.update()
+            self.zip_tile.setToolTip(self.zip_tile.note)
+            self.zip_tile.setText(f"Сжать до ≈ {number} {unit}")
+            self.arrange()
+
+    def set_thumb(self, pix):
+        """Обложка могла догрузиться уже после того, как экран показан."""
+        self.thumb = pix
+        self.arrange()
+        self.update()
 
     def enter(self):
         if self.anim:
@@ -198,33 +179,35 @@ class Receipt(QWidget):
         self.t = value
         order = (self.open_tile, self.folder_tile, self.zip_tile, self.other_tile, self.new_tile)
         for i, tile in enumerate(order):
-            k = min(max((value - .12 - i * .08) / .5, 0.0), 1.0)
-            k -= 1
-            tile.t = min(max(1 + 2.2 * k * k * k + 1.2 * k * k, 0.0), 1.0)
+            tile.t = min(max((value - .15 - i * .08) / .45, 0.0), 1.0)
             tile.update()
         self.update()
 
-    def card(self):
-        height = min(180.0, max(150.0, self.height() * .36))
-        return QRectF(1, 0, self.width() - 2, height)
+    def picture_rect(self):
+        """Обложка в своих пропорциях по центру; вместе с низом стоит посередине экрана."""
+        room_w = min(520.0, self.width() - 40.0)
+        room_h = max(120.0, min(288.0, self.height() - self.BELOW - 8.0))
+        ratio = (self.thumb.width() / self.thumb.height()) if not self.thumb.isNull() else 16 / 9
+        ratio = max(ratio, .56)
+        width = min(room_w, room_h * ratio)
+        height = min(room_h, width / ratio) if width < room_w else min(room_h, room_w / ratio)
+        top = max(4.0, (self.height() - height - self.BELOW) / 2)
+        return QRectF(round((self.width() - width) / 2), round(top), round(width), round(height))
 
     def arrange(self):
-        card = self.card()
-        gap, low = 12, 52
-        top = card.bottom() + gap
-        rows = 2 if self.can_zip else 1
-        room = self.height() - top - low - gap * rows
-        high = int(min(112 if rows == 2 else 150, room / rows))
-        half = (self.width() - gap) // 2
-        y = int(top)
-        self.open_tile.setGeometry(0, y, half, high)
-        self.folder_tile.setGeometry(half + gap, y, self.width() - half - gap, high)
-        y += high + gap
-        if self.can_zip:
-            self.zip_tile.setGeometry(0, y, self.width(), high)
-            y += high + gap
-        self.other_tile.setGeometry(0, y, half, low)
-        self.new_tile.setGeometry(half + gap, y, self.width() - half - gap, low)
+        base = int(self.picture_rect().bottom()) + 70
+        row = [self.open_tile, self.folder_tile] + ([self.zip_tile] if self.can_zip else [])
+        sizes = [max(220, self.open_tile.width_wanted())]
+        sizes += [max(130, tile.width_wanted()) for tile in row[1:]]
+        x = (self.width() - sum(sizes) - 8 * (len(row) - 1)) // 2
+        for tile, width in zip(row, sizes):
+            tile.setGeometry(x, base, width, 52)
+            x += width + 8
+        links = (self.other_tile, self.new_tile)
+        x = (self.width() - sum(t.width_wanted() for t in links) - 18) // 2
+        for tile in links:
+            tile.setGeometry(x, base + 66, tile.width_wanted(), 32)
+            x += tile.width_wanted() + 18
 
     def resizeEvent(self, _):
         self.arrange()
@@ -236,44 +219,41 @@ class Receipt(QWidget):
         k = min(self.t / .45, 1.0)
         k = 1 - (1 - k) ** 3
         p.setOpacity(k)
-        card = self.card().translated(0, 16 * (1 - k))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(card, 30, 30)
-        inner = card.adjusted(22, 18, -22, -16)
-        thumb = QRectF(inner.left(), inner.top(), 82, 52)
+        spot = self.picture_rect()
         shape = QPainterPath()
-        shape.addRoundedRect(thumb, 13, 13)
-        p.fillPath(shape, QColor(T["soft"]))
+        shape.addRoundedRect(spot, 28, 28)
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(spot, QColor(T["soft"]))
         if not self.thumb.isNull():
-            p.save()
-            p.setClipPath(shape)
-            scale = max(thumb.width() / self.thumb.width(), thumb.height() / self.thumb.height())
-            wide, high = thumb.width() / scale, thumb.height() / scale
-            p.drawPixmap(thumb, self.thumb, QRectF((self.thumb.width() - wide) / 2,
-                                                   (self.thumb.height() - high) / 2, wide, high))
-            p.restore()
-        x = thumb.right() + 14
+            scale = max(spot.width() / self.thumb.width(), spot.height() / self.thumb.height())
+            wide, high = spot.width() / scale, spot.height() / scale
+            p.drawPixmap(spot, self.thumb, QRectF((self.thumb.width() - wide) / 2,
+                                                  (self.thumb.height() - high) / 2, wide, high))
+        p.restore()
+        # точки «·» между двумя ссылками внизу
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(13))
+        link = self.other_tile.geometry()
+        p.drawText(QRectF(link.right() + 1, link.top(), 18, link.height()), Qt.AlignCenter, "·")
+        shift = 12 * (1 - k)
+        line = QRectF(20, spot.bottom() + 14 + shift, self.width() - 40, 26)
         p.setPen(QColor(T["fg"]))
-        p.setFont(font(15))
-        p.drawText(QPointF(x, thumb.top() + 22), _elide(p, self.title, inner.right() - x))
+        p.setFont(font(18))
+        p.drawText(line, Qt.AlignCenter, _elide(p, self.title, line.width()))
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
-        p.drawText(QPointF(x, thumb.top() + 42), _elide(p, self.meta, inner.right() - x))
-        p.drawText(QPointF(inner.left(), inner.bottom()), _elide(p, self.where, inner.width()))
-        base = inner.bottom() - 28
+        below = " · ".join(x for x in (self.meta, self.where) if x)
+        p.drawText(line.translated(0, 25), Qt.AlignCenter, _elide(p, below, line.width()))
+        self.paint_badge(p, spot)
+
+    def paint_badge(self, p, spot):
+        """Зелёная капсула с весом выпрыгивает в углу обложки."""
         number, unit = weight_parts(self.size_)
-        big = display(min(46, int(card.height() * .26)))
-        p.setFont(big)
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QPointF(inner.left(), base), number)
-        wide = QFontMetricsF(big).horizontalAdvance(number)
-        p.setFont(font(17))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QPointF(inner.left() + wide + 9, base), unit)
+        words = f"{number} {unit}"
         p.setFont(font(13))
-        word = QFontMetricsF(p.font()).horizontalAdvance("Скачано")
-        pill = QRectF(inner.right() - word - 46, base - 27, word + 46, 32)
+        wide = QFontMetricsF(p.font()).horizontalAdvance(words)
+        pill = QRectF(spot.right() - wide - 60, spot.bottom() - 46, wide + 46, 32)
         pop = min(max((self.t - .35) / .4, 0.0), 1.0)
         p.save()
         p.translate(pill.center())
@@ -287,5 +267,5 @@ class Receipt(QWidget):
         ink = QColor("#FFFFFF" if QColor(T["bg"]).lightness() > 128 else "#07251A")
         draw_icon(p, "check", QPointF(pill.left() + 19, pill.center().y()), 15, ink)
         p.setPen(ink)
-        p.drawText(pill.adjusted(32, 0, 0, 0), Qt.AlignVCenter, "Скачано")
+        p.drawText(pill.adjusted(32, 0, 0, 0), Qt.AlignVCenter, words)
         p.restore()

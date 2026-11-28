@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPai
 from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QVBoxLayout,
                                QWidget)
 
+from .nod import Nod
 from .parts import font
 from .widgets import T, Pill, animate
 
@@ -71,6 +72,11 @@ class Bolt(QAbstractButton):
         self.anim = None
         self.toggled.connect(self._run)
         self.setAttribute(Qt.WA_Hover)
+        self.nod = Nod(self)
+
+    def enterEvent(self, event):
+        self.nod.start()
+        super().enterEvent(event)
 
     def _run(self, on):
         halt(self.anim)
@@ -96,7 +102,7 @@ class Bolt(QAbstractButton):
         p.setBrush(mixed("soft", "ac"))
         p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         p.translate(23, 23)
-        p.rotate(180 * self.heat)
+        p.rotate(180 * self.heat + self.nod.swing())
         p.setPen(Qt.NoPen)
         p.setBrush(mixed("mu", "on"))
         p.drawPath(bolt(0, 0, 22 * (1 + .1 * k)))
