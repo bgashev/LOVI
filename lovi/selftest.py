@@ -103,14 +103,62 @@ def run_selftest(report_path) -> int:
         with appupdate._open("https://pypi.org/pypi/yt-dlp/json") as response:
             return response.status
 
+    def pdf():  # картинки в PDF, включая чтение HEIC с айфона
+        from PIL import Image
+        from . import pdfmaker
+        if not pdfmaker.HEIF:
+            raise RuntimeError("нет чтения HEIC")
+        folder = tempfile.mkdtemp(prefix="lovi-pdf-")
+        paths = []
+        for ext in ("jpg", "png", "webp", "avif"):
+            paths.append(os.path.join(folder, "a." + ext))
+            Image.new("RGB", (40, 30), "orange").save(paths[-1])
+        result = pdfmaker.make_pdf(paths, folder, "test")
+        if result.pages != 4:
+            raise RuntimeError(f"не все страницы: {result.skipped}")
+        return "4 страницы"
+
+    def squeeze():  # компрессор: пережать PDF и показать страницу
+        from PIL import Image
+        from . import compress, pdfmaker
+        from .compressor import pictures
+        folder = tempfile.mkdtemp(prefix="lovi-squeeze-")
+        path = os.path.join(folder, "a.jpg")
+        Image.effect_noise((900, 600), 40).convert("RGB").save(path, quality=97)
+        source = compress.load(pdfmaker.make_pdf([path], folder, "test").path)
+        before, after, _ = pictures(source, .3, 0, folder, lambda: False)
+        result = compress.compress(source, .3, folder)
+        if result.error or before.isNull() or after.isNull():
+            raise RuntimeError(result.error or "страница не нарисовалась")
+        return f"{source.size} -> {result.size}"
+
+    def fonts():  # свои шрифты доехали до установленной программы
+        from . import typeface
+        found = typeface.load()
+        if not {typeface.TEXT, typeface.DISPLAY} <= found:
+            raise RuntimeError(f"нет шрифтов в {typeface.FOLDER}: {found}")
+        return "есть"
+
     check("libraries", libraries)
+    check("pdf", pdf)
     check("ffmpeg", lambda: ffmpeg("ffmpeg"))
     check("ffprobe", lambda: ffmpeg("ffprobe"))
+    def encoders():  # всё, чем пишет конвертер
+        listing = _run([engine.ffmpeg_path(), "-hide_banner", "-encoders"])
+        need = ("libx264", "libvpx-vp9", "mpeg4", "gif", "libmp3lame", "libopus", "libvorbis", "aac", "flac")
+        lost = [name for name in need if f" {name} " not in listing]
+        if lost:
+            raise RuntimeError(f"в FFmpeg нет: {lost}")
+        return "есть"
+
     check("webp", webp)
+    check("encoders", encoders)
     check("deno", deno)
     check("gallery-dl", gallery)
     check("probe", probe_child)
     check("window", window)
+    check("fonts", fonts)
+    check("compress", squeeze)  # после окна: нужен запущенный Qt
     check("https", https)
     check("update", appupdate.check)
     with open(report_path, "w", encoding="utf-8") as file:

@@ -1,5 +1,6 @@
 """Умный режим «Строка»: молния в поле ссылки, настройки внутри него, прогресс в нём же."""
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation,
+                            Signal)
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QVBoxLayout,
                                QWidget)
@@ -95,7 +96,7 @@ class Bolt(QAbstractButton):
         p.setBrush(mixed("soft", "ac"))
         p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         p.translate(23, 23)
-        p.rotate(360 * self.heat)
+        p.rotate(180 * self.heat)
         p.setPen(Qt.NoPen)
         p.setBrush(mixed("mu", "on"))
         p.drawPath(bolt(0, 0, 22 * (1 + .1 * k)))
@@ -180,6 +181,190 @@ class Chips(QWidget):
             p.drawText(QRectF(left, 4, wide, 32), Qt.AlignCenter, text)
 
 
+class Levels(Chips):
+    """Варианты качества. Длинный ряд свёрнут в капсулу и раскрывается гармошкой,
+    как «Остров» внизу экрана; короткий ряд виден целиком."""
+    FOLD = 5        # с какого числа вариантов ряд сворачивается
+    CAPTION = "Качество"
+
+    def __init__(self):
+        super().__init__("fg", "bg")
+        self.setMouseTracking(True)
+        self.open, self.opened, self.over, self.cool = 0.0, False, -1, False
+        self.motion = None
+        self.closer = QTimer(self)
+        self.closer.setSingleShot(True)
+        self.closer.timeout.connect(lambda: self.set_open(False))
+
+    def folds(self):
+        return len(self.options) >= self.FOLD
+
+    def set(self, options, current):
+        fresh = options != self.options
+        super().set(options, current)
+        if fresh:
+            self.reset()
+        self.setCursor(Qt.ArrowCursor if self.folds() else Qt.PointingHandCursor)
+
+    def reset(self):
+        halt(self.motion)
+        self.closer.stop()
+        self.open, self.opened, self.over, self.cool = 0.0, False, -1, False
+        self.update()
+
+    def set_open(self, value):
+        self.closer.stop()
+        if value == self.opened:
+            return
+        self.opened = value
+        if not value:
+            self.over = -1
+        halt(self.motion)
+        curve = QEasingCurve(QEasingCurve.OutBack if value else QEasingCurve.OutCubic)
+        if value:
+            curve.setOvershoot(1.1)
+
+        def step(v):
+            self.open = v
+            self.update()
+
+        self.motion = animate(self, float(self.open), float(value), 520 if value else 380,
+                              step, curve)
+
+    # --- геометрия -------------------------------------------------------
+    def rest_width(self):
+        words = QFontMetricsF(font(13))
+        pips = 14 + 5 * (len(self.options) - 1) + 4 * (len(self.options) - 1)
+        return (18 + words.horizontalAdvance(self.CAPTION) + 7
+                + words.horizontalAdvance(self.options[self.index][1]) + 13 + pips + 18)
+
+    def shape(self):
+        rest = self.rest_width()
+        wide = min(rest + (self.width() - 1 - rest) * self.open, self.width() - 1.0)
+        high = 36 + 3 * max(0.0, min(self.open, 1.0))
+        return QRectF((self.width() - wide) / 2, (self.height() - high) / 2, wide, high)
+
+    def spread(self, centre):
+        """Место пункта: из середины к своей ячейке."""
+        middle = self.width() / 2
+        return middle + (centre - middle) * self.open
+
+    def index_at(self, point):
+        if self.opened and self.open > .5 and self.shape().contains(point):
+            for i, (left, wide) in enumerate(self.cells):
+                if left - 1 <= point.x() <= left + wide + 1:
+                    return i
+        return -1
+
+    # --- мышь и клавиши ---------------------------------------------------
+    def mouseMoveEvent(self, event):
+        if not self.folds():
+            return
+        inside = self.shape().adjusted(-4, -4, 4, 4).contains(event.position())
+        if inside:
+            self.closer.stop()
+            if not self.cool:
+                self.set_open(True)
+        elif self.opened and not self.closer.isActive():
+            self.closer.start(240)
+        self.over = self.index_at(event.position())
+        self.setCursor(Qt.PointingHandCursor if inside else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, _):
+        self.cool, self.over = False, -1
+        if self.opened:
+            self.closer.start(240)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if not self.folds():
+            return super().mousePressEvent(event)
+        if event.button() != Qt.LeftButton or not self.shape().contains(event.position()):
+            return event.ignore()
+        index = self.index_at(event.position())
+        if index < 0:
+            self.cool = False
+            return self.set_open(True)
+        self.cool = True  # после выбора не раскрываться, пока не увели мышь
+        self.choose(index)
+        self.closer.start(300)
+
+    def keyPressEvent(self, event):
+        if self.folds():
+            if event.key() in (Qt.Key_Left, Qt.Key_Right):
+                self.set_open(True)
+            elif event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+                return self.set_open(not self.opened)
+            elif event.key() == Qt.Key_Escape and self.opened:
+                return self.set_open(False)
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, _):
+        self.set_open(False)
+
+    def hideEvent(self, _):
+        self.reset()
+
+    # --- рисунок -----------------------------------------------------------
+    def paintEvent(self, event):
+        if not self.folds():
+            return super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+
+        def ink(name, alpha):
+            color = QColor(T[name])
+            color.setAlphaF(max(0.0, min(alpha, 1.0)) * self.alpha)
+            return color
+
+        body = self.shape()
+        p.setPen(QPen(ink("ac", 1), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(ink("fg", 1))
+        p.drawRoundedRect(body, body.height() / 2, body.height() / 2)
+        p.setFont(font(13))
+        middle = self.height() / 2
+        rest = max(0.0, min(1 - self.open * 2.5, 1.0))
+        if rest > .01:
+            words = QFontMetricsF(p.font())
+            name = self.options[self.index][1]
+            x = (self.width() - self.rest_width()) / 2 + 18
+            for text, alpha in ((self.CAPTION, .55), (name, 1.0)):
+                wide = words.horizontalAdvance(text)
+                p.setPen(ink("bg", alpha * rest))
+                p.drawText(QRectF(x, middle - 12, wide + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                           text)
+                x += wide + 7
+            x += 6
+            p.setPen(Qt.NoPen)
+            for i in range(len(self.options)):
+                wide = 14 if i == self.index else 5
+                p.setBrush(ink("ac", rest) if i == self.index else ink("bg", .3 * rest))
+                p.drawRoundedRect(QRectF(x, middle - 2.5, wide, 5), 2.5, 2.5)
+                x += wide + 4
+        shown = max(0.0, min((self.open - .25) / .6, 1.0))
+        if shown <= .01:
+            return
+        clip = QPainterPath()
+        clip.addRoundedRect(body, body.height() / 2, body.height() / 2)
+        p.setClipPath(clip)
+        scale = .6 + .4 * self.open
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink("ac", shown))
+        centre = self.spread(self.x_ + self.w_ / 2)
+        p.drawRoundedRect(QRectF(centre - self.w_ * scale / 2, middle - 16 * scale,
+                                 self.w_ * scale, 32 * scale), 16 * scale, 16 * scale)
+        for i, ((_, text), (left, wide)) in enumerate(zip(self.options, self.cells)):
+            centre = self.spread(left + wide / 2)
+            cell = QRectF(centre - wide * scale / 2, middle - 16 * scale, wide * scale, 32 * scale)
+            if i == self.over and i != self.index:
+                p.setPen(Qt.NoPen)
+                p.setBrush(ink("bg", .15 * shown))
+                p.drawRoundedRect(cell, 16 * scale, 16 * scale)
+            p.setPen(ink("on" if i == self.index else "bg", shown))
+            p.drawText(cell.adjusted(-6, 0, 6, 0), Qt.AlignCenter, text)
+
+
 class SmartField(Pill):
     """Поле ссылки: сверху молния, ввод и стрелка, ниже настройки умного режима."""
     changed = Signal(str, object)  # ключ настройки и значение
@@ -206,7 +391,7 @@ class SmartField(Pill):
         box = QVBoxLayout(self.body)
         box.setContentsMargins(8, 0, 8, 12)
         box.setSpacing(6)
-        self.kinds, self.levels = Chips(), Chips("fg", "bg")
+        self.kinds, self.levels = Chips(), Levels()
         box.addWidget(self.kinds, 0, Qt.AlignHCenter)
         box.addWidget(self.levels, 0, Qt.AlignHCenter)
         from .widgets import label

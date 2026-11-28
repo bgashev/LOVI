@@ -21,14 +21,18 @@ from . import (__version__, accent, appupdate, components, cookiejar, engine, pr
                updater)
 from . import smart, subs
 from .sheet import Sheet
-from .smart import SmartField, bolt
+from .smart import SmartField, bolt, halt
+from .compressor import Compressor
+from .converter import Converter
 from .feed import BARS, Feed, save_thumb
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
+from . import typeface
 from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
+from .island import COMPRESSOR, CONVERTER, LOADER, Island, Soon, describe_files, glyph, GLYPHS
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
 from .sites import SiteGrid
@@ -36,7 +40,7 @@ from .spill import ListButton
 from .themedrop import ThemeButton, ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       restyle, style, window_shape)
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
@@ -63,6 +67,9 @@ def big_size(text):
 def total_size(files):
     return sum(os.path.getsize(f) for f in files if os.path.isfile(f))
 
+
+SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера")
+SECTION_NOTES = ("", "Брось сюда фото, видео или звук", "Брось сюда PDF, фото, видео или звук")
 
 AUDIO_NOTES = {"orig": "без перекодирования", "mp3": "играет везде", "m4a": "AAC",
                "flac": "без потерь", "wav": "для монтажа"}
@@ -241,6 +248,7 @@ class CatchCover:
 class Window(QWidget):
     def __init__(self):
         super().__init__()
+        typeface.load()
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         self.setAttribute(Qt.WA_TranslucentBackground)  # скруглённые углы
         self.press_at, self.done_until = None, 0.0
@@ -282,6 +290,8 @@ class Window(QWidget):
         self.ghost = None      # 0..1: ссылка летит в каплю
         self.rings = []
         self.hot = False
+        self.section, self.form = LOADER, 0.0  # раздел и форма капли
+        self.form_anim = None
 
         self.setWindowTitle("LOVI")
         self.setWindowIcon(make_icon())
@@ -289,6 +299,14 @@ class Window(QWidget):
         self.resize(936, 640)
         self.setMinimumSize(720, 620)
         self.build_home()
+        self.converter = Converter(self, self.settings, self.set_option)
+        self.converter.compress.connect(self.compress_file)
+        self.converter.emptied.connect(self.show_sections)
+        self.converter.busy.connect(self.show_sections)
+        self.compressor = Compressor(self, self.settings, self.set_option)
+        self.compressor.emptied.connect(self.show_sections)
+        self.island = Island(self)
+        self.island.picked.connect(self.set_section)
         self.theme_btn = ThemeButton("Сменить тему", 34)
         self.theme_drop, self.drop_theme = None, False
         self.hist_btn = ListButton("Улов", 34)
@@ -358,6 +376,17 @@ class Window(QWidget):
         self.field.setParent(self.field_holder)
         self.field.resized.connect(lambda h: self.field_holder.setFixedHeight(h + 2))
         box.addWidget(self.field_holder)
+        self.input.setAcceptDrops(False)  # всё брошенное разбирает окно
+        self.soon = Soon()
+        self.soon.hide()
+        box.addWidget(self.soon)
+        self.pick_gap = QWidget()
+        self.pick_gap.setFixedHeight(10)
+        self.pick_gap.hide()
+        box.addWidget(self.pick_gap)
+        self.pick_btn = button("Выбрать файлы", "go", self.browse_section)
+        self.pick_btn.hide()
+        box.addWidget(self.pick_btn, 0, Qt.AlignHCenter)
         self.smart_line = QWidget()
         self.smart_line.setFixedHeight(34)
         row = QHBoxLayout(self.smart_line)
@@ -427,11 +456,15 @@ class Window(QWidget):
         top = int(self.drop_home().y() + 92 + 40 * (1 - self.home_shown))
         self.home.setGeometry(0, top, self.width(), 400)
         self.field.move((self.width() - self.field.width()) // 2, 1)
+        if hasattr(self, "island"):
+            self.island.place(self.width(), self.height(), self.home_shown)
 
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
             return
         self.place_home()
+        self.converter.setGeometry(self.rect())
+        self.compressor.setGeometry(self.rect())
         self.theme_btn.move(16, 10)
         self.hist_btn.move(52, 10)
         self.gear_btn.move(88, 10)
@@ -456,7 +489,7 @@ class Window(QWidget):
         return self.rect()
 
     def next_phrase(self):
-        if (self.state == "home" and not self.input.text() and self.isVisible()
+        if (self.state == "home" and not self.section and not self.input.text() and self.isVisible()
                 and not self.settings.get("smart") and not self.smart_task):
             self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
             self.phrase.show_text(PHRASES[self.phrase_index])
@@ -523,13 +556,25 @@ class Window(QWidget):
             else:
                 wave = (1 - math.cos(t * math.pi / 2)) / 2
                 size = 104 * self.drop_scale * (1.12 if self.hot else 1)
-                p.drawPath(drop_path(cx, cy + 7 * wave, size * (1 + .04 * wave),
-                                     size * (1.08 - .12 * wave), 1 - wave))
-                if self.bolt_shown > .02:  # капля заряжена
+                drop = drop_path(cx, cy + 7 * wave, size * (1 + .04 * wave),
+                                 size * (1.08 - .12 * wave), 1 - wave)
+                p.drawPath(drop if abs(self.form) < .001 else
+                           self.formed(drop, cx, cy + 7 * wave, size))
+                charge = self.bolt_shown * max(0.0, 1 - 2 * self.form)
+                if charge > .02:  # капля заряжена
                     p.setBrush(QColor(T["on"]))
-                    p.drawPath(bolt(cx, cy + 7 * wave + 4, 48 * self.bolt_shown
-                                    * self.drop_scale))
+                    p.drawPath(bolt(cx, cy + 7 * wave + 4, 48 * charge * self.drop_scale))
                     p.setBrush(QColor(T["ac"]))
+                for index in (1, 2):  # значок раздела
+                    near = 1 - abs(self.form - index)
+                    if near > .05:
+                        color = QColor(T["on"])
+                        color.setAlphaF(min(near, 1.0))
+                        glyph(p, GLYPHS[index], QPointF(cx, cy + 7 * wave),
+                              44 * self.drop_scale * min(near, 1.15), color, 2.2,
+                              (1 - near) * -110)
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(QColor(T["ac"]))
         if self.ghost is not None:
             # поле сворачивается в шарик, а шарик ныряет в каплю
             v = self.ghost
@@ -555,8 +600,98 @@ class Window(QWidget):
         self.press_at = event.position() if top else None
         if self.state == "home" and not self.sheet.opened:
             offset = event.position() - self.drop_home()
-            if math.hypot(offset.x(), offset.y()) < 62:
+            if math.hypot(offset.x(), offset.y()) < 62 and not self.section:
                 self.paste()
+
+    def formed(self, drop, cx, cy, size):
+        """Капля на пути между разделами: капля, скруглённый квадрат, круг."""
+        shapes = (drop, round_path(cx, cy, size, size * .96, .9),
+                  round_path(cx, cy, size, size * .96, .56))
+        index = 0 if self.form < 1 else 1
+        return blend(shapes[index], shapes[index + 1], self.form - index)
+
+    # --- разделы -----------------------------------------------------------
+    def set_section(self, index):
+        """Загрузчик, конвертер или компрессор на главном экране."""
+        self.island.set_current(index)
+        if index == self.section:
+            return
+        if self.state != "home":
+            self.go_home()
+        self.section = index
+        halt(self.form_anim)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+
+        def step(v):
+            self.form = v
+            self.update()
+
+        self.form_anim = animate(self, float(self.form), float(index), 620, step, curve)
+        loader = index == LOADER
+        self.error.setText("")
+        self.login_btn.hide()
+        self.field_holder.setVisible(loader)
+        self.soon.setVisible(not loader)
+        self.install_btn.setVisible(loader and bool(self.missing))
+        if loader:
+            self.smart_line.setVisible(bool(self.smart_text.text()))
+            if self.smart_task:
+                self.smart_sync()
+            else:
+                self.smart_rest()
+            if self.missing:
+                self.show_missing()
+            self.input.setFocus()
+        else:
+            self.smart_line.hide()
+            self.phrase.show_text(SECTION_PHRASES[index])
+            self.soon.show_text(SECTION_NOTES[index])
+            self.setFocus()
+        self.show_sections()
+
+    def take_files(self, index, paths):
+        """Файл бросили на цель острова или в открытый раздел."""
+        self.set_section(index)
+        screen = self.section_screen(index)
+        skipped = screen.add(paths)
+        self.show_sections()
+        if skipped and not self.section_files(index):  # ничего подходящего
+            self.soon.show_text("Это не фото, не видео и не звук" if index == CONVERTER
+                                else "Такие файлы сжимать не умею")
+
+    def section_screen(self, index):
+        return self.converter if index == CONVERTER else self.compressor
+
+    def section_files(self, index):
+        return self.converter.list.items if index == CONVERTER else self.compressor.entries
+
+    def browse_section(self):
+        self.section_screen(self.section).browse()
+
+    def show_sections(self):
+        """Пустой раздел показывает каплю и кнопку, с файлами — рабочий экран."""
+        empty = self.section != LOADER and not self.section_files(self.section)
+        self.pick_gap.setVisible(empty)
+        self.pick_btn.setVisible(empty)
+        self.soon.tag = False
+        for index in (CONVERTER, COMPRESSOR):
+            screen = self.section_screen(index)
+            full = self.section == index and not empty and self.state == "home"
+            if full and not screen.isVisible():
+                screen.setGeometry(self.rect())
+                screen.show()
+                if index == CONVERTER:
+                    screen.list.wake()
+            elif not full:
+                screen.hide()
+        if hasattr(self, "island"):  # «Песку» нужен весь экран
+            self.island.blocked = (self.converter.isVisible()
+                                   and self.converter.state != "setup")
+            self.island.place(self.width(), self.height(), self.home_shown)
+
+    def compress_file(self, path):
+        """Кнопка «Сжать» у готового PDF."""
+        self.take_files(COMPRESSOR, [path])
 
     def splash(self, x, y):
         now = time.monotonic()
@@ -578,7 +713,7 @@ class Window(QWidget):
         self.input.setFocus()
 
     def smart_phrase(self, text):
-        if self.phrase.text != text:  # повтор заново запускал бы всплытие букв
+        if not self.section and self.phrase.text != text:  # повтор заново запускал бы всплытие букв
             self.phrase.show_text(text)
 
     def smart_say(self, text, *actions):
@@ -589,7 +724,7 @@ class Window(QWidget):
             item.setVisible(i < len(actions))
             if i < len(actions):
                 item.setText(actions[i][0])
-        self.smart_line.setVisible(bool(text))
+        self.smart_line.setVisible(bool(text) and not self.section)
 
     def smart_press(self, index):
         if index < len(self.smart_actions):
@@ -738,6 +873,7 @@ class Window(QWidget):
         if self.state != "home":
             return
         urls = engine.find_urls(QApplication.clipboard().text())
+        self.set_section(LOADER)
         if urls:
             self.input.setText(urls[0])
             self.submit()
@@ -1830,7 +1966,9 @@ class Window(QWidget):
         animate(self, 0.0, 1.0, 600, lambda v: setattr(self, "drop_scale", v), QEasingCurve.OutBack)
         self.home_to(1)
         self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
-        if not self.settings.get("smart"):
+        if self.section:
+            self.phrase.show_text(SECTION_PHRASES[self.section])
+        elif not self.settings.get("smart"):
             self.phrase.show_text(PHRASES[self.phrase_index])
         self.input.setFocus()
 
@@ -1839,6 +1977,8 @@ class Window(QWidget):
             self.sheet.set_open(False)
         elif self.drawer.opened:
             self.close_drawer()
+        elif self.state == "home" and self.section:
+            self.set_section(LOADER)
         else:
             self.go_home()
 
@@ -1942,6 +2082,17 @@ class Window(QWidget):
         else:
             self.notice("Файл перемещён или удалён")
 
+    def open_path(self, path):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def reveal_path(self, target):
+        if os.name == "nt":
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(target)}"')
+        elif MAC:  # Finder открывает папку и выделяет файл
+            subprocess.Popen(["open", "-R", str(target)])
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
+
     def show_in_folder(self, task):
         if not (task and task.files and os.path.exists(task.files[0])):
             self.notice("Файл перемещён или удалён")
@@ -1949,12 +2100,7 @@ class Window(QWidget):
             target = Path(task.files[0])
             if engine.highlights_of(task.url):  # показываем папку аккаунта целиком
                 target = target.parent.parent
-            if os.name == "nt":
-                subprocess.Popen(f'explorer /select,"{os.path.normpath(target)}"')
-            elif MAC:  # Finder открывает папку и выделяет файл
-                subprocess.Popen(["open", "-R", str(target)])
-            else:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
+            self.reveal_path(target)
 
     def notice(self, text):
         if self.drawer.opened:
@@ -2200,6 +2346,8 @@ class Window(QWidget):
         for widget in self.findChildren(QWidget):
             widget.update()
         self.sun.set_night(self.dark_now())
+        self.converter.recolor()
+        self.compressor.recolor()
         if not drop:
             self.theme_btn.set_night(self.dark_now(), 600 if show else 0)
         if self.browser and self.browser.isVisible():
@@ -2243,7 +2391,7 @@ class Window(QWidget):
 
     # --- компоненты и обновление ---------------------------------------
     def show_missing(self):
-        self.install_btn.setVisible(bool(self.missing))
+        self.install_btn.setVisible(bool(self.missing) and not self.section)
         if self.missing:
             self.error.setText("Не хватает компонентов загрузки.")
 
@@ -2395,7 +2543,9 @@ class Window(QWidget):
         self.show_update(value)
 
     def install_update(self):
-        if self.installing or self.updating() or any(t.status == "run" for t in self.tasks):
+        if (self.installing or self.updating() or self.converter.state == "work"
+                or self.compressor.state == "work"
+                or any(t.status == "run" for t in self.tasks)):
             self.stage = "error"
             return self.show_update("Дождись конца загрузки и нажми ещё раз.")
         self.stage = "install"
@@ -2422,19 +2572,45 @@ class Window(QWidget):
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
         data = event.mimeData()
-        if engine.find_urls(data.text() or " ".join(u.toString() for u in data.urls())):
+        if local_files(data):
+            if self.state not in ("home", "smart") or self.intro:
+                return
+            self.close_drawer()
+            self.sheet.set_open(False)
+            event.acceptProposedAction()
+            self.island.raise_()
+            self.raise_chrome()
+            self.island.set_hunt(True)
+        elif engine.find_urls(data.text() or " ".join(u.toString() for u in data.urls())):
             event.acceptProposedAction()
             self.hot = True
 
+    def dragMoveEvent(self, event):
+        if self.island.hunting:
+            self.island.drag_at(event.position())
+        event.acceptProposedAction()
+
     def dragLeaveEvent(self, _):
         self.hot = False
+        self.island.set_hunt(False)
 
     def dropEvent(self, event):
         data = event.mimeData()
-        urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())
         self.hot = False
+        files = local_files(data)
+        if files:
+            target = self.island.zone_at(event.position())
+            self.island.set_hunt(False)
+            if target is None:  # мимо целей: файл берёт открытый раздел
+                target = self.section
+            if target != LOADER:
+                self.take_files(target, files)
+            event.acceptProposedAction()
+            return
+        urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())
         self.sheet.set_open(False)
         if urls:
+            self.set_section(LOADER)
             self.go_home()
             self.input.setText(urls[0])
             self.submit()
@@ -2454,6 +2630,8 @@ class Window(QWidget):
             self.outro.show()
             self.outro.repaint()  # без пустого кадра между окнами
         self.token += 1
+        self.converter.shutdown()
+        self.compressor.shutdown()
         prober.drop()
         for task in self.tasks:
             task.stop()
@@ -2481,6 +2659,38 @@ class LinkInput(QLineEdit):
             self.window_.paste()
         else:
             super().keyPressEvent(event)
+
+
+def local_files(data):
+    """Пути файлов с диска; ссылки из браузера сюда не попадают."""
+    urls = data.urls()
+    if urls and all(u.isLocalFile() for u in urls):
+        return [u.toLocalFile() for u in urls]
+    return []
+
+
+def round_path(cx, cy, w, h, k):
+    """Фигура из тех же четырёх дуг, что и капля: k .56 овал, .9 мягкий квадрат."""
+    l, r, top, bottom = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
+    x, y = w / 2 * k, h / 2 * k
+    path = QPainterPath(QPointF(cx, top))
+    path.cubicTo(cx + x, top, r, cy - y, r, cy)
+    path.cubicTo(r, cy + y, cx + x, bottom, cx, bottom)
+    path.cubicTo(cx - x, bottom, l, cy + y, l, cy)
+    path.cubicTo(l, cy - y, cx - x, top, cx, top)
+    return path
+
+
+def blend(a, b, t):
+    """Промежуточная фигура между двумя путями одинакового строения."""
+    points = []
+    for i in range(a.elementCount()):
+        one, two = a.elementAt(i), b.elementAt(i)
+        points.append(QPointF(one.x + (two.x - one.x) * t, one.y + (two.y - one.y) * t))
+    path = QPainterPath(points[0])
+    for i in range(1, len(points), 3):
+        path.cubicTo(*points[i:i + 3])
+    return path
 
 
 def drop_path(cx, cy, w, h, sharp):
@@ -2544,8 +2754,12 @@ def run():
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    if not MAC:  # на Mac остаётся системный шрифт его обычного размера
-        app.setFont(QFont("Segoe UI", 10))
+    typeface.load()
+    face = app.font()  # размер остаётся системным, семейство своё
+    face.setFamilies(FAMILIES)
+    if not MAC:
+        face.setPointSize(10)
+    app.setFont(face)
     window = Window()
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()

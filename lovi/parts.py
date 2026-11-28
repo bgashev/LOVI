@@ -7,6 +7,7 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantA
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from .typeface import display
 from .widgets import FAMILIES, T, animate
 
 
@@ -45,7 +46,7 @@ class Phrase(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
-        p.setFont(font(30))
+        p.setFont(display(25))
         metrics = QFontMetricsF(p.font())
         base = self.height() / 2 + metrics.ascent() / 2 - 3
         ease = QEasingCurve(QEasingCurve.OutBack)

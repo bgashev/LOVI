@@ -8,6 +8,8 @@ from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer,
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from .typeface import DISPLAY, TEXT
+
 THEMES = {
     "light": dict(bg="#F5F1EA", fg="#1D1B18", mu="#77716A", card="#FFFDF9", soft="#E9E4DB",
                   line="#E2DCD2", ac="#FF5C39", ac2="#FF7A5C", on="#FFFFFF", ok="#2F9E6E",
@@ -20,9 +22,9 @@ T = dict(THEMES["light"])
 
 
 MAC = sys.platform == "darwin"
-# шрифт системы: на Windows Segoe UI, на Mac фирменный San Francisco
-FAMILIES = [".AppleSystemUIFont", "Helvetica Neue"] if MAC else [
-    "Segoe UI Variable Display", "Segoe UI"]
+# свой шрифт (lovi/fonts), системные идут следом за значками, которых в нём нет
+FAMILIES = [TEXT, *([".AppleSystemUIFont", "Helvetica Neue"] if MAC else
+                    ["Segoe UI Variable Display", "Segoe UI"])]
 CSS_FAMILIES = ", ".join(f"'{name}'" for name in FAMILIES)
 
 
@@ -42,11 +44,11 @@ def style() -> str:
 * {{ font-family: {CSS_FAMILIES}; color: {T['fg']}; font-size: 14px; }}
 QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
 QLabel {{ background: transparent; }}
-QLabel#title {{ font-size: 27px; font-weight: 800; }}
-QLabel#logo {{ font-size: 14px; font-weight: 900; letter-spacing: 4px; }}
-QLabel#poster {{ font-size: 21px; font-weight: 800; }}
+QLabel#title {{ font-family: '{DISPLAY}'; font-size: 22px; font-weight: 800; }}
+QLabel#logo {{ font-family: '{DISPLAY}'; font-size: 13px; font-weight: 900; letter-spacing: 4px; }}
+QLabel#poster {{ font-family: '{DISPLAY}'; font-size: 17px; font-weight: 800; }}
 QLabel#weight {{ font-size: 34px; font-weight: 300; }}
-QLabel#huge {{ font-size: 60px; font-weight: 900; }}
+QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}
 QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}
 QLabel#name {{ font-weight: 700; }}
