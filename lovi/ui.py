@@ -19,8 +19,11 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                updater)
+from . import smart, subs
+from .sheet import Sheet
+from .smart import SmartField, bolt
 from .feed import BARS, Feed, save_thumb
-from .depth import WIDE, Gauge, IconButton, ModeRow, Poster, Stage
+from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from .intro import Intro
 from .orbit import Orbit
@@ -59,6 +62,17 @@ def big_size(text):
 
 def total_size(files):
     return sum(os.path.getsize(f) for f in files if os.path.isfile(f))
+
+
+AUDIO_NOTES = {"orig": "без перекодирования", "mp3": "играет везде", "m4a": "AAC",
+               "flac": "без потерь", "wav": "для монтажа"}
+
+
+def audio_title(quality):
+    """«MP3 320», «FLAC», «Оригинал» — для кнопки и списка."""
+    name, rate = engine.split_audio(quality)
+    tail = "" if rate in ("", "auto") else " " + rate.upper()
+    return dict(engine.AUDIO_FORMATS)[name] + tail
 
 
 class Task(QObject):
@@ -207,6 +221,21 @@ class Bridge(QObject):
     installed = Signal(str)
     release = Signal(object, bool, str)
     upgrade = Signal(str, object)
+    cues = Signal(int, str, object)
+
+
+class CatchCover:
+    """Получатель обложки для загрузки из умного режима (окна действий у неё нет)."""
+
+    def __init__(self, window, task):
+        self.window, self.task = window, task
+
+    def load(self, data):
+        pix = QPixmap()
+        if data and pix.loadFromData(data):
+            self.task.thumb = save_thumb(self.task.url, pix)
+            self.window.save()
+            self.window.fill_drawer()
 
 
 class Window(QWidget):
@@ -235,6 +264,7 @@ class Window(QWidget):
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
         self.bridge.section.connect(self.on_section)
+        self.bridge.cues.connect(self.on_cues)
         self.loading, self.visit, self.size_label = False, 0, None
         self.videos = None  # список роликов, когда открыт плейлист
         self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
@@ -280,6 +310,7 @@ class Window(QWidget):
         self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
         self.grips = make_grips(self)
         self.apply_theme(False)
+        self.bolt_shown = 1.0 if self.settings.get("smart") else 0.0
         QShortcut(QKeySequence("Escape"), self, activated=self.escape)
         hints = QApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
@@ -291,6 +322,8 @@ class Window(QWidget):
         self.timer.start(16)  # 60 кадров в секунду
         self.phrase_index = random.randrange(len(PHRASES))
         self.phrase.show_text(PHRASES[self.phrase_index])
+        self.field.show_preset(self.settings)
+        self.smart_rest()
         self.phrase_timer = QTimer(self)
         self.phrase_timer.timeout.connect(self.next_phrase)
         self.phrase_timer.start(6000)
@@ -312,22 +345,35 @@ class Window(QWidget):
         self.phrase = Phrase()
         box.addWidget(self.phrase)
         box.addSpacing(26)
-        self.field = Pill(31)
-        self.field.setFixedSize(500, 62)
-        row = QHBoxLayout(self.field)
-        row.setContentsMargins(26, 8, 8, 8)
         self.input = LinkInput(self)
         self.input.setPlaceholderText("Вставь ссылку")
         self.input.returnPressed.connect(self.submit)
         go = button("↑", "arrow", self.submit)
         go.setFixedSize(46, 46)
         go.setAccessibleName("Поймать")
-        row.addWidget(self.input, 1)
-        row.addWidget(go)
+        self.field = SmartField(self.input, go)
+        self.field.changed.connect(self.smart_option)
         self.field_holder = QWidget()
         self.field_holder.setFixedHeight(64)
         self.field.setParent(self.field_holder)
+        self.field.resized.connect(lambda h: self.field_holder.setFixedHeight(h + 2))
         box.addWidget(self.field_holder)
+        self.smart_line = QWidget()
+        self.smart_line.setFixedHeight(34)
+        row = QHBoxLayout(self.smart_line)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.addStretch()
+        self.smart_text = label("", "muted")
+        row.addWidget(self.smart_text)
+        self.smart_one = button("", "main", lambda: self.smart_press(0))
+        self.smart_two = button("", "main", lambda: self.smart_press(1))
+        row.addWidget(self.smart_one)
+        row.addWidget(self.smart_two)
+        row.addStretch()
+        self.smart_line.hide()
+        self.smart_actions = []
+        self.smart_task = self.smart_wait = None
+        box.addWidget(self.smart_line)
         box.addSpacing(10)
         self.update_line = UpdateLine()
         self.update_line.hide()
@@ -379,7 +425,7 @@ class Window(QWidget):
 
     def place_home(self):
         top = int(self.drop_home().y() + 92 + 40 * (1 - self.home_shown))
-        self.home.setGeometry(0, top, self.width(), 260)
+        self.home.setGeometry(0, top, self.width(), 400)
         self.field.move((self.width() - self.field.width()) // 2, 1)
 
     def resizeEvent(self, _):
@@ -410,7 +456,8 @@ class Window(QWidget):
         return self.rect()
 
     def next_phrase(self):
-        if self.state == "home" and not self.input.text() and self.isVisible():
+        if (self.state == "home" and not self.input.text() and self.isVisible()
+                and not self.settings.get("smart") and not self.smart_task):
             self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
             self.phrase.show_text(PHRASES[self.phrase_index])
 
@@ -478,6 +525,11 @@ class Window(QWidget):
                 size = 104 * self.drop_scale * (1.12 if self.hot else 1)
                 p.drawPath(drop_path(cx, cy + 7 * wave, size * (1 + .04 * wave),
                                      size * (1.08 - .12 * wave), 1 - wave))
+                if self.bolt_shown > .02:  # капля заряжена
+                    p.setBrush(QColor(T["on"]))
+                    p.drawPath(bolt(cx, cy + 7 * wave + 4, 48 * self.bolt_shown
+                                    * self.drop_scale))
+                    p.setBrush(QColor(T["ac"]))
         if self.ghost is not None:
             # поле сворачивается в шарик, а шарик ныряет в каплю
             v = self.ghost
@@ -511,7 +563,161 @@ class Window(QWidget):
         self.rings += [(now, x, y), (now + .14, x, y)]
 
     # --- поимка ссылки ----------------------------------------------------
+    # --- умный режим ------------------------------------------------------
+    def smart_option(self, key, value):
+        self.set_option(key, value)
+        self.field.show_preset(self.settings)
+        if key == "smart":
+            self.smart_wait = None
+            animate(self, float(self.bolt_shown), float(bool(value)), 520,
+                    lambda v: setattr(self, "bolt_shown", v), QEasingCurve.OutBack)
+            animate(self, 0.0, 1.0, 520,
+                    lambda v: setattr(self, "drop_scale", 1 + .18 * math.sin(v * math.pi)))
+        if not self.smart_task:
+            self.smart_rest()
+        self.input.setFocus()
+
+    def smart_phrase(self, text):
+        if self.phrase.text != text:  # повтор заново запускал бы всплытие букв
+            self.phrase.show_text(text)
+
+    def smart_say(self, text, *actions):
+        """Строка под полем: что происходит и до двух кнопок."""
+        self.smart_text.setText(text)
+        self.smart_actions = [slot for _, slot in actions]
+        for i, item in enumerate((self.smart_one, self.smart_two)):
+            item.setVisible(i < len(actions))
+            if i < len(actions):
+                item.setText(actions[i][0])
+        self.smart_line.setVisible(bool(text))
+
+    def smart_press(self, index):
+        if index < len(self.smart_actions):
+            self.smart_actions[index]()
+
+    def smart_rest(self):
+        """Покой: поле раскрыто, если режим включён."""
+        self.smart_task = self.smart_wait = None
+        self.smart_say("")
+        self.field.set_progress(0)
+        self.field.expand(bool(self.settings.get("smart")))
+        self.input.setPlaceholderText("Вставь ссылку")
+        if self.settings.get("smart"):
+            kind = smart.preset(self.settings)[0]
+            word = {"video": "видео", "audio": "звук", "thumb": "обложку"}[kind]
+            self.smart_phrase(f"Кидай ссылку. Поймаю {word}")
+        else:
+            self.smart_phrase(PHRASES[self.phrase_index])
+
+    def smart_catch(self, url):
+        """Разглядываем ссылку прямо на главном экране и сразу качаем."""
+        self.token += 1
+        token = self.token
+        self.state = "smart"
+        self.close_drawer()
+        self.error.setText("")
+        self.login_btn.hide()
+        self.input.setText(url)
+        self.input.setCursorPosition(0)
+        self.setFocus()
+        self.smart_task = None
+        self.smart_wait = {"url": url, "change": False}
+        self.field.set_progress(0)
+        self.field.expand(False)
+        title = smart.preset(self.settings)[2]
+        self.phrase.show_text("Вижу ссылку…")
+        self.smart_say(f"Ловлю: {title}", ("Изменить", self.smart_change))
+        home = self.drop_home()
+        self.splash(home.x(), home.y())
+        started = time.monotonic()
+        settings = dict(self.settings)
+
+        def work():
+            try:
+                info, error = prober.probe(url, settings), ""
+            except Exception as exc:
+                info, error = None, str(exc) or "Не получилось"
+            time.sleep(max(0.0, 1.3 - (time.monotonic() - started)))
+            self.bridge.probed.emit(token, info, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def smart_change(self):
+        if self.smart_wait:
+            self.smart_wait["change"] = True
+            self.smart_say("Открою окно действий, секунду", ("Отмена", self.go_home))
+
+    def smart_probed(self, info, error):
+        wait, self.smart_wait = self.smart_wait, None
+        if not info:
+            self.fail(error)
+            return
+        kind, quality, title = smart.preset(self.settings)
+        fits = info["kind"] == "video" and (kind == "video" or (
+            info.get("audio") if kind == "audio" else info.get("thumb")))
+        self.input.clear()
+        if not wait or wait["change"] or not fits:
+            # плейлисты, профили и фото всегда через окно действий: сотни файлов случайно не нужны
+            self.smart_rest()
+            self.info, self.state = info, "sheet"
+            self.home_to(0)
+            self.drop_y = 1.0
+            self.build_panel()
+            return
+        self.state = "home"
+        if self.updating():
+            self.smart_rest()
+            return
+        url = info["url"]
+        task = next((t for t in self.tasks
+                     if t.url == url and t.key == quality and t.status == "run"), None)
+        if not task:
+            for old in [t for t in self.tasks if t.url == url and t.key == quality]:
+                self.tasks.remove(old)
+            task = self.watch(Task({"url": url, "title": info["title"], "label": title,
+                                    "key": quality, "thumb": ""}))
+            self.tasks.insert(0, task)
+            task.start(quality, [], self.settings)
+            self.smart_cover(task, info)
+        self.smart_task = task
+        self.input.setPlaceholderText("Можно кидать следующую")
+        self.input.setFocus()
+        self.smart_sync()
+
+    def smart_cover(self, task, info):
+        """Обложка для «Улова» догружается в фоне той же дорогой, что и превью."""
+        if not info.get("thumb"):
+            return
+        picture = CatchCover(self, task)
+        self.covers = getattr(self, "covers", [])[-20:] + [picture]
+        self.load_images([(picture, info["thumb"])], info.get("headers"))
+
+    def smart_sync(self):
+        task = self.smart_task
+        if not task:
+            return
+        if task.status == "run":
+            self.field.set_progress(task.progress or .02)
+            self.smart_phrase("Ловлю…")
+            percent = f" · {task.progress * 100:.0f}%" if task.progress else ""
+            self.smart_say(task.label + percent, ("Отменить", task.stop))
+        elif task.status == "done":
+            self.field.set_progress(1.0, True)
+            self.smart_phrase("Поймал. Давай следующую")
+            self.smart_say("Лежит в улове", ("Открыть", lambda: self.open_file(task)),
+                           ("В папке", lambda: self.show_in_folder(task)))
+            QTimer.singleShot(5000, lambda: self.smart_task is task and self.state == "home"
+                              and self.smart_rest())
+        elif task.status == "error":
+            self.smart_rest()
+            self.error.setText(task.message)
+            self.login_btn.setVisible(task.message.startswith(engine.NEED_LOGIN))
+        else:
+            self.smart_rest()
+
     def fail(self, text):
+        if self.state == "smart" or self.smart_task:
+            self.smart_rest()
         self.state = "home"
         self.ghost = None
         self.update()
@@ -551,6 +757,10 @@ class Window(QWidget):
             self.fail("Сначала установим компоненты, это один раз.")
             return
         url = urls[0]
+        if self.settings.get("smart"):
+            return self.smart_catch(url)
+        if self.smart_task:
+            self.smart_rest()
         self.token += 1
         token = self.token
         self.state = "catch"
@@ -601,7 +811,11 @@ class Window(QWidget):
 
     def on_probed(self, token, info, error):
         QTimer.singleShot(1500, self.warm_probe)  # запасной процесс для следующей ссылки
-        if token != self.token or self.state != "busy":
+        if token != self.token:
+            return
+        if self.state == "smart":
+            return self.smart_probed(info, error)
+        if self.state != "busy":
             return
         if not info:
             self.fail(error)
@@ -630,7 +844,7 @@ class Window(QWidget):
         self.panel, self.current = panel, None
         self.close_drawer()
         self.corners(False)
-        self.videos = None
+        self.videos = self.sheet_subs = None
         if info["kind"] == "playlist":
             return self.build_playlist(panel)
         video = info["kind"] == "video"
@@ -681,7 +895,8 @@ class Window(QWidget):
         pictures = []
         self.pictures, self.tiles, self.choices, self.picked = [], {}, {}, {}
         self.mode_row, self.action = None, None
-        self.gauge = self.weight = None
+        self.gauge = self.weight = self.rate = self.sheet_subs = None
+        self.cue_cache, self.cue_jobs = {}, set()
         if video:
             pictures.append((poster, info.get("thumb")))
             self.choices["video"] = [(k, n, megabytes(v) if v else "") for k, n, v in info["qualities"]]
@@ -691,29 +906,50 @@ class Window(QWidget):
             modes = [("video", "Видео", "Видео")]
             if info.get("audio"):
                 modes.append(("audio", "Звук", "Только звук"))
-                m4a = info.get("audio_size")
-                mp3 = duration * 30000 if duration else 0  # MP3 V0 ≈ 240 кбит/с
-                self.choices["audio"] = [
-                    ("mp3", "MP3", "≈ " + megabytes(mp3) if mp3 else ""),
-                    ("m4a", "M4A", megabytes(m4a) if m4a else "")]
-                self.picked["audio"] = 0
+                keys = [k for k, _ in engine.AUDIO_FORMATS]
+                saved = self.settings.get("audio_format")
+                self.choices["audio"] = [(k, n, "") for k, n in engine.AUDIO_FORMATS]
+                self.picked["audio"] = keys.index(saved if saved in keys else "mp3")
             if info.get("thumb"):
                 modes.append(("thumb", "Обложка", "Обложка"))
                 self.choices["thumb"] = [("thumb", "JPG", "картинка")]
                 self.picked["thumb"] = 0
+            tracks = info.get("subs") or []
+            if tracks:  # перед обложкой; без дорожек кнопки нет вовсе
+                spot = next((i for i, m in enumerate(modes) if m[0] == "thumb"), len(modes))
+                modes.insert(spot, ("subs", "Субтитры", "Субтитры"))
             self.mode_row = ModeRow(modes, self.choose)
             self.tiles = self.mode_row.buttons
             box.addWidget(self.mode_row)
             box.addStretch()
             self.gauge = Gauge()
             self.gauge.changed.connect(self.level_picked)
-            box.addWidget(self.gauge, 20, Qt.AlignHCenter)
+            self.rate = RateGauge()
+            self.rate.setMinimumHeight(200)
+            self.rate.changed.connect(self.rate_picked)
+            tubes = QHBoxLayout()
+            tubes.setSpacing(0)
+            tubes.addStretch()
+            tubes.addWidget(self.gauge)
+            tubes.addWidget(self.rate)
+            tubes.addStretch()
+            box.addLayout(tubes, 20)
             box.addStretch()
             self.weight = label("", "weight")
             self.weight.setAlignment(Qt.AlignCenter)
             self.weight.setFixedHeight(58)
             self.weight.setTextFormat(Qt.RichText)
             box.addWidget(self.weight)
+            if tracks:
+                self.sheet_subs = Sheet(tracks)
+                self.sheet_subs.language.connect(self.sub_language)
+                self.sheet_subs.format.connect(self.sub_format)
+                saved = self.settings.get("sub_lang")
+                self.sheet_subs.set_language(next(
+                    (t["code"] for t in tracks if subs.base(t["code"]) == saved),
+                    tracks[0]["code"]))
+                self.sheet_subs.hide()
+                box.insertWidget(box.count() - 1, self.sheet_subs, 100)
         else:
             pictures.append((poster, next((i["url"] for i in info["items"] if i["url"]), None)))
             profile = info.get("profile")
@@ -797,6 +1033,7 @@ class Window(QWidget):
                                 self.choose)
         self.tiles = self.mode_row.buttons
         side.addWidget(self.mode_row)
+        self.rate = None
         self.gauge = Flask()
         self.gauge.changed.connect(self.level_picked)
         side.addWidget(self.gauge, 0, Qt.AlignHCenter)
@@ -832,14 +1069,18 @@ class Window(QWidget):
         running = self.running_list()
         action = "video"
         preferred = self.settings.get("quality")
+        saved = self.settings.get("audio_format")
+        keys = [c[0] for c in self.choices["audio"]]
+        self.picked["audio"] = keys.index(saved) if saved in keys else 0
         if running:
             preferred = running.quality
             for row in self.videos.rows:
                 row.on = row.item["n"] in running.items
         for name, choices in self.choices.items():
             keys = [c[0] for c in choices]
-            if preferred in keys:
-                self.picked[name] = keys.index(preferred)
+            wanted = engine.split_audio(preferred)[0] or preferred
+            if wanted in keys:
+                self.picked[name] = keys.index(wanted)
                 action = name if running else action
         self.choose(action)
         columns.activate()
@@ -1137,11 +1378,91 @@ class Window(QWidget):
         self.picked[self.action] = index
         if self.action == "video":
             self.set_option("quality", self.choices["video"][index][0])
+        if self.action == "audio":
+            self.set_option("audio_format", self.choices["audio"][index][0])
         self.choose(self.action)
+
+    # --- субтитры --------------------------------------------------------
+    def sub_kind(self):
+        kind = self.settings.get("sub_format")
+        return kind if kind in dict(subs.FORMATS) else "srt"
+
+    def sub_language(self, code):
+        self.sheet_subs.set_language(code)
+        self.set_option("sub_lang", subs.base(code))
+        self.choose("subs")
+
+    def sub_format(self, kind):
+        self.set_option("sub_format", kind)
+        self.choose("subs")
+
+    def show_subs(self, on):
+        """Лист занимает место колб и веса."""
+        sheet = self.sheet_subs
+        if not sheet:
+            return
+        for item in (self.gauge, self.weight):
+            item.setVisible(not on)
+        if on:
+            self.rate.drop()
+        sheet.setVisible(on)
+        if not on:
+            return
+        paper, track = sheet.paper, sheet.track()
+        paper.pix = self.poster.pix
+        paper.set_format(self.sub_kind())
+        code = track["code"]
+        cues = self.cue_cache.get((self.info["url"], code))
+        if (paper.title, paper.cues) != (track["name"], cues) or cues is None:
+            paper.set_text(track["name"], cues)
+        if cues is None and (self.info["url"], code) not in self.cue_jobs:
+            self.load_cues(track)
+
+    def load_cues(self, track):
+        key = (self.info["url"], track["code"])
+        self.cue_jobs.add(key)
+        visit, settings, headers = self.visit, dict(self.settings), self.info.get("headers")
+
+        def work():
+            cues = engine.fetch_subtitles(track["url"], headers, settings)
+            self.bridge.cues.emit(visit, track["code"], cues)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_cues(self, visit, code, cues):
+        if visit != self.visit or not self.info:
+            return
+        key = (self.info["url"], code)
+        self.cue_jobs.discard(key)
+        self.cue_cache[key] = cues
+        sheet = self.sheet_subs
+        try:
+            if sheet and self.action == "subs" and sheet.code == code:
+                sheet.paper.set_text(sheet.track()["name"], cues)
+        except RuntimeError:  # окно уже закрыто
+            pass
+
+    def audio_quality(self, name):
+        """Формат вместе с запомненным для него битрейтом."""
+        return engine.join_audio(name, self.settings.get(f"{name}_rate", ""))
+
+    def rates_of(self, name):
+        rates = engine.AUDIO_RATES.get(name, [])
+        saved = self.settings.get(f"{name}_rate", engine.RATE_DEFAULT.get(name))
+        if saved not in rates:
+            saved = engine.RATE_DEFAULT.get(name)
+        return rates, rates.index(saved) if rates else 0
+
+    def rate_picked(self, index):
+        name = self.choices["audio"][self.picked["audio"]][0]
+        self.set_option(f"{name}_rate", engine.AUDIO_RATES[name][index])
+        self.choose("audio")
 
     def on_image(self, picture, data):
         try:
             picture.load(data)
+            if picture is self.poster and self.sheet_subs:
+                self.sheet_subs.paper.pix = picture.pix
             self.late_cover(picture)
             self.show_size(picture, data)
         except RuntimeError:  # окно уже закрыто
@@ -1164,10 +1485,23 @@ class Window(QWidget):
         if self.videos:
             quality, name, _ = self.choices[self.action][self.picked[self.action]]
             items = [v["n"] for v in self.videos.chosen()]
+            if self.action == "audio":
+                quality = self.audio_quality(quality)
+                name = audio_title(quality)
             title = f"{len(items)} {plural(len(items))} · {name}"
             return quality, items, title, f"list:{quality}:" + ",".join(map(str, items))
+        if self.action == "subs":
+            kind, code = self.sub_kind(), self.sheet_subs.code
+            language = subs.base(code).upper()
+            title = (f"Видео с субтитрами {language}" if kind == "in" else
+                     f"Субтитры {language} · {dict(subs.FORMATS)[kind]}")
+            quality = f"sub:{kind}:{code}"
+            return quality, [], title, quality
         if self.action != "photos":
             quality, name, _ = self.choices[self.action][self.picked[self.action]]
+            if self.action == "audio":
+                quality = self.audio_quality(quality)
+                name = audio_title(quality)
             title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": "Обложка"}[self.action]
             return quality, [], title, quality
         items = [p.index for p in self.pictures if p.isChecked()]
@@ -1182,17 +1516,36 @@ class Window(QWidget):
             self.mode_row.select(action)
         if self.videos:  # вес зависит от отмеченных роликов
             seconds = sum(v["duration"] for v in self.videos.chosen())
-            self.choices[action] = [(k, n, weight(k, seconds))
+            self.choices[action] = [(k, n, weight(
+                self.audio_quality(k) if action == "audio" else k, seconds))
                                     for k, n, _ in self.choices[action]]
+        if self.rate:  # битрейт есть только у MP3 и M4A
+            name = (self.choices["audio"][self.picked["audio"]][0]
+                    if action == "audio" else "")
+            rates, spot = self.rates_of(name)
+            if rates:
+                names = [{"v0": "V0", "auto": "Авто"}.get(r, r) for r in rates]
+                if self.rate.names != names or self.rate.index != spot or not self.rate.level:
+                    self.rate.set_levels(names, spot)
+            self.rate.reveal(bool(rates))
+            self.gauge.setFixedWidth(264 if action == "audio" else 310)
         if self.gauge and action in self.choices:
             index = self.picked[action]
             names = [c[1] for c in self.choices[action]]
             if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
                 self.gauge.set_levels(names, index, [c[2] for c in self.choices[action]])
-            self.gauge.sizes = [c[2] for c in self.choices[action]]
+            # у звука вес виден только крупно: рядом с колбой вторая
+            beside = self.rate and action == "audio"
+            self.gauge.sizes = [] if beside else [c[2] for c in self.choices[action]]
+            self.gauge.notes = [AUDIO_NOTES[c[0]] for c in self.choices[action]] if beside else []
             self.gauge.update()
             if self.weight:
                 size = self.choices[action][index][2]
+                if action == "audio":
+                    quality = self.audio_quality(self.choices[action][index][0])
+                    heavy = engine.audio_size(quality, self.info.get("duration"),
+                                              self.info.get("audio_size"))
+                    size = ("≈ " + megabytes(heavy)) if heavy else ""
                 self.weight.setText(big_size(size) if size else "вес неизвестен")
                 restyle(self.weight, "weight" if size else "muted")
         if action == "photos":
@@ -1206,6 +1559,7 @@ class Window(QWidget):
             same = self.running_list() or same
         self.current = same
         self.sync()
+        self.show_subs(action == "subs")
         if switched:
             self.appear()
 
@@ -1269,7 +1623,17 @@ class Window(QWidget):
         self.act.setEnabled(True)
         if task is None:
             text = {"video": "Скачать видео", "audio": "Скачать звук", "thumb": "Скачать обложку",
+                    "subs": "Скачать субтитры",
                     "photos": f"Скачать выбранные: {len(items)}"}[self.action]
+            if self.action == "subs":
+                kind, code = subs.split_quality(quality)
+                language = subs.base(code).upper()
+                name = "текст" if kind == "txt" else dict(subs.FORMATS)[kind]
+                text = (f"Скачать видео с субтитрами · {language}" if kind == "in" else
+                        f"Скачать {name} · {language}")
+            if self.action == "audio":
+                title = audio_title(quality)
+                text = "Скачать " + ("оригинал" if quality == "orig" else title)
             if self.action == "photos" and not items:
                 text = "Выбери хотя бы один файл" if self.pictures else "Тут нечего скачивать"
                 self.act.setEnabled(False)
@@ -1289,8 +1653,9 @@ class Window(QWidget):
             if task is None or task.status != "run":
                 self.act.setToolTip("")
         done = bool(task and task.status == "done")
-        if self.gauge:
-            self.gauge.done = done
+        for tube in (self.gauge, self.rate):
+            if tube:
+                tube.done = done
         self.open_btn.setVisible(done)
         self.dir_btn.setVisible(done)
         self.new_btn.setVisible(bool(task))
@@ -1400,6 +1765,7 @@ class Window(QWidget):
         self.update()
         self.input.clear()
         self.error.setText("")
+        self.smart_rest()
         self.drop_y, self.drop_scale = 0.0, 1.0
         if was_sheet and panel:
             self.reveal.stop()
@@ -1411,7 +1777,8 @@ class Window(QWidget):
         animate(self, 0.0, 1.0, 600, lambda v: setattr(self, "drop_scale", v), QEasingCurve.OutBack)
         self.home_to(1)
         self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
-        self.phrase.show_text(PHRASES[self.phrase_index])
+        if not self.settings.get("smart"):
+            self.phrase.show_text(PHRASES[self.phrase_index])
         self.input.setFocus()
 
     def escape(self):
@@ -1439,6 +1806,8 @@ class Window(QWidget):
                 self.drawer.touch(task)
             if task is self.current:
                 self.sync()
+            if task is self.smart_task and self.state == "home":
+                self.smart_sync()
 
         task.changed.connect(changed)
         return task
@@ -1706,6 +2075,8 @@ class Window(QWidget):
 
     def set_option(self, key, value):
         self.settings[key] = value
+        if key == "folder" and hasattr(self, "field"):
+            QTimer.singleShot(0, lambda: self.field.show_preset(self.settings))
         try:
             store.save_settings(self.settings)
         except OSError:

@@ -43,9 +43,11 @@ def remaining(seconds):
 
 
 def kind_of(task):
+    if task.key.startswith("sub:"):
+        return "video" if task.key.startswith("sub:in:") else "text"
     if task.key.startswith("photos") or task.key == "thumb":
         return "photo"
-    if task.key in ("mp3", "m4a"):
+    if task.key.partition("-")[0] in ("orig", "mp3", "m4a", "flac", "wav"):
         return "audio"
     suffix = Path(task.files[0]).suffix.lower() if task.files else ""
     return "photo" if suffix in PHOTO else "audio" if suffix in AUDIO else "video"
@@ -133,7 +135,7 @@ def draw_cover(p, rect, task):
         p.fillRect(rect, gradient)
         p.setPen(QColor("white"))
         p.setFont(font(17))
-        p.drawText(rect, Qt.AlignCenter, {"video": "▶", "audio": "♪", "photo": "▣"}[kind_of(task)])
+        p.drawText(rect, Qt.AlignCenter, {"video": "▶", "audio": "♪", "photo": "▣", "text": "≡"}[kind_of(task)])
     else:
         scale = max(rect.width() / pix.width(), rect.height() / pix.height())
         w, h = pix.width() * scale, pix.height() * scale

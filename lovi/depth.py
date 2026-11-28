@@ -84,6 +84,12 @@ def icon_path(name) -> QPainterPath:
         p.addRoundedRect(QRectF(3, 5, 18, 14), 2.5, 2.5)
         line((4, 16.5), (9, 11.5), (13.5, 16), (16.5, 13), (20.5, 17))
         p.addEllipse(QPointF(15.5, 9.3), 1.1, 1.1)
+    elif name == "subs":
+        p.addRoundedRect(QRectF(3, 5, 18, 14), 3.5, 3.5)
+        line((7, 11.5), (11, 11.5))
+        line((14, 11.5), (17, 11.5))
+        line((7, 15), (9, 15))
+        line((12, 15), (17, 15))
     elif name == "close":
         line((6.5, 6.5), (17.5, 17.5))
         line((17.5, 6.5), (6.5, 17.5))
@@ -274,11 +280,14 @@ class ModeButton(QAbstractButton):
                                 for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])))
         face = font(14)
         wide = QFontMetricsF(face).horizontalAdvance(self.text())
-        left = (self.width() - 18 - 7 - wide) / 2
+        icon = self.width() >= wide + 36  # в узком ряду остаётся только подпись
+        left = (self.width() - 18 - 7 - wide) / 2 if icon else (self.width() - wide) / 2 - 25
         p.setFont(face)
         p.setPen(ink)
         p.drawText(QRectF(left + 25, 0, wide + 2, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
                    self.text())
+        if not icon:
+            return
         grow = 1 + .18 * math.sin(math.pi * self.heat)
         p.translate(left + 9, self.height() / 2)
         p.scale(18 / 24 * grow, 18 / 24 * grow)
@@ -305,9 +314,11 @@ class ModeRow(QWidget):
         self.anim = None
 
     def resizeEvent(self, _):
-        left = (self.width() - ModeButton.WIDTH * len(self.buttons)) // 2
+        cell = min(ModeButton.WIDTH, (self.width() - 8) // len(self.buttons))
+        left = (self.width() - cell * len(self.buttons)) // 2
         for i, item in enumerate(self.buttons.values()):
-            item.move(left + ModeButton.WIDTH * i, 4)
+            item.setFixedWidth(cell)
+            item.move(left + cell * i, 4)
 
     def select(self, key):
         for name, item in self.buttons.items():
@@ -356,7 +367,7 @@ class ModeRow(QWidget):
         if self.current is None:
             return
         low, high = sorted((self.head, self.tail))
-        step = ModeButton.WIDTH
+        step = spots[0].width()
         thin = min(10.0, (high - low) * 14)  # растянутая капля становится тоньше
         blob = QRectF(spots[0].x() + step * low, 4 + thin / 2,
                       step * (high - low) + step, ModeButton.HEIGHT - thin)
@@ -378,6 +389,7 @@ class Gauge(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Качество")
         self.names, self.sizes, self.index, self.done = [], [], 0, False
+        self.notes = []  # пояснение под выбранной строкой
         self.keyed = False  # рамка фокуса только для клавиатуры
         self.level = 0.0
         self.appear = 1.0  # проявление подписей после смены действия
@@ -482,3 +494,98 @@ class Gauge(QWidget):
                 p.setFont(font(12, False))
                 p.setPen(QColor(T["mu"]))
                 p.drawText(QPointF(x, base), self.sizes[i])
+            if on and i < len(self.notes):
+                p.setFont(font(11, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QPointF(138 + 16 * (1 - shown), base + 16), self.notes[i])
+
+
+class RateGauge(Gauge):
+    """Вторая колба: битрейт. Выезжает только там, где есть что настраивать."""
+    WIDE = 160
+
+    def __init__(self):
+        super().__init__()
+        self.shown = 0.0  # 0 — спрятана, 1 — выехала целиком
+        self.slide = None
+        self.setAccessibleName("Битрейт")
+        self.setFixedWidth(0)
+        self.hide()
+
+    def target(self):
+        count = len(self.names)
+        return .92 if count < 2 else .92 - self.index * (.66 / (count - 1))
+
+    def reveal(self, on):
+        goal = 1.0 if on else 0.0
+        if self.slide:
+            if self.slide.endValue() == goal:
+                return
+            self.slide.stop()
+        elif self.shown == goal:
+            return
+        if on:
+            self.show()
+        self.slide = QVariantAnimation(self)
+        self.slide.setStartValue(float(self.shown))
+        self.slide.setEndValue(goal)
+        self.slide.setDuration(560)
+        self.slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self._slide)
+        self.slide.start()
+
+    def drop(self):
+        """Убирает сразу, без выезда: на её место встаёт лист субтитров."""
+        if self.slide:
+            self.slide.stop()
+            self.slide = None
+        self._slide(0.0)
+
+    def _slide(self, value):
+        self.shown = value
+        self.setFixedWidth(round(self.WIDE * value))
+        self.setVisible(value > 0)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setOpacity(self.shown)
+        p.translate((1 - self.shown) * 36, 0)
+        height = self.height()
+        tube = QRectF(10, 1, 66, height - 2)
+        shape = QPainterPath()
+        shape.addRoundedRect(tube, 33, 33)
+        p.fillPath(shape, QColor(T["card"]))
+        p.save()
+        p.setClipPath(shape)
+        t = time.monotonic()
+        top = tube.bottom() - tube.height() * self.level
+        for shift, alpha in ((2.1, 110), (0.0, 255)):
+            wave = QPainterPath(QPointF(tube.left(), tube.bottom()))
+            for step in range(0, 18):
+                x = tube.left() + step * 4
+                wave.lineTo(x, top + math.sin(step * .33 + t * 3 + shift + 1.7) * 4.5
+                            - (5 if shift else 0))
+            wave.lineTo(tube.right(), tube.bottom())
+            color = QColor(T["ok" if self.done else "ac"])
+            color.setAlpha(alpha)
+            p.fillPath(wave, color)
+        p.restore()
+        if self.hasFocus() and self.keyed:
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(shape)
+        for i, name in enumerate(self.names):
+            on = i == self.index
+            band = height / len(self.names)
+            base = (i + .5) * band + (5 if on else 5)
+            p.setFont(font(22 if on else 15, on))
+            p.setPen(QColor(T["fg" if on else "mu"]))
+            p.drawText(QPointF(90, base), name)
+            if on:
+                note = "переменный" if name == "V0" else "без пережатия" if name == "Авто" else "кбит/с"
+                p.setFont(font(11, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QPointF(90, base + 16), note)
+

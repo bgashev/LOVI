@@ -13,9 +13,11 @@ from .widgets import T, animate
 
 ROW = 64
 # примерный вес секунды в байтах: в списке плейлиста точных размеров нет
-RATES = {"best": 800e3, "1080": 500e3, "720": 270e3, "480": 140e3, "mp3": 30e3, "m4a": 16e3}
+RATES = {"best": 800e3, "1080": 500e3, "720": 270e3, "480": 140e3, "mp3": 30e3, "m4a": 16e3,
+         "orig": 17e3, "flac": 112e3, "wav": 192e3}
 VIDEO = [("best", "Максимум"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")]
-AUDIO = [("mp3", "MP3"), ("m4a", "M4A")]
+AUDIO = [("mp3", "MP3"), ("m4a", "M4A"), ("orig", "Ориг."), ("flac", "FLAC"),
+         ("wav", "WAV")]
 
 
 def plural(count, one="ролик", few="ролика", many="роликов"):
@@ -33,7 +35,9 @@ def clock(seconds):
 
 
 def weight(quality, seconds):
-    value = RATES.get(quality, 0) * seconds / 1048576
+    name, _, rate = quality.partition("-")
+    per_second = int(rate) * 125 if rate.isdigit() else RATES.get(name, 0)
+    value = per_second * seconds / 1048576
     if not value:
         return ""
     if value >= 1000:
@@ -419,7 +423,7 @@ class Flask(Gauge):
                 span = (self.WIDE - 20) / count
                 box = QRectF(6 + (count - 1 - i) * span - 4, 0, span + 8, self.HIGH)
                 size = self.sizes[i].removeprefix("≈ ") if i < len(self.sizes) else ""
-                p.setFont(font(13 if on else 12, on))
+                p.setFont(font((13 if on else 12) - (count > 3), on))
                 p.setPen(QColor(ink or T["fg" if on else "mu"]))
                 p.drawText(box.adjusted(0, 14 if size else 0, 0, -32 if size else 0),
                            Qt.AlignCenter, name)

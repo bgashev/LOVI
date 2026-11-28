@@ -5,12 +5,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import cookiejar
+from . import cookiejar, subs
 
 QUALITIES = [
     ("best", "Максимум"),
@@ -27,6 +28,40 @@ PLATFORMS = {
     "threads.net": "Threads", "threads.com": "Threads", "reddit.com": "Reddit",
     "vimeo.com": "Vimeo", "soundcloud.com": "SoundCloud", "t.me": "Telegram",
 }
+# звук: формат и битрейты (сверху лучшие). Качество в загрузке: "mp3-320", "flac", "orig"
+AUDIO_FORMATS = [("orig", "Оригинал"), ("mp3", "MP3"), ("m4a", "M4A"),
+                 ("flac", "FLAC"), ("wav", "WAV")]
+AUDIO_RATES = {"mp3": ["320", "256", "v0", "192", "128"],
+               "m4a": ["auto", "256", "192", "128"]}
+RATE_DEFAULT = {"mp3": "v0", "m4a": "auto"}  # прежнее поведение MP3 и M4A
+KBPS = {"mp3-v0": 240, "mp3": 240, "flac": 900, "wav": 1536}
+
+
+def split_audio(quality):
+    """(формат, битрейт) из строки качества; не звук даёт ("", "")."""
+    name, _, rate = str(quality).partition("-")
+    if name not in dict(AUDIO_FORMATS):
+        return "", ""
+    return name, rate or RATE_DEFAULT.get(name, "")
+
+
+def join_audio(name, rate=""):
+    """Обратно в строку качества. Настройки по умолчанию пишутся коротко: mp3, m4a."""
+    if name not in AUDIO_RATES or rate not in AUDIO_RATES[name] or rate == RATE_DEFAULT[name]:
+        return name
+    return f"{name}-{rate}"
+
+
+def audio_size(quality, duration, source=0):
+    """Примерный вес в байтах; source — вес родной дорожки. 0, если неизвестен."""
+    name, rate = split_audio(quality)
+    if rate.isdigit():
+        return int(rate) * 125 * (duration or 0)
+    if name == "orig" or name == "m4a":
+        return source
+    return KBPS.get(join_audio(name, rate), KBPS.get(f"{name}-{rate}", 0)) * 125 * (duration or 0)
+
+
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 
@@ -114,7 +149,7 @@ class Job:
     """Одна загрузка. on_update(dict) вызывается из рабочего потока."""
 
     def __init__(self, url, quality, settings, on_update, items=None, playlist=None):
-        self.url, self.quality = url, quality  # best|высота|mp3|m4a|thumb|photos
+        self.url, self.quality = url, quality  # best|высота|звук (см. split_audio)|thumb|photos
         self.items = sorted(items or [])        # номера выбранных фото, с 1
         self.settings = dict(settings)
         self.on_update = on_update
@@ -137,6 +172,8 @@ class Job:
             return self._playlist(folder)
         if self.quality == "photos":
             order = [self._gallery]
+        elif subs.split_quality(self.quality)[0]:
+            order = [self._subtitles]
         else:
             order = [self._video]
         errors = []
@@ -212,7 +249,8 @@ class Job:
     # --- yt-dlp -------------------------------------------------------
     def video_options(self, folder, log, prefix=""):
         suffix = f" {self.quality}p" if self.quality.isdigit() else ""
-        if self.quality in ("mp3", "m4a"):
+        audio, rate = split_audio(self.quality)
+        if audio:
             # своё имя: конвертация не должна задеть уже скачанное видео
             suffix = f" audio-{self.quality}"
         opts = {
@@ -231,10 +269,18 @@ class Job:
         deno = deno_path()
         if deno:
             opts["js_runtimes"] = {"deno": {"path": deno}}
-        if self.quality in ("mp3", "m4a"):
-            opts["format"] = "ba[ext=m4a]/ba/b" if self.quality == "m4a" else "ba/b"
-            opts["postprocessors"] = [{"key": "FFmpegExtractAudio",
-                                       "preferredcodec": self.quality, "preferredquality": "0"}]
+        if audio:
+            if audio == "m4a" and rate == "auto":
+                opts["format"] = "ba[ext=m4a]/ba/b"
+            elif audio == "m4a":  # другой источник, иначе ffmpeg просто скопирует AAC
+                opts["format"] = "ba[ext=webm]/ba/b"
+            else:
+                opts["format"] = "ba/b"
+            opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                # best: дорожка вынимается без перекодирования
+                "preferredcodec": "best" if audio == "orig" else audio,
+                "preferredquality": rate if rate.isdigit() else "0"}]
         elif self.quality == "thumb":
             opts["skip_download"] = True
             opts["writethumbnail"] = True
@@ -253,10 +299,13 @@ class Job:
         opts.update(cookie_options(self.settings))
         return opts
 
-    def _video(self, folder, url=None, prefix=""):
+    def _video(self, folder, url=None, prefix="", suffix=""):
         import yt_dlp
         log = _Log()
-        with yt_dlp.YoutubeDL(self.video_options(folder, log, prefix)) as ydl:
+        options = self.video_options(folder, log, prefix)
+        if suffix:  # своё имя, чтобы не задеть уже скачанное видео
+            options["outtmpl"] = options["outtmpl"].replace(".%(ext)s", f"{suffix}.%(ext)s")
+        with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url or self.url, download=True)
         if self.quality == "thumb":
             for thumb in (info or {}).get("thumbnails") or []:
@@ -270,6 +319,82 @@ class Job:
                 path = part.get("filepath")
                 if path and os.path.isfile(path):
                     self.files.append(path)
+
+    # --- субтитры -----------------------------------------------------
+    def _subtitles(self, folder):
+        """Файл субтитров или видео с дорожкой внутри."""
+        kind, code = subs.split_quality(self.quality)
+        label = re.sub(r"[^\w-]", "", code) or "sub"
+        if kind == "in":
+            ffmpeg = ffmpeg_path()
+            if not ffmpeg:
+                raise RuntimeError("Для субтитров в видео нужен FFmpeg.")
+        with tempfile.TemporaryDirectory(prefix="lovi-sub-") as temp:
+            cues, name = self._fetch_cues(temp, code)
+            if kind != "in":
+                target = Path(folder) / f"{name}.{label}.{kind}"
+                # BOM: монтажные программы и Блокнот иначе путают кириллицу
+                target.write_text(subs.render(cues, kind), newline="\n",
+                                  encoding="utf-8" if kind == "vtt" else "utf-8-sig")
+                self.files = [str(target)]
+                return
+            track = Path(temp) / "track.srt"
+            track.write_text(subs.render(cues, "srt"), encoding="utf-8")
+            wanted, self.quality = self.quality, str(self.settings.get("quality") or "best")
+            try:
+                self._video(folder, suffix=f" sub-{label}")
+            finally:
+                self.quality = wanted
+            if not self.files:
+                return
+            self.on_update({"state": "Вшиваю субтитры", "detail": ""})
+            video = Path(self.files[0])
+            mp4 = video.suffix.lower() in (".mp4", ".m4v", ".mov")
+            result = video if mp4 else video.with_suffix(".mkv")
+            made = video.with_name(f"{video.stem}.lovi-tmp{result.suffix}")
+            command = [ffmpeg, "-y", "-loglevel", "error", "-i", str(video), "-i", str(track),
+                       "-map", "0:v?", "-map", "0:a?", "-map", "1:0", "-c", "copy",
+                       "-c:s", "mov_text" if mp4 else "srt", "-metadata:s:s:0",
+                       f"language={subs.ISO3.get(subs.base(code), 'und')}",
+                       "-disposition:s:0", "default", str(made)]
+            try:
+                self._proc = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if self.cancel.is_set():
+                    self._proc.kill()
+                error = self._proc.communicate()[1]
+                if self.cancel.is_set():
+                    raise Cancelled()
+                if self._proc.returncode:
+                    raise RuntimeError("Не получилось вшить субтитры: "
+                                       + error.decode("utf-8", "replace")[-200:])
+                os.replace(made, result)
+            finally:
+                made.unlink(missing_ok=True)
+            if result != video:
+                video.unlink(missing_ok=True)
+            self.files = [str(result)]
+
+    def _fetch_cues(self, temp, code):
+        """Скачивает дорожку во временную папку: (реплики, имя ролика для файла)."""
+        import yt_dlp
+        opts = self.video_options(temp, _Log())
+        opts.update({"skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
+                     "subtitleslangs": [re.escape(code)], "subtitlesformat": "vtt/srt/best",
+                     "outtmpl": os.path.join(temp.replace("%", "%%"),
+                                             "%(title).80B [%(id).40B].%(ext)s")})
+        opts.pop("postprocessors", None)
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(self.url, download=True)
+        entry = ((info or {}).get("requested_subtitles") or {}).get(code) or {}
+        path = entry.get("filepath")
+        if not path or not os.path.isfile(path):
+            raise RuntimeError("Субтитры на этом языке получить не удалось.")
+        cues = subs.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+        if not cues:
+            raise RuntimeError("В субтитрах пусто.")
+        return cues, Path(path).name[:-len(f".{code}.{entry.get('ext', 'vtt')}")]
 
     def _progress(self, data):
         if self.cancel.is_set():
@@ -631,7 +756,9 @@ def probe_video(url, settings) -> dict:
         raise RuntimeError("Это подборка. Дай ссылку на один пост или видео.")
     if str(info.get("ext", "")).lower() in IMAGE_EXT:
         raise RuntimeError("это картинка")
-    return describe_video(url, info)
+    found = describe_video(url, info)
+    found["subs"] = subs.tracks(info)
+    return found
 
 
 def describe_video(url, info) -> dict:
@@ -716,6 +843,24 @@ def probe_photos(url, settings) -> dict:
         raise RuntimeError("это одно видео")
     return {"kind": "photo", "url": url, "title": title or platform_of(url), "items": items,
             "headers": {}}
+
+
+def fetch_subtitles(url, headers, settings) -> list:
+    """Реплики для листа в окне действий. Пустой список, если не вышло."""
+    if not url or urlparse(url).scheme not in ("http", "https"):
+        return []
+    try:
+        import yt_dlp
+        from yt_dlp.networking import Request
+        opts = {"quiet": True, "no_warnings": True, "logger": _Log(), "socket_timeout": 20}
+        opts.update(cookie_options(settings))
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            data = ydl.urlopen(Request(url, headers=headers or {})).read(subs.LIMIT + 1)
+        if len(data) > subs.LIMIT:
+            return []
+        return subs.parse(data.decode("utf-8", "replace"))
+    except Exception:
+        return []
 
 
 def fetch_image(url, headers=None) -> bytes:
