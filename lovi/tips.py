@@ -2,7 +2,7 @@
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt,
                             QTimer, QVariantAnimation)
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from .parts import font
 from .widgets import T
@@ -88,7 +88,7 @@ class Tip(QWidget):
         try:
             source = self.source
             under = source.rect().contains(source.mapFromGlobal(QCursor.pos()))
-            if source.isVisible() and under:
+            if source.isVisible() and under and source.window().isActiveWindow():
                 return
         except RuntimeError:  # кнопку уже удалили
             pass
@@ -114,28 +114,41 @@ class Tip(QWidget):
 
 
 class Tips(QObject):
-    """Перехватывает системные подсказки всех виджетов программы."""
+    """Подменяет системные подсказки.
 
-    HIDE = (QEvent.MouseButtonPress, QEvent.Wheel, QEvent.KeyPress, QEvent.ApplicationDeactivate)
+    Фильтр ставится только на те виджеты с подсказкой, над которыми побывал курсор.
+    Фильтр на всё приложение ронял программу на Mac при открытии встроенного браузера."""
+
+    HIDE = (QEvent.MouseButtonPress, QEvent.Wheel, QEvent.KeyPress, QEvent.Leave, QEvent.Hide)
 
     def __init__(self, app):
         super().__init__(app)
         self.tip = None
+        self.look = QTimer(self)  # системная подсказка ждёт дольше: успеваем раньше неё
+        self.look.setInterval(120)
+        self.look.timeout.connect(self.scan)
+        self.look.start()
+
+    def scan(self):
+        self.attach(QApplication.widgetAt(QCursor.pos()))
+
+    def attach(self, widget):
+        while widget is not None:
+            if widget.toolTip():
+                widget.installEventFilter(self)  # повторная установка не дублирует фильтр
+            widget = widget.parentWidget()
 
     def eventFilter(self, obj, event):
         kind = event.type()
-        if kind == QEvent.ToolTip and obj.isWidgetType() and obj.toolTip():
+        if kind == QEvent.ToolTip and obj.toolTip():
             if obj.window().isActiveWindow():
                 self.tip = self.tip or Tip()
                 self.tip.popup(obj, obj.toolTip())
             return True
-        if self.tip and self.tip.source is not None:
-            if kind in self.HIDE or (obj is self.tip.source and kind in (QEvent.Leave, QEvent.Hide)):
-                self.tip.vanish()
+        if self.tip and obj is self.tip.source and kind in self.HIDE:
+            self.tip.vanish()
         return False
 
 
 def install(app):
-    tips = Tips(app)
-    app.installEventFilter(tips)
-    return tips
+    return Tips(app)
