@@ -1,9 +1,15 @@
 """«Остров»: переключатель разделов внизу главного экрана.
 
-В покое это маленькая капсула с названием раздела. Под курсором она растягивается
-гармошкой, и пункты разъезжаются из середины. Когда над окном держат файл, остров
-расходится на две цели: «Конвертировать» и «Сжать»."""
+В покое это маленькая капсула с названием раздела. Под курсором она раскрывается,
+а оранжевая точка вырастает в пилюлю выбранного пункта и перетекает между разделами.
+Когда над окном держат файл, остров расходится на две цели: «Конвертировать» и «Сжать».
+
+Движение считают пружины: прерванная анимация продолжается с той же скоростью.
+Пункты и цели ловят курсор по конечным местам, а виджет меняет размер только дважды:
+перед раскрытием и после того, как всё успокоилось."""
+import math
 import os
+import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
@@ -17,8 +23,10 @@ LOADER, CONVERTER, COMPRESSOR = range(3)
 NAMES = ("Загрузчик", "Конвертер", "Компрессор")
 GLYPHS = ("down", "swap", "pack")
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
-REST, OPEN, ZONE = (176, 44), (372, 52), (164, 52)
-STEP, APART = 120, 88   # шаг пунктов и разлёт целей от середины
+REST, ZONE = (176, 44), (164, 52)
+TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины
+EDGE, GAP, ITEM = 5, 4, 42  # поле вокруг пунктов, просвет между ними и их высота
+INTENT, LINGER, CHOSEN = 70, 340, 500  # мс: до раскрытия, до закрытия, после выбора
 PAD, BOTTOM = 18, 20    # поле под тень и отступ от низа окна
 
 # значки в клетке 24×24
@@ -60,6 +68,29 @@ def clamp(value):
     return min(max(value, 0.0), 1.0)
 
 
+class Spring:
+    def __init__(self, value=0.0, stiff=500.0, damp=45.0):
+        self.x = self.to = float(value)
+        self.v, self.stiff, self.damp = 0.0, stiff, damp
+
+    def snap(self, value=None):
+        self.to = self.to if value is None else float(value)
+        self.x, self.v = self.to, 0.0
+
+    @property
+    def resting(self):
+        return self.x == self.to and not self.v
+
+    def step(self, passed):
+        count = max(1, math.ceil(passed / .004))
+        h = passed / count
+        for _ in range(count):
+            self.v += (self.stiff * (self.to - self.x) - self.damp * self.v) * h
+            self.x += self.v * h
+        if abs(self.to - self.x) < .002 and abs(self.v) < .03:
+            self.snap()
+
+
 class Island(QWidget):
     picked = Signal(int)
 
@@ -69,39 +100,72 @@ class Island(QWidget):
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("Разделы LOVI")
         self.current = LOADER
-        self.open = self.hunt = 0.0      # 0..1, у пружины может чуть перелетать
         self.opened = self.hunting = False
         self.over = -1                   # пункт или цель под курсором
-        self.glow = [0.0, 0.0, 0.0]      # подсветка под курсором
         self.cool = False                # после выбора не раскрываться, пока не увели мышь
-        self.anims = {}
+        self.mouse = QPointF(-1, -1)
         self.area = (parent.width(), parent.height(), 1.0)
+        measure = QFontMetricsF(font(13))
+        self.words = [measure.horizontalAdvance(name) for name in NAMES]
+        self.widths = [round(word + 25 + 32) for word in self.words]
+        self.wide = sum(self.widths) + 2 * GAP + 2 * EDGE
+        self.spread = Spring(0, 260, 22)         # раскрытие
+        self.hunter = Spring(0, 300, 25)         # разлёт на цели
+        self.left, self.right = Spring(), Spring()   # края пилюли выбранного
+        self.hover_at, self.hover_on = Spring(0, 600, 48), Spring()
+        self.press = Spring(0, 700, 24)
+        self.glows = [Spring(), Spring(), Spring()]  # подсветка под курсором
+        for spring, value in zip((self.left, self.right), self.slot_edges(self.current)):
+            spring.snap(value)
+        self.frames = QTimer(self)
+        self.frames.setTimerType(Qt.PreciseTimer)
+        self.frames.timeout.connect(self.tick)
+        self.stamp = 0.0
+        self.opener = QTimer(self)
+        self.opener.setSingleShot(True)
+        self.opener.timeout.connect(self.open_under_mouse)
         self.closer = QTimer(self)
         self.closer.setSingleShot(True)
         self.closer.timeout.connect(lambda: self.set_open(False))
 
     # --- состояния -------------------------------------------------------
-    def tween(self, key, start, end, ms, apply, spring=0.0):
-        halt(self.anims.get(key))
-        curve = QEasingCurve(QEasingCurve.OutBack if spring else QEasingCurve.OutCubic)
-        if spring:
-            curve.setOvershoot(spring)
+    open = property(lambda self: self.spread.x)    # 0..1
+    hunt = property(lambda self: self.hunter.x)    # 0..1, у пружины может чуть перелетать
+    glow = property(lambda self: [spring.x for spring in self.glows])
 
-        def step(value):
-            apply(value)
-            self.fit()
+    def springs(self):
+        return (self.spread, self.hunter, self.left, self.right, self.hover_at,
+                self.hover_on, self.press, *self.glows)
 
-        self.anims[key] = animate(self, float(start), float(end), ms, step, curve)
+    def run(self):
+        if not self.frames.isActive():
+            self.stamp = time.monotonic()
+            self.frames.start(15)
+        self.fit()
+
+    def tick(self):
+        now = time.monotonic()
+        passed, self.stamp = min(now - self.stamp, .05), now
+        for spring in self.springs():
+            spring.step(passed)
+        if all(spring.resting for spring in self.springs()):
+            self.frames.stop()
+        self.fit()
 
     def set_open(self, value):
         self.closer.stop()
+        self.opener.stop()
         if value == self.opened:
             return
         self.opened = value
         if not value:
             self.hover(-1)
-        self.tween("open", self.open, value, 520 if value else 380,
-                   lambda v: setattr(self, "open", v), 1.1 if value else 0.0)
+        self.spread.to = float(value)
+        self.run()
+
+    def open_under_mouse(self):
+        self.set_open(True)
+        self.hover(self.index_at(self.mouse))
 
     def set_hunt(self, value):
         if value == self.hunting:
@@ -110,28 +174,41 @@ class Island(QWidget):
             self.set_open(False)
         self.hunting = value
         self.hover(-1)
-        self.tween("hunt", self.hunt, value, 480 if value else 320,
-                   lambda v: setattr(self, "hunt", v), 1.3 if value else 0.0)
+        self.hunter.to = float(value)
+        self.run()
 
     def set_current(self, index):
-        self.current = index
+        if index != self.current:
+            ahead = index > self.current  # передний край пилюли бежит быстрее заднего
+            for spring, fast in ((self.left, not ahead), (self.right, ahead)):
+                spring.stiff, spring.damp = (620, 42) if fast else (300, 30)
+            self.current = index
+        for spring, value in zip((self.left, self.right), self.slot_edges(index)):
+            spring.to = value
+            if not self.opened and self.open <= 0:
+                spring.snap()
         self.setAccessibleName(f"Разделы LOVI, открыт {NAMES[index]}")
-        self.update()
+        self.run()
 
     def hover(self, index):
+        self.setCursor(Qt.PointingHandCursor if index >= 0 else Qt.ArrowCursor)
         if index == self.over:
             return
         self.over = index
-        for i in range(3):
-            def apply(v, i=i):
-                self.glow[i] = v
-            self.tween(f"glow{i}", self.glow[i], i == index, 220, apply)
-        self.setCursor(Qt.PointingHandCursor if index >= 0 else Qt.ArrowCursor)
+        for i, spring in enumerate(self.glows):
+            spring.to = float(i == index)
+        self.hover_on.to = float(index >= 0 and not self.hunting and index != self.current)
+        if index >= 0:
+            if self.hover_on.x < .05:  # новая подсветка появляется на месте
+                self.hover_at.snap(index)
+            self.hover_at.to = float(index)
+        self.run()
 
     # --- геометрия -------------------------------------------------------
     def body(self):
         """Ширина и высота капсулы сейчас."""
-        return mix(REST[0], OPEN[0], self.open), mix(REST[1], OPEN[1], self.open)
+        k = clamp(self.open)
+        return mix(REST[0], self.wide, k), mix(REST[1], TALL, k)
 
     blocked = False  # конвертер занял весь экран
 
@@ -139,22 +216,25 @@ class Island(QWidget):
         self.area = (width, height, shown)
         self.setVisible(shown > .01 and not self.blocked)
         if shown <= .01:
+            self.opener.stop()
             self.closer.stop()
             self.opened = self.hunting = False
-            self.open = self.hunt = 0.0
+            self.over = -1
+            for spring in (self.spread, self.hunter, self.hover_on, self.press, *self.glows):
+                spring.snap(0)
         self.fit()
 
     def fit(self):
-        """Виджет ровно по капсуле, чтобы не перехватывать клики вокруг неё."""
+        """В покое виджет по капсуле, чтобы не перехватывать клики вокруг; пока что-то
+        происходит, он сразу полного размера и по ходу анимации не дёргается."""
         width, height, shown = self.area
-        w, h = self.body()
-        hunt = clamp(self.hunt)
-        w = max(w, mix(w, 2 * APART + ZONE[0] + 24, hunt))
-        h = max(h, mix(h, ZONE[1], hunt))
-        box_w, box_h = int(w) + 2 * PAD, int(h) + 2 * PAD
+        busy = self.opened or self.hunting or self.open != 0 or self.hunt != 0
+        w = max(self.wide, 2 * APART + ZONE[0] + 24) if busy else REST[0]
+        h = TALL if busy else REST[1]
+        half = math.ceil(w / 2) + PAD
         sink = (1 - shown) * 90
-        self.setGeometry((width - box_w) // 2, int(height - BOTTOM - h - PAD + sink),
-                         box_w, box_h)
+        self.setGeometry(width // 2 - half, int(height - BOTTOM - h - PAD + sink),
+                         2 * half, h + 2 * PAD)
         self.update()
 
     def base(self):
@@ -165,22 +245,27 @@ class Island(QWidget):
         base = self.base()
         return QRectF(base.x() - w / 2, base.y() - h, w, h)
 
-    def item_rect(self, index):
-        base, k = self.base(), clamp(self.open)
-        scale = .6 + .4 * self.open
-        w, h = 118 * scale, 42 * scale
-        cx = base.x() + (index - 1) * STEP * self.open
-        cy = base.y() - mix(REST[1], OPEN[1], k) / 2
-        return QRectF(cx - w / 2, cy - h / 2, w, h)
+    def slot_edges(self, index):
+        """Края пункта относительно середины острова."""
+        left = -self.wide / 2 + EDGE + sum(self.widths[:index]) + GAP * index
+        return left, left + self.widths[index]
 
-    def zone_rect(self, index):
+    def item_rect(self, index):
+        """Место пункта в раскрытом острове; по нему и клики, и рисунок."""
+        left, right = self.slot_edges(index)
+        base = self.base()
+        return QRectF(base.x() + left, base.y() - TALL / 2 - ITEM / 2, right - left, ITEM)
+
+    def zone_rect(self, index, amount=None):
         """Цель для файла: index 0 конвертер, 1 компрессор."""
-        base, w, h = self.base(), self.body()[0], self.body()[1]
+        base, (w, h) = self.base(), self.body()
+        amount = self.hunt if amount is None else amount
+        k, glow = clamp(amount), self.glows[index].x
         side = 1 if index else -1
-        width = mix(w, ZONE[0], clamp(self.hunt)) * (1 + .03 * self.glow[index])
-        height = mix(h, ZONE[1], clamp(self.hunt)) * (1 + .06 * self.glow[index])
-        cx = base.x() + side * APART * self.hunt
-        cy = base.y() - mix(h, ZONE[1], clamp(self.hunt)) / 2
+        width = mix(w, ZONE[0], k) * (1 + .03 * glow)
+        height = mix(h, ZONE[1], k) * (1 + .06 * glow)
+        cx = base.x() + side * APART * amount
+        cy = base.y() - mix(h, ZONE[1], k) / 2
         return QRectF(cx - width / 2, cy - height / 2, width, height)
 
     def zone_at(self, point):
@@ -189,7 +274,7 @@ class Island(QWidget):
             return None
         local = QPointF(point) - QPointF(self.pos())
         for i, (section, _) in enumerate(ZONES):
-            if self.zone_rect(i).adjusted(-6, -16, 6, 16).contains(local):
+            if self.zone_rect(i, 1.0).adjusted(-6, -16, 6, 16).contains(local):
                 return section
         return None
 
@@ -200,45 +285,68 @@ class Island(QWidget):
 
     # --- мышь и клавиши ---------------------------------------------------
     def index_at(self, point):
-        if self.opened and self.open > .5:
-            for i in range(3):
-                if self.item_rect(i).adjusted(0, -4, 0, 4).contains(point):
-                    return i
-        return -1
+        if not self.opened or not QRectF(self.rect()).contains(point):
+            return -1
+        local = point.x() - self.base().x()
+        if abs(local) > self.wide / 2 + 8:
+            return -1
+        for i in range(3):
+            if local < self.slot_edges(i)[1] + GAP / 2:
+                return i
+        return 2
+
+    def on_rest(self, point):
+        base = self.base()
+        rest = QRectF(base.x() - REST[0] / 2, base.y() - REST[1], *REST)
+        return rest.adjusted(-4, -4, 4, 4).contains(point)
+
+    def enterEvent(self, _):
+        self.cool = False
 
     def mouseMoveEvent(self, event):
         if self.hunting:
             return
-        inside = self.shape().adjusted(-4, -4, 4, 4).contains(event.position())
-        if inside:
+        self.mouse = event.position()
+        if self.opened:
             self.closer.stop()
-            if not self.cool:
-                self.set_open(True)
-        elif self.opened and not self.closer.isActive():
-            self.closer.start(240)
-        self.hover(self.index_at(event.position()))
+        elif self.on_rest(self.mouse):
+            if not self.cool and not self.opener.isActive():
+                self.opener.start(INTENT)
+        else:
+            self.cool = False
+            self.opener.stop()
+        index = self.index_at(self.mouse)
+        self.hover(index)
+        if index < 0 and self.on_rest(self.mouse):
+            self.setCursor(Qt.PointingHandCursor)
 
     def leaveEvent(self, _):
         self.cool = False
+        self.opener.stop()
         self.hover(-1)
         if self.opened:
-            self.closer.start(240)
+            self.closer.start(LINGER)
 
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton or not self.shape().contains(event.position()):
+        point = event.position()
+        index = self.index_at(point)
+        if event.button() != Qt.LeftButton or (index < 0 and not self.on_rest(point)):
             return event.ignore()
-        index = self.index_at(event.position())
         if index >= 0:
             self.choose(index)
         else:
             self.cool = False
-            self.set_open(True)
+            self.mouse = point
+            self.open_under_mouse()
 
     def choose(self, index):
         self.cool = True
+        self.press.snap(1)
+        self.press.to = 0.0
         self.set_current(index)
+        self.hover_on.to = 0.0
         self.picked.emit(index)
-        self.closer.start(260)
+        self.closer.start(CHOSEN)
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -253,7 +361,8 @@ class Island(QWidget):
             super().keyPressEvent(event)
 
     def focusOutEvent(self, _):
-        self.set_open(False)
+        if not self.cool:  # после клика даём пилюле доехать, закроет таймер
+            self.set_open(False)
 
     # --- рисунок -----------------------------------------------------------
     def paintEvent(self, _):
@@ -280,33 +389,23 @@ class Island(QWidget):
         p.fillPath(body, QColor(T["fg"]))
         if hunt > .001:
             for i, (section, text) in enumerate(ZONES):
-                rect = self.zone_rect(i)
-                if self.glow[i] > .01:
-                    p.setBrush(faded("ac", self.glow[i]))
+                rect, glow = self.zone_rect(i), self.glows[i].x
+                if glow > .01:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(faded("ac", glow))
                     p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
                 color = QColor(T["on" if self.over == i else "bg"])
                 color.setAlphaF(clamp(hunt * 1.6 - .6))
                 self.caption(p, rect.center(), GLYPHS[section], text, color,
-                             18 * (1 + .3 * self.glow[i]))
-                p.setPen(Qt.NoPen)
-        rest = clamp(1 - self.open * 2.5) * clamp(1 - hunt * 2.5)
+                             18 * (1 + .3 * clamp(glow)))
+        k = clamp(self.open)
+        alpha = clamp(1 - hunt * 2.5)
+        rest = clamp(1 - k * 2.6) * alpha
+        p.setClipPath(body)
         if rest > .01:
             self.paint_rest(p, rest)
-        shown = clamp((self.open - .25) / .6) * (1 - hunt)
-        if shown > .01:
-            p.setClipPath(body)
-            for i in range(3):
-                rect = self.item_rect(i)
-                p.setPen(Qt.NoPen)
-                if i == self.current:
-                    p.setBrush(faded("ac", shown))
-                else:
-                    p.setBrush(faded("bg", .15 * self.glow[i] * shown))
-                p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-                color = faded("on" if i == self.current else "bg", shown)
-                lift = self.glow[i]
-                self.caption(p, rect.center(), GLYPHS[i], NAMES[i], color,
-                             18 * (1 + .18 * lift), -18 * lift)
+        if hunt < .4:
+            self.paint_drop(p, k, alpha)
         if self.hasFocus():
             p.setClipping(False)
             p.setBrush(Qt.NoBrush)
@@ -314,36 +413,80 @@ class Island(QWidget):
             r = self.shape().adjusted(-3, -3, 3, 3)
             p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
-    def caption(self, p, center, kind, text, color, size=18.0, angle=0.0):
+    def rest_parts(self):
+        """Где в покое стоят значок с подписью и три точки."""
+        wide = self.words[self.current]
+        left = self.base().x() - (18 + 9 + wide + 13 + 32) / 2
+        cy = self.base().y() - self.body()[1] / 2
+        x, dots = left + 27 + wide + 13, []
+        for i in range(3):
+            width = 14 if i == self.current else 5
+            dots.append(QRectF(x, self.base().y() - REST[1] / 2 - 2.5, width, 5))
+            x += width + 4
+        return left, cy, wide, dots
+
+    def paint_rest(self, p, alpha):
+        left, cy, wide, _ = self.rest_parts()
+        color = faded("bg", alpha)
+        glyph(p, GLYPHS[self.current], QPointF(left + 9, cy), 18, color)
+        p.setFont(font(13))
+        p.setPen(color)
+        p.drawText(QRectF(left + 27, cy - 12, wide + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                   NAMES[self.current])
+
+    def paint_drop(self, p, k, alpha):
+        """Точки, пилюля выбранного, которая вырастает из своей точки, и подписи."""
+        base, dots = self.base(), self.rest_parts()[3]
+        p.setPen(Qt.NoPen)
+        p.setBrush(faded("bg", .3 * clamp(1 - k * 3) * alpha))
+        for i, dot in enumerate(dots):
+            if i != self.current:
+                p.drawRoundedRect(dot, 2.5, 2.5)
+        if self.hover_on.x > .01:
+            place = min(max(self.hover_at.x, 0.0), 2.0)
+            low, high = int(place), min(int(place) + 1, 2)
+            a, b, f = self.item_rect(low), self.item_rect(high), place - low
+            p.setBrush(faded("bg", .09 * clamp(self.hover_on.x) * k * alpha))
+            p.drawRoundedRect(QRectF(mix(a.x(), b.x(), f), a.y(), mix(a.width(), b.width(), f),
+                                     ITEM), ITEM / 2, ITEM / 2)
+        dot, grow = dots[self.current], k * k * (3 - 2 * k)
+        left = mix(dot.left(), base.x() + self.left.x, grow)
+        right = mix(dot.right(), base.x() + self.right.x, grow)
+        stretch = clamp(abs(self.right.x - self.left.x - self.widths[self.current]) / 160)
+        tall = mix(5, ITEM - stretch * 10 - self.press.x * 5, grow)
+        cy = mix(dot.center().y(), base.y() - TALL / 2, grow)
+        pill = QRectF(left, cy - tall / 2, max(right - left, tall), tall)
+        p.setBrush(faded("ac", alpha))
+        p.drawRoundedRect(pill, tall / 2, tall / 2)
+        shown = clamp((k - .45) / .55) * alpha
+        if shown <= .01:
+            return
+
+        def captions(name):
+            for i in range(3):
+                center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
+                self.caption(p, center, GLYPHS[i], NAMES[i], faded(name, shown))
+
+        captions("bg")
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(pill, tall / 2, tall / 2)
+        p.setClipPath(clip, Qt.IntersectClip)
+        p.setPen(Qt.NoPen)
+        p.setBrush(faded("ac", alpha))
+        p.drawPath(clip)
+        captions("on")
+        p.restore()
+
+    def caption(self, p, center, kind, text, color, size=18.0):
         """Значок и подпись одной группой по центру."""
         p.setFont(font(13))
         wide = QFontMetricsF(p.font()).horizontalAdvance(text)
         left = center.x() - (18 + 7 + wide) / 2
-        glyph(p, kind, QPointF(left + 9, center.y()), size, color, angle=angle)
+        glyph(p, kind, QPointF(left + 9, center.y()), size, color)
         p.setPen(color)
         p.drawText(QRectF(left + 25, center.y() - 12, wide + 4, 24),
                    Qt.AlignLeft | Qt.AlignVCenter, text)
-
-    def paint_rest(self, p, alpha):
-        base = self.base()
-        cy = base.y() - self.body()[1] / 2
-        p.setFont(font(13))
-        wide = QFontMetricsF(p.font()).horizontalAdvance(NAMES[self.current])
-        dots = 14 + 2 * 5 + 2 * 4
-        left = base.x() - (18 + 9 + wide + 13 + dots) / 2
-        color = faded("bg", alpha)
-        glyph(p, GLYPHS[self.current], QPointF(left + 9, cy), 18, color)
-        p.setPen(color)
-        p.drawText(QRectF(left + 27, cy - 12, wide + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                   NAMES[self.current])
-        x = left + 27 + wide + 13
-        p.setPen(Qt.NoPen)
-        for i in range(3):
-            width = 14 if i == self.current else 5
-            p.setBrush(faded("ac" if i == self.current else "bg",
-                             alpha * (1 if i == self.current else .3)))
-            p.drawRoundedRect(QRectF(x, cy - 2.5, width, 5), 2.5, 2.5)
-            x += width + 4
 
 
 def describe_files(paths):

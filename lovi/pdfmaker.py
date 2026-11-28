@@ -115,7 +115,38 @@ def _flatten(image):
     return image.convert("RGB")
 
 
-def pictures(path):
+# как готовить фото перед сборкой: длинная сторона и качество JPEG; «orig» кладёт как есть
+SHRINK = {"screen": (1920, 82), "mail": (1280, 70)}
+# поворот на четверть по часовой поверх ориентации из EXIF
+CLOCKWISE = {1: 6, 6: 3, 3: 8, 8: 1, 2: 7, 7: 4, 4: 5, 5: 2}
+
+
+def turned(orientation, quarters):
+    for _ in range(quarters % 4):
+        orientation = CLOCKWISE[orientation]
+    return orientation
+
+
+def _smaller(frame, original, shrink):
+    """Уменьшенная копия кадра в JPEG; если она не легче исходной, остаётся исходная."""
+    if original.mode == "CMYK":  # перевод в RGB сдвинул бы цвета печатного макета
+        return original
+    edge, quality = SHRINK[shrink]
+    image = frame.copy()
+    image.thumbnail((edge, edge), Image.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=quality, optimize=True)
+    data = buffer.getvalue()
+    # готовый JPEG пережимаем только ради заметной экономии: иначе зря теряется качество
+    gain = .85 if original.filter == "/DCTDecode" else 1
+    if len(data) >= len(original.data) * gain:
+        return original
+    scale = image.width / frame.width  # лист «по фото» остаётся того же размера
+    return Picture(image.width, image.height, image.mode, data, "/DCTDecode", 1,
+                   original.dpi * scale, original.icc)
+
+
+def pictures(path, shrink="orig"):
     """Страницы из одного файла: многостраничный TIFF даёт несколько."""
     with Image.open(path) as image:
         if image.format in ("JPEG", "MPO") and image.mode in SPACES:
@@ -124,8 +155,15 @@ def pictures(path):
                 data = file.read()
             image.load()  # обрезанный файл должен отсеяться, а не испортить документ
             extra = " /Decode [1 0 1 0 1 0 1 0]" if image.mode == "CMYK" and "adobe" in image.info else ""
-            yield Picture(image.width, image.height, image.mode, data, "/DCTDecode",
-                          turn if turn in range(1, 9) else 1, _dpi(image), _icc(image, image.mode), extra)
+            whole = Picture(image.width, image.height, image.mode, data, "/DCTDecode",
+                            turn if turn in range(1, 9) else 1, _dpi(image),
+                            _icc(image, image.mode), extra)
+            if shrink != "orig" and image.mode != "CMYK":
+                upright = ImageOps.exif_transpose(image)
+                small = _smaller(upright, whole, shrink)
+                if small is not whole:
+                    whole = small
+            yield whole
             return
         count = getattr(image, "n_frames", 1) if image.format == "TIFF" else 1
         for number in range(count):
@@ -140,8 +178,27 @@ def pictures(path):
                 data = _idat(frame)
                 extra = (f" /DecodeParms << /Predictor 15 /Colors {colors} /BitsPerComponent 8"
                          f" /Columns {frame.width} >>")
-            yield Picture(frame.width, frame.height, frame.mode, data, "/FlateDecode",
-                          1, _dpi(image), icc, extra)
+            whole = Picture(frame.width, frame.height, frame.mode, data, "/FlateDecode",
+                            1, _dpi(image), icc, extra)
+            yield whole if shrink == "orig" else _smaller(frame, whole, shrink)
+
+
+def estimate(path, shrink="orig"):
+    """Сколько байт этот файл займёт в готовом PDF."""
+    return sum(len(p.data) + len(p.icc) // 2 + 400 for p in pictures(path, shrink))
+
+
+def miniature(path, side=240):
+    """Превью с сохранением пропорций: (байты RGBA, ш, в)."""
+    with Image.open(path) as image:
+        image.draft("RGB", (side * 2, side * 2))
+        image.load()
+        small = ImageOps.exif_transpose(image)
+        if small.mode.startswith(("I", "F")):
+            small = _flatten(small)
+        small = small.convert("RGBA")
+        small.thumbnail((side, side), Image.LANCZOS)
+        return small.tobytes(), small.width, small.height
 
 
 def layout(width, height, dpi, page="photo", margin="none", turn="auto"):
@@ -260,7 +317,7 @@ def free_path(folder, name):
 
 
 def make_pdf(paths, folder, name, page="photo", margin="none", turn="auto",
-             progress=None, cancelled=None):
+             progress=None, cancelled=None, turns=None, shrink="orig"):
     """Собирает PDF в порядке списка. Нечитаемые файлы пропускаются и называются."""
     started, name = time.monotonic(), clean_name(name)
     os.makedirs(folder, exist_ok=True)
@@ -276,7 +333,8 @@ def make_pdf(paths, folder, name, page="photo", margin="none", turn="auto",
             writer = Writer(file)
             for index, path in enumerate(paths):
                 check()
-                source = pictures(path)
+                source = pictures(path, shrink)
+                quarters = turns[index] if turns else 0
                 while True:
                     try:  # ошибки чтения картинки и ошибки записи PDF не смешиваются
                         picture = next(source, None)
@@ -286,6 +344,7 @@ def make_pdf(paths, folder, name, page="photo", margin="none", turn="auto",
                     if picture is None:
                         break
                     check()
+                    picture.turn = turned(picture.turn, quarters)
                     writer.page(picture, page, margin, turn)
                 if progress:
                     progress(index + 1, len(paths))

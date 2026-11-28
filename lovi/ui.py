@@ -28,6 +28,7 @@ from .converter import Converter
 from .feed import BARS, Feed, save_thumb
 from .assemble import Scene, worth
 from .peek import Peek
+from .portal import Portal
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
@@ -337,6 +338,7 @@ class Window(QWidget):
         self.compressor.emptied.connect(self.show_sections)
         self.compressor.busy.connect(self.show_sections)
         self.island = Island(self)
+        self.portal = Portal(self, round_path)
         self.island.picked.connect(self.set_section)
         self.theme_btn = ThemeButton("Сменить тему", 34)
         self.theme_drop, self.drop_theme = None, False
@@ -3128,6 +3130,8 @@ class Window(QWidget):
             self.close_drawer()
             self.sheet.set_open(False)
             event.acceptProposedAction()
+            if self.section != LOADER:
+                self.portal.open(self.section)
             self.island.raise_()
             self.raise_chrome()
             self.island.set_hunt(True)
@@ -3142,6 +3146,7 @@ class Window(QWidget):
 
     def dragLeaveEvent(self, _):
         self.hot = False
+        self.portal.close_()
         self.island.set_hunt(False)
 
     def dropEvent(self, event):
@@ -3155,6 +3160,11 @@ class Window(QWidget):
                 target = self.section
             if target != LOADER:
                 self.take_files(target, files)
+                self.portal.swallow(target)
+                self.island.raise_()
+                self.raise_chrome()
+            else:
+                self.portal.close_()
             event.acceptProposedAction()
             return
         urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())

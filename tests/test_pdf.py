@@ -36,6 +36,33 @@ class PdfTest(unittest.TestCase):
         b = self.picture("b.png", (192, 96))
         self.assertEqual(boxes(self.build([b, a]).path), [(144, 72), (72, 144)])
 
+    def test_user_turn_adds_to_exif(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        lying = self.picture("r.jpg", (300, 100), exif=exif.tobytes())  # видна стоя
+        flat = self.picture("f.png", (300, 100))
+        result = self.build([lying, flat], turns=[1, 1])
+        (w1, h1), (w2, h2) = boxes(result.path)
+        self.assertGreater(w1, h1)
+        self.assertLess(w2, h2)
+        self.assertEqual([pdfmaker.turned(1, n) for n in range(5)], [1, 6, 3, 8, 1])
+
+    def test_shrink_is_lighter_and_keeps_sheet(self):
+        path = os.path.join(self.folder, "big.png")
+        Image.effect_noise((3000, 2000), 60).convert("RGB").save(path)
+        full = self.build([path])
+        small = self.build([path], shrink="screen")
+        self.assertLess(os.path.getsize(small.path) * 4, os.path.getsize(full.path))
+        self.assertEqual(boxes(small.path), boxes(full.path))
+        self.assertIn(b"/Width 1920", Path(small.path).read_bytes())
+        self.assertLess(pdfmaker.estimate(path, "mail"), pdfmaker.estimate(path, "screen"))
+
+    def test_shrink_never_makes_heavier(self):
+        path = os.path.join(self.folder, "мал.jpg")
+        Image.effect_noise((400, 300), 60).convert("RGB").save(path, quality=40)
+        self.assertIn(Path(path).read_bytes(),
+                      Path(self.build([path], shrink="screen").path).read_bytes())
+
     def test_jpeg_goes_in_untouched(self):
         path = self.picture("фото.jpg", quality=70)
         result = self.build([path])

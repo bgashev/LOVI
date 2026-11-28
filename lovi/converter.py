@@ -8,12 +8,13 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen)
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
-from . import convert, pdfmaker
+from . import convert, farewell, pdfmaker
+from .lighttable import Table, Weigh, Weigher
 from .parts import font
 from .sand import COLORS, KIND_NAMES, Stage, Unit
 from .smart import halt
@@ -82,6 +83,8 @@ class Item:
         self.ext = os.path.splitext(path)[1][1:].upper()[:4]
         self.thumb, self.pages, self.bad, self.duration = None, 1, "", 0.0
         self.y, self.born = None, time.monotonic()
+        self.sheet, self.dims, self.turn = None, (4, 3), 0  # превью и поворот страницы PDF
+        self.tx, self.ty, self.spin = None, None, 0.0
         try:
             stat = os.stat(path)
             self.size, self.when = stat.st_size, stat.st_mtime
@@ -94,7 +97,8 @@ def read_file(path, kind):
     """Что показать в строке списка: миниатюра, размеры, длительность."""
     if kind == "img":
         data, w, h, width, height, pages = pdfmaker.thumbnail(path)
-        return dict(pixels=(data, w, h), note=f"{width}×{height}", pages=pages)
+        return dict(pixels=(data, w, h), note=f"{width}×{height}", pages=pages,
+                    sheet=pdfmaker.miniature(path), dims=(width, height))
     if path.lower().endswith(".gif"):
         data, w, h, width, height, _ = pdfmaker.thumbnail(path)
         info = convert.probe(path)
@@ -155,7 +159,7 @@ class PageList(QWidget):
         self.owner = parent
         self.items, self.scroll, self.over, self.current = [], 0.0, -1, -1
         self.press, self.drag, self.drag_y, self.grab_dy = None, None, 0.0, 0.0
-        self.locked = False
+        self.locked, self.hold = False, 0.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Файлы по порядку")
@@ -196,12 +200,25 @@ class PageList(QWidget):
     def remove(self, index):
         if self.locked or not 0 <= index < len(self.items):
             return
+        if self.isVisible():
+            self.crumble(index)
         del self.items[index]
         self.current = min(self.current, len(self.items) - 1)
         self.over = -1
         self.scroll_to(self.scroll)
         self.wake()
         self.changed.emit()
+
+    def crumble(self, index):
+        """Строка осыпается песком; соседи съезжаются чуть позже."""
+        item = self.items[index]
+        y = round((self.top(index) if item.y is None else item.y) - self.scroll)
+        row = QRect(0, y, self.width(), ROW).intersected(self.rect())
+        if row.isEmpty():
+            return
+        image = farewell.snapshot(self, row)
+        self.owner.dust.add(image, self.mapTo(self.owner, row.topLeft()), item.id)
+        self.hold = time.monotonic() + farewell.SAND_TIME * .55
 
     def sort(self, kind):
         if self.locked:
@@ -235,6 +252,8 @@ class PageList(QWidget):
                 item.y = self.drag_y - self.grab_dy + self.scroll
             elif item.y is None:
                 item.y = goal
+            elif now < self.hold:
+                moving = True
             elif abs(item.y - goal) > .4:
                 item.y += (goal - item.y) * .26
                 moving = True
@@ -676,7 +695,11 @@ class Converter(QWidget):
         self.stop_event, self.worker, self.custom_name = None, None, False
         self.reader = Reader()
         self.reader.ready.connect(self.on_read)
+        self.weigher = Weigher()
+        self.weigher.ready.connect(self.on_weighed)
+        self.table_on, self.before_pdf = False, ""
         self.report.connect(self.on_report)
+        self.dust = farewell.Dust(self)
         self.build()
         self.refresh()
         self.hide()
@@ -739,6 +762,23 @@ class Converter(QWidget):
         self.go = button("", "go", self.start)
         self.go.setParent(self)
 
+        # «Световой стол»: сборка PDF
+        self.table = Table(self)
+        self.table.changed.connect(self.refresh)
+        self.table.more.connect(self.browse)
+        self.weigh = Weigh(self)
+        self.weigh.changed.connect(lambda _: self.refresh())
+        self.back_btn = button("← Форматы", "chip", self.leave_table)
+        self.restore_btn = button("Вернуть всё", "chip", self.restore_pages)
+        self.wipe_btn = button("Очистить", "chip", self.clear)
+        self.others_btn = button("", "chip", self.show_others)
+        for item in (self.back_btn, self.restore_btn, self.wipe_btn, self.others_btn):
+            item.setParent(self)
+        for item in (self.table, self.weigh, self.back_btn, self.restore_btn, self.wipe_btn,
+                     self.others_btn):
+            item.hide()
+        self.backup = []
+
         self.stage = Stage(self)
         self.stage.cancel_btn.clicked.connect(self.cancel)
         self.stage.open_btn.clicked.connect(self.show_result)
@@ -751,8 +791,58 @@ class Converter(QWidget):
         return QRectF(SIDE + left + 14, TOP, self.width() - 2 * SIDE - left - 14,
                       self.height() - TOP - BOTTOM)
 
+    def table_rects(self):
+        side = QRectF(self.width() - SIDE - 290, TOP + 38, 290, self.height() - TOP - BOTTOM - 38)
+        return QRectF(SIDE, side.top(), side.left() - 14 - SIDE, side.height()), side
+
+    def place_table(self):
+        grid, side = (r.toRect() for r in self.table_rects())
+        x = SIDE
+        for item in (self.back_btn,):
+            item.setGeometry(x, TOP - 2, item.sizeHint().width(), 28)
+            x += item.width() + 12
+        title_x = x
+        x = self.width() - SIDE
+        for item in (self.wipe_btn, self.restore_btn, *reversed(self.sorts)):
+            if item.isHidden():
+                continue
+            width = item.sizeHint().width()
+            x -= width
+            item.setGeometry(x, TOP - 2, width, 28)
+            x -= 6
+        self.title.setGeometry(title_x, TOP - 3, max(x - title_x - 6, 0), 30)
+        self.table.setGeometry(grid.adjusted(4, 4, -4, -4))
+        inner = side.adjusted(14, 14, -14, -14)
+        x, w, y = inner.left(), inner.width(), inner.top()
+        for key in ("pdf_name", "pdf_page", "pdf_margin", "pdf_turn"):
+            caption, control = self.rows[key]
+            if control.isHidden():
+                continue
+            caption.setGeometry(x + 2, y, 62, 30)
+            if isinstance(control, Choice):
+                control.set_cell((w - 66) // len(control.buttons))
+                control.move(x + 66, y)
+            else:
+                control.setGeometry(x + 66, y, w - 66, 30)
+            y += 36
+        foot = inner.bottom() + 1 - 44
+        dest_y = foot - 50
+        self.weigh.setGeometry(x, y + 2, w, min(Weigh.HIGH, max(dest_y - y - 8, 0)))
+        others = not self.others_btn.isHidden()
+        if others:
+            self.others_btn.setGeometry(grid.left(), grid.bottom() + 8, self.others_btn.sizeHint().width(), 28)
+        self.dest_label.setGeometry(x + 2, dest_y, 62, 30)
+        self.dest.set_cell((w - 66) // 2)
+        self.dest.move(x + 66, dest_y)
+        self.note.setGeometry(x + 2, foot - 19, w - 4, 17)
+        self.go.setGeometry(x, foot, w, 44)
+        self.update()
+
     def resizeEvent(self, _=None):
         self.stage.setGeometry(self.rect())
+        if self.table_on:
+            self.place_table()
+            return
         panel = self.panel().toRect()
         left = panel.left() - 14 - SIDE
         bottom = panel.bottom() + 1
@@ -806,7 +896,8 @@ class Converter(QWidget):
                    QColor(T["bg"]))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(self.panel(), 26, 26)
+        for panel in self.table_rects() if self.table_on else (self.panel(),):
+            p.drawRoundedRect(panel, 26, 26)
 
     def recolor(self):
         self.stage.recolor()
@@ -826,6 +917,8 @@ class Converter(QWidget):
             self.refresh()
 
     def set_format(self, fmt):
+        if self.tab == "img" and fmt == "PDF" and self.fmt("img") != "PDF":
+            self.before_pdf = self.fmt("img")
         self.save("conv_fmt_" + self.tab, fmt)
         self.refresh()
 
@@ -844,6 +937,53 @@ class Converter(QWidget):
         rows = [] if fmt in ("WAV", "FLAC") else ["aud_bitrate"]
         return rows + ([] if fmt == "OPUS" else ["aud_rate"])
 
+    # --- «Световой стол» ---
+    def set_table(self, on):
+        if on == self.table_on:
+            return
+        self.table_on = on
+        for item in (self.list, self.add_btn, self.tiles, self.tabs, self.clear_btn,
+                     self.sum_title, self.sum):
+            item.setVisible(not on)
+        for item in (self.table, self.weigh, self.back_btn, self.restore_btn, self.wipe_btn):
+            item.setVisible(on)
+        self.dest.buttons[0].setText("Рядом" if on else "Рядом с оригиналом")
+        if on:
+            self.table.enter()
+
+    def leave_table(self):
+        self.set_format(self.before_pdf or DEFAULTS["img"])
+
+    def show_others(self):
+        others = [i.kind for i in self.list.items if i.kind != "img"]
+        if others:
+            self.set_tab(others[0])
+
+    def restore_pages(self):
+        """Порядок, повороты и убранные страницы: как было при добавлении."""
+        if self.state != "setup":
+            return
+        for item in self.backup:
+            item.turn = 0
+        self.list.items[:] = sorted(self.backup, key=lambda i: i.id)
+        self.list.current = self.table.current = -1
+        self.list.wake()
+        self.refresh()
+
+    def on_weighed(self, number, shrink, size):
+        for item in self.list.items:
+            if item.id == number:
+                self.refresh_weight()
+                return
+
+    def refresh_weight(self):
+        photos = self.good("img")
+        mode = self.weigh.mode()
+        sizes = [self.weigher.get(i, mode) for i in photos]
+        whole = [self.weigher.get(i, "orig") for i in photos]
+        self.weigh.show_total(len(photos), None if None in sizes else sum(sizes),
+                              None if None in whole else sum(whole))
+
     def good(self, kind=None):
         return [i for i in self.list.items if not i.bad and (kind is None or i.kind == kind)]
 
@@ -851,6 +991,8 @@ class Converter(QWidget):
         if not hasattr(self, "go"):
             return
         items = self.list.items
+        if not items:
+            self.backup = []
         kinds = [k for k in convert.KINDS if any(i.kind == k for i in items)]
         if kinds and self.tab not in kinds:
             self.tab = kinds[0]
@@ -859,6 +1001,7 @@ class Converter(QWidget):
         self.tabs.show_items(kinds, self.tab)
         self.tiles.notes = dict(convert.FORMATS[self.tab])
         self.tiles.show_items([f for f, _ in convert.FORMATS[self.tab]], self.fmt(self.tab))
+        self.set_table(self.tab == "img" and self.fmt("img") == "PDF" and bool(self.good("img")))
         shown = self.visible_rows()
         for key, (caption, control) in self.rows.items():
             caption.setVisible(key in shown)
@@ -869,7 +1012,7 @@ class Converter(QWidget):
         pdf = self.fmt("img") == "PDF"
         photos = self.good("img")
         for item in self.sorts:
-            item.setVisible(pdf and len(photos) > 1)
+            item.setVisible(pdf and len(photos) > 1 and (self.table_on or self.tab != "img"))
         if not self.custom_name and photos:
             self.name.setText(pdfmaker.clean_name(os.path.splitext(photos[0].name)[0]))
         good = self.good()
@@ -881,11 +1024,21 @@ class Converter(QWidget):
             self.go.setText(f"Собрать PDF · {plural(pages, 'страница', 'страницы', 'страниц')}")
         else:
             self.go.setText(f"Превратить {files(len(good))}")
+        others = len(good) - len(photos)
+        self.others_btn.setVisible(self.table_on and others > 0)
+        if self.table_on:
+            pages = sum(i.pages for i in photos)
+            self.title.setText(f"Новый PDF · {pages} стр.")
+            self.go.setText(f"Собрать PDF · {pages} стр." if not others
+                            else f"PDF + ещё {files(others)}")
+            self.others_btn.setText(f"Видео и звук · {others}")
+            self.refresh_weight()
+            self.table.wake()
         self.go.setEnabled(bool(good))
         self.dest.setToolTip(self.folder_for(good[0].path) if good else "")
         if self.width() > 200:
             self.resizeEvent()
-        if not items and self.state == "setup" and self.isVisible():
+        if not items and self.state == "setup" and self.isVisible() and not self.dust.busy():
             self.emptied.emit()
         self.list.update()
 
@@ -896,6 +1049,7 @@ class Converter(QWidget):
             return 0
         if self.state == "done":  # новая партия начинается с чистого листа
             self.clear()
+        self.dust.stop()
         known = {os.path.normcase(i.path) for i in self.list.items}
         found, skipped = [], 0
         for path in paths:
@@ -920,6 +1074,8 @@ class Converter(QWidget):
         if found and not self.list.items:
             self.tab = found[0].kind
         self.list.items += found
+        paths = {os.path.normcase(i.path) for i in found}  # заново добавленные не двоятся
+        self.backup = [i for i in self.backup if os.path.normcase(i.path) not in paths] + found
         self.refresh()
         if found:
             self.reader.add(found)
@@ -936,16 +1092,62 @@ class Converter(QWidget):
             self.add(paths)
             self.window().show_sections()  # без этого экран оставался пустым
 
+    def pieces(self):
+        """Экран по кускам для «Обвала»: строки или плитки, потом большие карточки."""
+        def piece(item, delay=0.0, spin=0.0, falls=True):
+            rect = item.geometry()
+            return farewell.Piece(farewell.snapshot(item, item.rect()), rect, delay, spin, falls)
+
+        found, loose = [], []
+        if self.table_on:
+            grid, side = (r.toRect() for r in self.table_rects())
+            found.append(farewell.Piece(None, grid, .24, -.22, card=26))
+            for item in self.table.pages():
+                if item.tx is None:
+                    continue
+                rect = QRect(round(item.tx) - 62, round(item.ty - self.table.scroll) - 66, 124, 132)
+                if rect.intersects(self.table.rect()):
+                    place = rect.translated(self.table.pos())
+                    loose.append((farewell.snapshot(self.table, rect), place, item.id))
+            panel = side
+            flat = [self.back_btn, self.title, self.restore_btn, self.wipe_btn, *self.sorts,
+                    self.others_btn]
+        else:
+            for item in self.list.items:
+                if item.y is None:
+                    continue
+                rect = QRect(0, round(item.y - self.list.scroll), self.list.width(), ROW)
+                if rect.intersects(self.list.rect()):
+                    image = farewell.snapshot(self.list, rect)
+                    loose.append((image, rect.translated(self.list.pos()), item.id))
+            panel = self.panel().toRect()
+            flat = [self.title, self.clear_btn, *self.sorts, self.add_btn]
+        found += [piece(w, falls=False) for w in flat if w.isVisible()]
+        card = farewell.snapshot(self, panel, True, 26)
+        found.append(farewell.Piece(card, panel, .22, .28))
+        for number, (image, rect, seed) in enumerate(reversed(loose[:14])):  # нижние первыми
+            spin = (farewell.noise(seed + 3) - .5) * 2.4
+            found.append(farewell.Piece(image, rect, .02 + min(number, 9) * .04, spin))
+        return found
+
     def clear(self):
         if self.state == "work":
             return
+        showy = self.state == "setup" and self.isVisible() and bool(self.list.items)
+        pieces = self.pieces() if showy else []
+        self.dust.stop()
         self.list.items.clear()
+        self.backup = []
+        self.table.reset()
+        self.weigh.reset()
         self.list.scroll = 0.0
         self.custom_name = False
         self.set_state("setup")
         self.say("")
         self.refresh()
         self.emptied.emit()
+        if pieces:
+            self.collapse = farewell.Collapse(self.window(), pieces)
 
     def on_read(self, number, result):
         for item in self.list.items:
@@ -960,6 +1162,10 @@ class Converter(QWidget):
                 elif result.get("png"):
                     image = QImage.fromData(result["png"])
                     item.thumb = None if image.isNull() else image
+                if "sheet" in result:
+                    data, w, h = result["sheet"]
+                    item.sheet = QImage(data, w, h, w * 4, QImage.Format_RGBA8888).copy()
+                    item.dims = result["dims"]
                 item.pages = result.get("pages", 1)
                 item.duration = result.get("duration", 0.0)
                 item.meta = f"{result['note']} · {weight(item.size)}"
@@ -1022,8 +1228,10 @@ class Converter(QWidget):
                 bundled = True
                 photos = self.good("img")
                 name = pdfmaker.clean_name(self.name.text() or stem)
+                options = dict(self.options_for("img", fmt), turns=[i.turn for i in photos],
+                               shrink=self.weigh.mode())
                 jobs.append(convert.Job([i.path for i in photos], "img", "PDF",
-                                        self.folder_for(item.path), name, self.options_for("img", fmt)))
+                                        self.folder_for(item.path), name, options))
                 many = len(photos) > 1
                 units.append(Unit("img", "ФОТО" if many else item.ext,
                                   f"{len(photos)} фото" if many else item.name, "PDF",
@@ -1044,6 +1252,7 @@ class Converter(QWidget):
         else:
             self.stage.raise_()
         self.list.locked = state != "setup"
+        self.table.locked = state != "setup"
         self.busy.emit()
         self.list.wake()
 
@@ -1124,6 +1333,9 @@ class Converter(QWidget):
         if self.worker:
             self.worker.join(4)
         self.stage.timer.stop()
+        self.table.timer.stop()
+        self.dust.stop()
+        self.weigher.close()
 
     # --- итог ---
     def outputs(self):

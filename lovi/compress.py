@@ -795,11 +795,37 @@ def _audio_codec(fmt, rate, hard=False):
     return result
 
 
-def _ffmpeg(*arguments):
-    run = subprocess.run([convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error",
-                          *arguments], capture_output=True, timeout=180, creationflags=NO_WINDOW)
-    if run.returncode:
-        tail = run.stderr.decode("utf-8", "replace").strip().splitlines()
+CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+SPARE = max((os.cpu_count() or 2) - 1, 1)  # одно ядро всегда свободно для окна
+
+
+def _ffmpeg(*arguments, cancelled=lambda: False):
+    """Черновики предпросмотра: с низким приоритетом, ставшие ненужными останавливаются."""
+    _check(cancelled)
+    process = subprocess.Popen([convert.tool(), "-hide_banner", "-nostdin", "-y", "-v", "error",
+                                *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               creationflags=NO_WINDOW | CALM)
+    if hasattr(os, "setpriority"):
+        try:
+            os.setpriority(os.PRIO_PROCESS, process.pid, 10)
+        except OSError:
+            pass
+    end = time.monotonic() + 180
+    try:
+        while True:
+            try:
+                errors = process.communicate(timeout=.1)[1]
+                break
+            except subprocess.TimeoutExpired:
+                _check(cancelled)
+                if time.monotonic() > end:
+                    raise Failed("FFmpeg не отвечает")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+    if process.returncode:
+        tail = errors.decode("utf-8", "replace").strip().splitlines()
         raise Failed("FFmpeg не справился: " + (tail[-1][-120:] if tail else "без объяснений"))
 
 
@@ -808,37 +834,41 @@ def _read(path):
         return file.read()
 
 
-def _preview_video(source, k, spot, folder):
+def _preview_video(source, k, spot, folder, cancelled, draft):
+    """draft: короткий кусок быстрыми настройками, чтобы кадр появился сразу."""
     moment = min(max(spot, 0), 1) * max(source.duration - .2, 0)
-    start = max(moment - 1.0, 0.0)
+    lead, span, preset = (.2, "0.4", "veryfast") if draft else (1.0, "2", "medium")
+    start = max(moment - lead, 0.0)
     picture, _, side = video_plan(source, size_at(source, k))
     clip, one, two = (os.path.join(folder, n) for n in ("clip.mp4", "before.png", "after.png"))
-    _ffmpeg("-ss", f"{start:.3f}", "-t", "2", "-i", source.path, "-map", "0:v:0", "-an",
-            "-vf", _video_filter(source, side), "-c:v", "libx264", "-preset", "medium",
+    _ffmpeg("-ss", f"{start:.3f}", "-t", span, "-i", source.path, "-map", "0:v:0", "-an",
+            "-vf", _video_filter(source, side), "-c:v", "libx264", "-preset", preset,
+            "-threads", str(SPARE),
             "-b:v", str(picture), "-maxrate", str(picture * 3 // 2), "-bufsize", str(picture * 2),
-            "-pix_fmt", "yuv420p", clip)
-    _ffmpeg("-ss", f"{moment:.3f}", "-i", source.path, "-frames:v", "1", one)
-    _ffmpeg("-ss", f"{moment - start:.3f}", "-i", clip, "-frames:v", "1", two)
+            "-pix_fmt", "yuv420p", clip, cancelled=cancelled)
+    _ffmpeg("-ss", f"{moment:.3f}", "-i", source.path, "-frames:v", "1", one, cancelled=cancelled)
+    _ffmpeg("-ss", f"{moment - start:.3f}", "-i", clip, "-frames:v", "1", two, cancelled=cancelled)
     if not os.path.exists(two):  # самый конец ролика
-        _ffmpeg("-i", clip, "-frames:v", "1", two)
+        _ffmpeg("-i", clip, "-frames:v", "1", two, cancelled=cancelled)
     return Preview(_read(one), _read(two))
 
 
-def _preview_audio(source, k, spot, folder):
+def _preview_audio(source, k, spot, folder, cancelled):
     """10 секунд до и после: спектр, чтобы увидеть, и WAV, чтобы послушать."""
     span = min(source.duration, 10.0)
     start = min(max(spot, 0), 1) * max(source.duration - span, 0)
     before, packed, after = (os.path.join(folder, n) for n in
                              ("before.wav", f"clip.{source.fmt.lower()}", "after.wav"))
     cut = ("-ss", f"{start:.2f}", "-t", f"{span:.2f}", "-i", source.path, "-map", "0:a:0", "-vn")
-    _ffmpeg(*cut, "-c:a", "pcm_s16le", "-ar", "44100", before)
-    _ffmpeg(*cut, *_audio_codec(source.fmt, _audio_rate(source, k), source.hard), packed)
-    _ffmpeg("-i", packed, "-c:a", "pcm_s16le", "-ar", "44100", after)
+    _ffmpeg(*cut, "-c:a", "pcm_s16le", "-ar", "44100", before, cancelled=cancelled)
+    _ffmpeg(*cut, *_audio_codec(source.fmt, _audio_rate(source, k), source.hard), packed,
+            cancelled=cancelled)
+    _ffmpeg("-i", packed, "-c:a", "pcm_s16le", "-ar", "44100", after, cancelled=cancelled)
     pictures = []
     for wav in (before, after):
         png = wav[:-3] + "png"
         _ffmpeg("-i", wav, "-lavfi", "showspectrumpic=s=900x900:legend=0:color=fiery:scale=log",
-                "-frames:v", "1", png)
+                "-frames:v", "1", png, cancelled=cancelled)
         pictures.append(_read(png))
     return Preview(*pictures, sound=(before, after))
 
@@ -928,15 +958,16 @@ def grade(source, k):
     return word, tone, f"{rate} кбит/с"
 
 
-def preview(source, k, spot=0, folder="", cancelled=lambda: False):
+def preview(source, k, spot=0, folder="", cancelled=lambda: False, draft=False):
     """spot: у PDF номер страницы, у видео и звука доля длительности.
     folder нужен видео и звуку для черновиков."""
     if source.kind == "pdf":
         return _preview_pdf(source, k, spot, cancelled)
     if source.kind == "img":
         return _preview_photo(source, k)
-    make = _preview_video if source.kind == "vid" else _preview_audio
-    return make(source, k, spot, folder)
+    if source.kind == "vid":
+        return _preview_video(source, k, spot, folder, cancelled, draft)
+    return _preview_audio(source, k, spot, folder, cancelled)
 
 
 def compress(source, k, folder, limit=None, progress=lambda v: None, cancelled=lambda: False):

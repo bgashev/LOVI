@@ -45,7 +45,7 @@ shot("1-rest")
 # раскрытие под курсором и выбор раздела
 QTest.mouseMove(isle, isle.shape().center().toPoint())
 wait(800)
-assert isle.opened and round(isle.body()[0]) == island.OPEN[0]
+assert isle.opened and round(isle.body()[0]) == isle.wide
 assert isle.geometry().bottom() <= w.height() and isle.x() >= 0
 shot("2-open")
 QTest.mouseClick(isle, Qt.LeftButton, pos=isle.item_rect(1).center().toPoint())

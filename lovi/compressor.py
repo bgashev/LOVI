@@ -74,9 +74,9 @@ def _from_pdf(data, folder, name):
         document.close()
 
 
-def pictures(source, k, spot, folder, cancelled):
+def pictures(source, k, spot, folder, cancelled, draft=False):
     """(до, после, звук) как QImage; считается в стороне от окна."""
-    shown = compress.preview(source, k, spot, folder, cancelled)
+    shown = compress.preview(source, k, spot, folder, cancelled, draft)
     if source.kind == "pdf":
         return (_from_pdf(shown.before, folder, "before.pdf"),
                 _from_pdf(shown.after, folder, "after.pdf"), ())
@@ -149,15 +149,24 @@ class Loupe(QWidget):
         self.point, self.locked = None, False
         self.text, self.busy = "", False
         self.since, self.landed = 0.0, -9.0  # когда начали проявлять и когда проявилось
+        self.held, self.draft = False, False  # ползунок держат; показан черновик
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
 
-    def show_pair(self, before, after):
+    def show_pair(self, before, after, draft=False):
         fresh = after is not None and self.after is not None
-        self.before, self.after, self.cache = before, after, {}
-        self.landed = time.monotonic() if fresh else -9.0
+        refined = fresh and self.draft and not draft  # точный кадр сменяет черновик без мозаики
+        self.before, self.after, self.cache, self.draft = before, after, {}, draft
+        self.landed = time.monotonic() - (RESOLVE + .45 if refined else 0) if fresh else -9.0
         if fresh and not self.timer.isActive():
             self.timer.start(33)
+        self.update()
+
+    def hold(self, on):
+        """Пока тянут ползунок, ничего не считается: прежний кадр и подсказка."""
+        self.held = on and self.before is not None
+        if self.held:
+            self.busy = False
         self.update()
 
     def say(self, text):
@@ -262,14 +271,18 @@ class Loupe(QWidget):
             p.fillRect(frame, QColor(255, 255, 255, int(150 * (1 - since / .45))))
         p.restore()
         corner = QPointF(frame.right() - 48, frame.bottom() - 18)
-        if self.busy:
+        if self.held:
+            self.badge(p, "ОТПУСТИ — ПОКАЖУ", corner, T["ac"], T["on"])
+        elif self.busy:
             self.badge(p, "ЕЩЁ ГРУБО", corner, T["ac"], T["on"])
             self.developing(p, frame, now)
+        elif self.draft and grown >= 1:
+            self.badge(p, "ЧЕРНОВИК · уточняю", corner, T["ac"], T["on"])
         elif now - self.landed < FRESH:
             self.badge(p, "✓ НОВОЕ", corner, T["ok"], "#FFFFFF")
         else:
             self.tag(p, "ПОСЛЕ", corner)
-        if self.point is not None and not self.busy:  # в лупе не должно быть старого кадра
+        if self.point is not None and not self.busy and not self.held:  # в лупе не должно быть старого кадра
             self.paint_lens(p, frame)
 
     def mosaic(self, level, size):
@@ -380,6 +393,7 @@ class Loupe(QWidget):
 class Capsule(QWidget):
     """Ползунок-капсула из загрузчика: чем правее налито, тем чётче и тяжелее."""
     moved = Signal(float)
+    released = Signal()
     HIGH = 68
 
     def __init__(self, parent):
@@ -389,6 +403,7 @@ class Capsule(QWidget):
         self.setAccessibleName("Вес и качество")
         self.setFixedHeight(self.HIGH)
         self.k, self.level, self.speed, self.wake, self.keyed = .5, 0.0, 0.0, 0.0, False
+        self.held = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
 
@@ -397,6 +412,7 @@ class Capsule(QWidget):
 
     def hideEvent(self, _):
         self.timer.stop()
+        self.held = False
 
     def set(self, k):
         self.k = min(max(k, 0.0), 1.0)
@@ -421,11 +437,17 @@ class Capsule(QWidget):
         if event.button() == Qt.LeftButton:
             self.keyed = False
             self.setFocus(Qt.MouseFocusReason)
+            self.held = True
             self.at(event.position().x())
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.LeftButton:
             self.at(event.position().x())
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.held:
+            self.held = False
+            self.released.emit()
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
@@ -596,6 +618,9 @@ class Compressor(QWidget):
         self.delay = QTimer(self)
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.draw)
+        self.fine = QTimer(self)  # ничего не трогают: досчитываем точный кадр
+        self.fine.setSingleShot(True)
+        self.fine.timeout.connect(self.refine)
         self.build()
         self.hide()
 
@@ -628,6 +653,7 @@ class Compressor(QWidget):
         self.badge = Badge(self)
         self.capsule = Capsule(self)
         self.capsule.moved.connect(self.slid)
+        self.capsule.released.connect(self.draw)
         self.mode = Choice((("soft", "Обычное"), ("hard", "Жёстче"), ("flat", "Картинками")),
                            "hard" if self.settings.get("comp_hard") else "soft", 90, 28, True)
         self.mode.changed.connect(self.pick_mode)
@@ -822,7 +848,8 @@ class Compressor(QWidget):
         self.reread()
 
     def reread(self):
-        self.limit, self.want = None, None
+        self.limit = None
+        self.drop_preview()
         self.weight.clearFocus()
         with self.lock:
             self.queue = []
@@ -892,7 +919,8 @@ class Compressor(QWidget):
     def clear(self, quiet=False):
         if self.state == "work":
             return
-        self.entries, self.index, self.limit, self.want = [], 0, None, None
+        self.entries, self.index, self.limit = [], 0, None
+        self.drop_preview()
         with self.lock:
             self.queue = []
         self.fit_mode()
@@ -977,7 +1005,12 @@ class Compressor(QWidget):
         self.k, self.limit = k, None
         self.weight.clearFocus()
         self.refresh()
-        self.delay.start(260)
+        self.drop_preview()
+        if self.capsule.held:
+            self.delay.stop()
+            self.loupe.hold(True)
+        else:  # колесо и клавиши: ждём, пока перестанут крутить
+            self.delay.start(260)
 
     def typed(self, text):
         self.place_weight()
@@ -990,6 +1023,7 @@ class Compressor(QWidget):
         self.limit = int(value * self.unit_for()[1])
         self.k = compress.level_for(self.sources(), self.limit)
         self.refresh()
+        self.drop_preview()
         self.delay.start(600)
 
     def settle(self):
@@ -1023,14 +1057,31 @@ class Compressor(QWidget):
             self.player.play(self.sound[which])
 
     # --- предпросмотр ---
+    def drop_preview(self):
+        """Настройка изменилась: начатый расчёт больше не нужен, его сразу прерываем."""
+        self.want = None
+        self.fine.stop()
+
     def draw(self):
         """Просит свежую картинку; считается только последняя просьба."""
         self.delay.stop()
+        self.fine.stop()
+        self.loupe.hold(False)
         entry = self.entry()
         if not entry or not entry.source or self.state != "setup":
             return
-        self.want = (entry.id, entry.source, round(self.k, 3), entry.spot)
+        draft = entry.source.kind == "vid"
+        self.want = (entry.id, entry.source, round(self.k, 3), entry.spot, draft)
         self.loupe.set_busy(True)
+        if not self.drawing:
+            self.start_drawing()
+
+    def refine(self):
+        """Точный кадр вслед за черновиком; черновик остаётся на экране."""
+        entry = self.entry()
+        if not entry or not entry.source or self.state != "setup" or not self.loupe.draft:
+            return
+        self.want = (entry.id, entry.source, round(self.k, 3), entry.spot, False)
         if not self.drawing:
             self.start_drawing()
 
@@ -1043,10 +1094,10 @@ class Compressor(QWidget):
         os.makedirs(folder, exist_ok=True)
 
         def work():
-            _, source, k, spot = request
+            _, source, k, spot, draft = request
             try:
                 result = pictures(source, k, spot, folder,
-                                  lambda: self.closing or self.want != request)
+                                  lambda: self.closing or self.want != request, draft)
             except pdfmaker.Cancelled:
                 result = None
             except Exception as error:
@@ -1078,7 +1129,10 @@ class Compressor(QWidget):
             if os.path.join(self.temp, old) != folder:
                 shutil.rmtree(os.path.join(self.temp, old), ignore_errors=True)
         self.sound = sound
-        self.loupe.show_pair(before, after)
+        draft = request[-1]
+        self.loupe.show_pair(before, after, draft)
+        if draft:
+            self.fine.start(700)
         for item in self.plays:
             item.setEnabled(bool(sound))
 
@@ -1127,7 +1181,8 @@ class Compressor(QWidget):
             return
         self.delay.stop()
         self.player.stop()
-        self.want = None
+        self.drop_preview()
+        self.loupe.hold(False)
         self.loupe.set_busy(False)
         self.job += 1
         run, stop, k = self.job, threading.Event(), self.k

@@ -128,7 +128,7 @@ assert comp.limit and compress.total([source], comp.k) <= comp.limit
 wait(100)
 QTest.mouseClick(comp.pages[1], Qt.LeftButton)
 assert comp.entry().spot == 1
-until(lambda: not comp.drawing and not comp.delay.isActive())
+until(lambda: not comp.drawing and not comp.delay.isActive() and not comp.fine.isActive())
 shot("c3-typed")
 comp.go.click()
 assert comp.state == "work" and comp.cancel_btn.isVisible()

@@ -149,8 +149,15 @@ shot("1-photo")
 def inside():
     """Настройки не налезают друг на друга и на кнопку."""
     boxes = [c.geometry() for _, c in conv.rows.values() if c.isVisible()]
-    boxes += [conv.tabs.geometry(), conv.tiles.geometry(), conv.dest.geometry(), conv.go.geometry()]
-    panel = conv.panel().toRect()
+    boxes += [conv.dest.geometry(), conv.go.geometry()]
+    if conv.table_on:  # «Световой стол»: настройки в правой карточке, плитки слева
+        boxes += [conv.weigh.geometry()]
+        panel = conv.table_rects()[1].toRect()
+        assert not conv.table.geometry().intersects(panel) and not conv.tiles.isVisible()
+        assert conv.weigh.height() >= 118, conv.weigh.height()
+    else:
+        boxes += [conv.tabs.geometry(), conv.tiles.geometry()]
+        panel = conv.panel().toRect()
     for n, a in enumerate(boxes):
         assert panel.contains(a), (conv.tab, a, panel)
         for b in boxes[n + 1:]:
