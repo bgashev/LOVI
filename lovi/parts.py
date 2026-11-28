@@ -7,6 +7,7 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantA
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import comet
 from .typeface import display
 from .widgets import FAMILIES, T, animate
 
@@ -80,6 +81,32 @@ class ActButton(QAbstractButton):
         self.anim = None
         self.keyed = False  # рамка фокуса только для клавиатуры
         self.setAttribute(Qt.WA_Hover)
+        self.phase, self.stage, self.detail, self.caption = "wait", "", "", None
+        self.since = 0.0  # когда начался этап: фразы и секунды считаются отсюда
+        self.pulse = QTimer(self)
+        self.pulse.setInterval(33)
+        self.pulse.timeout.connect(self.update)
+
+    def run(self, progress, stage="", detail="", caption=None):
+        """Загрузка идёт: этап выбирает движение света и подпись."""
+        phase = comet.phase_of(progress, stage)
+        if self.mode != "run" or phase != self.phase:
+            self.since = time.monotonic()
+        self.phase, self.stage, self.detail, self.caption = phase, stage, detail, caption
+        self.set_state("run", "", progress or 0.0)
+
+    def words(self):
+        """(подпись, секунды этапа или "") во время загрузки."""
+        passed = time.monotonic() - self.since
+        if self.caption and self.phase != "merge":
+            return self.caption, ""
+        text = comet.status(self.phase, passed, self.shown, self.stage, self.detail)
+        return text, "" if self.phase == "load" else comet.clock(passed)
+
+    def text_now(self):
+        if self.mode != "run":
+            return self.text()
+        return "Нажми, чтобы отменить" if self.underMouse() else self.words()[0]
 
     def focusInEvent(self, event):
         self.keyed = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
@@ -89,6 +116,14 @@ class ActButton(QAbstractButton):
         if mode != self.mode:
             self.shown = 0.0
         self.mode = mode
+        if mode == "run":
+            if not self.pulse.isActive():
+                self.pulse.start()
+            text = text or self.words()[0]
+            self.setAccessibleName(f"{text}. Нажми, чтобы отменить")
+        else:
+            self.pulse.stop()
+            self.setAccessibleName("")
         self.setText(text)
         if progress is not None:
             if self.anim:
@@ -118,10 +153,8 @@ class ActButton(QAbstractButton):
             fill = T["ac2"]
         p.fillPath(shape, QColor(fill))
         if self.mode == "run":
-            color = QColor(T["ac"])
-            color.setAlphaF(.55)
             p.setClipPath(shape)
-            p.fillRect(QRectF(0, 0, self.width() * self.shown, self.height()), color)
+            comet.paint(p, rect, time.monotonic(), self.phase, self.shown)
             p.setClipping(False)
         if (self.hasFocus() and self.keyed) or (
                 self.mode != "ready" and self.underMouse() and self.isEnabled()):
@@ -131,7 +164,32 @@ class ActButton(QAbstractButton):
         p.setPen(QColor(text if self.isEnabled() else T["mu"]))
         p.setFont(font(16))
         p.setOpacity(self.appear)
+        if self.mode == "run":
+            return self.paint_words(p, rect)
         p.drawText(rect.translated(0, 9 * (1 - self.appear)), Qt.AlignCenter, self.text())
+
+    def paint_words(self, p, rect):
+        """Фраза этапа мягко перелистывается, рядом тикают секунды."""
+        if self.underMouse():
+            p.drawText(rect, Qt.AlignCenter, "Нажми, чтобы отменить")
+            return
+        text, seconds = self.words()
+        k = 1.0
+        if seconds and not self.caption:
+            k = min(((time.monotonic() - self.since) % comet.TURN) / .35, 1.0)
+        k = 1 - (1 - k) ** 3
+        metrics = QFontMetricsF(p.font())
+        gap = 46 if seconds else 0
+        text = metrics.elidedText(text, Qt.ElideRight, rect.width() - 40 - gap)
+        wide = metrics.horizontalAdvance(text)
+        x = rect.center().x() - (wide + gap) / 2
+        base = rect.center().y() + (metrics.ascent() - metrics.descent()) / 2
+        p.setOpacity(self.appear * k)
+        p.drawText(QPointF(x, base + 10 * (1 - k)), text)
+        if seconds:
+            p.setOpacity(self.appear * .55)
+            p.setFont(font(13, False))
+            p.drawText(QPointF(x + wide + 12, base), seconds)
 
 
 class Picture(QAbstractButton):

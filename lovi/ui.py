@@ -15,11 +15,11 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeyS
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
-                               QWidget)
+                               QWidget, QSystemTrayIcon)
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                updater)
-from . import smart, subs
+from . import clip, compress, smart, subs
 from .sheet import Sheet
 from .smart import SmartField, bolt, halt
 from .compressor import Compressor
@@ -33,6 +33,8 @@ from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
 from .island import COMPRESSOR, CONVERTER, LOADER, Island, Soon, describe_files, glyph, GLYPHS
+from .comet import Shine
+from .receipt import Receipt
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
 from .sites import SiteGrid
@@ -100,6 +102,7 @@ class Task(QObject):
             self.status = "stopped"
         self.message = str(record.get("message") or "")
         self.progress, self.detail, self.job = 0.0, "", None
+        self.stage, self.note = "", ""  # этап и пояснение от движка
         self.speed, self.eta, self.speeds = None, None, deque(maxlen=BARS)
         self.at = float(record.get("at") or 0)
         self.thumb = str(record.get("thumb") or "")
@@ -117,6 +120,7 @@ class Task(QObject):
 
     def start(self, quality, items, settings):
         self.status, self.progress, self.detail, self.message = "run", 0.0, "Ищу файл…", ""
+        self.stage, self.note = "", ""
         self.quality, self.items, self.at = quality, list(items), time.time()
         self.files, self.size, self.speed, self.eta = [], 0, None, None
         self.speeds.clear()
@@ -149,6 +153,7 @@ class Task(QObject):
         if data.get("item") is not None:
             self.marks[data["item"]] = (data["mark"], data["part"])
             self.step = data["step"]
+        self.stage, self.note = data.get("state") or self.stage, data.get("detail") or ""
         self.detail = " · ".join(x for x in (data.get("state"), data.get("detail")) if x)
         self.speed, self.eta = data.get("speed"), data.get("eta")
         self.changed.emit()
@@ -229,6 +234,8 @@ class Bridge(QObject):
     release = Signal(object, bool, str)
     upgrade = Signal(str, object)
     cues = Signal(int, str, object)
+    offered = Signal(str, object, str)
+    offer_cover = Signal(str, bytes)
 
 
 class CatchCover:
@@ -348,6 +355,12 @@ class Window(QWidget):
         self.refresh_badge()
         self.show_missing()
         self.input.setFocus()
+        self.tray = self.server = self.drop = self.watcher = None
+        self.quitting, self.drop_task, self.drop_info = False, None, None
+        self.bridge.offered.connect(self.on_offered)
+        self.bridge.offer_cover.connect(self.on_offer_cover)
+        if self.settings.get("clip"):
+            self.catch_links(True)
         if appupdate.enabled():
             QTimer.singleShot(2500, self.check_release)
             self.release_timer = QTimer(self)  # окно могут не закрывать днями
@@ -496,6 +509,8 @@ class Window(QWidget):
 
     # --- капля ------------------------------------------------------------
     def tick(self):
+        if not self.isVisible():
+            return  # в трее рисовать нечего
         running = [t.progress for t in self.tasks if t.status == "run"]
         if running:
             self.edge.set_progress(sum(running) / len(running))
@@ -974,6 +989,7 @@ class Window(QWidget):
         info = self.info
         self.loading, self.segment = False, None
         self.visit += 1  # ответы по прошлой ссылке больше не нужны
+        self.body = self.receipt = self.set_aside = None
         self.section_cache, self.section_jobs, self.image_cache = {}, set(), {}
         panel = Stage(self)
         panel.setGeometry(self.panel_rect())
@@ -1106,6 +1122,7 @@ class Window(QWidget):
             pictures += self.fill_section(info)
 
         self.add_actions(box)
+        self.add_receipt(box, 2 if self.mode_row or self.segment else 1)
         self.choose("video" if video else "photos")
         self.shape_panel()
         columns.activate()
@@ -1130,6 +1147,96 @@ class Window(QWidget):
             row.addWidget(item)
         row.addStretch()
         box.addWidget(after)
+
+    def add_receipt(self, box, head):
+        """Всё под переключателем уезжает в «тело»: после загрузки его сменяет «Квитанция»."""
+        self.body = QWidget()
+        inner = QVBoxLayout(self.body)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(box.spacing())
+        while box.count() > head:
+            stretch = box.stretch(head)
+            item = box.takeAt(head)
+            if item.widget():
+                inner.addWidget(item.widget(), stretch, item.alignment())
+            elif item.layout():
+                inner.addLayout(item.layout(), stretch)
+            else:
+                inner.addItem(item)
+                inner.setStretch(inner.count() - 1, stretch)
+        box.addWidget(self.body, 1)
+        self.receipt = Receipt(self.panel)
+        box.addWidget(self.receipt, 1)
+        self.receipt.open_.connect(lambda: self.open_file(self.current))
+        self.receipt.folder.connect(lambda: self.show_in_folder(self.current))
+        self.receipt.squeeze.connect(lambda: self.squeeze_files(self.current))
+        self.receipt.new.connect(self.go_home)
+        self.receipt.other.connect(self.other_choice)
+        self.receipt.guessed.connect(self.receipt.estimate)
+
+    def other_choice(self):
+        """Убрать квитанцию и вернуться к выбору качества."""
+        self.set_aside = self.current
+        self.sync()
+        self.act.setFocus()
+
+    def sync_receipt(self, task):
+        if not self.receipt:
+            return
+        files = [f for f in task.files if os.path.isfile(f)] if task else []
+        show = bool(task and task.status == "done" and files and task is not self.set_aside)
+        if not show:
+            self.receipt.hide()
+            self.body.show()
+            return
+        duration = self.info.get("duration") if self.info["kind"] == "video" else None
+        ext = Path(files[0]).suffix[1:].upper()
+        meta = [f"файлов: {len(files)}" if len(files) > 1 else ext, task.label]
+        if duration and self.action in ("video", "audio"):
+            meta.append(clock(duration))
+        folder = Path(files[0]).parent
+        where = f"Лежит в «{os.path.join(folder.parent.name, folder.name)}»"
+        packable = [f for f in files if compress.kind_of(f)]
+        self.receipt.other_tile.setText(
+            {"thumb": "Другой формат", "photos": "Выбрать другие",
+             "subs": "Другие субтитры"}.get(self.action, "Другое качество"))
+        self.body.hide()
+        key = tuple(files)
+        fresh = self.receipt.show_file(
+            key, task.title, " · ".join(meta), where, total_size(files), self.poster.pix,
+            bool(packable))
+        if fresh:
+            self.receipt.open_tile.setFocus()
+            if len(packable) == 1 and len(files) == 1:
+                self.guess_weight(self.receipt, key, packable[0])
+
+    def guess_weight(self, receipt, key, path):
+        """Прикидка компрессора для плитки «Сжать»: считается в фоне."""
+        k = self.compressor.k
+
+        def work():
+            try:
+                size = int(compress.size_at(compress.load(path), k))
+                receipt.guessed.emit(key, size)
+            except Exception:  # прикидка не обязательна: плитка останется без цифры
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def squeeze_files(self, task):
+        files = [f for f in task.files if compress.kind_of(f) and os.path.isfile(f)] if task else []
+        if not files:
+            return self.notice("Файл перемещён или удалён")
+        if self.compressor.state == "work":
+            return self.notice("Компрессор ещё занят прошлыми файлами")
+        if self.compressor.state == "done":
+            self.compressor.clear()
+        self.take_files(COMPRESSOR, files)
+        first = os.path.normcase(files[0])
+        for index, entry in enumerate(self.compressor.entries):
+            if os.path.normcase(entry.path) == first:
+                self.compressor.select(index)
+                break
 
     def build_playlist(self, panel):
         """«Колода»: слева обложки, качество и кнопка, справа ролики."""
@@ -1828,11 +1935,10 @@ class Window(QWidget):
                 self.act.setEnabled(False)
             self.act.set_state("ready", text)
         elif task.status == "run":
-            percent = f"{task.progress * 100:.0f}% · " if task.progress else ""
-            self.act.set_state("run", percent + "нажми, чтобы отменить", task.progress)
+            self.act.run(task.progress, task.stage, task.note)
             self.act.setToolTip(task.detail)
         elif task.status == "done":
-            self.act.set_state("done", "✓ Готово")
+            self.act.set_state("ready", "Скачать ещё раз")
         elif task.status == "error":
             self.act.set_state("error", "Не вышло. Ещё раз")
             self.act.setToolTip(task.message)
@@ -1842,15 +1948,28 @@ class Window(QWidget):
             if task is None or task.status != "run":
                 self.act.setToolTip("")
         done = bool(task and task.status == "done")
+        busy = bool(task and task.status == "run")
         for tube in (self.gauge, self.rate):
             if tube:
-                tube.done = done
+                tube.done, tube.busy = done, busy
+        self.shine(busy)
+        self.sync_receipt(task)
         self.open_btn.setVisible(done)
         self.dir_btn.setVisible(done)
         self.new_btn.setVisible(bool(task))
         failed = bool(task and task.status == "error")
         self.fail_text.setVisible(failed)
         self.fail_text.set(task.message if failed else "")
+
+    def shine(self, on):
+        """Блик по крупному весу, пока идёт загрузка."""
+        if not self.weight:
+            return
+        light = self.weight.findChild(Shine)
+        if not light and on:
+            light = Shine(self.weight)
+        if light:
+            light.set_on(on)
 
     def sync_playlist(self):
         task, videos = self.current, self.videos
@@ -1867,7 +1986,8 @@ class Window(QWidget):
         self.act.setToolTip("")
         if running:
             at, count = task.step or (1, len(task.items))
-            self.act.set_state("run", f"Качаю {at} из {count} · отменить", task.progress)
+            self.act.run(task.progress, task.stage, task.note,
+                         f"Качаю {at} из {count} · отменить")
             self.act.setToolTip(task.detail)
         elif partial:
             failed = sum(m[0] == "fail" for m in marks.values())
@@ -1875,7 +1995,7 @@ class Window(QWidget):
                                else "Повторить неудачные")
             self.act.setToolTip(task.message)
         elif done:
-            self.act.set_state("done", "✓ Готово")
+            self.act.set_state("done", "Открыть папку")
         elif task and task.status == "error":
             self.act.set_state("error", "Не вышло. Ещё раз")
             self.act.setToolTip(task.message)
@@ -1885,7 +2005,7 @@ class Window(QWidget):
         else:
             again = "Скачать ещё раз" if task else f"Скачать {len(items)} {plural(len(items))}"
             self.act.set_state("ready", again)
-        self.gauge.done = done and not partial
+        self.gauge.done, self.gauge.busy = done and not partial, running
         self.gauge.setEnabled(not running)
         self.mode_row.setEnabled(not running)
         self.all_btn.setEnabled(not running and bool(videos.live()))
@@ -1902,7 +2022,7 @@ class Window(QWidget):
             head = f"YouTube · {total} {plural(total)}"
         self.meta.setText(head + (f" · выбрано на {clock(seconds)}" if seconds else ""))
         self.open_btn.hide()
-        self.dir_btn.setVisible(bool(task and task.files and task.status == "done"))
+        self.dir_btn.setVisible(partial and bool(task.files))
         self.new_btn.setVisible(bool(task) and not running)
         failed = bool(task and (task.status == "error" or partial))
         self.fail_text.setVisible(failed and not partial)
@@ -1913,8 +2033,8 @@ class Window(QWidget):
         if task and task.status == "run":
             task.stop()
             return
-        if task and task.status == "done" and not (self.videos and task.message):
-            return
+        if self.videos and task and task.status == "done" and not task.message:
+            return self.show_in_folder(task)
         if self.updating():
             return
         quality, items, text, key = self.selection()
@@ -1934,6 +2054,7 @@ class Window(QWidget):
         for old in [t for t in self.tasks if t.url == self.info["url"] and t.key == key
                     and t.status != "run"]:
             self.tasks.remove(old)
+        self.set_aside = None
         task = self.watch(Task({**extra, "url": self.info["url"], "title": title,
                                 "label": text, "key": key,
                                 "thumb": save_thumb(self.info["url"], self.cover_for(items))}))
@@ -1983,6 +2104,177 @@ class Window(QWidget):
             self.go_home()
 
     # --- загрузки и улов ------------------------------------------------
+    # --- ссылки из буфера ------------------------------------------------
+    def tray_ready(self):
+        return QSystemTrayIcon.isSystemTrayAvailable()
+
+    def set_catch(self, on):
+        if on and not self.tray_ready():
+            self.clip_note.setText("В этой системе нет трея: включить не получится.")
+            self.tray_switch.setChecked(False)
+            return
+        self.set_option("clip", on)
+        self.catch_links(on)
+
+    def set_autostart(self, on):
+        try:
+            clip.set_autostart(on)
+        except OSError:
+            self.clip_note.setText("Система не дала изменить автозапуск.")
+            self.auto_switch.blockSignals(True)
+            self.auto_switch.setChecked(not on)
+            self.auto_switch.slide(not on)
+            self.auto_switch.blockSignals(False)
+            return
+        self.set_option("autostart", on)
+
+    def catch_links(self, on):
+        """Трей, слежение за буфером и режим «крестик прячет окно»."""
+        app = QApplication.instance()
+        if on and self.tray_ready():
+            if not self.tray:
+                self.tray = clip.Tray(make_icon(), self)
+                self.tray.show_window.connect(self.wake)
+                self.tray.quit.connect(self.really_quit)
+                self.tray.off.connect(lambda: self.tray_switch.setChecked(False))
+                self.watcher = clip.Watcher(self)
+                self.watcher.found.connect(self.offer_link)
+                self.drop = clip.Drop()
+                self.drop.download.connect(self.drop_download)
+                self.drop.open_app.connect(self.drop_open)
+                self.drop.open_file.connect(lambda: self.open_file(self.drop_task))
+                self.drop.closed.connect(self.drop_closed)
+                self.server = clip.listen(self, self.wake)
+                app.installEventFilter(clip.QuitAware(
+                    self.tray, lambda: setattr(self, "quitting", True)))
+            self.tray.icon.show()
+            self.watcher.set_on(True)
+            app.setQuitOnLastWindowClosed(False)
+        elif self.tray:
+            self.watcher.set_on(False)
+            self.drop.vanish()
+            self.tray.icon.hide()
+            self.server.close()
+            self.watcher.deleteLater()
+            self.tray.deleteLater()
+            self.server.deleteLater()
+            self.drop.deleteLater()
+            self.tray = self.server = self.drop = self.watcher = None
+            app.setQuitOnLastWindowClosed(True)
+            if not self.isVisible():
+                self.wake()
+
+    def wake(self):
+        if self.drop:
+            self.drop.dismiss()
+        if self.isMinimized():
+            self.showMaximized() if self.windowState() & Qt.WindowMaximized else self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if self.state == "home":
+            self.input.setFocus()
+
+    def really_quit(self):
+        self.quitting = True
+        app = QApplication.instance()
+        visible = self.isVisible()
+        app.setQuitOnLastWindowClosed(True)
+        self.close()
+        if not visible:
+            app.quit()
+
+    def offer_link(self, url):
+        if self.missing or self.updating() or self.installing:
+            return
+        if self.drop.state == "load":  # прошлая ещё качается: она уже в «Улове»
+            self.drop_task = None
+        self.drop_task, self.drop_info = None, None
+        self.drop.offer(url)
+        settings = dict(self.settings)
+
+        def work():
+            try:
+                info, error = prober.probe(url, settings), ""
+            except Exception as exc:
+                info, error = None, str(exc) or "Не получилось"
+            try:
+                self.bridge.offered.emit(url, info, error)
+                items = (info or {}).get("items") or []
+                link = info and (info.get("thumb") or (items[0].get("url") if items else None))
+                if link:
+                    data = engine.fetch_image(link, info.get("headers"))
+                    if data:
+                        self.bridge.offer_cover.emit(url, data)
+            except RuntimeError:  # программу уже закрыли
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_offered(self, url, info, error):
+        QTimer.singleShot(1500, self.warm_probe)
+        if not self.drop or self.drop.url != url or self.drop.state != "look":
+            return
+        if not info:
+            return self.drop.fail(error)
+        self.drop_info = info
+        self.drop.fill(info, self.settings)
+
+    def on_offer_cover(self, url, data):
+        if self.drop and self.drop.url == url:
+            self.drop.set_cover(data)
+            if self.drop_task:
+                CatchCover(self, self.drop_task).load(data)
+
+    def drop_download(self, quality, items, title):
+        info = self.drop_info
+        url = info["url"]
+        task = next((t for t in self.tasks
+                     if t.url == url and t.key == quality and t.status == "run"), None)
+        if not task:
+            for old in [t for t in self.tasks if t.url == url and t.key == quality]:
+                self.tasks.remove(old)
+            task = self.watch(Task({"url": url, "title": info["title"], "label": title,
+                                    "key": quality, "thumb": ""}))
+            self.tasks.insert(0, task)
+            self.drop_task = task
+            task.start(quality, items, self.settings)
+            if not self.drop.cover.isNull():
+                task.thumb = save_thumb(url, self.drop.cover)
+                self.save()
+        self.drop_task = task
+        self.drop_sync()
+
+    def drop_sync(self):
+        task = self.drop_task
+        if not self.drop or not task or self.drop.state == "gone":
+            return
+        if task.status == "run":
+            self.drop.run(task.progress)
+        elif task.status == "done":
+            self.drop.done()
+        elif task.status == "error":
+            self.drop.fail(task.message)
+        else:
+            self.drop.dismiss()
+
+    def drop_closed(self):
+        if self.drop_task and self.drop_task.status != "run":
+            self.drop_task = None
+
+    def drop_open(self, url):
+        """Из капли в программу: та же ссылка в обычном окне действий."""
+        self.wake()
+        self.skip_intro()
+        if self.sheet.opened:
+            self.sheet.set_open(False)
+        if self.drawer.opened:
+            self.close_drawer()
+        self.go_home()
+        self.set_section(LOADER)
+        self.input.setText(url)
+        self.submit()
+
     def watch(self, task):
         previous = [task.status]
 
@@ -2001,6 +2293,8 @@ class Window(QWidget):
                 self.sync()
             if task is self.smart_task and self.state == "home":
                 self.smart_sync()
+            if task is self.drop_task:
+                self.drop_sync()
 
         task.changed.connect(changed)
         return task
@@ -2105,6 +2399,9 @@ class Window(QWidget):
     def notice(self, text):
         if self.drawer.opened:
             self.drawer.toast(text)
+        elif self.panel and self.receipt and self.receipt.isVisible():
+            self.receipt.where = text
+            self.receipt.update()
         elif self.panel:
             self.fail_text.set(text)
             self.fail_text.show()
@@ -2259,6 +2556,25 @@ class Window(QWidget):
         page.addWidget(note("Вход нужен, только если сайт его требует.\n"
                             "Бери запасной аккаунт: его могут заблокировать. Куки никому не передавай."))
         self.refresh_login()
+
+        page = self.sheet.add_page("link", "Трей")
+        self.tray_switch = clip.Toggle("Отображать в трее",
+                                       "Скопировал ссылку: LOVI предложит скачать",
+                                       bool(self.settings.get("clip")))
+        self.tray_switch.toggled.connect(self.set_catch)
+        page.addWidget(self.tray_switch, 0, Qt.AlignLeft)
+        able = clip.can_autostart()
+        self.auto_switch = clip.Toggle(
+            f"Запускать вместе с {'macOS' if MAC else 'Windows'}",
+            "LOVI откроется сама после входа в систему" if able else
+            "Работает только в установленной программе",
+            able and bool(self.settings.get("autostart")))
+        self.auto_switch.setEnabled(able)
+        self.auto_switch.toggled.connect(self.set_autostart)
+        page.addWidget(self.auto_switch, 0, Qt.AlignLeft)
+        self.clip_note = note("Пока LOVI в трее, крестик прячет окно. Выход через значок.\n"
+                              "С обоими тумблерами она стартует сразу в трее, без окна.")
+        page.addWidget(self.clip_note)
 
         page = self.sheet.add_page("refresh", "Свежесть")
         self.update_btn = button("Обновить загрузчики", "go", self.start_update)
@@ -2539,7 +2855,7 @@ class Window(QWidget):
             self.setup_path = value
             return self.show_update()
         if stage == "quit":  # замена подготовлена: выходим, новая версия откроется сама
-            return self.close()
+            return self.really_quit()
         self.show_update(value)
 
     def install_update(self):
@@ -2567,7 +2883,7 @@ class Window(QWidget):
         except Exception as exc:
             self.stage = "error"
             return self.show_update(f"Не удалось обновить. {appupdate.reason(exc)}")
-        self.close()  # установщик сам запустит новую версию
+        self.really_quit()  # установщик сам запустит новую версию
 
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
@@ -2625,6 +2941,17 @@ class Window(QWidget):
         if self.zoom:
             self.zoom.finish()
         app = QApplication.instance()
+        if self.tray and not self.quitting and not app.isSavingSession():
+            event.ignore()  # прячемся в трей: загрузки и конвертер продолжают работать
+            self.hide()
+            self.tray.hint()
+            return
+        if self.tray:
+            self.watcher.set_on(False)
+            self.drop.vanish()
+            self.tray.icon.hide()
+            self.server.close()
+            app.setQuitOnLastWindowClosed(True)
         if self.isVisible() and not self.isMinimized() and not app.isSavingSession():
             self.outro = Outro(self, drop_path)
             self.outro.show()
@@ -2760,11 +3087,16 @@ def run():
     if not MAC:
         face.setPointSize(10)
     app.setFont(face)
+    if clip.wake_running():  # LOVI уже сидит в трее: открываем её окно
+        return 0
     window = Window()
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
-    window.play_intro()
-    window.show()
+    if "--tray" in sys.argv and window.tray:  # автозапуск: тихо садимся в трей
+        window.skip_intro()
+    else:
+        window.play_intro()
+        window.show()
     return app.exec()

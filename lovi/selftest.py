@@ -132,6 +132,20 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(result.error or "страница не нарисовалась")
         return f"{source.size} -> {result.size}"
 
+    def video():  # два прохода и звук: именно здесь спотыкался свежий FFmpeg
+        from . import compress, convert, engine
+        folder = tempfile.mkdtemp(prefix="lovi-video-")
+        path = os.path.join(folder, "v.mp4")
+        subprocess.run([engine.ffmpeg_path(), "-y", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=s=640x360:r=30:d=4", "-f", "lavfi", "-i", "sine=d=4",
+                        "-pix_fmt", "yuv420p", "-crf", "12", "-shortest", path],
+                       check=True, creationflags=convert.NO_WINDOW, timeout=120)
+        source = compress.load(path)
+        result = compress.compress(source, .3, folder)
+        if result.error:
+            raise RuntimeError(result.error)
+        return f"{source.size} -> {result.size}"
+
     def fonts():  # свои шрифты доехали до установленной программы
         from . import typeface
         found = typeface.load()
@@ -158,6 +172,7 @@ def run_selftest(report_path) -> int:
     check("probe", probe_child)
     check("window", window)
     check("fonts", fonts)
+    check("compress_video", video)
     check("compress", squeeze)  # после окна: нужен запущенный Qt
     check("https", https)
     check("update", appupdate.check)

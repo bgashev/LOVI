@@ -934,6 +934,7 @@ class Converter(QWidget):
                                                 f"Фото, видео и звук ({mask})")
         if paths:
             self.add(paths)
+            self.window().show_sections()  # без этого экран оставался пустым
 
     def clear(self):
         if self.state == "work":

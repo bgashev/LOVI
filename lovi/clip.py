@@ -1,0 +1,626 @@
+"""Ссылка из буфера: слежение за буфером, значок в трее и окно-«капля» с предложением скачать."""
+import getpass
+import os
+import plistlib
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QPainter, QPainterPath, QPen,
+                           QPixmap)
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget
+
+from . import engine
+from .parts import font
+from .widgets import T, animate
+
+MAC = sys.platform == "darwin"
+LIFE, AFTER = 9.0, 6.0       # сколько секунд висит предложение и готовый результат
+AGAIN = 600                  # ту же ссылку заново предлагаем не раньше чем через 10 минут
+CARD_W, CARD_H, PAD = 340, 188, 30
+
+
+def link_in(text):
+    """Ссылка поддерживаемой площадки из скопированного; длинные тексты не трогаем."""
+    text = (text or "").strip()
+    if not text or len(text) > 300:
+        return ""
+    urls = engine.find_urls(text)
+    if len(urls) != 1:
+        return ""
+    url = urlparse(urls[0])
+    host = (url.hostname or "").lower()
+    known = any(host == d or host.endswith("." + d) for d in engine.PLATFORMS)
+    return urls[0] if known and (len(url.path) > 1 or url.query) else ""
+
+
+class Watcher(QObject):
+    found = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.on, self.last, self.seen = False, "", {}
+        self.poll = QTimer(self)  # Mac молчит об изменениях, пока программа в фоне
+        self.poll.timeout.connect(self.check)
+        QApplication.clipboard().dataChanged.connect(self.check)
+
+    def set_on(self, on):
+        self.on = on
+        if on:
+            self.last = QApplication.clipboard().text()  # старое содержимое не предлагаем
+            if MAC:
+                self.poll.start(1200)
+        else:
+            self.poll.stop()
+
+    def check(self):
+        if not self.on:
+            return
+        board = QApplication.clipboard()
+        text = board.text()
+        if text == self.last:
+            return
+        self.last = text
+        if board.ownsClipboard() or QApplication.activeWindow():
+            return  # скопировано в самой LOVI
+        url = link_in(text)
+        if url and time.monotonic() - self.seen.get(url, -AGAIN) >= AGAIN:
+            self.seen[url] = time.monotonic()
+            self.found.emit(url)
+
+
+class QuitAware(QObject):
+    """Cmd+Q и «Завершить» в Dock должны закрывать по-настоящему, а не прятать в трей."""
+
+    def __init__(self, parent, mark):
+        super().__init__(parent)
+        self.mark = mark
+
+    def eventFilter(self, _, event):
+        if event.type() == QEvent.Quit:
+            self.mark()
+        return False
+
+
+class Tray(QObject):
+    show_window = Signal()
+    quit = Signal()
+    off = Signal()
+
+    def __init__(self, icon, parent=None):
+        super().__init__(parent)
+        self.icon = QSystemTrayIcon(icon, self)
+        self.icon.setToolTip("LOVI ловит ссылки из буфера")
+        self.menu = QMenu()
+        for text, signal in (("Открыть LOVI", self.show_window),
+                             ("Не ловить ссылки", self.off), (None, None), ("Выйти", self.quit)):
+            if text is None:
+                self.menu.addSeparator()
+                continue
+            action = QAction(text, self.menu)
+            action.triggered.connect(lambda _=False, s=signal: s.emit())
+            self.menu.addAction(action)
+        self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(self.clicked)
+        self.told = False
+
+    def clicked(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) and not MAC:
+            self.show_window.emit()
+
+    def hint(self):
+        if not self.told:
+            self.told = True
+            self.icon.showMessage("LOVI осталась в трее",
+                                  "Скопируй ссылку, и я предложу скачать. Выход через значок.",
+                                  self.icon.icon(), 5000)
+
+
+# --- один экземпляр: повторный запуск открывает окно того, что сидит в трее ---
+def server_name():
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "user"
+    return f"lovi-{user}"
+
+
+def wake_running():
+    socket = QLocalSocket()
+    socket.connectToServer(server_name())
+    if not socket.waitForConnected(300):
+        return False
+    socket.write(b"show")
+    socket.waitForBytesWritten(300)
+    socket.disconnectFromServer()
+    return True
+
+
+def listen(parent, wake):
+    QLocalServer.removeServer(server_name())
+    server = QLocalServer(parent)
+
+    def greet():
+        socket = server.nextPendingConnection()
+        if socket:
+            socket.disconnected.connect(socket.deleteLater)
+            wake()
+
+    server.newConnection.connect(greet)
+    server.listen(server_name())
+    return server
+
+
+# --- запуск вместе с системой (только у собранной программы) ---
+def can_autostart():
+    return bool(getattr(sys, "frozen", False)) and (os.name == "nt" or MAC)
+
+
+def mac_agent():
+    return Path.home() / "Library" / "LaunchAgents" / "kz.voob.lovi.plist"
+
+
+def set_autostart(on):
+    if not can_autostart():
+        return
+    if MAC:
+        path = mac_agent()
+        if on:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(plistlib.dumps({
+                "Label": "kz.voob.lovi", "ProgramArguments": [sys.executable, "--tray"],
+                "RunAtLoad": True}))
+        else:
+            path.unlink(missing_ok=True)
+        return
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                          r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+        if on:
+            winreg.SetValueEx(key, "LOVI", 0, winreg.REG_SZ, f'"{sys.executable}" --tray')
+        else:
+            try:
+                winreg.DeleteValue(key, "LOVI")
+            except FileNotFoundError:
+                pass
+
+
+class Toggle(QAbstractButton):
+    """Тумблер-строка: нажимается целиком, шарик по пути тянется как капля."""
+
+    def __init__(self, title, note, on=False):
+        super().__init__()
+        self.setText(title)
+        self.note, self.anim = note, None
+        self.setCheckable(True)
+        self.setChecked(on)
+        self.t = 1.0 if on else 0.0
+        self.setFixedSize(430, 78)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setAccessibleDescription(note)
+        self.toggled.connect(self.slide)
+
+    def slide(self, on):
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:
+                pass
+        self.anim = animate(self, self.t, 1.0 if on else 0.0, 360, self.step,
+                            QEasingCurve.InOutCubic)
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        if not self.isEnabled():
+            p.setOpacity(.5)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(T["soft" if self.underMouse() and self.isEnabled() else "card"]))
+        p.drawRoundedRect(rect, 26, 26)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(15))
+        p.drawText(QPointF(22, 34), self.text())
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(12, False))
+        p.drawText(QPointF(22, 56), QFontMetricsF(p.font()).elidedText(
+            self.note, Qt.ElideRight, self.width() - 110))
+        track = QRectF(self.width() - 78, 23, 58, 32)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["line"], T["ac"], self.t))
+        p.drawRoundedRect(track, 16, 16)
+        stretch = 14 * (1 - abs(2 * self.t - 1))  # в пути шарик вытянут
+        wide = 24 + stretch
+        x = track.left() + 4 + (track.width() - 8 - wide) * self.t
+        p.setBrush(QColor(T["on"] if self.t > .5 else T["card"]))
+        p.drawRoundedRect(QRectF(x, track.top() + 4 + stretch / 7, wide, 24 - stretch / 3.5),
+                          12, 12)
+
+
+# --- окно-капля ---
+def mix(a, b, t):
+    return a + (b - a) * t
+
+
+def blend(a, b, t):
+    one, two = QColor(a), QColor(b)
+    return QColor.fromRgbF(mix(one.redF(), two.redF(), t), mix(one.greenF(), two.greenF(), t),
+                           mix(one.blueF(), two.blueF(), t))
+
+
+def offers(info, settings):
+    """Капсулы выбора: (подпись, качество, номера файлов, название задачи, вес)."""
+    if info.get("kind") == "video":
+        known = [q for q in info.get("qualities") or []]
+        wanted = settings.get("quality")
+        start = next((i for i, q in enumerate(known) if q[0] == wanted), 0)
+        found = [(name, key, [], f"Видео {name}", size) for key, name, size in known[start:start + 3]]
+        if info.get("audio"):
+            rate = settings.get("smart_audio") or "mp3"
+            found.append(("Звук", rate, [], "Звук " + rate.split("-")[0].upper(), 0))
+        return found
+    if info.get("kind") == "photo" and not info.get("profile"):
+        count = len(info.get("items") or [])
+        if count == 1:
+            return [("Файл", "photos", [1], "Файлы: 1", 0)]
+        if count:
+            return [(f"Все {count}", "photos", list(range(1, count + 1)), f"Файлы: {count}", 0),
+                    ("Только первый", "photos", [1], "Файлы: 1", 0)]
+    return []
+
+
+class Drop(QWidget):
+    """Капля из трея разворачивается в карточку: обложка, качество, «Скачать»."""
+
+    download = Signal(str, list, str)  # качество, номера файлов, название задачи
+    open_app = Signal(str)
+    open_file = Signal()
+    closed = Signal()
+
+    def __init__(self):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                         | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+        self.setMouseTracking(True)
+        self.setAccessibleName("LOVI предлагает скачать ссылку")
+        self.setFixedSize(CARD_W + 2 * PAD, CARD_H + 2 * PAD)
+        self.url, self.info, self.state = "", None, "gone"
+        self.choices, self.pick, self.cover = [], 0, QPixmap()
+        self.progress, self.error = 0.0, ""
+        self.t, self.leave, self.left, self.anim = 1.0, 0.0, LIFE, None
+        self.hits, self.over, self.last = {}, None, 0.0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    # --- жизнь ---
+    def offer(self, url):
+        self.url, self.info, self.state = url, None, "look"
+        self.choices, self.pick, self.cover = [], 0, QPixmap()
+        self.progress, self.error, self.leave, self.left = 0.0, "", 0.0, LIFE
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = area.right() - self.width() + PAD - 14
+        y = area.top() - PAD + 12 if MAC else area.bottom() - self.height() + PAD - 12
+        self.move(x, y)
+        self.halt()
+        self.t = 0.0
+        self.show()
+        self.raise_()
+        self.anim = animate(self, 0.0, 1.0, 750, self.step, QEasingCurve.Linear)
+        self.last = time.monotonic()
+        self.timer.start(33)
+
+    def fill(self, info, settings):
+        if self.state != "look":
+            return
+        self.info, self.choices = info, offers(info, settings)
+        self.state, self.left = "ask", LIFE
+        self.update()
+
+    def set_cover(self, data):
+        pix = QPixmap()
+        if data and pix.loadFromData(data):
+            self.cover = pix
+            self.update()
+
+    def fail(self, text):
+        self.state, self.error, self.left = "fail", text, LIFE
+        self.update()
+
+    def run(self, progress):
+        self.state, self.progress = "load", progress
+        self.update()
+
+    def done(self):
+        if self.state != "done":
+            self.state, self.left = "done", AFTER
+            self.update()
+
+    def halt(self):
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:
+                pass
+            self.anim = None
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def dismiss(self):
+        if self.state != "gone" and not self.leave:
+            self.leave = .001
+
+    def vanish(self):
+        self.state, self.leave = "gone", 0.0
+        self.timer.stop()
+        self.halt()
+        self.hide()
+        self.closed.emit()
+
+    def tick(self):
+        now = time.monotonic()
+        passed, self.last = min(now - self.last, .1), now
+        if self.leave:
+            self.leave += passed / .28
+            if self.leave >= 1:
+                return self.vanish()
+        elif self.state in ("ask", "done", "fail") and not self.under():
+            self.left -= passed
+            if self.left <= 0:
+                self.dismiss()
+        self.update()
+
+    def under(self):
+        return self.card().adjusted(-4, -4, 4, 4).contains(
+            QPointF(self.mapFromGlobal(QCursor.pos())))
+
+    # --- мышь ---
+    def card(self):
+        return QRectF(PAD, PAD, CARD_W, CARD_H)
+
+    def target(self, pos):
+        return next((name for name, rect in self.hits.items() if rect.contains(pos)), None)
+
+    def mouseMoveEvent(self, event):
+        self.over = self.target(event.position())
+        self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, _):
+        self.over = None
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.press(self.target(event.position()))
+
+    def press(self, name):
+        if name == "close":
+            self.dismiss()
+        elif name == "head":
+            self.open_app.emit(self.url)
+        elif name and name.startswith("chip") and self.state == "ask":
+            self.pick = int(name[4:])
+            self.left = LIFE
+        elif name == "go":
+            if self.state == "done":
+                self.open_file.emit()
+                self.dismiss()
+            elif self.state == "ask" and self.choices:
+                _, quality, items, title, _ = self.choices[self.pick]
+                self.state = "load"
+                self.download.emit(quality, items, title)
+            elif self.state in ("ask", "fail"):
+                self.open_app.emit(self.url)
+        self.update()
+
+    # --- рисунок ---
+    def words(self):
+        platform = engine.platform_of(self.url) if self.url else ""
+        short = self.url.split("//")[-1].removeprefix("www.")
+        if not self.info:
+            return f"Ссылка · {platform}", short
+        info = self.info
+        meta = [platform]
+        if info.get("duration"):
+            seconds = int(info["duration"])
+            meta.append(f"{seconds // 60}:{seconds % 60:02d}")
+        elif info.get("items"):
+            meta.append(f"файлов: {len(info['items'])}")
+        return info.get("title") or platform, " · ".join(meta)
+
+    def button_face(self):
+        """(подпись, заливка, цвет текста) большой кнопки."""
+        ink_ok = "#FFFFFF" if QColor(T["bg"]).lightness() > 128 else "#07251A"
+        if self.state == "look":
+            return "Смотрю, что там…", T["soft"], T["mu"]
+        if self.state == "load":
+            percent = f" · {self.progress * 100:.0f}%" if self.progress else "…"
+            return "Качаю" + percent, T["soft"], T["fg"]
+        if self.state == "done":
+            return "✓ Скачано · Открыть", T["ok"], ink_ok
+        if self.state == "fail":
+            return "Открыть в LOVI", T["soft"], T["fg"]
+        if not self.choices:
+            return "Выбрать в LOVI", T["ac"], T["on"]
+        size = self.choices[self.pick][4]
+        weight = ""
+        if size >= 1048576:
+            weight = f" · {size / 1048576:.0f} МБ"
+        return "Скачать" + weight, T["ac"], T["on"]
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        if self.leave:
+            k = min(self.leave, 1.0)
+            p.setOpacity(1 - k)
+            p.translate(24 * k * k, (-14 if MAC else 14) * k * k)
+        card = self.card()
+        if self.t < 1:
+            self.paint_drop(p, card)
+        else:
+            self.paint_card(p, card, 1.0)
+
+    def paint_drop(self, p, card):
+        from .ui import drop_path
+        anchor = QPointF(card.right() - 40, card.top() + 20 if MAC else card.bottom() - 4)
+        up = 1 if MAC else -1
+        if self.t < .35:
+            k = self.t / .35
+            k = 1 - (1 - k) ** 3
+            wide, high = mix(26, 92, k), mix(32, 116, k)
+            centre = anchor + QPointF(-wide / 5, up * (high / 2 + 14 * k))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawPath(drop_path(centre.x(), centre.y(), wide, high, 1))
+            return
+        k = (self.t - .35) / .65
+        s = k - 1
+        grow = 1 + 2.2 * s * s * s + 1.2 * s * s  # с лёгким перелётом
+        start = QRectF(anchor.x() - 64, anchor.y() + up * 130 if up < 0 else anchor.y() + 14,
+                       92, 116)
+        rect = QRectF(mix(start.left(), card.left(), grow), mix(start.top(), card.top(), grow),
+                      mix(start.width(), card.width(), grow),
+                      mix(start.height(), card.height(), grow))
+        radius = mix(46, 30, min(k * 1.4, 1.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["ac"], T["card"], min(k * 2.2, 1.0)))
+        p.drawRoundedRect(rect, radius, radius)
+        inside = (self.t - .66) / .34
+        if inside > 0:
+            p.save()
+            p.translate(0, 8 * (1 - inside))
+            p.setOpacity(p.opacity() * inside)
+            self.paint_card(p, card, inside, bare=True)
+            p.restore()
+
+    def paint_card(self, p, card, shown, bare=False):
+        self.hits = {}
+        p.setPen(Qt.NoPen)
+        if not bare:
+            for spread in range(14, 0, -2):  # мягкая тень
+                p.setBrush(QColor(0, 0, 0, 7))
+                p.drawRoundedRect(card.adjusted(-spread, -spread + 7, spread, spread + 7),
+                                  30 + spread, 30 + spread)
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(card, 30, 30)
+            p.setPen(QPen(QColor(T["soft"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(card.adjusted(.5, .5, -.5, -.5), 30, 30)
+        inner = card.adjusted(16, 16, -16, -16)
+        thumb = QRectF(inner.left(), inner.top(), 84, 54)
+        shape = QPainterPath()
+        shape.addRoundedRect(thumb, 14, 14)
+        p.fillPath(shape, QColor(T["soft"]))
+        if not self.cover.isNull():
+            scale = max(thumb.width() / self.cover.width(), thumb.height() / self.cover.height())
+            wide, high = thumb.width() / scale, thumb.height() / scale
+            p.save()
+            p.setClipPath(shape, Qt.IntersectClip)
+            p.drawPixmap(thumb, self.cover, QRectF((self.cover.width() - wide) / 2,
+                                                   (self.cover.height() - high) / 2, wide, high))
+            p.restore()
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            from .ui import drop_path
+            p.drawPath(drop_path(thumb.center().x(), thumb.center().y(), 18, 24, 1))
+        title, meta = self.words()
+        x, room = thumb.right() + 12, inner.right() - thumb.right() - 50
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(14))
+        p.drawText(QPointF(x, thumb.top() + 23),
+                   QFontMetricsF(p.font()).elidedText(title, Qt.ElideRight, room))
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(12, False))
+        p.drawText(QPointF(x, thumb.top() + 42),
+                   QFontMetricsF(p.font()).elidedText(meta, Qt.ElideRight, room))
+        self.hits["head"] = QRectF(thumb.left(), thumb.top(), x - thumb.left() + room, 54)
+        self.paint_ring(p, QRectF(inner.right() - 30, inner.top() + 12, 30, 30))
+        self.paint_chips(p, inner.left(), inner.top() + 66, inner.width())
+        go = QRectF(inner.left(), inner.bottom() - 44, inner.width(), 44)
+        text, fill, ink = self.button_face()
+        if self.over == "go" and self.state in ("ask", "done", "fail"):
+            go = go.adjusted(-3, -1, 3, 1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(fill))
+        p.drawRoundedRect(go, go.height() / 2, go.height() / 2)
+        if self.state == "load" and self.progress:
+            clip = QPainterPath()
+            clip.addRoundedRect(go, go.height() / 2, go.height() / 2)
+            p.save()
+            p.setClipPath(clip, Qt.IntersectClip)
+            p.fillRect(QRectF(go.left(), go.top(), go.width() * self.progress, go.height()),
+                       QColor(T["ok"]))
+            p.restore()
+        p.setPen(QColor(ink))
+        p.setFont(font(14))
+        p.drawText(go, Qt.AlignCenter, text)
+        if self.state not in ("look", "load"):
+            self.hits["go"] = go
+
+    def paint_ring(self, p, rect):
+        p.setBrush(QColor(T["soft"]) if self.over == "close" else Qt.NoBrush)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(rect)
+        ring = rect.adjusted(1.5, 1.5, -1.5, -1.5)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["soft"]), 3))
+        p.drawEllipse(ring)
+        p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
+        if self.state == "look":
+            p.drawArc(ring, int(-time.monotonic() * 320 % 360) * 16, 100 * 16)
+        elif self.state in ("ask", "done", "fail"):
+            total = AFTER if self.state == "done" else LIFE
+            p.drawArc(ring, 90 * 16, int(360 * 16 * max(self.left, 0) / total))
+        p.setPen(QPen(QColor(T["fg"]), 1.8, Qt.SolidLine, Qt.RoundCap))
+        c = rect.center()
+        for side in (-1, 1):
+            p.drawLine(c + QPointF(-4, -4 * side), c + QPointF(4, 4 * side))
+        self.hits["close"] = rect.adjusted(-4, -4, 4, 4)
+
+    def paint_chips(self, p, x, y, width):
+        p.setFont(font(12))
+        if self.state == "look":
+            glow = .55 + .45 * abs((time.monotonic() * .9) % 2 - 1)
+            colour = QColor(T["soft"])
+            colour.setAlphaF(glow)
+            p.setPen(Qt.NoPen)
+            p.setBrush(colour)
+            for wide in (52, 66, 58):
+                p.drawRoundedRect(QRectF(x, y, wide, 28), 14, 14)
+                x += wide + 6
+            return
+        if self.state == "fail" or not self.choices:
+            note = (self.error if self.state == "fail" else
+                    "Здесь много файлов: выбери нужные в программе.")
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(12, False))
+            p.drawText(QRectF(x, y - 3, width, 36), Qt.AlignVCenter | Qt.TextWordWrap, note)
+            return
+        for i, (name, *_) in enumerate(self.choices):
+            wide = QFontMetricsF(p.font()).horizontalAdvance(name) + 24
+            rect = QRectF(x, y, wide, 28)
+            on = i == self.pick
+            p.setPen(QPen(QColor(T["fg"]), 1.2) if self.over == f"chip{i}" and not on else Qt.NoPen)
+            p.setBrush(QColor(T["fg" if on else "soft"]))
+            p.drawRoundedRect(rect, 14, 14)
+            p.setPen(QColor(T["bg" if on else "fg"]))
+            p.drawText(rect, Qt.AlignCenter, name)
+            if self.state == "ask":
+                self.hits[f"chip{i}"] = rect
+            x += wide + 6

@@ -647,13 +647,14 @@ def _write_video(source, bytes_wanted, target, progress, cancelled):
                 "-map", "0:v:0"]
         video = ["-vf", _video_filter(source, side), "-c:v", "libx264", "-preset", "medium",
                  "-b:v", str(picture), "-pix_fmt", "yuv420p",
-                 "-passlogfile", os.path.join(folder, "log")]
+                 "-passlogfile:v", os.path.join(folder, "log")]
         tail = ["-progress", "pipe:1", "-nostats"]
-        convert.run_ffmpeg([*head, *video, "-pass", "1", "-an", "-f", "null", *tail, os.devnull],
+        # «:v» обязательно: иначе новый FFmpeg ждёт журнал прохода и для звука
+        convert.run_ffmpeg([*head, *video, "-pass:v", "1", "-an", "-f", "null", *tail, os.devnull],
                            source.duration, lambda v: progress(v * .45), cancelled)
         audio = (["-map", "0:a:0", "-c:a", "aac", "-b:a", str(sound), "-ac", "2"]
                  if sound else ["-an"])
-        convert.run_ffmpeg([*head, *audio, *video, "-pass", "2", "-movflags", "+faststart",
+        convert.run_ffmpeg([*head, *audio, *video, "-pass:v", "2", "-movflags", "+faststart",
                             *tail, target],
                            source.duration, lambda v: progress(.45 + v * .55), cancelled)
     return f"{side}p · {picture // 1000} кбит/с"

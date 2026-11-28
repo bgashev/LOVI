@@ -9,6 +9,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QGradient, QPainter, QPainterP
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from .parts import font
+from . import comet
 from .widgets import T, animate, window_shape
 
 
@@ -90,6 +91,14 @@ def icon_path(name) -> QPainterPath:
         line((14, 11.5), (17, 11.5))
         line((7, 15), (9, 15))
         line((12, 15), (17, 15))
+    elif name == "link":  # капля: ссылка из буфера
+        p.moveTo(12, 3)
+        p.cubicTo(14.5, 7, 18.5, 10, 18.5, 14.5)
+        p.cubicTo(18.5, 18.3, 15.6, 21, 12, 21)
+        p.cubicTo(8.4, 21, 5.5, 18.3, 5.5, 14.5)
+        p.cubicTo(5.5, 10, 9.5, 7, 12, 3)
+        line((9, 14.5), (12, 17.5), (15, 14.5))
+        line((12, 11), (12, 17))
     elif name == "close":
         line((6.5, 6.5), (17.5, 17.5))
         line((17.5, 6.5), (6.5, 17.5))
@@ -389,6 +398,7 @@ class Gauge(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Качество")
         self.names, self.sizes, self.index, self.done = [], [], 0, False
+        self.busy = False  # идёт загрузка: в колбе пузыри
         self.notes = []  # пояснение под выбранной строкой
         self.compact = False  # узкое окно: колбы и подписи ужимаются, чтобы не налезать
         self.keyed = False  # рамка фокуса только для клавиатуры
@@ -475,6 +485,8 @@ class Gauge(QWidget):
             color = QColor(T["ok" if self.done else "ac"])
             color.setAlpha(alpha)
             p.fillPath(wave, color)
+        if self.busy:
+            comet.bubbles(p, tube.adjusted(0, tube.height() * (1 - self.level), 0, 0), t)
         p.restore()
         if self.hasFocus() and self.keyed:
             p.setPen(QPen(QColor(T["ac"]), 1.5))
@@ -485,6 +497,12 @@ class Gauge(QWidget):
             dense = len(self.names) > 6  # девять качеств не должны слипаться
             face = font((20 if dense or self.compact else 26) if on
                         else (14 if dense else 16 if self.compact else 18), on)
+            extra = self.sizes[i] if i < len(self.sizes) else ""
+            if on and extra:
+                spare = (self.width() - left - 12
+                         - QFontMetricsF(font(12, False)).horizontalAdvance(extra))
+                while face.pixelSize() > 16 and QFontMetricsF(face).horizontalAdvance(name) > spare:
+                    face.setPixelSize(face.pixelSize() - 1)
             p.setFont(face)
             p.setPen(QColor(T["fg" if on else "mu"]))
             band = height / len(self.names)
@@ -577,6 +595,8 @@ class RateGauge(Gauge):
             color = QColor(T["ok" if self.done else "ac"])
             color.setAlpha(alpha)
             p.fillPath(wave, color)
+        if self.busy:
+            comet.bubbles(p, tube.adjusted(0, tube.height() * (1 - self.level), 0, 0), t)
         p.restore()
         if self.hasFocus() and self.keyed:
             p.setPen(QPen(QColor(T["ac"]), 1.5))

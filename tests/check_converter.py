@@ -121,6 +121,17 @@ w.take_files(1, [other])
 wait(300)
 assert not conv.isVisible()
 
+from PySide6.QtWidgets import QFileDialog  # noqa: E402
+
+dialog = QFileDialog.getOpenFileNames
+QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: (photos[:1], ""))
+w.pick_btn.click()
+wait(500)
+assert conv.isVisible() and not w.pick_btn.isVisible() and len(conv.list.items) == 1
+conv.clear()
+wait(500)
+assert w.pick_btn.isVisible() and not conv.isVisible()
+QFileDialog.getOpenFileNames = dialog
 w.take_files(1, [*photos[:2], video, *photos[2:], audio, broken, other])
 until(lambda: all(i.bad or i.thumb is not None or i.kind == "aud" and i.duration for i in conv.list.items))
 wait(900)

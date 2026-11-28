@@ -123,6 +123,20 @@ class Player:
 
 
 # ---------------------------------------------------------------- виджеты
+ROUGH = (.025, .04, .06, .08, .11)  # мозаика, пока ждём; до резкой не доходит
+SHARPEN = (.14, .22, .36)           # новое проявляется из крупного в мелкое
+STEP_TIME, RESOLVE, FRESH = .55, .36, 2.4
+
+
+def noise(seed):
+    x = math.sin(seed * 127.1 + 3.7) * 43758.5
+    return x - math.floor(x)
+
+
+def clock(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 class Loupe(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
@@ -131,14 +145,20 @@ class Loupe(QWidget):
         self.setAccessibleName("До и после сжатия")
         self.before = self.after = None
         self.cache = {}
-        self.cut, self.zoom = .5, 4
-        self.point, self.drag, self.locked = None, False, False
+        self.zoom = 4
+        self.point, self.locked = None, False
         self.text, self.busy = "", False
+        self.since, self.landed = 0.0, -9.0  # когда начали проявлять и когда проявилось
+        self.progress = None  # ход настоящего сжатия
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update)
+        self.timer.timeout.connect(self.tick)
 
     def show_pair(self, before, after):
+        fresh = after is not None and self.after is not None
         self.before, self.after, self.cache = before, after, {}
+        self.landed = time.monotonic() if fresh else -9.0
+        if fresh and not self.timer.isActive():
+            self.timer.start(33)
         self.update()
 
     def say(self, text):
@@ -146,10 +166,16 @@ class Loupe(QWidget):
         self.update()
 
     def set_busy(self, on):
+        """Пока готовится новый предпросмотр, кадр лежит крупной мозаикой и «проявляется»."""
+        if on and not self.busy:
+            self.since = time.monotonic()
         self.busy = on
         if on and not self.timer.isActive():
-            self.timer.start(40)
-        elif not on:
+            self.timer.start(33)
+        self.update()
+
+    def tick(self):
+        if not self.busy and time.monotonic() - self.landed > FRESH:
             self.timer.stop()
         self.update()
 
@@ -169,21 +195,10 @@ class Loupe(QWidget):
         return self.cache[key]
 
     # --- мышь ---
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self.before and not self.locked:
-            self.drag = True
-            self.slide(event.position().x())
-
     def mouseMoveEvent(self, event):
-        if self.drag:
-            return self.slide(event.position().x())
         inside = self.frame().contains(event.position()) and not self.locked
         self.point = event.position() if inside else None
-        self.setCursor(Qt.SplitHCursor if inside else Qt.ArrowCursor)
-        self.update()
-
-    def mouseReleaseEvent(self, _):
-        self.drag = False
+        self.setCursor(Qt.CrossCursor if inside else Qt.ArrowCursor)
         self.update()
 
     def leaveEvent(self, _):
@@ -197,18 +212,6 @@ class Loupe(QWidget):
             self.zoom = ZOOMS[min(max(index, 0), len(ZOOMS) - 1)]
             self.update()
         event.accept()
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right) and not self.locked:
-            self.cut = min(max(self.cut + (.04 if event.key() == Qt.Key_Right else -.04), 0), 1)
-            self.update()
-        else:
-            super().keyPressEvent(event)
-
-    def slide(self, x):
-        frame = self.frame()
-        self.cut = min(max((x - frame.left()) / max(frame.width(), 1), .02), .98)
-        self.update()
 
     # --- рисунок ---
     def tag(self, p, text, centre):
@@ -242,34 +245,103 @@ class Loupe(QWidget):
             p.drawRoundedRect(frame.adjusted(-spread, -spread + 4, spread, spread + 4), 16, 16)
         ratio = self.devicePixelRatioF()
         size = QSize(max(round(frame.width() * ratio), 1), max(round(frame.height() * ratio), 1))
-        edge = frame.left() + frame.width() * self.cut
+        now = time.monotonic()
+        grown = (now - self.landed) / RESOLVE  # новое проявляется из мозаики в резкость
         p.save()
         p.setClipPath(shape)
-        p.drawImage(frame, self.fitted(0, size))
-        p.setClipRect(QRectF(edge, frame.top(), frame.right() - edge, frame.height()),
-                      Qt.IntersectClip)
         p.fillRect(frame, QColor(T["card"]))
-        p.drawImage(frame, self.fitted(1, size))
-        p.restore()
-        p.setPen(QPen(QColor(T["ac"]), 2))
-        p.drawLine(QPointF(edge, frame.top()), QPointF(edge, frame.bottom()))
-        knob = QPointF(edge, frame.center().y())
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(knob, 15, 15)
-        p.setPen(QPen(QColor(T["on"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        for side in (-1, 1):
-            tip = knob + QPointF(8 * side, 0)
-            p.drawLine(tip, tip + QPointF(-4 * side, -4))
-            p.drawLine(tip, tip + QPointF(-4 * side, 4))
-        if edge - frame.left() > 60:
-            self.tag(p, "ДО", QPointF(frame.left() + 28, frame.bottom() - 18))
-        if frame.right() - edge > 80:
-            self.tag(p, "ПОСЛЕ", QPointF(frame.right() - 40, frame.bottom() - 18))
         if self.busy:
-            self.spinner(p, QPointF(frame.right() - 20, frame.top() + 20))
-        if self.point is not None and not self.drag:
+            step = min(int((now - self.since) / STEP_TIME), len(ROUGH) - 1)
+            p.drawImage(frame, self.mosaic(ROUGH[step], size))
+            self.sparks(p, frame, ROUGH[step], now)
+        elif grown < 1:
+            p.drawImage(frame, self.mosaic(SHARPEN[int(max(grown, 0) * len(SHARPEN))], size))
+        else:
+            p.drawImage(frame, self.fitted(1, size))  # сравнение живёт в лупе под курсором
+        if self.progress is not None:  # идёт сжатие: резкое наступает вместе с ним
+            edge = frame.left() + frame.width() * self.progress
+            rest = QRectF(edge, frame.top(), frame.right() - edge, frame.height())
+            p.save()
+            p.setClipRect(rest, Qt.IntersectClip)
+            p.drawImage(frame, self.mosaic(.06, size))
+            p.restore()
+            p.fillRect(QRectF(edge - 1, frame.top(), 2.5, frame.height()), QColor(T["ac"]))
+        since = now - self.landed - RESOLVE
+        if not self.busy and 0 <= since < .45:
+            p.fillRect(frame, QColor(255, 255, 255, int(150 * (1 - since / .45))))
+        p.restore()
+        corner = QPointF(frame.right() - 48, frame.bottom() - 18)
+        if self.busy:
+            self.badge(p, "ЕЩЁ ГРУБО", corner, T["ac"], T["on"])
+            self.developing(p, frame, now)
+        elif now - self.landed < FRESH:
+            self.badge(p, "✓ НОВОЕ", corner, T["ok"], "#FFFFFF")
+        else:
+            self.tag(p, "ПОСЛЕ", corner)
+        if self.point is not None and not self.busy:  # в лупе не должно быть старого кадра
             self.paint_lens(p, frame)
+
+    def mosaic(self, level, size):
+        key = ("mosaic", level, size.width(), size.height())
+        if key not in self.cache:
+            small = self.after.scaled(max(int(self.width() * level), 3),
+                                      max(int(self.height() * level), 3),
+                                      Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            self.cache[key] = small.scaled(size, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+        return self.cache[key]
+
+    def sparks(self, p, frame, level, now):
+        """Вспыхивающие клетки: видно, что работа идёт."""
+        columns = max(int(self.width() * level), 3)
+        rows = max(int(self.height() * level), 3)
+        wide, high = frame.width() / columns, frame.height() / rows
+        for i in range(34):
+            turn = now * 1.6 + noise(i)
+            colour = QColor(T["ac"])
+            colour.setAlphaF(.55 * math.sin(turn % 1 * math.pi))
+            seed = i + int(turn) * 41
+            p.fillRect(QRectF(frame.left() + int(noise(seed) * columns) * wide,
+                              frame.top() + int(noise(seed + .5) * rows) * high, wide, high),
+                       colour)
+
+    def badge(self, p, text, centre, fill, ink):
+        p.setFont(font(10))
+        wide = QFontMetricsF(p.font()).horizontalAdvance(text) + 20
+        box = QRectF(centre.x() + 32 - wide, centre.y() - 12, wide, 24)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(fill))
+        p.drawRoundedRect(box, 12, 12)
+        p.setPen(QColor(ink))
+        p.drawText(box, Qt.AlignCenter, text)
+
+    def developing(self, p, frame, now):
+        passed = now - self.since
+        words = "Проявляю новое"
+        if passed >= 3:
+            words += f" · 0:{int(passed):02d}" if passed < 60 else f" · {clock(passed)}"
+        p.setFont(font(13))
+        wide = min(max(QFontMetricsF(p.font()).horizontalAdvance(words) + 86, 200), frame.width())
+        box = QRectF(frame.center().x() - wide / 2, frame.center().y() - 32, wide, 64)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 190))
+        p.drawRoundedRect(box, 32, 32)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["ac"]), 3.5, Qt.SolidLine, Qt.RoundCap))
+        spin = QPointF(box.left() + 33, box.center().y())
+        p.drawArc(QRectF(spin.x() - 12, spin.y() - 12, 24, 24), int(-now * 340 % 360) * 16, 230 * 16)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QRectF(box.left() + 58, box.top() + 11, wide - 70, 22), Qt.AlignVCenter, words)
+        step = int(passed / STEP_TIME)
+        last = len(ROUGH) - 1
+        p.setPen(Qt.NoPen)
+        for i in range(len(ROUGH)):
+            colour = QColor(T["ac"] if i <= min(step, last) else "#FFFFFF")
+            if i > min(step, last):
+                colour.setAlpha(55)
+            elif i == min(step, last):
+                colour.setAlphaF(.4 + .6 * abs(math.sin(now * 6)))
+            p.setBrush(colour)
+            p.drawRoundedRect(QRectF(box.left() + 59 + i * 21, box.top() + 43, 16, 5), 2.5, 2.5)
 
     def spinner(self, p, centre):
         p.setPen(Qt.NoPen)
@@ -1089,13 +1161,13 @@ class Compressor(QWidget):
         self.cancel_btn.setVisible(work)
         self.cancel_btn.setEnabled(True)
         self.loupe.locked = work
+        self.loupe.progress = 0.0 if work else None
         if done:
             for item in (self.prev_btn, self.next_btn, *self.pages, self.page_text, self.scrub,
                          *self.plays):
                 item.hide()
             self.report.raise_()
         elif self.entries:
-            self.loupe.cut = .5
             self.refresh()
             if state == "setup":
                 self.draw()
@@ -1121,7 +1193,6 @@ class Compressor(QWidget):
                   None if limit is None else int(limit * compress.size_at(s, k) / total))
                  for s in sources]
         self.set_state("work")
-        self.loupe.cut = .98
         self.go.setText("Сжимаю… 0 %")
 
         def work():
@@ -1159,7 +1230,7 @@ class Compressor(QWidget):
             done = (index + part) / count
             lead = f"{index + 1} из {count} · " if count > 1 else ""
             self.go.setText(f"Сжимаю… {lead}{int(done * 100)} %")
-            self.loupe.cut = .98 - .96 * done  # шторка идёт за настоящим ходом работы
+            self.loupe.progress = done
             self.loupe.update()
         elif what == "result":
             self.results.append(value)
