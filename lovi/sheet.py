@@ -238,10 +238,19 @@ class Paper(QWidget):
         p.fillPath(body, paper)
         p.fillPath(tab, paper)
         p.setFont(font(12))
+        over = LIGHT[1] if paper.lightnessF() > .45 else DARK[1]
         for i, (spot, size) in enumerate(self.goal()[1]):
-            under = max(0.0, 1 - abs(spot + size / 2 - (x + w / 2)) / size)
-            p.setPen(blend(QColor(T["fg" if i == self.hover else "mu"]), ink, under))
-            p.drawText(QRectF(spot, 1, size, TAB - 2), Qt.AlignCenter, subs.FORMATS[i][1])
+            place = QRectF(spot, 1, size, TAB - 2)
+            outside = QPainterPath()
+            outside.addRect(place)
+            # одно слово двумя красками: на вкладке всегда контрастное, пока она едет
+            for clip, color in ((outside.subtracted(tab), QColor(T["fg" if i == self.hover else "mu"])),
+                                (tab, over)):
+                p.save()
+                p.setClipPath(clip)
+                p.setPen(color)
+                p.drawText(place, Qt.AlignCenter, subs.FORMATS[i][1])
+                p.restore()
 
         p.save()
         p.setClipPath(body)
