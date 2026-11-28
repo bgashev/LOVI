@@ -45,8 +45,13 @@ footer{position:relative;z-index:2;text-align:center;padding:30px;font-size:12px
 dialog{margin:auto;width:min(420px,calc(100vw - 32px));max-height:calc(100svh - 32px);padding:32px;border:0;border-radius:32px;background:#FFFDF9;color:#1D1B18}dialog[open]{animation:pop .45s cubic-bezier(.2,1.4,.4,1)}@keyframes pop{from{opacity:0;scale:.7}}
 dialog::backdrop{background:rgba(0,0,0,.7);backdrop-filter:blur(8px)}dialog small{display:block;color:#625C55;margin-top:6px}
 dialog ol{padding-left:20px;margin:18px 0 24px;display:flex;flex-direction:column;gap:12px;font-size:14px}dialog form button{width:100%;min-height:52px;border-radius:26px;background:#1D1B18;color:#F4F0E9;font-weight:700}
+#dots,#lamp{position:fixed;left:0;top:0;pointer-events:none}
+#dots{width:100%;height:100vh;height:100lvh;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Ccircle cx='13' cy='13' r='1.1' fill='%23F4F0E9' fill-opacity='.1'/%3E%3C/svg%3E") center top;-webkit-mask:radial-gradient(ellipse 75% 70% at 50% 50%,rgba(0,0,0,.45),#000);mask:radial-gradient(ellipse 75% 70% at 50% 50%,rgba(0,0,0,.45),#000)}
+#lamp{width:460px;height:460px;overflow:hidden;will-change:transform;-webkit-mask:radial-gradient(circle closest-side,#000,transparent);mask:radial-gradient(circle closest-side,#000,transparent)}
+#lamp i{position:absolute;left:0;top:0;width:var(--w,100vw);height:100vh;height:100lvh;will-change:transform;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Ccircle cx='13' cy='13' r='1.8' fill='%23FF5C39' fill-opacity='.85'/%3E%3C/svg%3E") center top}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
+<div id="dots" aria-hidden="true"></div><div id="lamp" aria-hidden="true"><i></i></div>
 <canvas aria-label="LOVI Downloader" role="img"></canvas>
 <header>LOVI<span>Windows · Mac M1+</span></header>
 <main>
@@ -104,6 +109,11 @@ $$('.mac').forEach(m=>{let at=0,touch=false;const open=()=>{if(!m.classList.cont
  m.querySelector('.two').addEventListener('click',e=>{if(touch&&performance.now()-at<400){e.preventDefault();e.stopPropagation()}},true);
  m.onpointerleave=e=>{if(e.pointerType==='mouse'){m.classList.remove('open');if(m.contains(document.activeElement))document.activeElement.blur()}};
  document.addEventListener('pointerdown',e=>{if(!m.contains(e.target))m.classList.remove('open')})});
+const lamp=$('#lamp'),glow=lamp.firstChild;let lit=-1e9;
+function shine(x,y){x=Math.round(x)-230;y=Math.round(y)-230;lamp.style.transform=`translate(${x}px,${y}px)`;glow.style.transform=`translate(${-x}px,${-y}px)`}
+addEventListener('pointermove',e=>{lit=performance.now();shine(e.clientX,e.clientY)});
+function drift(t){if(t-lit>2500)shine(innerWidth*(.5+.34*Math.sin(t/2600)),innerHeight*(.5+.3*Math.cos(t/1900)));if(!calm)requestAnimationFrame(drift)}
+const fit=()=>glow.style.setProperty('--w',document.documentElement.clientWidth+'px');addEventListener('resize',fit);fit();requestAnimationFrame(drift);
 const dlg=$('#dlg');$$('.how').forEach(b=>b.onclick=()=>{b.blur();b.closest('.mac').classList.remove('open');dlg.showModal()});
 dlg.onclick=e=>{const r=dlg.getBoundingClientRect();if(e.target===dlg&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dlg.close()};
 </script></body></html>
