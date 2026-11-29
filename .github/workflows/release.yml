@@ -160,8 +160,7 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое: «Не ловить ссылки» в меню трея больше не убирает программу из трея." \
-            "Ловля выключается и включается тем же пунктом." "" \
+            "Новое: в значке программы середина буквы O стала коралловой." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
