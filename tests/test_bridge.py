@@ -117,5 +117,15 @@ class Firewall(unittest.TestCase):
         self.assertEqual(bridge.rank(["192.168.56.1", "10.0.0.2"])[0], "10.0.0.2")
 
 
+class Device(unittest.TestCase):
+    def test_names_from_agent(self):
+        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) Version/18.5 Safari/604.1"
+        self.assertEqual(bridge.device_of(iphone), ("iPhone", "Safari"))
+        samsung = "Mozilla/5.0 (Linux; Android 13; SM-G991B) SamsungBrowser/25 Chrome/121 Safari"
+        self.assertEqual(bridge.device_of(samsung), ("Samsung SM-G991B", "Samsung Internet"))
+        short = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit Chrome/140 Mobile Safari"
+        self.assertEqual(bridge.device_of(short), ("Android", "Chrome"))
+
+
 if __name__ == "__main__":
     unittest.main()

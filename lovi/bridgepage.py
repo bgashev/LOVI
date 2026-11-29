@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainterPath, QPen
@@ -52,7 +53,16 @@ def ease(t):
 
 ALLOW = "Не открывается? Разрешить доступ"
 
-def draw_code(p, matrix, cell):
+REVEAL = 1.2  # секунд на появление кода
+
+
+def spring(t):
+    """0→1 с лёгким перелётом."""
+    t = min(max(t, 0.0), 1.0) - 1
+    return 1 + t * t * (2.7 * t + 1.7)
+
+
+def draw_code(p, matrix, cell, born=1.0):
     """Мягкий QR: соседние точки сливаются в капли, три «глаза» — скруглённые."""
     count = len(matrix)
     eyes = ((0, 0), (count - 7, 0), (0, count - 7))
@@ -66,19 +76,39 @@ def draw_code(p, matrix, cell):
     shape.setFillRule(Qt.WindingFill)
     thick = cell * .86
     gap = (cell - thick) / 2
+    middle = (count - 1) / 2
+
+    def grown(col, row):  # точки всплывают волной от середины
+        far = math.hypot(col - middle, row - middle) / (middle * 1.42)
+        return min(max((born - .12 - far * .5) / .38, 0.0), 1.0)
+
     for row in range(count):
         for col in range(count):
             if not dark(col, row):
                 continue
             x, y = col * cell + gap, row * cell + gap
-            shape.addRoundedRect(QRectF(x, y, thick, thick), thick / 2, thick / 2)
-            if dark(col + 1, row):  # перемычки к соседям справа и снизу
+            here = grown(col, row)
+            if here <= 0:
+                continue
+            size = thick * spring(here)
+            shift = (thick - size) / 2
+            shape.addRoundedRect(QRectF(x + shift, y + shift, size, size), size / 2, size / 2)
+            if here < 1:
+                continue
+            if dark(col + 1, row) and grown(col + 1, row) >= 1:  # перемычки к соседям
                 shape.addRect(QRectF(x + thick / 2, y, cell, thick))
-            if dark(col, row + 1):
+            if dark(col, row + 1) and grown(col, row + 1) >= 1:
                 shape.addRect(QRectF(x, y + thick / 2, thick, cell))
     p.fillPath(shape, ink)
-    for col, row in eyes:
+    for n, (col, row) in enumerate(eyes):
         at = QRectF(col * cell, row * cell, 7 * cell, 7 * cell)
+        pop = spring((born - n * .1) / .45)
+        if pop <= 0:
+            continue
+        p.save()
+        p.translate(at.center())
+        p.scale(pop, pop)
+        p.translate(-at.center())
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(ink, cell))
         p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2),
@@ -86,6 +116,7 @@ def draw_code(p, matrix, cell):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#D8391C"))
         p.drawRoundedRect(at.adjusted(2 * cell, 2 * cell, -2 * cell, -2 * cell), cell, cell)
+        p.restore()
 
 
 class Cross(QAbstractButton):
@@ -153,6 +184,7 @@ class BridgePage(QWidget):
 
     # --- жизнь моста ---
     counted = frozenset()
+    shown_at = 0.0
 
     def start(self, folder, paths=()):
         self.counted = set(self.counted)
@@ -161,6 +193,8 @@ class BridgePage(QWidget):
             self.ips = self.find_addresses()
             self.ip_at = 0
             self.launch(paths)
+            if self.hub and self.needs_access():  # даём коду появиться и спрашиваем права
+                QTimer.singleShot(1300, self.ask_access)
         elif paths:
             self.hub.add(paths)
         self.show()
@@ -182,6 +216,7 @@ class BridgePage(QWidget):
             self.hub = bridge.Hub(self.folder, self.ips[self.ip_at])
             code = segno.make(self.hub.url, error="m", micro=False)
             self.matrix = [[bool(v) for v in row] for row in code.matrix]
+            self.shown_at = time.monotonic()
         except (OSError, ImportError):
             self.stop()
             return
@@ -197,8 +232,21 @@ class BridgePage(QWidget):
         self.launch(paths)
         self.tick()
 
+    def needs_access(self):
+        """В установленной программе под Windows доступ просим, пока его не дали."""
+        settings = getattr(self.parentWidget(), "settings", None)
+        return bool(self.can_allow and getattr(sys, "frozen", False)
+                    and settings is not None and settings.get("firewall") != sys.executable)
+
+    def ask_access(self):
+        if self.hub and not self.isHidden() and self.needs_access():
+            self.allow_access()
+
     def allow_access(self):
         ok = bridge.allow_in_firewall()
+        keep = getattr(self.parentWidget(), "set_option", None)
+        if ok and keep:
+            keep("firewall", sys.executable)
         self.allow_btn.setText("Готово: обнови страницу на телефоне" if ok else ALLOW)
         if ok and self.hub:
             self.hub.touch()
@@ -430,11 +478,13 @@ class BridgePage(QWidget):
         p.drawText(QRectF(20, 98, w - 40, 22), Qt.AlignCenter, note)
         if self.state in ("none", "dead"):
             return
-        for right, name in ((False, "КОМПЬЮТЕР"), (True, "ТЕЛЕФОН")):
+        device, browser = self.shape.get("device") or ("", "")
+        for right, name in ((False, "КОМПЬЮТЕР"), (True, device.upper() or "ТЕЛЕФОН")):
             area = self.column(right)
             p.setFont(display(11))
             p.setPen(QColor(T["mu"]))
-            p.drawText(QRectF(area.x(), TOP - 6, area.width(), 20), Qt.AlignCenter, name)
+            p.drawText(QRectF(area.x(), TOP - 6, area.width(), 20), Qt.AlignCenter,
+                       p.fontMetrics().elidedText(name, Qt.ElideRight, int(area.width())))
             linked = right and self.bridged > .5
             pen = QPen(QColor(T["ac" if linked else "line"]), 1.5,
                        Qt.SolidLine if linked else Qt.DashLine)
@@ -445,6 +495,8 @@ class BridgePage(QWidget):
         flying = []
         left_rows, left_hidden = self.rows(False)
         right_rows, right_hidden = self.rows(True)
+        if not right_rows:
+            self.paint_phone(p, self.column(True), device, browser)
         for item, rect, incoming in left_rows:
             move = self.moves.get(item["id"], 0.0)
             if not incoming and move > 0:  # улетает на сторону телефона по дуге
@@ -520,8 +572,9 @@ class BridgePage(QWidget):
         if k >= 1 or not self.matrix:
             return
         p.save()
-        p.setOpacity(1 - k)
-        size = side * (1 - .65 * k)
+        born = min(1.0, (time.monotonic() - self.shown_at) / REVEAL)
+        p.setOpacity((1 - k) * min(1.0, born * 4))
+        size = side * (1 - .65 * k) * (.72 + .28 * spring(min(1.0, born * 2)))
         box = QRectF(centre.x() - size / 2, y - size / 2, size, size)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#FFFDF9"))  # код всегда тёмный на светлом: так его читает камера
@@ -529,7 +582,46 @@ class BridgePage(QWidget):
         count = len(self.matrix)
         cell = size / (count + 6)
         p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
-        draw_code(p, self.matrix, cell)
+        draw_code(p, self.matrix, cell, born)
+        p.restore()
+
+    def paint_phone(self, p, area, device, browser):
+        """Бледный телефон на пустой стороне и подпись, кто на связи."""
+        high = min(area.height() * .56, 190.0)
+        wide = high * .5
+        body = QRectF(area.center().x() - wide / 2, area.center().y() - high / 2 - 22, wide, high)
+        tone = QColor(T["ac" if device else "mu"])
+        tone.setAlpha(70 if device else 55)
+        wash = QColor(tone)
+        wash.setAlpha(14)
+        p.save()
+        p.setPen(QPen(tone, 2))
+        p.setBrush(wash)
+        p.drawRoundedRect(body, wide * .22, wide * .22)
+        p.drawRoundedRect(QRectF(body.center().x() - wide * .17, body.top() + 8, wide * .34, 9),
+                          4.5, 4.5)
+        p.drawLine(QPointF(body.center().x() - wide * .18, body.bottom() - 10),
+                   QPointF(body.center().x() + wide * .18, body.bottom() - 10))
+        centre = body.center()
+        busy = self.state in ("up", "down")
+        p.setBrush(Qt.NoBrush)
+        for n in range(3):  # волны связи; во время передачи расходятся
+            beat = (self.clock * .7 + n / 3) % 1 if busy else (n + 1) / 3.4
+            ring = QColor(tone)
+            ring.setAlpha(int(tone.alpha() * (1 - beat * .8)))
+            p.setPen(QPen(ring, 1.6))
+            p.drawEllipse(centre, wide * .38 * beat + 3, wide * .38 * beat + 3)
+        if device:
+            note = {"up": "отправляет файлы", "down": "принимает файлы"}.get(self.state, "на связи")
+            line = QRectF(area.x() + 12, body.bottom() + 14, area.width() - 24, 20)
+            p.setFont(font(13))
+            p.setPen(QColor(T["fg"]))
+            p.drawText(line, Qt.AlignCenter, p.fontMetrics().elidedText(
+                device, Qt.ElideRight, int(line.width())))
+            p.setFont(font(11, False))
+            p.setPen(QColor(T["mu"]))
+            p.drawText(line.translated(0, 20), Qt.AlignCenter,
+                       " · ".join(x for x in (browser, note) if x))
         p.restore()
 
     def card(self, p, item, rect, incoming):

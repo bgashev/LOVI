@@ -6,6 +6,7 @@
 import html
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -111,6 +112,23 @@ def kind_of(agent):
     return "Телефон"
 
 
+def device_of(agent):
+    """(название устройства, браузер): всё, что телефон сам сообщает о себе."""
+    title = kind_of(agent)
+    if title == "Android":
+        found = re.search(r"Android [\d.]+; ([^;)]+?)(?: Build/[^;)]*)?[;)]", agent)
+        model = found.group(1).strip() if found else ""
+        if len(model) > 2 and model != "Mobile":  # новые Chrome вместо модели пишут «K»
+            title = "Samsung " + model if model.startswith("SM-") else model
+    for mark, name in (("SamsungBrowser", "Samsung Internet"), ("YaBrowser", "Яндекс Браузер"),
+                       ("EdgiOS", "Edge"), ("EdgA", "Edge"), ("OPR", "Opera"),
+                       ("FxiOS", "Firefox"), ("Firefox", "Firefox"), ("CriOS", "Chrome"),
+                       ("Chrome", "Chrome"), ("Safari", "Safari")):
+        if mark in agent:
+            return title, name
+    return title, ""
+
+
 class Hub:
     """Состояние моста. Окно читает его снимком, потоки сервера меняют под замком."""
 
@@ -121,6 +139,7 @@ class Hub:
         self.lock = threading.RLock()
         self.shared, self.received = [], []
         self.phone, self.seen = "", 0.0
+        self.device = ("", "")
         self.deadline = time.monotonic() + life
         self.closed = threading.Event()
         self.busy = 0
@@ -172,6 +191,7 @@ class Hub:
             return {"shared": [dict(i) for i in self.shared],
                     "received": [dict(i) for i in self.received],
                     "phone": self.phone,
+                    "device": self.device,
                     "online": bool(self.phone) and (time.monotonic() - self.seen < 6
                                                     or self.busy > 0)}
 
@@ -236,7 +256,9 @@ class _Handler(BaseHTTPRequestHandler):
                         "Код сгорел. Открой новый в LOVI Studio.".encode())
             return None
         with hub.lock:
-            hub.phone = kind_of(self.headers.get("User-Agent", ""))
+            agent = self.headers.get("User-Agent", "")
+            hub.phone = kind_of(agent)
+            hub.device = device_of(agent)
             hub.seen = time.monotonic()
         return "/".join(pieces[2:]), parse_qs(parts.query)
 
