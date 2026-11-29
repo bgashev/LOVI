@@ -68,7 +68,7 @@ def probe(url, settings) -> dict:
         if line.startswith(MARK):
             answer = json.loads(line[len(MARK):])
             if "error" in answer:
-                raise RuntimeError(answer["error"])
+                raise engine.Failure(answer["error"], bool(answer.get("stale")))
             info = answer["info"]
             if "qualities" in info:  # JSON превращает кортежи в списки
                 info["qualities"] = [tuple(item) for item in info["qualities"]]
@@ -92,7 +92,8 @@ def serve() -> int:
         answer = {"info": engine.probe(request["url"], request["settings"])}
         text = json.dumps(answer, default=str)
     except Exception as exc:
-        text = json.dumps({"error": str(exc) or "Не получилось"})
+        text = json.dumps({"error": str(exc) or "Не получилось",
+                           "stale": getattr(exc, "stale", False)})
     sys.stdout.write(f"\n{MARK}{text}\n")
     sys.stdout.flush()
     return 0

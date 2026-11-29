@@ -491,7 +491,7 @@ class TabGlide(QWidget):
 
 
 class Feed(QWidget):
-    """Затемнение на всё окно и панель, выезжающая слева."""
+    """Затемнение на всё окно и компактная панель, вырастающая из «Капли-приёмника»."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -514,6 +514,7 @@ class Feed(QWidget):
         head.addWidget(self.clear)
         self.cross = button("✕", "round", window.close_drawer)
         self.cross.setFixedSize(30, 30)
+        self.cross.setStyleSheet("border-radius: 14px;")
         self.cross.setAccessibleName("Закрыть")
         head.addWidget(self.cross)
         box.addLayout(head)
@@ -652,10 +653,11 @@ class Feed(QWidget):
         self.update()
 
     def button_rect(self) -> QRectF:
-        return QRectF(self.window_.hist_btn.geometry())
+        return QRectF(self.window_.catcher.geometry())
 
     def panel_rect(self) -> QRectF:
-        return QRectF(10, 10, min(470, self.width() - 80), self.height() - 20)
+        wide = min(560, self.width() - 80)
+        return QRectF((self.width() - wide) // 2, 52, wide, self.height() - 104)
 
     def blob_now(self):
         rect, radius = spill.blob(self.t, self.button_rect(), self.panel_rect(), self.opened)
@@ -670,7 +672,8 @@ class Feed(QWidget):
         panel = self.panel_rect().toRect()
         self.side.setGeometry(panel)
         self.note.adjustSize()
-        self.note.move(10 + (panel.width() - self.note.width()) // 2, self.height() - 62)
+        self.note.move(panel.x() + (panel.width() - self.note.width()) // 2,
+                       panel.y() + panel.height() - 52)
 
     def resizeEvent(self, _):
         if self.pieces:  # окно изменили на ходу: доводим анимацию сразу

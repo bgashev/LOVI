@@ -2,6 +2,7 @@
 
 В покое это маленькая капсула с названием раздела. Под курсором она раскрывается,
 а оранжевая точка вырастает в пилюлю выбранного пункта и перетекает между разделами.
+«Инструменты» стоят за чертой, в пунктирном контуре: это не ещё один раздел про файлы.
 Когда над окном держат файл, остров расходится на две цели: «Конвертировать» и «Сжать».
 
 Движение считают пружины: прерванная анимация продолжается с той же скоростью.
@@ -23,13 +24,14 @@ LOADER, CONVERTER, COMPRESSOR, TOOLS = range(4)
 NAMES = ("Загрузчик", "Конвертер", "Компрессор", "Инструменты")
 GLYPHS = ("down", "swap", "pack", "tools")
 COUNT = len(NAMES)
-DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1)  # ширина точек в покое
+APARTNESS = 15  # дополнительный просвет перед «Инструментами», посередине черта
+DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1) + 5  # ширина точек в покое
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины
 EDGE, GAP, ITEM = 5, 4, 42  # поле вокруг пунктов, просвет между ними и их высота
 INTENT, LINGER, CHOSEN = 70, 340, 500  # мс: до раскрытия, до закрытия, после выбора
-PAD, BOTTOM = 18, 20    # поле под тень и отступ от низа окна
+PAD, BOTTOM = 18, 26    # поле под тень и отступ от низа окна
 
 # значки в клетке 24×24
 LINES = {
@@ -114,8 +116,8 @@ class Island(QWidget):
         measure = QFontMetricsF(font(13))
         self.words = [measure.horizontalAdvance(name) for name in NAMES]
         self.widths = [round(word + 25 + 32)
-                       for i, word in enumerate(self.words)]
-        self.wide = sum(self.widths) + (COUNT - 1) * GAP + 2 * EDGE
+                       for word in self.words]
+        self.wide = sum(self.widths) + (COUNT - 1) * GAP + APARTNESS + 2 * EDGE
         self.spread = Spring(0, 260, 22)         # раскрытие
         self.hunter = Spring(0, 300, 25)         # разлёт на цели
         self.left, self.right = Spring(), Spring()   # края пилюли выбранного
@@ -255,6 +257,8 @@ class Island(QWidget):
     def slot_edges(self, index):
         """Края пункта относительно середины острова."""
         left = -self.wide / 2 + EDGE + sum(self.widths[:index]) + GAP * index
+        if index >= TOOLS:
+            left += APARTNESS
         return left, left + self.widths[index]
 
     def item_rect(self, index):
@@ -427,6 +431,8 @@ class Island(QWidget):
         cy = self.base().y() - self.body()[1] / 2
         x, dots = left + 27 + wide + 13, []
         for i in range(COUNT):
+            if i == TOOLS:
+                x += 5  # в точках тоже виден просвет перед «Инструментами»
             width = 14 if i == self.current else 5
             dots.append(QRectF(x, self.base().y() - REST[1] / 2 - 2.5, width, 5))
             x += width + 4
@@ -435,11 +441,12 @@ class Island(QWidget):
     def paint_rest(self, p, alpha):
         left, cy, wide, _ = self.rest_parts()
         color = faded("bg", alpha)
+        name = NAMES[self.current]
         glyph(p, GLYPHS[self.current], QPointF(left + 9, cy), 18, color)
         p.setFont(font(13))
         p.setPen(color)
         p.drawText(QRectF(left + 27, cy - 12, wide + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                   NAMES[self.current])
+                   name)
 
     def paint_drop(self, p, k, alpha):
         """Точки, пилюля выбранного, которая вырастает из своей точки, и подписи."""
@@ -463,6 +470,8 @@ class Island(QWidget):
         tall = mix(5, ITEM - stretch * 10 - self.press.x * 5, grow)
         cy = mix(dot.center().y(), base.y() - TALL / 2, grow)
         pill = QRectF(left, cy - tall / 2, max(right - left, tall), tall)
+        self.paint_apart(p, clamp((k - .45) / .55) * alpha)
+        p.setPen(Qt.NoPen)
         p.setBrush(faded("ac", alpha))
         p.drawRoundedRect(pill, tall / 2, tall / 2)
         shown = clamp((k - .45) / .55) * alpha
@@ -484,6 +493,19 @@ class Island(QWidget):
         p.drawPath(clip)
         captions("on")
         p.restore()
+
+    def paint_apart(self, p, shown):
+        """Черта и пунктирный контур, отделяющие «Инструменты»."""
+        if shown <= .01:
+            return
+        item = self.item_rect(TOOLS)
+        p.setPen(Qt.NoPen)
+        p.setBrush(faded("bg", .14 * shown))
+        p.drawRoundedRect(QRectF(item.left() - (APARTNESS + GAP) / 2 - 1, item.center().y() - 13,
+                                 2, 26), 1, 1)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(faded("ac", shown), 1.5, Qt.DashLine, Qt.RoundCap))
+        p.drawRoundedRect(item.adjusted(.5, .5, -.5, -.5), ITEM / 2, ITEM / 2)
 
     def caption(self, p, center, kind, text, color, size=18.0):
         """Значок и подпись одной группой по центру."""

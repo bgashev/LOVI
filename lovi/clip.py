@@ -15,7 +15,8 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
                                QWidgetAction)
 
-from . import engine
+from . import caught, engine
+from .brand import NAME
 from .parts import font
 from .widgets import T, animate, round_menu
 
@@ -153,7 +154,7 @@ class Tray(QObject):
     def __init__(self, icon, parent=None):
         super().__init__(parent)
         self.icon = QSystemTrayIcon(icon, self)
-        self.icon.setToolTip("LOVI ловит ссылки из буфера")
+        self.icon.setToolTip(f"{NAME} ловит ссылки из буфера")
         self.menu = round_menu(QMenu())
 
         def add(text, run):
@@ -173,7 +174,7 @@ class Tray(QObject):
             self.menu.addAction(self.row_action)
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
-        add("Открыть LOVI", self.show_window.emit)
+        add(f"Открыть {NAME}", self.show_window.emit)
         add("Не ловить ссылки", self.off.emit)
         self.catching = True
         self.shot_action = add("", lambda: self.set_shots(not self.catching, True))
@@ -181,7 +182,7 @@ class Tray(QObject):
         self.menu.addSeparator()
         add("Выйти", self.quit.emit)
         self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
-        self.idle_tip = "LOVI ловит ссылки из буфера"
+        self.idle_tip = f"{NAME} ловит ссылки из буфера"
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.refresh)
         self.watch.start(700)
@@ -209,7 +210,7 @@ class Tray(QObject):
             self.row.set(text, state[1])
         else:
             self.row_action.setText(text)
-        self.icon.setToolTip(f"LOVI · {text}")
+        self.icon.setToolTip(f"{NAME} · {text}")
 
     def clicked(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) and not MAC:
@@ -218,7 +219,7 @@ class Tray(QObject):
     def hint(self):
         if not self.told:
             self.told = True
-            self.icon.showMessage("LOVI осталась в трее",
+            self.icon.showMessage(f"{NAME} осталась в трее",
                                   "Скопируй ссылку, и я предложу скачать. Выход через значок.",
                                   self.icon.icon(), 5000)
 
@@ -490,6 +491,7 @@ class Drop(QWidget):
         if self.state != "look":
             return
         self.info, self.choices = info, offers(info, settings, self.COUNT)
+        info["caught"] = bool(caught.find(info.get("url") or self.url))  # разово: рисуем часто
         self.pick = self.start(info, settings)
         self.state, self.left = "ask", LIFE
         self.update()
@@ -637,6 +639,8 @@ class Drop(QWidget):
             meta.append(f"{seconds // 60}:{seconds % 60:02d}")
         elif info.get("items"):
             meta.append(f"файлов: {len(info['items'])}")
+        if info.get("caught"):
+            meta.insert(0, "Уже ловили")
         return info.get("title") or platform, " · ".join(meta)
 
     def button_face(self):

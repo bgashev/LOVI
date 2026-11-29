@@ -6,13 +6,15 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .brand import SHORT, pill, pill_size
 from .parts import font
 from .smart import bolt
 from .typeface import display
 from .widgets import T, window_shape
 
 LENGTH = 3.0
-WORD, SIZE, SUB = "LOVI", 104, "лови · меняй · сжимай"
+WORD, SIZE, SUB = SHORT, 104, "лови · меняй · сжимай"
+TAIL, GAP = 56, 18  # кегль «Studio» и просвет перед пилюлей
 
 
 def clamp(t, a, b):
@@ -41,7 +43,7 @@ def letters():
     metrics = QFontMetricsF(face)
     wide = [metrics.horizontalAdvance(c) for c in WORD]
     gap = SIZE * .04
-    x = -(sum(wide) + gap * (len(WORD) - 1)) / 2
+    x = -(sum(wide) + gap * (len(WORD) - 1) + GAP + pill_size(TAIL)[0]) / 2  # по центру вся вывеска
     middle = metrics.capHeight() / 2
     result = []
     for char, width in zip(WORD, wide):
@@ -158,12 +160,24 @@ class Intro(QWidget):
             p.rotate(math.degrees(lag * .006))
             p.fillPath(path, QColor(T["fg"]))
             p.restore()
+        self.paint_pill(p, t, x0, home)
         shown = clamp(t, 1.75, 2.05) * (1 - clamp(t, 2.2, 2.45))
         if shown > 0:
             p.setOpacity(shown)
             p.setPen(QColor(T["mu"]))
             p.setFont(font(17))
             p.drawText(QRectF(0, home + 301, w, 30), Qt.AlignCenter, SUB)
+
+    def paint_pill(self, p, t, x0, home):
+        open_ = back(clamp(t, 1.5, 2.05), .8) if t > 1.5 else 0.0
+        gone = clamp(t, 2.41, 2.76)
+        if open_ <= 0 or gone >= 1:
+            return
+        path, centre = self.letters[-1]
+        left = x0 + centre + path.boundingRect().right() + GAP
+        p.setOpacity(1 - gone)
+        pill(p, left, home + 232 + gone * 60, TAIL, open_)
+        p.setOpacity(1)
 
     def paint_water(self, p, t, water, alpha):
         if alpha <= 0:

@@ -1,75 +1,13 @@
-"""Смена темы «Капля»: кнопка и анимация, расходящаяся от удара капли."""
+"""Смена темы «Капля»: капля срывается с переключателя и расходится новой темой."""
 import math
-import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .depth import icon_path
-from .livebutton import LiveButton
 from .widgets import T, animate, window_shape
 
 DURATION, FALL = 1500, .34  # вся анимация, мс; доля на падение капли
-
-
-def paint_theme_icon(p, center, night, ink, hover, clock):
-    """night 0 луна, 1 круг-половинка (его показывает тёмная тема). Под курсором переворачиваются."""
-    p.save()
-    p.translate(center)
-    p.scale(20 / 24, 20 / 24)
-    ink, base = QColor(ink), p.opacity()
-    pen = QPen(ink, 2.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    for share, name in ((1 - night, "moon"), (night, "contrast")):
-        if share <= .001:
-            continue
-        p.save()
-        p.setOpacity(base * share)
-        p.rotate(180 * hover + (1 - share) * (-120 if name == "moon" else 120))
-        s = .4 + .6 * share
-        p.scale(s, s)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        if name == "moon":
-            p.translate(-12, -12)
-            p.drawPath(icon_path(name))
-        else:
-            circle = QRectF(-8.5, -8.5, 17, 17)
-            p.drawEllipse(circle)
-            p.setBrush(ink)
-            p.drawChord(circle, -90 * 16, 180 * 16)
-        p.restore()
-    p.restore()
-
-
-class ThemeButton(LiveButton):
-    """Луна, которая превращается в круг-половинку и переворачивается под курсором."""
-
-    def __init__(self, tip, size=34):
-        super().__init__("moon", tip, size)
-        self.night, self.anim = 0.0, None
-
-    def set_night(self, night, ms):
-        if self.anim:
-            self.anim.stop()
-        if not ms:
-            self.night = float(night)
-            self.update()
-            return
-        self.anim = QVariantAnimation(self)
-        self.anim.setStartValue(float(self.night))
-        self.anim.setEndValue(float(night))
-        self.anim.setDuration(ms)
-        self.anim.setEasingCurve(QEasingCurve.InOutCubic)
-        self.anim.valueChanged.connect(self._turn)
-        self.anim.start()
-
-    def _turn(self, value):
-        self.night = value
-        self.update()
-
-    def paint_icon(self, p, center):
-        paint_theme_icon(p, center, self.night, T["fg"], self.hover, time.monotonic())
 
 
 def _ease(t):
@@ -85,18 +23,16 @@ class ThemeDrop(QWidget):
 
     Создаётся до перекраски окна, start() вызывается после."""
 
-    def __init__(self, window, button):
+    def __init__(self, window, origin):
         super().__init__(window)
-        self.button, self.t, self.anim, self.done = button, 0.0, None, None
-        button.quiet = True
+        self.origin, self.t, self.anim, self.done = origin, 0.0, None, None
         self.old = window.grab()
-        self.old_ink, self.from_night = T["fg"], button.night
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setGeometry(window.rect())
 
-    def start(self, night, done):
-        self.to_night, self.done = float(night), done
-        self.accent, self.new_ink = QColor(T["ac"]), T["fg"]
+    def start(self, done):
+        self.done = done
+        self.accent = QColor(T["ac"])
         self.show()
         self.raise_()
         self.anim = animate(self, 0.0, 1.0, DURATION, self._step, QEasingCurve.Linear, self.finish)
@@ -110,9 +46,6 @@ class ThemeDrop(QWidget):
                 self.anim.stop()
             except RuntimeError:
                 pass
-        self.button.set_night(self.to_night, 0)
-        self.button.quiet = False
-        self.button.update()
         self.hide()
         self.deleteLater()
         done()
@@ -127,7 +60,7 @@ class ThemeDrop(QWidget):
         frame = window_shape(self.rect())
         p.setClipPath(frame)
         w, h, t = self.width(), self.height(), self.t
-        start = QPointF(self.button.geometry().center()) + QPointF(.5, .5)
+        start = self.origin
         hit = QPointF(w / 2, h * .34)
         full = math.hypot(w, h)
         k = _part(t, FALL, 1)
@@ -147,11 +80,6 @@ class ThemeDrop(QWidget):
             self._falling(p, t / FALL, start, hit)
         else:
             self._waves(p, k, hit, full)
-
-        inside = math.hypot(start.x() - hit.x(), start.y() - hit.y()) < radius
-        night = self.from_night + (self.to_night - self.from_night) * _ease(_part(t, 0, .6))
-        paint_theme_icon(p, start, night, self.new_ink if inside else self.old_ink,
-                         0.0, time.monotonic())
 
     def _falling(self, p, k, start, hit):
         eased = 1 - (1 - k) ** 3

@@ -19,7 +19,13 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QWidget, QSystemTrayIcon)
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
-               updater, trayicon, tips)
+               trayicon, tips)
+from . import caught
+from .brand import NAME, Caption, icon_pixmap
+from .catcher import Catcher
+from .caughtcard import CaughtCard
+from .freshcard import VersionCard
+from . import healer as healing
 from . import clip, compress, shellmenu, smart, subs
 from .sheet import Sheet
 from .trim import Trim
@@ -50,8 +56,7 @@ from .logout import LogoutVeil
 from .passes import About, LoginFoot, LoginHead, PassGrid
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
 from .rail import GearButton, RailSettings, Sun
-from .spill import ListButton
-from .themedrop import ThemeButton, ThemeDrop
+from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
 from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
@@ -181,7 +186,8 @@ class Task(QObject):
 
         def work():
             try:
-                self._finished.emit("done", job.run(), job.note)
+                files = healing.run(job)
+                self._finished.emit("done", files, job.note)
             except engine.Cancelled:
                 self._finished.emit("stopped", [], "")
             except Exception as exc:
@@ -339,6 +345,7 @@ class Window(QWidget):
                     self.tasks.append(self.watch(Task(record)))
                 except (TypeError, ValueError):
                     pass
+        caught.seed(t.record() for t in self.tasks)
         self.state, self.token = "home", 0
         self.peek = None  # загрузка, открытая из «Улова»
         self.info, self.panel, self.current = None, None, None
@@ -370,7 +377,7 @@ class Window(QWidget):
         self.section, self.form = LOADER, 0.0  # раздел и форма капли
         self.form_anim = None
 
-        self.setWindowTitle("LOVI")
+        self.setWindowTitle(NAME)
         self.setWindowIcon(make_icon())
         self.setAcceptDrops(True)
         self.resize(936, 640)
@@ -387,19 +394,14 @@ class Window(QWidget):
         self.island = Island(self)
         self.portal = Portal(self, round_path)
         self.island.picked.connect(self.set_section)
-        self.theme_btn = ThemeButton("Сменить тему", 34)
-        self.theme_drop, self.drop_theme = None, False
-        self.hist_btn = ListButton("Улов", 34)
+        self.theme_drop, self.drop_from = None, None
+        self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
-        for item, slot in ((self.theme_btn, self.toggle_theme), (self.hist_btn, self.toggle_drawer),
+        self.caption = Caption(self)
+        for item, slot in ((self.catcher, self.toggle_drawer),
                            (self.gear_btn, self.toggle_settings)):
             item.setParent(self)
             item.clicked.connect(lambda _=False, slot=slot: slot())
-        self.badge = label("", "")
-        self.badge.setParent(self)
-        self.badge.setAlignment(Qt.AlignCenter)
-        self.badge.setFixedSize(17, 17)
-        self.badge.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = RailSettings(self, self.settings_closed)
@@ -425,7 +427,7 @@ class Window(QWidget):
         self.phrase_timer = QTimer(self)
         self.phrase_timer.timeout.connect(self.next_phrase)
         self.phrase_timer.start(6000)
-        self.refresh_badge()
+        self.sync_catcher()
         self.show_missing()
         self.input.setFocus()
         self.tray = self.server = self.drop = self.watcher = self.card = None
@@ -444,6 +446,7 @@ class Window(QWidget):
             except OSError:
                 pass
         self.after = After(self)  # луна «что сделать после»
+        self.start_healing()
         self.release_checked = float("-inf")
         if appupdate.enabled():
             QTimer.singleShot(2500, self.check_release)
@@ -554,6 +557,20 @@ class Window(QWidget):
         self.field.move((self.width() - self.field.width()) // 2, 1)
         if hasattr(self, "island"):
             self.island.place(self.width(), self.height(), self.home_shown)
+        self.sync_catcher()
+
+    def sync_catcher(self):
+        """«Капля-приёмник» видна на домашнем экране «Загрузчика», когда есть что показать."""
+        catcher = getattr(self, "catcher", None)
+        if catcher is None or not hasattr(self, "gear_btn") or not hasattr(self, "tasks"):
+            return
+        shown = getattr(self, "home_shown", 0.0)
+        show = bool(self.tasks and getattr(self, "section", LOADER) == LOADER
+                    and getattr(self, "state", "") in ("home", "smart") and shown > .5
+                    and not getattr(self, "peek", None) and not getattr(self, "intro", None))
+        catcher.sync(self.tasks, time.monotonic() < getattr(self, "done_until", 0.0))
+        catcher.place(self.width(), self.height(), shown)
+        catcher.setVisible(show)
 
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
@@ -564,10 +581,9 @@ class Window(QWidget):
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
         self.tools.setGeometry(self.rect())
-        self.theme_btn.move(16, 10)
-        self.hist_btn.move(52, 10)
-        self.gear_btn.move(88, 10)
-        self.badge.move(74, 8)
+        self.gear_btn.move(16, 10)
+        self.caption.move(60, 15)
+        self.sync_catcher()
         self.edge.setGeometry(self.rect())
         if self.intro:
             self.intro.setGeometry(self.rect())
@@ -602,6 +618,7 @@ class Window(QWidget):
     def tick(self):
         if not self.isVisible():
             return  # в трее рисовать нечего
+        self.sync_catcher()
         running = [t.progress for t in self.tasks if t.status == "run"]
         if running:
             self.edge.set_progress(sum(running) / len(running))
@@ -728,6 +745,7 @@ class Window(QWidget):
         if self.state != "home":
             self.go_home()
         self.section = index
+        self.corners(self.state != "sheet" and not self.peek)
         stats.track("section." + ("loader", "converter", "compressor", "tools")[index])
         halt(self.form_anim)
         curve = QEasingCurve(QEasingCurve.OutBack)
@@ -886,7 +904,7 @@ class Window(QWidget):
 
         def work():
             try:
-                info, error = prober.probe(url, settings), ""
+                info, error = healing.probe(url, settings), ""
             except Exception as exc:
                 info, error = None, str(exc) or "Не получилось"
             time.sleep(max(0.0, 1.3 - (time.monotonic() - started)))
@@ -908,6 +926,9 @@ class Window(QWidget):
         fits = info["kind"] == "video" and (kind == "video" or (
             info.get("audio") if kind == "audio" else info.get("thumb")))
         self.input.clear()
+        before = [e for e in caught.find(info["url"]) if e["key"] == quality]
+        if fits and wait and not wait["change"] and before:
+            return self.smart_known(info, quality, title, before[0])
         if not wait or wait["change"] or not fits:
             # плейлисты, профили и фото всегда через окно действий: сотни файлов случайно не нужны
             self.smart_rest()
@@ -916,6 +937,19 @@ class Window(QWidget):
             self.drop_y = 1.0
             self.build_panel()
             return
+        self.smart_grab(info, quality, title)
+
+    def smart_known(self, info, quality, title, entry):
+        """Этот файл уже есть: не качаем молча второй раз."""
+        self.state = "home"
+        self.smart_task = None
+        self.phrase.show_text("Уже ловили")
+        path = entry["files"][0]
+        self.smart_say(f"{caught.when(entry['at'])} · {title}",
+                       ("Открыть", lambda: self.open_caught(path)),
+                       ("Ещё раз", lambda: self.smart_grab(info, quality, title)))
+
+    def smart_grab(self, info, quality, title):
         self.state = "home"
         if self.updating():
             self.smart_rest()
@@ -1053,7 +1087,7 @@ class Window(QWidget):
 
             def work():
                 try:
-                    info, error = prober.probe(url, settings), ""
+                    info, error = healing.probe(url, settings), ""
                 except Exception as exc:
                     info, error = None, str(exc) or "Не получилось"
                 time.sleep(max(0.0, 1.3 - (time.monotonic() - started)))
@@ -1081,12 +1115,9 @@ class Window(QWidget):
 
     # --- окно действий ------------------------------------------------
     def corners(self, visible):
-        for widget in (self.theme_btn, self.hist_btn, self.gear_btn):
-            widget.setVisible(visible)
-        if visible:
-            self.refresh_badge()
-        else:
-            self.badge.hide()
+        self.gear_btn.setVisible(visible)
+        self.caption.setVisible(visible)
+        self.sync_catcher()
 
     def build_panel(self):
         info = self.info
@@ -1128,6 +1159,10 @@ class Window(QWidget):
         self.extra = label(" · ".join(x for x in (engine.platform_of(info["url"]), extra) if x),
                            "muted")
         side.addWidget(self.extra)
+        before = caught.find(info["url"])
+        if before:
+            side.addSpacing(4)
+            side.addWidget(CaughtCard(before, self.open_caught, self.show_caught))
         side.addStretch(0)
         columns.addWidget(left)
         poster.shaped.connect(lambda _: self.shape_panel())
@@ -1498,7 +1533,7 @@ class Window(QWidget):
 
         def work():
             try:
-                info, error = prober.probe(url, settings), ""
+                info, error = healing.probe(url, settings), ""
             except Exception as exc:
                 info, error = None, str(exc) or "Не получилось"
             self.bridge.section.emit(visit, tab, info, error)
@@ -1709,7 +1744,7 @@ class Window(QWidget):
 
         def work():
             try:
-                info, error = prober.probe(url, settings), ""
+                info, error = healing.probe(url, settings), ""
             except Exception as exc:
                 info, error = None, str(exc) or "Не получилось"
             self.bridge.section.emit(visit, key, info, error)
@@ -2362,7 +2397,7 @@ class Window(QWidget):
         update = bool(self.release)
         self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
         self.tray.idle_tip = (f"Вышла LOVI {self.release['version']}" if update
-                              else "LOVI ловит ссылки из буфера")
+                              else f"{NAME} ловит ссылки из буфера")
         self.tray.refresh()
 
     def set_autostart(self, on):
@@ -2452,12 +2487,6 @@ class Window(QWidget):
         self.stats_timer.timeout.connect(stats.flush_soon)
         self.stats_timer.start(stats.EVERY)
         QTimer.singleShot(8000, stats.flush_soon)
-        QTimer.singleShot(5000, self.tell_stats)
-
-    def tell_stats(self):
-        if self.isVisible() and stats.first_notice():
-            self.after.toast.tell("none", "Шлю анонимную статистику. Выключить: Настройки → Свежесть",
-                                  9)
 
     def set_stats(self, on):
         stats.set_enabled(on)
@@ -2565,7 +2594,7 @@ class Window(QWidget):
 
         def work():
             try:
-                info, error = prober.probe(url, settings), ""
+                info, error = healing.probe(url, settings), ""
             except Exception as exc:
                 info, error = None, str(exc) or "Не получилось"
             try:
@@ -2652,8 +2681,10 @@ class Window(QWidget):
         def changed():
             if previous[0] != task.status:
                 previous[0] = task.status
+                if task.status == "done" and not task.playlist:
+                    caught.remember(task.url, task.key or task.quality, task.label, task.files)
                 self.save()
-                self.refresh_badge()
+                self.sync_catcher()
                 self.fill_drawer()
                 if task.status == "done":
                     self.done_until = time.monotonic() + 2.6
@@ -2737,12 +2768,24 @@ class Window(QWidget):
             self.current = None
             self.sync()
         self.save()
-        self.refresh_badge()
+        self.sync_catcher()
         self.fill_drawer()
 
     def clear_history(self):
         for task in [t for t in self.tasks if t.status != "run"]:
             self.forget(task)
+
+    def open_caught(self, path):
+        if os.path.exists(path):
+            self.open_path(path)
+        else:
+            self.notice("Файл перемещён или удалён")
+
+    def show_caught(self, path):
+        if os.path.exists(path):
+            self.reveal_path(Path(path))
+        else:
+            self.notice("Файл перемещён или удалён")
 
     def cover_for(self, items):
         """Картинка для списка: то, что человек сейчас видит в окне действий."""
@@ -2753,11 +2796,6 @@ class Window(QWidget):
             except RuntimeError:
                 pass
         return self.poster.pix
-
-    def refresh_badge(self):
-        running = sum(t.status == "run" for t in self.tasks)
-        self.badge.setText(str(running))
-        self.badge.setVisible(running > 0 and getattr(self, "state", "home") != "sheet")
 
     def save(self):
         try:
@@ -2850,7 +2888,7 @@ class Window(QWidget):
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
-        for widget in (self.edge, self.theme_btn, self.hist_btn, self.gear_btn, self.badge):
+        for widget in (self.edge, self.caption, self.gear_btn, self.catcher):
             widget.raise_()
         if self.peek:
             self.peek.raise_()
@@ -2986,15 +3024,20 @@ class Window(QWidget):
 
         page = self.sheet.add_page("refresh", "Свежесть")
         self.update_btn = button("Обновить загрузчики", "go", self.start_update)
-        page.addLayout(row(self.update_btn))
+        page.setSpacing(10)  # раскрытой карточке версии нужно место
         self.update_label = note(versions())
-        page.addWidget(self.update_label)
-        page.addWidget(note("Перестало качать? Обнови и перезапусти LOVI."))
-        self.app_btn = button("Проверить версию LOVI", "soft", self.app_button)
-        page.addLayout(row(self.app_btn))
-        self.app_label = note("")
-        page.addWidget(self.app_label)
-        self.stats_switch = clip.Toggle("Анонимная статистика", stats_note(stats.enabled()),
+        beside = row(self.update_btn)
+        beside.insertWidget(1, self.update_label, 1)
+        beside.insertSpacing(1, 8)
+        page.addLayout(beside)
+        self.heal_switch = clip.Toggle("Самолечение", "Сама обновит загрузчики, если что-то сломалось",
+                                       bool(self.settings.get("heal")))
+        self.heal_switch.toggled.connect(self.set_heal)
+        page.addWidget(self.heal_switch, 0, Qt.AlignLeft)
+        self.app_card = VersionCard(__version__)
+        self.app_card.clicked.connect(lambda _=False: self.app_button())
+        page.addWidget(self.app_card, 0, Qt.AlignLeft)
+        self.stats_switch = clip.Toggle("Помогать улучшать LOVI Studio", stats_note(stats.enabled()),
                                         stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
         page.addWidget(self.stats_switch, 0, Qt.AlignLeft)
@@ -3093,22 +3136,18 @@ class Window(QWidget):
         if self.theme_drop:
             self.theme_drop.finish()
         drop = fade = None
-        if show and self.drop_theme:
-            drop = self.theme_drop = ThemeDrop(self, self.theme_btn)
+        if show and self.drop_from is not None:
+            drop = self.theme_drop = ThemeDrop(self, self.drop_from)
         elif show:
             fade = Fade(self)
         T.update(THEMES["dark" if self.dark_now() else "light"])
         T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
         QApplication.instance().setStyleSheet(style())
-        self.badge.setStyleSheet(f"background:{T['ac']};color:{T['on']};border-radius:8px;"
-                                 "font-size:10px;font-weight:800;")
         for widget in self.findChildren(QWidget):
             widget.update()
         self.sun.set_night(self.dark_now())
         self.converter.recolor()
         self.compressor.recolor()
-        if not drop:
-            self.theme_btn.set_night(self.dark_now(), 600 if show else 0)
         if self.browser and self.browser.isVisible():
             self.browser.open()
         self.update()
@@ -3116,14 +3155,22 @@ class Window(QWidget):
         if fade:
             fade.start()
         if drop:
-            drop.start(self.dark_now(), self.theme_dropped)
+            drop.start(self.theme_dropped)
 
     def theme_dropped(self):
         self.theme_drop = None
 
     def set_theme(self, mode):
+        was = self.dark_now()
         self.set_option("theme", mode)
-        self.apply_theme()
+        pick = self.theme_pick
+        if pick.isVisible() and was != self.dark_now():  # «Капля» падает из переключателя
+            at = QPoint(int((pick.index + .5) * pick.cell), pick.height() // 2)
+            self.drop_from = QPointF(pick.mapTo(self, at))
+        try:
+            self.apply_theme()
+        finally:
+            self.drop_from = None
 
     def hue_picked(self, hue):
         self.settings["hue"] = hue
@@ -3134,15 +3181,6 @@ class Window(QWidget):
     def apply_hue(self):
         self.set_option("hue", self.settings["hue"])
         self.apply_theme(False)
-
-    def toggle_theme(self):
-        if self.theme_drop:  # капля ещё летит
-            return
-        self.drop_theme = True
-        try:
-            self.theme_pick.select("light" if self.dark_now() else "dark")
-        finally:
-            self.drop_theme = False
 
     def system_changed(self, *_):
         if self.settings["theme"] == "system":
@@ -3193,12 +3231,13 @@ class Window(QWidget):
             self.update_label.setText("Дождись конца загрузки.")
             return
         self.update_btn.setEnabled(False)
-        prober.drop()  # запасной процесс держит старые файлы
 
         def work():
             try:
-                done = updater.update_all(lambda t: self.bridge.updated.emit(t, False))
-                self.bridge.updated.emit(f"Готово: {done}. Перезапусти LOVI.", True)
+                done = healing.healer.heal(True, lambda t: self.bridge.updated.emit(t, False))
+                self.bridge.updated.emit(
+                    f"Готово: {done}" if done else
+                    "Скачано. Встанет само, когда закончатся загрузки.", True)
             except Exception as exc:
                 self.bridge.updated.emit(f"Не удалось обновить: {exc}", True)
 
@@ -3209,14 +3248,42 @@ class Window(QWidget):
         if final:
             self.update_btn.setEnabled(True)
 
+    # --- самолечение ----------------------------------------------------
+    def set_heal(self, on):
+        self.set_option("heal", bool(on))
+        healing.healer.enabled = bool(on) and appupdate.enabled()
+
+    def start_healing(self):
+        """Проверка вскоре после запуска, потом раз в шесть часов."""
+        healing.healer.enabled = bool(self.settings.get("heal")) and appupdate.enabled()
+        if not appupdate.enabled():
+            return
+        self.healed_shown = ""
+        QTimer.singleShot(45000, self.heal_now)
+        self.heal_timer = QTimer(self)  # раз в минуту: поставить отложенное и показать итог
+        self.heal_timer.timeout.connect(self.heal_tick)
+        self.heal_timer.start(60 * 1000)
+
+    def heal_tick(self):
+        if healing.healer.fresh != self.healed_shown and not self.updating():
+            self.healed_shown = healing.healer.fresh
+            self.update_label.setText(f"Подлечилась: {self.healed_shown}")
+        due = time.monotonic() - healing.healer.checked >= 6 * 3600
+        if healing.healer.pending or due:
+            self.heal_now()
+
+    def heal_now(self):
+        if healing.healer.enabled and not self.missing and not self.updating():
+            threading.Thread(target=healing.healer.quiet, daemon=True).start()
+
     # --- обновление самой программы -----------------------------------
     def app_button(self):
         if self.release:
             self.update_action()
         elif not appupdate.enabled():
-            self.app_label.setText("Обновления работают в установленной LOVI.")
+            self.app_card.say("Обновления работают в установленной программе")
         else:
-            self.app_label.setText("Проверяю…")
+            self.app_card.say("Проверяю…", busy=True)
             self.check_release(True)
 
     def check_release(self, asked=False):
@@ -3238,7 +3305,7 @@ class Window(QWidget):
             return
         if not release:
             if asked:
-                self.app_label.setText(error or f"LOVI {__version__}: самая свежая")
+                self.app_card.say(error or f"{__version__}: самая свежая")
             return
         fresh = not self.release or self.release["version"] != release["version"]
         if fresh:
@@ -3253,18 +3320,14 @@ class Window(QWidget):
     def show_update(self, detail="", progress=0.0):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
         version = self.release["version"]
-        line, setting, note = {
-            "offer": (f"Вышла LOVI {version}", f"Скачать LOVI {version}",
-                      f"Сейчас стоит LOVI {__version__}"),
-            "load": (f"Качаю… {progress * 100:.0f}%", f"Качаю… {progress * 100:.0f}%", detail),
-            "ready": (f"{version} скачана", f"Обновить LOVI до {version}",
-                      "Поставлю, когда нажмёшь"),
-            "install": ("Обновляю…", "Обновляю…", "LOVI сейчас перезапустится"),
-            "error": (detail, "Повторить обновление", detail),
+        line, note = {
+            "offer": (f"Вышла LOVI Studio {version}", ""),
+            "load": (f"Качаю… {progress * 100:.0f}%", detail),
+            "ready": (f"{version} скачана", "Поставлю, когда нажмёшь"),
+            "install": ("Обновляю…", "Программа сейчас перезапустится"),
+            "error": (detail, detail),
         }[self.stage]
-        self.app_btn.setText(setting)
-        self.app_btn.setEnabled(self.stage not in ("load", "install"))
-        self.app_label.setText(note)
+        self.app_card.offer(self.stage, version, note, progress)
         if self.dismissed != version:
             self.update_line.show_state(self.stage, line, detail if self.stage == "load" else "",
                                         progress)
@@ -3516,29 +3579,13 @@ def versions():
     try:
         from yt_dlp.version import __version__ as video
         from gallery_dl.version import __version__ as photo
-        return f"yt-dlp {video} · gallery-dl {photo}"
+        return f"yt-dlp {video}\ngallery-dl {photo}"
     except Exception:
         return "Версии загрузчиков определить не удалось"
 
 
 def make_icon():
-    pix = QPixmap(256, 256)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#F5F1EA"))
-    p.drawRoundedRect(0, 0, 256, 256, 64, 64)
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#FF5C39"), 18))
-    p.drawEllipse(QPointF(128, 128), 76, 76)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#FF5C39"))
-    p.drawEllipse(QPointF(128, 128), 28, 28)
-    p.setBrush(QColor("#1D1B18"))
-    p.drawEllipse(QPointF(188, 68), 24, 24)
-    p.end()
-    return QIcon(pix)
+    return QIcon(icon_pixmap())
 
 
 def run():

@@ -33,6 +33,10 @@ def run_gallery_dl(args):
 if __name__ == "__main__":
     mac_certificates()
     activate_libs()
+    if len(sys.argv) > 2 and sys.argv[1] == "--engine-check":
+        attach_streams()
+        from lovi.updater import check_engine
+        sys.exit(check_engine(sys.argv[2]))
     if len(sys.argv) > 2 and sys.argv[1] == "--update-test" and os.environ.get("LOVI_UPDATE_TEST"):
         # проверка на сборке: обновить себя из готового образа и выйти
         attach_streams()

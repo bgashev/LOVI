@@ -184,6 +184,15 @@ def run_selftest(report_path) -> int:
         stroke.finish()
         if edits.cut[32, 32] != 255:
             raise RuntimeError("кисть не рисует")
+        from PIL import Image
+        from . import photo, voice, voiceparts  # noqa: F401
+        from .screen import Screen  # noqa: F401  просмотр видео доехал до сборки
+        look = {**photo.neutral(), "tilt": 30, "g": 40, "crop": (0, 0, .5, 1)}
+        if photo.render(Image.new("RGBA", (80, 60), "orange"), look).width >= 80:
+            raise RuntimeError("фоторедактор не кадрирует")
+        piece = numpy.random.random((2, voice.CHUNK)).astype(numpy.float32)
+        if numpy.abs(voice.istft(voice.stft(piece), voice.CHUNK) - piece).max() > .001:
+            raise RuntimeError("спектр звука считается неверно")
         return "onnxruntime " + onnxruntime.__version__
 
     def fonts():  # свои шрифты доехали до установленной программы

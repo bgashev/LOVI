@@ -5,6 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .brand import NAME
 from .intro import clamp, ease_io, ease_out, mix
 from .widgets import T, window_shape
 
@@ -19,7 +20,7 @@ class Outro(QWidget):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowTitle("LOVI")
+        self.setWindowTitle(NAME)
         self.setWindowIcon(source.windowIcon())
         self.shot = source.grab()
         self.shape = window_shape(source.rect())

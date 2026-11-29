@@ -1,5 +1,6 @@
 """Детали «Инструментов»: карточки, зона броска, плитки страниц, дорожка, «до и после»."""
 import math
+import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImage, QLinearGradient,
@@ -14,6 +15,11 @@ from .widgets import T, animate
 LINES = {
     "cutout": [[(3, 6), (3, 3), (6, 3)], [(18, 3), (21, 3), (21, 6)],
                [(3, 11), (3, 13)], [(21, 11), (21, 13)]],
+    "voice": [[(12, 3), (14.5, 4.2), (15, 6.5), (15, 11), (14.2, 13), (12, 14), (9.8, 13),
+               (9, 11), (9, 6.5), (9.5, 4.2), (12, 3)], [(5.5, 11), (6.6, 15), (9, 16.8), (12, 17.5),
+               (15, 16.8), (17.4, 15), (18.5, 11)], [(12, 17.5), (12, 21)], [(4, 3), (20, 21)]],
+    "photo": [[(4, 7), (11, 7)], [(17, 7), (20, 7)], [(4, 17), (7, 17)], [(13, 17), (20, 17)],
+              [(14, 4), (14, 10)], [(10, 14), (10, 20)]],
     "video": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)],
               [(10, 9), (15, 12), (10, 15), (10, 9)]],
     "audio": [[(4, 10), (4, 14)], [(8, 6), (8, 18)], [(12, 9), (12, 15)],
@@ -171,8 +177,17 @@ class Card(QAbstractButton):
                    Qt.AlignCenter, self.note)
 
 
+def blend(a, b, t):
+    a, b = QColor(a), QColor(b)
+    return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(a.getRgbF(), b.getRgbF())))
+
+
 class DropZone(QAbstractButton):
-    """Пустой инструмент: пунктирная рамка, сюда бросают или нажимают."""
+    """Пустой инструмент: пунктирная рамка, сюда бросают или нажимают.
+
+    Под курсором рамка плавно разогревается, а пунктир не спеша бежит по кругу."""
+    FADE = .35   # секунд на проявление
+    PACE = 5.0   # бег пунктира, в толщинах пера за секунду (около 10 px)
 
     def __init__(self, kind, title, parent):
         super().__init__(parent)
@@ -181,14 +196,56 @@ class DropZone(QAbstractButton):
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
         self.setAccessibleName(title + ". Нажми, чтобы выбрать")
+        self.heat, self.march, self.hot, self.stamp = 0.0, 0.0, False, 0.0
+        self.frames = QTimer(self)
+        self.frames.setTimerType(Qt.PreciseTimer)
+        self.frames.timeout.connect(self.tick)
+
+    def warm(self, on):
+        self.hot = on
+        if not self.frames.isActive():
+            self.stamp = time.monotonic()
+            self.frames.start(25)
+
+    def tick(self):
+        now = time.monotonic()
+        passed, self.stamp = min(now - self.stamp, .1), now
+        step = passed / self.FADE
+        self.heat = min(self.heat + step, 1.0) if self.hot else max(self.heat - step, 0.0)
+        self.march = (self.march + passed * self.PACE) % 8  # 8 — длина штриха с просветом
+        if not self.hot and not self.heat:
+            self.frames.stop()
+        self.update()
+
+    def enterEvent(self, event):
+        self.warm(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.warm(self.hasFocus())
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self.warm(True)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.warm(self.underMouse())
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        self.frames.stop()
+        self.heat, self.hot = 0.0, False
+        super().hideEvent(event)
 
     def paintEvent(self, _):
         p = painter(self)
-        hot = self.underMouse() or self.hasFocus()
+        k = self.heat * self.heat * (3 - 2 * self.heat)
         box = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        p.setBrush(QColor(T["card"] if hot else T["bg"]))
-        pen = QPen(QColor(T["ac" if hot else "line"]), 2)
+        p.setBrush(blend(T["bg"], T["card"], k))
+        pen = QPen(blend(T["line"], T["ac"], k), 2)
         pen.setDashPattern([4, 4])
+        pen.setDashOffset(-self.march)  # контур начинается слева и идёт по часовой
         p.setPen(pen)
         p.drawRoundedRect(box, 28, 28)
         middle = box.center() - QPointF(0, 40)
@@ -623,33 +680,88 @@ def pixmap_in(p, box, pix, radius=18):
 
 
 class Compare(QWidget):
-    """«До и после»: слева оригинал, справа без фона на шахматке; черту можно двигать."""
+    """«До и после»: слева оригинал, справа без фона на шахматке; черту можно двигать.
+
+    Пока нейросеть думает, по фото идёт волна плиток, а готовый результат открывается
+    «домино»: плитки по очереди переворачиваются, человек остаётся на месте."""
+    ACROSS = 14                      # плиток по ширине
+    WAVE, TURN, STEP = 1.3, 2.2, 25  # разбег волны, скорость переворота, мс на кадр
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.before = self.after = None
+        self.before = self.after = self.subject = None
         self.cut, self.held, self.anim = 1.0, False, None
+        self.mode, self.since = "", 0.0   # "", "think" или "flip"
+        self.frames = QTimer(self)
+        self.frames.setTimerType(Qt.PreciseTimer)
+        self.frames.timeout.connect(self.tick)
         self.setCursor(Qt.SplitHCursor)
         self.setAccessibleName("Сравнение до и после")
 
-    def show_pair(self, before, after=None, reveal=False):
+    def show_pair(self, before, after=None, reveal=False, subject=None):
+        self.halt()
+        self.before, self.after, self.subject = before, after, subject
+        self.cut = 1.0 if after is None else .5
+        if after is not None and reveal:
+            self.cut = 0.0
+            self.run("flip")
+        self.update()
+
+    def think(self, on):
+        if on and self.after is None and self.before is not None:
+            if self.mode != "think":
+                self.run("think")
+        elif self.mode == "think":
+            self.halt()
+            self.update()
+
+    def run(self, mode):
+        self.mode, self.since = mode, time.monotonic()
+        self.frames.start(self.STEP)
+
+    def halt(self):
+        self.frames.stop()
+        self.mode = ""
         if self.anim:
             self.anim.stop()
             self.anim = None
-        self.before, self.after = before, after
-        self.cut = 1.0 if after is None else .5
-        if after is not None and reveal:  # черта проезжает через весь кадр и встаёт посередине
-            self.cut = 1.0
-            self.anim = animate(self, 0.0, 1.0, 1500, self._sweep, QEasingCurve.InOutCubic)
+
+    def span(self):
+        """Сколько длится переворот всех плиток."""
+        return max(d for *_, d in self.tiles()) * self.WAVE + 1 / self.TURN
+
+    def tick(self):
+        if self.mode == "flip" and time.monotonic() - self.since >= self.span():
+            self.halt()  # черта плавно встаёт посередине: теперь можно сравнивать
+            self.anim = animate(self, 0.0, .5, 600, self._settle, QEasingCurve.InOutCubic)
             self.anim.destroyed.connect(self._forget)
         self.update()
 
     def _forget(self, *_):
         self.anim = None
 
-    def _sweep(self, v):
-        self.cut = 1 - v / .65 if v < .65 else (v - .65) / .35 * .5
+    def _settle(self, v):
+        self.cut = v
         self.update()
+
+    def hideEvent(self, event):
+        if self.mode == "flip":
+            self.cut = .5
+        self.halt()
+        super().hideEvent(event)
+
+    def tiles(self):
+        """(клетка кадра, её место в волне 0..1) — волна расходится из области лица."""
+        area = self.place()
+        side = max(area.width() / self.ACROSS, 8.0)
+        eye = QPointF(area.center().x(), area.top() + area.height() * .45)
+        reach = max(math.hypot(area.width(), area.height()) * .6, 1.0)
+        for row in range(math.ceil(area.height() / side - .01)):
+            for column in range(math.ceil(area.width() / side - .01)):
+                cell = QRectF(area.left() + column * side, area.top() + row * side, side, side)
+                cell = cell.intersected(area)
+                yield cell, math.hypot(cell.center().x() - eye.x(),
+                                       cell.center().y() - eye.y()) / reach
 
     def place(self):
         if self.before is None or self.before.isNull():
@@ -660,10 +772,9 @@ class Compare(QWidget):
 
     def drag_to(self, x):
         area = self.place()
-        if self.anim:
-            self.anim.stop()
-            self.anim = None
+        self.halt()
         self.cut = min(max((x - area.left()) / max(area.width(), 1), 0.0), 1.0)
+        self.subject = None
         self.update()
 
     def mousePressEvent(self, event):
@@ -688,6 +799,8 @@ class Compare(QWidget):
         p.setClipPath(shape)
         if self.after is None:
             p.drawPixmap(area, self.before, QRectF(self.before.rect()))
+            if self.mode == "think":
+                self.paint_thought(p)
             return
         x = area.left() + area.width() * self.cut
         right = QRectF(x, area.top(), area.right() - x, area.height())
@@ -701,6 +814,9 @@ class Compare(QWidget):
                            QColor("#D9D6D2"))
         p.drawPixmap(area, self.after, QRectF(self.after.rect()))
         p.restore()
+        if self.mode == "flip":
+            self.paint_flip(p, area)
+            return
         p.save()
         p.setClipRect(QRectF(area.left(), area.top(), x - area.left(), area.height()),
                       Qt.IntersectClip)
@@ -716,6 +832,44 @@ class Compare(QWidget):
         for side in (-1, 1):
             p.drawPolyline([middle + QPointF(4 * side, -5), middle + QPointF(9 * side, 0),
                             middle + QPointF(4 * side, 5)])
+
+    def paint_thought(self, p):
+        t = time.monotonic() - self.since
+        color = QColor(T["ac"])
+        for cell, far in self.tiles():
+            glow = max(math.sin(t * 5 - far * 9), 0.0)
+            if glow:
+                color.setAlphaF(.26 * glow * min(t * 3, 1.0))
+                p.fillRect(cell.adjusted(1, 1, -1, -1), color)
+
+    def paint_flip(self, p, area):
+        """Поверх готового результата: плитки, которые ещё не перевернулись до конца."""
+        t = time.monotonic() - self.since
+        sx = self.before.width() / area.width()
+        sy = self.before.height() / area.height()
+        flash = QColor(T["ac"])
+        for cell, far in self.tiles():
+            turn = min(max((t - far * self.WAVE) * self.TURN, 0.0), 1.0)
+            if turn >= 1:
+                continue
+            wide = cell.width() * abs(math.cos(turn * math.pi))
+            slim = QRectF(cell.center().x() - wide / 2, cell.top(), wide, cell.height())
+            source = QRectF((cell.left() - area.left()) * sx, (cell.top() - area.top()) * sy,
+                            cell.width() * sx, cell.height() * sy)
+            if turn < .5:  # лицевая сторона: исходное фото (щели показывают результат)
+                p.drawPixmap(slim, self.before, source)
+            else:          # изнанка: тот же кусок результата на шахматке
+                p.fillRect(slim, QColor("#FFFFFF"))
+                p.drawPixmap(slim, self.after,
+                             QRectF(source.x() * self.after.width() / self.before.width(),
+                                    source.y() * self.after.height() / self.before.height(),
+                                    source.width() * self.after.width() / self.before.width(),
+                                    source.height() * self.after.height() / self.before.height()))
+            if turn > 0:
+                flash.setAlphaF(.8 * math.sin(turn * math.pi))
+                p.fillRect(slim, flash)
+        if self.subject is not None:  # сам предмет не крутится
+            p.drawPixmap(area, self.subject, QRectF(self.subject.rect()))
 
 
 class Dial(QWidget):

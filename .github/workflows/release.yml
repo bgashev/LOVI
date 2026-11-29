@@ -159,9 +159,11 @@ jobs:
         run: |
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
-          printf '%s\n' "LOVI $VERSION" "" \
+          printf '%s\n' "LOVI Studio $VERSION" "" \
+            "Новое: фоторедактор, удаление голоса из песен и видео, новый вид удаления фона," \
+            "«Улов» каплей на загрузчике, «Уже ловили», самолечение загрузчиков, новый облик." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
             release/LOVI-mac.dmg release/LOVI-mac.dmg.sha256 \
-            --title "LOVI $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
+            --title "LOVI Studio $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

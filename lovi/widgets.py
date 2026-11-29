@@ -88,6 +88,7 @@ QPushButton#tabon:focus, QPushButton#tab:focus {{ border: 1px solid {T['ac']}; }
 QPushButton#acc {{ background: {T['ac']}; color: {T['on']}; font-weight: 800; padding: 5px 13px; }}
 QPushButton#acc:hover {{ background: {T['ac2']}; color: {T['on']}; }}
 QPushButton#acc:focus {{ border: 1px solid {T['fg']}; }}
+QPushButton#acc:disabled {{ background: {T['soft']}; color: {T['mu']}; }}
 QPushButton#round {{ background: {T['soft']}; color: {T['fg']}; font-weight: 800; border-radius: 15px; padding: 0; }}
 QLineEdit#search {{ background: {T['bg']}; border: 1px solid {T['line']}; border-radius: 19px; padding: 0 12px; min-height: 36px; font-size: 13px; }}
 QLineEdit#search:focus {{ border: 1px solid {T['ac']}; }}
@@ -280,6 +281,15 @@ class Segmented(QWidget):
 
     def key(self):
         return self.keys[self.index]
+
+    def set_cell(self, width):
+        """Другая ширина пунктов: для узких колонок."""
+        if width != self.cell:
+            self.cell = width
+            self.setFixedSize(width * len(self.keys), self.high)
+            for item in self.buttons:
+                item.setFixedSize(width, self.high)
+            self.update()
 
     def select(self, key):
         self.index = self.keys.index(key)

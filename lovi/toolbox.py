@@ -1,26 +1,37 @@
-"""Раздел «Инструменты»: витрина из шести карточек и экран каждого инструмента."""
+"""Раздел «Инструменты»: витрина карточек и экран каждого инструмента."""
 import os
 import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
+                           QPixmap, QShortcut)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
+                               QVBoxLayout, QWidget)
 
-from . import brush, convert, pdfmaker, stats, toolwork
+from . import brush, convert, pdfmaker, photo, stats, toolwork, voice
 from .brushview import Canvas
 from .compressor import Player
+from .consent import Consent
+from .island import COMPRESSOR, CONVERTER
 from .parts import ActButton, font
-from .toolparts import (beta, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
+                         CropBox, pixmap as pil_to_pixmap)
+from .smart import halt
+from .toolparts import (beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
+from .voiceparts import Track
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
+COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка настроек, её содержимое и отступ справа
 # ключ, название, подсказка, событие статистики
 TOOLS = (("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
+         ("photo", "Фоторедактор", "Кадр, цвет, зерно", ""),
          ("video", "Обрезать видео", "Оставить лучший кусок", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
+         ("voice", "Удалить голос", "Минус и голос отдельно", ""),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Переставить и повернуть", "tool.pdf_pages"))
@@ -29,12 +40,14 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key == "cutout":
+    if key in ("cutout", "photo"):
         return ext in PHOTO or ext == ".gif"
     if key == "video":
         return ext in convert.VIDEO_TYPES
     if key == "audio":
         return ext in convert.AUDIO_TYPES
+    if key == "voice":
+        return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     return ext == ".pdf"
 
 
@@ -53,6 +66,26 @@ def pil_pixmap(path, side):
     except Exception:
         return QPixmap()
     return QPixmap.fromImage(QImage(data, w, h, w * 4, QImage.Format_RGBA8888).copy())
+
+
+def brush_icon(color):
+    """Кисточка: ручка по диагонали, обойма и мазок краски."""
+    pix = QPixmap(72, 72)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(3, 3)
+    p.setPen(QPen(QColor(color), 3.2, Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(20.5, 3.5), QPointF(12.5, 11.5))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    tip = QPainterPath(QPointF(9.4, 11.6))
+    tip.lineTo(12.4, 14.6)
+    tip.cubicTo(12.6, 20.5, 7.5, 22, 2.5, 20.5)
+    tip.cubicTo(5.6, 18.8, 3.8, 12.4, 9.4, 11.6)
+    p.drawPath(tip)
+    p.end()
+    return QIcon(pix)
 
 
 class Work(QObject):
@@ -122,11 +155,12 @@ class Page(QWidget):
         self.go_btn.clicked.connect(lambda _=False: self.press())
         self.another = button("Другой файл", "soft", self.clear)
         self.another.setParent(self)
-        self.dest = Segmented((("near", "Рядом"), ("lovi", "В папку LOVI")),
-                              box.host.settings.get("tool_dest", "near"), 108, 32, True)
+        self.dest = Segmented((("near", "Рядом"), ("lovi", "В LOVI"), ("pick", "Выбрать…")),
+                              box.host.settings.get("tool_dest", "near"), 92, 32, True)
         self.dest.setParent(self)
-        self.dest.setToolTip("Куда сохранить: рядом с оригиналом или в папку загрузок")
+        self.dest_tip()
         self.dest.changed.connect(self.dest_changed)
+        self.consent = Consent(self)
         self.work = Work(self)
         self.work.progress.connect(self.on_progress)
         self.work.finished.connect(self.on_finished)
@@ -168,9 +202,12 @@ class Page(QWidget):
 
     # --- общее ---
     def browse(self):
-        mask = {"cutout": "Картинки (%s)" % " ".join("*" + e for e in PHOTO),
+        pictures = "Картинки (%s)" % " ".join("*" + e for e in PHOTO)
+        mask = {"cutout": pictures, "photo": pictures,
                 "video": "Видео (%s)" % " ".join("*" + e for e in convert.VIDEO_TYPES),
-                "audio": "Звук (%s)" % " ".join("*" + e for e in convert.AUDIO_TYPES)}.get(
+                "audio": "Звук (%s)" % " ".join("*" + e for e in convert.AUDIO_TYPES),
+                "voice": "Песня или видео (%s)" % " ".join(
+                    "*" + e for e in (*convert.AUDIO_TYPES, *convert.VIDEO_TYPES))}.get(
                     self.key, "PDF (*.pdf)")
         start = self.box.host.settings.get("folder", "")
         paths, _ = QFileDialog.getOpenFileNames(self.window(), self.empty, start, mask)
@@ -179,6 +216,9 @@ class Page(QWidget):
 
     def folder(self, source):
         near = os.path.dirname(os.path.abspath(source))
+        own = self.box.host.settings.get("tool_folder", "")
+        if self.dest.key() == "pick" and os.path.isdir(own) and os.access(own, os.W_OK):
+            return own
         if self.dest.key() == "near" and os.access(near, os.W_OK):
             return near
         folder = self.box.host.settings["folder"]
@@ -186,8 +226,29 @@ class Page(QWidget):
         return folder
 
     def dest_changed(self, key):
+        if key == "pick" and not self.pick_folder():  # передумали: возвращаем как было
+            before = self.box.host.settings.get("tool_dest", "near")
+            if before != "pick" or not os.path.isdir(
+                    self.box.host.settings.get("tool_folder", "")):
+                self.dest.select("near" if before == "pick" else before)
+            return
         self.box.host.set_option("tool_dest", key)
+        self.dest_tip()
         self.fresh()
+
+    def pick_folder(self):
+        settings = self.box.host.settings
+        folder = QFileDialog.getExistingDirectory(
+            self.window(), "Куда сохранить",
+            settings.get("tool_folder") or settings.get("folder", ""))
+        if folder:
+            self.box.host.set_option("tool_folder", folder)
+        return bool(folder)
+
+    def dest_tip(self):
+        own = self.box.host.settings.get("tool_folder", "")
+        self.dest.setToolTip("Куда сохранить: рядом с оригиналом, в папку загрузок или в свою"
+                             + (f"\nСвоя: {own}" if own else ""))
 
     def fresh(self):
         """Что-то поменяли: прошлый итог больше не про это."""
@@ -254,7 +315,7 @@ class Page(QWidget):
         self.outputs = list(result or [])
         self.error = error
         event = next(t[3] for t in TOOLS if t[0] == self.key)
-        if self.outputs:
+        if self.outputs and event:
             stats.track(event)
         elif error:
             stats.track("tool.fail")
@@ -274,6 +335,9 @@ class Page(QWidget):
         self.refresh()
 
     # --- геометрия и шапка ---
+    def head_width(self):
+        return self.width() - 260
+
     def arrange(self):
         w, h = self.width(), self.height()
         self.back_btn.setGeometry(SIDE, TOP + 8, 30, 30)
@@ -293,6 +357,7 @@ class Page(QWidget):
 
     def resizeEvent(self, _):
         self.arrange()
+        self.consent.setGeometry(self.rect())
 
     def paintEvent(self, _):
         p = painter(self)
@@ -303,8 +368,9 @@ class Page(QWidget):
         beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(self.title) + 10, TOP + 19)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(SIDE + 42, TOP + 32, self.width() - 260, 20),
-                   Qt.AlignLeft | Qt.AlignVCenter, self.status())
+        wide = self.head_width()
+        p.drawText(QRectF(SIDE + 42, TOP + 32, wide, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle, int(wide)))
 
 
 # --- PDF ----------------------------------------------------------------------
@@ -758,10 +824,89 @@ class VideoTrim(Trimmer):
         self.mode.setParent(self)
         self.mode.changed.connect(lambda _: (self.fresh(), self.update()))
         self.screen = QRectF()
+        self.viewer = None  # экран просмотра, создаётся по первой просьбе
+        self.watch_btn = button("▶  Смотреть", "soft", self.toggle_watch)
+        self.watch_btn.setParent(self)
+        self.watch_btn.setFixedSize(138, 32)
+        self.watch_btn.setToolTip("Проиграть выбранный кусок (пробел)")
+        self.close_btn = button("К кадрам", "soft", self.close_watch)
+        self.close_btn.setParent(self)
+        self.close_btn.setFixedSize(100, 32)
+        self.close_btn.hide()
         self.refresh()
 
     def controls(self):
-        return [self.mode]
+        watching = self.viewer is not None and not self.viewer.isHidden()
+        return [self.mode, self.watch_btn, *([self.close_btn] if watching else [])]
+
+    # --- просмотр ---
+    def toggle_watch(self):
+        if not self.loaded() or self.work.running:
+            return
+        if self.viewer is None:
+            try:
+                from .screen import Screen
+                self.viewer = Screen(self)
+            except Exception:
+                self.box.say("На этом компьютере нечем показать видео")
+                return
+            self.viewer.at.connect(self.played)
+            self.viewer.state.connect(self.watch_state)
+            self.viewer.broken.connect(self.watch_broken)
+        if self.viewer.isHidden():
+            self.viewer.setGeometry(self.screen.toRect())
+            self.viewer.open(self.path, self.line.a, self.line.b)
+            self.refresh()
+        else:
+            self.viewer.toggle()
+        self.setFocus()
+
+    def watch_state(self, playing):
+        self.watch_btn.setText("❚❚  Пауза" if playing else "▶  Смотреть")
+
+    def watch_broken(self):
+        self.close_watch()
+        self.box.say("Этот формат не открывается в просмотре, но обрезать его можно")
+
+    def played(self, second):
+        if self.viewer and not self.viewer.isHidden():
+            self.line.head = second
+            self.line.update()
+
+    def close_watch(self):
+        if self.viewer is None or self.viewer.isHidden():
+            return
+        self.viewer.close_video()
+        self.watch_btn.setText("▶  Смотреть")
+        self.close_btn.hide()
+        self.line.head = None
+        self.line.update()
+        self.refresh()
+
+    def moved(self, end):
+        super().moved(end)
+        if self.viewer and not self.viewer.isHidden():
+            self.viewer.cue(self.line.a, self.line.b,
+                            self.line.b - .05 if end == "b" else self.line.a)
+
+    def forget(self):
+        self.close_watch()
+        super().forget()
+
+    def lock(self, on):
+        if on:
+            self.close_watch()
+        super().lock(on)
+
+    def hideEvent(self, event):
+        self.close_watch()
+        super().hideEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Space and self.loaded():
+            self.toggle_watch()
+            return
+        super().keyPressEvent(event)
 
     def options(self):
         return self.mode.key() == "exact", False
@@ -797,6 +942,8 @@ class VideoTrim(Trimmer):
         self.place_row(row, area)
         self.screen = QRectF(area.left(), area.top(), area.width(),
                              max(row - 84 - area.top(), 20))
+        if self.viewer:
+            self.viewer.setGeometry(self.screen.toRect())
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -949,7 +1096,47 @@ class AudioTrim(Trimmer):
 
 
 # --- удаление фона ----------------------------------------------------------------
-class Cutout(Page):
+class Studio(Page):
+    """«Студия»: фото слева, колонка настроек справа, сверху вниз."""
+
+    def column(self):
+        return QRect(self.width() - EDGE - COLUMN, TOP + 8, COLUMN,
+                     self.height() - BOTTOM - TOP - 8)
+
+    def head_width(self):
+        return self.column().x() - SIDE - 54 if self.loaded() else self.width() - 260
+
+    def photo_area(self):
+        top = TOP + 60
+        return QRect(SIDE, top, self.column().x() - 14 - SIDE, self.height() - BOTTOM - top)
+
+    def paint_column(self):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["bg"], T["card"], .6))
+        p.drawRoundedRect(QRectF(self.column()), 26, 26)
+        return p
+
+    # --- «Дальше»: тот же файл в другом разделе ---
+    def build_onward(self, keys):
+        self.menu = Onward(keys, self)
+        self.menu.picked.connect(self.onward)
+
+    def onward(self, where):
+        self.box.send(self.outputs, where)
+
+    def escape(self):
+        if self.menu.isVisible():
+            self.menu.hide()
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        self.menu.hide()
+        super().mousePressEvent(event)
+
+
+class Cutout(Studio):
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
 
@@ -968,20 +1155,24 @@ class Cutout(Page):
         self.backs.changed.connect(
             lambda _: self.relook(self.backs.KEYS[self.backs.index] == "color"))
         self.backs.asked.connect(self.ask)
-        self.edge = Dial("Край", -4, 4, self)
+        self.edge = Dial("Край", -4, 4, self, 0, INNER)
         self.edge.setToolTip("Минус поджимает край и убирает кайму, плюс расширяет")
-        self.soft = Dial("Мягкость", -5, 5, self)
+        self.soft = Dial("Мягкость", -5, 5, self, 0, INNER)
         self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
         for dial in (self.edge, self.soft):
             dial.changed.connect(lambda _: self.relook())
         self.clean = button("Без каймы", "chipon", self.toggle_clean)
         self.clean.setParent(self)
-        self.clean.setFixedSize(100, 32)
+        self.clean.setFixedSize(INNER, 32)
         self.clean.setToolTip("Убирает с края цвет старого фона")
         self.cleaning = True
         self.palette_ = Palette(self)
         self.palette_.picked.connect(self.color_picked)
         self.build_brush()
+        self.dest.set_cell(INNER // 3)
+        self.next_btn = button("Дальше →", "acc", self.open_onward)
+        self.next_btn.setParent(self)
+        self.build_onward(("photo", "convert", "compress"))
         self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
         self.later.setSingleShot(True)
         self.later.timeout.connect(lambda: self.show_at(self.index))
@@ -998,18 +1189,18 @@ class Cutout(Page):
         self.canvas = Canvas(self)
         self.canvas.edited.connect(self.brushed)
         self.canvas.clicked.connect(self.ai_click)
-        self.brush_btn = button("✎  Кисть", "acc", self.open_brush)
+        self.brush_btn = button("Кисть", "acc", self.open_brush)
         self.brush_btn.setParent(self)
-        self.brush_btn.setFixedSize(104, 30)
+        self.brush_btn.setFixedSize(INNER, 40)
         self.brush_btn.setToolTip("Подправить вручную: стереть или вернуть")
         self.kind = Segmented((("plain", "Простая"), ("smart", "Умная"), ("ai", "ИИ")), "smart",
-                              74, 32, True)
+                              INNER // 3, 32, True)
         self.kind.changed.connect(lambda _: self.tune_brush())
-        self.action_ = Segmented((("erase", "Стереть"), ("keep", "Вернуть")), "erase", 78, 32, True)
+        self.action_ = Segmented((("erase", "Стереть"), ("keep", "Вернуть")), "erase", INNER // 2, 32, True)
         self.action_.changed.connect(lambda _: self.tune_brush())
-        self.thick = Dial("Размер", 1, 100, self, 35, 120)
-        self.feather = Dial("Мягкость", 0, 10, self, 3, 120)
-        self.grip = Dial("Захват", 1, 10, self, 5, 120)
+        self.thick = Dial("Размер", 1, 100, self, 35, INNER)
+        self.feather = Dial("Мягкость", 0, 10, self, 3, INNER)
+        self.grip = Dial("Захват", 1, 10, self, 5, INNER)
         for item in (self.kind, self.action_):
             item.setParent(self)
         for dial in (self.thick, self.feather, self.grip):
@@ -1019,7 +1210,7 @@ class Cutout(Page):
         self.wipe_btn = button("Сбросить кисть", "soft", self.canvas.clear)
         for item in (self.undo_btn, self.wipe_btn):
             item.setParent(self)
-            item.setFixedSize(126, 32)
+            item.setFixedSize(INNER, 32)
         self.undo_btn.setToolTip("Ctrl+Z")
         for keys, slot in ((QKeySequence.Undo, self.canvas.undo),
                            (QKeySequence("["), lambda: self.thick.set(self.thick.value - 5)),
@@ -1088,10 +1279,15 @@ class Cutout(Page):
         self.outputs, self.error = [], ""
         self.refresh()
 
-    def wake_ai(self):
+    def wake_ai(self, agreed=False):
         """Первый раз качает нейросеть, на каждое фото один раз разбирает картинку."""
         path = self.paths[self.index]
-        if path in self.clickers or self.thinking:
+        if path in self.clickers or self.thinking or self.consent.isVisible():
+            return
+        if not brush.ready() and not agreed:
+            self.consent.ask("Она нужна для ИИ-кисти", sum(m[1] for m in brush.MODELS),
+                             lambda: self.wake_ai(True),
+                             lambda: (self.kind.select("smart")))
             return
         self.visit += 1
         visit, thought, image = self.visit, self.thought, self.shot
@@ -1104,7 +1300,7 @@ class Cutout(Page):
             try:
                 if not brush.ready():
                     brush.fetch(lambda v: thought.step.emit(
-                        visit, f"Качаю нейросеть кисти {v * 100:.0f}% (45 МБ, один раз)"), stale)
+                        visit, f"Качаю нейросеть кисти {v * 100:.0f}%"), stale)
                 thought.step.emit(visit, "Разбираю фото для ИИ-кисти…")
                 thought.ready.emit(visit, path, brush.Clicker(image), "")
             except toolwork.Cancelled:
@@ -1172,8 +1368,15 @@ class Cutout(Page):
         self.canvas.setVisible(on)
         for item in (self.undo_btn, self.wipe_btn):
             item.setVisible(on)
+        self.next_btn.setVisible(bool(self.outputs) and not on)
+        if not self.outputs:
+            self.menu.hide()
         has = bool(self.paths) and self.paths[self.index] in self.masks
-        self.brush_btn.setVisible(has and not on and not self.work.running)
+        self.brush_btn.setIcon(brush_icon(T["on"]))
+        self.brush_btn.setIconSize(QSize(18, 18))
+        self.brush_btn.setVisible(self.loaded() and not on)
+        self.brush_btn.setEnabled(has and not self.work.running)
+        self.brush_btn.setIcon(brush_icon(T["on" if self.brush_btn.isEnabled() else "mu"]))
         if on:
             for item in (self.view, self.prev, self.next, self.dest, self.another):
                 item.hide()
@@ -1182,19 +1385,86 @@ class Cutout(Page):
         self.arrange()
 
     def arrange(self):
-        super().arrange()
-        self.brush_btn.move(self.another.x() - self.brush_btn.width() - 8, TOP + 8)
-        bottom = self.height() - BOTTOM - 56
-        self.undo_btn.move(SIDE, bottom + 12)
-        self.wipe_btn.move(SIDE + 134, bottom + 12)
+        super().arrange()  # пустое состояние и «назад» как у всех
+        side = self.column()
+        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
+        self.brush_btn.move(x, top + 16)
+        self.backs.move(x + (INNER - self.backs.width()) // 2, top + 82)
+        self.edge.move(x, top + 130)
+        self.soft.move(x, top + 168)
+        self.clean.move(x, top + 232)
+        self.another.setFixedSize(INNER, 32)
+        self.another.move(x, top + 272)
+        self.kind.move(x, top + 34)
+        self.action_.move(x, top + 74)
+        self.thick.move(x, top + 118)
+        self.feather.move(x, top + 156)
+        self.grip.move(x, top + 156)
+        self.undo_btn.move(x, top + 202)
+        self.wipe_btn.move(x, top + 240)
+        low = side.y() + side.height() - 16 - 52
+        self.go_btn.setFixedHeight(52)
+        self.go_btn.setGeometry(x, low, INNER, 52)
+        self.dest.move(x + (INNER - self.dest.width()) // 2, low - 44)
+        self.layout_body(self.photo_area())
+        self.next_btn.adjustSize()
+        self.next_btn.setFixedHeight(32)
+        area = self.photo_area()
+        self.next_btn.move(area.right() - 9 - self.next_btn.width(), area.top() + 10)
+        self.next_btn.raise_()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.loaded():
+            return
+        side = self.column()
+        p = self.paint_column()
+        p.setFont(font(11))
+        p.setPen(QColor(T["mu"]))
+        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
+
+        def label(y, text):
+            p.drawText(QRectF(x + 2, y, INNER, 16), Qt.AlignLeft | Qt.AlignVCenter, text)
+
+        if self.brushing:
+            label(top + 12, "КИСТЬ")
+            p.setFont(font(11, False))
+            room = QRectF(x + 2, top + 282, INNER - 4, self.go_btn.y() - top - 290)
+            p.drawText(room, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.hint())
+        else:
+            label(top + 62, "ФОН")
+            label(top + 212, "КАЙМА")
+            label(self.dest.y() - 22, "КУДА СОХРАНИТЬ")
+
+    def hint(self):
+        if self.thinking:
+            return self.thinking
+        if self.kind.key() == "ai":
+            return "Нажми на предмет: уберу или верну целиком. Колесо приближает."
+        how = "Берёт похожий цвет" if self.kind.key() == "smart" else "Красит всё под собой"
+        return f"{how}. Колесо: зум, правая кнопка: двигать."
 
     def press(self):
         if self.brushing:
             self.close_brush()
             return
+        needs = (not self.work.running and not self.outputs and not self.error
+                 and any(p not in self.masks for p in self.paths)
+                 and not toolwork.unsupported() and not toolwork.model_ready())
+        if needs:
+            run = super().press
+            self.consent.ask("Она убирает фон прямо на этом компьютере",
+                             toolwork.MODEL_SIZE, run)
+            return
         super().press()
 
+    def open_onward(self):
+        corner = self.next_btn.geometry()
+        self.menu.toggle(corner.right() + 1, corner.bottom() + 8)
+
     def escape(self):
+        if super().escape():
+            return True
         if self.palette_.isVisible():
             self.palette_.hide()
         elif self.brushing:
@@ -1274,17 +1544,16 @@ class Cutout(Page):
             self.view.show_pair(None)
             self.box.say(str(problem).capitalize())
             return
-        self.view.show_pair(qpixmap(image), after, reveal)
+        subject = None
+        if after is not None and reveal:  # то, что останется на месте, пока крутятся плитки
+            subject = qpixmap(toolwork.compose(
+                image, self.masks[path], **{**self.look(), "back": "clear"},
+                edits=self.edits.get(path)))
+        self.view.show_pair(qpixmap(image), after, reveal, subject)
+        self.view.think(self.work.running and after is None)
         self.update()
 
     def status(self):
-        if self.brushing:
-            if self.thinking:
-                return self.thinking
-            if self.kind.key() == "ai":
-                return "Нажми на предмет: уберу или верну целиком · колесо приближает"
-            how = "Берёт похожий цвет" if self.kind.key() == "smart" else "Красит всё под собой"
-            return f"{how} · колесо: зум · правая кнопка: двигать"
         if not self.loaded():
             return toolwork.unsupported() or (
                 "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)")
@@ -1347,6 +1616,9 @@ class Cutout(Page):
     def lock(self, on):
         for item in self.controls():
             item.setEnabled(not on)
+        self.brush_btn.setEnabled(not on and bool(self.paths)
+                                  and self.paths[self.index] in self.masks)
+        self.view.think(on and bool(self.paths) and self.paths[self.index] not in self.masks)
 
     def forget(self):
         self.close_brush()
@@ -1363,12 +1635,696 @@ class Cutout(Page):
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left(), middle, 30, 30)
         self.next.setGeometry(area.right() - 29, middle, 30, 30)
-        self.palette_.move(area.left() + 40, area.bottom() - self.palette_.height())
+        self.palette_.move(area.right() - self.palette_.width() - 4, area.top() + 40)
         self.palette_.raise_()
 
 
-PAGES = {"cutout": Cutout, "video": VideoTrim, "audio": AudioTrim, "split": Split, "join": Join,
-         "order": Order}
+class PhotoEdit(Studio):
+    key, title, empty = "photo", "Фоторедактор", "Брось сюда фото"
+    SIDE_VIEW = 900  # до какого размера уменьшать для показа
+
+    def __init__(self, box):
+        super().__init__(box)
+        self.paths, self.index, self.look = [], 0, photo.neutral()
+        self.frames = {}  # путь -> настройки кадра: цвет общий, а кадр у каждого фото свой
+        self.small, self.token, self.holding, self.then = None, 0, False, ""
+        self.floor = 0  # заказы не новее этого уже не показываем
+        self.view = PhotoView(self)
+        self.renderer = Renderer(self)
+        self.renderer.ready.connect(self.rendered)
+        self.later = QTimer(self)  # не чаще одного заказа за пару кадров
+        self.later.setSingleShot(True)
+        self.later.timeout.connect(self.render)
+        self.dest.set_cell(INNER // 3)
+        self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр")),
+                             "edit", 80, 36, True)
+        self.tab.setParent(self)
+        self.tab.changed.connect(self.pick_tab)
+        self.build_edits()
+        self.build_filters()
+        self.build_crop()
+        self.hold_btn = button("◐  «до»", "soft")
+        self.hold_btn.setToolTip("Держи, чтобы увидеть оригинал")
+        self.hold_btn.pressed.connect(lambda: self.hold(True))
+        self.hold_btn.released.connect(lambda: self.hold(False))
+        self.reset_btn = button("Сбросить", "soft", self.reset)
+        self.next_btn = button("Дальше →", "acc", self.open_onward)
+        self.prev = button("‹", "round", lambda: self.show_at(self.index - 1))
+        self.next = button("›", "round", lambda: self.show_at(self.index + 1))
+        for item, name in ((self.prev, "Предыдущее фото"), (self.next, "Следующее фото")):
+            item.setAccessibleName(name)
+        self.overlay = (self.hold_btn, self.reset_btn, self.next_btn)
+        for item in (*self.overlay, self.prev, self.next):
+            item.setParent(self)
+        self.another.setParent(self.edits_body)
+        self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
+        self.build_onward(("cutout", "convert", "compress"))
+        self.refresh()
+
+    def scroller(self, body):
+        area = QScrollArea(self)
+        area.setWidget(body)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget"
+                           " { background: transparent; }")
+        return area
+
+    def build_edits(self):
+        self.edits_body = QWidget()
+        box = QVBoxLayout(self.edits_body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(10)
+        self.grain = Segmented(tuple((str(i), n) for i, n in enumerate(photo.GRAINS)), "0",
+                               INNER // 3, 32, True)
+        self.grain.changed.connect(self.pick_grain)
+        self.capsules = {}
+        for title, keys in photo.SECTIONS:
+            section = Section(title, keys, self.grain if "g" in keys else None)
+            section.reset.connect(self.reset_keys)
+            for item in section.capsules:
+                self.capsules[item.key] = item
+                item.changed.connect(self.moved)
+            box.addWidget(section, 0, Qt.AlignHCenter)
+        box.addStretch()
+        self.edits_area = self.scroller(self.edits_body)
+
+    def build_filters(self):
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(12)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.tiles = [FilterTile(i) for i in range(len(photo.FILTERS))]
+        for i, tile in enumerate(self.tiles):
+            tile.clicked.connect(lambda _=False, i=i: self.pick_filter(i))
+            grid.addWidget(tile, i // 3, i % 3)
+        box.addLayout(grid)
+        strength = self.capsules["k"] = Capsule("k")
+        strength.changed.connect(self.moved)
+        box.addWidget(strength, 0, Qt.AlignHCenter)
+        box.addStretch()
+        self.filters_area = self.scroller(body)
+
+    def build_crop(self):
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(10)
+        first, grid = QHBoxLayout(), QGridLayout()
+        first.setSpacing(6)
+        grid.setSpacing(6)
+        self.ratios = {}
+        for i, (key, title, _) in enumerate(photo.RATIOS):
+            chip = button(title, "chip", lambda key=key: self.pick_ratio(key))
+            chip.setFixedHeight(34)
+            self.ratios[key] = chip
+            if i < 2:  # «Свободно» и «Как есть» отдельной строкой, пошире
+                first.addWidget(chip)
+            else:
+                grid.addWidget(chip, (i - 2) // 3, (i - 2) % 3)
+        side = (COLUMN - 6 - INNER) // 2
+        for row in (first, grid):
+            row.setContentsMargins(side, 0, side, 0)
+            box.addLayout(row)
+        tilt = self.capsules["tilt"] = Capsule("tilt")
+        tilt.setToolTip("Наклон по горизонту. Двойной щелчок вернёт ноль")
+        tilt.changed.connect(self.moved)
+        box.addWidget(tilt, 0, Qt.AlignHCenter)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        for text, name, slot in (("↻  90°", "Повернуть на 90°", self.turn),
+                                 ("⇋  Зеркало", "Отразить слева направо", self.mirror)):
+            item = button(text, "soft", slot)
+            item.setFixedSize((INNER - 8) // 2, 36)
+            item.setAccessibleName(name)
+            row.addWidget(item)
+        row.addStretch()
+        box.addLayout(row)
+        self.uncrop = button("Сбросить кадр", "soft",
+                             lambda: self.reframe({k: photo.neutral()[k] for k in photo.GEOMETRY}))
+        self.uncrop.setFixedSize(INNER, 32)
+        box.addWidget(self.uncrop, 0, Qt.AlignHCenter)
+        box.addStretch()
+        self.crop_area = self.scroller(body)
+        self.cropper = CropBox(self.view)
+        self.cropper.changed.connect(self.cropped)
+        self.cropper.hide()
+        self.settle = QTimer(self)  # частая сетка гаснет чуть позже, чем отпустили наклон
+        self.settle.setSingleShot(True)
+        self.settle.timeout.connect(lambda: self.fine(False))
+
+    # --- кадр ---
+    def frame_size(self):
+        """Размер выпрямленного кадра до обрезки (в точках уменьшенной копии)."""
+        wide, high = self.small.size
+        return (high, wide) if self.look["turn"] % 2 else (wide, high)
+
+    def pick_ratio(self, key):
+        if self.small is None:
+            return
+        box = self.look["crop"] if key == "free" else photo.fit(key, *self.frame_size())
+        self.reframe({"ratio": key, "crop": box})
+
+    def turn(self):
+        if self.small is None:
+            return
+        values = photo.turned(self.look)
+        self.look.update(values)
+        if self.look["ratio"] != "free":  # запертые пропорции не должны лечь на бок
+            self.look["crop"] = photo.fit(self.look["ratio"], *self.frame_size())
+        self.reframe({})
+
+    def mirror(self):
+        if self.small is not None:
+            self.reframe(photo.mirrored(self.look))
+
+    def reframe(self, values):
+        self.look.update(values)
+        self.touched()
+
+    def cropped(self, box):
+        self.look["crop"] = box
+        self.menu.hide()
+        self.fresh()
+        self.uncrop.setEnabled(photo.framed(self.look))
+
+    def fine(self, on):
+        self.cropper.fine = on
+        self.cropper.update()
+
+    def look_for(self, path):
+        return {**self.look, **self.frames.get(path, {})}
+
+    def dirty(self):
+        if not self.paths:
+            return False
+        current = self.paths[self.index]
+        return photo.changed(self.look) or any(
+            photo.changed(self.look_for(p)) for p in self.paths if p != current)
+
+    def loaded(self):
+        return bool(self.paths)
+
+    def add(self, paths):
+        if self.outputs:
+            self.forget()
+        fresh = [p for p in paths if p not in self.paths]
+        first = not self.paths
+        self.paths += fresh
+        blank = photo.neutral()
+        for path in fresh:
+            self.frames[path] = {k: blank[k] for k in photo.GEOMETRY}
+        if first:
+            self.look.update({k: blank[k] for k in photo.GEOMETRY})
+        self.outputs, self.error = [], ""
+        self.show_at(0 if first else self.index, keep=not first)
+        self.refresh()
+
+    def show_at(self, index, keep=True):
+        if not self.paths:
+            return
+        if keep and self.small is not None and self.index < len(self.paths):
+            self.frames[self.paths[self.index]] = {k: self.look[k] for k in photo.GEOMETRY}
+        self.index = index % len(self.paths)
+        path = self.paths[self.index]
+        try:
+            self.small = toolwork.load_picture(path, self.SIDE_VIEW)[0]
+        except Exception as problem:
+            self.paths.remove(path)
+            self.box.say(str(problem).capitalize())
+            if self.paths:
+                return self.show_at(self.index, keep=False)
+            self.refresh()
+            return
+        self.look.update(self.frames.get(path, {}))
+        self.floor = self.token
+        self.view.show_pix(pil_to_pixmap(self.small))
+        thumb = self.small.copy()
+        thumb.thumbnail((128, 128))
+        for tile in self.tiles:
+            look = {**photo.neutral(), "filter": tile.index}
+            tile.pix = pil_to_pixmap(photo.apply(thumb, look))
+            tile.update()
+        self.sync()
+        self.render()
+        self.update()
+
+    # --- правки ---
+    def moved(self, key, value):
+        self.look[key] = value
+        if key == "tilt":
+            self.fine(True)
+            self.settle.start(700)
+        self.touched()
+
+    def pick_grain(self, key):
+        self.look["gt"] = int(key)
+        if not self.look["g"]:  # выбрали вид зерна: сразу показываем, какой он
+            self.look["g"] = 35
+        self.touched()
+
+    def pick_filter(self, index):
+        self.look["filter"], self.look["k"] = index, 100
+        self.touched()
+
+    def reset_keys(self, keys):
+        for key in keys:
+            self.look[key] = photo.CONTROLS[key][3]
+        self.touched()
+
+    def reset(self):
+        self.look = photo.neutral()
+        self.frames = {p: {k: self.look[k] for k in photo.GEOMETRY} for p in self.paths}
+        self.touched()
+
+    def sync(self):
+        for key, item in self.capsules.items():
+            item.put(self.look[key])
+        for tile in self.tiles:
+            tile.setChecked(tile.index == self.look["filter"])
+        for key, chip in self.ratios.items():
+            name = "chipon" if key == self.look["ratio"] else "chip"
+            if chip.objectName() != name:
+                chip.setObjectName(name)
+                chip.style().unpolish(chip)
+                chip.style().polish(chip)
+        self.uncrop.setEnabled(photo.framed(self.look))
+        self.cropper.box = tuple(self.look["crop"])
+        want = next(r for key, _, r in photo.RATIOS if key == self.look["ratio"])
+        if want == 0 and self.small is not None:
+            want = self.frame_size()[0] / self.frame_size()[1]
+        self.cropper.ratio = want
+        self.cropper.update()
+        if self.grain.key() != str(self.look["gt"]):
+            self.grain.blockSignals(True)
+            self.grain.select(str(self.look["gt"]))
+            self.grain.blockSignals(False)
+
+    def touched(self):
+        self.menu.hide()
+        self.fresh()
+        self.sync()
+        if not self.later.isActive():
+            self.later.start(30)
+
+    def render(self):
+        if self.small is None:
+            return
+        self.token += 1
+        look = dict(self.look)
+        if self.tab.key() == "crop":  # под рамкой нужен весь кадр
+            look["crop"] = photo.FULL
+        if self.holding:  # «до»: тот же кадр без цвета
+            look = {**photo.neutral(), **{k: look[k] for k in photo.GEOMETRY}}
+        if not photo.changed(look):
+            self.floor = self.token
+            self.view.show_pix(pil_to_pixmap(self.small))
+        else:
+            self.renderer.ask(self.token, self.small, look)
+
+    def rendered(self, token, result):
+        if self.small is None or token <= self.floor:
+            return
+        if isinstance(result, str):
+            self.box.say("Не получилось обработать: " + result[:80])
+        else:
+            self.view.show_pix(pil_to_pixmap(result))
+            self.cropper.update()
+
+    def hold(self, on):
+        self.holding = on
+        self.render()
+
+    def pick_tab(self, _):
+        self.floor = self.token
+        self.refresh()
+        self.arrange()
+        self.render()
+
+    # --- «Дальше» ---
+    def open_onward(self):
+        corner = self.next_btn.geometry()
+        self.menu.toggle(corner.right() + 1, corner.bottom() + 8)
+
+    def onward(self, where):
+        if self.work.running:
+            return
+        if self.outputs:
+            self.box.send(self.outputs, where)
+        elif not self.dirty():
+            self.box.send(list(self.paths), where)
+        else:  # сначала сохраняем правки, потом несём готовый файл дальше
+            self.then = where
+            self.press()
+
+    def on_finished(self, result, error, stopped):
+        where, self.then = self.then, ""
+        super().on_finished(result, error, stopped)
+        if where and self.outputs:
+            self.box.send(self.outputs, where)
+
+    # --- общее ---
+    def action(self):
+        many = f" · фото: {len(self.paths)}" if len(self.paths) > 1 else ""
+        return "Сохранить" + many, self.dirty()
+
+    def status(self):
+        if not self.loaded():
+            return "Кадр, свет, цвет, зерно и фильтры"
+        name = os.path.basename(self.paths[self.index])
+        count = f" · {self.index + 1} из {len(self.paths)}" if len(self.paths) > 1 else ""
+        return name + count
+
+    def job(self):
+        paths = list(self.paths)
+        self.frames[paths[self.index]] = {k: self.look[k] for k in photo.GEOMETRY}
+        looks = [self.look_for(p) for p in paths]
+        looks[self.index] = dict(self.look)
+        folders = [self.folder(p) for p in paths]
+
+        def work(progress, cancelled):
+            made = []
+            for i, (path, folder, look) in enumerate(zip(paths, folders, looks)):
+                progress(i / len(paths), "Сохраняю")
+                if len(paths) == 1 or photo.changed(look):
+                    made.append(photo.save(path, folder, look, cancelled))
+            progress(1, "Сохраняю")
+            return made
+
+        return work
+
+    def lock(self, on):
+        for item in (self.edits_area, self.filters_area, self.crop_area, self.cropper, self.tab,
+                     *self.overlay[1:]):
+            item.setEnabled(not on)
+
+    def forget(self):
+        self.paths, self.index, self.small, self.then = [], 0, None, ""
+        self.look, self.frames = photo.neutral(), {}
+        self.token += 1
+        self.floor = self.token
+        self.view.show_pix(QPixmap())
+        self.menu.hide()
+        self.sync()
+
+    def parts(self):
+        many = [self.prev, self.next] if len(self.paths) > 1 else []
+        for item in (self.prev, self.next):
+            item.setVisible(False)
+        return [self.view, self.tab, *self.overlay, *many]
+
+    def refresh(self):
+        super().refresh()
+        has = self.loaded()
+        self.another.setVisible(has and not self.work.running)
+        self.edits_area.setVisible(has and self.tab.key() == "edit")
+        self.filters_area.setVisible(has and self.tab.key() == "filters")
+        cropping = has and self.tab.key() == "crop"
+        self.crop_area.setVisible(cropping)
+        self.cropper.setVisible(cropping)
+        for item in (self.prev, self.next):  # стрелки мешали бы тянуть рамку
+            item.setVisible(has and len(self.paths) > 1)
+        self.sync()
+
+    def arrange(self):
+        super().arrange()
+        side = self.column()
+        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
+        low = side.y() + side.height() - 14 - 52
+        self.tab.move(side.x() + (COLUMN - self.tab.width()) // 2, top + 12)
+        for area in (self.edits_area, self.filters_area, self.crop_area):
+            area.setGeometry(side.x() + 4, top + 58, COLUMN - 6, low - 50 - top - 58)
+        self.another.setFixedSize(INNER, 32)
+        self.go_btn.setFixedHeight(52)
+        self.go_btn.setGeometry(x, low, INNER, 52)
+        self.dest.move(x + (INNER - self.dest.width()) // 2, low - 42)
+        area = self.photo_area()
+        # в «Кадре» фото спускается ниже кнопок, чтобы они не накрывали углы рамки
+        self.view.setGeometry(area.adjusted(0, 50, 0, 0) if self.tab.key() == "crop" else area)
+        self.cropper.setGeometry(self.view.rect())
+        right = area.right() - 9
+        for item in reversed(self.overlay):  # кнопки лежат на фото, заголовку не мешают
+            item.adjustSize()
+            item.setFixedHeight(32)
+            right -= item.width()
+            item.move(right, area.top() + 10)
+            right -= 8
+            item.raise_()
+        middle = area.center().y() - 15
+        self.prev.setGeometry(area.left() + 8, middle, 30, 30)
+        self.next.setGeometry(area.right() - 37, middle, 30, 30)
+        for item in (self.prev, self.next):
+            item.raise_()
+        if self.menu.isVisible():
+            self.menu.raise_()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.loaded():
+            self.paint_column()
+
+
+class VoiceSplit(Page):
+    """«Удалить голос»: дорожка расходится на минус и голос."""
+    key, title, empty = "voice", "Удалить голос", "Брось сюда песню или видео"
+    waves = Signal(int, int, object)  # заход, номер дорожки, столбики
+
+    def __init__(self, box):
+        super().__init__(box)
+        self.path, self.info, self.visit, self.source = "", None, 0, []
+        self.made, self.apart, self.anim = [], 0.0, None
+        self.player, self.temp, self.playing = Player(), None, None
+        self.began, self.offset = 0.0, 0.0
+        self.kind = Segmented((("mp3", "MP3"), ("wav", "WAV")), "mp3", 74, 32, True)
+        self.kind.setParent(self)
+        self.kind.setToolTip("MP3 320 кбит/с весит меньше, WAV без сжатия")
+        self.kind.changed.connect(lambda _: self.fresh())
+        self.tracks = [Track("Минус", "музыка без голоса", self),
+                       Track("Голос", "только вокал и речь", self)]
+        for number, track in enumerate(self.tracks):
+            track.play.connect(lambda share, n=number: self.play(n, share))
+            track.pause.connect(self.hush)
+            track.trim.connect(lambda n=number: self.to_trim(n))
+        self.waves.connect(self.on_wave)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.tick)
+        self.refresh()
+
+    def loaded(self):
+        return bool(self.path)
+
+    def add(self, paths):
+        path = paths[0]
+        try:
+            info = toolwork.media_info(path)
+        except (toolwork.Failed, OSError) as problem:
+            self.box.say(str(problem).capitalize())
+            return
+        if not info["audio"]:
+            self.box.say("В этом файле нет звука")
+            return
+        self.forget()
+        self.path, self.info = path, info
+        self.outputs, self.error = [], ""
+        self.load_wave(self.visit, -1, path)
+        self.refresh()
+
+    def load_wave(self, visit, number, path):
+        duration = self.info["duration"]
+
+        def load():
+            try:
+                peaks = toolwork.waveform(path, duration, 240, lambda: visit != self.visit)
+                self.waves.emit(visit, number, peaks)
+            except (OSError, RuntimeError, toolwork.Failed):
+                pass  # без волны обойдёмся
+
+        threading.Thread(target=load, daemon=True).start()
+
+    def on_wave(self, visit, number, peaks):
+        if visit != self.visit:
+            return
+        if number < 0:
+            self.source = peaks
+            if not self.outputs:
+                for track in self.tracks:
+                    track.peaks = peaks
+                    track.update()
+        elif self.outputs:
+            self.tracks[number].peaks = peaks
+            self.tracks[number].update()
+
+    def split_view(self):
+        return self.work.running or bool(self.outputs)
+
+    def controls(self):
+        return [self.kind]
+
+    def parts(self):
+        return list(self.tracks)
+
+    def action(self):
+        return "Удалить голос", True
+
+    def status(self):
+        if not self.loaded():
+            return "Из песни получится минус и отдельно голос"
+        if self.work.running:
+            return "Считаю на этом компьютере, файл никуда не уходит"
+        return f"{os.path.basename(self.path)} · {stamp(self.info['duration'])}"
+
+    def press(self):
+        if not self.work.running and not self.outputs and not self.error and not voice.ready():
+            self.box.say("")
+            self.consent.ask("Она отделяет голос прямо на этом компьютере", voice.SIZE,
+                             self.start)
+            return
+        self.start()
+
+    def start(self):
+        if not self.outputs:
+            self.hush()
+        super().press()
+        if self.work.running:
+            self.spread(1.0)
+            self.refresh_busy()
+
+    def refresh_busy(self):
+        self.update()
+        self.arrange()
+
+    def job(self):
+        path, kind, folder = self.path, self.kind.key(), self.folder(self.path)
+        return lambda progress, cancelled: voice.split(path, folder, kind, progress, cancelled)
+
+    def on_progress(self, share, caption):
+        super().on_progress(share, caption)
+        if self.work.running:
+            fill = 0.0 if caption.startswith(("Качаю", "Читаю")) else share
+            for track in self.tracks:
+                track.fill = fill
+                track.update()
+
+    def done(self):
+        for track in self.tracks:
+            track.length = self.info["duration"]
+        for number, path in enumerate(self.outputs):
+            self.load_wave(self.visit, number, path)
+
+    def lock(self, on):
+        self.kind.setEnabled(not on)
+
+    def refresh(self):
+        super().refresh()
+        ready = bool(self.outputs)
+        for track in self.tracks:
+            if not self.split_view():
+                track.fill, track.peaks = 0.0, self.source
+            track.show_ready(ready)
+        if not self.split_view():
+            self.hush()
+            self.spread(0.0)
+        if self.loaded():
+            self.arrange()
+
+    def spread(self, to):
+        if abs(self.apart - to) < .001:
+            return
+        halt(self.anim)
+
+        def step(v):
+            self.apart = v
+            self.arrange()
+
+        self.anim = animate(self, self.apart, to, 520, step, QEasingCurve(QEasingCurve.OutBack))
+
+    def layout_body(self, area):
+        """Пока не разделили, лежит одна дорожка; потом она расходится на две."""
+        high = min((area.height() - 12) // 2, 128)
+        gap = (high + 12) / 2 * self.apart
+        middle = area.y() + (area.height() - high) / 2
+        for number, track in enumerate(self.tracks):
+            side = 1 if number else -1
+            track.setGeometry(area.x(), round(middle + side * gap), area.width(), high)
+        first, second = self.tracks
+        first.title, first.note = (("Минус", "музыка без голоса") if self.apart > .5 else
+                                   ("Дорожка", "сейчас здесь всё вместе"))
+        second.setVisible(self.loaded() and self.apart > .02)
+        first.raise_()
+        if self.apart > .5:
+            second.raise_()
+        first.update()
+        if self.consent.isVisible():
+            self.consent.raise_()
+
+    # --- прослушивание ---
+    def play(self, number, share):
+        self.hush()
+        if not self.outputs:
+            return
+        if not self.player.available():
+            self.box.say("На этом компьютере нечем проиграть звук")
+            return
+        if not self.temp:
+            self.temp = tempfile.TemporaryDirectory(prefix="lovi-voice-")
+        start = share * self.info["duration"]
+        target = os.path.join(self.temp.name, "listen.wav")
+        try:
+            toolwork.preview(self.outputs[number], start, self.info["duration"], target)
+        except (toolwork.Failed, OSError) as problem:
+            self.box.say(str(problem).capitalize())
+            return
+        self.player.play(target)
+        self.playing, self.began, self.offset = number, time.monotonic(), start
+        self.tracks[number].head = share
+        self.tracks[number].show_playing(True)
+        self.tracks[number].setFocus()
+        self.clock.start(60)
+
+    def tick(self):
+        if self.playing is None:
+            return self.clock.stop()
+        share = (self.offset + time.monotonic() - self.began) / self.info["duration"]
+        if share >= 1:  # доиграли: бегунок в начало
+            track = self.tracks[self.playing]
+            self.hush()
+            track.head = None
+            return track.update()
+        self.tracks[self.playing].head = share
+        self.tracks[self.playing].update()
+
+    def hush(self):
+        self.clock.stop()
+        if self.playing is not None:
+            self.player.stop()
+            self.tracks[self.playing].show_playing(False)
+            self.playing = None
+
+    def to_trim(self, number):
+        self.hush()
+        if self.outputs:
+            self.box.send([self.outputs[number]], "audio")
+
+    def forget(self):
+        self.hush()
+        self.visit += 1
+        self.path, self.info, self.source = "", None, []
+        halt(self.anim)
+        self.apart = 0.0
+        for track in self.tracks:
+            track.peaks, track.fill = [], 0.0
+
+    def hideEvent(self, event):
+        self.hush()
+        super().hideEvent(event)
+
+
+PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim, "audio": AudioTrim,
+         "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
 # --- витрина ------------------------------------------------------------------------
@@ -1459,6 +2415,21 @@ class Toolbox(QWidget):
         self.message = "Что сделать с этим файлом?"
         self.update()
 
+    def send(self, paths, where):
+        """Тот же файл в другом разделе: инструмент, конвертер или компрессор."""
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths:
+            self.say("Файл перемещён или удалён")
+        elif where in ("convert", "compress"):
+            self.host.take_files(CONVERTER if where == "convert" else COMPRESSOR, paths)
+        elif self.screen(where).work.running:
+            self.say("Там ещё идёт работа, дождись конца")
+        else:
+            self.screen(where).clear()
+            self.back()
+            self.open(where)
+            self.page.add(paths)
+
     def say(self, text):
         self.message = text
         if text:
@@ -1496,13 +2467,18 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def arrange(self):
-        wide = min((self.width() - 2 * SIDE - 32) / 3, 262)
-        high = min(max((self.height() - 168 - BOTTOM - 20) / 2, 130), 176)
-        left = (self.width() - 3 * wide - 32) / 2
-        top = 160 + max((self.height() - 160 - BOTTOM - 2 * high - 14) / 2, 0)
+        across = 4 if self.width() >= 840 else 3
+        lines = -(-len(self.cards) // across)
+        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 232)
+        room = self.height() - 150 - BOTTOM - 14 * (lines - 1)
+        high = min(max(room / lines, 108), 176)
+        top = 150 + max((room - lines * high) / 2, 0)
         for i, card in enumerate(self.cards):
-            card.setGeometry(int(left + (i % 3) * (wide + 16)), int(top + (i // 3) * (high + 14)),
-                             int(wide), int(high))
+            line = i // across
+            here = min(len(self.cards) - line * across, across)  # неполный ряд по центру
+            left = (self.width() - here * wide - 16 * (here - 1)) / 2
+            card.setGeometry(int(left + (i % across) * (wide + 16)),
+                             int(top + line * (high + 14)), int(wide), int(high))
 
     def resizeEvent(self, _):
         self.arrange()

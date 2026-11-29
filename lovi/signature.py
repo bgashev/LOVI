@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton
 
 from . import __version__
+from .brand import NAME
 from .parts import font
 from .widgets import T
 
@@ -14,7 +15,7 @@ AUTHOR = "by BGASHEV"
 class Signature(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
-        self.version = f"LOVI {__version__}"
+        self.version = f"{NAME} {__version__}"
         self.t = 0.0
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(550)

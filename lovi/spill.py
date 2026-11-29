@@ -4,7 +4,6 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
-from .livebutton import LiveButton
 from .widgets import T
 
 OPEN_MS, CLOSE_MS = 760, 450
@@ -50,14 +49,6 @@ def paint_list_icon(p, center, cross, ink, hover=0.0, clock=0.0):
         y2 = _mix(y, (5, 0, -5)[index], k)
         p.drawLine(QPointF(_mix(-2.1, -5, k) + shift, y), QPointF(_mix(end, 5, k) + shift, y2))
     p.restore()
-
-
-class ListButton(LiveButton):
-    def __init__(self, tip, size=34):
-        super().__init__("list", tip, size)
-
-    def paint_icon(self, p, center):
-        paint_list_icon(p, center, 0.0, T["fg"], self.hover)
 
 
 def blob(t, start: QRectF, panel: QRectF, opening) -> tuple:

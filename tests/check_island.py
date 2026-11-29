@@ -63,8 +63,13 @@ assert abs(w.form) < .01
 
 # «Инструменты»: витрина поверх главного, остров остаётся
 assert isle.wide + 2 * island.PAD <= w.minimumWidth()
-w.set_section(island.TOOLS)
-wait(900)
+isle.set_open(True)
+wait(800)
+gap = isle.item_rect(island.TOOLS).left() - isle.item_rect(island.COMPRESSOR).right()
+assert gap > island.GAP + 10, "перед «Инструментами» нет просвета под черту"
+QTest.mouseClick(isle, Qt.LeftButton, pos=isle.item_rect(island.TOOLS).center().toPoint())
+wait(1500)
+assert w.section == island.TOOLS and isle.current == island.TOOLS
 assert w.tools.isVisible() and isle.isVisible() and not w.pick_btn.isVisible()
 shot("3-tools")
 w.escape()

@@ -68,6 +68,7 @@ def load_settings() -> dict:
         "shots": True,        # предлагать сохранить снимок экрана из буфера
         "shot_format": "png",
         "autostart": True,
+        "heal": True,         # самолечение загрузчиков
     }
     settings.update(_read("settings.json", {}))
     settings["cookies_mode"] = "browser"  # вход только через встроенный браузер

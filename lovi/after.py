@@ -550,7 +550,7 @@ class After(QObject):
             pass
         smart = window.smart_task is not None and window.smart_task.status == "run"
         if self.key != "none" or smart:  # в остальных местах луна живёт в шапке
-            return QPoint(132, 27), "left"
+            return QPoint(window.caption.geometry().right() + 12, 27), "left"
         return None
 
     def place(self):

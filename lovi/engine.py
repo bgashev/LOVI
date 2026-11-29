@@ -89,6 +89,58 @@ class Cancelled(Exception):
     pass
 
 
+class Failure(RuntimeError):
+    """Понятная человеку ошибка; stale — похоже, загрузчик устарел."""
+
+    def __init__(self, message, stale=False):
+        super().__init__(message)
+        self.stale = stale
+
+
+# так выглядят поломки после изменений на площадке (вход, сеть и 404 сюда не входят)
+STALE_SIGNS = ("unable to extract", "http error 403", "403 forbidden", "signature",
+               "nsig", "failed to parse", "failed to extract", "please report this issue",
+               "latest version", "requested format is not available", "no video formats found")
+
+
+def failure(raw: str) -> Failure:
+    message = explain(raw)
+    low = raw.lower()
+    network = ("timed out", "getaddrinfo", "failed to resolve", "connection")
+    stale = (message != NEED_LOGIN and any(sign in low for sign in STALE_SIGNS)
+             and not any(sign in low for sign in network))
+    return Failure(message, stale)
+
+
+class Gate:
+    """Не даёт менять загрузчики, пока ими кто-то пользуется."""
+
+    def __init__(self):
+        self.users = 0
+        self._lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def use(self):
+        with self._lock:
+            self.users += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.users -= 1
+
+    def alone(self, action) -> bool:
+        """Выполняет action, только если никого нет; новые подождут."""
+        with self._lock:
+            if self.users:
+                return False
+            action()
+            return True
+
+
+gate = Gate()
+
+
 def find_urls(text: str) -> list:
     found = []
     for url in URL_RE.findall(text or ""):
@@ -237,6 +289,10 @@ class Job:
             proc.kill()
 
     def run(self) -> list:
+        with gate.use():
+            return self._run()
+
+    def _run(self) -> list:
         folder = Path(self.settings["folder"])
         folder.mkdir(parents=True, exist_ok=True)
         if self.playlist:
@@ -265,7 +321,7 @@ class Job:
                 if self.cancel.is_set():
                     raise Cancelled()
                 errors.append(str(exc))
-        raise RuntimeError(explain(" | ".join(errors)))
+        raise failure(" | ".join(errors))
 
     def _playlist(self, root):
         """Ролики по очереди в папку плейлиста. Сбой одного не останавливает остальные."""
@@ -313,7 +369,7 @@ class Job:
         if self.cancel.is_set():
             raise Cancelled()
         if not self.files:
-            raise RuntimeError(explain(errors[0] if errors else "файлы не найдены"))
+            raise failure(errors[0] if errors else "файлы не найдены")
         if errors:
             self.note = f"Не скачались: {len(errors)} из {count}. {explain(errors[0])}"
         return self.files
@@ -747,7 +803,7 @@ def probe(url, settings) -> dict:
         try:
             return (probe_playlist if playlist_of(url) else probe_channel)(url, settings)
         except Exception as exc:
-            raise RuntimeError(explain(str(exc))) from None
+            raise failure(str(exc)) from None
     profile = profile_of(url)
     if profile:
         return probe_profile(profile, settings)
@@ -758,7 +814,7 @@ def probe(url, settings) -> dict:
             return method(url, settings)
         except Exception as exc:
             errors.append(str(exc))
-    raise RuntimeError(explain(" | ".join(errors)))
+    raise failure(" | ".join(errors))
 
 
 def playlist_of(url):
@@ -832,7 +888,7 @@ def flat_list(url, settings, limit) -> dict:
     if deno:
         opts["js_runtimes"] = {"deno": {"path": deno}}
     opts.update(cookie_options(settings))
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with gate.use(), yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.extract_info(url, download=False) or {}
 
 
@@ -999,7 +1055,7 @@ def fetch_subtitles(url, headers, settings) -> list:
         from yt_dlp.networking import Request
         opts = {"quiet": True, "no_warnings": True, "logger": _Log(), "socket_timeout": 20}
         opts.update(cookie_options(settings))
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with gate.use(), yt_dlp.YoutubeDL(opts) as ydl:
             data = ydl.urlopen(Request(url, headers=headers or {})).read(subs.LIMIT + 1)
         if len(data) > subs.LIMIT:
             return []

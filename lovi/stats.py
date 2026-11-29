@@ -40,7 +40,7 @@ def _load() -> dict:
                   "pending": {k: int(v) for k, v in (raw.get("pending") or {}).items()
                               if NAME.match(str(k)) and isinstance(v, int)},
                   "forget": [str(x) for x in raw.get("forget") or []],
-                  "day": str(raw.get("day") or ""), "told": bool(raw.get("told"))}
+                  "day": str(raw.get("day") or "")}
         _save()
     return _state
 
@@ -60,17 +60,6 @@ def enabled() -> bool:
 def short_id() -> str:
     with _lock:
         return _load()["id"][:8]
-
-
-def first_notice() -> bool:
-    """True один раз: пора показать строку о статистике."""
-    with _lock:
-        state = _load()
-        if state["told"] or not state["on"]:
-            return False
-        state["told"] = True
-        _save()
-        return True
 
 
 def track(event: str, n: int = 1):
