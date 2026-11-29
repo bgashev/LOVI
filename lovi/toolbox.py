@@ -5,13 +5,14 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
-from . import convert, pdfmaker, stats, toolwork
+from . import brush, convert, pdfmaker, stats, toolwork
+from .brushview import Canvas
 from .compressor import Player
 from .parts import ActButton, font
-from .toolparts import (Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (beta, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
@@ -299,6 +300,7 @@ class Page(QWidget):
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28),
                    Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(self.title) + 10, TOP + 19)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         p.drawText(QRectF(SIDE + 42, TOP + 32, self.width() - 260, 20),
@@ -569,6 +571,12 @@ class Join(PdfPage):
 
 
 # --- обрезка -------------------------------------------------------------------
+class Thought(QObject):
+    """Вести от ИИ-кисти из фонового потока."""
+    step = Signal(int, str)
+    ready = Signal(int, str, object, str)
+
+
 class Loader(QObject):
     """Кадры и волна для дорожки: считаются в фоне, устаревшее отбрасывается."""
     info = Signal(int, object, str)
@@ -973,6 +981,7 @@ class Cutout(Page):
         self.cleaning = True
         self.palette_ = Palette(self)
         self.palette_.picked.connect(self.color_picked)
+        self.build_brush()
         self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
         self.later.setSingleShot(True)
         self.later.timeout.connect(lambda: self.show_at(self.index))
@@ -981,6 +990,161 @@ class Cutout(Page):
     def loaded(self):
         return bool(self.paths)
 
+    def build_brush(self):
+        self.brushing, self.visit = False, 0
+        self.edits = {}     # исходник → правки кистью
+        self.clickers = {}  # исходник → разобранная картинка для ИИ-кисти
+        self.thinking = ""  # что сейчас делает ИИ-кисть
+        self.canvas = Canvas(self)
+        self.canvas.edited.connect(self.brushed)
+        self.canvas.clicked.connect(self.ai_click)
+        self.brush_btn = button("✎  Кисть", "acc", self.open_brush)
+        self.brush_btn.setParent(self)
+        self.brush_btn.setFixedSize(104, 30)
+        self.brush_btn.setToolTip("Подправить вручную: стереть или вернуть")
+        self.kind = Segmented((("plain", "Простая"), ("smart", "Умная"), ("ai", "ИИ")), "smart",
+                              74, 32, True)
+        self.kind.changed.connect(lambda _: self.tune_brush())
+        self.action_ = Segmented((("erase", "Стереть"), ("keep", "Вернуть")), "erase", 78, 32, True)
+        self.action_.changed.connect(lambda _: self.tune_brush())
+        self.thick = Dial("Размер", 1, 100, self, 35, 120)
+        self.feather = Dial("Мягкость", 0, 10, self, 3, 120)
+        self.grip = Dial("Захват", 1, 10, self, 5, 120)
+        for item in (self.kind, self.action_):
+            item.setParent(self)
+        for dial in (self.thick, self.feather, self.grip):
+            dial.changed.connect(lambda _: self.apply_brush())
+        self.action_.setToolTip("Клавиша X")
+        self.undo_btn = button("↶  Отменить", "soft", self.canvas.undo)
+        self.wipe_btn = button("Сбросить кисть", "soft", self.canvas.clear)
+        for item in (self.undo_btn, self.wipe_btn):
+            item.setParent(self)
+            item.setFixedSize(126, 32)
+        self.undo_btn.setToolTip("Ctrl+Z")
+        for keys, slot in ((QKeySequence.Undo, self.canvas.undo),
+                           (QKeySequence("["), lambda: self.thick.set(self.thick.value - 5)),
+                           (QKeySequence("]"), lambda: self.thick.set(self.thick.value + 5)),
+                           (QKeySequence("X"), self.flip_action)):
+            QShortcut(QKeySequence(keys), self, context=Qt.WidgetWithChildrenShortcut,
+                      activated=lambda slot=slot: self.brushing and slot())
+        self.thought = Thought(self)
+        self.thought.step.connect(self.on_thought)
+        self.thought.ready.connect(self.on_clicker)
+        self.tune_brush()
+
+    def brush_parts(self):
+        dial = {"plain": [self.thick, self.feather], "smart": [self.thick, self.grip]}.get(
+            self.kind.key(), [])
+        return [self.kind, self.action_, *dial]
+
+    def apply_brush(self):
+        c = self.canvas
+        c.mode, c.erase = self.kind.key(), self.action_.key() == "erase"
+        c.size_, c.soft, c.grip = self.thick.value, self.feather.value, self.grip.value
+        c.update()
+
+    def tune_brush(self):
+        self.apply_brush()
+        if self.brushing:
+            self.refresh()
+            if self.canvas.mode == "ai":
+                self.wake_ai()
+
+    def flip_action(self):
+        self.action_.select("keep" if self.action_.key() == "erase" else "erase")
+
+    def open_brush(self):
+        path = self.paths[self.index]
+        if self.work.running or path not in self.masks:
+            return
+        try:
+            image = toolwork.load_picture(path, brush.SIDE)[0]
+            edits = self.edits.get(path)
+            if edits is None or edits.size != image.size:
+                edits = self.edits[path] = brush.Edits(*image.size)
+            self.canvas.load(image, self.masks[path], edits, self.look())
+        except Exception as problem:
+            self.box.say(str(problem).capitalize())
+            return
+        self.brushing, self.shot = True, image
+        self.palette_.hide()
+        self.refresh()
+        self.canvas.setFocus()
+        if self.kind.key() == "ai":
+            self.wake_ai()
+
+    def close_brush(self):
+        if not self.brushing:
+            return
+        self.canvas.unload()
+        self.brushing, self.thinking = False, ""
+        self.canvas.busy = False
+        self.visit += 1
+        self.refresh()
+        self.show_at(self.index)
+        self.setFocus()
+
+    def brushed(self):
+        self.outputs, self.error = [], ""
+        self.refresh()
+
+    def wake_ai(self):
+        """Первый раз качает нейросеть, на каждое фото один раз разбирает картинку."""
+        path = self.paths[self.index]
+        if path in self.clickers or self.thinking:
+            return
+        self.visit += 1
+        visit, thought, image = self.visit, self.thought, self.shot
+        self.thinking = "Готовлю ИИ-кисть…"
+        self.canvas.busy = True
+        self.refresh()
+        stale = lambda: visit != self.visit
+
+        def think():
+            try:
+                if not brush.ready():
+                    brush.fetch(lambda v: thought.step.emit(
+                        visit, f"Качаю нейросеть кисти {v * 100:.0f}% (45 МБ, один раз)"), stale)
+                thought.step.emit(visit, "Разбираю фото для ИИ-кисти…")
+                thought.ready.emit(visit, path, brush.Clicker(image), "")
+            except toolwork.Cancelled:
+                pass
+            except Exception as problem:
+                thought.ready.emit(visit, path, None, str(problem))
+
+        threading.Thread(target=think, daemon=True).start()
+
+    def on_thought(self, visit, text):
+        if visit == self.visit:
+            self.thinking = text
+            self.update()
+
+    def on_clicker(self, visit, path, clicker, error):
+        if visit != self.visit:
+            return
+        self.thinking = ""
+        self.canvas.busy = False
+        if clicker is None:
+            self.box.say(error[:1].upper() + error[1:])
+            self.kind.select("smart")
+        else:
+            self.clickers = {path: clicker}
+        self.refresh()
+
+    def ai_click(self, x, y):
+        clicker = self.clickers.get(self.paths[self.index])
+        if clicker is None:
+            self.wake_ai()
+            return
+        try:
+            box = brush.click(self.canvas.edits, clicker, x, y, self.canvas.erase)
+        except Exception as problem:
+            self.box.say("ИИ-кисть не справилась: " + str(problem)[:80])
+            return
+        if box:
+            self.canvas.refresh(box)
+            self.brushed()
+
     def parts(self):
         many = [self.prev, self.next] if len(self.paths) > 1 else []
         for item in (self.prev, self.next):
@@ -988,16 +1152,59 @@ class Cutout(Page):
         return [self.view, *many]
 
     def controls(self):
+        if self.brushing:
+            return self.brush_parts()
         return [self.backs, self.edge, self.soft, self.clean]
 
     def refresh(self):
+        # чужой набор прячем, а нужный не трогаем: спрятанный ползунок отпустил бы мышь
+        wanted = self.controls()
+        for item in (self.backs, self.edge, self.soft, self.clean, self.kind, self.action_,
+                     self.thick, self.feather, self.grip):
+            if item not in wanted:
+                item.setVisible(False)
         super().refresh()
         for item in (self.edge, self.soft, self.clean):
             item.setEnabled(bool(self.masks) and not self.work.running)
         if not self.loaded():
             self.palette_.hide()
+        on = self.brushing
+        self.canvas.setVisible(on)
+        for item in (self.undo_btn, self.wipe_btn):
+            item.setVisible(on)
+        has = bool(self.paths) and self.paths[self.index] in self.masks
+        self.brush_btn.setVisible(has and not on and not self.work.running)
+        if on:
+            for item in (self.view, self.prev, self.next, self.dest, self.another):
+                item.hide()
+            self.go_btn.setEnabled(True)
+            self.go_btn.set_state("ready", "Готово")
+        self.arrange()
+
+    def arrange(self):
+        super().arrange()
+        self.brush_btn.move(self.another.x() - self.brush_btn.width() - 8, TOP + 8)
+        bottom = self.height() - BOTTOM - 56
+        self.undo_btn.move(SIDE, bottom + 12)
+        self.wipe_btn.move(SIDE + 134, bottom + 12)
+
+    def press(self):
+        if self.brushing:
+            self.close_brush()
+            return
+        super().press()
+
+    def escape(self):
+        if self.palette_.isVisible():
+            self.palette_.hide()
+        elif self.brushing:
+            self.close_brush()
+        else:
+            return False
+        return True
 
     def add(self, paths):
+        self.close_brush()
         if self.outputs:  # прошлая пачка готова: начинаем новую
             self.forget()
         fresh = [p for p in paths if p not in self.paths]
@@ -1061,7 +1268,8 @@ class Cutout(Page):
             image = self.small[1]
             after = None
             if path in self.masks:
-                after = qpixmap(toolwork.compose(image, self.masks[path], **self.look()))
+                after = qpixmap(toolwork.compose(image, self.masks[path], **self.look(),
+                                                 edits=self.edits.get(path)))
         except Exception as problem:
             self.view.show_pair(None)
             self.box.say(str(problem).capitalize())
@@ -1070,6 +1278,13 @@ class Cutout(Page):
         self.update()
 
     def status(self):
+        if self.brushing:
+            if self.thinking:
+                return self.thinking
+            if self.kind.key() == "ai":
+                return "Нажми на предмет: уберу или верну целиком · колесо приближает"
+            how = "Берёт похожий цвет" if self.kind.key() == "smart" else "Красит всё под собой"
+            return f"{how} · колесо: зум · правая кнопка: двигать"
         if not self.loaded():
             return toolwork.unsupported() or (
                 "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)")
@@ -1091,7 +1306,7 @@ class Cutout(Page):
             raise toolwork.Failed(reason)
         paths, look = list(self.paths), self.look()
         folders = [self.folder(p) for p in paths]
-        masks = self.masks
+        masks, edits = self.masks, dict(self.edits)
         self.palette_.hide()
 
         def work(progress, cancelled):
@@ -1106,7 +1321,7 @@ class Cutout(Page):
                     break
                 try:
                     made.append(toolwork.cutout(path, folder, cancelled=cancelled, masks=masks,
-                                                **look))
+                                                edits=edits.get(path), **look))
                 except toolwork.Failed as problem:
                     problems.append(str(problem))
                 progress((i + 1) / len(paths), word)
@@ -1134,7 +1349,9 @@ class Cutout(Page):
             item.setEnabled(not on)
 
     def forget(self):
+        self.close_brush()
         self.paths, self.index, self.masks, self.small = [], 0, {}, None
+        self.edits, self.clickers = {}, {}
         self.palette_.hide()
         self.view.show_pair(None)
 
@@ -1142,6 +1359,7 @@ class Cutout(Page):
         many = len(self.paths) > 1
         inset = 42 if many else 0
         self.view.setGeometry(area.adjusted(inset, 0, -inset, 0))
+        self.canvas.setGeometry(area)
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left(), middle, 30, 30)
         self.next.setGeometry(area.right() - 29, middle, 30, 30)
@@ -1258,6 +1476,12 @@ class Toolbox(QWidget):
         parts = [p.work.share for p in self.working()]
         return parts
 
+    def escape(self):
+        """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if self.page and getattr(self.page, "escape", None) and self.page.escape():
+            return
+        self.back()
+
     def cancel(self):
         for page in self.working():
             page.work.cancel()
@@ -1302,7 +1526,10 @@ class Toolbox(QWidget):
             return
         p.setFont(heading(27))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, 72, self.width(), 40), Qt.AlignCenter, "Инструменты")
+        wide = p.fontMetrics().horizontalAdvance("Инструменты")
+        left = (self.width() - wide - 58) / 2  # заголовок и пометка вместе по центру
+        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, "Инструменты")
+        beta(p, left + wide + 10, 93)
         p.setFont(font(14, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
         p.drawText(QRectF(0, 114, self.width(), 24), Qt.AlignCenter,

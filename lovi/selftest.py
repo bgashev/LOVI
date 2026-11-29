@@ -176,6 +176,14 @@ def run_selftest(report_path) -> int:
                         sound], check=True, timeout=60,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         toolwork.trim(sound, .5, 2, folder, fade=True)
+        toolwork.preview(sound, .5, 1.5, os.path.join(folder, "p.wav"))
+        from . import brush, brushview  # noqa: F401  кисти доехали до сборки
+        edits = brush.Edits(64, 64)
+        stroke = brush.Stroke(edits, numpy.zeros((64, 64, 3), numpy.uint8), True, 10, smart=True)
+        stroke.to(32, 32)
+        stroke.finish()
+        if edits.cut[32, 32] != 255:
+            raise RuntimeError("кисть не рисует")
         return "onnxruntime " + onnxruntime.__version__
 
     def fonts():  # свои шрифты доехали до установленной программы

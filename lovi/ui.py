@@ -2332,7 +2332,7 @@ class Window(QWidget):
             self.close_peek()
         elif self.state == "home" and self.section == TOOLS and (self.tools.page
                                                                 or self.tools.waiting):
-            self.tools.back()
+            self.tools.escape()
         elif self.state == "home" and self.section:
             self.set_section(LOADER)
         else:

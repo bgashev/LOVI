@@ -68,6 +68,23 @@ def painter(widget):
     return p
 
 
+def beta(p, left, middle):
+    """Пометка «BETA»: левый край и середина по высоте."""
+    face = font(10)
+    face.setLetterSpacing(QFont.AbsoluteSpacing, 1)
+    area = QRectF(left, middle - 9.5, 48, 19)
+    tint = QColor(T["ac"])
+    tint.setAlpha(34)
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(tint)
+    p.drawRoundedRect(area, 9.5, 9.5)
+    p.setFont(face)
+    p.setPen(QColor(T["ac"]))
+    p.drawText(area, Qt.AlignCenter, "BETA")
+    p.restore()
+
+
 def stamp(seconds):
     """«1:05.3»: время с десятыми."""
     tenths = int(round(max(seconds, 0) * 10))
@@ -705,11 +722,11 @@ class Dial(QWidget):
     """Ползунок с нулём посередине: двойное нажатие возвращает ноль."""
     changed = Signal(int)
 
-    def __init__(self, title, low, high, parent):
+    def __init__(self, title, low, high, parent, start=0, width=136):
         super().__init__(parent)
-        self.title, self.span, self.value, self.held = title, high, 0, False
-        self.low = low
-        self.setFixedSize(136, 32)
+        self.title, self.span, self.value, self.held = title, high, start, False
+        self.low, self.start = low, start
+        self.setFixedSize(width, 32)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(title)
@@ -740,7 +757,7 @@ class Dial(QWidget):
         self.held = False
 
     def mouseDoubleClickEvent(self, _):
-        self.set(0)
+        self.set(self.start)
 
     def keyPressEvent(self, event):
         step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
@@ -757,11 +774,11 @@ class Dial(QWidget):
         p.setFont(font(11))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(14, 3, 100, 16), Qt.AlignLeft | Qt.AlignVCenter, self.title)
-        p.setPen(QColor(T["ac" if self.value else "mu"]))
-        p.drawText(QRectF(self.width() - 60, 3, 46, 16), Qt.AlignRight | Qt.AlignVCenter,
-                   f"{self.value:+d}" if self.value else "0")
+        p.setPen(QColor(T["ac" if self.value != self.start else "mu"]))
+        shown = f"{self.value:+d}" if self.low < 0 and self.value else str(self.value)
+        p.drawText(QRectF(self.width() - 60, 3, 46, 16), Qt.AlignRight | Qt.AlignVCenter, shown)
         area = self.track()
-        zero = area.left() + area.width() * -self.low / (self.span - self.low)
+        zero = area.left() + area.width() * max(-self.low, 0) / (self.span - self.low)
         x = area.left() + area.width() * (self.value - self.low) / (self.span - self.low)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["line"]))

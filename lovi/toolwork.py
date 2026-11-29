@@ -8,6 +8,7 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 import urllib.request
 from array import array
 
@@ -278,25 +279,30 @@ def model_path():
 
 
 def model_ready():
+    return fetched(model_path().name, MODEL_SIZE)
+
+
+def fetched(name, size):
     try:
-        return model_path().stat().st_size == MODEL_SIZE
+        return (store.data_dir() / "models" / name).stat().st_size == size
     except OSError:
         return False
 
 
-def fetch_model(progress=_never, cancelled=_never, opener=None):
+def download(url, name, size, sha, progress=_never, cancelled=_never, opener=None):
     """Качает нейросеть и сверяет отпечаток: чужой или оборванный файл не годится."""
-    if model_ready():
+    if fetched(name, size):
         return
-    target = model_path()
+    target = store.data_dir() / "models" / name
     target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_suffix(".part")
+    # у каждой загрузки свой черновик: отменённая не должна стереть чужой
+    part = target.with_name(f"{name}.{os.getpid()}-{threading.get_ident()}.part")
     if opener is None:
         from . import appupdate
         opener = getattr(appupdate, "_open", urllib.request.urlopen)
     digest, done = hashlib.sha256(), 0
     try:
-        with opener(MODEL_URL) as answer, open(part, "wb") as file:
+        with opener(url) as answer, open(part, "wb") as file:
             while True:
                 if cancelled():
                     raise Cancelled()
@@ -306,8 +312,8 @@ def fetch_model(progress=_never, cancelled=_never, opener=None):
                 file.write(chunk)
                 digest.update(chunk)
                 done += len(chunk)
-                progress(min(done / MODEL_SIZE, 1.0))
-        if digest.hexdigest() != MODEL_SHA:
+                progress(min(done / size, 1.0))
+        if digest.hexdigest() != sha:
             raise Failed("нейросеть скачалась не целиком, попробуй ещё раз")
         os.replace(part, target)
     except OSError as error:
@@ -319,17 +325,25 @@ def fetch_model(progress=_never, cancelled=_never, opener=None):
             part.unlink()
 
 
+def fetch_model(progress=_never, cancelled=_never, opener=None):
+    download(MODEL_URL, model_path().name, MODEL_SIZE, MODEL_SHA, progress, cancelled, opener)
+
+
+def open_net(name):
+    try:
+        import onnxruntime
+        options = onnxruntime.SessionOptions()
+        options.log_severity_level = 3
+        return onnxruntime.InferenceSession(str(store.data_dir() / "models" / name), options,
+                                            providers=["CPUExecutionProvider"])
+    except Exception as error:
+        raise Failed("нейросеть не запустилась: " + str(error)[:100]) from None
+
+
 def session():
     global _session
     if _session is None:
-        try:
-            import onnxruntime
-            options = onnxruntime.SessionOptions()
-            options.log_severity_level = 3
-            _session = onnxruntime.InferenceSession(str(model_path()), options,
-                                                    providers=["CPUExecutionProvider"])
-        except Exception as error:
-            raise Failed("нейросеть не запустилась: " + str(error)[:100]) from None
+        _session = open_net(model_path().name)
     return _session
 
 
@@ -415,10 +429,12 @@ def clean_edge(image, alpha):
     return result
 
 
-def compose(image, mask, back="clear", edge=0, soft=0, clean=False):
+def compose(image, mask, back="clear", edge=0, soft=0, clean=False, edits=None):
     """Накладывает маску и фон. back: clear, цвет («white», «#ff5c39») или «image:путь»."""
     from PIL import Image, ImageChops, ImageOps
     alpha = refine(mask, edge, soft).resize(image.size, Image.LANCZOS)
+    if edits is not None:  # поверх маски нейросети идут правки кистью
+        alpha = edits.apply(alpha)
     result = clean_edge(image, alpha) if clean else image.copy()
     result.putalpha(ImageChops.darker(image.getchannel("A"), alpha))  # прежняя прозрачность жива
     if back == "clear":
@@ -436,7 +452,7 @@ def compose(image, mask, back="clear", edge=0, soft=0, clean=False):
 
 
 def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=0, masks=None,
-           clean=False):
+           clean=False, edits=None):
     """Убирает фон и сохраняет результат. masks хранит найденные маски: смена фона и краёв
     после этого происходит без повторного запуска нейросети."""
     from PIL import Image
@@ -450,7 +466,7 @@ def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=
             masks[path] = mask
     if cancelled():
         raise Cancelled()
-    image = compose(image, mask, back, edge, soft, clean)
+    image = compose(image, mask, back, edge, soft, clean, edits)
     ext = "png" if back == "clear" else "jpg"
     part = draft(folder, ext)
     try:
