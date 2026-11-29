@@ -1,0 +1,549 @@
+"""Экран «Мост»: слева компьютер, справа телефон, посередине код, который становится мостом."""
+import math
+import os
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
+
+from . import bridge, stats
+from .parts import font
+from .toolparts import painter
+from .typeface import display
+from .widgets import T, button
+
+EDGE, TOP, ROW = 26, 150, 58
+KINDS = {"photo": "#E0803A", "video": "#7B5CFF", "audio": "#2FA58F", "pdf": "#D9534F",
+         "other": "#8A8178"}
+EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".avif", ".tif",
+                 ".tiff", ".bmp"),
+       "video": (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"),
+       "audio": (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"),
+       "pdf": (".pdf",)}
+ACTIONS = (("photo", "Фоторедактор"), ("cutout", "Удалить фон"), ("video", "Обрезать видео"),
+           ("audio", "Обрезать звук"), ("voice", "Удалить голос"), ("split", "Разделить PDF"),
+           ("join", "Соединить PDF"), ("order", "Порядок страниц"), ("convert", "Конвертер"),
+           ("compress", "Сжать"))
+WORDS = {"wait": ("Наведи камеру", "Телефон и компьютер должны быть в одной сети Wi-Fi"),
+         "on": ("{phone} на связи", "Забирай файлы с телефона или кидай сюда свои"),
+         "down": ("Улетает на телефон", "Скачивается напрямую, без интернета и без сжатия"),
+         "up": ("Летит с телефона", "Не закрывай окно, пока идёт передача"),
+         "got": ("Прилетело с телефона", "Куда отправить?"),
+         "dead": ("Код сгорел", "Он живёт 10 минут без действий"),
+         "none": ("Нет сети", "Подключи компьютер к Wi-Fi или кабелю и попробуй снова")}
+
+
+def kind_of(name):
+    ext = os.path.splitext(name)[1].lower()
+    return next((kind for kind, group in EXT.items() if ext in group), "other")
+
+
+def weight(size):
+    for unit, step in (("ГБ", 1024 ** 3), ("МБ", 1024 ** 2), ("КБ", 1024)):
+        if size >= step:
+            return f"{size / step:.1f} {unit}".replace(".", ",")
+    return f"{size} Б"
+
+
+def ease(t):
+    return 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2
+
+
+class Cross(QAbstractButton):
+    """Крестик у файла: убрать из списка."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.key = ""
+        self.setFixedSize(22, 22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip("Убрать из списка, файл останется")
+        self.setAccessibleName("Убрать из списка")
+
+    def paintEvent(self, _):
+        p = painter(self)
+        if self.underMouse() or self.hasFocus():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawEllipse(self.rect())
+        p.setPen(QPen(QColor(T["mu"]), 1.5, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(8, 8, 14, 14)
+        p.drawLine(14, 8, 8, 14)
+
+
+class BridgePage(QWidget):
+    closed = Signal()
+    send = Signal(list, str)  # полученные файлы и куда их отнести
+    reveal = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.hub, self.matrix = None, []
+        self.ips, self.ip_at = [], 0
+        self.shape, self.state = {}, "none"
+        self.clock = 0.0
+        self.bridged = 0.0  # 0 — виден код, 1 — на его месте мост
+        self.show_code = False
+        self.moves = {}     # id файла → доля пути на сторону телефона
+        self.born = {}      # id полученного → доля прилёта
+        self.crosses = []
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.close_btn = button("✕", "round", self.shut)
+        self.close_btn.setToolTip("Закрыть мост: код перестанет работать")
+        self.close_btn.setAccessibleName("Закрыть")
+        self.add_btn = button("+ Файлы", "soft", self.browse)
+        self.code_btn = button("Показать код", "chip", self.flip_code)
+        self.net_btn = button("Другой адрес", "chip", self.next_address)
+        self.net_btn.setToolTip("Если телефон не открывает страницу: у компьютера несколько сетей")
+        self.new_btn = button("Новый код", "go", self.restart)
+        self.folder_btn = button("Папка", "soft", self.open_folder)
+        self.chips = {key: button(title, "soft", lambda key=key: self.forward(key))
+                      for key, title in ACTIONS}
+        for item in (self.close_btn, self.add_btn, self.code_btn, self.net_btn, self.new_btn,
+                     self.folder_btn, *self.chips.values()):
+            item.setParent(self)
+            item.setCursor(Qt.PointingHandCursor)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.hide()
+
+    # --- жизнь моста ---
+    counted = frozenset()
+
+    def start(self, folder, paths=()):
+        self.counted = set(self.counted)
+        self.folder = folder
+        if not self.hub or self.hub.closed.is_set():
+            self.ips = self.find_addresses()
+            self.ip_at = 0
+            self.launch(paths)
+        elif paths:
+            self.hub.add(paths)
+        self.show()
+        self.setFocus()
+        self.timer.start(33)
+        self.tick()
+
+    def find_addresses(self):
+        return bridge.addresses()
+
+    def launch(self, paths=()):
+        self.stop()
+        self.moves, self.born = {}, {}
+        self.bridged, self.show_code = 0.0, False
+        if not self.ips:
+            return
+        try:
+            import segno
+            self.hub = bridge.Hub(self.folder, self.ips[self.ip_at])
+            code = segno.make(self.hub.url, error="m", micro=False)
+            self.matrix = [[bool(v) for v in row] for row in code.matrix]
+        except (OSError, ImportError):
+            self.stop()
+            return
+        self.hub.add(paths)
+
+    def kept(self):
+        return [item["path"] for item in self.hub.snapshot()["shared"]] if self.hub else []
+
+    def restart(self):
+        paths = self.kept()
+        self.ips = self.find_addresses()
+        self.ip_at = 0
+        self.launch(paths)
+        self.tick()
+
+    def next_address(self):
+        paths = self.kept()
+        self.ip_at = (self.ip_at + 1) % max(len(self.ips), 1)
+        self.launch(paths)
+        self.tick()
+
+    def stop(self):
+        if self.hub:
+            self.hub.close()
+            self.hub = None
+
+    def shut(self):
+        self.timer.stop()
+        self.stop()
+        self.hide()
+        self.closed.emit()
+
+    def add(self, paths):
+        if self.hub:
+            self.hub.add(paths)
+            self.tick()
+
+    def browse(self):
+        paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить на телефон",
+                                                self.folder)
+        if paths:
+            self.add(paths)
+
+    def flip_code(self):
+        self.show_code = not self.show_code
+        self.tick()
+
+    def received(self):
+        return [i for i in self.shape.get("received", []) if i["done"] and os.path.isfile(i["path"])]
+
+    def forward(self, where):
+        paths = [item["path"] for item in self.received() if self.fits(where, item["name"])]
+        if paths:
+            self.send.emit(paths, where)
+
+    @staticmethod
+    def fits(where, name):
+        kind, ext = kind_of(name), os.path.splitext(name)[1].lower()
+        if where in ("photo", "cutout"):
+            return kind == "photo"
+        if where == "voice":
+            return kind in ("audio", "video")
+        if where in ("split", "join", "order"):
+            return ext == ".pdf"
+        if where in ("video", "audio"):
+            return kind == where
+        if where == "convert":
+            return kind in ("photo", "video", "audio")
+        return kind != "other" and ext != ".gif"
+
+    def open_folder(self):
+        done = self.received()
+        if done:
+            self.reveal.emit(done[-1]["path"])
+
+    # --- каждый кадр ---
+    def tick(self):
+        step = .033
+        self.clock += step
+        dead = self.hub and (self.hub.closed.is_set() or self.hub.left() <= 0)
+        if dead:
+            self.hub.close()
+        if self.hub:
+            self.shape = self.hub.snapshot()
+        else:
+            self.shape = {}
+        shared, got = self.shape.get("shared", []), self.shape.get("received", [])
+        moving = any(i["active"] for i in shared)
+        coming = any(not i["done"] and not i["failed"] for i in got)
+        if not self.hub:
+            self.state = "none"
+        elif dead:
+            self.state = "dead"
+        elif coming:
+            self.state = "up"
+        elif moving:
+            self.state = "down"
+        elif any(i["done"] for i in got):
+            self.state = "got"
+        elif self.shape["online"] or any(i["done"] for i in shared):
+            self.state = "on"
+        else:
+            self.state = "wait"
+        connected = self.state in ("on", "down", "up", "got") and not self.show_code
+        self.bridged = min(1.0, max(0.0, self.bridged + (step if connected else -step) / .7))
+        for event, items in (("phone.sent", shared), ("phone.received", got)):
+            for item in items:
+                if item["done"] and item["id"] not in self.counted:
+                    self.counted.add(item["id"])
+                    stats.track(event)
+        for item in shared:
+            if item["done"] and not item["active"]:
+                self.moves[item["id"]] = min(1.0, self.moves.get(item["id"], 0.0) + step / .8)
+        for item in got:
+            self.born[item["id"]] = min(1.0, self.born.get(item["id"], 0.0) + step / .6)
+        self.arrange()
+        self.update()
+
+    # --- геометрия ---
+    def column_width(self):
+        return int(max(188, min(250, self.width() * .27)))
+
+    def column(self, right):
+        wide = self.column_width()
+        x = self.width() - EDGE - wide if right else EDGE
+        return QRectF(x, TOP + 22, wide, self.height() - TOP - 22 - 112)
+
+    def middle(self):
+        left, right = self.column(False), self.column(True)
+        return QRectF(left.right() + 14, left.top(), right.left() - left.right() - 28,
+                      left.height())
+
+    def rows(self, right):
+        """Карточки на стороне: (файл, прямоугольник, полученный ли), плюс сколько не влезло."""
+        shared, got = self.shape.get("shared", []), self.shape.get("received", [])
+        if right:
+            items = [(i, False) for i in shared if self.moves.get(i["id"], 0) >= 1]
+        else:
+            items = [(i, True) for i in got if not i["failed"]][::-1]
+            items += [(i, False) for i in shared if self.moves.get(i["id"], 0) < 1]
+        area = self.column(right).adjusted(10, 10, -10, -10)
+        room = max(int((area.height() - (0 if right else 46)) // ROW), 1)
+        hidden = max(len(items) - room, 0)
+        if hidden:
+            room -= 1
+            hidden += 1
+        placed = [(item, QRectF(area.x(), area.y() + n * ROW, area.width(), ROW - 8), incoming)
+                  for n, (item, incoming) in enumerate(items[:room])]
+        return placed, hidden
+
+    def arrange(self):
+        w, h = self.width(), self.height()
+        self.close_btn.setGeometry(w - 52, 46, 30, 30)
+        alive = self.state not in ("none", "dead")
+        left = self.column(False)
+        self.add_btn.setVisible(alive)
+        self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 46),
+                                 int(left.width() - 20), 36)
+        middle = self.middle()
+        self.code_btn.setVisible(alive and self.state != "wait")
+        self.code_btn.setText("Спрятать код" if self.show_code else "Показать код")
+        self.code_btn.adjustSize()
+        self.code_btn.move(int(middle.center().x() - self.code_btn.width() / 2),
+                           int(middle.bottom() - self.code_btn.height()))
+        self.new_btn.setVisible(not alive)
+        self.new_btn.setText("Новый код" if self.state == "dead" else "Попробовать снова")
+        self.new_btn.adjustSize()
+        self.new_btn.move(int((w - self.new_btn.width()) / 2), int(middle.center().y()))
+        self.net_btn.setVisible(alive and self.state == "wait" and len(self.ips) > 1)
+        self.net_btn.adjustSize()
+        self.net_btn.move(int(middle.center().x() - self.net_btn.width() / 2),
+                          int(middle.bottom() - self.net_btn.height()))
+        done = self.received()
+        shown = [self.chips[key] for key, _ in ACTIONS
+                 if any(self.fits(key, i["name"]) for i in done)]
+        if done:
+            shown.append(self.folder_btn)
+        for item in (*self.chips.values(), self.folder_btn):
+            item.setVisible(item in shown)
+        for item in shown:
+            item.adjustSize()
+        # ряд кнопок по центру, при нехватке места — в две строки
+        lines, line, used = [], [], 0
+        for item in shown:
+            if line and used + 8 + item.width() > w - 2 * EDGE:
+                lines.append(line)
+                line, used = [], 0
+            used += item.width() + (8 if line else 0)
+            line.append(item)
+        if line:
+            lines.append(line)
+        y = h - 54 - 40 * len(lines)
+        for line in lines:
+            x = (w - sum(i.width() for i in line) - 8 * (len(line) - 1)) / 2
+            for item in line:
+                item.move(int(x), int(y))
+                x += item.width() + 8
+            y += 40
+        rows = [r for r in self.rows(False)[0] if not r[2]] if alive else []
+        while len(self.crosses) < len(rows):
+            cross = Cross(self)
+            cross.clicked.connect(lambda _=False, c=cross: self.drop_file(c.key))
+            self.crosses.append(cross)
+        for n, cross in enumerate(self.crosses):
+            show = n < len(rows) and not rows[n][0]["active"] and rows[n][0]["id"] not in self.moves
+            cross.setVisible(show)
+            if show:
+                item, rect, _ = rows[n]
+                cross.key = item["id"]
+                cross.move(int(rect.right() - 28), int(rect.center().y() - 11))
+
+    def drop_file(self, key):
+        if self.hub:
+            self.hub.remove(key)
+            self.tick()
+
+    def resizeEvent(self, _):
+        self.arrange()
+
+    # --- рисование ---
+    def paintEvent(self, _):
+        p = painter(self)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        w, h = self.width(), self.height()
+        title, note = WORDS.get(self.state, WORDS["none"])
+        title = title.format(phone=self.shape.get("phone") or "Телефон")
+        if self.state == "got" and not self.received():
+            note = ""
+        p.setFont(display(25))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(60, 56, w - 120, 38), Qt.AlignCenter, title)
+        p.setFont(font(13, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(20, 98, w - 40, 22), Qt.AlignCenter, note)
+        if self.state in ("none", "dead"):
+            return
+        for right, name in ((False, "КОМПЬЮТЕР"), (True, "ТЕЛЕФОН")):
+            area = self.column(right)
+            p.setFont(display(11))
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(area.x(), TOP - 6, area.width(), 20), Qt.AlignCenter, name)
+            linked = right and self.bridged > .5
+            pen = QPen(QColor(T["ac" if linked else "line"]), 1.5,
+                       Qt.SolidLine if linked else Qt.DashLine)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(area, 22, 22)
+        self.paint_bridge(p)
+        flying = []
+        left_rows, left_hidden = self.rows(False)
+        right_rows, right_hidden = self.rows(True)
+        for item, rect, incoming in left_rows:
+            move = self.moves.get(item["id"], 0.0)
+            if not incoming and move > 0:  # улетает на сторону телефона по дуге
+                k = ease(move)
+                shift = self.column(True).x() - self.column(False).x()
+                flying.append((item, rect.translated(shift * k, -math.sin(k * math.pi) * 46),
+                               incoming))
+                continue
+            if incoming:
+                born = ease(self.born.get(item["id"], 0.0))
+                shift = self.column(True).x() - self.column(False).x()
+                if born < 1:
+                    flying.append((item, rect.translated(shift * (1 - born),
+                                                         -math.sin(born * math.pi) * 46),
+                                   incoming))
+                    continue
+            self.card(p, item, rect, incoming)
+        for item, rect, incoming in right_rows:
+            self.card(p, item, rect, incoming)
+        for item, rect, incoming in flying:
+            self.card(p, item, rect, incoming)
+        for right, hidden, rows in ((False, left_hidden, left_rows),
+                                    (True, right_hidden, right_rows)):
+            if hidden:
+                area = self.column(right)
+                p.setFont(font(12))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(QRectF(area.x(), area.y() + 10 + len(rows) * ROW, area.width(), 30),
+                           Qt.AlignCenter, f"и ещё {hidden}")
+        if not left_rows:
+            area = self.column(False)
+            p.setFont(font(12, False))
+            p.setPen(QColor(T["mu"]))
+            p.drawText(area.adjusted(16, 0, -16, -50), Qt.AlignCenter | Qt.TextWordWrap,
+                       "Брось сюда файлы для телефона")
+        seconds = int(self.hub.left()) if self.hub else 0
+        texts = [f"●  {self.ips[self.ip_at]}", f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
+        p.setFont(font(12, False))
+        widths = [p.fontMetrics().horizontalAdvance(t) + 28 for t in texts]
+        x = (w - sum(widths) - 10) / 2
+        for text, wide in zip(texts, widths):
+            pill = QRectF(x, h - 44, wide, 28)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(pill, 14, 14)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(pill, Qt.AlignCenter, text)
+            x += wide + 10
+
+    def paint_bridge(self, p):
+        middle = self.middle()
+        k = ease(self.bridged)
+        side = min(middle.width() - 6, middle.height() - 74, 300)
+        centre = QPointF(middle.center().x(), middle.top() + (middle.height() - 40) / 2)
+        y = centre.y()
+        if k > 0:
+            a, b = self.column(False).right(), self.column(True).left()
+            reach = (b - a) / 2 * k
+            p.setPen(QPen(QColor(T["line"]), 2))
+            p.drawLine(QPointF(centre.x() - reach, y), QPointF(centre.x() + reach, y))
+            if self.state in ("down", "up"):
+                path = QPainterPath(QPointF(a + 6, y))
+                path.cubicTo(a + (b - a) * .35, y - 70, a + (b - a) * .65, y + 70, b - 6, y)
+                p.setPen(Qt.NoPen)
+                for n in range(9):
+                    at = (self.clock * .85 + n / 9) % 1
+                    if self.state == "up":
+                        at = 1 - at
+                    dot = QColor(T["ac"])
+                    dot.setAlphaF(math.sin(at * math.pi) ** .6)
+                    p.setBrush(dot)
+                    p.drawEllipse(path.pointAtPercent(at), 5, 5)
+        if k >= 1 or not self.matrix:
+            return
+        p.save()
+        p.setOpacity(1 - k)
+        size = side * (1 - .65 * k)
+        box = QRectF(centre.x() - size / 2, y - size / 2, size, size)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#FFFDF9"))  # код всегда тёмный на светлом: так его читает камера
+        p.drawRoundedRect(box, 18, 18)
+        count = len(self.matrix)
+        cell = size / (count + 6)
+        p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
+        p.setBrush(QColor("#1B1715"))
+        p.setRenderHint(QPainter.Antialiasing, False)
+        for row, line in enumerate(self.matrix):
+            for col, filled in enumerate(line):
+                if filled:
+                    p.drawRect(QRectF(col * cell, row * cell, cell + .4, cell + .4))
+        p.restore()
+
+    def card(self, p, item, rect, incoming):
+        p.save()
+        done = item["done"]
+        total = item["size"] or 1
+        share = min(1.0, item.get("got" if incoming else "sent", 0) / total)
+        p.setBrush(QColor(T["card"]))
+        p.setPen(QPen(QColor(T["ok"] if done else T["line"]), 1.2))
+        p.drawRoundedRect(rect, 14, 14)
+        kind = kind_of(item["name"])
+        mark = QRectF(rect.x() + 8, rect.y() + 8, rect.height() - 16, rect.height() - 16)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(KINDS[kind]))
+        p.drawRoundedRect(mark, 10, 10)
+        p.setFont(display(8))
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(mark, Qt.AlignCenter, os.path.splitext(item["name"])[1][1:5].upper())
+        x = mark.right() + 9
+        wide = rect.right() - x - (10 if incoming else 30)
+        p.setFont(font(12))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(x, rect.y() + 7, wide, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(item["name"], Qt.ElideMiddle, int(wide)))
+        p.setFont(font(11, False))
+        p.setPen(QColor(T["mu"]))
+        running = not done and (item.get("active") or incoming)
+        note = f"{int(share * 100)}% из {weight(item['size'])}" if running else weight(item["size"])
+        p.drawText(QRectF(x, rect.y() + 26, wide, 16), Qt.AlignLeft | Qt.AlignVCenter, note)
+        if running and share > 0:
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, 14, 14)
+            p.setClipPath(clip)
+            p.fillRect(QRectF(rect.x(), rect.bottom() - 3, rect.width() * share, 3),
+                       QColor(T["ac"]))
+        p.restore()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.shut()
+        else:
+            super().keyPressEvent(event)
+
+
+class PhoneButton(QAbstractButton):
+    """Значок телефона рядом с кнопками окна."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setToolTip("Мост с телефоном: передать файлы по Wi-Fi")
+        self.setAccessibleName("Мост с телефоном")
+
+    def paintEvent(self, _):
+        p = painter(self)
+        lift = 1.0 if self.underMouse() or self.hasFocus() else 0.0
+        if lift:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawEllipse(self.rect())
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawRoundedRect(QRectF(11.5, 8, 11, 18), 3.2, 3.2)
+        p.drawLine(QPointF(15.5, 22.6), QPointF(18.5, 22.6))

@@ -33,11 +33,12 @@ class PressStage(ListStage):
         self.folder_btn = button("Показать в папке", "soft")
         self.new_btn = button("Новые файлы", "soft")
         self.again_btn.setText("Ещё раз")
-        for item in (self.open_btn, self.folder_btn, self.new_btn):
+        self.phone_btn = button("На телефон", "soft")
+        for item in (self.open_btn, self.folder_btn, self.new_btn, self.phone_btn):
             item.setParent(self)
             item.hide()
-        self.row = [(self.open_btn, 170), (self.folder_btn, 180), (self.again_btn, 120),
-                    (self.new_btn, 150)]
+        self.row = [(self.open_btn, 120), (self.folder_btn, 164), (self.phone_btn, 124), (self.again_btn, 104),
+                    (self.new_btn, 124)]
         self.on_open = lambda unit: None
         self.where, self.failed = "", "Не сжалось"
         self.reset()
@@ -51,6 +52,7 @@ class PressStage(ListStage):
         good = any(u.state == "done" for u in self.units)
         self.open_btn.setVisible(good)
         self.folder_btn.setVisible(good)
+        self.phone_btn.setVisible(good)
         self.new_btn.show()
         restyle(self.new_btn, "soft" if good else "go")
 

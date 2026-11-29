@@ -22,6 +22,7 @@ from . import (__version__, accent, appupdate, components, cookiejar, engine, pr
                trayicon, tips)
 from . import caught
 from .brand import NAME, Caption, icon_pixmap
+from .bridgepage import BridgePage, PhoneButton
 from .catcher import Catcher
 from .caughtcard import CaughtCard
 from .freshcard import VersionCard
@@ -48,7 +49,7 @@ from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
-from .island import (COMPRESSOR, CONVERTER, LOADER, TOOLS, Island, Soon, describe_files, glyph,
+from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
 from .receipt import Receipt
@@ -393,7 +394,9 @@ class Window(QWidget):
         self.tools = Toolbox(self)
         self.island = Island(self)
         self.portal = Portal(self, round_path)
-        self.island.picked.connect(self.set_section)
+        self.island.set_slots(self.pins())
+        self.island.picked.connect(self.pick_slot)
+        self.tools.moved.connect(self.mark_island)
         self.theme_drop, self.drop_from = None, None
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
@@ -402,6 +405,12 @@ class Window(QWidget):
                            (self.gear_btn, self.toggle_settings)):
             item.setParent(self)
             item.clicked.connect(lambda _=False, slot=slot: slot())
+        self.phone_btn = PhoneButton(self)
+        self.phone_btn.clicked.connect(lambda _=False: self.to_phone())
+        self.phone_page = BridgePage(self)
+        self.phone_page.closed.connect(self.bridge_closed)
+        self.phone_page.send.connect(self.from_phone)
+        self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = RailSettings(self, self.settings_closed)
@@ -569,7 +578,8 @@ class Window(QWidget):
                     and getattr(self, "state", "") in ("home", "smart") and shown > .5
                     and not getattr(self, "peek", None) and not getattr(self, "intro", None))
         catcher.sync(self.tasks, time.monotonic() < getattr(self, "done_until", 0.0))
-        catcher.place(self.width(), self.height(), shown)
+        phone = self.width() - self.drops.width() - 62 if hasattr(self, "drops") else 0
+        catcher.place(phone, shown)
         catcher.setVisible(show)
 
     def resizeEvent(self, _):
@@ -583,6 +593,8 @@ class Window(QWidget):
         self.tools.setGeometry(self.rect())
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
+        self.phone_page.setGeometry(self.rect())
+        self.phone_btn.move(self.width() - self.drops.width() - 62, 10)
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
         if self.intro:
@@ -739,12 +751,12 @@ class Window(QWidget):
     # --- разделы -----------------------------------------------------------
     def set_section(self, index):
         """Загрузчик, конвертер или компрессор на главном экране."""
-        self.island.set_current(index)
         if index == self.section:
-            return
+            return self.mark_island()
         if self.state != "home":
             self.go_home()
         self.section = index
+        self.mark_island()
         self.corners(self.state != "sheet" and not self.peek)
         stats.track("section." + ("loader", "converter", "compressor", "tools")[index])
         halt(self.form_anim)
@@ -777,6 +789,43 @@ class Window(QWidget):
             self.soon.show_text(SECTION_NOTES[index])
             self.setFocus()
         self.show_sections()
+
+    # --- нижняя капсула: три своих пункта и «Инструменты» -----------------
+    def pins(self):
+        saved = self.settings.get("pins")
+        known = [key for key in saved if key in SHORT] if isinstance(saved, list) else []
+        known = list(dict.fromkeys(known))
+        return (known + [key for key in KEYS if key not in known])[:3]
+
+    def set_pins(self, keys):
+        if list(keys) != self.settings.get("pins"):
+            self.set_option("pins", list(keys))
+            self.island.set_slots(self.pins())
+            self.mark_island()
+
+    def mark_island(self):
+        """Подсветить в капсуле то, что открыто; всё незакреплённое — это «Инструменты»."""
+        if self.section == TOOLS:
+            key = self.tools.page.key if self.tools.page else None
+        else:
+            key = KEYS[self.section]
+        pins = self.pins()
+        self.island.set_current(pins.index(key) if key in pins else TOOLS)
+
+    def open_target(self, key):
+        """Раздел или инструмент по ключу."""
+        if key in KEYS:
+            self.set_section(KEYS.index(key))
+        else:
+            self.set_section(TOOLS)
+            self.tools.open(key)
+
+    def pick_slot(self, slot):
+        if slot != TOOLS:
+            return self.open_target(self.pins()[slot])
+        if self.section == TOOLS and (self.tools.page or self.tools.waiting):
+            self.tools.back()
+        self.set_section(TOOLS)
 
     def take_files(self, index, paths):
         """Файл бросили на цель острова или в открытый раздел."""
@@ -1117,6 +1166,7 @@ class Window(QWidget):
     def corners(self, visible):
         self.gear_btn.setVisible(visible)
         self.caption.setVisible(visible)
+        self.phone_btn.setVisible(visible)
         self.sync_catcher()
 
     def build_panel(self):
@@ -2354,6 +2404,8 @@ class Window(QWidget):
     def escape(self):
         if self.after.escape():
             return
+        if not self.phone_page.isHidden():
+            return self.phone_page.shut()
         if self.logout_veil:
             if not self.logout_veil.running:
                 self.logout_veil.dismiss()
@@ -2841,6 +2893,30 @@ class Window(QWidget):
         else:
             self.error.setText(text)
 
+    # --- мост с телефоном -------------------------------------------------
+    def to_phone(self, paths=()):
+        """Открыть «Мост»; paths — что сразу предложить телефону."""
+        self.skip_intro()
+        self.close_drawer()
+        self.sheet.set_open(False)
+        folder = os.path.join(self.settings["folder"], "С телефона")
+        self.phone_page.setGeometry(self.rect())
+        self.phone_page.start(folder, [str(p) for p in paths])
+        self.raise_chrome()
+
+    def bridge_closed(self):
+        self.setFocus()
+
+    def from_phone(self, paths, where):
+        self.phone_page.shut()
+        if self.state != "home":
+            self.go_home()
+        if where in ("convert", "compress"):
+            self.take_files(CONVERTER if where == "convert" else COMPRESSOR, paths)
+        else:
+            self.set_section(TOOLS)
+            self.tools.send(paths, where)
+
     # --- настройки ------------------------------------------------------
     def open_settings(self):
         self.close_drawer()
@@ -2888,12 +2964,15 @@ class Window(QWidget):
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
-        for widget in (self.edge, self.caption, self.gear_btn, self.catcher):
+        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher):
             widget.raise_()
         if self.peek:
             self.peek.raise_()
         if self.drawer.isVisible():
             self.drawer.raise_()
+        if not self.phone_page.isHidden():
+            self.phone_page.raise_()
+            self.caption.raise_()
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
             self.intro.raise_()
         for widget in (self.drops, *self.grips):
@@ -3401,6 +3480,10 @@ class Window(QWidget):
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
         data = event.mimeData()
+        if not self.phone_page.isHidden():  # на мосту брошенные файлы едут на телефон
+            if local_files(data):
+                event.acceptProposedAction()
+            return
         self.close_peek(back=False)
         if local_files(data):
             if self.state not in ("home", "smart") or self.intro:
@@ -3431,6 +3514,9 @@ class Window(QWidget):
         data = event.mimeData()
         self.hot = False
         files = local_files(data)
+        if not self.phone_page.isHidden():
+            self.phone_page.add(files)
+            return event.acceptProposedAction()
         if files:
             target = self.island.zone_at(event.position())
             self.island.set_hunt(False)
@@ -3474,6 +3560,7 @@ class Window(QWidget):
             self.hide()
             self.tray.hint()
             return
+        self.phone_page.shut()
         self.tools.shutdown()
         if self.tray:
             self.watcher.set_on(False)

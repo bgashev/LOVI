@@ -193,6 +193,17 @@ def run_selftest(report_path) -> int:
         piece = numpy.random.random((2, voice.CHUNK)).astype(numpy.float32)
         if numpy.abs(voice.istft(voice.stft(piece), voice.CHUNK) - piece).max() > .001:
             raise RuntimeError("спектр звука считается неверно")
+        import segno
+        from . import bridge, bridgepage  # noqa: F401
+        segno.make("http://192.168.1.5:1/x", error="m", micro=False)
+        hub = bridge.Hub(folder)
+        try:
+            from urllib.request import ProxyHandler, build_opener
+            page = build_opener(ProxyHandler({})).open(hub.url, timeout=20).read()
+            if b"LOVI" not in page:
+                raise RuntimeError("мост с телефоном не отвечает")
+        finally:
+            hub.close()
         return "onnxruntime " + onnxruntime.__version__
 
     def fonts():  # свои шрифты доехали до установленной программы

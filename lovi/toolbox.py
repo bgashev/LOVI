@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
                                QVBoxLayout, QWidget)
 
 from . import brush, convert, pdfmaker, photo, stats, toolwork, voice
+from .blade import Blade
 from .brushview import Canvas
 from .compressor import Player
 from .consent import Consent
-from .island import COMPRESSOR, CONVERTER
+from .island import COMPRESSOR, CONVERTER, KEYS
 from .parts import ActButton, font
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
@@ -28,13 +29,17 @@ TOP, BOTTOM, SIDE = 52, 78, 28
 COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка настроек, её содержимое и отступ справа
 # ключ, название, подсказка, событие статистики
 TOOLS = (("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
-         ("photo", "Фоторедактор", "Кадр, цвет, зерно", ""),
-         ("video", "Обрезать видео", "Оставить лучший кусок", "tool.trim_video"),
+         ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
+         ("video", "Обрезать видео", "Лучший кусок", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
-         ("voice", "Удалить голос", "Минус и голос отдельно", ""),
+         ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
-         ("order", "Порядок страниц", "Переставить и повернуть", "tool.pdf_pages"))
+         ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"))
+# разделы программы тоже лежат на витрине
+SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
+            ("convert", "Конвертер", "Сменить формат"),
+            ("compress", "Компрессор", "Уменьшить вес"))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
@@ -155,6 +160,10 @@ class Page(QWidget):
         self.go_btn.clicked.connect(lambda _=False: self.press())
         self.another = button("Другой файл", "soft", self.clear)
         self.another.setParent(self)
+        self.share = button("На телефон", "soft", lambda: self.box.send(self.outputs, "phone"))
+        self.share.setToolTip("Передать готовое по Wi-Fi")
+        self.share.setParent(self)
+        self.share.hide()
         self.dest = Segmented((("near", "Рядом"), ("lovi", "В LOVI"), ("pick", "Выбрать…")),
                               box.host.settings.get("tool_dest", "near"), 92, 32, True)
         self.dest.setParent(self)
@@ -279,7 +288,17 @@ class Page(QWidget):
                 self.go_btn.set_state("ready", text)
                 self.go_btn.setEnabled(ready)
         self.arrange()
+        self.show_share()
         self.update()
+
+    def show_share(self):
+        """«На телефон» у готовых файлов; там, где есть «Дальше», пункт лежит в нём."""
+        ready = bool(self.outputs) and not self.work.running and not hasattr(self, "menu")
+        self.share.setVisible(ready)
+        if ready:
+            self.share.adjustSize()
+            self.share.move(self.another.x() - self.share.width() - 8, self.another.y())
+            self.share.raise_()
 
     def press(self):
         if self.work.running:
@@ -314,7 +333,7 @@ class Page(QWidget):
         self.dest.setEnabled(True)
         self.outputs = list(result or [])
         self.error = error
-        event = next(t[3] for t in TOOLS if t[0] == self.key)
+        event = self.stat_event()
         if self.outputs and event:
             stats.track(event)
         elif error:
@@ -326,6 +345,10 @@ class Page(QWidget):
 
     def done(self):
         pass
+
+    def stat_event(self):
+        """Что записать в статистику при успехе."""
+        return next(t[3] for t in TOOLS if t[0] == self.key)
 
     def clear(self):
         if self.work.running:
@@ -357,6 +380,7 @@ class Page(QWidget):
 
     def resizeEvent(self, _):
         self.arrange()
+        self.show_share()
         self.consent.setGeometry(self.rect())
 
     def paintEvent(self, _):
@@ -1172,7 +1196,7 @@ class Cutout(Studio):
         self.dest.set_cell(INNER // 3)
         self.next_btn = button("Дальше →", "acc", self.open_onward)
         self.next_btn.setParent(self)
-        self.build_onward(("photo", "convert", "compress"))
+        self.build_onward(("photo", "convert", "compress", "phone"))
         self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
         self.later.setSingleShot(True)
         self.later.timeout.connect(lambda: self.show_at(self.index))
@@ -1648,6 +1672,7 @@ class PhotoEdit(Studio):
         self.paths, self.index, self.look = [], 0, photo.neutral()
         self.frames = {}  # путь -> настройки кадра: цвет общий, а кадр у каждого фото свой
         self.small, self.token, self.holding, self.then = None, 0, False, ""
+        self.thumb = None
         self.floor = 0  # заказы не новее этого уже не показываем
         self.view = PhotoView(self)
         self.renderer = Renderer(self)
@@ -1678,7 +1703,7 @@ class PhotoEdit(Studio):
             item.setParent(self)
         self.another.setParent(self.edits_body)
         self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
-        self.build_onward(("cutout", "convert", "compress"))
+        self.build_onward(("cutout", "convert", "compress", "phone"))
         self.refresh()
 
     def scroller(self, body):
@@ -1715,13 +1740,27 @@ class PhotoEdit(Studio):
         box = QVBoxLayout(body)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
+        kinds, side = QGridLayout(), (COLUMN - 6 - INNER) // 2
+        kinds.setSpacing(6)
+        kinds.setContentsMargins(side, 0, side, 0)
+        self.kinds = []
+        for n, (title, _) in enumerate(photo.CATEGORIES):
+            chip = button(title, "chip", lambda n=n: self.pick_kind(n))
+            chip.setFixedHeight(32)
+            self.kinds.append(chip)
+            kinds.addWidget(chip, n // 3, n % 3)
+        box.addLayout(kinds)
         grid = QGridLayout()
         grid.setSpacing(8)
-        self.tiles = [FilterTile(i) for i in range(len(photo.FILTERS))]
-        for i, tile in enumerate(self.tiles):
-            tile.clicked.connect(lambda _=False, i=i: self.pick_filter(i))
-            grid.addWidget(tile, i // 3, i % 3)
+        self.tiles = [FilterTile(i) for i in range(1, len(photo.FILTERS))]
+        for n, tile in enumerate(self.tiles):  # разделы лежат в одной сетке, виден один
+            tile.clicked.connect(lambda _=False, i=tile.index: self.pick_filter(i))
+            grid.addWidget(tile, n % 9 // 3, n % 3)
         box.addLayout(grid)
+        self.kind_shown = 0
+        self.no_filter = button("Без фильтра", "chip", lambda: self.pick_filter(0))
+        self.no_filter.setFixedSize(INNER, 32)
+        box.addWidget(self.no_filter, 0, Qt.AlignHCenter)
         strength = self.capsules["k"] = Capsule("k")
         strength.changed.connect(self.moved)
         box.addWidget(strength, 0, Qt.AlignHCenter)
@@ -1863,12 +1902,11 @@ class PhotoEdit(Studio):
         self.look.update(self.frames.get(path, {}))
         self.floor = self.token
         self.view.show_pix(pil_to_pixmap(self.small))
-        thumb = self.small.copy()
-        thumb.thumbnail((128, 128))
+        self.thumb = self.small.copy()
+        self.thumb.thumbnail((128, 128))
         for tile in self.tiles:
-            look = {**photo.neutral(), "filter": tile.index}
-            tile.pix = pil_to_pixmap(photo.apply(thumb, look))
-            tile.update()
+            tile.pix = QPixmap()
+        self.pick_kind(photo.category_of(self.look["filter"]))
         self.sync()
         self.render()
         self.update()
@@ -1887,7 +1925,22 @@ class PhotoEdit(Studio):
             self.look["g"] = 35
         self.touched()
 
+    def pick_kind(self, number):
+        """Показать раздел фильтров; миниатюры считаются, когда до них дошли."""
+        self.kind_shown = number
+        for n, chip in enumerate(self.kinds):
+            restyle(chip, "chipon" if n == number else "chip")
+        for tile in self.tiles:
+            shown = photo.category_of(tile.index) == number
+            if shown and tile.pix.isNull() and self.thumb is not None:
+                look = {**photo.neutral(), "filter": tile.index}
+                tile.pix = pil_to_pixmap(photo.apply(self.thumb, look))
+                tile.update()
+            tile.setVisible(shown)
+
     def pick_filter(self, index):
+        if index and index == self.look["filter"]:
+            index = 0  # повторное нажатие снимает фильтр
         self.look["filter"], self.look["k"] = index, 100
         self.touched()
 
@@ -1906,6 +1959,7 @@ class PhotoEdit(Studio):
             item.put(self.look[key])
         for tile in self.tiles:
             tile.setChecked(tile.index == self.look["filter"])
+        restyle(self.no_filter, "chip" if self.look["filter"] else "chipon")
         for key, chip in self.ratios.items():
             name = "chipon" if key == self.look["ratio"] else "chip"
             if chip.objectName() != name:
@@ -2103,6 +2157,12 @@ class VoiceSplit(Page):
         self.kind.setParent(self)
         self.kind.setToolTip("MP3 320 кбит/с весит меньше, WAV без сжатия")
         self.kind.changed.connect(lambda _: self.fresh())
+        self.mode = Segmented((("fast", "Быстро"), ("studio", "Студия")),
+                              box.host.settings.get("voice_mode", "fast"), 84, 32, True)
+        self.mode.setParent(self)
+        self.mode.setToolTip("Быстро: одна нейросеть.\nСтудия: две нейросети, минус чище, "
+                             "но примерно в два с половиной раза дольше")
+        self.mode.changed.connect(self.pick_mode)
         self.tracks = [Track("Минус", "музыка без голоса", self),
                        Track("Голос", "только вокал и речь", self)]
         for number, track in enumerate(self.tracks):
@@ -2112,6 +2172,10 @@ class VoiceSplit(Page):
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
+        self.scene = Blade(self)  # «Лезвие»: пока считаем и сразу после
+        self.scene.cancel.connect(self.work.cancel)
+        self.scene.listen.connect(self.hear)
+        self.scene.folder.connect(lambda: self.box.host.show_path(self.outputs[0]))
         self.refresh()
 
     def loaded(self):
@@ -2162,7 +2226,17 @@ class VoiceSplit(Page):
         return self.work.running or bool(self.outputs)
 
     def controls(self):
-        return [self.kind]
+        return [self.mode, self.kind]
+
+    def pick_mode(self, key):
+        self.box.host.set_option("voice_mode", key)
+        self.fresh()
+
+    def studio(self):
+        return self.mode.key() == "studio"
+
+    def stat_event(self):
+        return "tool.voice_studio" if self.studio() else "tool.voice"
 
     def parts(self):
         return list(self.tracks)
@@ -2178,10 +2252,12 @@ class VoiceSplit(Page):
         return f"{os.path.basename(self.path)} · {stamp(self.info['duration'])}"
 
     def press(self):
-        if not self.work.running and not self.outputs and not self.error and not voice.ready():
+        studio = self.studio()
+        if (not self.work.running and not self.outputs and not self.error
+                and not voice.ready(studio)):
             self.box.say("")
-            self.consent.ask("Она отделяет голос прямо на этом компьютере", voice.SIZE,
-                             self.start)
+            self.consent.ask("Она отделяет голос прямо на этом компьютере",
+                             sum(item[2] for item in voice.needed(studio)), self.start)
             return
         self.start()
 
@@ -2192,6 +2268,12 @@ class VoiceSplit(Page):
         if self.work.running:
             self.spread(1.0)
             self.refresh_busy()
+            self.scene.begin(self.source)
+
+    def hear(self):
+        """Со сцены к дорожкам: сразу играем минус."""
+        self.scene.end()
+        self.play(0, 0.0)
 
     def refresh_busy(self):
         self.update()
@@ -2199,11 +2281,14 @@ class VoiceSplit(Page):
 
     def job(self):
         path, kind, folder = self.path, self.kind.key(), self.folder(self.path)
-        return lambda progress, cancelled: voice.split(path, folder, kind, progress, cancelled)
+        studio = self.studio()
+        return lambda progress, cancelled: voice.split(path, folder, kind, progress, cancelled,
+                                                       studio=studio)
 
     def on_progress(self, share, caption):
         super().on_progress(share, caption)
         if self.work.running:
+            self.scene.report(share, caption)
             fill = 0.0 if caption.startswith(("Качаю", "Читаю")) else share
             for track in self.tracks:
                 track.fill = fill
@@ -2214,9 +2299,12 @@ class VoiceSplit(Page):
             track.length = self.info["duration"]
         for number, path in enumerate(self.outputs):
             self.load_wave(self.visit, number, path)
+        if self.scene.isVisibleTo(self):
+            self.scene.finish()
 
     def lock(self, on):
         self.kind.setEnabled(not on)
+        self.mode.setEnabled(not on)
 
     def refresh(self):
         super().refresh()
@@ -2228,6 +2316,8 @@ class VoiceSplit(Page):
         if not self.split_view():
             self.hush()
             self.spread(0.0)
+        if not self.work.running and not self.outputs:  # прервали, не вышло или начали заново
+            self.scene.end()
         if self.loaded():
             self.arrange()
 
@@ -2258,6 +2348,9 @@ class VoiceSplit(Page):
         if self.apart > .5:
             second.raise_()
         first.update()
+        self.scene.setGeometry(0, TOP, self.width(), self.height() - TOP)
+        self.scene.raise_()
+        self.back_btn.raise_()
         if self.consent.isVisible():
             self.consent.raise_()
 
@@ -2313,6 +2406,7 @@ class VoiceSplit(Page):
         self.hush()
         self.visit += 1
         self.path, self.info, self.source = "", None, []
+        self.scene.end()
         halt(self.anim)
         self.apart = 0.0
         for track in self.tracks:
@@ -2327,23 +2421,68 @@ PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim, "audio": Audi
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
+class Ghost(QWidget):
+    """Снимок экрана, из которого уходят: тает и уезжает вправо."""
+
+    def __init__(self, picture, parent):
+        super().__init__(parent)
+        self.picture, self.t = picture, 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
+        self.anim = animate(self, 0.0, 1.0, 380, self.step, QEasingCurve(QEasingCurve.OutCubic),
+                            self.drop)
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def drop(self):
+        if not self.isHidden():
+            self.hide()
+            box = self.parentWidget()
+            if getattr(box, "ghost", None) is self:
+                box.ghost = None
+            self.deleteLater()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setOpacity(max(1 - self.t * 1.15, 0))
+        scale = 1 - .05 * self.t
+        p.translate(self.width() / 2 + 90 * self.t, self.height() / 2)
+        p.scale(scale, scale)
+        corner = QPointF(-self.width() / 2, -self.height() / 2)
+        # верхнюю строку и скруглённые углы окна из снимка не берём
+        p.setClipRect(QRectF(corner.x(), corner.y() + TOP, self.width(),
+                             self.height() - TOP - WINDOW["radius"]))
+        p.drawPixmap(corner, self.picture)
+
+
 # --- витрина ------------------------------------------------------------------------
 class Toolbox(QWidget):
     busy = Signal()
+    moved = Signal()  # открыли инструмент или вернулись на витрину
 
     def __init__(self, host):
         super().__init__(host)
         self.host = host
+        self.ghost = None
         self.pages, self.page = {}, None
         self.waiting = []  # файлы брошены на витрину: ждём, какой инструмент выбрать
         self.message = ""
         self.setAccessibleName("Инструменты")
         self.setFocusPolicy(Qt.ClickFocus)
         self.cards = []
-        for key, name, note, _ in TOOLS:
+        for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS)):
             card = Card(key, name, note, self)
-            card.clicked.connect(lambda _=False, key=key: self.open(key))
+            card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
+        self.picking = None  # пока выбирают нижние три: список ключей по местам
+        self.pin_btn = button("Мои три внизу", "soft", lambda: self.pin_mode(self.picking is None))
+        self.pin_btn.setToolTip("Выбрать, что будет в нижней капсуле")
+        self.pin_btn.setParent(self)
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
         self.quiet.timeout.connect(lambda: self.say(""))
@@ -2355,13 +2494,70 @@ class Toolbox(QWidget):
             self.pages[key] = PAGES[key](self)
         return self.pages[key]
 
+    def press_card(self, key):
+        if self.picking is not None:
+            return self.pick_pin(key)
+        if key in KEYS:
+            self.host.open_target(key)
+        else:
+            self.open(key)
+
+    # --- три своих пункта внизу ---
+    def pin_mode(self, on):
+        if on == (self.picking is not None):
+            return
+        if on:
+            self.waiting = []
+            self.picking = list(self.host.pins())
+            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+        else:
+            spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
+            self.host.set_pins((self.picking + spare)[:3])
+            self.picking, self.message = None, ""
+        self.pin_btn.setText("Готово" if on else "Мои три внизу")
+        restyle(self.pin_btn, "acc" if on else "soft")
+        self.place_pin_btn()
+        self.show_pins()
+
+    def pick_pin(self, key):
+        if key in self.picking:
+            self.picking.remove(key)
+            self.message = "Место свободно: нажми на то, что поставить"
+        elif len(self.picking) < 3:
+            self.picking.append(key)
+            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+        else:
+            self.message = "Все три места заняты: сначала убери одну"
+        if len(self.picking) == 3:
+            self.host.set_pins(self.picking)
+        self.show_pins()
+
+    def show_pins(self):
+        for card in self.cards:
+            card.dim = False
+            card.pin = (None if self.picking is None else
+                        self.picking.index(card.key) + 1 if card.key in self.picking else 0)
+            card.update()
+        self.update()
+
+    def place_pin_btn(self):
+        self.pin_btn.adjustSize()
+        self.pin_btn.move(SIDE, 76)
+
     def open(self, key):
+        self.pin_mode(False)
         page = self.screen(key)
+        if self.page is page and not self.waiting:
+            return
+        if self.page and self.page is not page:
+            self.back(False)
+        self.drop_ghost()
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
         self.page = page
         for card in self.cards:
             card.hide()
+        self.pin_btn.hide()
         page.setGeometry(self.rect())
         page.show()
         page.refresh()
@@ -2370,8 +2566,13 @@ class Toolbox(QWidget):
         if files:
             page.add(files)
         self.update()
+        self.moved.emit()
 
-    def back(self):
+    def back(self, smooth=True):
+        """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
+        self.drop_ghost()
+        leaving = bool(self.page)
+        picture = self.grab() if leaving and smooth and self.isVisible() else None
         if self.page:
             self.page.hide()
             self.page = None
@@ -2379,9 +2580,28 @@ class Toolbox(QWidget):
         for card in self.cards:
             card.dim = False
             card.show()
+        self.pin_btn.show()
         self.arrange()
         self.setFocus()
         self.update()
+        if picture:
+            self.rise()
+            self.ghost = Ghost(picture, self)
+        if leaving:
+            self.moved.emit()
+
+    def drop_ghost(self):
+        if self.ghost:
+            self.ghost.drop()
+
+    def rise(self):
+        """Карточки всплывают по очереди."""
+        for i, card in enumerate(self.cards):
+            home = card.pos()
+            far = 34 + i * 9
+            card.move(home.x(), home.y() + far)
+            animate(card, float(far), 0.0, 440 + i * 30,
+                    lambda v, c=card, h=home: c.move(h.x(), h.y() + int(v)))
 
     def slide(self, item, far):
         animate(item, float(far), 0.0, 320, lambda v: item.move(int(v), 0))
@@ -2397,6 +2617,7 @@ class Toolbox(QWidget):
                 else:
                     self.say("Дождись, пока закончу")
                 return
+        self.pin_mode(False)
         keys = [t[0] for t in TOOLS if any(suits(t[0], p) for p in paths)]
         if not keys:
             self.say("Эти файлы мне не подходят: нужны фото, видео, звук или PDF")
@@ -2404,7 +2625,7 @@ class Toolbox(QWidget):
         pdfs = sum(suits("split", p) for p in paths)
         if pdfs > 1:
             keys = ["join"]
-        self.back()
+        self.back(len(keys) > 1)
         self.waiting = paths
         if len(keys) == 1:
             self.open(keys[0])
@@ -2420,13 +2641,15 @@ class Toolbox(QWidget):
         paths = [p for p in paths if os.path.isfile(p)]
         if not paths:
             self.say("Файл перемещён или удалён")
+        elif where == "phone":
+            self.host.to_phone(paths)
         elif where in ("convert", "compress"):
             self.host.take_files(CONVERTER if where == "convert" else COMPRESSOR, paths)
         elif self.screen(where).work.running:
             self.say("Там ещё идёт работа, дождись конца")
         else:
             self.screen(where).clear()
-            self.back()
+            self.back(False)
             self.open(where)
             self.page.add(paths)
 
@@ -2449,6 +2672,8 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if self.picking is not None:
+            return self.pin_mode(False)
         if self.page and getattr(self.page, "escape", None) and self.page.escape():
             return
         self.back()
@@ -2467,7 +2692,7 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def arrange(self):
-        across = 4 if self.width() >= 840 else 3
+        across = 4 if self.width() >= 690 else 3
         lines = -(-len(self.cards) // across)
         wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 232)
         room = self.height() - 150 - BOTTOM - 14 * (lines - 1)
@@ -2480,8 +2705,13 @@ class Toolbox(QWidget):
             card.setGeometry(int(left + (i % across) * (wide + 16)),
                              int(top + line * (high + 14)), int(wide), int(high))
 
+    def hideEvent(self, event):
+        self.pin_mode(False)
+        super().hideEvent(event)
+
     def resizeEvent(self, _):
         self.arrange()
+        self.place_pin_btn()
         for page in self.pages.values():
             page.setGeometry(self.rect())
 

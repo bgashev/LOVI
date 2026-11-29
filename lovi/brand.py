@@ -50,7 +50,8 @@ def icon_pixmap():
     wide = 184.0
     k = wide / box.width()
     high = box.height() * k
-    top = (256 - (high + 24 + 38)) / 2
+    gap, tall = 22, 62  # плашка со «STUDIO»
+    top = (256 - (high + gap + tall)) / 2
     p.save()
     p.translate(128 - wide / 2, top)
     p.scale(k, k)
@@ -58,7 +59,17 @@ def icon_pixmap():
     p.fillPath(word, QColor("#F5F0EA"))
     p.restore()
     p.setBrush(QColor("#FF7262"))  # цвет значка не зависит от выбранного в настройках
-    p.drawRoundedRect(QRectF(128 - 62, top + high + 24, 124, 38), 19, 19)
+    plate = QRectF(128 - 92, top + high + gap, 184, tall)
+    p.drawRoundedRect(plate, tall / 2, tall / 2)
+    under = QPainterPath()
+    under.setFillRule(Qt.WindingFill)
+    under.addText(0, 0, display(64, QFont.Black), TAIL.upper())
+    box = under.boundingRect()
+    k = min(150 / box.width(), 34 / box.height())
+    p.translate(plate.center())
+    p.scale(k, k)
+    p.translate(-box.center())
+    p.fillPath(under, QColor("#1B1715"))
     p.end()
     return pix
 

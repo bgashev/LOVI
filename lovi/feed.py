@@ -178,6 +178,7 @@ class Row(QWidget):
         if task.status == "done" and there(task):
             menu.addAction("Открыть", lambda: window.open_file(task))
             menu.addAction("Показать в папке", lambda: window.show_in_folder(task))
+            menu.addAction("На телефон", lambda: window.to_phone(task.files))
         elif task.status != "run":
             menu.addAction("Повторить", lambda: window.again(task))
         menu.addAction("Скопировать ссылку", lambda: self.feed.copy(task))
@@ -278,7 +279,9 @@ class Item(Row):
         line.setSpacing(4)
         if self.ready:
             specs = [("Открыть", "acc", lambda: window.open_file(task), "Открыть файл"),
-                     ("В папке", "soft", lambda: window.show_in_folder(task), "Показать в папке")]
+                     ("В папке", "soft", lambda: window.show_in_folder(task), "Показать в папке"),
+                     ("Телефон", "soft", lambda: window.to_phone(task.files),
+                      "Передать на телефон по Wi-Fi")]
         else:
             specs = [("Повторить", "acc", lambda: window.again(task), "Скачать ещё раз")]
         specs.append(("✕", "soft", lambda: window.forget(task), "Убрать из списка, файл останется"))

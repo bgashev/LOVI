@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QWidget
 
 from .parts import font
 from .smart import halt
+from .toolparts import draw_icon
 from .widgets import T, animate
 
 LOADER, CONVERTER, COMPRESSOR, TOOLS = range(4)
@@ -26,6 +27,11 @@ GLYPHS = ("down", "swap", "pack", "tools")
 COUNT = len(NAMES)
 APARTNESS = 15  # дополнительный просвет перед «Инструментами», посередине черта
 DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1) + 5  # ширина точек в покое
+# всё, что можно поставить на три первых места: ключ → короткая подпись
+KEYS = ("loader", "convert", "compress")  # разделы по порядку их номеров
+SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
+         "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
+         "split": "Разделить", "join": "Склеить", "order": "Страницы"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины
@@ -60,6 +66,16 @@ def glyph(p, kind, center, size, color, weight=1.9, angle=0.0):
             path.lineTo(*point)
         p.drawPath(path)
     p.restore()
+
+
+def mark(p, kind, center, size, color):
+    """Значок пункта: раздела или закреплённого инструмента."""
+    if kind in KEYS:
+        kind = GLYPHS[KEYS.index(kind)]
+    if kind in LINES:
+        glyph(p, kind, center, size, color)
+    else:
+        draw_icon(p, kind, center, size, color, 1.05)
 
 
 def faded(name, alpha):
@@ -113,11 +129,7 @@ class Island(QWidget):
         self.cool = False                # после выбора не раскрываться, пока не увели мышь
         self.mouse = QPointF(-1, -1)
         self.area = (parent.width(), parent.height(), 1.0)
-        measure = QFontMetricsF(font(13))
-        self.words = [measure.horizontalAdvance(name) for name in NAMES]
-        self.widths = [round(word + 25 + 32)
-                       for word in self.words]
-        self.wide = sum(self.widths) + (COUNT - 1) * GAP + APARTNESS + 2 * EDGE
+        self.measure_slots(KEYS)
         self.spread = Spring(0, 260, 22)         # раскрытие
         self.hunter = Spring(0, 300, 25)         # разлёт на цели
         self.left, self.right = Spring(), Spring()   # края пилюли выбранного
@@ -136,6 +148,23 @@ class Island(QWidget):
         self.closer = QTimer(self)
         self.closer.setSingleShot(True)
         self.closer.timeout.connect(lambda: self.set_open(False))
+
+    def measure_slots(self, pins):
+        self.keys = (*pins, "tools")
+        self.names = [SHORT[key] for key in pins] + [NAMES[TOOLS]]
+        measure = QFontMetricsF(font(13))
+        self.words = [measure.horizontalAdvance(name) for name in self.names]
+        self.widths = [round(word + 25 + 32) for word in self.words]
+        self.wide = sum(self.widths) + (COUNT - 1) * GAP + APARTNESS + 2 * EDGE
+
+    def set_slots(self, pins):
+        """Три своих пункта перед «Инструментами»."""
+        if tuple(pins) == self.keys[:-1]:
+            return
+        self.measure_slots(pins)
+        for spring, value in zip((self.left, self.right), self.slot_edges(self.current)):
+            spring.snap(value)
+        self.fit()
 
     # --- состояния -------------------------------------------------------
     open = property(lambda self: self.spread.x)    # 0..1
@@ -196,7 +225,7 @@ class Island(QWidget):
             spring.to = value
             if not self.opened and self.open <= 0:
                 spring.snap()
-        self.setAccessibleName(f"Разделы LOVI, открыт {NAMES[index]}")
+        self.setAccessibleName(f"Разделы LOVI, открыт {self.names[index]}")
         self.run()
 
     def hover(self, index):
@@ -441,8 +470,8 @@ class Island(QWidget):
     def paint_rest(self, p, alpha):
         left, cy, wide, _ = self.rest_parts()
         color = faded("bg", alpha)
-        name = NAMES[self.current]
-        glyph(p, GLYPHS[self.current], QPointF(left + 9, cy), 18, color)
+        name = self.names[self.current]
+        mark(p, self.keys[self.current], QPointF(left + 9, cy), 18, color)
         p.setFont(font(13))
         p.setPen(color)
         p.drawText(QRectF(left + 27, cy - 12, wide + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
@@ -481,7 +510,7 @@ class Island(QWidget):
         def captions(name):
             for i in range(COUNT):
                 center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
-                self.caption(p, center, GLYPHS[i], NAMES[i], faded(name, shown))
+                self.caption(p, center, self.keys[i], self.names[i], faded(name, shown))
 
         captions("bg")
         p.save()
@@ -512,7 +541,7 @@ class Island(QWidget):
         p.setFont(font(13))
         wide = QFontMetricsF(p.font()).horizontalAdvance(text)
         left = center.x() - (18 + 7 + wide) / 2
-        glyph(p, kind, QPointF(left + 9, center.y()), size, color)
+        mark(p, kind, QPointF(left + 9, center.y()), size, color)
         p.setPen(color)
         p.drawText(QRectF(left + 25, center.y() - 12, wide + 4, 24),
                    Qt.AlignLeft | Qt.AlignVCenter, text)

@@ -35,10 +35,11 @@ class Stage(ListStage):
         super().__init__(parent)
         self.open_btn = button("Открыть папку", "go")
         self.pack_btn = button("Сжать PDF", "soft")
-        for item in (self.open_btn, self.pack_btn):
+        self.phone_btn = button("На телефон", "soft", self.to_phone)
+        for item in (self.open_btn, self.pack_btn, self.phone_btn):
             item.setParent(self)
             item.hide()
-        self.row = [(self.open_btn, 220), (self.pack_btn, 150)]
+        self.row = [(self.open_btn, 200), (self.pack_btn, 140), (self.phone_btn, 140)]
         self.on_open = lambda unit: None
         self.where = ""
         self.reset()
@@ -52,7 +53,11 @@ class Stage(ListStage):
         good = [u for u in self.units if u.state == "done"]
         self.open_btn.setVisible(bool(good))
         self.pack_btn.setVisible(any(u.new == "PDF" for u in good))
+        self.phone_btn.setVisible(bool(good))
         restyle(self.again_btn, "soft" if good else "go")
+
+    def to_phone(self):
+        self.window().to_phone([path for u in self.units if u.state == "done" for path in u.outputs])
 
     # --- карточки ----------------------------------------------------------------
     def pair(self, p, index, y):

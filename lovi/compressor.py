@@ -683,6 +683,8 @@ class Compressor(QWidget):
         self.cancel_btn.clicked.connect(self.cancel)
         self.report.open_btn.clicked.connect(self.open_result)
         self.report.folder_btn.clicked.connect(self.show_result)
+        self.report.phone_btn.clicked.connect(
+            lambda _=False: self.window().to_phone([r.path for _, r in self.results if r.path]))
         self.report.again_btn.clicked.connect(lambda: self.set_state("setup"))
         self.report.new_btn.clicked.connect(self.clear)
         self.recolor()

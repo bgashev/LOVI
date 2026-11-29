@@ -46,6 +46,22 @@ class Photo(unittest.TestCase):
             self.assertFalse(photo.changed(self.look(filter=index, k=0)))
             photo.apply(self.image, self.look(filter=index))
 
+    def test_six_sections_of_nine_distinct_filters(self):
+        self.assertEqual([len(group) for _, group in photo.CATEGORIES], [9] * 6)
+        self.assertEqual(len({name for name, _ in photo.FILTERS}), 55)
+        picture = Image.new("RGBA", (48, 32), (180, 90, 60, 255))
+        picture.paste((40, 120, 200, 255), (0, 0, 24, 32))
+        made = {photo.apply(picture, self.look(filter=i)).tobytes() for i in range(55)}
+        self.assertEqual(len(made), 55)
+
+    def test_sharpness_raises_edges_only(self):
+        picture = Image.new("RGBA", (80, 40), (90, 90, 90, 255))
+        picture.paste((160, 160, 160, 255), (40, 0, 80, 40))
+        out = photo.apply(picture, self.look(sp=100)).convert("L")
+        self.assertLess(out.getpixel((39, 20)), 90)
+        self.assertGreater(out.getpixel((40, 20)), 160)
+        self.assertEqual((out.getpixel((5, 20)), out.getpixel((75, 20))), (90, 160))
+
     def test_strips_have_no_seams(self):
         tall = Image.new("RGBA", (64, photo.STRIP + 90), (100, 100, 100, 255))
         whole = photo.apply(tall, self.look(g=60, vg=40))

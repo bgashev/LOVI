@@ -13,6 +13,10 @@ from .widgets import T, animate
 
 # значки в клетке 24×24
 LINES = {
+    "loader": [[(12, 4), (12, 19)], [(6, 13), (12, 19), (18, 13)]],
+    "convert": [[(4, 8), (19, 8), (15, 4)], [(20, 16), (5, 16), (9, 20)]],
+    "compress": [[(4, 10), (10, 10), (10, 4)], [(20, 10), (14, 10), (14, 4)],
+                 [(4, 14), (10, 14), (10, 20)], [(20, 14), (14, 14), (14, 20)]],
     "cutout": [[(3, 6), (3, 3), (6, 3)], [(18, 3), (21, 3), (21, 6)],
                [(3, 11), (3, 13)], [(21, 11), (21, 13)]],
     "voice": [[(12, 3), (14.5, 4.2), (15, 6.5), (15, 11), (14.2, 13), (12, 14), (9.8, 13),
@@ -123,6 +127,7 @@ class Card(QAbstractButton):
         super().__init__(parent)
         self.key, self.name, self.note = key, name, note
         self.lift, self.anim, self.dim = 0.0, None, False
+        self.pin = None  # None — обычный вид, 0 — выбирают нижние пункты, 1–3 — место
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(f"{name}. {note}")
@@ -167,14 +172,23 @@ class Card(QAbstractButton):
         p.rotate(-8 * math.sin(min(max(k, 0), 1) * math.pi))
         draw_icon(p, self.key, QPointF(), 28 + 3 * k, QColor(T["on" if k > .5 else "ac"]))
         p.restore()
-        p.setFont(font(15))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(box.left(), box.top() + box.height() * .61, box.width(), 22),
-                   Qt.AlignCenter, self.name)
-        p.setFont(font(12, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(box.left(), box.top() + box.height() * .61 + 23, box.width(), 18),
-                   Qt.AlignCenter, self.note)
+        room = box.width() - 12
+        for down, high, face, color, text in ((0, 22, font(15), "fg", self.name),
+                                              (23, 18, font(12, False), "mu", self.note)):
+            p.setFont(face)
+            p.setPen(QColor(T[color]))
+            p.drawText(QRectF(box.left() + 6, box.top() + box.height() * .61 + down, room, high),
+                       Qt.AlignCenter,
+                       QFontMetricsF(face).elidedText(text, Qt.ElideRight, room))
+        if self.pin is not None:  # место внизу: номер в кружке
+            spot = QRectF(box.right() - 34, box.top() + 10, 24, 24)
+            p.setPen(Qt.NoPen if self.pin else QPen(QColor(T["mu"]), 1.4, Qt.DashLine))
+            p.setBrush(QColor(T["ac"]) if self.pin else Qt.NoBrush)
+            p.drawEllipse(spot)
+            if self.pin:
+                p.setFont(font(12))
+                p.setPen(QColor(T["on"]))
+                p.drawText(spot, Qt.AlignCenter, str(self.pin))
 
 
 def blend(a, b, t):

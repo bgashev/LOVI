@@ -160,8 +160,9 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое: фоторедактор, удаление голоса из песен и видео, новый вид удаления фона," \
-            "«Улов» каплей на загрузчике, «Уже ловили», самолечение загрузчиков, новый облик." "" \
+            "Новое: «Мост» с телефоном по QR, 54 фильтра и резкость в фоторедакторе," \
+            "режим «Студия» и новая анимация в удалении голоса, свои три пункта в нижней капсуле," \
+            "все разделы на витрине инструментов, «Улов» в верхней строке, новый значок." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
