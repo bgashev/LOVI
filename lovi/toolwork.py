@@ -301,8 +301,8 @@ def session():
     return _session
 
 
-def mask_of(image, net=None):
-    """Маска переднего плана (оттенки серого) того же размера, что и картинка."""
+def raw_mask(image, net=None):
+    """Маска переднего плана 1024×1024 прямо из нейросети: самое долгое, считается один раз."""
     import numpy
     from PIL import Image
     net = net or session()
@@ -313,34 +313,83 @@ def mask_of(image, net=None):
     raw = net.run(None, feed)[0][0, 0]
     low, high = float(raw.min()), float(raw.max())
     raw = (raw - low) / max(high - low, 1e-6)
-    mask = Image.fromarray((raw.clip(0, 1) * 255).astype(numpy.uint8), "L")
-    return mask.resize(image.size, Image.LANCZOS)
+    return Image.fromarray((raw.clip(0, 1) * 255).astype(numpy.uint8), "L")
 
 
-def cutout(path, folder, back="clear", net=None, cancelled=_never):
-    """Убирает фон. back: clear (прозрачный PNG), white или black (JPG)."""
-    from PIL import Image, ImageChops, ImageOps
+def refine(mask, edge=0, soft=0):
+    """Доработка края. edge: -4…4, минус поджимает внутрь (убирает кайму), плюс расширяет.
+    soft: -5…5, минус делает край жёстче, плюс мягче."""
+    from PIL import ImageFilter
+    if edge:
+        kind = ImageFilter.MinFilter if edge < 0 else ImageFilter.MaxFilter
+        mask = mask.filter(kind(2 * min(abs(int(edge)), 4) + 1))
+    if soft > 0:
+        mask = mask.filter(ImageFilter.GaussianBlur(soft * .9))
+    elif soft < 0:
+        gain = 1 + min(-soft, 5) * .9
+        mask = mask.point([min(max(round((v - 127.5) * gain + 127.5), 0), 255)
+                           for v in range(256)])
+    return mask
+
+
+def load_picture(path, side=0):
+    """(картинка RGBA с учётом поворота камеры, цветовой профиль). side уменьшает для показа."""
+    from PIL import Image, ImageOps
     try:
         with Image.open(path) as source:
             profile = source.info.get("icc_profile")
+            if side:
+                source.draft("RGB", (side, side))
             image = ImageOps.exif_transpose(source)
             image.load()
     except Exception:
         raise Failed("не получается открыть картинку") from None
     if image.mode == "CMYK":
         image, profile = convert._rgb_from_cmyk(image), None
+    if image.mode.startswith(("I", "F")):
+        image = pdfmaker._flatten(image)
     image = image.convert("RGBA")
-    flat = Image.new("RGBA", image.size, "white")
-    flat.alpha_composite(image)
-    mask = mask_of(flat, net)
+    if side:
+        image.thumbnail((side, side), Image.LANCZOS)
+    return image, profile
+
+
+def compose(image, mask, back="clear", edge=0, soft=0):
+    """Накладывает маску и фон. back: clear, цвет («white», «#ff5c39») или «image:путь»."""
+    from PIL import Image, ImageChops, ImageOps
+    alpha = refine(mask, edge, soft).resize(image.size, Image.LANCZOS)
+    result = image.copy()
+    result.putalpha(ImageChops.darker(image.getchannel("A"), alpha))  # прежняя прозрачность жива
+    if back == "clear":
+        return result
+    if back.startswith("image:"):
+        scene, _ = load_picture(back[6:])
+        base = ImageOps.fit(scene, image.size, Image.LANCZOS)  # заполняет кадр, лишнее обрезано
+        solid = Image.new("RGBA", image.size, "white")
+        solid.alpha_composite(base)
+        base = solid
+    else:
+        base = Image.new("RGBA", image.size, back)
+    base.alpha_composite(result)
+    return base.convert("RGB")
+
+
+def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=0, masks=None):
+    """Убирает фон и сохраняет результат. masks хранит найденные маски: смена фона и краёв
+    после этого происходит без повторного запуска нейросети."""
+    from PIL import Image
+    image, profile = load_picture(path)
+    mask = masks.get(path) if masks is not None else None
+    if mask is None:
+        flat = Image.new("RGBA", image.size, "white")
+        flat.alpha_composite(image)
+        mask = raw_mask(flat, net)
+        if masks is not None:
+            masks[path] = mask
     if cancelled():
         raise Cancelled()
-    image.putalpha(ImageChops.darker(image.getchannel("A"), mask))  # прежняя прозрачность жива
-    ext = "png"
-    if back != "clear":
-        base = Image.new("RGBA", image.size, back)
-        base.alpha_composite(image)
-        image, ext = base.convert("RGB"), "jpg"
+    image = compose(image, mask, back, edge, soft)
+    ext = "png" if back == "clear" else "jpg"
     part = draft(folder, ext)
     try:
         extra = {"icc_profile": profile} if profile else {}

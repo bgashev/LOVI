@@ -2,9 +2,9 @@
 import math
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen,
-                           QPixmap, QTransform)
-from PySide6.QtWidgets import QAbstractButton, QWidget
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImage, QLinearGradient,
+                           QPainter, QPainterPath, QPen, QPixmap, QTransform)
+from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
 
 from .parts import font
 from .typeface import DISPLAY
@@ -690,6 +690,295 @@ class Compare(QWidget):
         for side in (-1, 1):
             p.drawPolyline([middle + QPointF(4 * side, -5), middle + QPointF(9 * side, 0),
                             middle + QPointF(4 * side, 5)])
+
+
+class Dial(QWidget):
+    """Ползунок с нулём посередине: двойное нажатие возвращает ноль."""
+    changed = Signal(int)
+
+    def __init__(self, title, low, high, parent):
+        super().__init__(parent)
+        self.title, self.span, self.value, self.held = title, high, 0, False
+        self.low = low
+        self.setFixedSize(158, 32)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(title)
+
+    def set(self, value):
+        value = min(max(int(value), self.low), self.span)
+        if value != self.value:
+            self.value = value
+            self.update()
+            self.changed.emit(value)
+
+    def track(self):
+        return QRectF(16, 23, self.width() - 32, 4)
+
+    def to(self, x):
+        area = self.track()
+        self.set(round(self.low + (x - area.left()) / area.width() * (self.span - self.low)))
+
+    def mousePressEvent(self, event):
+        self.held = True
+        self.to(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if self.held:
+            self.to(event.position().x())
+
+    def mouseReleaseEvent(self, _):
+        self.held = False
+
+    def mouseDoubleClickEvent(self, _):
+        self.set(0)
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if not step:
+            return super().keyPressEvent(event)
+        self.set(self.value + step)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setOpacity(1 if self.isEnabled() else .4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
+        p.setFont(font(11))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(14, 3, 100, 16), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setPen(QColor(T["ac" if self.value else "mu"]))
+        p.drawText(QRectF(self.width() - 60, 3, 46, 16), Qt.AlignRight | Qt.AlignVCenter,
+                   f"{self.value:+d}" if self.value else "0")
+        area = self.track()
+        zero = area.left() + area.width() * -self.low / (self.span - self.low)
+        x = area.left() + area.width() * (self.value - self.low) / (self.span - self.low)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["line"]))
+        p.drawRoundedRect(area, 2, 2)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRect(QRectF(min(zero, x), area.top(), abs(x - zero), area.height()))
+        p.drawEllipse(QPointF(x, area.center().y()), 6, 6)
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(T["ac"]), 1))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
+
+
+class Swatches(QWidget):
+    """Кружки фона: прозрачный, белый, чёрный, акцент, любой цвет и своя картинка."""
+    changed = Signal(str)
+    asked = Signal(str)  # color или image: нужен выбор
+    KEYS = ("clear", "#ffffff", "#000000", "accent", "color", "image")
+    NAMES = ("Прозрачный фон", "Белый фон", "Чёрный фон", "Фон цвета темы", "Любой цвет",
+             "Своя картинка")
+    STEP = 36
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.pick, self.custom, self.picture = "clear", "#2f9e6f", ""
+        self.index = 0
+        self.setFixedSize(self.STEP * len(self.KEYS) + 4, 36)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName("Фон: " + self.NAMES[0])
+
+    def value(self):
+        """То, что понимает движок: clear, цвет или image:путь."""
+        key = self.KEYS[self.index]
+        if key == "accent":
+            return QColor(T["ac"]).name()
+        if key == "color":
+            return self.custom
+        if key == "image":
+            return "image:" + self.picture
+        return key
+
+    def choose(self, index):
+        self.index = index
+        self.setAccessibleName("Фон: " + self.NAMES[index])
+        self.update()
+        self.changed.emit(self.value())
+
+    def press(self, index):
+        key = self.KEYS[index]
+        if key == "image" and (not self.picture or self.index == index):
+            self.asked.emit("image")
+        elif key == "color":
+            self.choose(index)
+            self.asked.emit("color")
+        else:
+            self.choose(index)
+
+    def mousePressEvent(self, event):
+        index = int((event.position().x() - 2) // self.STEP)
+        if 0 <= index < len(self.KEYS):
+            self.press(index)
+
+    def mouseMoveEvent(self, event):
+        index = int((event.position().x() - 2) // self.STEP)
+        if 0 <= index < len(self.NAMES):
+            self.setToolTip(self.NAMES[index])
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if step:
+            return self.choose_quiet((self.index + step) % len(self.KEYS))
+        if event.key() in (Qt.Key_Space, Qt.Key_Return):
+            return self.press(self.index)
+        super().keyPressEvent(event)
+
+    def choose_quiet(self, index):
+        if self.KEYS[index] == "image" and not self.picture:
+            self.index = index
+            self.update()
+        else:
+            self.choose(index)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setOpacity(1 if self.isEnabled() else .4)
+        for i, key in enumerate(self.KEYS):
+            c = QPointF(2 + self.STEP * (i + .5), self.height() / 2)
+            if i == self.index:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(T["ac"]), 2))
+                p.drawEllipse(c, 16, 16)
+            shape = QPainterPath()
+            shape.addEllipse(c, 12, 12)
+            p.save()
+            p.setClipPath(shape)
+            if key == "clear":
+                p.fillPath(shape, QColor("#ffffff"))
+                for row in range(4):
+                    for column in range(row % 2, 4, 2):
+                        p.fillRect(QRectF(c.x() - 12 + column * 6, c.y() - 12 + row * 6, 6, 6),
+                                   QColor("#c4c0bb"))
+            elif key == "color":
+                wheel = QConicalGradient(c, 90)
+                for k in range(7):
+                    wheel.setColorAt(k / 6, QColor.fromHsvF((k % 6) / 6, .75, .95))
+                p.fillPath(shape, wheel)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(self.custom))
+                p.drawEllipse(c, 6, 6)
+            elif key == "image":
+                p.fillPath(shape, QColor(T["soft"]))
+                p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawPolyline([c + QPointF(-7, 5), c + QPointF(-2, -1), c + QPointF(1, 3),
+                                c + QPointF(4, 0), c + QPointF(8, 5)])
+                p.setBrush(QColor(T["fg"]))
+                p.drawEllipse(c + QPointF(3, -5), 1.6, 1.6)
+            else:
+                p.fillPath(shape, QColor(T["ac"] if key == "accent" else key))
+            p.restore()
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.drawEllipse(c, 12, 12)
+
+
+class Palette(QWidget):
+    """Всплывающая палитра: квадрат насыщенности и яркости, полоса оттенка и код цвета."""
+    picked = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(236, 232)
+        self.h, self.s, self.v, self.held = 0.0, 1.0, 1.0, ""
+        self.code = QLineEdit(self)
+        self.code.setObjectName("time")
+        self.code.setAlignment(Qt.AlignCenter)
+        self.code.setGeometry(14, 188, 208, 30)
+        self.code.setMaxLength(7)
+        self.code.setAccessibleName("Код цвета")
+        self.code.editingFinished.connect(self.typed)
+        self.hide()
+
+    def open(self, color):
+        self.take(QColor(color))
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def take(self, color):
+        h, s, v, _ = color.getHsvF()
+        self.h, self.s, self.v = max(h, 0.0), s, v
+        self.code.setText(color.name())
+        self.update()
+
+    def typed(self):
+        text = self.code.text().strip()
+        color = QColor(text if text.startswith("#") else "#" + text)
+        if color.isValid() and color.name() != self.color():
+            self.take(color)
+            self.picked.emit(self.color())
+        self.code.setText(self.color())
+
+    def color(self):
+        return QColor.fromHsvF(self.h, self.s, self.v).name()
+
+    def square(self):
+        return QRectF(14, 14, 208, 136)
+
+    def bar(self):
+        return QRectF(14, 162, 208, 14)
+
+    def move_to(self, point):
+        area = self.square() if self.held == "square" else self.bar()
+        x = min(max((point.x() - area.left()) / area.width(), 0.0), 1.0)
+        if self.held == "square":
+            self.s = x
+            self.v = 1 - min(max((point.y() - area.top()) / area.height(), 0.0), 1.0)
+        else:
+            self.h = min(x, .999)
+        self.code.setText(self.color())
+        self.update()
+        self.picked.emit(self.color())
+
+    def mousePressEvent(self, event):
+        point = event.position()
+        self.held = ("square" if self.square().contains(point) else
+                     "bar" if self.bar().adjusted(0, -8, 0, 8).contains(point) else "")
+        if self.held:
+            self.move_to(point)
+
+    def mouseMoveEvent(self, event):
+        if self.held:
+            self.move_to(event.position())
+
+    def mouseReleaseEvent(self, _):
+        self.held = ""
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22, 22)
+        area = self.square()
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 12, 12)
+        across = QLinearGradient(area.topLeft(), area.topRight())
+        across.setColorAt(0, QColor("#ffffff"))
+        across.setColorAt(1, QColor.fromHsvF(self.h, 1, 1))
+        p.fillPath(shape, across)
+        down = QLinearGradient(area.topLeft(), area.bottomLeft())
+        down.setColorAt(0, QColor(0, 0, 0, 0))
+        down.setColorAt(1, QColor(0, 0, 0, 255))
+        p.fillPath(shape, down)
+        hues = QLinearGradient(self.bar().topLeft(), self.bar().topRight())
+        for k in range(7):
+            hues.setColorAt(k / 6, QColor.fromHsvF(min(k / 6, .999), .85, .95))
+        p.setPen(Qt.NoPen)
+        p.setBrush(hues)
+        p.drawRoundedRect(self.bar(), 7, 7)
+        p.setBrush(QColor(self.color()))
+        p.setPen(QPen(QColor("#ffffff"), 2.5))
+        p.drawEllipse(QPointF(area.left() + self.s * area.width(),
+                              area.top() + (1 - self.v) * area.height()), 8, 8)
+        p.drawEllipse(QPointF(self.bar().left() + self.h * self.bar().width(),
+                              self.bar().center().y()), 9, 9)
 
 
 def image_from_png(data):

@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
 from . import convert, pdfmaker, stats, toolwork
 from .parts import ActButton, font
-from .toolparts import (Card, Compare, DropZone, Grid, Tile, Timeline, heading, image_from_png,
-                        painter, pixmap_in, read_stamp, stamp)
+from .toolparts import (Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+                        heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .widgets import T, WINDOW, Segmented, animate, button, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
@@ -32,6 +32,14 @@ def suits(key, path):
     if key == "audio":
         return ext in convert.AUDIO_TYPES
     return ext == ".pdf"
+
+
+def qpixmap(image):
+    """Картинка Pillow → QPixmap."""
+    image = image.convert("RGBA")
+    data = image.tobytes()
+    return QPixmap.fromImage(QImage(data, image.width, image.height, image.width * 4,
+                                    QImage.Format_RGBA8888).copy())
 
 
 def pil_pixmap(path, side):
@@ -833,21 +841,34 @@ class AudioTrim(Trimmer):
 # --- удаление фона ----------------------------------------------------------------
 class Cutout(Page):
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
+    SIDE_VIEW = 1100  # до какого размера уменьшать для показа
 
     def __init__(self, box):
         super().__init__(box)
         self.paths, self.index = [], 0
-        self.ready = {}  # исходник → готовый файл
+        self.masks = {}  # исходник → маска нейросети: с ней фон и края меняются сразу
+        self.small = None  # (исходник, уменьшенная картинка)
         self.view = Compare(self)
         self.prev = button("‹", "round", lambda: self.show_at(self.index - 1))
         self.next = button("›", "round", lambda: self.show_at(self.index + 1))
         for item, name in ((self.prev, "Предыдущее фото"), (self.next, "Следующее фото")):
             item.setParent(self)
             item.setAccessibleName(name)
-        self.back_mode = Segmented((("clear", "Прозрачный"), ("white", "Белый"),
-                                    ("black", "Чёрный")), "clear", 104, 32, True)
-        self.back_mode.setParent(self)
-        self.back_mode.changed.connect(lambda _: self.restart())
+        self.backs = Swatches(self)
+        self.backs.changed.connect(
+            lambda _: self.relook(self.backs.KEYS[self.backs.index] == "color"))
+        self.backs.asked.connect(self.ask)
+        self.edge = Dial("Край", -4, 4, self)
+        self.edge.setToolTip("Минус поджимает край и убирает кайму, плюс расширяет")
+        self.soft = Dial("Мягкость", -5, 5, self)
+        self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
+        for dial in (self.edge, self.soft):
+            dial.changed.connect(lambda _: self.relook())
+        self.palette_ = Palette(self)
+        self.palette_.picked.connect(self.color_picked)
+        self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
+        self.later.setSingleShot(True)
+        self.later.timeout.connect(lambda: self.show_at(self.index))
         self.refresh()
 
     def loaded(self):
@@ -860,7 +881,14 @@ class Cutout(Page):
         return [self.view, *many]
 
     def controls(self):
-        return [self.back_mode]
+        return [self.backs, self.edge, self.soft]
+
+    def refresh(self):
+        super().refresh()
+        for dial in (self.edge, self.soft):
+            dial.setEnabled(bool(self.masks) and not self.work.running)
+        if not self.loaded():
+            self.palette_.hide()
 
     def add(self, paths):
         if self.outputs:  # прошлая пачка готова: начинаем новую
@@ -872,54 +900,99 @@ class Cutout(Page):
         self.show_at(0 if first else self.index)
         self.refresh()
 
-    def restart(self):
-        self.ready = {}
+    def ask(self, what):
+        if what == "color":
+            if self.palette_.isVisible():
+                self.palette_.hide()
+                return
+            self.palette_.open(self.backs.custom)
+            self.arrange()
+            return
+        self.palette_.hide()
+        mask = " ".join("*" + e for e in PHOTO)
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Картинка для фона",
+                                              self.box.host.settings.get("folder", ""),
+                                              f"Картинки ({mask})")
+        if path:
+            self.set_picture(path)
+
+    def set_picture(self, path):
+        if pil_pixmap(path, 64).isNull():
+            self.box.say("Не получается открыть эту картинку")
+            return
+        self.backs.picture = path
+        self.backs.choose(self.backs.KEYS.index("image"))
+
+    def color_picked(self, color):
+        self.backs.custom = color
+        self.backs.choose(self.backs.KEYS.index("color"))
+
+    def relook(self, keep_palette=False):
+        """Поменяли фон или край: показываем сразу, сохранить нужно заново."""
+        if not keep_palette:
+            self.palette_.hide()
         self.fresh()
-        self.show_at(self.index)
+        self.later.start(40)
+
+    def look(self):
+        return {"back": self.backs.value(), "edge": self.edge.value, "soft": self.soft.value}
 
     def show_at(self, index, reveal=False):
         if not self.paths:
             return
         self.index = index % len(self.paths)
         path = self.paths[self.index]
-        side = 1400
-        before = pil_pixmap(path, side)
-        after = pil_pixmap(self.ready[path], side) if path in self.ready else None
-        self.view.show_pair(before, after, reveal)
+        try:
+            if not self.small or self.small[0] != path:
+                self.small = (path, toolwork.load_picture(path, self.SIDE_VIEW)[0])
+            image = self.small[1]
+            after = None
+            if path in self.masks:
+                after = qpixmap(toolwork.compose(image, self.masks[path], **self.look()))
+        except Exception as problem:
+            self.view.show_pair(None)
+            self.box.say(str(problem).capitalize())
+            return
+        self.view.show_pair(qpixmap(image), after, reveal)
         self.update()
 
     def status(self):
         if not self.loaded():
-            return "Считается на этом компьютере, фото никуда не отправляются"
+            return "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)"
         name = os.path.basename(self.paths[self.index])
         count = f" · {self.index + 1} из {len(self.paths)}" if len(self.paths) > 1 else ""
-        if not toolwork.model_ready():
+        if not self.masks and not toolwork.model_ready():
             return f"{name}{count} · в первый раз скачаю нейросеть, 179 МБ"
         return name + count
 
     def action(self):
-        if len(self.paths) > 1:
-            return f"Убрать фон · фото: {len(self.paths)}", True
-        return "Убрать фон", True
+        many = f" · фото: {len(self.paths)}" if len(self.paths) > 1 else ""
+        if all(p in self.masks for p in self.paths):
+            return "Сохранить изменения" + many, True
+        return "Убрать фон" + many, True
 
     def job(self):
-        paths, back = list(self.paths), self.back_mode.key()
+        paths, look = list(self.paths), self.look()
         folders = [self.folder(p) for p in paths]
-        ready = self.ready = {}
+        masks = self.masks
+        self.palette_.hide()
 
         def work(progress, cancelled):
-            toolwork.fetch_model(lambda v: progress(v, "Качаю нейросеть"), cancelled)
-            progress(0, "Убираю фон")
+            word = "Сохраняю"
+            if any(p not in masks for p in paths):
+                toolwork.fetch_model(lambda v: progress(v, "Качаю нейросеть"), cancelled)
+                word = "Убираю фон"
+            progress(0, word)
             made, problems = [], []
             for i, (path, folder) in enumerate(zip(paths, folders)):
                 if cancelled():
                     break
                 try:
-                    ready[path] = toolwork.cutout(path, folder, back, cancelled=cancelled)
-                    made.append(ready[path])
+                    made.append(toolwork.cutout(path, folder, cancelled=cancelled, masks=masks,
+                                                **look))
                 except toolwork.Failed as problem:
                     problems.append(str(problem))
-                progress((i + 1) / len(paths), "Убираю фон")
+                progress((i + 1) / len(paths), word)
             if not made:
                 if cancelled():
                     raise toolwork.Cancelled()
@@ -930,19 +1003,22 @@ class Cutout(Page):
 
     def on_progress(self, share, caption):
         super().on_progress(share, caption)
-        if self.paths and self.paths[self.index] in self.ready and self.view.after is None:
+        if self.paths and self.paths[self.index] in self.masks and self.view.after is None:
             self.show_at(self.index, True)
 
     def done(self):
-        if self.paths[self.index] not in self.ready:
-            self.index = self.paths.index(next(iter(self.ready)))
-        self.show_at(self.index, True)
+        if self.paths[self.index] not in self.masks:
+            self.index = self.paths.index(next(iter(self.masks)))
+        if self.view.after is None:
+            self.show_at(self.index, True)
 
     def lock(self, on):
-        self.back_mode.setEnabled(not on)
+        for item in self.controls():
+            item.setEnabled(not on)
 
     def forget(self):
-        self.paths, self.index, self.ready = [], 0, {}
+        self.paths, self.index, self.masks, self.small = [], 0, {}, None
+        self.palette_.hide()
         self.view.show_pair(None)
 
     def layout_body(self, area):
@@ -952,6 +1028,8 @@ class Cutout(Page):
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left(), middle, 30, 30)
         self.next.setGeometry(area.right() - 29, middle, 30, 30)
+        self.palette_.move(area.left() + 40, area.bottom() - self.palette_.height())
+        self.palette_.raise_()
 
 
 PAGES = {"cutout": Cutout, "video": VideoTrim, "audio": AudioTrim, "split": Split, "join": Join,

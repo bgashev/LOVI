@@ -134,6 +134,36 @@ class Cutout(unittest.TestCase):
         white = Image.open(toolwork.cutout(self.path, self.folder, "white", net=Fake()))
         self.assertTrue(all(c > 245 for c in white.getpixel((70, 20))))
 
+    def test_look_changes_without_second_run(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("нет numpy")
+        masks = {}
+        toolwork.cutout(self.path, self.folder, net=Fake(), masks=masks)
+        scene = os.path.join(self.folder, "фон.png")
+        Image.new("RGB", (10, 90), "blue").save(scene)
+        # второй раз нейросеть не нужна: net=object() упал бы при обращении
+        out = Image.open(toolwork.cutout(self.path, self.folder, "image:" + scene, net=object(),
+                                         masks=masks))
+        self.assertEqual(out.size, (80, 40))
+        self.assertGreater(out.getpixel((70, 20))[2], 200)
+        green = Image.open(toolwork.cutout(self.path, self.folder, "#00ff00", net=object(),
+                                           masks=masks))
+        self.assertGreater(green.getpixel((70, 20))[1], 240)
+
+    def test_edge_and_softness(self):
+        from PIL import ImageDraw
+        mask = Image.new("L", (100, 100), 0)
+        ImageDraw.Draw(mask).rectangle((30, 30, 69, 69), fill=255)
+        area = lambda m: sum(v > 127 for v in m.tobytes())
+        self.assertLess(area(toolwork.refine(mask, -3)), area(mask))
+        self.assertGreater(area(toolwork.refine(mask, 3)), area(mask))
+        soft = toolwork.refine(mask, soft=4)
+        self.assertTrue(0 < soft.getpixel((30, 50)) < 255)
+        hard = toolwork.refine(soft, soft=-5)
+        self.assertGreater(hard.getpixel((34, 50)), soft.getpixel((34, 50)) - 1)
+
     def test_bad_download_is_removed(self):
         with mock.patch.dict(os.environ, {"LOVI_DATA": self.folder}):
             with self.assertRaises(toolwork.Failed):
