@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#0B0B0D">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src https://nszndchtspjtlravojda.supabase.co https://api.github.com; base-uri 'none'; form-action 'none'">
+<title>LOVI CORE</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;700;900&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0B0B0D;--tile:#151518;--tile2:#1D1D21;--tile3:#26262B;--line:#232328;--line2:#34343B;--fg:#F4F4F5;--mute:#A1A1AA;--dim:#6B6B74;--a:#FF5C39;--a2:#FF8A6C;--green:#34D399;--bad:#FB7185;--blue:#6EA0FF;--ease:cubic-bezier(.22,1,.36,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 Onest,"Segoe UI",system-ui,sans-serif;min-height:100vh;min-height:100dvh;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.logo{font:900 15px Unbounded,sans-serif;letter-spacing:.14em;white-space:nowrap}.logo span{font-weight:300;color:var(--mute)}
+.center{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:24px;animation:in .7s var(--ease) both}
+@keyframes in{from{opacity:0;transform:translateY(12px)}}
+.center::before{content:"";position:fixed;left:50%;top:50%;width:90vmin;height:90vmin;margin:-45vmin;border-radius:50%;background:radial-gradient(circle,rgba(255,92,57,.13),rgba(255,92,57,.04) 38%,transparent 62%);pointer-events:none;animation:br 6s ease-in-out infinite}
+@keyframes br{50%{transform:scale(1.14);opacity:.7}}
+/* код доступа */
+.sl{display:flex;gap:26px;padding:10px;position:relative}
+.sl i{width:12px;height:12px;border-radius:50%;border:1.5px solid #3a3a43;transition:background .25s,border-color .25s,transform .3s cubic-bezier(.3,1.8,.5,1),box-shadow .3s}
+.sl i.f{background:var(--fg);border-color:var(--fg);transform:scale(1.18);box-shadow:0 0 18px rgba(255,255,255,.35)}
+.sl i.c{border-color:var(--a)}
+.sl.bad{animation:sh .45s}.sl.bad i{background:var(--bad);border-color:var(--bad)}.sl.ok i{background:var(--green);border-color:var(--green)}
+@keyframes sh{15%{transform:translateX(-10px)}35%{transform:translateX(9px)}55%{transform:translateX(-6px)}75%{transform:translateX(3px)}}
+#pin{position:fixed;inset:0;width:100%;height:100%;opacity:0;border:0;font-size:16px}
+.note{font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:var(--dim);text-align:center}
+/* вход */
+.card{position:relative;width:min(420px,100%);background:var(--tile);border:1px solid var(--line);border-radius:28px;padding:26px;display:grid;gap:14px}
+.steps{display:flex;gap:8px}.steps i{flex:1;height:4px;border-radius:2px;background:var(--tile3);overflow:hidden;position:relative}
+.steps i::after{content:"";position:absolute;inset:0;background:var(--a);transform:scaleX(0);transform-origin:left;transition:transform .6s var(--ease)}.steps i.on::after{transform:scaleX(1)}
+h2{font:700 17px Unbounded,sans-serif}
+.hint{color:var(--mute);font-size:13px}
+.way{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:15px 18px;border-radius:18px;background:var(--tile2);border:1px solid var(--line);transition:border-color .2s,transform .25s var(--ease),background .2s}
+.way:hover:not(:disabled){border-color:var(--line2);background:var(--tile3);transform:translateY(-2px)}
+.way b{display:block;font-weight:600}.way small{color:var(--mute);font-size:12px}.way em{font-style:normal;color:var(--green);font-weight:700}
+.field{width:100%;height:50px;border-radius:16px;border:1px solid var(--line2);background:var(--bg);padding:0 16px;font-size:16px}
+.field:focus{border-color:var(--a);outline:0}
+.code{text-align:center;letter-spacing:.5em;font-size:22px;font-weight:700}
+.main{height:50px;border-radius:25px;background:var(--a);color:#14100E;font-weight:700;transition:background .2s,transform .2s}.main:hover:not(:disabled){background:var(--a2)}.main:active{transform:scale(.98)}
+.quiet{color:var(--mute);font-size:13px;padding:6px;justify-self:center}.quiet:hover{color:var(--fg)}
+.err{color:var(--bad);font-size:13px;min-height:19px;text-align:center}
+.qr{justify-self:center;background:#fff;padding:14px;border-radius:22px;width:224px;height:224px}.qr svg{display:block;width:100%;height:100%}
+.link{display:block;text-align:center;color:var(--a);text-decoration:none;font-weight:600}
+/* панель */
+header{position:sticky;top:0;z-index:10;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px clamp(14px,3vw,34px);background:rgba(11,11,13,.82);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{position:relative;display:flex;gap:2px;padding:4px;border-radius:999px;background:var(--tile);border:1px solid var(--line);max-width:100%;overflow-x:auto;scrollbar-width:none}
+.seg button{white-space:nowrap;padding:7px 15px;border-radius:999px;color:var(--mute);font-weight:600;font-size:13px;transition:color .2s,background .3s}
+.seg button:hover{color:var(--fg)}.seg button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+.btn{height:38px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--tile);color:var(--mute);font-weight:600;font-size:13px}.btn:hover{color:var(--fg);border-color:var(--line2)}
+main{max-width:1240px;margin:0 auto;padding:18px clamp(14px,3vw,34px) 60px;display:grid;gap:14px}
+nav{justify-self:start;max-width:100%}
+.view{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr));align-items:start}
+.tile{grid-column:span 12;background:var(--tile);border:1px solid var(--line);border-radius:24px;padding:20px 22px;min-width:0;animation:in .55s var(--ease) both}
+.c6{grid-column:span 6}.c4{grid-column:span 4}.c8{grid-column:span 8}
+.kpis{grid-column:span 12;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.kpi{grid-column:auto}.kpi span{color:var(--mute);font-size:12.5px;font-weight:600}.kpi b{display:block;font:700 30px/1.3 Unbounded,sans-serif;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi small{color:var(--dim);font-size:12px}.up{color:var(--green)}.dn{color:var(--bad)}
+h3{font-size:15px;font-weight:700;margin-bottom:4px}
+.head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.chart{position:relative;height:230px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--line)}
+.chart .col{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;min-width:0}
+.chart .col i{width:100%;max-width:34px;border-radius:5px 5px 0 0;background:var(--a);min-height:0;transform-origin:bottom;animation:grow .7s var(--ease) both}
+.chart .col:hover{background:rgba(255,255,255,.05)}.chart .col:hover i{background:var(--a2)}
+@keyframes grow{from{transform:scaleY(0)}}
+.axis{display:flex;justify-content:space-between;color:var(--dim);font-size:11.5px;padding-top:6px}
+.peak{position:absolute;right:0;top:0;color:var(--dim);font-size:11.5px}
+.hours{height:130px}
+.bars{display:grid;gap:11px}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:13px}
+.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar b{font-variant-numeric:tabular-nums}.bar b small{color:var(--dim);font-weight:500;margin-left:8px}
+.bar i{grid-column:1/-1;height:7px;border-radius:4px;background:var(--tile3);overflow:hidden}.bar i s{display:block;height:100%;border-radius:4px;background:var(--a);text-decoration:none;transform-origin:left;animation:wide .8s var(--ease) both}
+.bar i s.blue{background:var(--blue)}
+@keyframes wide{from{transform:scaleX(0)}}
+.empty{color:var(--dim);font-size:13px;padding:14px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+th{text-align:left;color:var(--dim);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.07em;padding:8px 14px 8px 0;border-bottom:1px solid var(--line)}
+td{padding:10px 14px 10px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}td.n,th.n{text-align:right}
+code{font:12px ui-monospace,Consolas,monospace;color:var(--mute)}
+.banner{grid-column:span 12;padding:14px 18px;border-radius:18px;border:1px solid rgba(255,92,57,.35);background:rgba(255,92,57,.08);font-size:13px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:600;font-size:13px;transition:.35s var(--ease);z-index:20}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+@media(max-width:860px){.c6,.c4,.c8{grid-column:span 12}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi{padding:16px}.kpi b{font-size:23px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<section class="center" id="gate" hidden>
+ <div class="logo">LOVI <span>CORE</span></div>
+ <div class="sl" id="sl"><i></i><i></i><i></i><i></i></div>
+ <div class="note" id="gmsg" aria-live="polite">Доступ ограничен</div>
+ <input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Код доступа">
+</section>
+
+<section class="center" id="login" hidden>
+ <div class="logo">LOVI <span>CORE</span></div>
+ <div class="card">
+  <div class="steps"><i id="s1"></i><i id="s2"></i></div>
+  <div id="step" style="display:grid;gap:12px"></div>
+  <div class="err" id="err" role="alert"></div>
+ </div>
+ <div class="note">Любые 2 способа из 3</div>
+</section>
+
+<div id="app" hidden>
+ <header>
+  <div class="logo">LOVI <span>CORE</span></div>
+  <div class="tools">
+   <div class="seg" id="range" aria-label="Период"></div>
+   <button class="btn" id="reload">Обновить</button>
+   <button class="btn" id="csv">CSV</button>
+   <button class="btn" id="out">Выйти</button>
+  </div>
+ </header>
+ <main>
+  <nav class="seg" id="tabs" aria-label="Разделы"></nav>
+  <div class="view" id="view"></div>
+  <div class="note" id="when"></div>
+ </main>
+</div>
+<div id="toast" role="status"></div>
+
+<script src="qr.js"></script>
+<script>
+(function(){
+'use strict';
+var API='https://nszndchtspjtlravojda.supabase.co/functions/v1/lovi-core';
+var GATE='d83072dc4fc7aa3be15d874a00ea02b05c35adf00fb0f595823fadeabc00d349';
+var $=function(id){return document.getElementById(id)};
+function store(kind,key,val){try{var s=window[kind];if(val===undefined)return s.getItem(key);if(val===null)s.removeItem(key);else s.setItem(key,val)}catch(e){}return null}
+/* всё, что приходит с сервера, вставляется только текстом */
+function el(tag,attrs){var n=document.createElement(tag);for(var k in attrs||{}){var v=attrs[k];if(v==null||v===false)continue;if(k.slice(0,2)==='on')n[k]=v;else if(k==='text')n.textContent=v;else n.setAttribute(k,v===true?'':v)}
+ for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c==null||c===false)continue;if(Array.isArray(c))c.forEach(function(x){x&&n.append(x)});else n.append(c)}return n}
+function toast(t){var n=$('toast');n.textContent=t;n.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(function(){n.classList.remove('on')},2600)}
+function show(id){['gate','login','app'].forEach(function(x){$(x).hidden=x!==id})}
+function api(body){return fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){j.http=r.status;return j})})}
+
+/* ---------- код доступа (занавеска; настоящая защита — вход 2 из 3 на сервере) ---------- */
+function sha(s){return crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)).then(function(b){return Array.from(new Uint8Array(b),function(x){return('0'+x.toString(16)).slice(-2)}).join('')})}
+function gate(){
+ var m=location.hash.match(/k=([0-9a-f]{64})/);
+ if(m){history.replaceState(null,'',location.pathname);if(m[1]===GATE)store('localStorage','lovicore.gate',GATE)}
+ if(store('localStorage','lovicore.gate')===GATE)return start();
+ show('gate');var inp=$('pin'),sl=$('sl'),fails=0,busy=false;
+ function paint(){Array.from(sl.children).forEach(function(c,i){c.className=i<inp.value.length?'f':i===inp.value.length?'c':''})}
+ inp.oninput=function(){if(busy){inp.value='';return}inp.value=inp.value.replace(/\D/g,'').slice(0,4);paint();if(inp.value.length<4)return;busy=true;
+  sha('lovi-core:'+inp.value).then(function(h){
+   if(h===GATE){sl.className='sl ok';store('localStorage','lovicore.gate',GATE);setTimeout(start,500)}
+   else{fails++;sl.className='sl bad';$('gmsg').textContent=fails>=3?'Подожди немного':'Неверный код';setTimeout(function(){sl.className='sl';inp.value='';paint();busy=false;$('gmsg').textContent='Доступ ограничен'},fails>=3?Math.min(60000,5000*Math.pow(2,fails-3)):700)}})};
+ document.onclick=function(){if(!$('gate').hidden)inp.focus()};paint();inp.focus()
+}
+
+/* ---------- вход ---------- */
+var flow=null,done=[],poll=0,WAYS={tg:['Telegram','QR-код или ссылка на бота'],pwd:['Почта и пароль','те же, что в VOOB CORE'],mail:['Код на почту','6 цифр, действует 10 минут'],backup:['Резервный код','заменяет один способ']};
+var MSG={wrong:'Неверно',locked:'Слишком много ошибок. Замок на 15 минут',expired:'Срок вышел, начни этот способ заново',spent:'Попытки кончились, начни вход заново',soon:'Подожди полминуты и попробуй ещё раз',undelivered:'Письмо не ушло. Выбери другой способ',nopwd:'Пароль ещё не задан в VOOB CORE',forbidden:'Этот Telegram-аккаунт не админ',have:'Этот способ уже засчитан'};
+function fail(t){$('err').textContent=t||''}
+function start(){
+ if(store('sessionStorage','lovicore.t'))return open_();
+ show('login');clearInterval(poll);done=[];flow=null;fail('');marks();
+ $('step').replaceChildren(el('p',{class:'hint',text:'Соединяюсь с сервером…'}));
+ api({action:'auth_begin'}).then(function(j){if(!j.flow)throw new Error(j.error||'Сервер не ответил');flow=j.flow;menu(j.has_backup)}).catch(function(e){$('step').replaceChildren(el('button',{class:'main',text:'Попробовать ещё раз',onclick:start}));fail(e.message==='Failed to fetch'?'Нет связи с сервером':e.message)})
+}
+function marks(){$('s1').className=done.length>0?'on':'';$('s2').className=done.length>1?'on':''}
+var hasBackup=true;
+function menu(b){if(b!==undefined)hasBackup=b;clearInterval(poll);marks();
+ var list=[el('h2',{text:done.length?'Ещё один способ':'Вход'}),el('p',{class:'hint',text:done.length?'Засчитано: '+done.map(function(x){return WAYS[x][0]}).join(', '):'Выбери первый из двух'})];
+ Object.keys(WAYS).forEach(function(k){if(k==='backup'&&!hasBackup)return;var got=done.indexOf(k)>=0;
+  list.push(el('button',{class:'way',disabled:got,onclick:function(){fail('');VIEWS_IN[k]()}},el('span',{},el('b',{text:WAYS[k][0]}),el('small',{text:WAYS[k][1]})),got?el('em',{text:'✓'}):el('span',{text:'→'})))});
+ $('step').replaceChildren.apply($('step'),list)}
+function result(j){
+ if(j.status==='ok'&&j.token){store('sessionStorage','lovicore.t',j.token);done=j.factors||done;marks();clearInterval(poll);setTimeout(open_,450);return true}
+ if(j.status==='need_more'){done=j.factors;fail('');menu();return true}
+ if(j.status==='flow_expired'){start();return true}
+ fail(j.error||MSG[j.status]||'Не получилось');return false}
+function send(body){body.flow=flow;return api(body).catch(function(){return{error:'Нет связи с сервером'}})}
+function back(){return el('button',{class:'quiet',type:'button',text:'← Другой способ',onclick:function(){fail('');menu()}})}
+function form(title,hint,fields,label,run){var b=el('button',{class:'main',type:'submit',text:label});
+ var f=el('form',{},el('h2',{text:title}),el('p',{class:'hint',text:hint}),fields,b,back());f.style.cssText='display:grid;gap:12px';
+ f.onsubmit=function(e){e.preventDefault();b.disabled=true;fail('');run().then(function(j){b.disabled=false;result(j)})};
+ $('step').replaceChildren(f);fields[0].focus()}
+var VIEWS_IN={
+ pwd:function(){var m=el('input',{class:'field',type:'email',placeholder:'Почта',autocomplete:'username',required:true,'aria-label':'Почта'}),p=el('input',{class:'field',type:'password',placeholder:'Пароль',autocomplete:'current-password',required:true,'aria-label':'Пароль'});
+  form('Почта и пароль','Те же, что в VOOB CORE',[m,p],'Войти',function(){return send({action:'auth_pwd',email:m.value,password:p.value})})},
+ mail:function(){$('step').replaceChildren(el('p',{class:'hint',text:'Отправляю письмо…'}));
+  send({action:'auth_mail_start'}).then(function(j){if(j.status!=='sent'&&j.status!=='soon'){menu();return result(j)}
+   var c=el('input',{class:'field code',inputmode:'numeric',maxlength:'6',autocomplete:'one-time-code',required:true,'aria-label':'Код из письма'});
+   form('Код из письма',j.to?'Отправил на '+j.to:'Код уже отправлен, проверь почту и «Спам»',[c],'Подтвердить',function(){return send({action:'auth_mail_verify',code:c.value})})})},
+ backup:function(){var c=el('input',{class:'field code',maxlength:'11',placeholder:'XXXXX-XXXXX',autocomplete:'off',required:true,'aria-label':'Резервный код'});c.style.letterSpacing='.15em';
+  form('Резервный код','Общий с VOOB CORE: после использования сгорает в обоих',[c],'Подтвердить',function(){return send({action:'auth_backup',code:c.value})})},
+ tg:function(){$('step').replaceChildren(el('p',{class:'hint',text:'Готовлю QR-код…'}));
+  send({action:'auth_tg_start'}).then(function(j){if(!j.link){menu();return result(j)}
+   var q=qrcode(0,'M');q.addData(j.link);q.make();var box=el('div',{class:'qr',role:'img','aria-label':'QR-код для входа через Telegram'});box.innerHTML=q.createSvgTag({scalable:true,margin:0});
+   var safe=/^https:\/\/t\.me\//.test(j.link)?j.link:'https://t.me/voobkz_bot';
+   $('step').replaceChildren(el('h2',{text:'Telegram'}),el('p',{class:'hint',text:'Отсканируй код телефоном и нажми «Start» в боте'}),box,el('a',{class:'link',href:safe,target:'_blank',rel:'noopener',text:'Открыть в Telegram'}),back());
+   clearInterval(poll);var busy=false;poll=setInterval(function(){if(busy)return;busy=true;send({action:'auth_tg_poll'}).then(function(r){busy=false;if(r.status==='pending'||r.error)return;clearInterval(poll);if(!result(r))menu()})},2000)})}
+};
+
+/* ---------- панель ---------- */
+var RANGES=[[7,'7 дней'],[30,'30 дней'],[90,'90 дней'],[365,'Год']],TABS=[['main','Обзор'],['fn','Функции'],['sys','Системы и версии'],['users','Установки'],['rel','Скачивания релизов']];
+var days=+store('localStorage','lovicore.days')||30,tab='main',metric='active',S=null,REL=null,seq=0;
+var METRICS=[['active','Активные'],['new','Новые'],['launches','Запуски'],['downloads','Скачивания'],['converts','Конвертации'],['compresses','Сжатия']];
+var GROUPS=[['download','Загрузчик'],['convert','Конвертер'],['compress','Компрессор'],['tool','Инструменты'],['after','Что сделать после'],['clip','Ссылка из буфера'],['shot','Скриншот из буфера'],['section','Открытые разделы'],['source','Площадки'],['app','Программа']];
+var NAMES={'launch':'Запуски программы','download.video':'Видео','download.audio':'Звук','download.cover':'Обложки','download.photo':'Фото','download.fragment':'Фрагменты','download.playlist':'Плейлисты и каналы','download.profile':'Разделы профилей','download.done':'Скачано успешно','download.fail':'Ошибки загрузки',
+'convert.image':'Фото','convert.video':'Видео','convert.audio':'Звук','convert.pdf':'PDF из фото','convert.fail':'Ошибки','compress.pdf':'PDF','compress.image':'Фото','compress.video':'Видео','compress.audio':'Звук','compress.fail':'Ошибки',
+'tool.bg':'Удалить фон','tool.trim_video':'Обрезать видео','tool.trim_audio':'Обрезать звук','tool.pdf_split':'Разделить PDF','tool.pdf_merge':'Соединить PDF','tool.pdf_pages':'Порядок страниц','tool.fail':'Ошибки',
+'after.sleep':'Сон','after.off':'Выключить','after.screen':'Погасить экран','after.tune':'Мелодия','after.folder':'Открыть папку','clip.offer':'Предложено скачать','clip.accept':'Согласились','shot.offer':'Предложено сохранить','shot.png':'Сохранено PNG','shot.jpg':'Сохранено JPG','shot.webp':'Сохранено WebP','shot.pdf':'Сохранено PDF',
+'section.converter':'Конвертер','section.compressor':'Компрессор','section.tools':'Инструменты','source.youtube':'YouTube','source.instagram':'Instagram','source.tiktok':'TikTok','source.vk':'VK','source.other':'Другие сайты',
+'app.drop':'Перетаскивание файлов','app.explorer':'Из меню Проводника','app.update':'Запуск обновления','app.dark':'Запуски с тёмной темой','app.light':'Запуски со светлой темой','app.stop_all':'«Отменить всё» в трее','app.crash':'Сбои'};
+var nf=new Intl.NumberFormat('ru-RU');function num(v){return nf.format(v||0)}
+function pct(a,b){return b?Math.round(a*100/b):0}
+function when(s){var d=new Date(s);return isNaN(d)?'—':d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+function shortDay(s){var p=String(s).split('-');return p[2]+'.'+p[1]}
+function seg(box,items,cur,pick){box.replaceChildren.apply(box,items.map(function(i){return el('button',{'aria-pressed':String(i[0]===cur),text:i[1],onclick:function(){pick(i[0])}})}))}
+function tile(cls,title){var t=el('div',{class:'tile '+(cls||'')},title?el('h3',{text:title}):null);for(var i=2;i<arguments.length;i++){var c=arguments[i];if(Array.isArray(c))c.forEach(function(x){x&&t.append(x)});else if(c)t.append(c)}return t}
+function kpi(label,value,sub){return el('div',{class:'tile kpi'},el('span',{text:label}),el('b',{text:value}),sub||el('small',{text:' '}))}
+function delta(now,prev){if(!prev)return el('small',{text:now?'раньше данных не было':' '});var d=Math.round((now-prev)*100/prev);return el('small',{class:d>0?'up':d<0?'dn':'',text:(d>0?'▲ +':d<0?'▼ ':'')+d+'% к прошлому периоду'})}
+function empty(t){return el('div',{class:'empty',text:t||'Пока пусто'})}
+function bars(rows,total,blue){if(!rows.length)return empty();var max=Math.max.apply(null,rows.map(function(r){return r[1]}))||1;
+ return el('div',{class:'bars'},rows.map(function(r){var s=el('s',{class:blue?'blue':null});s.style.width=Math.max(1.5,r[1]*100/max)+'%';return el('div',{class:'bar'},el('span',{text:r[0],title:r[0]}),el('b',{},num(r[1]),el('small',{text:r[2]!=null?r[2]:total?pct(r[1],total)+'%':''})),el('i',{},s))}))}
+function chart(values,labels,cls){var max=Math.max.apply(null,values)||0;
+ var box=el('div',{class:'chart '+(cls||'')},values.map(function(v,i){var b=el('i');b.style.height=max?Math.max(v?2:0,v*100/max)+'%':'0';b.style.animationDelay=Math.min(i*8,400)+'ms';return el('div',{class:'col',title:labels[i]+': '+num(v)},b)}));
+ box.append(el('div',{class:'peak',text:'макс. '+num(max)}));return box}
+function table(head,rows){if(!rows.length)return empty();return el('div',{class:'scroll'},el('table',{},el('thead',{},el('tr',{},head.map(function(h){return el('th',{class:h[1]?'n':null,text:h[0]})}))),
+ el('tbody',{},rows.map(function(r){return el('tr',{},r.map(function(c,i){return el('td',{class:head[i][1]?'n':null},c==null?'—':typeof c==='object'?c:String(c))}))}))))}
+var VIEWS={
+ main:function(){var t=S.totals,out=[];
+  if(!t.installs)out.push(el('div',{class:'banner',text:'Статистика начнёт приходить, когда программы обновятся до LOVI 2.33. Прошлые запуски не записывались. Скачивания релизов уже есть в соседней вкладке.'}));
+  out.push(el('div',{class:'kpis'},kpi('Всего установок',num(t.installs),el('small',{text:'молчат 30+ дней: '+num(t.silent30)})),kpi('Новые за период',num(t.new),delta(t.new,t.new_prev)),
+   kpi('Активные сегодня',num(t.dau),el('small',{text:'за 7 дней '+num(t.wau)+' · за 30 дней '+num(t.mau)})),kpi('Активные за период',num(t.active),delta(t.active,t.active_prev)),
+   kpi('Запуски за период',num(t.launches),delta(t.launches,t.launches_prev)),kpi('Запусков на активного',t.active?(t.launches/t.active).toFixed(1).replace('.',','):'0',el('small',{text:'за всё время '+num(t.launches_all)})),
+   kpi('Вернулись хоть раз',pct(t.returned,t.installs)+'%',el('small',{text:num(t.returned)+' из '+num(t.installs)})),
+   kpi('Скачано файлов за период',num(S.series.reduce(function(s,r){return s+r.downloads},0)),el('small',{text:'конвертаций '+num(S.series.reduce(function(s,r){return s+r.converts},0))+' · сжатий '+num(S.series.reduce(function(s,r){return s+r.compresses},0))}))));
+  var head=el('div',{class:'seg'});seg(head,METRICS,metric,function(m){metric=m;draw()});
+  var v=S.series.map(function(r){return r[metric]}),l=S.series.map(function(r){return shortDay(r.day)});
+  out.push(el('div',{class:'tile'},el('div',{class:'head'},el('h3',{text:'По дням'}),head),chart(v,l),el('div',{class:'axis'},el('span',{text:l[0]}),el('span',{text:l[l.length>>1]}),el('span',{text:l[l.length-1]}))));
+  var hl=S.hours.map(function(_,h){return h+':00'});
+  out.push(tile('c8','Когда пользуются (часы, UTC+5)',chart(S.hours,hl,'hours'),el('div',{class:'axis'},['0:00','6:00','12:00','18:00','23:00'].map(function(x){return el('span',{text:x})}))));
+  out.push(tile('c4','Операционные системы',bars(S.os.map(function(r){return[r.name,r.n]}),t.installs)));
+  return out},
+ fn:function(){var by={};S.events.forEach(function(e){if(e.event==='launch')return;(by[e.event.split('.')[0]]=by[e.event.split('.')[0]]||[]).push(e)});
+  var a=S.totals.active,out=[el('div',{class:'banner',text:'Число справа — сколько раз, проценты — доля активных за период, кто пользовался хотя бы раз.'})];
+  var top=S.events.filter(function(e){return!/^(launch|section|app|source)(\.|$)|\.(fail|done|offer)$/.test(e.event)}).slice(0,10);
+  out.push(tile('','Топ функций',bars(top.map(function(e){var g=GROUPS.filter(function(x){return x[0]===e.event.split('.')[0]})[0];return[(g?g[1]+': ':'')+(NAMES[e.event]||e.event),e.n,pct(e.users,a)+'%']}))));
+  GROUPS.forEach(function(g){var list=by[g[0]]||[];out.push(tile('c4',g[1],bars(list.map(function(e){return[NAMES[e.event]||e.event,e.n,pct(e.users,a)+'%']}))))});
+  return out},
+ sys:function(){var t=S.totals;return[
+  tile('c4','ОС',bars(S.os.map(function(r){return[r.name,r.n]}),t.installs)),
+  tile('c4','Версии LOVI',bars(S.versions.map(function(r){return[r.name||'?',r.n]}),t.installs,true)),
+  tile('c4','Язык системы',bars(S.langs.map(function(r){return[r.name||'?',r.n]}),t.installs,true)),
+  tile('c6','Версии систем',table([['Система'],['Версия'],['Процессор'],['Установок',1]],S.os_versions.map(function(r){return[r.os,r.name,r.arch,num(r.n)]}))),
+  tile('c6','Версии LOVI по системам',table([['LOVI'],['Windows',1],['macOS',1],['Всего',1],['Доля',1]],S.versions.map(function(r){return[r.name,num(r.win),num(r.mac),num(r.n),pct(r.n,t.installs)+'%']})))]},
+ users:function(){return[tile('','Последние 100 установок',el('p',{class:'hint',text:'Номер установки случайный, по нему нельзя узнать человека.'}),table([['Установка'],['Система'],['LOVI'],['Первый раз'],['Был в сети'],['Дней',1],['Запусков',1],['Скачиваний',1]],
+   S.recent.map(function(r){return[el('code',{text:r.id}),(r.os+' '+r.os_version+' '+r.arch).trim(),r.version,when(r.first_seen),when(r.last_seen),num(r.active_days),num(r.launches),num(r.downloads)]})))]},
+ rel:function(){if(!REL){loadReleases();return[tile('','Скачивания релизов',empty('Спрашиваю GitHub…'))]}
+  if(REL.error)return[tile('','Скачивания релизов',empty(REL.error))];
+  var rows=REL.map(function(r){var w=0,m=0;(r.assets||[]).forEach(function(a){if(/\.exe$/.test(a.name))w+=a.download_count;if(/\.dmg$/.test(a.name))m+=a.download_count});return{v:r.tag_name,d:r.published_at,w:w,m:m}});
+  var W=rows.reduce(function(s,r){return s+r.w},0),M=rows.reduce(function(s,r){return s+r.m},0);
+  return[el('div',{class:'kpis'},kpi('Всего скачиваний',num(W+M),el('small',{text:'включая обновления из программы'})),kpi('Windows',num(W),el('small',{text:pct(W,W+M)+'%'})),kpi('macOS',num(M),el('small',{text:pct(M,W+M)+'%'})),kpi('Релизов',num(rows.length))),
+   tile('c6','По версиям',bars(rows.slice(0,15).map(function(r){return[r.v,r.w+r.m,'']}))),
+   tile('c6','Таблица',table([['Версия'],['Вышла'],['Windows',1],['macOS',1]],rows.map(function(r){return[r.v,when(r.d),num(r.w),num(r.m)]})))]}
+};
+function loadReleases(){if(loadReleases.on)return;loadReleases.on=true;
+ fetch('https://api.github.com/repos/bgashev/LOVI/releases?per_page=100').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){REL=j}).catch(function(){REL={error:'GitHub не ответил (возможно, лимит запросов). Нажми «Обновить» позже'}}).then(function(){loadReleases.on=false;if(tab==='rel')draw()})}
+function draw(){seg($('range'),RANGES,days,function(d){days=d;store('localStorage','lovicore.days',String(d));load()});seg($('tabs'),TABS,tab,function(t){tab=t;draw()});
+ if(!S)return;$('view').replaceChildren.apply($('view'),VIEWS[tab]())}
+function drop(msg){store('sessionStorage','lovicore.t',null);S=null;$('view').replaceChildren();start();if(msg)setTimeout(function(){fail(msg)},50)}
+function load(quiet){var mine=++seq;draw();api({action:'stats',token:store('sessionStorage','lovicore.t'),days:days}).then(function(j){if(mine!==seq)return;
+  if(j.http===401)return drop(j.error);if(!j.stats)return toast(j.error||'Не удалось получить данные');
+  S=j.stats;draw();$('when').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');if(!quiet)toast('Данные свежие')}).catch(function(){toast('Нет связи с сервером')})}
+function open_(){show('app');if(!S)$('view').replaceChildren(tile('','',empty('Загружаю…')));load(true)}
+$('reload').onclick=function(){REL=null;load()};
+$('out').onclick=function(){api({action:'logout',token:store('sessionStorage','lovicore.t')}).catch(function(){});drop()};
+$('csv').onclick=function(){if(!S)return;var q=function(v){v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+ var rows=[['День','Активные','Новые','Запуски','Скачивания','Конвертации','Сжатия']].concat(S.series.map(function(r){return[r.day,r.active,r['new'],r.launches,r.downloads,r.converts,r.compresses]}),[[],['Функция','Раз','Пользователей']],S.events.map(function(e){return[NAMES[e.event]?e.event+' '+NAMES[e.event]:e.event,e.n,e.users]}));
+ var a=el('a',{href:URL.createObjectURL(new Blob(['﻿'+rows.map(function(r){return r.map(q).join(';')}).join('\r\n')],{type:'text/csv'})),download:'lovi-core-'+S.today+'.csv'});document.body.append(a);a.click();a.remove()};
+gate();
+})();
+</script></body></html>
