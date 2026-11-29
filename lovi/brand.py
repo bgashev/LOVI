@@ -35,7 +35,7 @@ def pill(p, x, middle, size, open_=1.0):
 
 
 def icon_pixmap():
-    """Значок программы: тёмный квадрат, «LOVI» и под ним короткая акцентная пилюля."""
+    """Значок программы: тёмный квадрат и «LOVI» по центру."""
     pix = QPixmap(256, 256)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
@@ -47,29 +47,11 @@ def icon_pixmap():
     word.setFillRule(Qt.WindingFill)
     word.addText(0, 0, display(64, QFont.Black), SHORT)
     box = word.boundingRect()
-    wide = 184.0
-    k = wide / box.width()
-    high = box.height() * k
-    gap, tall = 22, 62  # плашка со «STUDIO»
-    top = (256 - (high + gap + tall)) / 2
-    p.save()
-    p.translate(128 - wide / 2, top)
-    p.scale(k, k)
-    p.translate(-box.left(), -box.top())
-    p.fillPath(word, QColor("#F5F0EA"))
-    p.restore()
-    p.setBrush(QColor("#FF7262"))  # цвет значка не зависит от выбранного в настройках
-    plate = QRectF(128 - 92, top + high + gap, 184, tall)
-    p.drawRoundedRect(plate, tall / 2, tall / 2)
-    under = QPainterPath()
-    under.setFillRule(Qt.WindingFill)
-    under.addText(0, 0, display(64, QFont.Black), TAIL.upper())
-    box = under.boundingRect()
-    k = min(150 / box.width(), 34 / box.height())
-    p.translate(plate.center())
+    k = 200.0 / box.width()
+    p.translate(128, 128)
     p.scale(k, k)
     p.translate(-box.center())
-    p.fillPath(under, QColor("#1B1715"))
+    p.fillPath(word, QColor("#F5F0EA"))
     p.end()
     return pix
 

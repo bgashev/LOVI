@@ -100,19 +100,20 @@ class VersionCard(QAbstractButton):
         p.drawText(QPointF(22, 56), QFontMetricsF(p.font()).elidedText(
             self.note, Qt.ElideRight, body.width() - 104))
         drop = QRectF(body.right() - 64, 15, 48, 48)
-        shape = QPainterPath()
-        shape.addRoundedRect(drop, 24, 24)
-        if self.underMouse():  # капля вытягивает уголок
-            sharp = QPainterPath()
-            sharp.addRoundedRect(QRectF(drop.center().x(), drop.top(), 24, 24), 7, 7)
-            quarter = QPainterPath()
-            quarter.addRect(QRectF(drop.center().x(), drop.top(), 25, 24))
-            shape = shape.subtracted(quarter).united(sharp.intersected(quarter))
-        p.fillPath(shape, QColor(T["ac"]))
+        p.setPen(Qt.NoPen)
+        if self.underMouse():  # вокруг кнопки загорается мягкое кольцо
+            halo = QColor(T["ac"])
+            halo.setAlpha(60)
+            p.setBrush(halo)
+            p.drawEllipse(drop.adjusted(-5, -5, 5, 5))
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(drop)
         p.save()
         p.translate(drop.center())
         if self.busy:
             p.rotate(time.monotonic() * 440 % 360)
+        elif self.underMouse():
+            p.rotate(60)
         p.setPen(QPen(QColor(T["on"]), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
         p.drawArc(QRectF(-9, -9, 18, 18), 40 * 16, 290 * 16)

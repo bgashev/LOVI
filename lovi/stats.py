@@ -22,6 +22,7 @@ EVERY = 15 * 60 * 1000  # как часто отправлять накопле�
 _lock = threading.Lock()
 _send_lock = threading.Lock()
 _state = None
+held = False  # условия ещё не приняты: ничего не отправляем
 
 
 def allowed() -> bool:
@@ -129,7 +130,7 @@ def _post(body: dict) -> bool:
 def flush(post=None):
     """Отправляет накопленное. Вызывать из фонового потока."""
     if post is None:
-        if not allowed():
+        if held or not allowed():
             return
         post = _post
     if not _send_lock.acquire(blocking=False):

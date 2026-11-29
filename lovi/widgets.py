@@ -74,6 +74,7 @@ QPushButton#soft {{ background: {T['soft']}; color: {T['fg']}; }}
 QPushButton#soft:hover {{ border: 1px solid {T['ac']}; }}
 QPushButton#go {{ background: {T['ac']}; color: {T['on']}; font-weight: 800; font-size: 15px; border-radius: 21px; padding: 0 24px; min-height: 42px; }}
 QPushButton#go:hover {{ background: {T['ac2']}; }}
+QPushButton#go:disabled {{ background: {T['soft']}; color: {T['mu']}; }}
 QPushButton#gook {{ background: {T['ok']}; color: #FFFFFF; font-weight: 800; font-size: 15px; border-radius: 21px; padding: 0 24px; min-height: 42px; }}
 QPushButton:disabled {{ color: {T['line']}; }}
 QPushButton#chip {{ border: 1px solid {T['line']}; color: {T['fg']}; font-size: 12px; font-weight: 600; padding: 4px 9px; }}

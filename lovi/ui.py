@@ -21,9 +21,10 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips)
 from . import caught
+from . import terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
-from .catcher import Catcher
+from .catcher import SIZE, Catcher
 from .caughtcard import CaughtCard
 from .freshcard import VersionCard
 from . import healer as healing
@@ -336,6 +337,7 @@ class Window(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)  # скруглённые углы
         self.press_at, self.done_until = None, 0.0
         self.intro = None
+        self.gate = None  # условия, пока не приняты
         self.outro = None
         self.zoom = None
         self.settings = store.load_settings()
@@ -512,11 +514,10 @@ class Window(QWidget):
         self.smart_task = self.smart_wait = None
         box.addWidget(self.smart_line)
         box.addSpacing(10)
-        self.update_line = UpdateLine()
+        self.update_line = UpdateLine(self)
         self.update_line.hide()
         self.update_line.action.connect(self.update_action)
         self.update_line.dismissed.connect(self.dismiss_update)
-        box.addWidget(self.update_line)
         self.error = label("", "bad")
         self.error.setAlignment(Qt.AlignCenter)
         self.error.setWordWrap(True)
@@ -581,6 +582,13 @@ class Window(QWidget):
         phone = self.width() - self.drops.width() - 62 if hasattr(self, "drops") else 0
         catcher.place(phone, shown)
         catcher.setVisible(show)
+        self.place_update(phone - SIZE - 6 if show else phone)
+
+    def place_update(self, edge):
+        """Капсула о новой версии: слева от «Улова», а без него — слева от телефона."""
+        line = getattr(self, "update_line", None)
+        if line is not None:
+            line.move(int(edge) - line.width() - 8, 12)
 
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
@@ -597,6 +605,8 @@ class Window(QWidget):
         self.phone_btn.move(self.width() - self.drops.width() - 62, 10)
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
+        if self.gate:
+            self.gate.setGeometry(self.rect())
         if self.intro:
             self.intro.setGeometry(self.rect())
         if self.theme_drop:  # окно изменили: снимок старой темы больше не подходит
@@ -2956,15 +2966,42 @@ class Window(QWidget):
 
     def intro_done(self):
         self.intro = None
+        if self.gate:
+            self.gate.setFocus()
         QTimer.singleShot(700, self.warm_probe)
         self.t0 = time.monotonic()  # капля начинает с той же формы, что на заставке
         self.home_to(1)
         self.phrase.show_text(PHRASES[self.phrase_index])
+        if not self.gate:
+            self.input.setFocus()
+
+    # --- условия при первом запуске ---------------------------------------
+    def require_terms(self):
+        """Экран с офертой и политикой; True, если его пришлось показать."""
+        if terms.accepted(self.settings):
+            return False
+        stats.held = True
+        self.gate = terms.TermsGate(self)
+        self.gate.setGeometry(self.rect())
+        self.gate.agreed.connect(self.accept_terms)
+        self.gate.refused.connect(self.really_quit)
+        self.gate.show()
+        self.raise_chrome()
+        return True
+
+    def accept_terms(self):
+        self.set_option("terms", terms.VERSION)
+        stats.held = False
+        gate, self.gate = self.gate, None
+        gate.hide()
+        gate.deleteLater()
         self.input.setFocus()
+        stats.flush_soon()
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
-        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher):
+        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher,
+                       self.update_line):
             widget.raise_()
         if self.peek:
             self.peek.raise_()
@@ -2973,6 +3010,8 @@ class Window(QWidget):
         if not self.phone_page.isHidden():
             self.phone_page.raise_()
             self.caption.raise_()
+        if self.gate:
+            self.gate.raise_()
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
             self.intro.raise_()
         for widget in (self.drops, *self.grips):
@@ -3109,13 +3148,13 @@ class Window(QWidget):
         beside.insertWidget(1, self.update_label, 1)
         beside.insertSpacing(1, 8)
         page.addLayout(beside)
+        self.app_card = VersionCard(__version__)
+        self.app_card.clicked.connect(lambda _=False: self.app_button())
+        page.addWidget(self.app_card, 0, Qt.AlignLeft)
         self.heal_switch = clip.Toggle("Самолечение", "Сама обновит загрузчики, если что-то сломалось",
                                        bool(self.settings.get("heal")))
         self.heal_switch.toggled.connect(self.set_heal)
         page.addWidget(self.heal_switch, 0, Qt.AlignLeft)
-        self.app_card = VersionCard(__version__)
-        self.app_card.clicked.connect(lambda _=False: self.app_button())
-        page.addWidget(self.app_card, 0, Qt.AlignLeft)
         self.stats_switch = clip.Toggle("Помогать улучшать LOVI Studio", stats_note(stats.enabled()),
                                         stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
@@ -3400,16 +3439,17 @@ class Window(QWidget):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
         version = self.release["version"]
         line, note = {
-            "offer": (f"Вышла LOVI Studio {version}", ""),
-            "load": (f"Качаю… {progress * 100:.0f}%", detail),
-            "ready": (f"{version} скачана", "Поставлю, когда нажмёшь"),
+            "offer": (f"Новая {version}", ""),
+            "load": (f"Качаю {progress * 100:.0f}%", detail),
+            "ready": (f"Установить {version}", "Поставлю, когда нажмёшь"),
             "install": ("Обновляю…", "Программа сейчас перезапустится"),
-            "error": (detail, detail),
+            "error": ("Повторить", detail),
         }[self.stage]
         self.app_card.offer(self.stage, version, note, progress)
         if self.dismissed != version:
-            self.update_line.show_state(self.stage, line, detail if self.stage == "load" else "",
-                                        progress)
+            self.update_line.show_state(self.stage, line, note, progress)
+            self.sync_catcher()
+            self.raise_chrome()
 
     def dismiss_update(self):
         self.dismissed = self.release["version"]
@@ -3479,6 +3519,8 @@ class Window(QWidget):
 
     # --- события окна -------------------------------------------------
     def dragEnterEvent(self, event):
+        if self.gate:  # пока условия не приняты, файлы не берём
+            return
         data = event.mimeData()
         if not self.phone_page.isHidden():  # на мосту брошенные файлы едут на телефон
             if local_files(data):
@@ -3721,7 +3763,8 @@ def run():
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
-    if "--tray" in sys.argv and window.tray:  # автозапуск: тихо садимся в трей
+    asking = window.require_terms()
+    if "--tray" in sys.argv and window.tray and not asking:  # автозапуск: тихо садимся в трей
         window.skip_intro()
     else:
         window.play_intro()
