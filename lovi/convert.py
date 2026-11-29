@@ -285,13 +285,19 @@ def arguments(job, info):
         return (["-ss", f"{start:.2f}", "-t", f"{max(end - start, .5):.2f}"],
                 ["-filter_complex", chain, "-loop", "0", "-an"])
     maps = ["-map", "0:v:0"]
-    maps += ["-map", "0:a?", "-map", "0:s?"] if fmt == "MKV" else ["-map", "0:a:0?"]
+    # дорожки без декодера (пространственный звук iPhone) не берём: на них FFmpeg падает
+    sound = [(n, a) for n, a in enumerate(info["audio"]) if not a.startswith(("none", "apac"))]
+    sound = sound if fmt == "MKV" else sound[:1]
+    for number, _ in sound:
+        maps += ["-map", f"0:a:{number}"]
+    if fmt == "MKV":
+        maps += ["-map", "0:s?"]
     subs = []
     if fmt == "MKV" and info["subtitles"]:
         subs = ["-c:s", "srt" if "mov_text" in info["subtitles"] else "copy"]
     # максимум без смены размера: подходящие дорожки перекладываются без перекодирования
     fits = (info["video"][0].startswith("h264") and "yuv420p" in info["video"][0]
-            and all(a.startswith(("aac", "mp3")) for a in info["audio"]))
+            and all(a.startswith(("aac", "mp3")) for _, a in sound))
     if fmt in ("MP4", "MOV", "MKV") and quality == "max" and size == "orig" and fits:
         out = [*maps, "-c:v", "copy", "-c:a", "copy", *subs]
     elif fmt == "WEBM":

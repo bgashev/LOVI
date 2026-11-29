@@ -192,10 +192,11 @@ def trim_plan(path, info, start, end, exact=False, fade=False):
     video = bool(info["video"]) and "." + ext not in convert.AUDIO_TYPES
     if video:
         if not exact:
-            return ext, before, ["-map", "0:v:0", "-map", "0:a?", "-c", "copy",
+            return ext, before, ["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                                  "-avoid_negative_ts", "make_zero"]
         out_ext = ext if ext in ("mp4", "mov", "mkv", "m4v") else "mp4"
-        after = ["-map", "0:v:0", "-map", "0:a?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        # только основная дорожка: вторую (пространственный звук iPhone) FFmpeg не читает
+        after = ["-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
                  "-c:a", "aac", "-b:a", "192k"]
         if out_ext != "mkv":

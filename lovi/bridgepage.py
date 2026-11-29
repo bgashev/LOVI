@@ -5,7 +5,7 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import bridge, stats
@@ -121,6 +121,21 @@ def draw_code(p, matrix, cell, born=1.0):
         p.restore()
 
 
+def code_picture(matrix, side, ratio):
+    """Готовый код картинкой: сотни капель не перерисовываются на каждом кадре."""
+    cell = side / (len(matrix) + 6)
+    wide = math.ceil(len(matrix) * cell * ratio)
+    picture = QPixmap(wide, wide)
+    picture.setDevicePixelRatio(ratio)
+    picture.fill(Qt.transparent)
+    p = QPainter(picture)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    draw_code(p, matrix, cell)
+    p.end()
+    return picture
+
+
 class Cross(QAbstractButton):
     """Крестик у файла: убрать из списка."""
 
@@ -187,12 +202,17 @@ class BridgePage(QWidget):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
+        # страница закрывает всё окно: то, что под ней, не перерисовывается на каждом кадре
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.hide()
 
     # --- жизнь моста ---
     counted = frozenset()
     lamp = 0
+    picture = (None, None)  # (ключ, готовый код)
+    last_tick = 0.0
     shown_at = 0.0
     # перетаскивание: сколько файлов несут (0 — никто), насколько проявлена подсказка
     carried, hover, drop_time = 0, 0.0, -9.0
@@ -226,7 +246,7 @@ class BridgePage(QWidget):
             self.hub.add(paths)
         self.show()
         self.setFocus()
-        self.timer.start(33)
+        self.timer.start(16)
         self.tick()
 
     def find_addresses(self):
@@ -364,7 +384,9 @@ class BridgePage(QWidget):
 
     # --- каждый кадр ---
     def tick(self):
-        step = .033
+        now = time.monotonic()
+        step = min(now - self.last_tick, .08)  # ход анимаций по часам, а не по числу кадров
+        self.last_tick = now
         self.clock += step
         dead = self.hub and (self.hub.closed.is_set() or self.hub.left() <= 0)
         if dead:
@@ -547,6 +569,9 @@ class BridgePage(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        p.setCompositionMode(QPainter.CompositionMode_Source)  # углы окна прозрачные
+        p.fillRect(self.rect(), Qt.transparent)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         w, h = self.width(), self.height()
         title, note = WORDS.get(self.state, WORDS["none"])
@@ -658,7 +683,17 @@ class BridgePage(QWidget):
         count = len(self.matrix)
         cell = size / (count + 6)
         p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
-        draw_code(p, self.matrix, cell, born)
+        if born < 1:  # пока всплывает, рисуем по точкам
+            draw_code(p, self.matrix, cell, born)
+        else:
+            ratio = self.devicePixelRatioF()
+            key = (id(self.matrix), round(side, 1), ratio)
+            if self.picture[0] != key:
+                self.picture = (key, code_picture(self.matrix, side, ratio))
+            ready = self.picture[1]
+            wide = ready.width() / ratio * size / side
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(QRectF(0, 0, wide, wide), ready, QRectF(ready.rect()))
         p.restore()
 
     def paint_drag(self, p, device):
