@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMenu, QSizePolicy, QVBoxLayout, QWid
 from . import subs
 from .parts import font
 from .smart import Chips, halt
-from .widgets import T, animate
+from .widgets import T, animate, round_menu
 
 TAB = 36
 DARK = (QColor("#0A0908"), QColor("#E9E4DB"))
@@ -393,7 +393,7 @@ class Sheet(QWidget):
     def chosen(self, code):
         if code:
             return self.language.emit(code)
-        menu = QMenu(self)
+        menu = round_menu(QMenu(self))
         for track in self.tracks:
             item = menu.addAction(f"{track['name']} · {track['kind']}")
             item.setData(track["code"])

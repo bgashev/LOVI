@@ -39,6 +39,14 @@ def window_shape(rect, radius=None) -> QPainterPath:
     return path
 
 
+def round_menu(menu):
+    """Скруглённые углы всплывающего меню: окно без системной рамки и тени, фон прозрачный.
+    Сам контур рисует стиль QMenu."""
+    menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    menu.setAttribute(Qt.WA_TranslucentBackground)
+    return menu
+
+
 def style() -> str:
     return f"""
 * {{ font-family: {CSS_FAMILIES}; color: {T['fg']}; font-size: 14px; }}
@@ -83,7 +91,9 @@ QPushButton#acc:focus {{ border: 1px solid {T['fg']}; }}
 QPushButton#round {{ background: {T['soft']}; color: {T['fg']}; font-weight: 800; border-radius: 15px; padding: 0; }}
 QLineEdit#search {{ background: {T['bg']}; border: 1px solid {T['line']}; border-radius: 19px; padding: 0 12px; min-height: 36px; font-size: 13px; }}
 QLineEdit#search:focus {{ border: 1px solid {T['ac']}; }}
-QMenu {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 6px; }}
+QLineEdit#time {{ background: {T['soft']}; border: 1px solid {T['line']}; border-radius: 12px; font-size: 13px; font-weight: 700; padding: 0; }}
+QLineEdit#time:focus {{ border: 1px solid {T['ac']}; }}
+QMenu {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px; padding: 6px; }}
 QMenu::item {{ padding: 7px 18px; border-radius: 8px; }}
 QMenu::item:selected {{ background: {T['soft']}; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}

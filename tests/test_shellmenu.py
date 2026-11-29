@@ -1,0 +1,40 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from lovi import compress, convert, shellmenu  # noqa: E402
+
+
+class ShellMenu(unittest.TestCase):
+    def test_installer_has_every_entry(self):
+        script = (ROOT / "installer" / "lovi.iss").read_text("utf-8-sig")
+        for line in shellmenu.registry_lines():
+            self.assertIn(line, script)
+        self.assertEqual(script.count("Root: HKCU"), len(shellmenu.registry_lines()))
+
+    def test_menu_offers_only_what_the_screen_takes(self):
+        for ext in shellmenu.extensions("--convert"):
+            self.assertIn(convert.kind_of("a" + ext), convert.KINDS, ext)
+        for ext in shellmenu.extensions("--compress"):
+            self.assertTrue(compress.kind_of("a" + ext), ext)
+
+    def test_request_travels_between_copies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "фото с пробелом.jpg")
+            Path(path).write_bytes(b"1")
+            wanted = shellmenu.request(["LOVI.exe", "--compress", path])
+            self.assertEqual(wanted, (2, [path]))
+            self.assertEqual(shellmenu.unpack(shellmenu.pack(wanted)), wanted)
+        self.assertIsNone(shellmenu.request(["LOVI.exe", "--tray"]))
+        self.assertIsNone(shellmenu.request(["LOVI.exe", "--convert", "/нет/такого.jpg"]))
+        for junk in (b"show", b"", b"{}", b"[1]", b"\xff"):
+            self.assertIsNone(shellmenu.unpack(junk))
+
+
+if __name__ == "__main__":
+    unittest.main()

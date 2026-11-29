@@ -19,16 +19,20 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                updater, trayicon, tips)
-from . import clip, compress, smart, subs
+from . import clip, compress, shellmenu, smart, subs
 from .sheet import Sheet
+from .trim import Trim
 from .smart import SmartField, bolt, halt
 from .nod import ArrowButton
 from .compressor import Compressor
-from .converter import Converter
+from .converter import Converter, natural
 from .feed import BARS, Feed, save_thumb
 from .assemble import Scene, worth
 from .peek import Peek
+from .after import After
 from .portal import Portal
+from .shot import ShotCard
+from .toolsoon import ToolsSoon
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
@@ -36,7 +40,8 @@ from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
-from .island import COMPRESSOR, CONVERTER, LOADER, Island, Soon, describe_files, glyph, GLYPHS
+from .island import (COMPRESSOR, CONVERTER, LOADER, TOOLS, Island, Soon, describe_files, glyph,
+                     GLYPHS)
 from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
@@ -75,8 +80,10 @@ def total_size(files):
     return sum(os.path.getsize(f) for f in files if os.path.isfile(f))
 
 
-SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера")
-SECTION_NOTES = ("", "Брось сюда фото, видео или звук", "Брось сюда PDF, фото, видео или звук")
+HANDOVER = 700  # мс тишины, после которых пачка из Проводника считается полной
+
+SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера", "")
+SECTION_NOTES = ("", "Брось сюда фото, видео или звук", "Брось сюда PDF, фото, видео или звук", "")
 
 AUDIO_NOTES = {"orig": "без перекодирования", "mp3": "играет везде", "m4a": "AAC",
                "flac": "без потерь", "wav": "для монтажа"}
@@ -113,6 +120,9 @@ class Task(QObject):
         self.thumb = str(record.get("thumb") or "")
         self.quality = str(record.get("quality") or "")
         self.items = [int(i) for i in record.get("items") or []]
+        cut = record.get("cut")
+        self.cut = ([int(v) for v in cut] if isinstance(cut, list) and len(cut) == 2
+                    and all(isinstance(v, (int, float)) for v in cut) else None)
         playlist = record.get("playlist")
         self.playlist = (playlist if isinstance(playlist, dict)
                          and isinstance(playlist.get("videos"), list) else None)
@@ -138,7 +148,8 @@ class Task(QObject):
         self.files, self.size, self.speed, self.eta = [], 0, None, None
         self.speeds.clear()
         self.marks, self.step = {}, None
-        job = engine.Job(self.url, quality, settings, self._progress.emit, items, self.playlist)
+        job = engine.Job(self.url, quality, settings, self._progress.emit, items, self.playlist,
+                         self.cut)
         self.job = job
 
         def work():
@@ -189,6 +200,8 @@ class Task(QObject):
 
     def record(self):
         extra = {"playlist": self.playlist} if self.playlist else {}
+        if self.cut:
+            extra["cut"] = self.cut
         return {**extra, "url": self.url, "title": self.title, "label": self.label, "key": self.key,
                 "files": self.files, "status": self.status, "message": self.message,
                 "at": self.at, "thumb": self.thumb, "quality": self.quality,
@@ -337,6 +350,7 @@ class Window(QWidget):
         self.compressor = Compressor(self, self.settings, self.set_option)
         self.compressor.emptied.connect(self.show_sections)
         self.compressor.busy.connect(self.show_sections)
+        self.tools = ToolsSoon(self)
         self.island = Island(self)
         self.portal = Portal(self, round_path)
         self.island.picked.connect(self.set_section)
@@ -381,7 +395,11 @@ class Window(QWidget):
         self.refresh_badge()
         self.show_missing()
         self.input.setFocus()
-        self.tray = self.server = self.drop = self.watcher = None
+        self.tray = self.server = self.drop = self.watcher = self.card = None
+        self.handed = {}  # файлы из меню Проводника, пока собирается пачка
+        self.hand = QTimer(self)
+        self.hand.setSingleShot(True)
+        self.hand.timeout.connect(self.take_handed)
         self.quitting, self.drop_task, self.drop_info = False, None, None
         self.bridge.offered.connect(self.on_offered)
         self.bridge.offer_cover.connect(self.on_offer_cover)
@@ -392,6 +410,7 @@ class Window(QWidget):
                 clip.set_autostart(True)
             except OSError:
                 pass
+        self.after = After(self)  # луна «что сделать после»
         self.release_checked = float("-inf")
         if appupdate.enabled():
             QTimer.singleShot(2500, self.check_release)
@@ -511,6 +530,7 @@ class Window(QWidget):
             self.peek.setGeometry(self.rect())
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
+        self.tools.setGeometry(self.rect())
         self.theme_btn.move(16, 10)
         self.hist_btn.move(52, 10)
         self.gear_btn.move(88, 10)
@@ -682,7 +702,8 @@ class Window(QWidget):
             self.form = v
             self.update()
 
-        self.form_anim = animate(self, float(self.form), float(index), 620, step, curve)
+        target = float(min(index, COMPRESSOR))  # у «Инструментов» своей капли нет
+        self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         loader = index == LOADER
         self.error.setText("")
         self.login_btn.hide()
@@ -726,7 +747,13 @@ class Window(QWidget):
 
     def show_sections(self):
         """Пустой раздел показывает каплю и кнопку, с файлами — рабочий экран."""
-        empty = self.section != LOADER and not self.section_files(self.section)
+        empty = (self.section in (CONVERTER, COMPRESSOR)
+                 and not self.section_files(self.section))
+        if hasattr(self, "tools"):
+            soon = self.section == TOOLS and self.state == "home"
+            if soon and not self.tools.isVisible():
+                self.tools.setGeometry(self.rect())
+            self.tools.setVisible(soon)
         self.pick_gap.setVisible(empty)
         self.pick_btn.setVisible(empty)
         self.soon.tag = False
@@ -1092,7 +1119,7 @@ class Window(QWidget):
         pictures = []
         self.pictures, self.tiles, self.choices, self.picked = [], {}, {}, {}
         self.mode_row, self.action = None, None
-        self.gauge = self.weight = self.rate = self.sheet_subs = None
+        self.gauge = self.weight = self.rate = self.sheet_subs = self.trim = None
         self.cue_cache, self.cue_jobs = {}, set()
         if video:
             pictures.append((poster, info.get("thumb")))
@@ -1134,6 +1161,10 @@ class Window(QWidget):
             tubes.addStretch()
             box.addLayout(tubes, 20)
             box.addStretch()
+            if (info.get("duration") or 0) >= 5:  # у эфиров и совсем коротких резать нечего
+                self.trim = Trim(info["duration"])
+                self.trim.changed.connect(lambda: self.choose(self.action))
+                box.addWidget(self.trim)
             self.weight = label("", "weight")
             self.weight.setAlignment(Qt.AlignCenter)
             self.weight.setFixedHeight(58)
@@ -1330,7 +1361,7 @@ class Window(QWidget):
         side.addLayout(top)
 
         self.pictures, self.tiles, self.picked = [], {}, {"video": 0, "audio": 0}
-        self.size_label = None
+        self.size_label = self.trim = None
         self.choices = {"video": [(k, n, "") for k, n in VIDEO],
                         "audio": [(k, n, "") for k, n in AUDIO]}
         self.action, self.weight = None, None
@@ -1819,6 +1850,12 @@ class Window(QWidget):
             self.save()
             self.fill_drawer()
 
+    def cut_now(self):
+        """Отрезок для выбранного действия или None."""
+        if self.trim and not self.videos and self.action in ("video", "audio"):
+            return self.trim.cut()
+        return None
+
     def selection(self):
         """(качество, номера файлов, подпись, ключ) для выбранного действия."""
         if self.videos:
@@ -1848,6 +1885,10 @@ class Window(QWidget):
                     name += " · " + box.upper()
             cover = "Обложка" if quality == "thumb" else f"Обложка {name}"
             title = {"video": f"Видео {name}", "audio": f"Звук {name}", "thumb": cover}[self.action]
+            cut = self.cut_now()
+            if cut:  # каждый кусок — своя загрузка в списке
+                span = f"{clock(cut[0])}–{clock(cut[1])}"
+                return quality, [], f"{title} · {span}", f"{quality}|{cut[0]}-{cut[1]}"
             return quality, [], title, quality
         items = [p.index for p in self.pictures if p.isChecked()]
         profile = self.info.get("profile")
@@ -1884,7 +1925,13 @@ class Window(QWidget):
                 self.rate.setFixedWidth(146 if self.rate.compact else self.rate.WIDE)
             self.rate.reveal(bool(names))
             self.gauge.setFixedWidth((190 if small else 264) if names else 310)
+        if self.trim:
+            self.trim.setVisible(action in ("video", "audio"))
+        share = self.trim.share() if self.trim and action == "video" else 1.0
         if self.gauge and action in self.choices:
+            if action == "video" and not self.videos:  # фрагмент весит свою долю ролика
+                self.choices[action] = [(k, n, megabytes(v * share) if v else "")
+                                        for k, n, v in self.info["qualities"]]
             index = self.picked[action]
             names = [c[1] for c in self.choices[action]]
             if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
@@ -1900,8 +1947,9 @@ class Window(QWidget):
                 size = self.choices[action][index][2]
                 if action == "audio":
                     quality = self.audio_quality(self.choices[action][index][0])
-                    heavy = engine.audio_size(quality, self.info.get("duration"),
-                                              self.info.get("audio_size"))
+                    part = self.trim.share() if self.trim else 1.0
+                    heavy = engine.audio_size(quality, (self.info.get("duration") or 0) * part,
+                                              (self.info.get("audio_size") or 0) * part)
                     size = ("≈ " + megabytes(heavy)) if heavy else ""
                 note = ""
                 if action == "thumb":
@@ -2002,6 +2050,8 @@ class Window(QWidget):
             if self.action == "audio":
                 title = audio_title(quality)
                 text = "Скачать " + ("оригинал" if quality == "orig" else title)
+            if self.cut_now():
+                text = text.replace("Скачать ", "Скачать фрагмент · ", 1)
             if self.action == "photos" and not items:
                 text = "Выбери хотя бы один файл" if self.pictures else "Тут нечего скачивать"
                 self.act.setEnabled(False)
@@ -2175,6 +2225,8 @@ class Window(QWidget):
         if (quality == "photos" or self.videos) and not items:
             return
         extra = {}
+        if self.cut_now():
+            extra["cut"] = self.cut_now()
         title = self.info["title"]
         channel = self.info.get("channel") if self.videos else None
         if channel and channel["tab"] != "videos":
@@ -2231,6 +2283,8 @@ class Window(QWidget):
         self.input.setFocus()
 
     def escape(self):
+        if self.after.escape():
+            return
         if self.logout_veil:
             if not self.logout_veil.running:
                 self.logout_veil.dismiss()
@@ -2270,8 +2324,9 @@ class Window(QWidget):
             return
         update = bool(self.release)
         self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
-        self.tray.icon.setToolTip(f"Вышла LOVI {self.release['version']}" if update
-                                  else "LOVI ловит ссылки из буфера")
+        self.tray.idle_tip = (f"Вышла LOVI {self.release['version']}" if update
+                              else "LOVI ловит ссылки из буфера")
+        self.tray.refresh()
 
     def set_autostart(self, on):
         try:
@@ -2291,19 +2346,30 @@ class Window(QWidget):
         if on and self.tray_ready():
             if not self.tray:
                 self.tray = clip.Tray(make_icon(), self)
+                self.tray.status = self.work_status
+                self.tray.stop.connect(self.stop_all)
+                self.tray.shots.connect(self.set_shots)
+                self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.paint_tray()
                 self.tray.show_window.connect(self.wake)
                 self.tray.quit.connect(self.really_quit)
                 self.tray.off.connect(lambda: self.tray_switch.setChecked(False))
                 self.watcher = clip.Watcher(self)
                 self.watcher.found.connect(self.offer_link)
+                self.watcher.shots = bool(self.settings.get("shots", True))
+                self.watcher.shot.connect(self.offer_shot)
+                self.card = ShotCard()
+                self.card.open_file.connect(self.open_path)
+                self.card.show_folder.connect(self.show_path)
+                self.card.compress.connect(self.compress_shot)
+                self.card.chosen.connect(lambda kind: self.set_option("shot_format", kind))
                 self.drop = clip.make_drop()
                 self.drop.download.connect(self.drop_download)
                 self.drop.open_app.connect(self.drop_open)
                 self.drop.open_file.connect(lambda: self.open_file(self.drop_task))
                 self.drop.closed.connect(self.drop_closed)
                 self.drop.nest = lambda: self.tray.icon.geometry() if self.tray else None
-                self.server = clip.listen(self, self.wake)
+                self.ensure_server()
                 if isinstance(app, clip.App):
                     app.on_quit = lambda: setattr(self, "quitting", True)
             self.tray.icon.show()
@@ -2312,16 +2378,97 @@ class Window(QWidget):
         elif self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
+            self.card.vanish()
+            self.card.deleteLater()
+            self.card = None
             self.tray.icon.hide()
-            self.server.close()
             self.watcher.deleteLater()
             self.tray.deleteLater()
-            self.server.deleteLater()
             self.drop.deleteLater()
-            self.tray = self.server = self.drop = self.watcher = None
+            self.tray = self.drop = self.watcher = None
             app.setQuitOnLastWindowClosed(True)
             if not self.isVisible():
                 self.wake()
+
+    def work_status(self):
+        """Для трея: («Качаю 2», доля) или None, когда делать нечего."""
+        loads = [t.progress for t in self.tasks if t.status == "run"]
+        groups = [("Качаю", loads)] if loads else []
+        for word, screen, stage in (("Конвертирую", self.converter, "stage"),
+                                    ("Сжимаю", self.compressor, "report")):
+            if screen.state == "work":
+                units = getattr(screen, stage).units
+                groups.append((word, [1.0 if u.state in ("done", "fail") else u.progress
+                                      for u in units]))
+        parts = [part for _, group in groups for part in group]
+        if not parts:
+            return None
+        word = groups[0][0] if len(groups) == 1 else "Работаю"
+        count = f" {len(parts)}" if len(parts) > 1 else ""
+        return word + count, sum(parts) / len(parts)
+
+    def stop_all(self):
+        for task in self.tasks:
+            task.stop()
+        self.converter.cancel()
+        self.compressor.cancel()
+
+    # --- скриншот из буфера -----------------------------------------------
+    def set_shots(self, on):
+        self.set_option("shots", on)
+        if self.watcher:
+            self.watcher.shots = on
+        if not on and self.card:
+            self.card.vanish()
+
+    def offer_shot(self, image):
+        if self.card and not self.installing:
+            self.card.offer(image, self.settings["folder"],
+                            self.settings.get("shot_format", "png"))
+
+    def show_path(self, path):
+        if os.path.exists(path):
+            self.reveal_path(Path(path))
+
+    def compress_shot(self, path):
+        self.wake()
+        self.skip_intro()
+        self.sheet.set_open(False)
+        self.close_drawer()
+        self.go_home()
+        self.take_files(COMPRESSOR, [path])
+
+    def ensure_server(self):
+        """Повторный запуск и меню Проводника обращаются к уже открытой копии."""
+        if self.server:
+            self.server.close()
+            self.server.deleteLater()
+        self.server = clip.listen(self, self.message)
+
+    def message(self, data):
+        """«Открой окно» или файлы из меню Проводника: они приходят по одному."""
+        wanted = shellmenu.unpack(data)
+        if not wanted:
+            return self.wake()
+        section, paths = wanted
+        self.handed.setdefault(section, []).extend(paths)
+        self.hand.start(HANDOVER)
+
+    def take_handed(self):
+        batches, self.handed = self.handed, {}
+        self.wake()
+        self.skip_intro()
+        self.close_drawer()
+        self.sheet.set_open(False)
+        for section, paths in batches.items():
+            if self.section_screen(section).state == "work":
+                self.set_section(section)
+                self.notice("Ещё занят прошлыми файлами, добавь их чуть позже")
+                continue
+            if self.state != "home":
+                self.go_home()
+            order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
+            self.take_files(section, list(order.values()))
 
     def wake(self):
         if self.drop:
@@ -3130,7 +3277,7 @@ class Window(QWidget):
             self.close_drawer()
             self.sheet.set_open(False)
             event.acceptProposedAction()
-            if self.section != LOADER:
+            if self.section in (CONVERTER, COMPRESSOR):
                 self.portal.open(self.section)
             self.island.raise_()
             self.raise_chrome()
@@ -3158,7 +3305,7 @@ class Window(QWidget):
             self.island.set_hunt(False)
             if target is None:  # мимо целей: файл берёт открытый раздел
                 target = self.section
-            if target != LOADER:
+            if target in (CONVERTER, COMPRESSOR):
                 self.take_files(target, files)
                 self.portal.swallow(target)
                 self.island.raise_()
@@ -3193,6 +3340,7 @@ class Window(QWidget):
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
+            self.card.vanish()
             self.tray.icon.hide()
             self.server.close()
             app.setQuitOnLastWindowClosed(True)
@@ -3332,9 +3480,22 @@ def run():
     if not MAC:
         face.setPointSize(10)
     app.setFont(face)
-    if clip.wake_running():  # LOVI уже сидит в трее: открываем её окно
+    wanted = shellmenu.request(sys.argv)  # файлы из меню Проводника
+    message = shellmenu.pack(wanted)
+    if clip.wake_running(message):  # LOVI уже открыта: отдаём всё ей
         return 0
+    lock = clip.claim()
+    until = time.monotonic() + 20
+    while not lock and time.monotonic() < until:  # соседняя копия как раз запускается
+        if clip.wake_running(message):
+            return 0
+        time.sleep(.2)
+        lock = clip.claim()
+    app.lock = lock
     window = Window()
+    window.ensure_server()
+    if wanted:
+        window.message(message)
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())

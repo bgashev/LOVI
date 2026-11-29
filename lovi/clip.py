@@ -7,16 +7,17 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer,
-                            Signal)
-from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QPainter, QPainterPath, QPen,
-                           QPixmap)
+from PySide6.QtCore import (QDir, QEasingCurve, QEvent, QLockFile, QObject, QPoint, QPointF,
+                            QRectF, Qt, QTimer, Signal)
+from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QImage, QPainter,
+                           QPainterPath, QPen, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
+                               QWidgetAction)
 
 from . import engine
 from .parts import font
-from .widgets import T, animate
+from .widgets import T, animate, round_menu
 
 MAC = sys.platform == "darwin"
 LIFE, AFTER = 9.0, 6.0       # сколько секунд висит предложение и готовый результат
@@ -39,12 +40,31 @@ def link_in(text):
     return urls[0] if known and (len(url.path) > 1 or url.query) else ""
 
 
+def screenshot(board):
+    """Картинка из буфера, похожая на снимок экрана: без файлов, текста и разметки."""
+    data = board.mimeData()
+    if not data or not data.hasImage() or data.hasUrls() or data.hasText() or data.hasHtml():
+        return None
+    image = board.image()
+    return None if image.isNull() else image
+
+
+def print_of(image):
+    """Отпечаток картинки, чтобы не предлагать один снимок дважды."""
+    if image is None:
+        return None
+    small = image.scaled(48, 48).convertToFormat(QImage.Format_RGB32)
+    return image.width(), image.height(), hash(bytes(small.constBits()))
+
+
 class Watcher(QObject):
     found = Signal(str)
+    shot = Signal(QImage)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.on, self.last, self.seen = False, "", {}
+        self.shots, self.picture = True, None
         self.poll = QTimer(self)  # Mac молчит об изменениях, пока программа в фоне
         self.poll.timeout.connect(self.check)
         QApplication.clipboard().dataChanged.connect(self.check)
@@ -53,6 +73,7 @@ class Watcher(QObject):
         self.on = on
         if on:
             self.last = QApplication.clipboard().text()  # старое содержимое не предлагаем
+            self.picture = print_of(screenshot(QApplication.clipboard()))
             if MAC:
                 self.poll.start(1200)
         else:
@@ -62,6 +83,12 @@ class Watcher(QObject):
         if not self.on:
             return
         board = QApplication.clipboard()
+        image = screenshot(board)
+        mark, was = print_of(image), self.picture
+        self.picture = mark
+        if (self.shots and image is not None and mark != was and not board.ownsClipboard()
+                and not QApplication.activeWindow()):
+            self.shot.emit(image)
         text = board.text()
         if text == self.last:
             return
@@ -88,27 +115,101 @@ class App(QApplication):
         return super().event(event)
 
 
+class Progress(QWidget):
+    """Строка в меню трея: что делается и на сколько готово."""
+
+    def __init__(self):
+        super().__init__()
+        self.text, self.part = "", 0.0
+        self.setMinimumSize(220, 46)
+
+    def set(self, text, part):
+        self.text, self.part = text, max(0.0, min(part, 1.0))
+        self.setAccessibleName(text)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setFont(font(13))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(18, 6, self.width() - 36, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.text)
+        bar = QRectF(18, 31, self.width() - 36, 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(bar, 3, 3)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(bar.width() * self.part, 6), 6), 3, 3)
+
+
 class Tray(QObject):
     show_window = Signal()
     quit = Signal()
     off = Signal()
+    stop = Signal()           # отменить всё, что идёт
+    shots = Signal(bool)      # ловить ли скриншоты
 
     def __init__(self, icon, parent=None):
         super().__init__(parent)
         self.icon = QSystemTrayIcon(icon, self)
         self.icon.setToolTip("LOVI ловит ссылки из буфера")
-        self.menu = QMenu()
-        for text, signal in (("Открыть LOVI", self.show_window),
-                             ("Не ловить ссылки", self.off), (None, None), ("Выйти", self.quit)):
-            if text is None:
-                self.menu.addSeparator()
-                continue
+        self.menu = round_menu(QMenu())
+
+        def add(text, run):
             action = QAction(text, self.menu)
-            action.triggered.connect(lambda _=False, s=signal: s.emit())
+            action.triggered.connect(lambda _=False: run())
             self.menu.addAction(action)
+            return action
+
+        if MAC:  # системное меню Mac свои виджеты не показывает
+            self.row = None
+            self.row_action = add("", self.show_window.emit)
+        else:
+            self.row = Progress()
+            self.row_action = QWidgetAction(self.menu)
+            self.row_action.setDefaultWidget(self.row)
+            self.row_action.triggered.connect(lambda _=False: self.show_window.emit())
+            self.menu.addAction(self.row_action)
+        self.stop_action = add("Отменить всё", self.stop.emit)
+        self.line = self.menu.addSeparator()
+        add("Открыть LOVI", self.show_window.emit)
+        add("Не ловить ссылки", self.off.emit)
+        self.catching = True
+        self.shot_action = add("", lambda: self.set_shots(not self.catching, True))
+        self.set_shots(True)
+        self.menu.addSeparator()
+        add("Выйти", self.quit.emit)
+        self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
+        self.idle_tip = "LOVI ловит ссылки из буфера"
+        self.watch = QTimer(self)
+        self.watch.timeout.connect(self.refresh)
+        self.watch.start(700)
+        self.menu.aboutToShow.connect(self.refresh)
+        self.refresh()
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self.clicked)
         self.told = False
+
+    def set_shots(self, on, tell=False):
+        self.catching = on
+        self.shot_action.setText("Не ловить скриншоты" if on else "Ловить скриншоты")
+        if tell:
+            self.shots.emit(on)
+
+    def refresh(self):
+        state = self.status()
+        for item in (self.row_action, self.stop_action, self.line):
+            item.setVisible(state is not None)
+        if state is None:
+            self.icon.setToolTip(self.idle_tip)
+            return
+        text = f"{state[0]} · {int(state[1] * 100)}%"
+        if self.row:
+            self.row.set(text, state[1])
+        else:
+            self.row_action.setText(text)
+        self.icon.setToolTip(f"LOVI · {text}")
 
     def clicked(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) and not MAC:
@@ -131,26 +232,47 @@ def server_name():
     return f"lovi-{user}"
 
 
-def wake_running():
+def wake_running(message=b"show", wait=300):
     socket = QLocalSocket()
     socket.connectToServer(server_name())
-    if not socket.waitForConnected(300):
+    if not socket.waitForConnected(wait):
         return False
-    socket.write(b"show")
-    socket.waitForBytesWritten(300)
+    socket.write(message)
+    socket.waitForBytesWritten(1000)
     socket.disconnectFromServer()
+    if socket.state() != QLocalSocket.UnconnectedState:
+        socket.waitForDisconnected(1000)
     return True
 
 
+def claim():
+    """Замок единственной копии: при пачке из Проводника хозяйка должна быть одна."""
+    lock = QLockFile(str(Path(QDir.tempPath()) / f"{server_name()}.lock"))
+    lock.setStaleLockTime(0)  # брошенный замок отличаем по живости процесса, не по возрасту
+    return lock if lock.tryLock(0) else None
+
+
 def listen(parent, wake):
+    """wake(bytes): что прислала повторно запущенная копия."""
     QLocalServer.removeServer(server_name())
     server = QLocalServer(parent)
 
     def greet():
-        socket = server.nextPendingConnection()
-        if socket:
-            socket.disconnected.connect(socket.deleteLater)
-            wake()
+        while socket := server.nextPendingConnection():
+            received = bytearray()
+
+            def read(socket=socket, received=received):
+                received.extend(bytes(socket.readAll()))
+
+            def done(socket=socket, received=received, read=read):
+                read()
+                socket.deleteLater()
+                wake(bytes(received))
+
+            socket.readyRead.connect(read)
+            socket.disconnected.connect(done)
+            if socket.state() == QLocalSocket.UnconnectedState:  # уже успела уйти
+                done()
 
     server.newConnection.connect(greet)
     server.listen(server_name())

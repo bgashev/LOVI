@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLineEdit, QMenu, QScr
 
 from . import engine, sites, spill, store
 from .parts import font
-from .widgets import T, animate, button, label, window_shape
+from .widgets import T, animate, button, label, round_menu, window_shape
 
 FILTERS = [("all", "Всё"), ("run", "Идут"), ("video", "Видео"), ("audio", "Звук"), ("photo", "Фото")]
 BARS = 28
@@ -174,7 +174,7 @@ class Row(QWidget):
 
     def contextMenuEvent(self, event):
         task, window = self.task, self.feed.window_
-        menu = QMenu(self)
+        menu = round_menu(QMenu(self))
         if task.status == "done" and there(task):
             menu.addAction("Открыть", lambda: window.open_file(task))
             menu.addAction("Показать в папке", lambda: window.show_in_folder(task))

@@ -1,4 +1,5 @@
 """Скачивание: yt-dlp для видео и звука, gallery-dl для фото и каруселей."""
+import contextlib
 import json
 import os
 import re
@@ -164,10 +165,57 @@ class _Log:
         self.errors.append(str(msg))
 
 
+_running = threading.local()  # какая загрузка сейчас идёт в этом потоке
+
+
+def _track_ffmpeg():
+    """Один раз подменяем запуск ffmpeg внутри yt-dlp, чтобы знать его процесс."""
+    from yt_dlp.downloader import external
+    if getattr(external.Popen, "lovi", False):
+        return
+    original = external.Popen
+
+    class Tracked(original):
+        lovi = True
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            job = getattr(_running, "job", None)
+            if job:
+                job._proc = self
+                if job.cancel.is_set():
+                    self.kill()
+
+    external.Popen = Tracked
+
+
+def read_progress(path):
+    """(секунд готово, байт записано) из отчёта ffmpeg -progress."""
+    try:
+        with open(path, "rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(stream.tell() - 600, 0))
+            tail = stream.read().decode("ascii", "replace")
+    except OSError:
+        return None, 0
+    values = dict(line.split("=", 1) for line in tail.splitlines() if "=" in line)
+    try:
+        return int(values["out_time_us"]) / 1e6, int(values.get("total_size") or 0)
+    except (KeyError, ValueError):
+        return None, 0
+
+
+def clock_name(seconds):
+    """«2.10» или «1.02.03» для имени файла."""
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return (f"{hours}.{minutes:02d}" if hours else str(minutes)) + f".{seconds:02d}"
+
+
 class Job:
     """Одна загрузка. on_update(dict) вызывается из рабочего потока."""
 
-    def __init__(self, url, quality, settings, on_update, items=None, playlist=None):
+    def __init__(self, url, quality, settings, on_update, items=None, playlist=None, cut=None):
         self.url, self.quality = url, quality  # best|высота|звук (см. split_audio)|thumb|photos
         self.items = sorted(items or [])        # номера выбранных фото, с 1
         self.settings = dict(settings)
@@ -177,6 +225,10 @@ class Job:
         self.playlist = playlist  # {"title", "videos": [{"n", "url", "title"}], "total"}
         self.note = ""            # что не получилось, когда остальное скачано
         self._proc = None
+        # [с, по] в секундах: скачать только кусок одного ролика (звук или видео)
+        media = not (playlist or quality.startswith(("thumb", "photos", "sub:")))
+        self.cut = (int(cut[0]), int(cut[1])) if cut and media else None
+        self.progress_file = ""
 
     def stop(self):
         self.cancel.set()
@@ -330,8 +382,63 @@ class Job:
                 if box != "mp4" and ffmpeg:
                     opts["postprocessors"] = [{"key": "FFmpegVideoRemuxer",
                                                "preferedformat": box}]
+        if self.cut:
+            self._cut_options(opts, ffmpeg)
         opts.update(cookie_options(self.settings))
         return opts
+
+    def _cut_options(self, opts, ffmpeg):
+        """Кусок качает сам ffmpeg: только нужное место, без перекодирования."""
+        if not ffmpeg:
+            raise RuntimeError("Для фрагмента нужен ffmpeg: обнови загрузчики в настройках.")
+        from yt_dlp.utils import download_range_func
+        mark = "-".join(clock_name(value) for value in self.cut)
+        opts["outtmpl"] = opts["outtmpl"].replace(".%(ext)s", f" [{mark}].%(ext)s")
+        opts["download_ranges"] = download_range_func(None, [self.cut])
+
+    @contextlib.contextmanager
+    def _watch_cut(self, options):
+        """Пока ffmpeg вырезает кусок, yt-dlp молчит: сами читаем его отчёт о ходе
+        и держим сам процесс, чтобы «Отмена» остановила его сразу."""
+        if not self.cut:
+            yield
+            return
+        handle, self.progress_file = tempfile.mkstemp(suffix=".progress")
+        os.close(handle)
+        options["external_downloader_args"] = {"ffmpeg_o": ["-progress", self.progress_file]}
+        _track_ffmpeg()
+        _running.job = self
+        # заранее: yt-dlp переписывает шаблон имени внутри options
+        folder = os.path.dirname(options["outtmpl"]).replace("%%", "%")
+        done = threading.Event()
+        length = self.cut[1] - self.cut[0]
+
+        def watch():
+            while not done.wait(.3):
+                seconds, size = read_progress(self.progress_file)
+                if seconds is None:
+                    continue
+                self.on_update({"state": "Качаю фрагмент", "bytes": size,
+                                "progress": min(max(seconds / length, 0.0), .99),
+                                "detail": f"{int(min(seconds, length))} из {length} с"})
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            done.set()
+            watcher.join(2)
+            _running.job = None
+            with contextlib.suppress(OSError):
+                os.remove(self.progress_file)
+            self.progress_file = ""
+            if self.cancel.is_set():  # обрывок куска не докачать: убираем
+                mark = "[" + "-".join(clock_name(value) for value in self.cut) + "]"
+                with contextlib.suppress(OSError):
+                    for name in os.listdir(folder):
+                        if mark in name and name.endswith(".part"):
+                            os.remove(os.path.join(folder, name))
 
     def _video(self, folder, url=None, prefix="", suffix=""):
         import yt_dlp
@@ -339,7 +446,7 @@ class Job:
         options = self.video_options(folder, log, prefix)
         if suffix:  # своё имя, чтобы не задеть уже скачанное видео
             options["outtmpl"] = options["outtmpl"].replace(".%(ext)s", f"{suffix}.%(ext)s")
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with self._watch_cut(options), yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url or self.url, download=True)
         if self.quality.startswith("thumb"):
             for thumb in (info or {}).get("thumbnails") or []:

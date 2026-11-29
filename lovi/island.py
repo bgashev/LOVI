@@ -19,11 +19,14 @@ from .parts import font
 from .smart import halt
 from .widgets import T, animate
 
-LOADER, CONVERTER, COMPRESSOR = range(3)
-NAMES = ("Загрузчик", "Конвертер", "Компрессор")
-GLYPHS = ("down", "swap", "pack")
+LOADER, CONVERTER, COMPRESSOR, TOOLS = range(4)
+NAMES = ("Загрузчик", "Конвертер", "Компрессор", "Инструменты")
+GLYPHS = ("down", "swap", "pack", "tools")
+COUNT = len(NAMES)
+TAG, TAGGED = "скоро", {TOOLS: 44}  # метка у раздела в разработке и место под неё
+DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1)  # ширина точек в покое
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
-REST, ZONE = (176, 44), (164, 52)
+REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины
 EDGE, GAP, ITEM = 5, 4, 42  # поле вокруг пунктов, просвет между ними и их высота
 INTENT, LINGER, CHOSEN = 70, 340, 500  # мс: до раскрытия, до закрытия, после выбора
@@ -35,6 +38,10 @@ LINES = {
     "swap": [[(4, 8), (19, 8), (15, 4)], [(20, 16), (5, 16), (9, 20)]],
     "pack": [[(4, 10), (10, 10), (10, 4)], [(20, 10), (14, 10), (14, 4)],
              [(4, 14), (10, 14), (10, 20)], [(20, 14), (14, 14), (14, 20)]],
+    "tools": [[(4, 4), (10, 4), (10, 10), (4, 10), (4, 4)],
+              [(14, 4), (20, 4), (20, 10), (14, 10), (14, 4)],
+              [(4, 14), (10, 14), (10, 20), (4, 20), (4, 14)],
+              [(17, 13.5), (17, 20.5)], [(13.5, 17), (20.5, 17)]],
 }
 
 
@@ -107,14 +114,15 @@ class Island(QWidget):
         self.area = (parent.width(), parent.height(), 1.0)
         measure = QFontMetricsF(font(13))
         self.words = [measure.horizontalAdvance(name) for name in NAMES]
-        self.widths = [round(word + 25 + 32) for word in self.words]
-        self.wide = sum(self.widths) + 2 * GAP + 2 * EDGE
+        self.widths = [round(word + 25 + 32 + TAGGED.get(i, 0))
+                       for i, word in enumerate(self.words)]
+        self.wide = sum(self.widths) + (COUNT - 1) * GAP + 2 * EDGE
         self.spread = Spring(0, 260, 22)         # раскрытие
         self.hunter = Spring(0, 300, 25)         # разлёт на цели
         self.left, self.right = Spring(), Spring()   # края пилюли выбранного
         self.hover_at, self.hover_on = Spring(0, 600, 48), Spring()
         self.press = Spring(0, 700, 24)
-        self.glows = [Spring(), Spring(), Spring()]  # подсветка под курсором
+        self.glows = [Spring() for _ in NAMES]  # подсветка под курсором
         for spring, value in zip((self.left, self.right), self.slot_edges(self.current)):
             spring.snap(value)
         self.frames = QTimer(self)
@@ -290,10 +298,10 @@ class Island(QWidget):
         local = point.x() - self.base().x()
         if abs(local) > self.wide / 2 + 8:
             return -1
-        for i in range(3):
+        for i in range(COUNT):
             if local < self.slot_edges(i)[1] + GAP / 2:
                 return i
-        return 2
+        return COUNT - 1
 
     def on_rest(self, point):
         base = self.base()
@@ -352,7 +360,7 @@ class Island(QWidget):
         key = event.key()
         if key in (Qt.Key_Left, Qt.Key_Right):
             self.set_open(True)
-            index = (self.current + (1 if key == Qt.Key_Right else -1)) % 3
+            index = (self.current + (1 if key == Qt.Key_Right else -1)) % COUNT
             self.set_current(index)
             self.picked.emit(index)
         elif key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
@@ -416,10 +424,10 @@ class Island(QWidget):
     def rest_parts(self):
         """Где в покое стоят значок с подписью и три точки."""
         wide = self.words[self.current]
-        left = self.base().x() - (18 + 9 + wide + 13 + 32) / 2
+        left = self.base().x() - (18 + 9 + wide + 13 + DOTS) / 2
         cy = self.base().y() - self.body()[1] / 2
         x, dots = left + 27 + wide + 13, []
-        for i in range(3):
+        for i in range(COUNT):
             width = 14 if i == self.current else 5
             dots.append(QRectF(x, self.base().y() - REST[1] / 2 - 2.5, width, 5))
             x += width + 4
@@ -443,8 +451,8 @@ class Island(QWidget):
             if i != self.current:
                 p.drawRoundedRect(dot, 2.5, 2.5)
         if self.hover_on.x > .01:
-            place = min(max(self.hover_at.x, 0.0), 2.0)
-            low, high = int(place), min(int(place) + 1, 2)
+            place = min(max(self.hover_at.x, 0.0), COUNT - 1.0)
+            low, high = int(place), min(int(place) + 1, COUNT - 1)
             a, b, f = self.item_rect(low), self.item_rect(high), place - low
             p.setBrush(faded("bg", .09 * clamp(self.hover_on.x) * k * alpha))
             p.drawRoundedRect(QRectF(mix(a.x(), b.x(), f), a.y(), mix(a.width(), b.width(), f),
@@ -463,9 +471,13 @@ class Island(QWidget):
             return
 
         def captions(name):
-            for i in range(3):
-                center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
+            for i in range(COUNT):
+                extra = TAGGED.get(i, 0)
+                center = self.item_rect(i).center() + QPointF(-extra / 2, (1 - shown) * 5)
                 self.caption(p, center, GLYPHS[i], NAMES[i], faded(name, shown))
+                if extra:  # метка «скоро»: на пилюле тёмная, в стороне оранжевая
+                    self.tag(p, QPointF(center.x() + (25 + self.words[i]) / 2 + 7, center.y()),
+                             "on" if name == "on" else "ac", shown)
 
         captions("bg")
         p.save()
@@ -477,6 +489,15 @@ class Island(QWidget):
         p.drawPath(clip)
         captions("on")
         p.restore()
+
+    def tag(self, p, left, name, alpha):
+        box = QRectF(left.x(), left.y() - 8.5, TAGGED[TOOLS] - 4, 17)
+        p.setPen(Qt.NoPen)
+        p.setBrush(faded(name, alpha))
+        p.drawRoundedRect(box, 8.5, 8.5)
+        p.setFont(font(10))
+        p.setPen(faded("ac" if name == "on" else "on", alpha))
+        p.drawText(box, Qt.AlignCenter, TAG)
 
     def caption(self, p, center, kind, text, color, size=18.0):
         """Значок и подпись одной группой по центру."""

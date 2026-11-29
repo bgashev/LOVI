@@ -49,7 +49,7 @@ assert isle.opened and round(isle.body()[0]) == isle.wide
 assert isle.geometry().bottom() <= w.height() and isle.x() >= 0
 shot("2-open")
 QTest.mouseClick(isle, Qt.LeftButton, pos=isle.item_rect(1).center().toPoint())
-wait(1100)
+wait(1500)
 assert w.section == 1 and not isle.opened and isle.body() == island.REST
 assert not w.field_holder.isVisible() and w.soon.isVisible() and w.pick_btn.isVisible()
 assert w.phrase.text == ui.SECTION_PHRASES[1]
@@ -60,6 +60,16 @@ w.escape()
 wait(900)
 assert w.section == 0 and w.field_holder.isVisible() and not w.soon.isVisible()
 assert abs(w.form) < .01
+
+# «Инструменты» пока анонс: экран поверх главного, остров остаётся
+assert isle.wide + 2 * island.PAD <= w.minimumWidth()
+w.set_section(island.TOOLS)
+wait(900)
+assert w.tools.isVisible() and isle.isVisible() and not w.pick_btn.isVisible()
+shot("3-tools")
+w.escape()
+wait(900)
+assert w.section == 0 and not w.tools.isVisible() and not w.tools.timer.isActive()
 
 # файл поверх окна: две цели
 path = os.path.join(home, "отпуск.mov")

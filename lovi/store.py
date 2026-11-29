@@ -65,6 +65,8 @@ def load_settings() -> dict:
         "cookies_file": "",
         "theme": "light",
         "clip": True,  # трей и слежение за ссылками включены с первого запуска
+        "shots": True,        # предлагать сохранить снимок экрана из буфера
+        "shot_format": "png",
         "autostart": True,
     }
     settings.update(_read("settings.json", {}))
