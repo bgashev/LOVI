@@ -189,6 +189,24 @@ class BridgePage(QWidget):
     # --- жизнь моста ---
     counted = frozenset()
     shown_at = 0.0
+    # перетаскивание: сколько файлов несут (0 — никто), насколько проявлена подсказка
+    carried, hover, drop_time = 0, 0.0, -9.0
+    pointer = drop_point = QPointF()
+
+    def drag_enter(self, count, point):
+        if self.state not in ("none", "dead"):
+            self.carried, self.pointer = count, QPointF(point)
+
+    def drag_move(self, point):
+        self.pointer = QPointF(point)
+
+    def drag_leave(self):
+        self.carried = 0
+
+    def dropped(self, point):
+        if self.carried:
+            self.drop_time, self.drop_point = time.monotonic(), QPointF(point)
+        self.carried = 0
 
     def start(self, folder, paths=()):
         self.counted = set(self.counted)
@@ -213,6 +231,7 @@ class BridgePage(QWidget):
         self.stop()
         self.moves, self.born = {}, {}
         self.flows, self.landed = {}, {}
+        self.carried, self.hover = 0, 0.0
         self.bridged, self.show_code = 0.0, False
         if not self.ips:
             return
@@ -363,6 +382,7 @@ class BridgePage(QWidget):
         for item in got:
             self.born[item["id"]] = min(1.0, self.born.get(item["id"], 0.0) + step / .6)
         self.stream(shared, got, step)
+        self.hover = min(1.0, max(0.0, self.hover + (step if self.carried else -step) * 5))
         self.arrange()
         self.update()
 
@@ -420,7 +440,7 @@ class BridgePage(QWidget):
         self.close_btn.setGeometry(w - 52, 46, 30, 30)
         alive = self.state not in ("none", "dead")
         left = self.column(False)
-        self.add_btn.setVisible(alive)
+        self.add_btn.setVisible(alive and self.hover < .3)
         self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 46),
                                  int(left.width() - 20), 36)
         middle = self.middle()
@@ -549,6 +569,7 @@ class BridgePage(QWidget):
         if not self.show_code:
             self.paint_flows(p, left_rows + right_rows)
         self.paint_flashes(p, left_rows + right_rows)
+        self.paint_drag(p, device)
         for right, hidden, rows in ((False, left_hidden, left_rows),
                                     (True, right_hidden, right_rows)):
             if hidden:
@@ -602,6 +623,80 @@ class BridgePage(QWidget):
         cell = size / (count + 6)
         p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
         draw_code(p, self.matrix, cell, born)
+        p.restore()
+
+    def paint_drag(self, p, device):
+        """Пока несут файл: колонка компьютера зовёт его к себе, за курсором — кольца."""
+        k = self.hover
+        since = time.monotonic() - self.drop_time
+        p.save()
+        accent = QColor(T["ac"])
+
+        def tone(alpha):
+            ink = QColor(accent)
+            ink.setAlphaF(min(max(alpha, 0.0), 1.0))
+            return ink
+
+        if k > .01:
+            area = self.column(False)
+            grow = 4 * (1 - (1 - k) ** 3)
+            area = area.adjusted(-grow, -grow, grow, grow)
+            back = QColor(T["bg"])
+            back.setAlphaF(.94 * k)
+            p.setPen(Qt.NoPen)
+            p.setBrush(back)
+            p.drawRoundedRect(area, 24, 24)
+            pen = QPen(tone(k), 2, Qt.CustomDashLine, Qt.RoundCap)
+            pen.setDashPattern([3, 4])
+            pen.setDashOffset(-self.clock * 9)  # пунктир бежит по кругу
+            p.setPen(pen)
+            p.setBrush(tone(.08 * k))
+            p.drawRoundedRect(area, 24, 24)
+            centre = QPointF(area.center().x(), area.center().y() - 26)
+            beat = (self.clock * .8) % 1
+            p.setPen(QPen(tone((1 - beat) * .5 * k), 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(centre, 30 + beat * 22, 30 + beat * 22)
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone(k))
+            p.drawEllipse(centre, 28, 28)
+            dip = math.sin(self.clock * 5) * 3
+            on = QColor(T["on"])
+            on.setAlphaF(k)
+            p.setPen(QPen(on, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            tip = centre + QPointF(0, 10 + dip)
+            p.drawLine(centre + QPointF(0, -11 + dip), tip)
+            p.drawPolyline([tip + QPointF(-8, -8), tip, tip + QPointF(8, -8)])
+            ink = QColor(T["fg"])
+            ink.setAlphaF(k)
+            p.setPen(ink)
+            p.setFont(display(15))
+            line = QRectF(area.x() + 8, centre.y() + 50, area.width() - 16, 24)
+            p.drawText(line, Qt.AlignCenter, "Отпускай")
+            soft = QColor(T["mu"])
+            soft.setAlphaF(k)
+            p.setPen(soft)
+            p.setFont(font(11, False))
+            many = f"{self.carried} шт. · " if self.carried > 1 else ""
+            p.drawText(line.translated(0, 24), Qt.AlignCenter, p.fontMetrics().elidedText(
+                f"{many}улетит на {device or 'телефон'}", Qt.ElideRight, int(line.width())))
+            p.setBrush(Qt.NoBrush)
+            for n in range(2):  # круги расходятся от курсора
+                wave = (self.clock * .9 + n / 2) % 1
+                p.setPen(QPen(tone((1 - wave) * .45 * k), 1.5))
+                p.drawEllipse(self.pointer, 16 + wave * 34, 16 + wave * 34)
+        if 0 <= since < .6:  # всплеск там, где отпустили
+            t = since / .6
+            far = 1 - (1 - t) ** 3
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(tone(1 - t), 2.5 * (1 - t) + .5))
+            p.drawEllipse(self.drop_point, 12 + far * 62, 12 + far * 62)
+            p.setPen(Qt.NoPen)
+            p.setBrush(tone(1 - t))
+            for i in range(10):
+                a = i / 10 * math.tau
+                p.drawEllipse(self.drop_point + QPointF(math.cos(a), math.sin(a)) * (18 + far * 46),
+                              3.5 * (1 - t), 3.5 * (1 - t))
         p.restore()
 
     def paint_flows(self, p, rows):

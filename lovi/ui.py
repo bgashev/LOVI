@@ -3533,8 +3533,10 @@ class Window(QWidget):
             return
         data = event.mimeData()
         if not self.phone_page.isHidden():  # на мосту брошенные файлы едут на телефон
-            if local_files(data):
+            carried = local_files(data)
+            if carried:
                 event.acceptProposedAction()
+                self.phone_page.drag_enter(len(carried), event.position())
             return
         self.close_peek(back=False)
         if local_files(data):
@@ -3553,12 +3555,15 @@ class Window(QWidget):
             self.hot = True
 
     def dragMoveEvent(self, event):
+        if not self.phone_page.isHidden():
+            self.phone_page.drag_move(event.position())
         if self.island.hunting:
             self.island.drag_at(event.position())
         event.acceptProposedAction()
 
     def dragLeaveEvent(self, _):
         self.hot = False
+        self.phone_page.drag_leave()
         self.portal.close_()
         self.island.set_hunt(False)
 
@@ -3567,6 +3572,7 @@ class Window(QWidget):
         self.hot = False
         files = local_files(data)
         if not self.phone_page.isHidden():
+            self.phone_page.dropped(event.position())
             self.phone_page.add(files)
             return event.acceptProposedAction()
         if files:
