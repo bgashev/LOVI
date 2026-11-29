@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 LIFE = 600                  # секунд без действий, потом код сгорает
+LINKED = 6 * 3600           # телефон уже подключался: мост ждёт его долго
 LIMIT = 8 * 1024 ** 3       # самый большой файл с телефона
 SPARE = 200 * 1024 ** 2     # столько места на диске оставляем нетронутым
 PIECE = 256 * 1024
@@ -257,6 +258,9 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         with hub.lock:
             agent = self.headers.get("User-Agent", "")
+            if hub.life >= LIFE:  # подключился: пока он заглядывает, мост не сгорит
+                hub.life = LINKED
+                hub.touch()
             hub.phone = kind_of(agent)
             hub.device = device_of(agent)
             hub.seen = time.monotonic()

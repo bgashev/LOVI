@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import cookiejar, subs
+from . import cookiejar, subs, telegram
 
 QUALITIES = [
     ("best", "Максимум"),
@@ -297,7 +297,9 @@ class Job:
         folder.mkdir(parents=True, exist_ok=True)
         if self.playlist:
             return self._playlist(folder)
-        if self.quality == "photos":
+        if telegram.post_of(self.url):
+            order = [self._telegram]
+        elif self.quality == "photos":
             order = [self._gallery]
         elif subs.split_quality(self.quality)[0]:
             order = [self._subtitles]
@@ -373,6 +375,38 @@ class Job:
         if errors:
             self.note = f"Не скачались: {len(errors)} из {count}. {explain(errors[0])}"
         return self.files
+
+    # --- Telegram -----------------------------------------------------
+    def _telegram(self, folder):
+        post = telegram.post_of(self.url)
+        self.on_update({"state": "Качаю", "detail": "", "progress": None})
+        items, _, lost = telegram_post(post, self.settings)
+        wanted = [(n, item) for n, item in enumerate(items, 1)
+                  if not self.items or n in self.items]
+        with open_url(self.settings) as ydl:
+            from yt_dlp.networking import Request
+            for done, (number, item) in enumerate(wanted):
+                target = Path(folder) / telegram.file_name(post, number, item)
+                part = target.with_name(target.name + ".part")
+                try:
+                    with ydl.urlopen(Request(item["link"])) as answer, open(part, "wb") as out:
+                        total, got = int(answer.headers.get("Content-Length") or 0), 0
+                        while chunk := answer.read(262144):
+                            if self.cancel.is_set():
+                                raise Cancelled()
+                            out.write(chunk)
+                            got += len(chunk)
+                            share = min(got / total, 1.0) if total else 0.0
+                            self.on_update({"state": "Качаю", "title": target.name,
+                                            "progress": (done + share) / len(wanted),
+                                            "detail": f"файл {done + 1} из {len(wanted)}",
+                                            "bytes": got})
+                    os.replace(part, target)
+                finally:
+                    part.unlink(missing_ok=True)
+                self.files.append(str(target))
+        if lost:
+            self.note = telegram.TOO_BIG
 
     # --- yt-dlp -------------------------------------------------------
     def video_options(self, folder, log, prefix=""):
@@ -799,6 +833,11 @@ def preview_of(link, meta, image):
 
 def probe(url, settings) -> dict:
     """Ничего не скачивает, только узнаёт, что лежит по ссылке."""
+    post = telegram.post_of(url)
+    if post:
+        items, title, _ = telegram_post(post, settings)
+        return {"kind": "photo", "url": url, "title": title, "headers": {},
+                "items": [{"url": item["thumb"], "video": item["video"]} for item in items]}
     if playlist_of(url) or channel_of(url):
         try:
             return (probe_playlist if playlist_of(url) else probe_channel)(url, settings)
@@ -815,6 +854,26 @@ def probe(url, settings) -> dict:
         except Exception as exc:
             errors.append(str(exc))
     raise failure(" | ".join(errors))
+
+
+def open_url(settings):
+    """yt-dlp как простой качальщик: свои сертификаты и сетевые настройки."""
+    import yt_dlp
+    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": _Log(),
+                             "socket_timeout": 30})
+
+
+def telegram_post(post, settings):
+    from yt_dlp.networking import Request
+    try:
+        with open_url(settings) as ydl:
+            page = ydl.urlopen(Request(telegram.page_address(post))).read(3_000_000)
+    except Exception as exc:
+        raise failure(str(exc)) from None
+    try:
+        return telegram.read(page.decode("utf-8", "replace"), post)
+    except ValueError as exc:
+        raise Failure(str(exc)) from None
 
 
 def playlist_of(url):

@@ -148,6 +148,8 @@ class BridgePage(QWidget):
     closed = Signal()
     send = Signal(list, str)  # полученные файлы и куда их отнести
     reveal = Signal(str)
+    status = Signal(int)   # для значка: 0 моста нет, 1 ждёт телефон, 2 телефон на связи
+    arrived = Signal(str)  # файл прилетел, пока страница свёрнута
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -163,9 +165,11 @@ class BridgePage(QWidget):
         self.born = {}      # id полученного → доля прилёта
         self.crosses = []
         self.setFocusPolicy(Qt.ClickFocus)
-        self.close_btn = button("✕", "round", self.shut)
-        self.close_btn.setToolTip("Закрыть мост: код перестанет работать")
-        self.close_btn.setAccessibleName("Закрыть")
+        self.close_btn = button("✕", "round", self.tuck)
+        self.close_btn.setToolTip("Свернуть: мост продолжит работать")
+        self.close_btn.setAccessibleName("Свернуть")
+        self.end_btn = button("Отключить", "chip", self.shut)
+        self.end_btn.setToolTip("Разорвать мост: код перестанет работать")
         self.add_btn = button("+ Файлы", "soft", self.browse)
         self.code_btn = button("Показать код", "chip", self.flip_code)
         self.net_btn = button("Другой адрес", "chip", self.next_address)
@@ -179,7 +183,7 @@ class BridgePage(QWidget):
         self.chips = {key: button(title, "soft", lambda key=key: self.forward(key))
                       for key, title in ACTIONS}
         for item in (self.close_btn, self.add_btn, self.code_btn, self.net_btn, self.new_btn,
-                     self.allow_btn, self.folder_btn, *self.chips.values()):
+                     self.allow_btn, self.folder_btn, self.end_btn, *self.chips.values()):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
         self.timer = QTimer(self)
@@ -188,6 +192,7 @@ class BridgePage(QWidget):
 
     # --- жизнь моста ---
     counted = frozenset()
+    lamp = 0
     shown_at = 0.0
     # перетаскивание: сколько файлов несут (0 — никто), насколько проявлена подсказка
     carried, hover, drop_time = 0, 0.0, -9.0
@@ -287,11 +292,32 @@ class BridgePage(QWidget):
             self.hub.close()
             self.hub = None
 
+    def tuck(self):
+        """Убрать страницу с экрана; мост, код и файлы остаются."""
+        if self.isHidden():
+            return
+        self.carried = 0
+        self.hide()
+        if self.hub:
+            self.timer.start(250)  # следим за телефоном без лишних кадров
+        else:
+            self.timer.stop()
+        self.closed.emit()
+
     def shut(self):
+        """Разорвать мост совсем."""
+        shown = not self.isHidden()
         self.timer.stop()
         self.stop()
         self.hide()
-        self.closed.emit()
+        self.light(0)
+        if shown:
+            self.closed.emit()
+
+    def light(self, value):
+        if value != self.lamp:
+            self.lamp = value
+            self.status.emit(value)
 
     def add(self, paths):
         if self.hub:
@@ -364,6 +390,9 @@ class BridgePage(QWidget):
             self.state = "on"
         else:
             self.state = "wait"
+        self.light(0 if not self.hub or dead else 2 if self.shape["online"] else 1)
+        if dead and self.isHidden():
+            self.timer.stop()
         connected = self.state in ("on", "down", "up", "got") and not self.show_code
         self.bridged = min(1.0, max(0.0, self.bridged + (step if connected else -step) / .7))
         for event, items in (("phone.sent", shared), ("phone.received", got)):
@@ -372,6 +401,8 @@ class BridgePage(QWidget):
                     self.counted.add(item["id"])
                     stats.track(event)
                     now = time.monotonic()
+                    if event == "phone.received" and self.isHidden():
+                        self.arrived.emit(item["name"])
                     flow = self.flows.setdefault(item["id"], {
                         "up": event == "phone.received", "name": item["name"],
                         "strength": 0.0, "until": now + HOLD})  # быстрый файл тоже виден
@@ -439,6 +470,9 @@ class BridgePage(QWidget):
         w, h = self.width(), self.height()
         self.close_btn.setGeometry(w - 52, 46, 30, 30)
         alive = self.state not in ("none", "dead")
+        self.end_btn.setVisible(alive)
+        self.end_btn.adjustSize()
+        self.end_btn.move(EDGE, 48)
         left = self.column(False)
         self.add_btn.setVisible(alive and self.hover < .3)
         self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 46),
@@ -586,7 +620,8 @@ class BridgePage(QWidget):
             p.drawText(area.adjusted(16, 0, -16, -50), Qt.AlignCenter | Qt.TextWordWrap,
                        "Брось сюда файлы для телефона")
         seconds = int(self.hub.left()) if self.hub else 0
-        texts = [f"●  {self.ips[self.ip_at]}", f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
+        texts = [f"●  {self.ips[self.ip_at]}", "Мост открыт, пока работает программа" if self.hub and self.hub.phone
+                 else f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
         p.setFont(font(12, False))
         widths = [p.fontMetrics().horizontalAdvance(t) + 28 for t in texts]
         x = (w - sum(widths) - 10) / 2
@@ -873,6 +908,13 @@ class PhoneButton(QAbstractButton):
         self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip("Мост с телефоном: передать файлы по Wi-Fi")
         self.setAccessibleName("Мост с телефоном")
+        self.lamp = 0
+
+    def set_lamp(self, value):
+        self.lamp = value
+        self.setToolTip(("Мост с телефоном: передать файлы по Wi-Fi", "Мост открыт, ждёт телефон",
+                         "Мост открыт: телефон на связи")[value])
+        self.update()
 
     def paintEvent(self, _):
         p = painter(self)
@@ -885,3 +927,7 @@ class PhoneButton(QAbstractButton):
         p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawRoundedRect(QRectF(11.5, 8, 11, 18), 3.2, 3.2)
         p.drawLine(QPointF(15.5, 22.6), QPointF(18.5, 22.6))
+        if self.lamp:  # лампочка: зелёная, когда телефон на связи
+            p.setPen(QPen(QColor(T["bg"]), 1.5))
+            p.setBrush(QColor("#2FC57E" if self.lamp == 2 else T["ac"]))
+            p.drawEllipse(QPointF(24.5, 9), 4.2, 4.2)

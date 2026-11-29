@@ -412,6 +412,8 @@ class Window(QWidget):
         self.phone_btn.clicked.connect(lambda _=False: self.to_phone())
         self.phone_page = BridgePage(self)
         self.phone_page.closed.connect(self.bridge_closed)
+        self.phone_page.status.connect(self.phone_btn.set_lamp)
+        self.phone_page.arrived.connect(self.phone_arrived)
         self.phone_page.send.connect(self.from_phone)
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
         self.reveal = Reveal(self)
@@ -2425,7 +2427,7 @@ class Window(QWidget):
         if self.after.escape():
             return
         if not self.phone_page.isHidden():
-            return self.phone_page.shut()
+            return self.phone_page.tuck()
         if self.logout_veil:
             if not self.logout_veil.running:
                 self.logout_veil.dismiss()
@@ -2631,8 +2633,8 @@ class Window(QWidget):
         self.close_drawer()
         self.sheet.set_open(False)
         phone = batches.pop(shellmenu.PHONE, None)
-        if batches and not self.phone_page.isHidden():
-            self.phone_page.shut()
+        if batches:
+            self.phone_page.tuck()
         for section, paths in batches.items():
             if self.section_screen(section).state == "work":
                 self.set_section(section)
@@ -2941,8 +2943,15 @@ class Window(QWidget):
     def bridge_closed(self):
         self.setFocus()
 
+    def phone_arrived(self, name):
+        text = f"С телефона прилетел файл: {name}"
+        if self.tray and not self.isVisible():
+            self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
+        else:
+            self.notice(text)
+
     def from_phone(self, paths, where):
-        self.phone_page.shut()
+        self.phone_page.tuck()
         if self.state != "home":
             self.go_home()
         if where in ("convert", "compress"):
