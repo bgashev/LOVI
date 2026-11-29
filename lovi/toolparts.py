@@ -467,6 +467,7 @@ class Timeline(QWidget):
         self.length, self.a, self.b = 1.0, 0.0, 1.0
         self.frames, self.peaks, self.audio = [], [], False
         self.held, self.offset, self.locked = None, 0.0, False
+        self.head = None  # где сейчас играет прослушивание, секунды
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Границы фрагмента: стрелки двигают конец, с Shift начало")
@@ -474,6 +475,7 @@ class Timeline(QWidget):
     def reset(self, length, audio):
         self.length, self.a, self.b = max(length, self.LEAST), 0.0, max(length, self.LEAST)
         self.frames, self.peaks, self.audio = [], [], audio
+        self.head = None
         self.update()
 
     def track(self):
@@ -580,6 +582,13 @@ class Timeline(QWidget):
             p.drawRoundedRect(grip, 7, 7)
             p.setPen(QPen(QColor(T["on"]), 2, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(x, grip.center().y() - 7), QPointF(x, grip.center().y() + 7))
+        if self.head is not None:
+            x = self.x(self.head)
+            p.setPen(QPen(QColor(T["fg"]), 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x, area.top() + 4), QPointF(x, area.bottom() - 4))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawEllipse(QPointF(x, area.top() + 6), 4, 4)
 
 
 def pixmap_in(p, box, pix, radius=18):
@@ -700,7 +709,7 @@ class Dial(QWidget):
         super().__init__(parent)
         self.title, self.span, self.value, self.held = title, high, 0, False
         self.low = low
-        self.setFixedSize(158, 32)
+        self.setFixedSize(136, 32)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(title)

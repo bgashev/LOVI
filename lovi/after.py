@@ -433,7 +433,7 @@ class After(QObject):
         found = [task for task in window.tasks if task.status == "run"]
         found += [screen for screen in (window.converter, window.compressor)
                   if screen.state == "work"]
-        return found
+        return found + window.tools.working()  # и инструменты
 
     def remember(self, job):
         """Работа кончилась: не отмена ли это и куда положен результат."""
@@ -442,6 +442,8 @@ class After(QObject):
             finished, files = job.state == "done", [p for u in job.stage.units for p in u.outputs]
         elif job is window.compressor:
             finished, files = job.state == "done", [job.first_output()]
+        elif job in window.tools.pages.values():  # прерванное не оставляет ни файлов, ни ошибки
+            finished, files = bool(job.outputs or job.error), job.outputs
         else:
             finished, files = job.status in ("done", "error"), job.files
         if finished:
@@ -529,6 +531,10 @@ class After(QObject):
                     button = (screen.stage.cancel_btn if screen is window.converter
                               else screen.cancel_btn)
                     return self.beside(button) if button.isVisible() else None
+            page = window.tools.page
+            if window.tools.isVisible() and page is not None and page.work.running:
+                # на месте кнопки «Другой файл»: пока идёт работа, она спрятана
+                return QPoint(window.width() - 28, 75), "right"
             if window.peek:
                 return self.beside(window.peek.scene.cancel_btn)
             task = window.current if window.state == "sheet" else None

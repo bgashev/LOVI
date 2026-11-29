@@ -1,16 +1,19 @@
 """Раздел «Инструменты»: витрина из шести карточек и экран каждого инструмента."""
 import os
+import tempfile
 import threading
+import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
 from . import convert, pdfmaker, stats, toolwork
+from .compressor import Player
 from .parts import ActButton, font
 from .toolparts import (Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
-from .widgets import T, WINDOW, Segmented, animate, button, window_shape
+from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
 # ключ, название, подсказка, событие статистики
@@ -61,9 +64,13 @@ class Work(QObject):
         self.stop = threading.Event()
         self.running, self.share, self.thread = False, 0.0, None
         self.progress.connect(self._note)
+        self.finished.connect(self._end)  # первым: к этому мигу итог у экрана уже будет
 
     def _note(self, share, _):
         self.share = share
+
+    def _end(self, *_):
+        self.running = False
 
     def start(self, job):
         self.stop = threading.Event()
@@ -82,7 +89,6 @@ class Work(QObject):
                 error = "не хватило памяти"
             except Exception as problem:
                 error = pdfmaker.reason(problem)
-            self.running = False
             self.finished.emit(result, error, stopped)
 
         self.thread = threading.Thread(target=work, daemon=True)
@@ -567,6 +573,7 @@ class Loader(QObject):
     """Кадры и волна для дорожки: считаются в фоне, устаревшее отбрасывается."""
     info = Signal(int, object, str)
     frame = Signal(int, int, bytes)
+    sound = Signal(int, str, str)
     wave = Signal(int, object)
     edge = Signal(int, str, bytes)
 
@@ -817,11 +824,106 @@ class AudioTrim(Trimmer):
         self.mode = Segmented((("copy", "Как есть"), ("fade", "Плавные края")), "copy",
                               124, 32, True)
         self.mode.setParent(self)
-        self.mode.changed.connect(lambda _: self.fresh())
+        self.mode.changed.connect(lambda _: (self.hush(), self.fresh()))
+        self.player = Player()
+        self.listen = button("▶  Прослушать", "soft", self.toggle_play)
+        self.listen.setParent(self)
+        self.listen.setFixedSize(150, 32)
+        self.listen.setToolTip("Проиграть выбранный кусок (пробел)")
+        self.token, self.started, self.span_played = 0, 0.0, (0.0, 0.0)
+        self.temp = None
+        self.ticker = QTimer(self)
+        self.ticker.timeout.connect(self.tick_play)
+        self.loader.sound.connect(self.on_sound)
         self.refresh()
 
     def controls(self):
-        return [self.mode]
+        return [self.mode, self.listen]
+
+    # --- прослушивание ---
+    def playing(self):
+        return self.listen.text() != "▶  Прослушать"
+
+    def toggle_play(self):
+        if self.playing():
+            self.hush()
+            return
+        if not self.loaded() or self.work.running:
+            return
+        if not self.player.available():
+            self.box.say("На этом компьютере нечем проиграть звук")
+            return
+        self.token += 1
+        token, loader = self.token, self.loader
+        path, a, b, fade = self.path, self.line.a, self.line.b, self.mode.key() == "fade"
+        if not self.temp:
+            self.temp = tempfile.TemporaryDirectory(prefix="lovi-listen-")
+        target = os.path.join(self.temp.name, f"{token}.wav")
+        self.span_played = (a, b)
+        self.listen.setText("■  Готовлю…")
+
+        def load():
+            try:
+                toolwork.preview(path, a, b, target, fade)
+                loader.sound.emit(token, target, "")
+            except Exception as problem:
+                loader.sound.emit(token, "", str(problem))
+
+        threading.Thread(target=load, daemon=True).start()
+
+    def on_sound(self, token, path, error):
+        if token != self.token or not self.playing():
+            return
+        if error:
+            self.hush()
+            self.box.say(error[:1].upper() + error[1:])
+            return
+        self.player.play(path)
+        self.started = time.monotonic()
+        self.listen.setText("■  Стоп")
+        self.ticker.start(30)
+
+    def tick_play(self):
+        a, b = self.span_played
+        now = a + time.monotonic() - self.started
+        if now >= b:
+            self.hush()
+            return
+        self.line.head = now
+        self.line.update()
+
+    def hush(self):
+        if not self.playing():
+            return
+        self.token += 1
+        self.ticker.stop()
+        self.player.stop()
+        self.listen.setText("▶  Прослушать")
+        self.line.head = None
+        self.line.update()
+
+    def moved(self, end):
+        self.hush()
+        super().moved(end)
+
+    def forget(self):
+        self.hush()
+        super().forget()
+
+    def lock(self, on):
+        if on:
+            self.hush()
+        super().lock(on)
+
+    def hideEvent(self, event):
+        self.hush()
+        super().hideEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Space and self.loaded():
+            self.toggle_play()
+            return
+        super().keyPressEvent(event)
 
     def options(self):
         return False, self.mode.key() == "fade"
@@ -864,6 +966,11 @@ class Cutout(Page):
         self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
         for dial in (self.edge, self.soft):
             dial.changed.connect(lambda _: self.relook())
+        self.clean = button("Без каймы", "chipon", self.toggle_clean)
+        self.clean.setParent(self)
+        self.clean.setFixedSize(100, 32)
+        self.clean.setToolTip("Убирает с края цвет старого фона")
+        self.cleaning = True
         self.palette_ = Palette(self)
         self.palette_.picked.connect(self.color_picked)
         self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
@@ -881,12 +988,12 @@ class Cutout(Page):
         return [self.view, *many]
 
     def controls(self):
-        return [self.backs, self.edge, self.soft]
+        return [self.backs, self.edge, self.soft, self.clean]
 
     def refresh(self):
         super().refresh()
-        for dial in (self.edge, self.soft):
-            dial.setEnabled(bool(self.masks) and not self.work.running)
+        for item in (self.edge, self.soft, self.clean):
+            item.setEnabled(bool(self.masks) and not self.work.running)
         if not self.loaded():
             self.palette_.hide()
 
@@ -899,6 +1006,11 @@ class Cutout(Page):
         self.outputs, self.error = [], ""
         self.show_at(0 if first else self.index)
         self.refresh()
+
+    def toggle_clean(self):
+        self.cleaning = not self.cleaning
+        restyle(self.clean, "chipon" if self.cleaning else "chip")
+        self.relook()
 
     def ask(self, what):
         if what == "color":
@@ -935,7 +1047,8 @@ class Cutout(Page):
         self.later.start(40)
 
     def look(self):
-        return {"back": self.backs.value(), "edge": self.edge.value, "soft": self.soft.value}
+        return {"back": self.backs.value(), "edge": self.edge.value, "soft": self.soft.value,
+                "clean": self.cleaning}
 
     def show_at(self, index, reveal=False):
         if not self.paths:
@@ -958,7 +1071,8 @@ class Cutout(Page):
 
     def status(self):
         if not self.loaded():
-            return "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)"
+            return toolwork.unsupported() or (
+                "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)")
         name = os.path.basename(self.paths[self.index])
         count = f" · {self.index + 1} из {len(self.paths)}" if len(self.paths) > 1 else ""
         if not self.masks and not toolwork.model_ready():
@@ -972,6 +1086,9 @@ class Cutout(Page):
         return "Убрать фон" + many, True
 
     def job(self):
+        reason = toolwork.unsupported()
+        if reason:
+            raise toolwork.Failed(reason)
         paths, look = list(self.paths), self.look()
         folders = [self.folder(p) for p in paths]
         masks = self.masks

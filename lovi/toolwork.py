@@ -4,8 +4,10 @@
 в черновик и переименовывается только после успеха."""
 import hashlib
 import os
+import platform
 import re
 import subprocess
+import sys
 import urllib.request
 from array import array
 
@@ -213,6 +215,23 @@ def trim_plan(path, info, start, end, exact=False, fade=False):
     return out_ext, before, after + ["-c:a", *codec]
 
 
+def preview(path, start, end, target, fade=False):
+    """Выбранный кусок в WAV для прослушивания: его играет сама система."""
+    length = max(end - start, .2)
+    command = [convert.tool(), "-y", "-v", "error", "-nostdin", "-ss", f"{max(start, 0):.3f}",
+               "-t", f"{length:.3f}", "-i", path, "-map", "0:a:0", "-vn"]
+    if fade:
+        soft = min(1.0, length / 3)
+        command += ["-af", f"afade=t=in:d={soft:.2f},afade=t=out:st={length - soft:.2f}:"
+                           f"d={soft:.2f}"]
+    command += ["-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", target]
+    run = subprocess.run(command, capture_output=True, timeout=180,
+                         creationflags=convert.NO_WINDOW)
+    if run.returncode or not os.path.exists(target):
+        raise Failed("не получается прочитать звук")
+    return target
+
+
 def trim(path, start, end, folder, exact=False, fade=False, progress=_never, cancelled=_never):
     info = media_info(path)
     ext, before, after = trim_plan(path, info, start, end, exact, fade)
@@ -239,6 +258,19 @@ MODEL_SHA = "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a"
 MODEL_SIZE = 178648008
 SIDE = 1024
 _session = None
+
+
+def unsupported(system=None, release=None):
+    """Почему на этой системе фон не убрать, или "". Проверяется до загрузки нейросети."""
+    system = system or sys.platform
+    if system != "darwin":
+        return ""
+    release = release if release is not None else platform.mac_ver()[0]
+    major = release.split(".")[0]
+    # «10.16» так отвечают новые macOS программам, собранным по-старому
+    if major.isdigit() and int(major) < 14 and release != "10.16":
+        return f"Удаление фона работает на macOS 14 и новее, а здесь {release}"
+    return ""
 
 
 def model_path():
@@ -354,11 +386,40 @@ def load_picture(path, side=0):
     return image, profile
 
 
-def compose(image, mask, back="clear", edge=0, soft=0):
+def clean_edge(image, alpha):
+    """Убирает цветную кайму: полупрозрачным пикселям края возвращает цвет самого объекта,
+    взятый по соседству изнутри, вместо подмешанного цвета старого фона."""
+    import numpy
+    from PIL import Image, ImageFilter
+    small = image.convert("RGB")
+    small.thumbnail((SIDE, SIDE), Image.LANCZOS)
+    inside = alpha.resize(small.size, Image.BILINEAR)
+    sure = inside.point([255 if v >= 242 else 0 for v in range(256)])
+    sure = sure.filter(ImageFilter.MinFilter(5))  # без самой кромки: она уже подкрашена
+    if not sure.getbbox():
+        return image
+    only = Image.composite(small, Image.new("RGB", small.size), sure)
+    colors = numpy.asarray(small, dtype=numpy.float32).copy()
+    empty = numpy.ones(colors.shape[:2], bool)
+    for radius in (3, 10, 32):  # сначала ближайшие соседи, дальше всё шире
+        summed = numpy.asarray(only.filter(ImageFilter.GaussianBlur(radius)), numpy.float32)
+        weight = numpy.asarray(sure.filter(ImageFilter.GaussianBlur(radius)), numpy.float32) / 255
+        fill = empty & (weight > .04)
+        colors[fill] = summed[fill] / weight[fill][:, None]
+        empty &= ~fill
+    own = Image.fromarray(colors.clip(0, 255).astype(numpy.uint8), "RGB")
+    own = own.resize(image.size, Image.BILINEAR)
+    strength = alpha.point([min(round((255 - v) * 1.8), 255) for v in range(256)])
+    result = Image.composite(own, image.convert("RGB"), strength).convert("RGBA")
+    result.putalpha(image.getchannel("A"))
+    return result
+
+
+def compose(image, mask, back="clear", edge=0, soft=0, clean=False):
     """Накладывает маску и фон. back: clear, цвет («white», «#ff5c39») или «image:путь»."""
     from PIL import Image, ImageChops, ImageOps
     alpha = refine(mask, edge, soft).resize(image.size, Image.LANCZOS)
-    result = image.copy()
+    result = clean_edge(image, alpha) if clean else image.copy()
     result.putalpha(ImageChops.darker(image.getchannel("A"), alpha))  # прежняя прозрачность жива
     if back == "clear":
         return result
@@ -374,7 +435,8 @@ def compose(image, mask, back="clear", edge=0, soft=0):
     return base.convert("RGB")
 
 
-def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=0, masks=None):
+def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=0, masks=None,
+           clean=False):
     """Убирает фон и сохраняет результат. masks хранит найденные маски: смена фона и краёв
     после этого происходит без повторного запуска нейросети."""
     from PIL import Image
@@ -388,7 +450,7 @@ def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=
             masks[path] = mask
     if cancelled():
         raise Cancelled()
-    image = compose(image, mask, back, edge, soft)
+    image = compose(image, mask, back, edge, soft, clean)
     ext = "png" if back == "clear" else "jpg"
     part = draft(folder, ext)
     try:

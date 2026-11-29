@@ -99,6 +99,14 @@ class Cut(unittest.TestCase):
         self.assertGreater(len(peaks), 50)
         self.assertEqual(max(peaks), 1)
 
+    def test_preview_is_plain_wav(self):
+        import wave
+        target = os.path.join(self.folder, "п.wav")
+        toolwork.preview(self.video, 1, 3, target, fade=True)
+        with wave.open(target) as sound:
+            self.assertEqual((sound.getnchannels(), sound.getsampwidth()), (2, 2))
+            self.assertAlmostEqual(sound.getnframes() / sound.getframerate(), 2, delta=.2)
+
     def test_too_short(self):
         with self.assertRaises(toolwork.Failed):
             toolwork.trim(self.video, 3, 3.05, self.folder)
@@ -163,6 +171,31 @@ class Cutout(unittest.TestCase):
         self.assertTrue(0 < soft.getpixel((30, 50)) < 255)
         hard = toolwork.refine(soft, soft=-5)
         self.assertGreater(hard.getpixel((34, 50)), soft.getpixel((34, 50)) - 1)
+
+    def test_old_mac_is_told_before_download(self):
+        self.assertIn("macOS 14", toolwork.unsupported("darwin", "13.6.1"))
+        for system, release in (("darwin", "14.0"), ("darwin", "26.1"), ("darwin", "10.16"),
+                                ("darwin", ""), ("win32", "11")):
+            self.assertEqual(toolwork.unsupported(system, release), "", release)
+
+    def test_fringe_takes_object_color(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("нет numpy")
+        from PIL import ImageDraw, ImageFilter
+        shape = Image.new("L", (400, 400), 0)
+        ImageDraw.Draw(shape).ellipse((100, 100, 300, 300), fill=255)
+        shape = shape.filter(ImageFilter.GaussianBlur(4))
+        red = Image.new("RGBA", (400, 400), (220, 0, 0, 255))
+        photo = Image.composite(red, Image.new("RGBA", (400, 400), (0, 0, 230, 255)), shape)
+        before = toolwork.compose(photo, shape, "white")
+        after = toolwork.compose(photo, shape, "white", clean=True)
+        edge = (100, 200)  # самая кромка: наполовину синяя
+        self.assertLess(after.getpixel(edge)[2], before.getpixel(edge)[2] + 1)
+        self.assertGreater(after.getpixel(edge)[0] - after.getpixel(edge)[2], 20)
+        self.assertGreater(before.getpixel(edge)[2] - after.getpixel(edge)[2], 25)
+        self.assertEqual(after.getpixel((200, 200)), (220, 0, 0))
 
     def test_bad_download_is_removed(self):
         with mock.patch.dict(os.environ, {"LOVI_DATA": self.folder}):
