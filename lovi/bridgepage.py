@@ -1,9 +1,10 @@
 """Экран «Мост»: слева компьютер, справа телефон, посередине код, который становится мостом."""
 import math
 import os
+import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import bridge, stats
@@ -47,6 +48,44 @@ def weight(size):
 
 def ease(t):
     return 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2
+
+
+ALLOW = "Не открывается? Разрешить доступ"
+
+def draw_code(p, matrix, cell):
+    """Мягкий QR: соседние точки сливаются в капли, три «глаза» — скруглённые."""
+    count = len(matrix)
+    eyes = ((0, 0), (count - 7, 0), (0, count - 7))
+    ink = QColor("#1B1715")
+
+    def dark(col, row):
+        return (0 <= col < count and 0 <= row < count and matrix[row][col]
+                and not any(x <= col < x + 7 and y <= row < y + 7 for x, y in eyes))
+
+    shape = QPainterPath()
+    shape.setFillRule(Qt.WindingFill)
+    thick = cell * .86
+    gap = (cell - thick) / 2
+    for row in range(count):
+        for col in range(count):
+            if not dark(col, row):
+                continue
+            x, y = col * cell + gap, row * cell + gap
+            shape.addRoundedRect(QRectF(x, y, thick, thick), thick / 2, thick / 2)
+            if dark(col + 1, row):  # перемычки к соседям справа и снизу
+                shape.addRect(QRectF(x + thick / 2, y, cell, thick))
+            if dark(col, row + 1):
+                shape.addRect(QRectF(x, y + thick / 2, thick, cell))
+    p.fillPath(shape, ink)
+    for col, row in eyes:
+        at = QRectF(col * cell, row * cell, 7 * cell, 7 * cell)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(ink, cell))
+        p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2),
+                          2 * cell, 2 * cell)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#D8391C"))
+        p.drawRoundedRect(at.adjusted(2 * cell, 2 * cell, -2 * cell, -2 * cell), cell, cell)
 
 
 class Cross(QAbstractButton):
@@ -96,12 +135,16 @@ class BridgePage(QWidget):
         self.code_btn = button("Показать код", "chip", self.flip_code)
         self.net_btn = button("Другой адрес", "chip", self.next_address)
         self.net_btn.setToolTip("Если телефон не открывает страницу: у компьютера несколько сетей")
+        self.allow_btn = button(ALLOW, "chip", self.allow_access)
+        self.allow_btn.setToolTip("Пустая страница на телефоне: Windows не впускает его. "
+                                  "Появится запрос прав, нажми «Да»")
+        self.can_allow = sys.platform == "win32"
         self.new_btn = button("Новый код", "go", self.restart)
         self.folder_btn = button("Папка", "soft", self.open_folder)
         self.chips = {key: button(title, "soft", lambda key=key: self.forward(key))
                       for key, title in ACTIONS}
         for item in (self.close_btn, self.add_btn, self.code_btn, self.net_btn, self.new_btn,
-                     self.folder_btn, *self.chips.values()):
+                     self.allow_btn, self.folder_btn, *self.chips.values()):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
         self.timer = QTimer(self)
@@ -153,6 +196,13 @@ class BridgePage(QWidget):
         self.ip_at = 0
         self.launch(paths)
         self.tick()
+
+    def allow_access(self):
+        ok = bridge.allow_in_firewall()
+        self.allow_btn.setText("Готово: обнови страницу на телефоне" if ok else ALLOW)
+        if ok and self.hub:
+            self.hub.touch()
+        self.arrange()
 
     def next_address(self):
         paths = self.kept()
@@ -309,8 +359,13 @@ class BridgePage(QWidget):
         self.new_btn.move(int((w - self.new_btn.width()) / 2), int(middle.center().y()))
         self.net_btn.setVisible(alive and self.state == "wait" and len(self.ips) > 1)
         self.net_btn.adjustSize()
-        self.net_btn.move(int(middle.center().x() - self.net_btn.width() / 2),
-                          int(middle.bottom() - self.net_btn.height()))
+        self.allow_btn.setVisible(alive and self.state == "wait" and self.can_allow)
+        self.allow_btn.adjustSize()
+        row = [b for b in (self.allow_btn, self.net_btn) if not b.isHidden()]
+        x = middle.center().x() - (sum(b.width() for b in row) + 8 * (len(row) - 1)) / 2
+        for item in row:
+            item.move(int(x), int(middle.bottom() - item.height()))
+            x += item.width() + 8
         done = self.received()
         shown = [self.chips[key] for key, _ in ACTIONS
                  if any(self.fits(key, i["name"]) for i in done)]
@@ -474,12 +529,7 @@ class BridgePage(QWidget):
         count = len(self.matrix)
         cell = size / (count + 6)
         p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
-        p.setBrush(QColor("#1B1715"))
-        p.setRenderHint(QPainter.Antialiasing, False)
-        for row, line in enumerate(self.matrix):
-            for col, filled in enumerate(line):
-                if filled:
-                    p.drawRect(QRectF(col * cell, row * cell, cell + .4, cell + .4))
+        draw_code(p, self.matrix, cell)
         p.restore()
 
     def card(self, p, item, rect, incoming):

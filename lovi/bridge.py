@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import time
 import zipfile
@@ -47,6 +48,8 @@ def addresses():
 def rank(found):
     def order(ip):
         a, b = (int(x) for x in ip.split(".")[:2])
+        if ip.startswith("192.168.56."):  # виртуальная сеть VirtualBox, телефона там нет
+            return 4
         if a == 192 and b == 168:
             return 0
         if a == 10:
@@ -58,6 +61,26 @@ def rank(found):
     clean = [ip for ip in dict.fromkeys(found)
              if not ip.startswith(("127.", "0.", "169.254."))]
     return sorted(clean, key=order)  # сортировка устойчивая: выбор системы выше при равенстве
+
+
+RULE = "LOVI Studio Bridge"
+
+
+def firewall_command(program):
+    """Команда для cmd: убрать запреты этой программе и впустить к ней домашнюю сеть."""
+    rule = "netsh advfirewall firewall"
+    return (f'{rule} delete rule name=all dir=in program="{program}" & '
+            f'{rule} add rule name="{RULE}" dir=in action=allow program="{program}" '
+            'protocol=TCP profile=any remoteip=localsubnet enable=yes')
+
+
+def allow_in_firewall(program=None, run=None):
+    """Просит у Windows права и добавляет правило. False, если человек отказался."""
+    if run is None:
+        import ctypes
+        run = ctypes.windll.shell32.ShellExecuteW
+    command = "/c " + firewall_command(program or sys.executable)
+    return int(run(None, "runas", "cmd.exe", command, None, 0)) > 32
 
 
 def safe_name(name):

@@ -101,5 +101,21 @@ class BridgeTest(unittest.TestCase):
                          ["192.168.0.7", "10.1.1.1", "100.64.0.2"])
 
 
+class Firewall(unittest.TestCase):
+    def test_rule_is_narrow_and_asks_rights(self):
+        seen = []
+        program = r"C:\Users\Влад\LOVI\LOVI.exe"
+        self.assertTrue(bridge.allow_in_firewall(program, lambda *a: seen.append(a) or 42))
+        command = seen[0][3]
+        self.assertEqual(seen[0][1], "runas")
+        self.assertIn(f'program="{program}"', command)
+        self.assertIn("remoteip=localsubnet", command)
+        self.assertLess(command.index("delete rule"), command.index("add rule"))
+        self.assertFalse(bridge.allow_in_firewall(program, lambda *a: 5))
+
+    def test_virtualbox_goes_last(self):
+        self.assertEqual(bridge.rank(["192.168.56.1", "10.0.0.2"])[0], "10.0.0.2")
+
+
 if __name__ == "__main__":
     unittest.main()
