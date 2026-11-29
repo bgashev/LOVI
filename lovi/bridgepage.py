@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import bridge, stats
+from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
 from .toolparts import painter
 from .typeface import display
@@ -54,6 +55,7 @@ def ease(t):
 ALLOW = "Не открывается? Разрешить доступ"
 
 REVEAL = 1.2  # секунд на появление кода
+HOLD = 1.4    # столько поток виден даже у крошечного файла
 
 
 def spring(t):
@@ -156,6 +158,8 @@ class BridgePage(QWidget):
         self.bridged = 0.0  # 0 — виден код, 1 — на его месте мост
         self.show_code = False
         self.moves = {}     # id файла → доля пути на сторону телефона
+        self.flows = {}     # id файла → поток клеток между сторонами
+        self.landed = {}    # id файла → когда долетел (для вспышки)
         self.born = {}      # id полученного → доля прилёта
         self.crosses = []
         self.setFocusPolicy(Qt.ClickFocus)
@@ -208,6 +212,7 @@ class BridgePage(QWidget):
     def launch(self, paths=()):
         self.stop()
         self.moves, self.born = {}, {}
+        self.flows, self.landed = {}, {}
         self.bridged, self.show_code = 0.0, False
         if not self.ips:
             return
@@ -347,13 +352,36 @@ class BridgePage(QWidget):
                 if item["done"] and item["id"] not in self.counted:
                     self.counted.add(item["id"])
                     stats.track(event)
+                    now = time.monotonic()
+                    flow = self.flows.setdefault(item["id"], {
+                        "up": event == "phone.received", "name": item["name"],
+                        "strength": 0.0, "until": now + HOLD})  # быстрый файл тоже виден
+                    flow["until"] = max(flow["until"], now + .15)
         for item in shared:
             if item["done"] and not item["active"]:
                 self.moves[item["id"]] = min(1.0, self.moves.get(item["id"], 0.0) + step / .8)
         for item in got:
             self.born[item["id"]] = min(1.0, self.born.get(item["id"], 0.0) + step / .6)
+        self.stream(shared, got, step)
         self.arrange()
         self.update()
+
+    def stream(self, shared, got, step):
+        """Какие потоки клеток сейчас видны и насколько они разгорелись."""
+        now = time.monotonic()
+        busy = [(i, False) for i in shared if i["active"]]
+        busy += [(i, True) for i in got if not i["done"] and not i["failed"]]
+        live = set()
+        for item, up in busy:
+            live.add(item["id"])
+            self.flows.setdefault(item["id"], {"up": up, "name": item["name"],
+                                               "strength": 0.0, "until": now + HOLD})
+        for key, flow in list(self.flows.items()):
+            on = key in live or now < flow["until"]
+            flow["strength"] = min(1.0, max(0.0, flow["strength"] + (step if on else -step) * 3))
+            if not on and flow["strength"] <= 0:
+                del self.flows[key]
+                self.landed[key] = now
 
     # --- геометрия ---
     def column_width(self):
@@ -518,6 +546,9 @@ class BridgePage(QWidget):
             self.card(p, item, rect, incoming)
         for item, rect, incoming in flying:
             self.card(p, item, rect, incoming)
+        if not self.show_code:
+            self.paint_flows(p, left_rows + right_rows)
+        self.paint_flashes(p, left_rows + right_rows)
         for right, hidden, rows in ((False, left_hidden, left_rows),
                                     (True, right_hidden, right_rows)):
             if hidden:
@@ -557,18 +588,6 @@ class BridgePage(QWidget):
             reach = (b - a) / 2 * k
             p.setPen(QPen(QColor(T["line"]), 2))
             p.drawLine(QPointF(centre.x() - reach, y), QPointF(centre.x() + reach, y))
-            if self.state in ("down", "up"):
-                path = QPainterPath(QPointF(a + 6, y))
-                path.cubicTo(a + (b - a) * .35, y - 70, a + (b - a) * .65, y + 70, b - 6, y)
-                p.setPen(Qt.NoPen)
-                for n in range(9):
-                    at = (self.clock * .85 + n / 9) % 1
-                    if self.state == "up":
-                        at = 1 - at
-                    dot = QColor(T["ac"])
-                    dot.setAlphaF(math.sin(at * math.pi) ** .6)
-                    p.setBrush(dot)
-                    p.drawEllipse(path.pointAtPercent(at), 5, 5)
         if k >= 1 or not self.matrix:
             return
         p.save()
@@ -584,6 +603,80 @@ class BridgePage(QWidget):
         p.translate(box.x() + 3 * cell, box.y() + 3 * cell)
         draw_code(p, self.matrix, cell, born)
         p.restore()
+
+    def paint_flows(self, p, rows):
+        """Клетки летят между файлом и телефоном, переворачиваясь и меняя цвет, как
+        в конвертере и компрессоре."""
+        places = {item["id"]: rect for item, rect, _ in rows}
+        phone = self.column(True)
+        shown = [(k, f) for k, f in self.flows.items() if f["strength"] > .02][-3:]
+        p.save()
+        p.setPen(Qt.NoPen)
+        for number, (key, flow) in enumerate(shown):
+            card = places.get(key)
+            if card is None:
+                card = QRectF(self.column(False).x() + 10, phone.center().y() - 30,
+                              self.column_width() - 20, ROW - 8)
+            strength = flow["strength"]
+            first = QColor(KINDS[kind_of(flow["name"])])
+            y = card.center().y()
+            home = QPointF(card.right() - 6, y)
+            away = QPointF(phone.x() + 8, phone.center().y() - 22)
+            start, end = (away, home) if flow["up"] else (home, away)
+            glow(p, start.x(), start.y(), 90, first, .14 * strength)
+            glow(p, end.x(), end.y(), 90, "ac", .14 * strength)
+            count = max(16, 40 // len(shown))
+            for i in range(count):
+                phase = self.clock * .55 + i / count + number * .31
+                u, turn = frac(phase), math.floor(phase)
+
+                def rnd(j, i=i, turn=turn, number=number):
+                    return noise(i * 13 + turn * 7 + number * 29 + j)
+
+                spread_a = 70 if flow["up"] else 34
+                spread_b = 34 if flow["up"] else 70
+                sx, sy = start.x() - rnd(1) * 8, start.y() + (rnd(2) - .5) * spread_a
+                ex, ey = end.x() + rnd(3) * 8, end.y() + (rnd(4) - .5) * spread_b
+                lift = (rnd(5) - .5) * 150 * strength
+                for lag, alpha in ((.07, .16), (.035, .34), (0, 1.0)):
+                    q = u - lag
+                    if q < 0:
+                        continue
+                    e, arc = ease(q), math.sin(q * math.pi)
+                    x = mix(sx, ex, e)
+                    yy = mix(sy, ey, e) + arc * lift
+                    size = (8 + arc * (6 + rnd(6) * 8)) * clamp((1 - q) * 9, .25, 1)
+                    flip = math.cos(e * math.pi * 3)
+                    tone = blend(first if i % 4 else "ac", "ac", smooth((q - .22) / .56))
+                    tone.setAlphaF(clamp(alpha * min(1, q * 9) * strength))
+                    tile(p, x, yy, size, tone, (rnd(7) - .5) * 2.4 * arc, max(.08, abs(flip)))
+        p.restore()
+
+    def paint_flashes(self, p, rows):
+        """Вспышка вокруг файла, который долетел."""
+        now = time.monotonic()
+        for item, rect, _ in rows:
+            since = now - self.landed.get(item["id"], -9)
+            if not 0 <= since < .7:
+                continue
+            k = since / .7
+            p.save()
+            p.setBrush(Qt.NoBrush)
+            ring = QColor(T["ac"])
+            ring.setAlphaF(1 - k)
+            p.setPen(QPen(ring, 2.5))
+            p.drawRoundedRect(rect.adjusted(-k * 14, -k * 10, k * 14, k * 10),
+                              14 + k * 10, 14 + k * 10)
+            p.setPen(Qt.NoPen)
+            p.setBrush(ring)
+            for i in range(14):
+                a = i / 14 * 7
+                far = 20 + (1 - (1 - k) ** 3) * (50 + noise(i) * 40)
+                dot = 7 * (1 - k)
+                p.drawEllipse(QRectF(rect.center().x() + math.cos(a) * far * 1.7 - dot / 2,
+                                     rect.center().y() + math.sin(a) * far * .7 - dot / 2,
+                                     dot, dot))
+            p.restore()
 
     def paint_phone(self, p, area, device, browser):
         """Бледный телефон на пустой стороне и подпись, кто на связи."""
@@ -632,6 +725,20 @@ class BridgePage(QWidget):
         p.setBrush(QColor(T["card"]))
         p.setPen(QPen(QColor(T["ok"] if done else T["line"]), 1.2))
         p.drawRoundedRect(rect, 14, 14)
+        running = not done and (item.get("active") or incoming)
+        if running and share > 0:  # карточка наполняется, по переднему краю бежит волна
+            edge = QPainterPath()
+            edge.addRoundedRect(rect, 14, 14)
+            front = rect.x() + rect.width() * share
+            wave = QPainterPath(QPointF(rect.x() - 2, rect.y()))
+            for j in range(13):
+                swing = math.sin(j * .7 + self.clock * 3.2) * 5
+                wave.lineTo(front + swing, rect.y() + rect.height() * j / 12)
+            wave.lineTo(rect.x() - 2, rect.bottom())
+            wave.closeSubpath()
+            fill = QColor(T["ac"])
+            fill.setAlpha(62)
+            p.fillPath(wave.intersected(edge), fill)
         kind = kind_of(item["name"])
         mark = QRectF(rect.x() + 8, rect.y() + 8, rect.height() - 16, rect.height() - 16)
         p.setPen(Qt.NoPen)
@@ -648,15 +755,8 @@ class BridgePage(QWidget):
                    p.fontMetrics().elidedText(item["name"], Qt.ElideMiddle, int(wide)))
         p.setFont(font(11, False))
         p.setPen(QColor(T["mu"]))
-        running = not done and (item.get("active") or incoming)
         note = f"{int(share * 100)}% из {weight(item['size'])}" if running else weight(item["size"])
         p.drawText(QRectF(x, rect.y() + 26, wide, 16), Qt.AlignLeft | Qt.AlignVCenter, note)
-        if running and share > 0:
-            clip = QPainterPath()
-            clip.addRoundedRect(rect, 14, 14)
-            p.setClipPath(clip)
-            p.fillRect(QRectF(rect.x(), rect.bottom() - 3, rect.width() * share, 3),
-                       QColor(T["ac"]))
         p.restore()
 
     def keyPressEvent(self, event):
