@@ -13,7 +13,7 @@ from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
 from .toolparts import painter
 from .typeface import display
-from .widgets import T, button
+from .widgets import T, WINDOW, button, window_shape
 
 EDGE, TOP, ROW = 26, 150, 58
 KINDS = {"photo": "#E0803A", "video": "#7B5CFF", "audio": "#2FA58F", "pdf": "#D9534F",
@@ -512,7 +512,8 @@ class BridgePage(QWidget):
     # --- рисование ---
     def paintEvent(self, _):
         p = painter(self)
-        p.fillRect(self.rect(), QColor(T["bg"]))
+        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         w, h = self.width(), self.height()
         title, note = WORDS.get(self.state, WORDS["none"])
         title = title.format(phone=self.shape.get("phone") or "Телефон")
