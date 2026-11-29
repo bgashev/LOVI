@@ -578,7 +578,7 @@ class BridgePage(QWidget):
                 p.setPen(QColor(T["mu"]))
                 p.drawText(QRectF(area.x(), area.y() + 10 + len(rows) * ROW, area.width(), 30),
                            Qt.AlignCenter, f"и ещё {hidden}")
-        if not left_rows:
+        if not left_rows and self.hover < .3:
             area = self.column(False)
             p.setFont(font(12, False))
             p.setPen(QColor(T["mu"]))
