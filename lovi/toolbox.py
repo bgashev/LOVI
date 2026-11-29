@@ -2480,9 +2480,6 @@ class Toolbox(QWidget):
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
         self.picking = None  # пока выбирают нижние три: список ключей по местам
-        self.pin_btn = button("Мои три внизу", "soft", lambda: self.pin_mode(self.picking is None))
-        self.pin_btn.setToolTip("Выбрать, что будет в нижней капсуле")
-        self.pin_btn.setParent(self)
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
         self.quiet.timeout.connect(lambda: self.say(""))
@@ -2514,9 +2511,7 @@ class Toolbox(QWidget):
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
             self.host.set_pins((self.picking + spare)[:3])
             self.picking, self.message = None, ""
-        self.pin_btn.setText("Готово" if on else "Мои три внизу")
-        restyle(self.pin_btn, "acc" if on else "soft")
-        self.place_pin_btn()
+        self.host.island.set_editing(on)
         self.show_pins()
 
     def pick_pin(self, key):
@@ -2540,10 +2535,6 @@ class Toolbox(QWidget):
             card.update()
         self.update()
 
-    def place_pin_btn(self):
-        self.pin_btn.adjustSize()
-        self.pin_btn.move(SIDE, 76)
-
     def open(self, key):
         self.pin_mode(False)
         page = self.screen(key)
@@ -2557,7 +2548,6 @@ class Toolbox(QWidget):
         self.page = page
         for card in self.cards:
             card.hide()
-        self.pin_btn.hide()
         page.setGeometry(self.rect())
         page.show()
         page.refresh()
@@ -2580,7 +2570,6 @@ class Toolbox(QWidget):
         for card in self.cards:
             card.dim = False
             card.show()
-        self.pin_btn.show()
         self.arrange()
         self.setFocus()
         self.update()
@@ -2711,7 +2700,6 @@ class Toolbox(QWidget):
 
     def resizeEvent(self, _):
         self.arrange()
-        self.place_pin_btn()
         for page in self.pages.values():
             page.setGeometry(self.rect())
 

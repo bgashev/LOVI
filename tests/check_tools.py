@@ -48,11 +48,13 @@ for key in PAGES:
 assert not errors, errors
 
 cards = {card.key: card for card in tools.cards}
-tools.pin_btn.click()
+w.island.choose(4)
+wait(400)
 for key in ("convert", "voice", "compress", "order"):
     cards[key].click()
 assert tools.picking == ["loader", "voice", "order"], tools.picking
-tools.pin_btn.click()
+w.island.choose(4)
+wait(400)
 assert w.settings["pins"] == ["loader", "voice", "order"]
 w.island.choose(1)
 wait(900)

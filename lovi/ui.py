@@ -398,6 +398,7 @@ class Window(QWidget):
         self.portal = Portal(self, round_path)
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
+        self.island.edit.connect(self.edit_pins)
         self.tools.moved.connect(self.mark_island)
         self.theme_drop, self.drop_from = None, None
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
@@ -829,6 +830,15 @@ class Window(QWidget):
         else:
             self.set_section(TOOLS)
             self.tools.open(key)
+
+    def edit_pins(self):
+        """Карандаш в капсуле: выбрать свои три пункта на витрине (повторно — готово)."""
+        if self.tools.picking is not None:
+            return self.tools.pin_mode(False)
+        self.set_section(TOOLS)
+        if self.tools.page or self.tools.waiting:
+            self.tools.back(False)
+        self.tools.pin_mode(True)
 
     def pick_slot(self, slot):
         if slot != TOOLS:
