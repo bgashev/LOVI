@@ -5,4 +5,6 @@ imageio-ffmpeg
 Pillow>=11.3
 pi-heif
 pikepdf
+numpy
+onnxruntime
 deno

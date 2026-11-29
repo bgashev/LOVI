@@ -153,6 +153,31 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(result.error)
         return f"{source.size} -> {result.size}"
 
+    def tools():  # «Инструменты»: нейросеть запускается, PDF собирается, FFmpeg режет
+        import base64
+        import numpy
+        import onnxruntime
+        import pikepdf
+        from . import toolwork
+        tiny = base64.b64decode("CAg6NQoOCgF4CgF4EgF5IgNBZGQSAXRaDwoBeBIKCggIARIECgIIAmIPCgF5EgoKCAgBEgQKAggCQgQKABAN")  # складывает число с самим собой
+        net = onnxruntime.InferenceSession(tiny, providers=["CPUExecutionProvider"])
+        if list(net.run(None, {"x": numpy.ones(2, numpy.float32)})[0]) != [2, 2]:
+            raise RuntimeError("нейросеть считает неверно")
+        folder = tempfile.mkdtemp(prefix="lovi-tools-")
+        paper = os.path.join(folder, "a.pdf")
+        document = pikepdf.Pdf.new()
+        for _ in range(3):
+            document.add_blank_page()
+        document.save(paper)
+        if toolwork.page_count(toolwork.build_pdf([(paper, 2, 1), (paper, 0, 0)], folder, "b")) != 2:
+            raise RuntimeError("PDF собрался не так")
+        sound = os.path.join(folder, "s.mp3")
+        subprocess.run([engine.ffmpeg_path(), "-y", "-v", "error", "-f", "lavfi", "-i", "sine=d=3",
+                        sound], check=True, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        toolwork.trim(sound, .5, 2, folder, fade=True)
+        return "onnxruntime " + onnxruntime.__version__
+
     def fonts():  # свои шрифты доехали до установленной программы
         from . import typeface
         found = typeface.load()
@@ -179,6 +204,7 @@ def run_selftest(report_path) -> int:
     check("probe", probe_child)
     check("window", window)
     check("fonts", fonts)
+    check("tools", tools)
     check("compress_video", video)
     check("compress", squeeze)  # после окна: нужен запущенный Qt
     check("https", https)

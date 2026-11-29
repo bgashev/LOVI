@@ -23,7 +23,6 @@ LOADER, CONVERTER, COMPRESSOR, TOOLS = range(4)
 NAMES = ("Загрузчик", "Конвертер", "Компрессор", "Инструменты")
 GLYPHS = ("down", "swap", "pack", "tools")
 COUNT = len(NAMES)
-TAG, TAGGED = "скоро", {TOOLS: 44}  # метка у раздела в разработке и место под неё
 DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1)  # ширина точек в покое
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
@@ -114,7 +113,7 @@ class Island(QWidget):
         self.area = (parent.width(), parent.height(), 1.0)
         measure = QFontMetricsF(font(13))
         self.words = [measure.horizontalAdvance(name) for name in NAMES]
-        self.widths = [round(word + 25 + 32 + TAGGED.get(i, 0))
+        self.widths = [round(word + 25 + 32)
                        for i, word in enumerate(self.words)]
         self.wide = sum(self.widths) + (COUNT - 1) * GAP + 2 * EDGE
         self.spread = Spring(0, 260, 22)         # раскрытие
@@ -472,12 +471,8 @@ class Island(QWidget):
 
         def captions(name):
             for i in range(COUNT):
-                extra = TAGGED.get(i, 0)
-                center = self.item_rect(i).center() + QPointF(-extra / 2, (1 - shown) * 5)
+                center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
                 self.caption(p, center, GLYPHS[i], NAMES[i], faded(name, shown))
-                if extra:  # метка «скоро»: на пилюле тёмная, в стороне оранжевая
-                    self.tag(p, QPointF(center.x() + (25 + self.words[i]) / 2 + 7, center.y()),
-                             "on" if name == "on" else "ac", shown)
 
         captions("bg")
         p.save()
@@ -489,15 +484,6 @@ class Island(QWidget):
         p.drawPath(clip)
         captions("on")
         p.restore()
-
-    def tag(self, p, left, name, alpha):
-        box = QRectF(left.x(), left.y() - 8.5, TAGGED[TOOLS] - 4, 17)
-        p.setPen(Qt.NoPen)
-        p.setBrush(faded(name, alpha))
-        p.drawRoundedRect(box, 8.5, 8.5)
-        p.setFont(font(10))
-        p.setPen(faded("ac" if name == "on" else "on", alpha))
-        p.drawText(box, Qt.AlignCenter, TAG)
 
     def caption(self, p, center, kind, text, color, size=18.0):
         """Значок и подпись одной группой по центру."""

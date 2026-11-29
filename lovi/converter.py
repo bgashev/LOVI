@@ -13,6 +13,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen)
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
+from . import stats
 from . import convert, farewell, pdfmaker
 from .lighttable import Table, Weigh, Weigher
 from .parts import font
@@ -1309,6 +1310,8 @@ class Converter(QWidget):
             unit.seconds, unit.error = value.seconds, value.error
             unit.outputs, unit.lost = value.outputs, len(value.skipped)
             unit.state = "fail" if value.error else "done"
+            stats.track("convert.fail" if value.error else "convert." + stats.kind_of(
+                value.outputs))
             unit.new_size = sum(os.path.getsize(x) for x in value.outputs if os.path.isfile(x))
             if value.outputs:
                 unit.new_name = os.path.basename(value.outputs[0])

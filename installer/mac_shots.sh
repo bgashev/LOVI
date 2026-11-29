@@ -1,6 +1,8 @@
 #!/bin/bash
 # Снимок запущенной программы и экранов из исходников: печатаются в журнал сборки.
 set -uo pipefail
+launchctl setenv LOVI_NO_STATS 1 || true  # сборочная машина не попадает в статистику
+export LOVI_NO_STATS=1
 mkdir -p shots
 pgrep -x LOVI >/dev/null || open /Applications/LOVI.app
 sleep 12

@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QCursor, QFontMetricsF, QImage, QPainter, QPa
                            QPixmap)
 from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
 
+from . import stats
 from .clip import MAC, PAD
 from .parts import font
 from .widgets import T, animate
@@ -178,6 +179,7 @@ class ShotCard(QWidget):
             self.error = "Не удалось сохранить. Выбери другую папку или формат"
         else:
             self.saved, self.error = str(target), ""
+            stats.track("shot." + self.kind)
         self.left = LIFE
         self.update()
 

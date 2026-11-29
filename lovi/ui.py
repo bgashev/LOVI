@@ -9,6 +9,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from urllib.parse import urlparse
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
@@ -32,7 +33,8 @@ from .peek import Peek
 from .after import After
 from .portal import Portal
 from .shot import ShotCard
-from .toolsoon import ToolsSoon
+from . import stats
+from .toolbox import Toolbox
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
@@ -96,6 +98,29 @@ def audio_title(quality):
     return dict(engine.AUDIO_FORMATS)[name] + tail
 
 
+def download_kind(quality, playlist, cut):
+    if cut:
+        return "download.fragment"
+    if playlist:
+        return "download.playlist"
+    for start, kind in (("thumb", "cover"), ("photos", "photo"), ("audio", "audio"),
+                        ("mp3", "audio"), ("m4a", "audio"), ("opus", "audio"), ("flac", "audio"),
+                        ("wav", "audio"), ("sub:", "subs")):
+        if quality.startswith(start):
+            return "download." + kind
+    return "download.video"
+
+
+def source_of(url):
+    """Только название крупной площадки: сама ссылка никуда не уходит."""
+    host = (urlparse(url).hostname or "").lower()
+    for name, tails in (("youtube", ("youtube.com", "youtu.be")), ("instagram", ("instagram.com",)),
+                        ("tiktok", ("tiktok.com",)), ("vk", ("vk.com", "vk.ru", "vkvideo.ru"))):
+        if any(host == t or host.endswith("." + t) for t in tails):
+            return name
+    return "other"
+
+
 class Task(QObject):
     """Одна загрузка. Живёт своей жизнью, даже если окно действий закрыто."""
     changed = Signal()
@@ -151,6 +176,8 @@ class Task(QObject):
         job = engine.Job(self.url, quality, settings, self._progress.emit, items, self.playlist,
                          self.cut)
         self.job = job
+        stats.track(download_kind(quality, bool(self.playlist), bool(self.cut)))
+        stats.track("source." + source_of(self.url))
 
         def work():
             try:
@@ -195,6 +222,7 @@ class Task(QObject):
         if self.status != "run":  # уже отменена
             return
         self.status, self.files, self.message = status, files, message
+        stats.track({"done": "download.done", "error": "download.fail"}.get(status, ""))
         self.size = total_size(files)
         self.changed.emit()
 
@@ -288,6 +316,11 @@ class CatchCover:
             self.window.fill_drawer()
 
 
+def stats_note(on):
+    return (f"Без ссылок и имён файлов · номер {stats.short_id()}" if on else
+            "Выключена, прошлые данные будут удалены")
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -350,7 +383,7 @@ class Window(QWidget):
         self.compressor = Compressor(self, self.settings, self.set_option)
         self.compressor.emptied.connect(self.show_sections)
         self.compressor.busy.connect(self.show_sections)
-        self.tools = ToolsSoon(self)
+        self.tools = Toolbox(self)
         self.island = Island(self)
         self.portal = Portal(self, round_path)
         self.island.picked.connect(self.set_section)
@@ -695,6 +728,7 @@ class Window(QWidget):
         if self.state != "home":
             self.go_home()
         self.section = index
+        stats.track("section." + ("loader", "converter", "compressor", "tools")[index])
         halt(self.form_anim)
         curve = QEasingCurve(QEasingCurve.OutBack)
 
@@ -2296,6 +2330,9 @@ class Window(QWidget):
             self.close_drawer()
         elif self.peek:
             self.close_peek()
+        elif self.state == "home" and self.section == TOOLS and (self.tools.page
+                                                                or self.tools.waiting):
+            self.tools.back()
         elif self.state == "home" and self.section:
             self.set_section(LOADER)
         else:
@@ -2400,6 +2437,8 @@ class Window(QWidget):
                 units = getattr(screen, stage).units
                 groups.append((word, [1.0 if u.state in ("done", "fail") else u.progress
                                       for u in units]))
+        if self.tools.working():
+            groups.append(("Обрабатываю", self.tools.status()))
         parts = [part for _, group in groups for part in group]
         if not parts:
             return None
@@ -2407,11 +2446,31 @@ class Window(QWidget):
         count = f" {len(parts)}" if len(parts) > 1 else ""
         return word + count, sum(parts) / len(parts)
 
+    def start_stats(self):
+        """Отправка статистики: вскоре после запуска, дальше раз в четверть часа."""
+        self.stats_timer = QTimer(self)
+        self.stats_timer.timeout.connect(stats.flush_soon)
+        self.stats_timer.start(stats.EVERY)
+        QTimer.singleShot(8000, stats.flush_soon)
+        QTimer.singleShot(5000, self.tell_stats)
+
+    def tell_stats(self):
+        if self.isVisible() and stats.first_notice():
+            self.after.toast.tell("none", "Шлю анонимную статистику. Выключить: Настройки → Свежесть",
+                                  9)
+
+    def set_stats(self, on):
+        stats.set_enabled(on)
+        self.stats_switch.set_note(stats_note(on))
+        stats.flush_soon()
+
     def stop_all(self):
+        stats.track("app.stop_all")
         for task in self.tasks:
             task.stop()
         self.converter.cancel()
         self.compressor.cancel()
+        self.tools.cancel()
 
     # --- скриншот из буфера -----------------------------------------------
     def set_shots(self, on):
@@ -2423,6 +2482,7 @@ class Window(QWidget):
 
     def offer_shot(self, image):
         if self.card and not self.installing:
+            stats.track("shot.offer")
             self.card.offer(image, self.settings["folder"],
                             self.settings.get("shot_format", "png"))
 
@@ -2494,6 +2554,7 @@ class Window(QWidget):
             app.quit()
 
     def offer_link(self, url):
+        stats.track("clip.offer")
         if self.missing or self.updating() or self.installing:
             return
         if self.drop.state == "load":  # прошлая ещё качается: она уже в «Улове»
@@ -2536,6 +2597,7 @@ class Window(QWidget):
                 CatchCover(self, self.drop_task).load(data)
 
     def drop_download(self, quality, items, title):
+        stats.track("clip.accept")
         info = self.drop_info
         url = info["url"]
         task = next((t for t in self.tasks
@@ -2932,6 +2994,10 @@ class Window(QWidget):
         page.addLayout(row(self.app_btn))
         self.app_label = note("")
         page.addWidget(self.app_label)
+        self.stats_switch = clip.Toggle("Анонимная статистика", stats_note(stats.enabled()),
+                                        stats.enabled())
+        self.stats_switch.toggled.connect(self.set_stats)
+        page.addWidget(self.stats_switch, 0, Qt.AlignLeft)
         self.sheet.resize(self.size())
 
     def set_option(self, key, value):
@@ -3241,6 +3307,8 @@ class Window(QWidget):
         self.show_update(value)
 
     def install_update(self):
+        stats.track("app.update")
+        stats.flush_soon()
         if (self.installing or self.updating() or self.converter.state == "work"
                 or self.compressor.state == "work"
                 or any(t.status == "run" for t in self.tasks)):
@@ -3305,7 +3373,13 @@ class Window(QWidget):
             self.island.set_hunt(False)
             if target is None:  # мимо целей: файл берёт открытый раздел
                 target = self.section
-            if target in (CONVERTER, COMPRESSOR):
+            if target == TOOLS:
+                stats.track("app.drop")
+                self.portal.close_()
+                self.set_section(TOOLS)
+                self.tools.take(files)
+            elif target in (CONVERTER, COMPRESSOR):
+                stats.track("app.drop")
                 self.take_files(target, files)
                 self.portal.swallow(target)
                 self.island.raise_()
@@ -3337,6 +3411,7 @@ class Window(QWidget):
             self.hide()
             self.tray.hint()
             return
+        self.tools.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
@@ -3494,6 +3569,18 @@ def run():
     app.lock = lock
     window = Window()
     window.ensure_server()
+    stats.track("launch")
+    stats.track("app.dark" if window.dark_now() else "app.light")
+    if wanted:
+        stats.track("app.explorer")
+    previous_hook = sys.excepthook
+
+    def count_crash(*info):
+        stats.track("app.crash")
+        previous_hook(*info)
+
+    sys.excepthook = count_crash
+    window.start_stats()
     if wanted:
         window.message(message)
     if MAC:  # Mac сам не ставит безрамочное окно по центру

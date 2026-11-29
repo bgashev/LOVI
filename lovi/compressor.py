@@ -16,6 +16,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
+from . import stats
 from . import compress, convert, pdfmaker
 from .converter import Choice, clock, files, natural, weight
 from .island import faded
@@ -1246,6 +1247,8 @@ class Compressor(QWidget):
             unit.new_name = os.path.basename(result.path)
             unit.error = result.error or ("" if result.path else "не сжалось")
             unit.state = "done" if result.path else "fail"
+            stats.track("compress." + stats.kind_of([result.path]) if result.path
+                        else "compress.fail")
         elif what == "end":
             self.state = "done"  # «Фильтр» доигрывает и показывает итог сам
             self.report.work_done()

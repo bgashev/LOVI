@@ -329,6 +329,11 @@ class Toggle(QAbstractButton):
         self.setAccessibleDescription(note)
         self.toggled.connect(self.slide)
 
+    def set_note(self, text):
+        self.note = text
+        self.setAccessibleDescription(text)
+        self.update()
+
     def slide(self, on):
         if self.anim:
             try:

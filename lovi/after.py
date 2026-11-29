@@ -17,6 +17,7 @@ from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, 
 from PySide6.QtGui import (QColor, QDesktopServices, QFontMetricsF, QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import stats
 from .compressor import Player
 from .parts import font
 from .widgets import T, animate
@@ -475,6 +476,8 @@ class After(QObject):
 
     # --- выполнение ---------------------------------------------------------
     def fire(self, key):
+        if key != "none":
+            stats.track("after." + key)
         if key in RISKY:
             self.window.wake()
             self.pending = key

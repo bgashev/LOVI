@@ -1,0 +1,698 @@
+"""Детали «Инструментов»: карточки, зона броска, плитки страниц, дорожка, «до и после»."""
+import math
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen,
+                           QPixmap, QTransform)
+from PySide6.QtWidgets import QAbstractButton, QWidget
+
+from .parts import font
+from .typeface import DISPLAY
+from .widgets import T, animate
+
+# значки в клетке 24×24
+LINES = {
+    "cutout": [[(3, 6), (3, 3), (6, 3)], [(18, 3), (21, 3), (21, 6)],
+               [(3, 11), (3, 13)], [(21, 11), (21, 13)]],
+    "video": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)],
+              [(10, 9), (15, 12), (10, 15), (10, 9)]],
+    "audio": [[(4, 10), (4, 14)], [(8, 6), (8, 18)], [(12, 9), (12, 15)],
+              [(16, 4), (16, 20)], [(20, 10), (20, 14)]],
+    "split": [[(7, 3), (17, 3), (17, 9), (7, 9), (7, 3)],
+              [(7, 15), (17, 15), (17, 21), (7, 21), (7, 15)],
+              [(3, 12), (6, 12)], [(10, 12), (14, 12)], [(18, 12), (21, 12)]],
+    "join": [[(4, 11), (4, 4), (11, 4)], [(20, 4), (13, 4)], [(12, 7), (12, 17)],
+             [(8, 15), (12, 19), (16, 15)]],
+    "order": [[(18, 3), (18, 8), (13, 8)]],
+}
+
+
+def icon_path(kind):
+    path = QPainterPath()
+    for line in LINES[kind]:
+        path.moveTo(*line[0])
+        for point in line[1:]:
+            path.lineTo(*point)
+    if kind == "cutout":  # человек в рамке
+        path.addEllipse(QPointF(12, 8.5), 3, 3)
+        path.moveTo(6.5, 20)
+        path.cubicTo(6.5, 12.5, 17.5, 12.5, 17.5, 20)
+    elif kind == "order":  # стрелка по кругу
+        box = QRectF(5, 5, 14, 14)
+        path.arcMoveTo(box, 0)
+        path.arcTo(box, 0, -315)
+    return path
+
+
+def draw_icon(p, kind, center, size, color, width=1.8):
+    p.save()
+    p.translate(center.x() - size / 2, center.y() - size / 2)
+    p.scale(size / 24, size / 24)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(color, width * 24 / size * 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPath(icon_path(kind))
+    p.restore()
+
+
+def heading(size):
+    face = font(size)
+    face.setFamily(DISPLAY)
+    face.setWeight(QFont.ExtraBold)
+    return face
+
+
+def painter(widget):
+    p = QPainter(widget)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                     | QPainter.SmoothPixmapTransform)
+    return p
+
+
+def stamp(seconds):
+    """«1:05.3»: время с десятыми."""
+    tenths = int(round(max(seconds, 0) * 10))
+    whole = tenths // 10
+    hours = f"{whole // 3600}:" if whole >= 3600 else ""
+    minutes = f"{whole % 3600 // 60:02d}" if hours else str(whole // 60)
+    return f"{hours}{minutes}:{whole % 60:02d}.{tenths % 10}"
+
+
+def read_stamp(text):
+    """Секунды из «90», «1:30», «1:02:03.5»; None, если это не время."""
+    parts = text.strip().replace(",", ".").split(":")
+    try:
+        if not 1 <= len(parts) <= 3:
+            return None
+        total = 0.0
+        for i, part in enumerate(parts):
+            if not part or not part.replace(".", "", 1 if i == len(parts) - 1 else 0).isdigit():
+                return None
+            total = total * 60 + float(part)
+        return total
+    except ValueError:
+        return None
+
+
+class Card(QAbstractButton):
+    """Плитка инструмента на витрине: приподнимается под мышью, значок подпрыгивает."""
+
+    def __init__(self, key, name, note, parent):
+        super().__init__(parent)
+        self.key, self.name, self.note = key, name, note
+        self.lift, self.anim, self.dim = 0.0, None, False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(f"{name}. {note}")
+        self.setAttribute(Qt.WA_Hover)
+
+    def go(self, goal):
+        if self.anim:
+            self.anim.stop()
+        self.anim = animate(self, float(self.lift), goal, 340, self._set, QEasingCurve.OutBack)
+        self.anim.destroyed.connect(self._forget)
+
+    def _forget(self, *_):
+        self.anim = None
+
+    def _set(self, value):
+        self.lift = value
+        self.update()
+
+    def enterEvent(self, _):
+        self.go(1.0)
+
+    def leaveEvent(self, _):
+        self.go(0.0)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        k = self.lift
+        box = QRectF(self.rect()).adjusted(3, 7, -3, -3).translated(0, -4 * k)
+        p.setOpacity(.38 if self.dim else 1)
+        p.setPen(QPen(QColor(T["ac"]), 2) if k > .05 or self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 24, 24)
+        middle = QPointF(box.center().x(), box.top() + box.height() * .34)
+        p.setPen(Qt.NoPen)
+        disc = QColor(T["ac"])
+        disc.setAlphaF(min(.12 + .88 * max(k, 0), 1))
+        p.setBrush(disc)
+        radius = 25 + 3 * k
+        p.drawEllipse(middle, radius, radius)
+        p.save()
+        p.translate(middle)
+        p.rotate(-8 * math.sin(min(max(k, 0), 1) * math.pi))
+        draw_icon(p, self.key, QPointF(), 28 + 3 * k, QColor(T["on" if k > .5 else "ac"]))
+        p.restore()
+        p.setFont(font(15))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(box.left(), box.top() + box.height() * .61, box.width(), 22),
+                   Qt.AlignCenter, self.name)
+        p.setFont(font(12, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(box.left(), box.top() + box.height() * .61 + 23, box.width(), 18),
+                   Qt.AlignCenter, self.note)
+
+
+class DropZone(QAbstractButton):
+    """Пустой инструмент: пунктирная рамка, сюда бросают или нажимают."""
+
+    def __init__(self, kind, title, parent):
+        super().__init__(parent)
+        self.kind, self.title = kind, title
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setAccessibleName(title + ". Нажми, чтобы выбрать")
+
+    def paintEvent(self, _):
+        p = painter(self)
+        hot = self.underMouse() or self.hasFocus()
+        box = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        p.setBrush(QColor(T["card"] if hot else T["bg"]))
+        pen = QPen(QColor(T["ac" if hot else "line"]), 2)
+        pen.setDashPattern([4, 4])
+        p.setPen(pen)
+        p.drawRoundedRect(box, 28, 28)
+        middle = box.center() - QPointF(0, 40)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(middle, 34, 34)
+        draw_icon(p, self.kind, middle, 36, QColor(T["on"]))
+        p.setFont(heading(19))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(0, middle.y() + 50, self.width(), 30), Qt.AlignCenter, self.title)
+        p.setFont(font(13, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(0, middle.y() + 82, self.width(), 22), Qt.AlignCenter,
+                   "или нажми, чтобы выбрать")
+
+
+class Tile:
+    def __init__(self, path, page, caption=""):
+        self.path, self.page, self.caption = path, page, caption
+        self.turn, self.on, self.group = 0, False, -1
+        self.pix = None  # QPixmap; None: ещё не нарисована
+        self.x = self.y = None  # где плитка сейчас: к своему месту она подъезжает
+
+
+CELL = QSize(124, 164)
+
+
+class Grid(QWidget):
+    """Плитки страниц или файлов: выбрать, перетащить, повернуть, убрать."""
+    changed = Signal()
+    wanted = Signal()  # нажали «добавить»
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.tiles, self.render = [], None
+        self.pick = self.move_ = self.turn = self.drop = self.add = False
+        self.scroll, self.over, self.locked, self.anchor = 0.0, -1, False, None
+        self.press, self.drag, self.point, self.grab = None, None, QPointF(), QPointF()
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.step)
+
+    def fill(self, tiles):
+        self.tiles, self.scroll, self.over, self.anchor = list(tiles), 0.0, -1, None
+        self.press = self.drag = None
+        self.wake()
+
+    # --- места ---
+    def columns(self):
+        return max(self.width() // CELL.width(), 1)
+
+    def goal(self, index):
+        columns = self.columns()
+        wide = self.width() / columns
+        return QPointF((index % columns + .5) * wide,
+                       index // columns * CELL.height() + CELL.height() / 2)
+
+    def room(self):
+        count = len(self.tiles) + int(self.add)
+        return max(math.ceil(count / self.columns()) * CELL.height() - self.height(), 0)
+
+    def scroll_to(self, value):
+        self.scroll = min(max(value, 0.0), float(self.room()))
+        self.wake()
+
+    def wake(self):
+        if not self.timer.isActive():
+            self.timer.start(16)
+        self.update()
+
+    def visible(self, index):
+        top = self.goal(index).y() - self.scroll
+        return -CELL.height() < top < self.height() + CELL.height()
+
+    def step(self):
+        busy = False
+        for i, tile in enumerate(self.tiles):
+            goal = self.goal(i)
+            if tile.x is None:
+                tile.x, tile.y = goal.x(), goal.y() + 26 + min(i, 18) * 7
+            dx, dy = goal.x() - tile.x, goal.y() - tile.y
+            if abs(dx) + abs(dy) > .6:
+                tile.x, tile.y, busy = tile.x + dx * .22, tile.y + dy * .22, True
+            else:
+                tile.x, tile.y = goal.x(), goal.y()
+        for i, tile in enumerate(self.tiles):  # по одной картинке за кадр
+            if tile.pix is None and self.render and self.visible(i):
+                tile.pix = self.render(tile) or QPixmap()
+                busy = True
+                break
+        self.update()
+        if not busy or not self.isVisible():
+            self.timer.stop()
+
+    def showEvent(self, _):
+        self.wake()
+
+    def resizeEvent(self, _):
+        self.scroll_to(self.scroll)
+
+    def at(self, point):
+        for i in range(len(self.tiles) + int(self.add)):
+            middle = self.goal(i) - QPointF(0, self.scroll)
+            if QRectF(middle.x() - 56, middle.y() - 76, 112, 152).contains(point):
+                return i
+        return -1
+
+    def buttons(self, index):
+        """Кружки на плитке под мышью: (что, центр)."""
+        middle = self.goal(index) - QPointF(0, self.scroll)
+        found = []
+        if self.drop:
+            found.append(("drop", middle + QPointF(42, -60)))
+        if self.turn:
+            found.append(("turn", middle + QPointF(-42, -60)))
+        return found
+
+    # --- действия ---
+    def choose(self, index, shift=False):
+        if shift and self.anchor is not None:
+            low, high = sorted((self.anchor, index))
+            state = self.tiles[self.anchor].on
+            for tile in self.tiles[low:high + 1]:
+                tile.on = state
+        else:
+            self.tiles[index].on = not self.tiles[index].on
+            self.anchor = index
+        self.changed.emit()
+        self.update()
+
+    def shift_tile(self, old, new):
+        new = min(max(new, 0), len(self.tiles) - 1)
+        if old != new:
+            self.tiles.insert(new, self.tiles.pop(old))
+            self.changed.emit()
+            self.wake()
+
+    def mousePressEvent(self, event):
+        if self.locked or event.button() != Qt.LeftButton:
+            return
+        point = event.position()
+        index = self.at(point)
+        if index < 0:
+            return
+        if index == len(self.tiles):
+            self.wanted.emit()
+            return
+        for what, center in self.buttons(index):
+            if (point - center).manhattanLength() < 22:
+                if what == "drop":
+                    del self.tiles[index]
+                    self.over = -1
+                else:
+                    self.tiles[index].turn = (self.tiles[index].turn + 1) % 4
+                self.changed.emit()
+                self.wake()
+                return
+        self.press = (index, point, bool(event.modifiers() & Qt.ShiftModifier))
+
+    def mouseMoveEvent(self, event):
+        point = event.position()
+        self.point = point
+        if self.press and self.move_ and not self.drag:
+            if (point - self.press[1]).manhattanLength() > 8:
+                self.drag = self.tiles[self.press[0]]
+                tile = self.goal(self.press[0]) - QPointF(0, self.scroll)
+                self.grab = tile - self.press[1]
+        if self.drag:
+            if point.y() < 30:
+                self.scroll_to(self.scroll - 14)
+            elif point.y() > self.height() - 30:
+                self.scroll_to(self.scroll + 14)
+            target = self.at(point)
+            old = self.tiles.index(self.drag)
+            if 0 <= target < len(self.tiles) and target != old:
+                self.shift_tile(old, target)
+            self.update()
+            return
+        over = self.at(point)
+        if over != self.over:
+            self.over = over
+            self.update()
+        self.setCursor(Qt.PointingHandCursor if over >= 0 and not self.locked else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, _):
+        if self.press and not self.drag and self.pick and self.press[0] < len(self.tiles):
+            self.choose(self.press[0], self.press[2])
+        self.press = self.drag = None
+        self.wake()
+
+    def leaveEvent(self, _):
+        self.over = -1
+        self.update()
+
+    def wheelEvent(self, event):
+        delta = event.pixelDelta().y() or event.angleDelta().y() * .8
+        self.scroll_to(self.scroll - delta)
+
+    # --- рисунок ---
+    def paintEvent(self, _):
+        p = painter(self)
+        if self.add:
+            middle = self.goal(len(self.tiles)) - QPointF(0, self.scroll)
+            box = QRectF(middle.x() - 52, middle.y() - 72, 104, 136)
+            hot = self.over == len(self.tiles)
+            pen = QPen(QColor(T["ac" if hot else "line"]), 2)
+            pen.setDashPattern([3, 3])
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 16, 16)
+            p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
+            c = box.center()
+            p.drawLine(c - QPointF(11, 0), c + QPointF(11, 0))
+            p.drawLine(c - QPointF(0, 11), c + QPointF(0, 11))
+        order = [t for t in self.tiles if t is not self.drag]
+        if self.drag:
+            order.append(self.drag)
+        for tile in order:
+            if tile.x is None:
+                continue
+            index = self.tiles.index(tile)
+            middle = QPointF(tile.x, tile.y - self.scroll)
+            if tile is self.drag:
+                middle = self.point + self.grab
+            if -CELL.height() < middle.y() < self.height() + CELL.height():
+                self.paint_tile(p, tile, index, middle)
+
+    def paint_tile(self, p, tile, index, middle):
+        hot = index == self.over and not self.locked
+        box = QRectF(middle.x() - 56, middle.y() - 76, 112, 152)
+        marked = tile.on or tile.group >= 0
+        p.setPen(QPen(QColor(T["ac"]), 2.5) if marked or tile is self.drag else
+                 QPen(QColor(T["line"]), 1) if hot else Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 16, 16)
+        area = QRectF(box.left() + 8, box.top() + 8, 96, 112)
+        pix = tile.pix
+        if pix and not pix.isNull():
+            if tile.turn:
+                pix = pix.transformed(QTransform().rotate(tile.turn * 90), Qt.SmoothTransformation)
+            k = min(area.width() / pix.width(), area.height() / pix.height())
+            w, h = pix.width() * k, pix.height() * k
+            page = QRectF(area.center().x() - w / 2, area.center().y() - h / 2, w, h)
+            p.drawPixmap(page, pix, QRectF(pix.rect()))
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(page)
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(area.adjusted(12, 4, -12, -4), 6, 6)
+        p.setFont(font(11))
+        p.setPen(QColor(T["ac" if marked else "mu"]))
+        words = QFontMetricsF(p.font()).elidedText(tile.caption, Qt.ElideMiddle, 100)
+        p.drawText(QRectF(box.left(), box.bottom() - 28, box.width(), 22), Qt.AlignCenter, words)
+        if marked:
+            dot = QPointF(box.right() - 14, box.top() + 14)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(dot, 11, 11)
+            p.setPen(QPen(QColor(T["on"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if tile.group >= 0:
+                p.drawText(QRectF(dot.x() - 11, dot.y() - 11, 22, 22), Qt.AlignCenter,
+                           str(tile.group + 1))
+            else:
+                p.drawPolyline([dot + QPointF(-4.5, 0), dot + QPointF(-1, 3.5),
+                                dot + QPointF(5, -3.5)])
+        if hot and tile is not self.drag:
+            for what, center in self.buttons(index):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["fg"]))
+                p.drawEllipse(center, 12, 12)
+                p.setPen(QPen(QColor(T["bg"]), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.setBrush(Qt.NoBrush)
+                if what == "drop":
+                    p.drawLine(center + QPointF(-4, -4), center + QPointF(4, 4))
+                    p.drawLine(center + QPointF(4, -4), center + QPointF(-4, 4))
+                else:
+                    p.drawArc(QRectF(center.x() - 5.5, center.y() - 5.5, 11, 11), 0, 280 * 16)
+                    p.drawPolyline([center + QPointF(2.5, -1.5), center + QPointF(5.8, .6),
+                                    center + QPointF(8, -2.6)])
+
+
+class Timeline(QWidget):
+    """Дорожка с кадрами или волной звука и две ручки; середину можно тащить целиком."""
+    changed = Signal(str)  # какую границу двигали: a, b или both
+    HANDLE = 14
+    LEAST = .2
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.length, self.a, self.b = 1.0, 0.0, 1.0
+        self.frames, self.peaks, self.audio = [], [], False
+        self.held, self.offset, self.locked = None, 0.0, False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Границы фрагмента: стрелки двигают конец, с Shift начало")
+
+    def reset(self, length, audio):
+        self.length, self.a, self.b = max(length, self.LEAST), 0.0, max(length, self.LEAST)
+        self.frames, self.peaks, self.audio = [], [], audio
+        self.update()
+
+    def track(self):
+        return QRectF(self.HANDLE, 4, max(self.width() - 2 * self.HANDLE, 1), self.height() - 8)
+
+    def x(self, value):
+        area = self.track()
+        return area.left() + area.width() * value / self.length
+
+    def value(self, x):
+        area = self.track()
+        return min(max((x - area.left()) / area.width() * self.length, 0.0), self.length)
+
+    def set_end(self, end, value):
+        least = min(self.LEAST, self.length)
+        if end == "a":
+            self.a = min(max(value, 0.0), self.b - least)
+        else:
+            self.b = max(min(value, self.length), self.a + least)
+        self.update()
+        self.changed.emit(end)
+
+    def slide(self, start):
+        span = self.b - self.a
+        self.a = min(max(start, 0.0), self.length - span)
+        self.b = self.a + span
+        self.update()
+        self.changed.emit("both")
+
+    def mousePressEvent(self, event):
+        if self.locked:
+            return
+        x = event.position().x()
+        left, right = self.x(self.a), self.x(self.b)
+        if left + 10 < x < right - 10 and self.b - self.a < self.length - .05:
+            self.held, self.offset = "both", self.value(x) - self.a
+            return
+        self.held = "a" if abs(x - left) < abs(x - right) else "b"
+        self.set_end(self.held, self.value(x))
+
+    def mouseMoveEvent(self, event):
+        if self.held == "both":
+            self.slide(self.value(event.position().x()) - self.offset)
+        elif self.held:
+            self.set_end(self.held, self.value(event.position().x()))
+
+    def mouseReleaseEvent(self, _):
+        self.held = None
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -.1, Qt.Key_Right: .1}.get(event.key())
+        if not step or self.locked:
+            return super().keyPressEvent(event)
+        end = "a" if event.modifiers() & Qt.ShiftModifier else "b"
+        if event.modifiers() & Qt.ControlModifier:
+            step *= 10
+        self.set_end(end, getattr(self, end) + step)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        area = self.track()
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 14, 14)
+        p.fillPath(shape, QColor(T["card"]))
+        p.save()
+        p.setClipPath(shape)
+        left, right = self.x(self.a), self.x(self.b)
+        if self.audio:
+            count = max(int(area.width() // 5), 1)
+            for i in range(count):
+                x = area.left() + (i + .5) * area.width() / count
+                level = .04
+                if self.peaks:
+                    low = i * len(self.peaks) // count
+                    high = max((i + 1) * len(self.peaks) // count, low + 1)
+                    level = max(max(self.peaks[low:high]), .04)
+                tall = level * (area.height() - 20)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["ac"] if left <= x <= right else T["line"]))
+                p.drawRoundedRect(QRectF(x - 1.5, area.center().y() - tall / 2, 3, tall), 1.5, 1.5)
+        else:
+            if self.frames:
+                wide = area.width() / len(self.frames)
+                for i, frame in enumerate(self.frames):
+                    if frame is None or frame.isNull():
+                        continue
+                    box = QRectF(area.left() + i * wide, area.top(), wide + 1, area.height())
+                    k = max(box.width() / frame.width(), box.height() / frame.height())
+                    source = QRectF(0, 0, box.width() / k, box.height() / k)
+                    source.moveCenter(QRectF(frame.rect()).center())
+                    p.drawPixmap(box, frame, source)
+            shade = QColor(T["bg"])
+            shade.setAlphaF(.78)
+            p.fillRect(QRectF(area.left(), area.top(), left - area.left(), area.height()), shade)
+            p.fillRect(QRectF(right, area.top(), area.right() - right, area.height()), shade)
+        p.restore()
+        p.setPen(QPen(QColor(T["ac"]), 3))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(left, area.top(), right - left, area.height()), 8, 8)
+        for x in (left, right):
+            grip = QRectF(x - 7, area.center().y() - 19, 14, 38)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(grip, 7, 7)
+            p.setPen(QPen(QColor(T["on"]), 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x, grip.center().y() - 7), QPointF(x, grip.center().y() + 7))
+
+
+def pixmap_in(p, box, pix, radius=18):
+    """Картинка целиком внутри box со скруглёнными углами; возвращает занятый прямоугольник."""
+    k = min(box.width() / pix.width(), box.height() / pix.height())
+    w, h = pix.width() * k, pix.height() * k
+    place = QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h)
+    shape = QPainterPath()
+    shape.addRoundedRect(place, radius, radius)
+    p.save()
+    p.setClipPath(shape)
+    p.drawPixmap(place, pix, QRectF(pix.rect()))
+    p.restore()
+    return place
+
+
+class Compare(QWidget):
+    """«До и после»: слева оригинал, справа без фона на шахматке; черту можно двигать."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.before = self.after = None
+        self.cut, self.held, self.anim = 1.0, False, None
+        self.setCursor(Qt.SplitHCursor)
+        self.setAccessibleName("Сравнение до и после")
+
+    def show_pair(self, before, after=None, reveal=False):
+        if self.anim:
+            self.anim.stop()
+            self.anim = None
+        self.before, self.after = before, after
+        self.cut = 1.0 if after is None else .5
+        if after is not None and reveal:  # черта проезжает через весь кадр и встаёт посередине
+            self.cut = 1.0
+            self.anim = animate(self, 0.0, 1.0, 1500, self._sweep, QEasingCurve.InOutCubic)
+            self.anim.destroyed.connect(self._forget)
+        self.update()
+
+    def _forget(self, *_):
+        self.anim = None
+
+    def _sweep(self, v):
+        self.cut = 1 - v / .65 if v < .65 else (v - .65) / .35 * .5
+        self.update()
+
+    def place(self):
+        if self.before is None or self.before.isNull():
+            return QRectF(self.rect())
+        k = min(self.width() / self.before.width(), self.height() / self.before.height())
+        w, h = self.before.width() * k, self.before.height() * k
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def drag_to(self, x):
+        area = self.place()
+        if self.anim:
+            self.anim.stop()
+            self.anim = None
+        self.cut = min(max((x - area.left()) / max(area.width(), 1), 0.0), 1.0)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if self.after is not None:
+            self.held = True
+            self.drag_to(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if self.held:
+            self.drag_to(event.position().x())
+
+    def mouseReleaseEvent(self, _):
+        self.held = False
+
+    def paintEvent(self, _):
+        if self.before is None or self.before.isNull():
+            return
+        p = painter(self)
+        area = self.place()
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 18, 18)
+        p.setClipPath(shape)
+        if self.after is None:
+            p.drawPixmap(area, self.before, QRectF(self.before.rect()))
+            return
+        x = area.left() + area.width() * self.cut
+        right = QRectF(x, area.top(), area.right() - x, area.height())
+        p.save()
+        p.setClipRect(right, Qt.IntersectClip)
+        step = 12
+        p.fillRect(area, QColor("#FFFFFF"))
+        for row in range(int(area.height() // step) + 1):
+            for column in range(row % 2, int(area.width() // step) + 1, 2):
+                p.fillRect(QRectF(area.left() + column * step, area.top() + row * step, step, step),
+                           QColor("#D9D6D2"))
+        p.drawPixmap(area, self.after, QRectF(self.after.rect()))
+        p.restore()
+        p.save()
+        p.setClipRect(QRectF(area.left(), area.top(), x - area.left(), area.height()),
+                      Qt.IntersectClip)
+        p.drawPixmap(area, self.before, QRectF(self.before.rect()))
+        p.restore()
+        p.setPen(QPen(QColor(T["ac"]), 3))
+        p.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
+        middle = QPointF(min(max(x, area.left() + 17), area.right() - 17), area.center().y())
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(middle, 17, 17)
+        p.setPen(QPen(QColor(T["on"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for side in (-1, 1):
+            p.drawPolyline([middle + QPointF(4 * side, -5), middle + QPointF(9 * side, 0),
+                            middle + QPointF(4 * side, 5)])
+
+
+def image_from_png(data):
+    image = QImage()
+    image.loadFromData(data)
+    return image

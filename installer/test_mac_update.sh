@@ -1,6 +1,8 @@
 #!/bin/bash
 # Обновление «по воздуху» без сети: установленная программа ставит образ с меткой и перезапускается.
 set -euo pipefail
+launchctl setenv LOVI_NO_STATS 1 || true  # сборочная машина не попадает в статистику
+export LOVI_NO_STATS=1
 APP=/Applications/LOVI.app
 rm -rf next && mkdir -p next/root
 ditto "$APP" next/root/LOVI.app

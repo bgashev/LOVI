@@ -61,7 +61,7 @@ wait(900)
 assert w.section == 0 and w.field_holder.isVisible() and not w.soon.isVisible()
 assert abs(w.form) < .01
 
-# «Инструменты» пока анонс: экран поверх главного, остров остаётся
+# «Инструменты»: витрина поверх главного, остров остаётся
 assert isle.wide + 2 * island.PAD <= w.minimumWidth()
 w.set_section(island.TOOLS)
 wait(900)
@@ -69,7 +69,7 @@ assert w.tools.isVisible() and isle.isVisible() and not w.pick_btn.isVisible()
 shot("3-tools")
 w.escape()
 wait(900)
-assert w.section == 0 and not w.tools.isVisible() and not w.tools.timer.isActive()
+assert w.section == 0 and not w.tools.isVisible()
 
 # файл поверх окна: две цели
 path = os.path.join(home, "отпуск.mov")
