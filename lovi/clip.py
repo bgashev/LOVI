@@ -66,6 +66,7 @@ class Watcher(QObject):
         super().__init__(parent)
         self.on, self.last, self.seen = False, "", {}
         self.shots, self.picture = True, None
+        self.links = True
         self.poll = QTimer(self)  # Mac молчит об изменениях, пока программа в фоне
         self.poll.timeout.connect(self.check)
         QApplication.clipboard().dataChanged.connect(self.check)
@@ -93,8 +94,8 @@ class Watcher(QObject):
         text = board.text()
         if text == self.last:
             return
-        self.last = text
-        if board.ownsClipboard() or QApplication.activeWindow():
+        self.last = text  # выключенные ссылки тоже запоминаем: после включения не выпрыгнут
+        if not self.links or board.ownsClipboard() or QApplication.activeWindow():
             return  # скопировано в самой LOVI
         url = link_in(text)
         if url and time.monotonic() - self.seen.get(url, -AGAIN) >= AGAIN:
@@ -147,7 +148,7 @@ class Progress(QWidget):
 class Tray(QObject):
     show_window = Signal()
     quit = Signal()
-    off = Signal()
+    links = Signal(bool)      # ловить ли ссылки
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
 
@@ -175,14 +176,15 @@ class Tray(QObject):
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
         add(f"Открыть {NAME}", self.show_window.emit)
-        add("Не ловить ссылки", self.off.emit)
-        self.catching = True
+        self.catching = self.linking = True
+        self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
+        self.link_action = add("", lambda: self.set_links(not self.linking, True))
         self.shot_action = add("", lambda: self.set_shots(not self.catching, True))
-        self.set_shots(True)
+        self.link_action.setText("Не ловить ссылки")
+        self.shot_action.setText("Не ловить скриншоты")
         self.menu.addSeparator()
         add("Выйти", self.quit.emit)
         self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
-        self.idle_tip = f"{NAME} ловит ссылки из буфера"
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.refresh)
         self.watch.start(700)
@@ -198,12 +200,24 @@ class Tray(QObject):
         if tell:
             self.shots.emit(on)
 
+    def set_links(self, on, tell=False):
+        self.linking = on
+        self.link_action.setText("Не ловить ссылки" if on else "Ловить ссылки")
+        if tell:
+            self.links.emit(on)
+            self.refresh()
+
+    def idle_tip(self):
+        if self.update_name:
+            return f"Вышла LOVI {self.update_name}"
+        return f"{NAME} ловит ссылки из буфера" if self.linking else f"{NAME} в трее"
+
     def refresh(self):
         state = self.status()
         for item in (self.row_action, self.stop_action, self.line):
             item.setVisible(state is not None)
         if state is None:
-            self.icon.setToolTip(self.idle_tip)
+            self.icon.setToolTip(self.idle_tip())
             return
         text = f"{state[0]} · {int(state[1] * 100)}%"
         if self.row:
@@ -220,7 +234,8 @@ class Tray(QObject):
         if not self.told:
             self.told = True
             self.icon.showMessage(f"{NAME} осталась в трее",
-                                  "Скопируй ссылку, и я предложу скачать. Выход через значок.",
+                                  "Скопируй ссылку, и я предложу скачать. Выход через значок."
+                                  if self.linking else "Выход через значок.",
                                   self.icon.icon(), 5000)
 
 

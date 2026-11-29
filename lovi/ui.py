@@ -2468,8 +2468,7 @@ class Window(QWidget):
             return
         update = bool(self.release)
         self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
-        self.tray.idle_tip = (f"Вышла LOVI {self.release['version']}" if update
-                              else f"{NAME} ловит ссылки из буфера")
+        self.tray.update_name = self.release["version"] if update else ""
         self.tray.refresh()
 
     def set_autostart(self, on):
@@ -2494,13 +2493,15 @@ class Window(QWidget):
                 self.tray.stop.connect(self.stop_all)
                 self.tray.shots.connect(self.set_shots)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
+                self.tray.links.connect(self.set_links)
+                self.tray.set_links(bool(self.settings.get("links", True)))
                 self.paint_tray()
                 self.tray.show_window.connect(self.wake)
                 self.tray.quit.connect(self.really_quit)
-                self.tray.off.connect(lambda: self.tray_switch.setChecked(False))
                 self.watcher = clip.Watcher(self)
                 self.watcher.found.connect(self.offer_link)
                 self.watcher.shots = bool(self.settings.get("shots", True))
+                self.watcher.links = bool(self.settings.get("links", True))
                 self.watcher.shot.connect(self.offer_shot)
                 self.card = ShotCard()
                 self.card.open_file.connect(self.open_path)
@@ -2580,6 +2581,14 @@ class Window(QWidget):
             self.watcher.shots = on
         if not on and self.card:
             self.card.vanish()
+
+    def set_links(self, on):
+        """Пункт трея: ловля ссылок выключается, а сама программа остаётся в трее."""
+        self.set_option("links", on)
+        if self.watcher:
+            self.watcher.links = on
+        if not on and self.drop:
+            self.drop.dismiss()
 
     def offer_shot(self, image):
         if self.card and not self.installing:
