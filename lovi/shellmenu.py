@@ -1,4 +1,5 @@
-"""Меню по правой кнопке в Проводнике: «Конвертировать в LOVI» и «Сжать в LOVI».
+"""Меню по правой кнопке в Проводнике: «Конвертировать в LOVI», «Сжать в LOVI»
+и «Отправить на телефон».
 
 Проводник запускает программу отдельно на каждый выделенный файл, поэтому просьбы
 собираются в одну пачку: первая копия становится хозяйкой, остальные отдают ей путь
@@ -8,7 +9,8 @@ import os
 
 from . import convert, pdfmaker
 
-FLAGS = {"--convert": 1, "--compress": 2}  # номера разделов окна
+PHONE = 3  # не раздел окна: открывается «Мост»
+FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE}  # номера разделов окна
 VERBS = (("LOVI.Convert", "--convert", "Конвертировать в LOVI"),
          ("LOVI.Compress", "--compress", "Сжать в LOVI"))
 
@@ -46,20 +48,26 @@ def unpack(data):
     return (section, paths) if section in FLAGS.values() and paths else None
 
 
+def entry(key, flag, title):
+    """Один пункт меню: название, значок, много файлов сразу, команда."""
+    return [
+        f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueData: "{title}"; '
+        'Flags: uninsdeletekey',
+        f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueName: "Icon"; '
+        'ValueData: "{app}\\LOVI.exe,0"',
+        # Player: пункт виден и когда выделено больше 15 файлов
+        f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueName: "MultiSelectModel"; '
+        'ValueData: "Player"',
+        f'Root: HKCU; Subkey: "{key}\\command"; ValueType: string; '
+        f'ValueData: """{{app}}\\LOVI.exe"" {flag} ""%1"""']
+
+
 def registry_lines():
     """Строки раздела [Registry] установщика."""
     lines = []
     for verb, flag, title in VERBS:
         for ext in extensions(flag):
             key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
-            lines += [
-                f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueData: "{title}"; '
-                'Flags: uninsdeletekey',
-                f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueName: "Icon"; '
-                'ValueData: "{app}\\LOVI.exe,0"',
-                # Player: пункт виден и когда выделено больше 15 файлов
-                f'Root: HKCU; Subkey: "{key}"; ValueType: string; ValueName: "MultiSelectModel"; '
-                'ValueData: "Player"',
-                f'Root: HKCU; Subkey: "{key}\\command"; ValueType: string; '
-                f'ValueData: """{{app}}\\LOVI.exe"" {flag} ""%1"""']
-    return lines
+            lines += entry(key, flag, title)
+    key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # телефону годится любой файл
+    return lines + entry(key, "--phone", "Отправить на телефон (LOVI Studio)")

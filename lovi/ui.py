@@ -2621,6 +2621,9 @@ class Window(QWidget):
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
+        phone = batches.pop(shellmenu.PHONE, None)
+        if batches and not self.phone_page.isHidden():
+            self.phone_page.shut()
         for section, paths in batches.items():
             if self.section_screen(section).state == "work":
                 self.set_section(section)
@@ -2630,6 +2633,8 @@ class Window(QWidget):
                 self.go_home()
             order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
             self.take_files(section, list(order.values()))
+        if phone:  # «Отправить на телефон»: «Мост» поверх всего
+            self.to_phone(sorted(dict.fromkeys(phone), key=natural))
 
     def wake(self):
         if self.drop:

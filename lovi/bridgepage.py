@@ -211,7 +211,7 @@ class BridgePage(QWidget):
     def start(self, folder, paths=()):
         self.counted = set(self.counted)
         self.folder = folder
-        if not self.hub or self.hub.closed.is_set():
+        if not self.hub or self.hub.closed.is_set() or self.hub.left() <= 0:
             self.ips = self.find_addresses()
             self.ip_at = 0
             self.launch(paths)
