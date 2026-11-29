@@ -324,6 +324,10 @@ class CatchCover:
             self.window.fill_drawer()
 
 
+def catch_note(on):
+    return "Ловлю" if on else "Не ловлю"
+
+
 def stats_note(on):
     return (f"Без ссылок и имён файлов · номер {stats.short_id()}" if on else
             "Выключена, прошлые данные будут удалены")
@@ -2458,6 +2462,8 @@ class Window(QWidget):
             self.tray_switch.setChecked(False)
             return
         self.set_option("clip", on)
+        for switch in (self.link_switch, self.shot_switch):
+            switch.setEnabled(bool(on))
         self.catch_links(on)
 
     def set_tray_icon(self, key):
@@ -2577,16 +2583,32 @@ class Window(QWidget):
         self.tools.cancel()
 
     # --- скриншот из буфера -----------------------------------------------
+    def show_catch(self, switch, on):
+        """Тумблер в настройках повторяет то, что выбрано в меню значка."""
+        switch.set_note(catch_note(on))
+        if switch.isChecked() != on:
+            switch.blockSignals(True)
+            switch.setChecked(on)
+            switch.blockSignals(False)
+            switch.slide(on)
+
     def set_shots(self, on):
         self.set_option("shots", on)
+        self.show_catch(self.shot_switch, on)
+        if self.tray:
+            self.tray.set_shots(on)
         if self.watcher:
             self.watcher.shots = on
         if not on and self.card:
             self.card.vanish()
 
     def set_links(self, on):
-        """Пункт трея: ловля ссылок выключается, а сама программа остаётся в трее."""
+        """Трей или настройки: ловля ссылок выключается, а программа остаётся в трее."""
         self.set_option("links", on)
+        self.show_catch(self.link_switch, on)
+        if self.tray:
+            self.tray.set_links(on)
+            self.tray.refresh()
         if self.watcher:
             self.watcher.links = on
         if not on and self.drop:
@@ -3157,6 +3179,17 @@ class Window(QWidget):
                                        bool(self.settings.get("clip")))
         self.tray_switch.toggled.connect(self.set_catch)
         page.addWidget(self.tray_switch, 0, Qt.AlignLeft)
+        self.link_switch, self.shot_switch = (
+            clip.Toggle(title, catch_note(self.settings.get(key, True)),
+                        bool(self.settings.get(key, True)), width=212)
+            for key, title in (("links", "Ссылки"), ("shots", "Скриншоты")))
+        self.link_switch.toggled.connect(self.set_links)
+        self.shot_switch.toggled.connect(self.set_shots)
+        for switch in (self.link_switch, self.shot_switch):
+            switch.setEnabled(bool(self.settings.get("clip")))
+        pair = row(self.link_switch, self.shot_switch)
+        pair.setSpacing(6)
+        page.addLayout(pair)
         able = clip.can_autostart()
         self.auto_switch = clip.Toggle(
             f"Запускать вместе с {'macOS' if MAC else 'Windows'}",
@@ -3170,7 +3203,7 @@ class Window(QWidget):
         self.tray_pick.picked.connect(self.set_tray_icon)
         page.addWidget(self.tray_pick, 0, Qt.AlignLeft)
         self.clip_note = note("Пока LOVI в трее, крестик прячет окно. Выход через значок.\n"
-                              "С обоими тумблерами она стартует сразу в трее, без окна.")
+                              "С треем и автозапуском она стартует сразу в трее, без окна.")
         page.addWidget(self.clip_note)
 
         page = self.sheet.add_page("refresh", "Свежесть")

@@ -145,6 +145,11 @@ class Progress(QWidget):
         p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(bar.width() * self.part, 6), 6), 3, 3)
 
 
+def switch_text(title, on):
+    """Пункт меню называется всегда одинаково, а в конце видно, включён ли он."""
+    return f"{title}: {'вкл' if on else 'выкл'}"
+
+
 class Tray(QObject):
     show_window = Signal()
     quit = Signal()
@@ -180,8 +185,8 @@ class Tray(QObject):
         self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
         self.link_action = add("", lambda: self.set_links(not self.linking, True))
         self.shot_action = add("", lambda: self.set_shots(not self.catching, True))
-        self.link_action.setText("Не ловить ссылки")
-        self.shot_action.setText("Не ловить скриншоты")
+        self.set_links(True)
+        self.set_shots(True)
         self.menu.addSeparator()
         add("Выйти", self.quit.emit)
         self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
@@ -196,13 +201,13 @@ class Tray(QObject):
 
     def set_shots(self, on, tell=False):
         self.catching = on
-        self.shot_action.setText("Не ловить скриншоты" if on else "Ловить скриншоты")
+        self.shot_action.setText(switch_text("Ловить скриншоты", on))
         if tell:
             self.shots.emit(on)
 
     def set_links(self, on, tell=False):
         self.linking = on
-        self.link_action.setText("Не ловить ссылки" if on else "Ловить ссылки")
+        self.link_action.setText(switch_text("Ловить ссылки", on))
         if tell:
             self.links.emit(on)
             self.refresh()
@@ -332,14 +337,14 @@ def set_autostart(on):
 class Toggle(QAbstractButton):
     """Тумблер-строка: нажимается целиком, шарик по пути тянется как капля."""
 
-    def __init__(self, title, note, on=False):
+    def __init__(self, title, note, on=False, width=430):
         super().__init__()
         self.setText(title)
         self.note, self.anim = note, None
         self.setCheckable(True)
         self.setChecked(on)
         self.t = 1.0 if on else 0.0
-        self.setFixedSize(430, 78)
+        self.setFixedSize(width, 78)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setAccessibleDescription(note)

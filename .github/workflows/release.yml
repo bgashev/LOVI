@@ -160,9 +160,8 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Исправлено: видео с iPhone снова обрезаются и конвертируются" \
-            "(мешала вторая звуковая дорожка с пространственным звуком)." \
-            "Анимации «Моста» с телефоном стали плавнее." "" \
+            "Новое: «Ловить ссылки» и «Ловить скриншоты» включаются и выключаются" \
+            "в настройках («Трей») и в меню значка, там видно, что сейчас включено." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
