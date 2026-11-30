@@ -8,6 +8,7 @@ import locale
 import os
 import platform
 import re
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -99,6 +100,25 @@ def kind_of(paths) -> str:
     return "image"
 
 
+def system_language() -> str:
+    """Код языка системы: ru, kk, en. Пусто, если система не ответила."""
+    try:
+        if sys.platform == "darwin":  # у программы из .app локаль пустая: спрашиваем настройки
+            out = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLanguages"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            found = re.search(r"[A-Za-z]{2,3}", out)
+            code = found.group(0) if found else ""
+        elif os.name == "nt":
+            import ctypes
+            code = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")
+        else:
+            code = locale.getlocale()[0] or ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    code = re.split(r"[_.-]", code)[0].lower()
+    return "" if code in ("c", "posix") else code[:12]
+
+
 def system() -> dict:
     if sys.platform == "darwin":
         name, release = "macOS", platform.mac_ver()[0]
@@ -110,11 +130,8 @@ def system() -> dict:
         name, release = "Linux", platform.release().split("-")[0]
     arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
         platform.machine().lower(), platform.machine().lower())
-    try:
-        lang = (locale.getlocale()[0] or "").split(".")[0][:12]
-    except ValueError:
-        lang = ""
-    return {"os": name, "os_version": release, "arch": arch, "version": __version__, "lang": lang}
+    return {"os": name, "os_version": release, "arch": arch, "version": __version__,
+            "lang": system_language()}
 
 
 def _post(body: dict) -> bool:
