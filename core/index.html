@@ -222,6 +222,12 @@ function tile(cls,title){var t=el('div',{class:'tile '+(cls||'')},title?el('h3',
 function kpi(label,value,sub){return el('div',{class:'tile kpi'},el('span',{text:label}),el('b',{text:value}),sub||el('small',{text:' '}))}
 function delta(now,prev){if(!prev)return el('small',{text:now?'раньше данных не было':' '});var d=Math.round((now-prev)*100/prev);return el('small',{class:d>0?'up':d<0?'dn':'',text:(d>0?'▲ +':d<0?'▼ ':'')+d+'% к прошлому периоду'})}
 function empty(t){return el('div',{class:'empty',text:t||'Пока пусто'})}
+/* язык системы: программа присылает обрезанную локаль (Russian_Russ, ru_RU) или пусто — приводим к названию и складываем */
+var LANGS=[['Русский','russian','ru'],['Казахский','kazakh','kk'],['Английский','english','en'],['Украинский','ukrainian','uk'],['Белорусский','belarusian','be'],['Узбекский','uzbek','uz'],['Киргизский','kyrgyz','ky'],['Таджикский','tajik','tg'],['Азербайджанский','azerbaijani','az','azeri'],['Армянский','armenian','hy'],['Грузинский','georgian','ka'],['Турецкий','turkish','tr'],['Немецкий','german','de'],['Французский','french','fr'],['Испанский','spanish','es'],['Итальянский','italian','it'],['Португальский','portuguese','pt'],['Польский','polish','pl'],['Нидерландский','dutch','nl'],['Китайский','chinese','zh'],['Японский','japanese','ja'],['Корейский','korean','ko'],['Арабский','arabic','ar']];
+function langName(v){var raw=String(v||'').trim(),k=raw.split(/[_ .(-]/)[0].toLowerCase();if(!k||k==='c'||k==='posix'||k==='?')return 'Не определён';
+ for(var i=0;i<LANGS.length;i++)if(LANGS[i].indexOf(k,1)>0)return LANGS[i][0];return raw}
+function langRows(list){var m={};list.forEach(function(r){var n=langName(r.name);m[n]=(m[n]||0)+(+r.n||0)});
+ return Object.keys(m).map(function(n){return[n,m[n]]}).sort(function(a,b){return(a[0]==='Не определён')-(b[0]==='Не определён')||b[1]-a[1]})}
 function bars(rows,total,blue){if(!rows.length)return empty();var max=Math.max.apply(null,rows.map(function(r){return r[1]}))||1;
  return el('div',{class:'bars'},rows.map(function(r){var s=el('s',{class:blue?'blue':null});s.style.width=Math.max(1.5,r[1]*100/max)+'%';return el('div',{class:'bar'},el('span',{text:r[0],title:r[0]}),el('b',{},num(r[1]),el('small',{text:r[2]!=null?r[2]:total?pct(r[1],total)+'%':''})),el('i',{},s))}))}
 function chart(values,labels,cls){var max=Math.max.apply(null,values)||0;
@@ -254,7 +260,7 @@ var VIEWS={
  sys:function(){var t=S.totals;return[
   tile('c4','ОС',bars(S.os.map(function(r){return[r.name,r.n]}),t.installs)),
   tile('c4','Версии LOVI Studio',bars(S.versions.map(function(r){return[r.name||'?',r.n]}),t.installs,true)),
-  tile('c4','Язык системы',bars(S.langs.map(function(r){return[r.name||'?',r.n]}),t.installs,true)),
+  tile('c4','Язык системы',bars(langRows(S.langs),t.installs,true)),
   tile('c6','Версии систем',table([['Система'],['Версия'],['Процессор'],['Установок',1]],S.os_versions.map(function(r){return[r.os,r.name,r.arch,num(r.n)]}))),
   tile('c6','Версии LOVI по системам',table([['LOVI'],['Windows',1],['macOS',1],['Всего',1],['Доля',1]],S.versions.map(function(r){return[r.name,num(r.win),num(r.mac),num(r.n),pct(r.n,t.installs)+'%']})))]},
  users:function(){return[tile('','Последние 100 установок',el('p',{class:'hint',text:'Номер установки случайный, по нему нельзя узнать человека.'}),table([['Установка'],['Система'],['LOVI'],['Первый раз'],['Был в сети'],['Дней',1],['Запусков',1],['Скачиваний',1]],
