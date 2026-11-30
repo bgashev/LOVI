@@ -65,7 +65,15 @@ footer{display:flex;flex-direction:column;align-items:center;gap:18px;border-top
 .core:focus-within{outline:2px solid #FF5C39;outline-offset:3px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .studio{display:inline-block;font:800 11px/1 Unbounded,sans-serif;letter-spacing:0;color:#12100F;background:#FF7262;border-radius:20px;padding:5px 10px;vertical-align:2px}header>div:first-child b{display:inline}.hero-pill{font-size:15px;padding:8px 18px;margin-bottom:-10px}section:first-child{justify-content:center;gap:26px;padding-top:calc(min(27svh,21vw) + 118px);padding-bottom:56px}
-h1:lang(kk),h2:lang(kk){font-family:Montserrat,sans-serif}</style></head><body>
+h1:lang(kk),h2:lang(kk){font-family:Montserrat,sans-serif}</style><style>/* версия под кнопкой: появляется при наведении */
+.vw{position:relative}.dl{row-gap:34px}
+.vx{position:absolute;left:0;right:0;top:100%;margin-top:9px;display:flex;justify-content:center;align-items:center;gap:8px;white-space:nowrap;color:#ADA59A;font:500 12.5px/18px Onest,sans-serif;letter-spacing:.02em;font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;translate:0 -9px;filter:blur(5px);transition:opacity .35s,translate .45s cubic-bezier(.3,1.6,.5,1),filter .35s}
+.vx i{width:6px;height:6px;border-radius:50%;background:#FF5C39;animation:vp 2.2s infinite}.vx b{color:#F4F0E9;font-weight:700}
+@keyframes vp{0%{box-shadow:0 0 0 0 rgba(255,92,57,.6)}70%,100%{box-shadow:0 0 0 8px rgba(255,92,57,0)}}
+.vw:hover .vx,.vw:has(:focus-visible) .vx,.vw:has(.mac.open) .vx{opacity:1;translate:0 0;filter:none}
+@media(hover:none){.vx{opacity:1;translate:0 0;filter:none}}
+.vw:not([data-ver]) .vx{display:none}
+@media(prefers-reduced-motion:reduce){.vx,.vx i{transition:none;animation:none}}</style></head><body>
 <div id="dots" aria-hidden="true"></div><div id="lamp" aria-hidden="true"><i></i></div>
 <canvas aria-label="LOVI Studio" role="img"></canvas>
 <header><div>LOVI <b class="studio">Studio</b></div><div class="hright"><span>Windows · Mac M1+</span><div class="lang" role="group" aria-label="Language"><button type="button" data-l="ru">RU</button><button type="button" data-l="kk">KZ</button><button type="button" data-l="en">EN</button></div></div></header>
@@ -148,4 +156,12 @@ speak(lang);
   if(h===H){a.classList.add('ok');setTimeout(()=>{location.href='core/#k='+H},420)}else{a.classList.add('bad');setTimeout(()=>{inp.value='';a.classList.remove('bad');sync()},520)}});
  inp.addEventListener('keydown',e=>{if(e.key==='Escape')inp.blur()});inp.addEventListener('blur',()=>setTimeout(()=>{if(!a.classList.contains('ok'))close()},150));
  addEventListener('pageshow',e=>{if(e.persisted)close()})})();
-</script></body></html>
+</script><script>/* актуальная версия берётся из последнего релиза на GitHub */
+(function(){var K='lovi.ver',ver='';
+var ws=[].map.call(document.querySelectorAll('.dl>.btn'),function(b){var w=document.createElement('div');w.className='vw';b.parentNode.insertBefore(w,b);w.appendChild(b);var c=document.createElement('span');c.className='vx';w.appendChild(c);return w});
+function draw(){if(!ver)return;var l=document.documentElement.lang,t={kk:'Нұсқа',en:'Version'}[l]||'Версия';
+ ws.forEach(function(w){w.dataset.ver=ver;w.lastChild.innerHTML='<i></i><span>'+t+' <b>'+ver+'</b> · '+(w.querySelector('.mac')?'Apple Silicon':'Windows')+'</span>'})}
+function take(v){v=String(v||'').replace(/^v/,'');if(/^\d+(\.\d+)+$/.test(v)){ver=v;draw();return true}return false}
+try{take(localStorage.getItem(K))}catch(e){}
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+fetch('https://api.github.com/repos/bgashev/LOVI/releases/latest').then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&take(j.tag_name))try{localStorage.setItem(K,ver)}catch(e){}}).catch(function(){})})();</script></body></html>
