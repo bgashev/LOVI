@@ -145,13 +145,14 @@ function api(body){return fetch(API,{method:'POST',headers:{'Content-Type':'appl
 function sha(s){return crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)).then(function(b){return Array.from(new Uint8Array(b),function(x){return('0'+x.toString(16)).slice(-2)}).join('')})}
 function gate(){
  var m=location.hash.match(/k=([0-9a-f]{64})/);
- if(m){history.replaceState(null,'',location.pathname);if(m[1]===GATE)store('localStorage','lovicore.gate',GATE)}
- if(store('localStorage','lovicore.gate')===GATE)return start();
+ if(m){history.replaceState(null,'',location.pathname);if(m[1]===GATE)store('sessionStorage','lovicore.gate',GATE)}
+ try{localStorage.removeItem('lovicore.gate')}catch(e){}
+ if(store('sessionStorage','lovicore.gate')===GATE)return start();
  show('gate');var inp=$('pin'),sl=$('sl'),fails=0,busy=false;
  function paint(){Array.from(sl.children).forEach(function(c,i){c.className=i<inp.value.length?'f':i===inp.value.length?'c':''})}
  inp.oninput=function(){if(busy){inp.value='';return}inp.value=inp.value.replace(/\D/g,'').slice(0,4);paint();if(inp.value.length<4)return;busy=true;
   sha('lovi-core:'+inp.value).then(function(h){
-   if(h===GATE){sl.className='sl ok';store('localStorage','lovicore.gate',GATE);setTimeout(start,500)}
+   if(h===GATE){sl.className='sl ok';store('sessionStorage','lovicore.gate',GATE);setTimeout(start,500)}
    else{fails++;sl.className='sl bad';$('gmsg').textContent=fails>=3?'Подожди немного':'Неверный код';setTimeout(function(){sl.className='sl';inp.value='';paint();busy=false;$('gmsg').textContent='Доступ ограничен'},fails>=3?Math.min(60000,5000*Math.pow(2,fails-3)):700)}})};
  document.onclick=function(){if(!$('gate').hidden)inp.focus()};paint();inp.focus()
 }
