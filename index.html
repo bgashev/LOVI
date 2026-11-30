@@ -73,7 +73,13 @@ h1:lang(kk),h2:lang(kk){font-family:Montserrat,sans-serif}</style><style>/* ве
 .vw:hover .vx,.vw:has(:focus-visible) .vx,.vw:has(.mac.open) .vx{opacity:1;translate:0 0;filter:none}
 @media(hover:none){.vx{opacity:1;translate:0 0;filter:none}}
 .vw:not([data-ver]) .vx{display:none}
-@media(prefers-reduced-motion:reduce){.vx,.vx i{transition:none;animation:none}}</style></head><body>
+@media(prefers-reduced-motion:reduce){.vx,.vx i{transition:none;animation:none}}</style><style>/* выбор языка: капля перетекает к выбранной кнопке */
+.lang{position:relative}.lang button{position:relative;z-index:1;transition:color .35s}
+.lang.slide button[aria-pressed=true]{background:none}
+.lang u{position:absolute;top:3px;bottom:3px;left:0;right:100%;border-radius:20px;background:#F4F0E9;pointer-events:none}
+.lang.go u{transition:left .5s cubic-bezier(.65,0,.2,1),right .34s cubic-bezier(.5,0,.15,1)}
+.lang.go.back u{transition:left .34s cubic-bezier(.5,0,.15,1),right .5s cubic-bezier(.65,0,.2,1)}
+@media(prefers-reduced-motion:reduce){.lang.go u{transition:none}}</style></head><body>
 <div id="dots" aria-hidden="true"></div><div id="lamp" aria-hidden="true"><i></i></div>
 <canvas aria-label="LOVI Studio" role="img"></canvas>
 <header><div>LOVI <b class="studio">Studio</b></div><div class="hright"><span>Windows · Mac M1+</span><div class="lang" role="group" aria-label="Language"><button type="button" data-l="ru">RU</button><button type="button" data-l="kk">KZ</button><button type="button" data-l="en">EN</button></div></div></header>
@@ -164,4 +170,10 @@ function draw(){if(!ver)return;var l=document.documentElement.lang,t={kk:'Нұс
 function take(v){v=String(v||'').replace(/^v/,'');if(/^\d+(\.\d+)+$/.test(v)){ver=v;draw();return true}return false}
 try{take(localStorage.getItem(K))}catch(e){}
 new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
-fetch('https://api.github.com/repos/bgashev/LOVI/releases/latest').then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&take(j.tag_name))try{localStorage.setItem(K,ver)}catch(e){}}).catch(function(){})})();</script></body></html>
+fetch('https://api.github.com/repos/bgashev/LOVI/releases/latest').then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&take(j.tag_name))try{localStorage.setItem(K,ver)}catch(e){}}).catch(function(){})})();</script><script>(function(){var box=document.querySelector('.lang');if(!box)return;var u=document.createElement('u'),last=null;u.setAttribute('aria-hidden','true');box.appendChild(u);
+function place(anim){var b=box.querySelector('button[aria-pressed=true]');if(!b||!b.offsetWidth)return;
+ var l=b.offsetLeft,r=box.clientWidth-l-b.offsetWidth;box.classList.toggle('go',!!anim);if(last!==null&&l!==last)box.classList.toggle('back',l<last);last=l;
+ u.style.left=l+'px';u.style.right=r+'px';box.classList.add('slide')}
+place(false);
+new MutationObserver(function(){place(true)}).observe(box,{subtree:true,attributes:true,attributeFilter:['aria-pressed']});
+addEventListener('resize',function(){place(false)});if(document.fonts)document.fonts.ready.then(function(){place(false)})})();</script></body></html>
