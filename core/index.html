@@ -267,12 +267,16 @@ var VIEWS={
    S.recent.map(function(r){return[el('code',{text:r.id}),(r.os+' '+r.os_version+' '+r.arch).trim(),r.version,when(r.first_seen),when(r.last_seen),num(r.active_days),num(r.launches),num(r.downloads)]})))]},
  rel:function(){if(!REL){loadReleases();return[tile('','Скачивания релизов',empty('Спрашиваю GitHub…'))]}
   if(REL.error)return[tile('','Скачивания релизов',empty(REL.error))];
-  var rows=REL.map(function(r){var w=0,m=0;(r.assets||[]).forEach(function(a){if(/\.exe$/.test(a.name))w+=a.download_count;if(/\.dmg$/.test(a.name))m+=a.download_count});return{v:r.tag_name,d:r.published_at,w:w,m:m}});
-  var W=rows.reduce(function(s,r){return s+r.w},0),M=rows.reduce(function(s,r){return s+r.m},0);
-  return[el('div',{class:'kpis'},kpi('Всего скачиваний',num(W+M),el('small',{text:'включая обновления из программы'})),kpi('Windows',num(W),el('small',{text:pct(W,W+M)+'%'})),kpi('macOS',num(M),el('small',{text:pct(M,W+M)+'%'})),kpi('Релизов',num(rows.length))),
-   tile('c6','По версиям',bars(rows.slice(0,15).map(function(r){return[r.v,r.w+r.m,'']}))),
-   tile('c6','Таблица',table([['Версия'],['Вышла'],['Windows',1],['macOS',1]],rows.map(function(r){return[r.v,when(r.d),num(r.w),num(r.m)]})))]}
+  var rows=REL.map(relRow);
+  var sum=function(k){return rows.reduce(function(s,r){return s+r[k]},0)},W=sum('w'),M=sum('m');
+  return[el('div',{class:'kpis'},kpi('Скачали сами',num(W+M),el('small',{text:'без обновлений из программы'})),kpi('Windows',num(W),el('small',{text:W+M?pct(W,W+M)+'%':''})),kpi('macOS',num(M),el('small',{text:W+M?pct(M,W+M)+'%':''})),kpi('Обновления',num(sum('u')),el('small',{text:'программа обновила себя'})),kpi('Релизов',num(rows.length))),
+   tile('c6','По версиям: скачали сами',bars(rows.slice(0,15).map(function(r){return[r.v,r.w+r.m,r.u?'обновлений '+r.u:'']}))),
+   tile('c6','Таблица',table([['Версия'],['Вышла'],['Windows',1],['macOS',1],['Обновления',1]],rows.map(function(r){return[r.v,when(r.d),num(r.w),num(r.m),num(r.u)]})))]}
 };
+/* GitHub считает все закачки файла. Обновление из программы берёт ещё и .sha256, а с сайта качают только сам файл */
+function relRow(r){var n={};(r.assets||[]).forEach(function(a){n[a.name]=a.download_count});var w=0,m=0,u=0;
+ Object.keys(n).forEach(function(k){if(!/\.(exe|dmg)$/.test(k))return;var up=Math.min(n[k],n[k+'.sha256']||0);u+=up;if(/exe$/.test(k))w+=n[k]-up;else m+=n[k]-up});
+ return{v:r.tag_name,d:r.published_at,w:w,m:m,u:u}}
 function loadReleases(){if(loadReleases.on)return;loadReleases.on=true;
  fetch('https://api.github.com/repos/bgashev/LOVI/releases?per_page=100').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){REL=j}).catch(function(){REL={error:'GitHub не ответил (возможно, лимит запросов). Нажми «Обновить» позже'}}).then(function(){loadReleases.on=false;if(tab==='rel')draw()})}
 function draw(){seg($('range'),RANGES,days,function(d){days=d;store('localStorage','lovicore.days',String(d));load()});seg($('tabs'),TABS,tab,function(t){tab=t;draw()});
