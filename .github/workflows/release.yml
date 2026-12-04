@@ -45,7 +45,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico `
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
-            --collect-binaries onnxruntime `
+            --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --exclude-module imageio_ffmpeg --exclude-module deno `
             --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" main.py
           if ($LASTEXITCODE) { exit 1 }
@@ -61,6 +61,23 @@ jobs:
           New-Item -ItemType Directory dist/LOVI/ffmpeg | Out-Null
           Copy-Item "$root/bin/*" dist/LOVI/ffmpeg -Exclude ffplay.exe
           Copy-Item "$root/LICENSE*" dist/LOVI/ffmpeg
+
+      # Только на проверочной ветке: настоящие нейросети, запись экрана и снимки окон
+      - name: Real check
+        if: github.ref == 'refs/heads/mac'
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $env:PATH = "$PWD\dist\LOVI\ffmpeg;$env:PATH"
+          python tests/ci_real.py
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/mac'
+        with:
+          name: windows-shots
+          path: ci-shots/
+          retention-days: 3
 
       - name: Build installer
         shell: pwsh
@@ -109,6 +126,11 @@ jobs:
 
       - name: Unit tests
         run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+
+      - name: Real check
+        if: github.ref == 'refs/heads/mac'
+        timeout-minutes: 15
+        run: python tests/ci_real.py
 
       - name: Build program and disk image
         run: bash installer/build_mac.sh
@@ -160,9 +182,12 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое: «Мост» с телефоном по QR, 54 фильтра и резкость в фоторедакторе," \
-            "режим «Студия» и новая анимация в удалении голоса, свои три пункта в нижней капсуле," \
-            "все разделы на витрине инструментов, «Улов» в верхней строке, новый значок." "" \
+            "Новое:" \
+            "- Анализ звука (Инструменты, Аудио): аккорды и ступени, тональности и модуляции," \
+            "  темп, размер, строй A4, громкость, пики, спектр и стерео." \
+            "- Сомнительные места помечены, их можно проверить и поправить вручную." \
+            "- Выгрузка маркеров в MIDI и текстового отчёта." \
+            "- Выбор трёх своих пунктов внизу: все карточки помещаются целиком." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \

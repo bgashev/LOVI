@@ -554,7 +554,9 @@ class After(QObject):
         return None
 
     def place(self):
-        spot = self.spot()
+        page = getattr(self.window, "phone_page", None)
+        hidden = page is not None and not page.isHidden()  # поверх «Моста» луна не лезет
+        spot = None if hidden else self.spot()
         if spot is None:
             self.moon.hide()
             self.menu.hide()

@@ -45,6 +45,45 @@ def run_selftest(report_path) -> int:
         except BaseException:
             results[name] = {"ok": False, "info": traceback.format_exc()[-1500:]}
 
+    def editor():  # окно редактора открылось, проект стал роликом, исходник отпущен
+        import subprocess
+        import tempfile
+        import time
+        from PySide6.QtWidgets import QApplication
+        from . import convert
+        from .editor import export, media
+        from .editor.window import EditorWindow
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            source, out = os.path.join(folder, "in.mp4"), os.path.join(folder, "out.mp4")
+            subprocess.run([convert.tool(), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "color=red:s=320x240:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                            "-pix_fmt", "yuv420p", source], check=True,
+                           creationflags=convert.NO_WINDOW)
+            window = EditorWindow(None, os.path.join(folder, "home"))
+            window.put(media.probe(source, window.cache))
+            export.render(window.project, out, "small")
+            window.add_title()  # надпись с анимацией: кадры идут через Qt и обратно в FFmpeg
+            first = window.project.on("main")[0]
+            first.anim_in, first.anim_out = "pop", "glitch"
+            first.anim_in_dur = first.anim_out_dur = .3
+            export.render(window.project, out, "small")
+            usual, export.LONG = export.LONG, 0  # длинный проект: граф уходит в FFmpeg файлом
+            try:
+                export.render(window.project, out, "small")
+            finally:
+                export.LONG = usual
+            window.shutdown()
+            size, end = os.path.getsize(out), time.time() + 10
+            while True:  # плеер отпускает файл не мгновенно
+                QApplication.processEvents()
+                try:
+                    os.remove(source)
+                    return f"{size} байт, исходник отпущен"
+                except PermissionError:
+                    if time.time() > end:
+                        raise
+                    time.sleep(.1)
+
     def libraries():
         import brotli, certifi, curl_cffi, gallery_dl, mutagen, requests, websockets, yt_dlp, yt_dlp_ejs
         import Cryptodome
@@ -105,6 +144,34 @@ def run_selftest(report_path) -> int:
         main.browser.shutdown()
         main.hide()
         return "окно и браузер открываются"
+
+    def main_tools():
+        from .ui import TOOLS
+        return TOOLS
+
+    def qr():  # страница QR открылась, нарисовала код и сама его прочитала
+        from PySide6.QtCore import QEventLoop, QTimer
+        from .ui import Window
+        main = Window()
+        main.show()
+        main.set_section(main_tools())
+        main.tools.open("qr")
+        screen = main.tools.page
+        loop, seen = QEventLoop(), []
+
+        def ask():
+            screen.view.page().runJavaScript(
+                "typeof score=='function'&&last.res.length&&app?score():-1",
+                lambda v: (seen.append(v), loop.quit()) if v is not None and v >= 0
+                else QTimer.singleShot(500, ask))
+
+        QTimer.singleShot(1500, ask)
+        QTimer.singleShot(60000, loop.quit)
+        loop.exec()
+        main.hide()
+        if not seen or seen[0] < 80:
+            raise RuntimeError(f"QR не заработал: {seen}")
+        return f"читаемость {seen[0]}%"
 
     def https():
         with appupdate._open("https://pypi.org/pypi/yt-dlp/json") as response:
@@ -225,12 +292,85 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"в FFmpeg нет: {lost}")
         return "есть"
 
+    def analysis():  # разбор синтезированного пульса и экран «Пульт»
+        import numpy as np
+        from PySide6.QtWidgets import QApplication
+        from .analysis import engine as brain, model
+        from .analysis.page import write_wav
+        from .ui import Window
+        t = np.arange(44100 * 12) / 44100
+        beat = np.exp(-(t % .5) * 18)
+        chord = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) * .12
+        sound = (chord + np.sin(2 * np.pi * 110 * t) * beat * .4).astype(np.float32)
+        audio = np.stack([sound, sound])
+        result = model.prepare(brain.analyze(audio))
+        main = Window()
+        main.show()
+        main.set_section(main_tools())
+        main.tools.open("analysis")
+        page = main.tools.page
+        page.path = os.path.join(tempfile.mkdtemp(prefix="lovi-test-"), "pulse.wav")
+        write_wav(audio, page.path)
+        write_wav(audio, os.path.join(page.temp.name, f"{page.number}.wav"))
+        page.show_result(audio, result)
+        page.show_state()
+        QApplication.processEvents()
+        page.lanes.grab()
+        page.select(result["chords"][0], False)
+        page.now.grab()
+        page.shutdown()
+        main.hide()
+        return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
+
+    def newtools():  # увеличение, вектор, ластик и запись: модули доехали и окна открываются
+        from PIL import Image, ImageDraw
+        from PySide6.QtWidgets import QApplication
+        from . import vectorize
+        from .screenrec import sound
+        from .ui import Window
+        folder = tempfile.mkdtemp(prefix="lovi-test-")
+        picture = Image.new("RGB", (240, 160), "white")
+        ImageDraw.Draw(picture).ellipse((40, 30, 200, 130), fill=(255, 90, 50))
+        path = os.path.join(folder, "circle.png")
+        picture.save(path)
+        flat, _ = vectorize.flatten(vectorize.prepared(picture.convert("RGBA")), "logo")
+        svg = vectorize.trace(flat, "logo", 2, picture.size)
+        if "<path" not in svg:
+            raise RuntimeError("трассировка не дала контуров")
+        vectorize.write_pdf(svg, os.path.join(folder, "circle.pdf"))
+        if sys.platform == "win32" and sound.library() is None:
+            raise RuntimeError("не загрузился модуль звука для записи экрана")
+        main = Window()
+        main.show()
+        main.set_section(main_tools())
+        opened = []
+        for key in ("upscale", "vector", "record", "eraser"):
+            if key == "eraser":
+                main.tools.open_mode(key, path, lambda *_: None)
+            else:
+                main.tools.open(key)
+            page = main.tools.page
+            QApplication.processEvents()
+            page.grab()
+            opened.append(page.key)
+        for page in main.tools.pages.values():
+            if hasattr(page, "shutdown"):
+                page.shutdown()
+        main.hide()
+        if len(set(opened)) != 4:
+            raise RuntimeError(f"открылось не всё: {opened}")
+        return f"контуров: {vectorize.count_paths(svg)}"
+
     check("webp", webp)
     check("encoders", encoders)
     check("deno", deno)
     check("gallery-dl", gallery)
     check("probe", probe_child)
     check("window", window)
+    check("qr", qr)
+    check("editor", editor)
+    check("analysis", analysis)
+    check("newtools", newtools)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

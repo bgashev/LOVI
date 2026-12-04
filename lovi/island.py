@@ -25,22 +25,28 @@ LOADER, CONVERTER, COMPRESSOR, TOOLS = range(4)
 NAMES = ("Загрузчик", "Конвертер", "Компрессор", "Инструменты")
 GLYPHS = ("down", "swap", "pack", "tools")
 COUNT = len(NAMES)
+PENCIL = COUNT  # кнопка «выбрать свои три» в конце капсулы
+PEN = 36
 APARTNESS = 15  # дополнительный просвет перед «Инструментами», посередине черта
 DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1) + 5  # ширина точек в покое
 # всё, что можно поставить на три первых места: ключ → короткая подпись
 KEYS = ("loader", "convert", "compress")  # разделы по порядку их номеров
 SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
-         "split": "Разделить", "join": "Склеить", "order": "Страницы"}
+         "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ",
+         "upscale": "Увеличить", "vector": "Вектор", "record": "Запись"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины
 EDGE, GAP, ITEM = 5, 4, 42  # поле вокруг пунктов, просвет между ними и их высота
 INTENT, LINGER, CHOSEN = 70, 340, 500  # мс: до раскрытия, до закрытия, после выбора
-PAD, BOTTOM = 18, 26    # поле под тень и отступ от низа окна
+PAD, BOTTOM = 18, 18    # поле под тень и отступ от низа окна
 
 # значки в клетке 24×24
 LINES = {
+    "pencil": [[(4, 20), (5, 15), (16, 4), (20, 8), (9, 19), (4, 20)],  # остриё слева внизу
+               [(13.5, 6.5), (17.5, 10.5)]],
+    "check": [[(5, 13), (10, 18), (19, 7)]],
     "down": [[(12, 4), (12, 19)], [(6, 13), (12, 19), (18, 13)]],
     "swap": [[(4, 8), (19, 8), (15, 4)], [(20, 16), (5, 16), (9, 20)]],
     "pack": [[(4, 10), (10, 10), (10, 4)], [(20, 10), (14, 10), (14, 4)],
@@ -117,6 +123,9 @@ class Spring:
 
 class Island(QWidget):
     picked = Signal(int)
+    edit = Signal()
+    editing = False
+    muted = False  # открыт большой инструмент: капсула не должна ему мешать
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -148,6 +157,8 @@ class Island(QWidget):
         self.closer = QTimer(self)
         self.closer.setSingleShot(True)
         self.closer.timeout.connect(lambda: self.set_open(False))
+        self.shake = QTimer(self)  # пока выбирают, свои три пункта подрагивают
+        self.shake.timeout.connect(self.update)
 
     def measure_slots(self, pins):
         self.keys = (*pins, "tools")
@@ -156,6 +167,7 @@ class Island(QWidget):
         self.words = [measure.horizontalAdvance(name) for name in self.names]
         self.widths = [round(word + 25 + 32) for word in self.words]
         self.wide = sum(self.widths) + (COUNT - 1) * GAP + APARTNESS + 2 * EDGE
+        self.wide += GAP + PEN
 
     def set_slots(self, pins):
         """Три своих пункта перед «Инструментами»."""
@@ -193,6 +205,8 @@ class Island(QWidget):
     def set_open(self, value):
         self.closer.stop()
         self.opener.stop()
+        if not value and self.editing:  # идёт выбор: капсула остаётся раскрытой
+            return
         if value == self.opened:
             return
         self.opened = value
@@ -200,6 +214,18 @@ class Island(QWidget):
             self.hover(-1)
         self.spread.to = float(value)
         self.run()
+
+    def set_editing(self, value):
+        if value == self.editing:
+            return
+        self.editing = value
+        if value:
+            self.shake.start(33)
+            self.set_open(True)
+        else:
+            self.shake.stop()
+            self.closer.start(CHOSEN)
+        self.update()
 
     def open_under_mouse(self):
         self.set_open(True)
@@ -235,11 +261,12 @@ class Island(QWidget):
         self.over = index
         for i, spring in enumerate(self.glows):
             spring.to = float(i == index)
-        self.hover_on.to = float(index >= 0 and not self.hunting and index != self.current)
+        self.hover_on.to = float(0 <= index < COUNT and not self.hunting and index != self.current)
         if index >= 0:
-            if self.hover_on.x < .05:  # новая подсветка появляется на месте
-                self.hover_at.snap(index)
-            self.hover_at.to = float(index)
+            if index < COUNT:
+                if self.hover_on.x < .05:  # новая подсветка появляется на месте
+                    self.hover_at.snap(index)
+                self.hover_at.to = float(index)
         self.run()
 
     # --- геометрия -------------------------------------------------------
@@ -252,7 +279,7 @@ class Island(QWidget):
 
     def place(self, width, height, shown):
         self.area = (width, height, shown)
-        self.setVisible(shown > .01 and not self.blocked)
+        self.setVisible(shown > .01 and not self.blocked and not self.muted)
         if shown <= .01:
             self.opener.stop()
             self.closer.stop()
@@ -296,6 +323,11 @@ class Island(QWidget):
         base = self.base()
         return QRectF(base.x() + left, base.y() - TALL / 2 - ITEM / 2, right - left, ITEM)
 
+    def pencil_rect(self):
+        base = self.base()
+        x = base.x() + self.slot_edges(TOOLS)[1] + GAP
+        return QRectF(x, base.y() - TALL / 2 - PEN / 2, PEN, PEN)
+
     def zone_rect(self, index, amount=None):
         """Цель для файла: index 0 конвертер, 1 компрессор."""
         base, (w, h) = self.base(), self.body()
@@ -330,6 +362,8 @@ class Island(QWidget):
         local = point.x() - self.base().x()
         if abs(local) > self.wide / 2 + 8:
             return -1
+        if local > self.slot_edges(TOOLS)[1] + GAP / 2:
+            return PENCIL
         for i in range(COUNT):
             if local < self.slot_edges(i)[1] + GAP / 2:
                 return i
@@ -380,6 +414,11 @@ class Island(QWidget):
             self.open_under_mouse()
 
     def choose(self, index):
+        if index == PENCIL:
+            self.cool = False
+            return self.edit.emit()
+        if self.editing:  # сначала закончить выбор
+            return
         self.cool = True
         self.press.snap(1)
         self.press.to = 0.0
@@ -510,7 +549,13 @@ class Island(QWidget):
         def captions(name):
             for i in range(COUNT):
                 center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
+                p.save()
+                if self.editing and i < TOOLS:
+                    p.translate(center)
+                    p.rotate(2.6 * math.sin(time.monotonic() * 17 + i * 2))
+                    p.translate(-center)
                 self.caption(p, center, self.keys[i], self.names[i], faded(name, shown))
+                p.restore()
 
         captions("bg")
         p.save()
@@ -522,6 +567,13 @@ class Island(QWidget):
         p.drawPath(clip)
         captions("on")
         p.restore()
+        spot = self.pencil_rect().translated(0, (1 - shown) * 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(faded("ac", shown) if self.editing else
+                   faded("bg", (.2 if self.over == PENCIL else .09) * shown))
+        p.drawEllipse(spot)
+        glyph(p, "check" if self.editing else "pencil", spot.center(), 18,
+              faded("on" if self.editing else "bg", shown))
 
     def paint_apart(self, p, shown):
         """Черта и пунктирный контур, отделяющие «Инструменты»."""

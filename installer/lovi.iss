@@ -349,6 +349,10 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Com
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.wmv\shell\LOVI.Compress\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --compress ""%1"""
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueData: "Отправить через LOVI Studio"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
 
 [Run]
 ; обычная установка: галочка «Запустить»

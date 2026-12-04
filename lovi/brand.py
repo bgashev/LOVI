@@ -1,12 +1,13 @@
 """Имя программы: «LOVI» и «Studio» в акцентной пилюле."""
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPixmap, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .typeface import display
 from .widgets import T
 
 NAME, SHORT, TAIL = "LOVI Studio", "LOVI", "Studio"
+CORAL = "#FF5C39"
 
 
 def pill_size(size):
@@ -34,8 +35,20 @@ def pill(p, x, middle, size, open_=1.0):
     p.restore()
 
 
+def counters(word, k):
+    """Просветы внутри букв (в «LOVI» это середина «O»); k — во сколько раз увеличат."""
+    shapes = word.toSubpathPolygons(QTransform.fromScale(k, k))  # крупно, чтобы без граней
+    inside = QPainterPath()
+    for shape in shapes:
+        box = shape.boundingRect()
+        if any(other.boundingRect() != box and other.boundingRect().contains(box)
+               for other in shapes):
+            inside.addPolygon(shape)
+    return QTransform.fromScale(1 / k, 1 / k).map(inside)
+
+
 def icon_pixmap():
-    """Значок программы: тёмный квадрат, «LOVI» и под ним короткая акцентная пилюля."""
+    """Значок программы: тёмный квадрат, «LOVI» по центру, середина «O» коралловая."""
     pix = QPixmap(256, 256)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
@@ -47,29 +60,12 @@ def icon_pixmap():
     word.setFillRule(Qt.WindingFill)
     word.addText(0, 0, display(64, QFont.Black), SHORT)
     box = word.boundingRect()
-    wide = 184.0
-    k = wide / box.width()
-    high = box.height() * k
-    gap, tall = 22, 62  # плашка со «STUDIO»
-    top = (256 - (high + gap + tall)) / 2
-    p.save()
-    p.translate(128 - wide / 2, top)
-    p.scale(k, k)
-    p.translate(-box.left(), -box.top())
-    p.fillPath(word, QColor("#F5F0EA"))
-    p.restore()
-    p.setBrush(QColor("#FF7262"))  # цвет значка не зависит от выбранного в настройках
-    plate = QRectF(128 - 92, top + high + gap, 184, tall)
-    p.drawRoundedRect(plate, tall / 2, tall / 2)
-    under = QPainterPath()
-    under.setFillRule(Qt.WindingFill)
-    under.addText(0, 0, display(64, QFont.Black), TAIL.upper())
-    box = under.boundingRect()
-    k = min(150 / box.width(), 34 / box.height())
-    p.translate(plate.center())
+    k = 200.0 / box.width()
+    p.translate(128, 128)
     p.scale(k, k)
     p.translate(-box.center())
-    p.fillPath(under, QColor("#1B1715"))
+    p.fillPath(word, QColor("#F5F0EA"))
+    p.fillPath(counters(word, k), QColor(CORAL))
     p.end()
     return pix
 

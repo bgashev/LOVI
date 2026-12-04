@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from .parts import font
 from .toolparts import heading, painter
-from .widgets import T, button
+from .widgets import T, WINDOW, button, window_shape
 
 BARS, LEFT, WIDE, MID = 130, 70.0, 796.0, 335.0
 SHIFT, SPARKS = 98.0, 120
@@ -141,6 +141,9 @@ class Blade(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
+        # сцена начинается ниже шапки: скругляются только нижние углы окна
+        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        p.setClipPath(window_shape(self.rect().adjusted(0, -radius, 0, 0), radius))
         p.fillRect(self.rect(), QColor(T["bg"]))
         scale, origin = self.frame()
         p.translate(origin)

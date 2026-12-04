@@ -23,7 +23,7 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-binaries onnxruntime \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-binaries onnxruntime --collect-all vtracer \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
@@ -36,6 +36,16 @@ setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/
 setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
+setkey NSMicrophoneUsageDescription "LOVI пишет голос, только когда в записи экрана включён микрофон."
+# «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
+for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \
+  "Add :CFBundleDocumentTypes:0:CFBundleTypeName string File" \
+  "Add :CFBundleDocumentTypes:0:CFBundleTypeRole string Viewer" \
+  "Add :CFBundleDocumentTypes:0:LSHandlerRank string Alternate" \
+  "Add :CFBundleDocumentTypes:0:LSItemContentTypes array" \
+  "Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.data"; do
+  /usr/libexec/PlistBuddy -c "$step" "$PLIST"
+done
 # самая старая macOS, на которой запустится встроенный Qt
 QTCORE=$(find "$APP" -type f -name QtCore -path '*QtCore.framework*' | head -1)
 MINOS=$(otool -l "$QTCORE" | awk '/minos/ {print $2; exit}')

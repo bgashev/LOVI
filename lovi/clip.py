@@ -66,6 +66,7 @@ class Watcher(QObject):
         super().__init__(parent)
         self.on, self.last, self.seen = False, "", {}
         self.shots, self.picture = True, None
+        self.links = True
         self.poll = QTimer(self)  # Mac молчит об изменениях, пока программа в фоне
         self.poll.timeout.connect(self.check)
         QApplication.clipboard().dataChanged.connect(self.check)
@@ -93,8 +94,8 @@ class Watcher(QObject):
         text = board.text()
         if text == self.last:
             return
-        self.last = text
-        if board.ownsClipboard() or QApplication.activeWindow():
+        self.last = text  # выключенные ссылки тоже запоминаем: после включения не выпрыгнут
+        if not self.links or board.ownsClipboard() or QApplication.activeWindow():
             return  # скопировано в самой LOVI
         url = link_in(text)
         if url and time.monotonic() - self.seen.get(url, -AGAIN) >= AGAIN:
@@ -109,8 +110,11 @@ class App(QApplication):
     и от внутренних объектов встроенного браузера, и на Mac программа падала."""
 
     on_quit = None
+    on_file = None  # Mac: «Открыть с помощью» и файлы, брошенные на значок в Dock
 
     def event(self, event):
+        if event.type() == QEvent.FileOpen and self.on_file:
+            self.on_file(event.file())
         if event.type() == QEvent.Quit and self.on_quit:
             self.on_quit()
         return super().event(event)
@@ -144,10 +148,15 @@ class Progress(QWidget):
         p.drawRoundedRect(QRectF(bar.x(), bar.y(), max(bar.width() * self.part, 6), 6), 3, 3)
 
 
+def switch_text(title, on):
+    """Пункт меню называется всегда одинаково, а в конце видно, включён ли он."""
+    return f"{title}: {'вкл' if on else 'выкл'}"
+
+
 class Tray(QObject):
     show_window = Signal()
     quit = Signal()
-    off = Signal()
+    links = Signal(bool)      # ловить ли ссылки
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
 
@@ -175,14 +184,15 @@ class Tray(QObject):
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
         add(f"Открыть {NAME}", self.show_window.emit)
-        add("Не ловить ссылки", self.off.emit)
-        self.catching = True
+        self.catching = self.linking = True
+        self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
+        self.link_action = add("", lambda: self.set_links(not self.linking, True))
         self.shot_action = add("", lambda: self.set_shots(not self.catching, True))
+        self.set_links(True)
         self.set_shots(True)
         self.menu.addSeparator()
         add("Выйти", self.quit.emit)
         self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
-        self.idle_tip = f"{NAME} ловит ссылки из буфера"
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.refresh)
         self.watch.start(700)
@@ -194,16 +204,28 @@ class Tray(QObject):
 
     def set_shots(self, on, tell=False):
         self.catching = on
-        self.shot_action.setText("Не ловить скриншоты" if on else "Ловить скриншоты")
+        self.shot_action.setText(switch_text("Ловить скриншоты", on))
         if tell:
             self.shots.emit(on)
+
+    def set_links(self, on, tell=False):
+        self.linking = on
+        self.link_action.setText(switch_text("Ловить ссылки", on))
+        if tell:
+            self.links.emit(on)
+            self.refresh()
+
+    def idle_tip(self):
+        if self.update_name:
+            return f"Вышла LOVI {self.update_name}"
+        return f"{NAME} ловит ссылки из буфера" if self.linking else f"{NAME} в трее"
 
     def refresh(self):
         state = self.status()
         for item in (self.row_action, self.stop_action, self.line):
             item.setVisible(state is not None)
         if state is None:
-            self.icon.setToolTip(self.idle_tip)
+            self.icon.setToolTip(self.idle_tip())
             return
         text = f"{state[0]} · {int(state[1] * 100)}%"
         if self.row:
@@ -220,7 +242,8 @@ class Tray(QObject):
         if not self.told:
             self.told = True
             self.icon.showMessage(f"{NAME} осталась в трее",
-                                  "Скопируй ссылку, и я предложу скачать. Выход через значок.",
+                                  "Скопируй ссылку, и я предложу скачать. Выход через значок."
+                                  if self.linking else "Выход через значок.",
                                   self.icon.icon(), 5000)
 
 
@@ -317,14 +340,14 @@ def set_autostart(on):
 class Toggle(QAbstractButton):
     """Тумблер-строка: нажимается целиком, шарик по пути тянется как капля."""
 
-    def __init__(self, title, note, on=False):
+    def __init__(self, title, note, on=False, width=430):
         super().__init__()
         self.setText(title)
         self.note, self.anim = note, None
         self.setCheckable(True)
         self.setChecked(on)
         self.t = 1.0 if on else 0.0
-        self.setFixedSize(430, 78)
+        self.setFixedSize(width, 78)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setAccessibleDescription(note)

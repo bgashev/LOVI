@@ -16,7 +16,7 @@ errors = []
 sys.excepthook = lambda *a: (errors.append(a), sys.__excepthook__(*a))
 from lovi import ui  # noqa: E402
 from lovi.island import TOOLS  # noqa: E402
-from lovi.toolbox import PAGES  # noqa: E402
+from lovi.toolbox import FULL, HIDDEN, PAGES  # noqa: E402
 
 
 def wait(ms):
@@ -36,9 +36,36 @@ wait(900)
 w.set_section(TOOLS)
 wait(900)
 tools = w.tools
-assert len(tools.cards) == len(PAGES) + 3
-assert all(card.geometry().bottom() <= w.height() - 70 for card in tools.cards)
-for key in PAGES:
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 4  # три раздела и редактор в своём окне
+
+def fits():
+    items = tools.shown()
+    assert items and all(c.isVisible() and c.geometry().bottom() <= w.height() - 70 for c in items)
+
+
+assert len(tools.tiles) == 5 and tools.shown() == tools.tiles
+fits()
+for tile in tools.tiles:
+    tile.click()
+    wait(700)
+    assert tools.group and len(tools.shown()) == tile.count, tools.group
+    fits()
+    w.escape()
+    wait(700)
+    assert tools.group is None and tools.shown() == tools.tiles
+inside = {c.key for c in tools.cards}
+from lovi.toolbox import CATEGORIES
+assert inside == {k for c in CATEGORIES for k in c[4]}, "инструмент без категории"
+tools.tiles[1].click()
+wait(500)
+tools.open("voice")
+wait(400)
+w.escape()
+wait(700)
+assert tools.group == "audio" and len(tools.shown()) == 5  # назад в ту же категорию
+tools.home()
+wait(700)
+for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:
     tools.open(key)
     wait(250)
     assert tools.page.key == key and tools.page.isVisible(), key
@@ -48,11 +75,13 @@ for key in PAGES:
 assert not errors, errors
 
 cards = {card.key: card for card in tools.cards}
-tools.pin_btn.click()
+w.island.choose(4)
+wait(400)
 for key in ("convert", "voice", "compress", "order"):
     cards[key].click()
 assert tools.picking == ["loader", "voice", "order"], tools.picking
-tools.pin_btn.click()
+w.island.choose(4)
+wait(400)
 assert w.settings["pins"] == ["loader", "voice", "order"]
 w.island.choose(1)
 wait(900)

@@ -30,6 +30,12 @@ class ShellMenu(unittest.TestCase):
             wanted = shellmenu.request(["LOVI.exe", "--compress", path])
             self.assertEqual(wanted, (2, [path]))
             self.assertEqual(shellmenu.unpack(shellmenu.pack(wanted)), wanted)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "любой.zip")
+            Path(path).write_bytes(b"1")
+            wanted = shellmenu.request(["LOVI.exe", "--phone", path])
+            self.assertEqual(wanted, (shellmenu.PHONE, [path]))
+            self.assertEqual(shellmenu.unpack(shellmenu.pack(wanted)), wanted)
         self.assertIsNone(shellmenu.request(["LOVI.exe", "--tray"]))
         self.assertIsNone(shellmenu.request(["LOVI.exe", "--convert", "/нет/такого.jpg"]))
         for junk in (b"show", b"", b"{}", b"[1]", b"\xff"):

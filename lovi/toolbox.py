@@ -1,4 +1,5 @@
 """Раздел «Инструменты»: витрина карточек и экран каждого инструмента."""
+import importlib
 import os
 import tempfile
 import threading
@@ -28,11 +29,17 @@ from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shap
 TOP, BOTTOM, SIDE = 52, 78, 28
 COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка настроек, её содержимое и отступ справа
 # ключ, название, подсказка, событие статистики
-TOOLS = (("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
+TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
+         ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
-         ("video", "Обрезать видео", "Лучший кусок", "tool.trim_video"),
+         ("editor", "Видеоредактор", "Монтаж · ALFA", "tool.editor"),
+         ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
+         ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
+         ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
+         ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
+         ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"))
@@ -40,17 +47,33 @@ TOOLS = (("cutout", "Удалить фон", "Человек, товар, кот
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
             ("compress", "Компрессор", "Уменьшить вес"))
+# витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
+# повторяются там, где умеют работать с этим типом файлов
+CATEGORIES = (
+    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("analysis", "audio", "voice", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "vector", "convert", "compress")),
+    ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
+    ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
+    if key in ("qr", "record"):  # файлы с витрины не берут
+        return False
+    if key in ("upscale", "vector"):
+        return ext in PHOTO
     if key in ("cutout", "photo"):
         return ext in PHOTO or ext == ".gif"
+    if key == "editor":
+        return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
         return ext in convert.VIDEO_TYPES
     if key == "audio":
         return ext in convert.AUDIO_TYPES
+    if key == "analysis":
+        return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "voice":
         return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     return ext == ".pdf"
@@ -839,7 +862,7 @@ class Trimmer(Page):
 
 
 class VideoTrim(Trimmer):
-    key, title, empty = "video", "Обрезать видео", "Брось сюда видео"
+    key, title, empty = "video", "Быстрая обрезка", "Брось сюда видео"
 
     def __init__(self, box):
         super().__init__(box)
@@ -1704,7 +1727,50 @@ class PhotoEdit(Studio):
         self.another.setParent(self.edits_body)
         self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
         self.build_onward(("cutout", "convert", "compress", "phone"))
+        self.erased = {}  # временный файл без предмета -> исходное фото
+        self.scratch = None
+        self.erase_btn = button("✦  Стереть объект", "acc", self.open_eraser)
+        self.erase_btn.setParent(self)
         self.refresh()
+
+    # --- стереть объект ---
+    def open_eraser(self):
+        if not self.paths or self.work.running:
+            return
+        index, path = self.index, self.paths[self.index]
+        try:
+            self.box.open_mode("eraser", path, lambda picture: self.took_eraser(index, picture))
+        except Exception as problem:
+            self.box.say(str(problem).capitalize())
+
+    def took_eraser(self, index, picture):
+        """Вернулись из режима: подменяем фото копией без предмета, остальные правки на месте."""
+        self.box.open("photo")
+        if picture is None or index >= len(self.paths):
+            return
+        if self.scratch is None:
+            self.scratch = tempfile.TemporaryDirectory(prefix="lovi-erase-",
+                                                       ignore_cleanup_errors=True)
+        path = self.paths[index]
+        source = self.erased.get(path, path)
+        folder = tempfile.mkdtemp(dir=self.scratch.name)
+        stem, ext = os.path.splitext(os.path.basename(source))
+        ext = ext if ext.lower() in (".jpg", ".jpeg", ".png") else ".png"
+        target = os.path.join(folder, stem + ext)
+        extra = {"quality": 97, "subsampling": 0} if ext.lower() != ".png" else {}
+        profile = toolwork.load_picture(source, 64)[1]
+        if profile:
+            extra["icc_profile"] = profile
+        picture.convert("RGB" if ext.lower() != ".png" else picture.mode).save(target, **extra)
+        self.erased[target] = source
+        self.frames[target] = self.frames.pop(path, {})
+        self.paths[index] = target
+        self.outputs = []
+        self.show_at(index, keep=False)
+        self.refresh()
+
+    def folder(self, source):
+        return super().folder(self.erased.get(source, source))
 
     def scroller(self, body):
         area = QScrollArea(self)
@@ -1861,6 +1927,8 @@ class PhotoEdit(Studio):
     def dirty(self):
         if not self.paths:
             return False
+        if any(p in self.erased for p in self.paths):
+            return True
         current = self.paths[self.index]
         return photo.changed(self.look) or any(
             photo.changed(self.look_for(p)) for p in self.paths if p != current)
@@ -2064,7 +2132,7 @@ class PhotoEdit(Studio):
             made = []
             for i, (path, folder, look) in enumerate(zip(paths, folders, looks)):
                 progress(i / len(paths), "Сохраняю")
-                if len(paths) == 1 or photo.changed(look):
+                if len(paths) == 1 or photo.changed(look) or path in self.erased:
                     made.append(photo.save(path, folder, look, cancelled))
             progress(1, "Сохраняю")
             return made
@@ -2077,6 +2145,7 @@ class PhotoEdit(Studio):
             item.setEnabled(not on)
 
     def forget(self):
+        self.erased = {}
         self.paths, self.index, self.small, self.then = [], 0, None, ""
         self.look, self.frames = photo.neutral(), {}
         self.token += 1
@@ -2089,7 +2158,7 @@ class PhotoEdit(Studio):
         many = [self.prev, self.next] if len(self.paths) > 1 else []
         for item in (self.prev, self.next):
             item.setVisible(False)
-        return [self.view, self.tab, *self.overlay, *many]
+        return [self.view, self.tab, self.erase_btn, *self.overlay, *many]
 
     def refresh(self):
         super().refresh()
@@ -2128,6 +2197,12 @@ class PhotoEdit(Studio):
             item.move(right, area.top() + 10)
             right -= 8
             item.raise_()
+        self.erase_btn.setStyleSheet("min-height: 44px; max-height: 44px; border-radius: 22px; "
+                                     "padding: 0 20px;")
+        self.erase_btn.ensurePolished()
+        wide = self.erase_btn.sizeHint().width()
+        self.erase_btn.setGeometry(area.center().x() - wide // 2, area.bottom() - 52, wide, 44)
+        self.erase_btn.raise_()
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left() + 8, middle, 30, 30)
         self.next.setGeometry(area.right() - 37, middle, 30, 30)
@@ -2460,6 +2535,19 @@ class Ghost(QWidget):
         p.drawPixmap(corner, self.picture)
 
 
+# большие инструменты живут в своих модулях и подгружаются при первом открытии
+FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
+        "upscale": ("upscale", "UpscalePage"),
+        "vector": ("vectorpage", "VectorPage"),
+        "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage")}
+HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
+
+
+def full_page(key):
+    module, name = FULL[key]
+    return getattr(importlib.import_module("." + module, __package__), name)
+
+
 # --- витрина ------------------------------------------------------------------------
 class Toolbox(QWidget):
     busy = Signal()
@@ -2479,20 +2567,67 @@ class Toolbox(QWidget):
             card = Card(key, name, note, self)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
+        self.tiles = []  # пять категорий; карточки инструментов открываются внутри них
+        for key, name, note, icon, inside in CATEGORIES:
+            tile = Card(icon, name, note, self)
+            tile.count = len(inside)
+            tile.clicked.connect(lambda _=False, key=key: self.enter(key))
+            self.tiles.append(tile)
+        self.group = None  # открытая категория
+        self.offer = []    # что можно сделать с брошенным файлом
+        self.up = button("←", "round", lambda: self.home())
+        self.up.setAccessibleName("Назад к категориям")
+        self.up.setParent(self)
+        self.up.hide()
         self.picking = None  # пока выбирают нижние три: список ключей по местам
-        self.pin_btn = button("Мои три внизу", "soft", lambda: self.pin_mode(self.picking is None))
-        self.pin_btn.setToolTip("Выбрать, что будет в нижней капсуле")
-        self.pin_btn.setParent(self)
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
         self.quiet.timeout.connect(lambda: self.say(""))
         self.hide()
 
     # --- переходы ---
+    def open_mode(self, key, *args):
+        """Режим внутри инструмента (не на витрине): открыть поверх."""
+        page = self.screen(key)
+        page.start(*args)
+        self.open(key)
+
     def screen(self, key):
         if key not in self.pages:
-            self.pages[key] = PAGES[key](self)
+            self.pages[key] = (PAGES.get(key) or full_page(key))(self)
         return self.pages[key]
+
+    def deep(self):
+        """Есть куда вернуться: открыт инструмент, категория или выбор для файла."""
+        return bool(self.page or self.waiting or self.group)
+
+    def enter(self, key):
+        self.group = key
+        self.arrange()
+        self.rise()
+        self.setFocus()
+        self.update()
+
+    def home(self):
+        """На самый верх: к пяти категориям."""
+        inside, self.group = self.group, None
+        self.back()
+        if inside:
+            self.rise()
+
+    def shown(self):
+        """Что сейчас лежит на витрине."""
+        if self.page:
+            return []
+        if self.picking is not None:
+            return list(self.cards)
+        by_key = {card.key: card for card in self.cards}
+        if self.waiting:
+            return [by_key[k] for k in self.offer]
+        if self.group:
+            inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
+            return [by_key[k] for k in inside]
+        return list(self.tiles)
 
     def press_card(self, key):
         if self.picking is not None:
@@ -2514,9 +2649,7 @@ class Toolbox(QWidget):
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
             self.host.set_pins((self.picking + spare)[:3])
             self.picking, self.message = None, ""
-        self.pin_btn.setText("Готово" if on else "Мои три внизу")
-        restyle(self.pin_btn, "acc" if on else "soft")
-        self.place_pin_btn()
+        self.host.island.set_editing(on)
         self.show_pins()
 
     def pick_pin(self, key):
@@ -2534,18 +2667,19 @@ class Toolbox(QWidget):
 
     def show_pins(self):
         for card in self.cards:
-            card.dim = False
             card.pin = (None if self.picking is None else
                         self.picking.index(card.key) + 1 if card.key in self.picking else 0)
             card.update()
+        self.arrange()
         self.update()
-
-    def place_pin_btn(self):
-        self.pin_btn.adjustSize()
-        self.pin_btn.move(SIDE, 76)
 
     def open(self, key):
         self.pin_mode(False)
+        if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
+            files = [p for p in self.waiting if suits(key, p)]
+            if self.waiting:
+                self.back(False)
+            return self.host.open_editor(files)
         page = self.screen(key)
         if self.page is page and not self.waiting:
             return
@@ -2555,9 +2689,9 @@ class Toolbox(QWidget):
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
         self.page = page
-        for card in self.cards:
-            card.hide()
-        self.pin_btn.hide()
+        if self.group and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
+            self.group = None
+        self.arrange()
         page.setGeometry(self.rect())
         page.show()
         page.refresh()
@@ -2577,10 +2711,6 @@ class Toolbox(QWidget):
             self.page.hide()
             self.page = None
         self.waiting, self.message = [], ""
-        for card in self.cards:
-            card.dim = False
-            card.show()
-        self.pin_btn.show()
         self.arrange()
         self.setFocus()
         self.update()
@@ -2596,7 +2726,7 @@ class Toolbox(QWidget):
 
     def rise(self):
         """Карточки всплывают по очереди."""
-        for i, card in enumerate(self.cards):
+        for i, card in enumerate(self.shown()):
             home = card.pos()
             far = 34 + i * 9
             card.move(home.x(), home.y() + far)
@@ -2630,9 +2760,9 @@ class Toolbox(QWidget):
         if len(keys) == 1:
             self.open(keys[0])
             return
-        for card in self.cards:
-            card.dim = card.key not in keys
-            card.update()
+        self.offer = keys
+        self.arrange()
+        self.rise()
         self.message = "Что сделать с этим файлом?"
         self.update()
 
@@ -2674,6 +2804,8 @@ class Toolbox(QWidget):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
         if self.picking is not None:
             return self.pin_mode(False)
+        if not self.page and not self.waiting and self.group:
+            return self.home()
         if self.page and getattr(self.page, "escape", None) and self.page.escape():
             return
         self.back()
@@ -2689,21 +2821,44 @@ class Toolbox(QWidget):
         for page in working:
             if page.work.thread:
                 page.work.thread.join(3)
+        for page in self.pages.values():
+            if hasattr(page, "shutdown"):
+                page.shutdown()
 
     # --- вид ---
     def arrange(self):
-        across = 4 if self.width() >= 690 else 3
-        lines = -(-len(self.cards) // across)
-        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 232)
-        room = self.height() - 150 - BOTTOM - 14 * (lines - 1)
-        high = min(max(room / lines, 108), 176)
+        items = self.shown()
+        for card in (*self.cards, *self.tiles):
+            card.setVisible(card in items)
+        self.up.setVisible(bool(self.group or self.waiting) and not self.page
+                           and self.picking is None)
+        self.up.setGeometry(SIDE, TOP + 8, 30, 30)
+        if not items:
+            return
+        tiles = items[0] in self.tiles
+        wide_window = self.width() >= 690
+        across = 3 if tiles else min(4 if wide_window else 3, len(items))
+        if len(items) == 4 and not wide_window:
+            across = 2
+        lines = -(-len(items) // across)
+        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
+        gap, row_gap = 16, 14
+        if self.picking is not None:
+            # выбор нижних трёх показывает всё сразу: рядов столько, чтобы ничего
+            # не сплющилось и не ушло под капсулу
+            gap = row_gap = 12
+            across = max(3, min(5, int((self.width() - 2 * SIDE + gap) // (150 + gap))))
+            lines = -(-len(items) // across)
+            wide = min((self.width() - 2 * SIDE - gap * (across - 1)) / across, 200)
+        room = self.height() - 150 - BOTTOM - row_gap * (lines - 1)
+        high = min(room / lines if self.picking is not None else max(room / lines, 108), 176)
         top = 150 + max((room - lines * high) / 2, 0)
-        for i, card in enumerate(self.cards):
+        for i, card in enumerate(items):
             line = i // across
-            here = min(len(self.cards) - line * across, across)  # неполный ряд по центру
-            left = (self.width() - here * wide - 16 * (here - 1)) / 2
-            card.setGeometry(int(left + (i % across) * (wide + 16)),
-                             int(top + line * (high + 14)), int(wide), int(high))
+            here = min(len(items) - line * across, across)  # неполный ряд по центру
+            left = (self.width() - here * wide - gap * (here - 1)) / 2
+            card.setGeometry(int(left + (i % across) * (wide + gap)),
+                             int(top + line * (high + row_gap)), int(wide), int(high))
 
     def hideEvent(self, event):
         self.pin_mode(False)
@@ -2711,14 +2866,13 @@ class Toolbox(QWidget):
 
     def resizeEvent(self, _):
         self.arrange()
-        self.place_pin_btn()
         for page in self.pages.values():
             page.setGeometry(self.rect())
 
     def showEvent(self, _):
         if not self.page:
             self.arrange()
-            for i, card in enumerate(self.cards):  # карточки всплывают по очереди
+            for i, card in enumerate(self.shown()):  # карточки всплывают по очереди
                 home = card.pos()
                 card.move(home.x(), home.y() + 40 + i * 12)
                 animate(card, float(40 + i * 12), 0.0, 520 + i * 40,
@@ -2732,10 +2886,15 @@ class Toolbox(QWidget):
             return
         p.setFont(heading(27))
         p.setPen(QColor(T["fg"]))
-        wide = p.fontMetrics().horizontalAdvance("Инструменты")
-        left = (self.width() - wide - 58) / 2  # заголовок и пометка вместе по центру
-        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, "Инструменты")
-        beta(p, left + wide + 10, 93)
+        title = next((c[1] for c in CATEGORIES if c[0] == self.group), "Инструменты")
+        if self.waiting or self.picking is not None:
+            title = "Инструменты"
+        mark = 58 if title == "Инструменты" else 0
+        wide = p.fontMetrics().horizontalAdvance(title)
+        left = (self.width() - wide - mark) / 2  # заголовок и пометка вместе по центру
+        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, title)
+        if mark:
+            beta(p, left + wide + 10, 93)
         p.setFont(font(14, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
         p.drawText(QRectF(0, 114, self.width(), 24), Qt.AlignCenter,

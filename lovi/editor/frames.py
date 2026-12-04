@@ -1,0 +1,79 @@
+"""Анимированный клип для экспорта: FFmpeg читает кадры, Qt рисует движение, FFmpeg пишет.
+
+Рисует тот же anim.draw, что и предпросмотр: расходиться им негде."""
+import subprocess
+import tempfile
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QImage, QPainter
+
+from .. import convert, pdfmaker
+from ..convert import Failed
+from . import anim
+from .model import FPS, place
+
+
+def _exactly(stream, count):
+    data = bytearray()
+    while len(data) < count:
+        piece = stream.read(count - len(data))
+        if not piece:
+            return None
+        data += piece
+    return bytes(data)
+
+
+def render(project, clip, length, source, writer, progress=lambda *_: None,
+           cancelled=lambda: False, background=True):
+    """source: команда, отдающая кадры клипа bgra в stdout; writer: команда, берущая кадры
+    всего холста bgra из stdin."""
+    wide, high = project.size
+    w, h, left, top = place(clip, wide, high)
+    box, canvas_box = QRectF(left, top, w, h), QRectF(0, 0, wide, high)
+    total = round(length * FPS)
+    errors = tempfile.TemporaryFile()
+    hidden = dict(creationflags=convert.NO_WINDOW, stderr=errors)
+    reader = subprocess.Popen(source, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, **hidden)
+    encoder = subprocess.Popen(writer, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **hidden)
+    canvas = QImage(wide, high, QImage.Format_ARGB32_Premultiplied)
+    data = None
+    try:
+        for number in range(total):
+            if cancelled():
+                raise pdfmaker.Cancelled()
+            fresh = _exactly(reader.stdout, w * h * 4)
+            data = fresh or data  # файл кончился на кадр раньше: держим последний
+            if data is None:
+                raise Failed("не прочитать кадры: " + clip.name)
+            frame = QImage(data, w, h, w * 4, QImage.Format_ARGB32)
+            canvas.fill(Qt.black if background else Qt.transparent)
+            came, stays = anim.progress(clip, clip.start + number / FPS)
+            painter = QPainter(canvas)
+            anim.draw(painter, canvas_box, box, frame, clip.anim_in, came, clip.anim_out, stays)
+            painter.end()
+            # прозрачный холст отдаём с обычной (не умноженной) прозрачностью
+            out = canvas if background else canvas.convertToFormat(QImage.Format_ARGB32)
+            encoder.stdin.write(bytes(out.constBits()))
+            if number % 5 == 0:
+                progress((number + 1) / total)
+        encoder.stdin.close()
+        if encoder.wait(600):
+            errors.seek(0)
+            raise Failed("не записать кадры: " + errors.read()[-200:].decode("utf-8", "replace"))
+        progress(1.0)
+    except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
+        errors.seek(0)
+        raise Failed("кодирование оборвалось: "
+                     + errors.read()[-200:].decode("utf-8", "replace")) from None
+    finally:
+        for process in (reader, encoder):
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+        reader.stdout.close()
+        if not encoder.stdin.closed:
+            try:
+                encoder.stdin.close()
+            except OSError:
+                pass
+        errors.close()

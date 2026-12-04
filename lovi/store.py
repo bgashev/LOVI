@@ -65,6 +65,7 @@ def load_settings() -> dict:
         "cookies_file": "",
         "theme": "light",
         "clip": True,  # трей и слежение за ссылками включены с первого запуска
+        "links": True,        # предлагать скачать скопированную ссылку (выключается из трея)
         "shots": True,        # предлагать сохранить снимок экрана из буфера
         "shot_format": "png",
         "autostart": True,

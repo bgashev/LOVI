@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect, QVBoxLayout,
                                QWidget)
 
+from . import railart
 from .depth import IconButton, icon_path
 from .livebutton import LiveButton
 from .signature import Signature
@@ -14,6 +15,7 @@ from .widgets import T, animate, label, window_shape
 STEP, SIZE = 72, 58
 FOOT = 38  # нижняя строка: подпись и всё, что стоит с ней на одной линии
 OPEN_MS, CLOSE_MS = 720, 480  # «Точка»
+ART_LEFT = 590  # правее колонки настроек
 
 
 def _part(t, a, b):
@@ -190,6 +192,7 @@ class RailSettings(QWidget):
         self.source = QPointF(105, 27)    # центр шестерёнки
         self.on_close = on_close
         self.pages = []
+        self.kinds, self.art_shown = [], 1.0
         self.docked = set()  # разделы со своей нижней строкой
         self.rail = Rail(self)
         self.close_btn = IconButton("close", "Закрыть настройки", 40, True)
@@ -210,6 +213,7 @@ class RailSettings(QWidget):
         box.addLayout(content)
         box.addStretch()
         self.pages.append(page)
+        self.kinds.append(icon)
         self.rail.add(icon, title, self.show_page)
         page.hide()
         if not bare:  # иначе раздел сам рисует свой заголовок
@@ -257,6 +261,8 @@ class RailSettings(QWidget):
         page.setGraphicsEffect(effect)
 
         def step(v):
+            self.art_shown = v
+            self.update()
             effect.setOpacity(min(1.0, v))
             page.setGeometry(self.stage().translated(0, int(26 * (1 - v))))
 
@@ -365,12 +371,23 @@ class RailSettings(QWidget):
             step = -1 if event.key() == Qt.Key_Up else 1
             self.show_page((self.index + step) % len(self.pages))
 
+    def art_area(self):
+        """Квадрат для рисунка в пустой правой части; None, если окно узкое."""
+        left, right = ART_LEFT, self.width() - 24
+        side = min(right - left - 24, self.height() * .6, 380)
+        if side < 180:
+            return None
+        return QRectF((left + right - side) / 2, (self.height() - side) / 2, side, side)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         shape = window_shape(self.rect())
         if not self.pieces:
             p.fillPath(shape, QColor(T["bg"]))
+            area = self.art_area()
+            if area and self.pages and self.kinds[self.index] != "user":  # «Вход» занят площадками
+                railart.draw(p, self.kinds[self.index], area, self.art_shown)
             return
         t = self.progress
         p.setClipPath(shape)

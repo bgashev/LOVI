@@ -132,7 +132,7 @@ tray.menu.hide()
 asked = []
 tray.shots.connect(asked.append)
 tray.shot_action.trigger()
-assert asked == [False] and tray.shot_action.text() == "Ловить скриншоты"
+assert asked == [False] and tray.shot_action.text() == "Ловить скриншоты: выкл"
 assert w.work_status() is None
 
 

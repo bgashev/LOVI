@@ -195,7 +195,8 @@ class ActButton(QAbstractButton):
             face = p.font()
             face.setLetterSpacing(QFont.AbsoluteSpacing, .8 * self.spread)
             p.setFont(face)
-        p.drawText(rect.translated(0, 9 * (1 - self.appear)), Qt.AlignCenter, self.text())
+        words = p.fontMetrics().elidedText(self.text(), Qt.ElideRight, int(rect.width()) - 32)
+        p.drawText(rect.translated(0, 9 * (1 - self.appear)), Qt.AlignCenter, words)
 
     def paint_words(self, p, rect):
         """Фраза этапа мягко перелистывается, рядом тикают секунды."""
