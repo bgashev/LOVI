@@ -11,7 +11,7 @@ from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPaint
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from . import brush, convert, pdfmaker, photo, stats, toolwork, voice
+from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
 from .brushview import Canvas
 from .compressor import Player
@@ -42,7 +42,27 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
-         ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"))
+         ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"),
+         ("viewphoto", "LOVI Фото", "Просмотр · ALFA", "tool.view_photo"),
+         ("viewplayer", "LOVI Плеер", "Видео и звук · ALFA", "tool.view_player"),
+         ("viewpdf", "LOVI PDF", "Читать и править · ALFA", "tool.view_pdf"),
+         ("viewcdr", "LOVI CDR", "Макеты · ALFA", "tool.view_cdr"))
+VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr"}
+# слова, по которым инструмент находится поиском, кроме названия и подсказки
+WORDS = {"loader": "скачать ссылка youtube instagram tiktok download",
+         "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
+         "compress": "сжать уменьшить вес размер",
+         "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
+         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры",
+         "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
+         "analysis": "bpm темп тональность аккорды лады музыка", "voice": "минус вокал караоке",
+         "record": "скринкаст запись видео микрофон", "upscale": "апскейл качество резкость увеличить",
+         "vector": "трассировка svg вектор логотип corel", "split": "pdf листы разрезать",
+         "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
+         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif",
+         "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
+         "viewpdf": "просмотрщик пдф документ читать редактор подпись",
+         "viewcdr": "coreldraw корел макет cdr просмотрщик"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -50,10 +70,10 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("analysis", "audio", "voice", "convert", "compress")),
-    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "vector", "convert", "compress")),
-    ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
+    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
+    ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
     ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
@@ -62,6 +82,8 @@ def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
     if key in ("qr", "record"):  # файлы с витрины не берут
         return False
+    if key in VIEWERS:
+        return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
         return ext in PHOTO
     if key in ("cutout", "photo"):
@@ -2579,6 +2601,13 @@ class Toolbox(QWidget):
         self.up.setAccessibleName("Назад к категориям")
         self.up.setParent(self)
         self.up.hide()
+        self.search = QLineEdit(self)  # найти инструмент по названию или по делу
+        self.search.setPlaceholderText("Найти инструмент")
+        self.search.setAccessibleName("Найти инструмент")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFocusPolicy(Qt.ClickFocus)
+        self.search.textChanged.connect(self.searched)
+        self.search.returnPressed.connect(self.search_go)
         self.picking = None  # пока выбирают нижние три: список ключей по местам
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
@@ -2601,6 +2630,40 @@ class Toolbox(QWidget):
         """Есть куда вернуться: открыт инструмент, категория или выбор для файла."""
         return bool(self.page or self.waiting or self.group)
 
+    # --- поиск ---
+    def query(self):
+        return " ".join(self.search.text().lower().replace("ё", "е").split())
+
+    def found(self):
+        """Карточки под запрос: все слова должны встретиться в названии, подсказке или тегах."""
+        words = self.query().split()
+        hits = []
+        for card in self.cards:
+            name = card.name.lower().replace("ё", "е")
+            text = f"{name} {card.note} {WORDS.get(card.key, '')}".lower().replace("ё", "е")
+            if all(word in text for word in words):
+                hits.append((0 if name.startswith(words[0]) else 1 if words[0] in name else 2,
+                             len(hits), card))
+        return [card for *_, card in sorted(hits)][:8]
+
+    def searched(self):
+        self.arrange()
+        self.update()
+
+    def search_go(self):
+        if self.query() and self.found():
+            self.press_card(self.found()[0].key)
+            self.search.clear()
+
+    def keyPressEvent(self, event):
+        text = event.text()
+        if (not self.page and self.picking is None and text.strip() and text.isprintable()
+                and not event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier)):
+            self.search.setFocus()  # просто начни печатать
+            self.search.insert(text)
+            return
+        super().keyPressEvent(event)
+
     def enter(self, key):
         self.group = key
         self.arrange()
@@ -2621,6 +2684,8 @@ class Toolbox(QWidget):
             return []
         if self.picking is not None:
             return list(self.cards)
+        if self.query():
+            return self.found()
         by_key = {card.key: card for card in self.cards}
         if self.waiting:
             return [by_key[k] for k in self.offer]
@@ -2675,6 +2740,12 @@ class Toolbox(QWidget):
 
     def open(self, key):
         self.pin_mode(False)
+        self.search.clear()
+        if key in VIEWERS:  # просмотрщики — отдельные лёгкие окна
+            files = [p for p in self.waiting if suits(key, p)]
+            if self.waiting:
+                self.back(False)
+            return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
@@ -2704,6 +2775,7 @@ class Toolbox(QWidget):
 
     def back(self, smooth=True):
         """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
+        self.search.clear()
         self.drop_ghost()
         leaving = bool(self.page)
         picture = self.grab() if leaving and smooth and self.isVisible() else None
@@ -2802,6 +2874,9 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if not self.page and self.search.text():
+            self.search.clear()
+            return self.setFocus()
         if self.picking is not None:
             return self.pin_mode(False)
         if not self.page and not self.waiting and self.group:
@@ -2833,6 +2908,13 @@ class Toolbox(QWidget):
         self.up.setVisible(bool(self.group or self.waiting) and not self.page
                            and self.picking is None)
         self.up.setGeometry(SIDE, TOP + 8, 30, 30)
+        self.search.setVisible(not self.page and self.picking is None and not self.waiting)
+        wide_search = 184 if self.width() >= 800 else 164
+        self.search.setGeometry(self.width() - SIDE - wide_search, 76, wide_search, 32)
+        self.search.setStyleSheet(
+            f"QLineEdit {{ background: {T['card']}; color: {T['fg']}; border: 1px solid "
+            f"{T['line']}; border-radius: 16px; padding: 0 10px; font-size: 12px; }}"
+            f"QLineEdit:focus {{ border-color: {T['ac']}; }}")
         if not items:
             return
         tiles = items[0] in self.tiles
@@ -2898,4 +2980,6 @@ class Toolbox(QWidget):
         p.setFont(font(14, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
         p.drawText(QRectF(0, 114, self.width(), 24), Qt.AlignCenter,
-                   self.message or "Выбери, что нужно, или брось сюда файл")
+                   self.message or ("Выбери, что нужно, или брось сюда файл" if not self.query()
+                                    else "Enter открывает первое" if self.found()
+                                    else "Ничего не нашлось — попробуй другое слово"))

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QWidget, QSystemTrayIcon)
 
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
-               trayicon, tips)
+               trayicon, tips, viewers)
 from . import caught
 from . import terms
 from .brand import NAME, Caption, icon_pixmap
@@ -360,6 +360,7 @@ class Window(QWidget):
         self.installing = False
         self.browser = self.logout_veil = None
         self.editor = None  # окно видеоредактора, так же
+        self.viewers, self.pending_view = {}, []  # окна просмотрщиков
         self.grown = None  # размер окна до того, как оно подросло под большой инструмент
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
@@ -2685,8 +2686,25 @@ class Window(QWidget):
         if not wanted:
             return self.wake()
         section, paths = wanted
+        if section == shellmenu.VIEW:
+            return self.view(paths)
         self.handed.setdefault(section, []).extend(paths)
         self.hand.start(HANDOVER)
+
+    def view(self, paths):
+        """Открыть файл в просмотрщике; главное окно не трогаем."""
+        if self.gate:  # сначала условия, файл подождёт
+            self.pending_view = list(paths)
+            return self.wake()
+        for path in paths:
+            kind = viewers.kind_of(path)
+            if kind:
+                stats.track("tool.view_" + ("photo" if kind == "photo" else kind))
+                viewers.open_viewer(self, kind, path)
+
+    def close_viewers(self):
+        """False, если какой-то просмотрщик не хочет закрываться (несохранённый PDF)."""
+        return all(window.close() for window in list(self.viewers.values()) if window.isVisible())
 
     def take_handed(self):
         batches, self.handed = self.handed, {}
@@ -3091,6 +3109,9 @@ class Window(QWidget):
         gate.hide()
         gate.deleteLater()
         self.input.setFocus()
+        if self.pending_view:
+            paths, self.pending_view = self.pending_view, []
+            self.view(paths)
         stats.flush_soon()
 
     # --- рамка окна -------------------------------------------------------
@@ -3728,6 +3749,9 @@ class Window(QWidget):
             self.hide()
             self.tray.hint()
             return
+        if not self.close_viewers():
+            event.ignore()
+            return
         self.phone_page.shut()
         self.tools.shutdown()
         if self.editor:
@@ -3885,22 +3909,36 @@ def run():
 
     sys.excepthook = count_crash
     window.start_stats()
-    if wanted:
-        window.message(message)
+    viewing = bool(wanted) and wanted[0] == shellmenu.VIEW
 
     def opened(path):  # на Mac файлы приходят событием, а не строкой запуска
+        nonlocal viewing
         if os.path.isfile(path):
-            window.message(shellmenu.pack((shellmenu.PHONE, [path])))
+            section = shellmenu.VIEW if viewers.kind_of(path) else shellmenu.PHONE
+            viewing = viewing or section == shellmenu.VIEW
+            window.message(shellmenu.pack((section, [path])))
 
     app.on_file = opened
+    app.aboutToQuit.connect(lambda: [w.shutdown() for w in window.viewers.values()])
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
     asking = window.require_terms()
+    if wanted:
+        window.message(message)
+
+    def show_main():
+        if viewing and not asking:  # открыли файл: показываем только просмотрщик
+            window.skip_intro()
+        else:
+            window.play_intro()
+            window.show()
+
     if "--tray" in sys.argv and window.tray and not asking:  # автозапуск: тихо садимся в трей
         window.skip_intro()
+    elif MAC and not wanted:
+        QTimer.singleShot(250, show_main)  # файл из Finder приходит чуть позже запуска
     else:
-        window.play_intro()
-        window.show()
+        show_main()
     return app.exec()

@@ -46,6 +46,21 @@ for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dic
   "Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.data"; do
   /usr/libexec/PlistBuddy -c "$step" "$PLIST"
 done
+# просмотрщики: LOVI есть в «Открыть с помощью», умолчание человек выбирает сам
+PYTHONPATH=. python - "$PLIST" <<'PY'
+import plistlib, sys
+from lovi import viewers
+path = sys.argv[1]
+with open(path, "rb") as file:
+    plist = plistlib.load(file)
+for kind, extensions in viewers.KINDS.items():
+    plist["CFBundleDocumentTypes"].append({
+        "CFBundleTypeName": f"LOVI {viewers.TITLES[kind]}",
+        "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+        "CFBundleTypeExtensions": [e[1:] for e in extensions if e != ".ts"]})
+with open(path, "wb") as file:
+    plistlib.dump(plist, file)
+PY
 # самая старая macOS, на которой запустится встроенный Qt
 QTCORE=$(find "$APP" -type f -name QtCore -path '*QtCore.framework*' | head -1)
 MINOS=$(otool -l "$QTCORE" | awk '/minos/ {print $2; exit}')
