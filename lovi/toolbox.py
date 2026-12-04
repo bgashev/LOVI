@@ -41,6 +41,8 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI ИИ", "Свой чат · ALFA", "tool.llm"),
+         ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
+         ("disk", "LOVI Память", "Что занимает диск · ALFA", "tool.disk"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"),
@@ -53,7 +55,9 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
+WORDS = {"touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
+         "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
+         "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
@@ -81,13 +85,13 @@ CATEGORIES = (
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "ИИ, загрузки, архивы, QR", "qr", ("llm", "loader", "viewtorrent", "viewarchive", "qr", "record")))
+    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "disk", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "disk"):  # файлы с витрины не берут
         return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
@@ -2569,7 +2573,8 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisP
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
-        "llm": ("llm.page", "LlmPage")}
+        "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
+        "disk": ("disk.page", "DiskPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 

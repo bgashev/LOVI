@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>LOVI TouchPad</title>
+<style>
+:root{--bg:#161412;--fg:#f4f0e9;--mu:#9b9388;--card:#221f1c;--soft:#322e29;--ac:#ff6b4a}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:15px -apple-system,system-ui,sans-serif;overscroll-behavior:none;touch-action:none}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) max(10px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(10px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;gap:8px;padding:8px 0}
+header b{letter-spacing:3px;font-size:13px}
+#dot{width:9px;height:9px;border-radius:5px;background:var(--mu);transition:.3s}
+#dot.on{background:#43bc88;box-shadow:0 0 10px #43bc88}
+header span{flex:1;color:var(--mu);font-size:12px;overflow:hidden;white-space:nowrap}
+button{background:var(--soft);color:var(--fg);border:0;border-radius:14px;padding:10px 14px;font:inherit;font-size:14px}
+button:active,button.on{background:var(--ac);color:#1c0e0a}
+#pad{flex:1;position:relative;border-radius:26px;background:var(--card);border:1px solid var(--soft);overflow:hidden;touch-action:none}
+#hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:var(--mu);font-size:13px;line-height:1.8;pointer-events:none;transition:opacity .4s}
+.finger{position:absolute;width:74px;height:74px;margin:-37px;border-radius:50%;background:radial-gradient(circle,rgba(255,107,74,.45),transparent 70%);pointer-events:none}
+#keys{display:flex;gap:8px;padding:10px 0}
+#keys button{flex:1;height:58px}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:24px 24px 0 0;border-top:1px solid var(--soft);padding:16px 16px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .3s cubic-bezier(.2,.8,.2,1);max-height:82%;overflow:auto;touch-action:pan-y;z-index:3}
+.sheet.open{transform:none}
+.sheet h3{font-size:16px;margin-bottom:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0}
+.row input[type=range]{flex:1;accent-color:var(--ac);touch-action:none}
+.row input[type=checkbox]{width:22px;height:22px;accent-color:var(--ac)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+textarea{width:100%;height:90px;background:var(--bg);color:var(--fg);border:1px solid var(--soft);border-radius:14px;padding:10px;font-size:16px;-webkit-user-select:text;user-select:text;touch-action:auto}
+#cover{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:30px;z-index:5}
+#cover.off{display:none}
+#cover p{color:var(--mu);line-height:1.6}
+</style></head><body>
+<header><i id="dot"></i><b>LOVI</b><span id="state">TouchPad</span>
+<button data-open="type">⌨︎</button><button data-open="media">♫</button><button data-open="setup">⚙︎</button></header>
+<div id="pad"><div id="hint">1 палец — курсор, касание — клик<br>коснись и сразу веди — перетаскивание<br>2 пальца — прокрутка, касание — правый клик, щипок — масштаб<br>3 пальца ↑ обзор окон · ↓ рабочий стол · ←→ программы<br>4 пальца ←→ рабочие столы</div></div>
+<div id="keys"><button id="left">Левая</button><button id="right">Правая</button></div>
+<div class="sheet" id="type"><h3>Печатать на компьютере</h3><textarea id="text" placeholder="Напиши или надиктуй и отправь"></textarea>
+<div class="grid" style="margin-top:10px"><button id="send">Отправить</button><button data-k="enter">Enter</button><button data-k="back">⌫</button><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="space">Пробел</button>
+<button data-k="left">←</button><button data-k="up">↑</button><button data-k="right">→</button><button data-k="pageup">PgUp</button><button data-k="down">↓</button><button data-k="pagedown">PgDn</button></div><button data-close>Закрыть</button></div>
+<div class="sheet" id="media"><h3>Звук и презентация</h3><div class="grid">
+<button data-m="prev">⏮</button><button data-m="play">⏯</button><button data-m="next">⏭</button>
+<button data-m="quieter">Тише</button><button data-m="mute">Без звука</button><button data-m="louder">Громче</button>
+<button data-k="left">◀ Слайд</button><button data-k="f11">F11</button><button data-k="right">Слайд ▶</button></div><button data-close>Закрыть</button></div>
+<div class="sheet" id="setup"><h3>Настройки</h3>
+<div class="row"><span>Скорость курсора</span><input type="range" min=".5" max="3.5" step=".1" data-s="speed"></div>
+<div class="row"><span>Скорость прокрутки</span><input type="range" min=".3" max="3" step=".1" data-s="scroll"></div>
+<label class="row">Ускорение при резком движении<input type="checkbox" data-s="accel"></label>
+<label class="row">Естественная прокрутка<input type="checkbox" data-s="natural"></label>
+<label class="row">Клик касанием<input type="checkbox" data-s="tap"></label>
+<label class="row">Масштаб щипком<input type="checkbox" data-s="pinch"></label>
+<label class="row">Жесты тремя и четырьмя пальцами<input type="checkbox" data-s="three"></label>
+<label class="row">Кнопки мыши внизу<input type="checkbox" data-s="buttons"></label>
+<label class="row">Вибрация (Android)<input type="checkbox" data-s="haptic"></label>
+<button data-close>Готово</button></div>
+<div id="cover"><b style="letter-spacing:4px">LOVI</b><p id="why">Подключаюсь…</p><button id="again" style="display:none">Подключиться снова</button></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s);
+let S={speed:1.4,accel:true,scroll:1,natural:true,tap:true,haptic:true,buttons:true,three:true,pinch:true};
+let ws=null, ready=false, stopped=false, retry=0;
+let id="";
+try{id=localStorage.getItem("lovi-pad")||""}catch(e){}
+if(!id){id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");try{localStorage.setItem("lovi-pad",id)}catch(e){}}
+const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
+const buzz=n=>{if(S.haptic&&navigator.vibrate)navigator.vibrate(n||8)};
+function cover(text,again){$("#why").textContent=text;$("#cover").classList.toggle("off",!text);$("#again").style.display=again?"":"none"}
+function link(on,text){ready=on;$("#dot").classList.toggle("on",on);$("#state").textContent=text}
+function show(){all("[data-s]").forEach(el=>{el.type==="checkbox"?el.checked=S[el.dataset.s]:el.value=S[el.dataset.s]});$("#keys").style.display=S.buttons?"":"none"}
+function connect(){
+  stopped=false;clearTimeout(retry);
+  ws=new WebSocket("ws://"+location.host+location.pathname+"ws");
+  ws.onopen=()=>ws.send(JSON.stringify({t:"hello",id:id,touch:navigator.maxTouchPoints>1}));
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==="wait")cover("Нажми «Разрешить» на компьютере");
+    else if(m.t==="ok"){Object.assign(S,m.settings);show();cover("");link(true,"Подключено")}
+    else if(m.t==="settings"){Object.assign(S,m.settings);show()}
+    else if(m.t==="no"){stopped=true;cover("Компьютер отклонил подключение",true)}
+    else if(m.t==="busy"){stopped=true;cover("Управление перехватило другое устройство",true)}
+    else if(m.t==="off"){stopped=true;cover("TouchPad выключен на компьютере. Открой новый QR-код")}};
+  ws.onclose=()=>{link(false,"Нет связи");if(!stopped){cover("Связь прервалась, подключаюсь…",true);retry=setTimeout(connect,1500)}};
+}
+setInterval(()=>{if(ws&&ws.readyState===1)ws.send('{"t":"ping"}')},5000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!stopped&&ws.readyState>1)connect()});
+$("#again").onclick=connect;
+
+// --- жесты ---
+const pad=$("#pad"), fingers=new Map();
+let g=null, lastTap=0, dragging=false, queue={m:[0,0],s:[0,0]}, momentum=null;
+function pump(){for(const k of ["m","s"]){const q=queue[k];if(q[0]||q[1]){send({t:k,x:+q[0].toFixed(2),y:+q[1].toFixed(2)});queue[k]=[0,0]}}requestAnimationFrame(pump)}
+requestAnimationFrame(pump);
+function centre(){let x=0,y=0;fingers.forEach(f=>{x+=f.x;y+=f.y});return [x/fingers.size,y/fingers.size]}
+function spread(){const [a,b]=[...fingers.values()];return Math.hypot(a.x-b.x,a.y-b.y)}
+function stopMomentum(){if(momentum){cancelAnimationFrame(momentum);momentum=null}}
+pad.addEventListener("pointerdown",e=>{
+  e.preventDefault();stopMomentum();
+  try{pad.setPointerCapture(e.pointerId)}catch(_){}
+  const dot=document.createElement("i");dot.className="finger";pad.appendChild(dot);
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,t:e.timeStamp,dot});
+  place(e);$("#hint").style.opacity=0;
+  if(!g){g={start:e.timeStamp,max:1,moved:0,done:false,mode:null,zoom:0,vx:0,vy:0,swipe:[0,0]};
+    if(S.tap&&e.timeStamp-lastTap<260){dragging="armed"}}
+  g.max=Math.max(g.max,fingers.size);
+  if(fingers.size>1){dragging=dragging===true?true:false;g.mode=null}
+  if(fingers.size===2){g.gap=spread();g.c=centre()}
+});
+function place(e){const f=fingers.get(e.pointerId),r=pad.getBoundingClientRect();f.dot.style.left=(e.clientX-r.left)+"px";f.dot.style.top=(e.clientY-r.top)+"px"}
+pad.addEventListener("pointermove",e=>{
+  const f=fingers.get(e.pointerId);if(!f||!g)return;
+  e.preventDefault();
+  const dx=e.clientX-f.x, dy=e.clientY-f.y, dt=Math.max(4,e.timeStamp-f.t);
+  f.x=e.clientX;f.y=e.clientY;f.t=e.timeStamp;place(e);
+  g.moved=Math.max(g.moved,Math.hypot(f.x-f.sx,f.y-f.sy));
+  const n=fingers.size;
+  if(n===1&&g.max===1){
+    if(dragging==="armed"&&g.moved>6){dragging=true;send({t:"b",b:"left",d:true});buzz(12)}
+    if(g.moved<2)return;
+    let k=S.speed;
+    if(S.accel){const v=Math.hypot(dx,dy)/dt;k*=Math.min(2.8,.65+v*.9)}
+    queue.m[0]+=dx*k;queue.m[1]+=dy*k;
+  }else if(n===2&&g.max===2){
+    if(!g.mode){const c=centre(),dc=Math.hypot(c[0]-g.c[0],c[1]-g.c[1]),ds=Math.abs(spread()-g.gap);
+      if(dc>10||ds>22)g.mode=S.pinch&&ds>dc*1.4?"zoom":"scroll"}
+    if(g.mode==="scroll"){
+      const k=S.scroll*2.2/2*(S.natural?1:-1);
+      queue.s[0]-=dx*k;queue.s[1]+=dy*k;g.vx=-dx*k/dt*16;g.vy=dy*k/dt*16;g.last=e.timeStamp;
+    }else if(g.mode==="zoom"){
+      const now=spread();
+      if(Math.abs(now-g.gap)>42){send({t:"a",a:now>g.gap?"zoom_in":"zoom_out"});g.gap=now;buzz()}
+    }
+  }else if(n>=3&&S.three&&!g.done){
+    g.swipe[0]+=dx/n;g.swipe[1]+=dy/n;
+    const [x,y]=g.swipe;
+    if(Math.max(Math.abs(x),Math.abs(y))>55){
+      let a=null;
+      if(Math.abs(x)>Math.abs(y))a=g.max>=4?(x<0?"space_next":"space_prev"):(x<0?"app_prev":"app_next");
+      else a=y<0?"overview":"desktop";
+      send({t:"a",a:a});g.done=true;buzz(18);
+    }
+  }
+},{passive:false});
+function lift(e){
+  const f=fingers.get(e.pointerId);if(!f)return;
+  f.dot.remove();fingers.delete(e.pointerId);
+  if(fingers.size||!g)return;
+  const quick=e.timeStamp-g.start<280&&g.moved<12&&e.type==="pointerup";
+  if(dragging===true){send({t:"b",b:"left",d:false});dragging=false;lastTap=0}
+  else if(quick&&S.tap){
+    if(g.max===1){send({t:"c",b:"left",n:1});lastTap=dragging==="armed"?0:e.timeStamp;buzz()}
+    else if(g.max===2){send({t:"c",b:"right",n:1});buzz();lastTap=0}
+    else if(g.max===3&&S.three){send({t:"c",b:"middle",n:1});buzz();lastTap=0}
+    dragging=false;
+  }else{dragging=false;
+    if(g.mode==="scroll"&&e.timeStamp-g.last<60&&Math.hypot(g.vx,g.vy)>6){
+      let vx=g.vx,vy=g.vy;
+      const glide=()=>{vx*=.93;vy*=.93;queue.s[0]+=vx;queue.s[1]+=vy;momentum=Math.hypot(vx,vy)>.6?requestAnimationFrame(glide):null};
+      momentum=requestAnimationFrame(glide);
+    }}
+  g=null;
+}
+pad.addEventListener("pointerup",lift);pad.addEventListener("pointercancel",lift);
+for(const [name] of [["left"],["right"]]){
+  const b=$("#"+name);
+  b.addEventListener("pointerdown",e=>{e.preventDefault();b.setPointerCapture(e.pointerId);b.classList.add("on");send({t:"b",b:name,d:true});buzz()});
+  const up=()=>{b.classList.remove("on");send({t:"b",b:name,d:false})};
+  b.addEventListener("pointerup",up);b.addEventListener("pointercancel",up);
+}
+document.addEventListener("touchmove",e=>{if(!e.target.closest(".sheet"))e.preventDefault()},{passive:false});
+document.addEventListener("gesturestart",e=>e.preventDefault());
+// --- шторки ---
+const shut=()=>{all(".sheet").forEach(s=>s.classList.remove("open"));document.activeElement.blur()};
+all("[data-open]").forEach(b=>b.onclick=()=>{const s=$("#"+b.dataset.open),was=s.classList.contains("open");shut();if(!was)s.classList.add("open")});
+all("[data-close]").forEach(b=>b.onclick=shut);
+all("[data-k]").forEach(b=>b.onclick=()=>{send({t:"k",k:b.dataset.k});buzz()});
+all("[data-m]").forEach(b=>b.onclick=()=>{send({t:"media",a:b.dataset.m});buzz()});
+$("#send").onclick=()=>{const v=$("#text").value;if(v){send({t:"text",v:v});$("#text").value="";buzz()}};
+all("[data-s]").forEach(el=>el.onchange=()=>{S[el.dataset.s]=el.type==="checkbox"?el.checked:+el.value;show();send({t:"set",settings:S})});
+show();connect();
+</script></body></html>

@@ -27,6 +27,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icn
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
+  --add-data "lovi/touchpad/page.html:lovi/touchpad" \
   --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
   main.py
 

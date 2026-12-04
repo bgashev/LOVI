@@ -48,7 +48,7 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all py7zr --collect-all pyzipper --collect-all libtorrent `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" main.py
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Add FFmpeg
