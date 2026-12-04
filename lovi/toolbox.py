@@ -1,4 +1,5 @@
 """Раздел «Инструменты»: витрина карточек и экран каждого инструмента."""
+import importlib
 import os
 import tempfile
 import threading
@@ -2477,6 +2478,15 @@ class Ghost(QWidget):
         p.drawPixmap(corner, self.picture)
 
 
+# большие инструменты живут в своих модулях и подгружаются при первом открытии
+FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage")}
+
+
+def full_page(key):
+    module, name = FULL[key]
+    return getattr(importlib.import_module("." + module, __package__), name)
+
+
 # --- витрина ------------------------------------------------------------------------
 class Toolbox(QWidget):
     busy = Signal()
@@ -2517,7 +2527,7 @@ class Toolbox(QWidget):
     # --- переходы ---
     def screen(self, key):
         if key not in self.pages:
-            self.pages[key] = PAGES[key](self)
+            self.pages[key] = (PAGES.get(key) or full_page(key))(self)
         return self.pages[key]
 
     def deep(self):
@@ -2598,20 +2608,11 @@ class Toolbox(QWidget):
 
     def open(self, key):
         self.pin_mode(False)
-        if key == "qr":  # не экран внутри витрины, а своё окно
-            if self.waiting:
-                self.back(False)
-            return self.host.open_qr()
         if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
             return self.host.open_editor(files)
-        if key == "analysis":  # отдельное окно, берёт один файл
-            files = [p for p in self.waiting if suits(key, p)]
-            if self.waiting:
-                self.back(False)
-            return self.host.open_analysis(files)
         page = self.screen(key)
         if self.page is page and not self.waiting:
             return
@@ -2753,6 +2754,9 @@ class Toolbox(QWidget):
         for page in working:
             if page.work.thread:
                 page.work.thread.join(3)
+        for page in self.pages.values():
+            if hasattr(page, "shutdown"):
+                page.shutdown()
 
     # --- вид ---
     def arrange(self):

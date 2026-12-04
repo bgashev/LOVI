@@ -359,9 +359,8 @@ class Window(QWidget):
         self.missing = components.missing()
         self.installing = False
         self.browser = self.logout_veil = None
-        self.qr = None  # окно QR-кода, создаётся по первому обращению
         self.editor = None  # окно видеоредактора, так же
-        self.analysis = None  # окно анализа звука, так же
+        self.grown = None  # размер окна до того, как оно подросло под большой инструмент
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -407,6 +406,7 @@ class Window(QWidget):
         self.island.picked.connect(self.pick_slot)
         self.island.edit.connect(self.edit_pins)
         self.tools.moved.connect(self.mark_island)
+        self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
@@ -612,7 +612,7 @@ class Window(QWidget):
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
         self.phone_page.setGeometry(self.rect())
-        self.phone_btn.move(self.width() - self.drops.width() - 62, 10)
+        self.place_drops()
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
         if self.gate:
@@ -621,7 +621,7 @@ class Window(QWidget):
             self.intro.setGeometry(self.rect())
         if self.theme_drop:  # окно изменили: снимок старой темы больше не подходит
             self.theme_drop.finish()
-        self.drops.move(self.width() - self.drops.width() - 18, 6)
+        self.place_drops()
         place_grips(self.grips, self.width(), self.height())
         if self.panel:
             self.reveal.stop()
@@ -884,6 +884,7 @@ class Window(QWidget):
             if soon and not self.tools.isVisible():
                 self.tools.setGeometry(self.rect())
             self.tools.setVisible(soon)
+            self.sync_page()
         self.pick_gap.setVisible(empty)
         self.pick_btn.setVisible(empty)
         self.soon.tag = False
@@ -901,6 +902,43 @@ class Window(QWidget):
             self.island.blocked = any(screen.isVisible() and screen.state != "setup"
                                       for screen in (self.converter, self.compressor))
             self.island.place(self.width(), self.height(), self.home_shown)
+
+    def place_drops(self):
+        full = self.drops.height() >= 44
+        self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
+        self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
+
+    def sync_page(self):
+        """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
+        page = self.tools.page if self.section == TOOLS and self.state == "home" else None
+        full = bool(page and getattr(page, "full", False))
+        self.island.muted = full
+        self.drops.big(full)
+        self.place_drops()
+        self.island.place(self.width(), self.height(), self.home_shown)
+        if self.isMaximized() or self.isFullScreen():
+            self.setMinimumSize(720, 620)
+            return
+        room = self.screen().availableGeometry()
+        if full:
+            least = (min(page.least[0], room.width()), min(page.least[1], room.height()))
+            want = (min(max(self.width(), page.want[0]), room.width()),
+                    min(max(self.height(), page.want[1]), room.height()))
+            if self.grown is None:
+                self.grown = self.geometry()
+            self.setMinimumSize(*least)
+            if want != (self.width(), self.height()):
+                box = QRect(0, 0, *want)
+                box.moveCenter(self.geometry().center())
+                box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
+                box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
+                self.setGeometry(box)
+        elif self.grown is not None:
+            before, self.grown = self.grown, None
+            self.setMinimumSize(720, 620)
+            self.setGeometry(QRect(self.geometry().topLeft(), before.size()))
+        else:
+            self.setMinimumSize(720, 620)
 
     def compress_file(self, path):
         """Кнопка «Сжать» у готового PDF."""
@@ -3252,15 +3290,6 @@ class Window(QWidget):
     def explain_login(self, source):
         self.about.open(source)
 
-    def open_qr(self):
-        if self.qr is None:
-            try:
-                from .qr import QrWindow
-            except ImportError:
-                return self.notice("Нет модуля браузера. Переустанови компоненты через run.bat")
-            self.qr = QrWindow(self)
-        self.qr.open()
-
     def open_editor(self, paths=()):
         if self.editor is None:
             try:
@@ -3269,15 +3298,6 @@ class Window(QWidget):
                 return self.notice("Не хватает модулей видео. Переустанови компоненты через run.bat")
             self.editor = EditorWindow(self)
         self.editor.open(paths)
-
-    def open_analysis(self, paths=()):
-        if self.analysis is None:
-            try:
-                from .analysis.window import AnalysisWindow
-            except ImportError:
-                return self.notice("Не хватает модулей звука. Переустанови компоненты через run.bat")
-            self.analysis = AnalysisWindow(self)
-        self.analysis.open(paths)
 
     def ensure_browser(self):
         if self.browser is None:
@@ -3363,12 +3383,11 @@ class Window(QWidget):
         self.compressor.recolor()
         if self.browser and self.browser.isVisible():
             self.browser.open()
-        if self.qr and self.qr.isVisible():
-            self.qr.load()
         if self.editor:
             self.editor.retheme()
-        if self.analysis:
-            self.analysis.retheme()
+        for page in self.tools.pages.values():
+            if hasattr(page, "retheme"):
+                page.retheme()
         self.update()
         title_bar(self, self.dark_now())
         if fade:
@@ -3713,8 +3732,6 @@ class Window(QWidget):
         self.tools.shutdown()
         if self.editor:
             self.editor.shutdown()
-        if self.analysis:
-            self.analysis.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()

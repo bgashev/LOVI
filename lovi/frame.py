@@ -44,6 +44,7 @@ class Drop(QAbstractButton):
     def __init__(self, kind, tip, parent):
         super().__init__(parent)
         self.kind, self.grow = kind, 0.0
+        self.size_ = self.SIZE
         self.setToolTip(tip)
         self.setAccessibleName(tip)
         self.setCursor(Qt.PointingHandCursor)
@@ -56,7 +57,7 @@ class Drop(QAbstractButton):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
         c = QPointF(self.width() / 2, self.height() / 2)
-        p.drawEllipse(c, self.SIZE / 2, self.SIZE / 2)
+        p.drawEllipse(c, self.size_ / 2, self.size_ / 2)
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
@@ -65,7 +66,7 @@ class Drop(QAbstractButton):
         p.setPen(QPen(QColor(T["on" if close else "fg"]), 2, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
         p.translate(c)
-        p.scale(.8, .8)
+        p.scale(self.size_ / self.SIZE * .8, self.size_ / self.SIZE * .8)
         p.translate(-c)
         if self.kind == "min":
             p.drawLine(c + QPointF(-5, 0), c + QPointF(5, 0))
@@ -94,6 +95,15 @@ class Drops(QWidget):
             # область нажатия чуть шире самой капли
             item.setGeometry(self.WIDTH - (3 - i) * step + 5, 0, step, self.HEIGHT)
             self.items.append(item)
+
+    def big(self, on):
+        """В больших инструментах капли крупнее, а область нажатия 44 пикселя."""
+        step, size, width = (44, 24, 140) if on else (Drop.SIZE + 10, Drop.SIZE, self.WIDTH)
+        self.setFixedSize(width, 44 if on else self.HEIGHT)
+        for i, item in enumerate(self.items):
+            item.size_ = size
+            item.setGeometry(width - (3 - i) * step + (0 if on else 5), 0, step, self.height())
+            item.update()
 
     def _to(self, target):
         if self.anim:

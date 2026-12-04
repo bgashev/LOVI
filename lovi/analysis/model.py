@@ -266,3 +266,41 @@ def load(target):
         return result if all(name in result for name in LISTS + ("bpm", "a4", "beats")) else None
     except (OSError, ValueError):
         return None
+
+
+def sheet(result, name):
+    """Лист аккордов: разделы, по четыре такта в строке, модуляции отдельной строкой."""
+    bars = list(result["bars"]) + [result["duration"]]
+    lines = [f"{name}", f"{result['bpm']['val']} BPM · {result.get('size', 4)}/4", ""]
+    moves = changes(result)
+    for a, b, title, _ in result.get("sections", []) or [(0, result["duration"], "Весь трек", "A")]:
+        lines.append(f"[{title}]  {key_title(part_at(result, a + .1)['val'])}")
+        cells = []
+        for start, end in zip(bars, bars[1:]):
+            if not a - .2 <= start < b - .2:
+                continue
+            for move in moves:
+                if start - .2 <= move["at"] < end - .2:
+                    cells.append(f"→ {key_title(move['to'])} ({move['step'].split(' · ')[0]})")
+            inside = []
+            for c in result["chords"]:
+                # аккорд входит в такт, если занимает в нём заметную часть
+                if min(end, c["end"]) - max(start, c["start"]) > (end - start) * .2:
+                    inside.append(c["val"] + ("?" if c["st"] == "doubt" else ""))
+            cells.append("| " + "  ".join(inside or ["%"]))
+        row = []
+        for cell in cells:
+            if cell.startswith("→"):
+                if row:
+                    lines.append("  ".join(row) + " |")
+                    row = []
+                lines.append(cell)
+                continue
+            row.append(f"{cell:<12}")
+            if len(row) == 4:
+                lines.append("".join(row) + "|")
+                row = []
+        if row:
+            lines.append("".join(row) + "|")
+        lines.append("")
+    return "\n".join(lines)

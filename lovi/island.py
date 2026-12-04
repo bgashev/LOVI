@@ -124,6 +124,7 @@ class Island(QWidget):
     picked = Signal(int)
     edit = Signal()
     editing = False
+    muted = False  # открыт большой инструмент: капсула не должна ему мешать
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -277,7 +278,7 @@ class Island(QWidget):
 
     def place(self, width, height, shown):
         self.area = (width, height, shown)
-        self.setVisible(shown > .01 and not self.blocked)
+        self.setVisible(shown > .01 and not self.blocked and not self.muted)
         if shown <= .01:
             self.opener.stop()
             self.closer.stop()

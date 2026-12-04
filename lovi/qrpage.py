@@ -42,6 +42,7 @@ label.f{display:flex;flex-direction:column;gap:4px;color:var(--mu);font-size:11.
 #win{width:100vw;height:100vh;display:flex;flex-direction:column}.top{display:flex;justify-content:center;padding:2px 0 12px}.top .seg{background:var(--card);width:300px}
 #toast{position:fixed;left:50%;bottom:92px;transform:translate(-50%,10px);background:var(--tx);color:var(--bg);border-radius:99px;padding:9px 18px;opacity:0;pointer-events:none;transition:.3s;white-space:nowrap;z-index:5}#toast.on{opacity:1;transform:translate(-50%,0)}
 .exp>button{width:64px}.pxs{width:158px}.type span{color:var(--ac)}.btn.ac{background:var(--ac);color:var(--on);font-weight:600}
+.seg button{min-height:40px}#modes button{min-height:44px}.exp .main,.exp>button,.pxs .seg{height:44px}.pxs .seg button{min-height:36px}.top .seg{width:340px}#body{padding:0}.top{padding:0 0 10px}
 </style>
 <div id="win"><div class="top"><div class="seg" id="modes"></div></div><div id="body"></div></div><div id="toast"></div>
 <script>/*LIBS*/</script>

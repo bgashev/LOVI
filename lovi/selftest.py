@@ -140,15 +140,22 @@ def run_selftest(report_path) -> int:
         main.hide()
         return "окно и браузер открываются"
 
+    def main_tools():
+        from .ui import TOOLS
+        return TOOLS
+
     def qr():  # страница QR открылась, нарисовала код и сама его прочитала
         from PySide6.QtCore import QEventLoop, QTimer
         from .ui import Window
         main = Window()
-        main.open_qr()
+        main.show()
+        main.set_section(main_tools())
+        main.tools.open("qr")
+        screen = main.tools.page
         loop, seen = QEventLoop(), []
 
         def ask():
-            main.qr.view.page().runJavaScript(
+            screen.view.page().runJavaScript(
                 "typeof score=='function'&&last.res.length&&app?score():-1",
                 lambda v: (seen.append(v), loop.quit()) if v is not None and v >= 0
                 else QTimer.singleShot(500, ask))
@@ -156,7 +163,6 @@ def run_selftest(report_path) -> int:
         QTimer.singleShot(1500, ask)
         QTimer.singleShot(60000, loop.quit)
         loop.exec()
-        main.qr.close()
         main.hide()
         if not seen or seen[0] < 80:
             raise RuntimeError(f"QR не заработал: {seen}")
@@ -281,21 +287,34 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"в FFmpeg нет: {lost}")
         return "есть"
 
-    def analysis():  # разбор синтезированного пульса и его окно
+    def analysis():  # разбор синтезированного пульса и экран «Пульт»
         import numpy as np
         from PySide6.QtWidgets import QApplication
         from .analysis import engine as brain, model
-        from .analysis.window import AnalysisWindow
+        from .analysis.page import write_wav
+        from .ui import Window
         t = np.arange(44100 * 12) / 44100
         beat = np.exp(-(t % .5) * 18)
         chord = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) * .12
         sound = (chord + np.sin(2 * np.pi * 110 * t) * beat * .4).astype(np.float32)
-        result = model.prepare(brain.analyze(np.stack([sound, sound])))
-        window = AnalysisWindow(None, tempfile.mkdtemp(prefix="lovi-test-"))
-        window.show()
+        audio = np.stack([sound, sound])
+        result = model.prepare(brain.analyze(audio))
+        main = Window()
+        main.show()
+        main.set_section(main_tools())
+        main.tools.open("analysis")
+        page = main.tools.page
+        page.path = os.path.join(tempfile.mkdtemp(prefix="lovi-test-"), "pulse.wav")
+        write_wav(audio, page.path)
+        write_wav(audio, os.path.join(page.temp.name, f"{page.number}.wav"))
+        page.show_result(audio, result)
+        page.show_state()
         QApplication.processEvents()
-        window.shutdown()
-        window.close()
+        page.lanes.grab()
+        page.select(result["chords"][0], False)
+        page.now.grab()
+        page.shutdown()
+        main.hide()
         return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
 
     check("webp", webp)
