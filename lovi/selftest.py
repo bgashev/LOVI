@@ -433,6 +433,22 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"движок не запустился: {out.returncode}")
         return f"память {store.memory_gb():.0f} ГБ"
 
+    def new_tools():
+        from .disk import scan
+        from .touchpad import inject, server
+        if "TouchPad" not in server.PAGE.read_text(encoding="utf-8"):
+            raise RuntimeError("нет страницы тачпада")
+        mouse = inject.system()
+        mouse.allowed()
+        server.Hub(mouse).stop()
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "a.bin"), "wb") as file:
+                file.write(b"x" * 100_000)
+            if scan.scan(folder).root.files != 1:
+                raise RuntimeError("обход папки не сошёлся")
+        return f"дисков: {len(scan.volumes())}"
+
+    check("touchpad-disk", new_tools)
     check("llm", llm_check)
     check("probe", probe_child)
     check("window", window)

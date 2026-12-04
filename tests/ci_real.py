@@ -220,6 +220,35 @@ def llm():
     return f"скачано за {loaded:.0f} с, ответ {text.strip()[:60]!r}, {speed:.0f} ток/с"
 
 
+def mouse():
+    """Настоящая мышь Windows: TouchPad двигает курсор туда, куда просили."""
+    import ctypes
+    from ctypes import wintypes
+    from lovi.touchpad import inject
+    user = ctypes.windll.user32
+    user.SetCursorPos(300, 300)
+    system = inject.system()
+    system.move(40, 0)
+    system.scroll(0, 120)
+    system.key("shift")
+    system.text("a")
+    time.sleep(.5)
+    point = wintypes.POINT()
+    user.GetCursorPos(ctypes.byref(point))
+    if point.x <= 300:
+        raise RuntimeError(f"курсор не сдвинулся: {point.x}")
+    return f"курсор ушёл с 300 на {point.x}"
+
+
+def disk():
+    from lovi.disk import scan
+    result = scan.scan(os.path.expanduser("~"))
+    if not result.root.files:
+        raise RuntimeError("пусто")
+    return (f"{scan.human(result.root.size)}, файлов {result.root.files}, "
+            f"{result.seconds:.0f} с, закрыто {result.denied}")
+
+
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)
     from PySide6.QtCore import Qt
@@ -231,6 +260,9 @@ if __name__ == "__main__":
         step("увеличение " + key, lambda key=key: upscale(key))
     step("просмотрщики", viewers_check)
     step("LOVI ИИ", llm)
+    step("обход диска", disk)
+    if sys.platform == "win32":
+        step("мышь TouchPad", mouse)
     if sys.platform == "win32":
         step("захват gdigrab", gdigrab)
         step("запись экрана", record)
