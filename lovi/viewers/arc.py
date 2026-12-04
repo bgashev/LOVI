@@ -135,13 +135,30 @@ def system_tar():
     return shutil.which("bsdtar")
 
 
-def _bsdtar(args, timeout=3600):
+@contextlib.contextmanager
+def _plain(path, where=None):
+    """tar.exe в Windows портит имена не из кодовой страницы системы, поэтому архив ему
+    даётся под латинским именем и коротким путём от рабочей папки: (папка, имя)."""
+    holder = tempfile.mkdtemp(prefix="lovi-in-", dir=where)
+    try:
+        name = "a" + os.path.splitext(path)[1].lower().encode("ascii", "ignore").decode()
+        link = os.path.join(holder, name)
+        try:
+            os.link(path, link)
+        except OSError:  # другой диск: придётся копией
+            shutil.copy2(path, link)
+        yield holder, name
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+def _bsdtar(args, timeout=3600, cwd=None):
     tool = system_tar()
     if not tool:
         raise ArcError("в этой системе нечем открыть такой архив")
     env = dict(os.environ, LC_ALL="C.UTF-8" if sys.platform != "darwin" else "en_US.UTF-8")
     ran = subprocess.run([tool, *args], capture_output=True, creationflags=NO_WINDOW, env=env,
-                         timeout=timeout, stdin=subprocess.DEVNULL)
+                         timeout=timeout, stdin=subprocess.DEVNULL, cwd=cwd)
     if ran.returncode:
         text = ran.stderr.decode("utf-8", "replace")
         if re.search("(?i)passphrase|password|encrypt", text):
@@ -193,7 +210,9 @@ def entries(path, password=""):
             name = os.path.splitext(os.path.basename(path))[0]
             return [Entry(name, 0, os.path.getsize(path))]
         found = []
-        for line in _bsdtar(["-tvf", path], 600).splitlines():
+        with _plain(path) as (holder, name):
+            listing = _bsdtar(["-tvf", name], 600, holder)
+        for line in listing.splitlines():
             # -rw-r--r--  0 user group  123 Jan  1 12:00 имя
             match = re.match(r"([-dlh])\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\w{3}\s+\d+\s+[\d:]+)\s(.*)",
                              line)
@@ -303,10 +322,22 @@ def _unpack_into(path, folder, found, password, meter, everything):
                 open(target, "wb") as out:
             meter.pour(source, out)
     else:
-        args = ["-xf", path, "-C", folder]
-        if not everything:
-            args += [re.sub(r"([\[\]*?\\])", r"\\\1", e.name) for e in found if not e.folder]
-        _bsdtar(args)
+        picked = [e.name for e in found if not e.folder]
+        # имена не латиницей до tar.exe не доедут: достаём всё и убираем лишнее
+        whole = everything or (os.name == "nt" and not all(n.isascii() for n in picked))
+        with _plain(path, folder) as (holder, name):
+            args = ["-xf", os.path.basename(holder) + "/" + name]
+            if not whole:
+                args += [re.sub(r"([\[\]*?\\])", r"\\\1", n) for n in picked]
+            _bsdtar(args, cwd=folder)
+        if whole and not everything:
+            keep = {os.path.normpath(os.path.join(folder, n)) for n in picked}
+            for root, _, files in os.walk(folder, topdown=False):
+                for item in files:
+                    if os.path.join(root, item) not in keep:
+                        os.remove(os.path.join(root, item))
+                if root != folder and not os.listdir(root):
+                    os.rmdir(root)
         meter.add(meter.total)
     for root, folders, files in os.walk(folder):  # ссылки наружу не оставляем
         for name in [*folders, *files]:
