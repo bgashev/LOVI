@@ -359,6 +359,7 @@ class Window(QWidget):
         self.missing = components.missing()
         self.installing = False
         self.browser = self.logout_veil = None
+        self.qr = None  # окно QR-кода, создаётся по первому обращению
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -3250,6 +3251,15 @@ class Window(QWidget):
     def explain_login(self, source):
         self.about.open(source)
 
+    def open_qr(self):
+        if self.qr is None:
+            try:
+                from .qr import QrWindow
+            except ImportError:
+                return self.notice("Нет модуля браузера. Переустанови компоненты через run.bat")
+            self.qr = QrWindow(self)
+        self.qr.open()
+
     def ensure_browser(self):
         if self.browser is None:
             try:
@@ -3334,6 +3344,8 @@ class Window(QWidget):
         self.compressor.recolor()
         if self.browser and self.browser.isVisible():
             self.browser.open()
+        if self.qr and self.qr.isVisible():
+            self.qr.load()
         self.update()
         title_bar(self, self.dark_now())
         if fade:

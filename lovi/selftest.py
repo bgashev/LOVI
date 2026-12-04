@@ -106,6 +106,28 @@ def run_selftest(report_path) -> int:
         main.hide()
         return "окно и браузер открываются"
 
+    def qr():  # страница QR открылась, нарисовала код и сама его прочитала
+        from PySide6.QtCore import QEventLoop, QTimer
+        from .ui import Window
+        main = Window()
+        main.open_qr()
+        loop, seen = QEventLoop(), []
+
+        def ask():
+            main.qr.view.page().runJavaScript(
+                "typeof score=='function'&&last.res.length&&app?score():-1",
+                lambda v: (seen.append(v), loop.quit()) if v is not None and v >= 0
+                else QTimer.singleShot(500, ask))
+
+        QTimer.singleShot(1500, ask)
+        QTimer.singleShot(60000, loop.quit)
+        loop.exec()
+        main.qr.close()
+        main.hide()
+        if not seen or seen[0] < 80:
+            raise RuntimeError(f"QR не заработал: {seen}")
+        return f"читаемость {seen[0]}%"
+
     def https():
         with appupdate._open("https://pypi.org/pypi/yt-dlp/json") as response:
             return response.status
@@ -231,6 +253,7 @@ def run_selftest(report_path) -> int:
     check("gallery-dl", gallery)
     check("probe", probe_child)
     check("window", window)
+    check("qr", qr)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

@@ -36,7 +36,7 @@ wait(900)
 w.set_section(TOOLS)
 wait(900)
 tools = w.tools
-assert len(tools.cards) == len(PAGES) + 3
+assert len(tools.cards) == len(PAGES) + 4  # три раздела и QR в своём окне
 assert all(card.geometry().bottom() <= w.height() - 70 for card in tools.cards)
 for key in PAGES:
     tools.open(key)

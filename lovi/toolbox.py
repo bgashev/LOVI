@@ -28,7 +28,8 @@ from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shap
 TOP, BOTTOM, SIDE = 52, 78, 28
 COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка настроек, её содержимое и отступ справа
 # ключ, название, подсказка, событие статистики
-TOOLS = (("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
+TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
+         ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
          ("video", "Обрезать видео", "Лучший кусок", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
@@ -45,6 +46,8 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
+    if key == "qr":  # своё окно, файлы с витрины не берёт
+        return False
     if key in ("cutout", "photo"):
         return ext in PHOTO or ext == ".gif"
     if key == "video":
@@ -2537,6 +2540,10 @@ class Toolbox(QWidget):
 
     def open(self, key):
         self.pin_mode(False)
+        if key == "qr":  # не экран внутри витрины, а своё окно
+            if self.waiting:
+                self.back(False)
+            return self.host.open_qr()
         page = self.screen(key)
         if self.page is page and not self.waiting:
             return
