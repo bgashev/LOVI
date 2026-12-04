@@ -1726,7 +1726,50 @@ class PhotoEdit(Studio):
         self.another.setParent(self.edits_body)
         self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
         self.build_onward(("cutout", "convert", "compress", "phone"))
+        self.erased = {}  # временный файл без предмета -> исходное фото
+        self.scratch = None
+        self.erase_btn = button("✦  Стереть объект", "acc", self.open_eraser)
+        self.erase_btn.setParent(self)
         self.refresh()
+
+    # --- стереть объект ---
+    def open_eraser(self):
+        if not self.paths or self.work.running:
+            return
+        index, path = self.index, self.paths[self.index]
+        try:
+            self.box.open_mode("eraser", path, lambda picture: self.took_eraser(index, picture))
+        except Exception as problem:
+            self.box.say(str(problem).capitalize())
+
+    def took_eraser(self, index, picture):
+        """Вернулись из режима: подменяем фото копией без предмета, остальные правки на месте."""
+        self.box.open("photo")
+        if picture is None or index >= len(self.paths):
+            return
+        if self.scratch is None:
+            self.scratch = tempfile.TemporaryDirectory(prefix="lovi-erase-",
+                                                       ignore_cleanup_errors=True)
+        path = self.paths[index]
+        source = self.erased.get(path, path)
+        folder = tempfile.mkdtemp(dir=self.scratch.name)
+        stem, ext = os.path.splitext(os.path.basename(source))
+        ext = ext if ext.lower() in (".jpg", ".jpeg", ".png") else ".png"
+        target = os.path.join(folder, stem + ext)
+        extra = {"quality": 97, "subsampling": 0} if ext.lower() != ".png" else {}
+        profile = toolwork.load_picture(source, 64)[1]
+        if profile:
+            extra["icc_profile"] = profile
+        picture.convert("RGB" if ext.lower() != ".png" else picture.mode).save(target, **extra)
+        self.erased[target] = source
+        self.frames[target] = self.frames.pop(path, {})
+        self.paths[index] = target
+        self.outputs = []
+        self.show_at(index, keep=False)
+        self.refresh()
+
+    def folder(self, source):
+        return super().folder(self.erased.get(source, source))
 
     def scroller(self, body):
         area = QScrollArea(self)
@@ -1883,6 +1926,8 @@ class PhotoEdit(Studio):
     def dirty(self):
         if not self.paths:
             return False
+        if any(p in self.erased for p in self.paths):
+            return True
         current = self.paths[self.index]
         return photo.changed(self.look) or any(
             photo.changed(self.look_for(p)) for p in self.paths if p != current)
@@ -2086,7 +2131,7 @@ class PhotoEdit(Studio):
             made = []
             for i, (path, folder, look) in enumerate(zip(paths, folders, looks)):
                 progress(i / len(paths), "Сохраняю")
-                if len(paths) == 1 or photo.changed(look):
+                if len(paths) == 1 or photo.changed(look) or path in self.erased:
                     made.append(photo.save(path, folder, look, cancelled))
             progress(1, "Сохраняю")
             return made
@@ -2099,6 +2144,7 @@ class PhotoEdit(Studio):
             item.setEnabled(not on)
 
     def forget(self):
+        self.erased = {}
         self.paths, self.index, self.small, self.then = [], 0, None, ""
         self.look, self.frames = photo.neutral(), {}
         self.token += 1
@@ -2111,7 +2157,7 @@ class PhotoEdit(Studio):
         many = [self.prev, self.next] if len(self.paths) > 1 else []
         for item in (self.prev, self.next):
             item.setVisible(False)
-        return [self.view, self.tab, *self.overlay, *many]
+        return [self.view, self.tab, self.erase_btn, *self.overlay, *many]
 
     def refresh(self):
         super().refresh()
@@ -2150,6 +2196,12 @@ class PhotoEdit(Studio):
             item.move(right, area.top() + 10)
             right -= 8
             item.raise_()
+        self.erase_btn.setStyleSheet("min-height: 44px; max-height: 44px; border-radius: 22px; "
+                                     "padding: 0 20px;")
+        self.erase_btn.ensurePolished()
+        wide = self.erase_btn.sizeHint().width()
+        self.erase_btn.setGeometry(area.center().x() - wide // 2, area.bottom() - 52, wide, 44)
+        self.erase_btn.raise_()
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left() + 8, middle, 30, 30)
         self.next.setGeometry(area.right() - 37, middle, 30, 30)
@@ -2485,7 +2537,9 @@ class Ghost(QWidget):
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
 FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
-        "vector": ("vectorpage", "VectorPage")}
+        "vector": ("vectorpage", "VectorPage"),
+        "eraser": ("eraser", "EraserPage")}
+HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 
 def full_page(key):
@@ -2531,6 +2585,12 @@ class Toolbox(QWidget):
         self.hide()
 
     # --- переходы ---
+    def open_mode(self, key, *args):
+        """Режим внутри инструмента (не на витрине): открыть поверх."""
+        page = self.screen(key)
+        page.start(*args)
+        self.open(key)
+
     def screen(self, key):
         if key not in self.pages:
             self.pages[key] = (PAGES.get(key) or full_page(key))(self)
