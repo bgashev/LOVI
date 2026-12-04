@@ -5,12 +5,13 @@ import json
 import os
 import struct
 
+from . import structure
 from .harmony import KEYS, NAMES
 
 LISTS = ("parts", "chords", "meters")
 STATES = {"sure": "уверенно", "doubt": "под сомнением", "none": "не определить", "ok": "проверено мной"}
 FLATS = {"Db": "C#", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb", "H": "B"}
-VERSION = 1
+VERSION = 2
 
 
 def parse(text):
@@ -69,24 +70,40 @@ def degree(result, chord):
     return roman.lower() if minor(own[1]) or own[1] == "dim" else roman, function
 
 
-def modulations(result):
-    out = []
-    for before, after in zip(result["parts"], result["parts"][1:]):
-        a, b = parse(before["val"]), parse(after["val"])
-        if before["val"] == after["val"]:
+def degree_in(chord, key_value):
+    """Ступень аккорда в тональности, если он там свой; иначе ""."""
+    own, key = parse(chord), parse(key_value)
+    if not own or not key:
+        return ""
+    low = minor(key[1])
+    scale = (0, 2, 3, 5, 7, 8, 10, 11) if low else (0, 2, 4, 5, 7, 9, 11)
+    step = (own[0] - key[0]) % 12
+    tones = (0, 3, 7) if minor(own[1]) else (0, 3, 6) if own[1].startswith("dim") else (0, 4, 7)
+    if any((step + t) % 12 not in scale for t in tones):
+        return ""
+    roman = ("I", "♭II", "II", "III", "III", "IV", "♯IV", "V", "VI", "VI", "VII", "VII")[step]
+    return roman.lower() if minor(own[1]) or own[1].startswith("dim") else roman
+
+
+def changes(result):
+    """Модуляции: [{"at", "from", "to", "step", "how", "part"}]; тишина между ними не мешает."""
+    out, last = [], None
+    for part in result["parts"]:
+        if not parse(part["val"]):
             continue
-        if not b:
-            text = "гармония пропадает"
-        elif not a:
-            text = "→ " + after["val"]
-        else:
-            step = (b[0] - a[0]) % 12
-            related = minor(a[1]) != minor(b[1]) and step == (3 if minor(a[1]) else 9)
-            how = "в параллельную" if related else "на тон вверх" if step == 2 else \
-                  "на полтона вверх" if step == 1 else "модуляция"
-            text = f"{before['val']} → {after['val']} · {how}"
-        out.append((after, text))
+        if last and last["val"] != part["val"]:
+            before = [c for c in result["chords"] if c["start"] < part["start"] - .01]
+            chord = before[-1]["val"].split("/")[0] if before else ""
+            info = structure.describe(last["val"], part["val"], chord, parse, degree_in)
+            out.append({"at": part["start"], "from": last["val"], "to": part["val"],
+                        "part": part, **info})
+        last = part
     return out
+
+
+def modulations(result):
+    return [(c["part"], f"{key_title(c['from'])} → {key_title(c['to'])} · {c['step']} · {c['how']}")
+            for c in changes(result)]
 
 
 def prepare(result):
@@ -147,7 +164,7 @@ def stamp(t):
 
 
 def report(result, name):
-    lines = [f"LOVI Studio · Анализ звука (BETA)", f"{name} · {stamp(result['duration'])}", ""]
+    lines = [f"LOVI Studio · Анализ звука", f"{name} · {stamp(result['duration'])}", ""]
     bpm, a4 = result["bpm"], result["a4"]
     lufs = "тишина" if result["lufs"] is None else f"{result['lufs']} LUFS"
     lines += [f"Темп {bpm['val']} BPM [{STATES[bpm['st']]}]",
@@ -159,6 +176,11 @@ def report(result, name):
               for p in result["parts"]]
     lines += ["", "МОДУЛЯЦИИ"]
     lines += [f"{stamp(p['start'])}  {text}" for p, text in modulations(result)] or ["нет"]
+    lines += ["", "ОТКЛОНЕНИЯ (тональность не меняется)"]
+    lines += [f"{stamp(d['start'])}  в {key_title(d['val'])}" + (f" ({d['via']})" if d["via"] else "")
+              for d in result.get("devs", [])] or ["нет"]
+    lines += ["", "РАЗДЕЛЫ (по повторам, названия приблизительные)"]
+    lines += [f"{stamp(a)}–{stamp(b)}  {name}" for a, b, name, _ in result.get("sections", [])] or ["—"]
     lines += ["", "РАЗМЕР"]
     lines += [f"{stamp(m['start'])}  {m['val']} [{STATES[m['st']]}]" for m in result["meters"]]
     lines += ["", "АККОРДЫ"]

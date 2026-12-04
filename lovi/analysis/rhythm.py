@@ -84,9 +84,9 @@ def beats(env, period, tightness=90.0):
     return np.array(path[::-1])
 
 
-def meter(accent, penalty=2.5):
+def meter(accent, penalty=2.5, sizes=(4, 3)):
     """accent (по долям) → список (размер, позиция в такте) для каждой доли."""
-    states = [(m, p) for m in (4, 3) for p in range(m)]
+    states = [(m, p) for m in sizes for p in range(m)]
     a = accent - np.median(accent)
     a = a / (np.abs(a).mean() + 1e-9)
 
@@ -98,7 +98,7 @@ def meter(accent, penalty=2.5):
             return value * .15 - .1
         return -value / (m - 1)
 
-    total = np.array([gain(s, a[0]) - (0 if s[0] == 4 else .3) for s in states])
+    total = np.array([gain(s, a[0]) - (0 if s[0] == sizes[0] else .3) for s in states])
     back = []
     for value in a[1:]:
         nxt, came = np.full(len(states), -np.inf), np.zeros(len(states), int)
@@ -106,6 +106,8 @@ def meter(accent, penalty=2.5):
             for j, (pm, pp) in enumerate(states):
                 if p == 0 and pp == pm - 1:
                     cost = 0 if pm == m else penalty
+                elif p == 0 and len(sizes) == 1:
+                    cost = penalty * 3  # неполный такт (сбой сетки) дорог, но возможен
                 elif p and pm == m and pp == p - 1:
                     cost = 0
                 else:
@@ -130,3 +132,12 @@ def meter_margin(accent, size):
         return max(a[p::m].mean() for p in range(m)) / (np.abs(a).mean() + 1e-9)
 
     return strength(size) - strength(7 - size), strength(size)
+
+
+def song_meter(accent):
+    """Один размер на всю песню: 4 или 3, и насколько он выделяется (0 — наугад)."""
+    four, three = meter_margin(accent, 4), meter_margin(accent, 3)
+    # на 3 переходим только при явном перевесе: в живой музыке 4/4 встречается несравнимо чаще
+    size = 3 if three[1] > four[1] * 1.18 and three[0] > .1 else 4
+    margin = (three if size == 3 else four)[0]
+    return size, float(margin)

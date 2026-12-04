@@ -4,7 +4,7 @@
 none — определить нельзя (с причиной), ok — проверено человеком."""
 import numpy as np
 
-from . import dsp, harmony, rhythm
+from . import dsp, harmony, model, rhythm, structure
 
 LONGEST = 15 * 60
 
@@ -85,7 +85,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     unit = full / (np.linalg.norm(full, axis=1, keepdims=True) + 1e-9)
     change = np.concatenate([[0], 1 - (unit[1:] * unit[:-1]).sum(axis=1)])
     accent = hit / (hit.std() + 1e-9) + 1.4 * change / (change.std() + 1e-9)
-    grid = rhythm.meter(accent)
+    size, size_margin = rhythm.song_meter(accent[pulse > .12] if (pulse > .12).sum() > 16 else accent)
+    grid = rhythm.meter(accent, 3.0, (size,))
     downs = [i for i, (_, p) in enumerate(grid) if p == 0]
     if not downs or downs[0] > 0:
         downs.insert(0, 0)
@@ -94,7 +95,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     score = harmony.chord_scores(full, bass)
     silent = np.where(tone < .12, 2.0, .45)  # состояние «нет аккорда»
     emit = np.column_stack([score, silent])
-    cost = np.array([.07 if i in set(downs) else .2 for i in range(count)])
+    strong = set(downs)
+    cost = np.array([.1 if i in strong else .3 for i in range(count)])
     path = harmony.viterbi(emit, cost)
     chords, i = [], 0
     none_id = len(harmony.CHORDS)
@@ -102,7 +104,10 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         j = i + 1
         while j < count and path[j] == path[i]:
             j += 1
-        chords.append(_chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j]))
+        item = _chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j])
+        if path[i] != none_id:
+            _inversion(item, int(path[i]), bass[i:j])
+        chords.append(item)
         i = j
 
     step(.9, "Определяем тональности")
@@ -122,9 +127,16 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         if used_first := [c for c in path[bars[heard[0]][0]:bars[heard[0]][1]] if c != none_id]:
             # с чего музыка начинается, то чаще всего и тоника
             local[0] += [.4 * max(0, harmony.fits(key, used_first[0])) for key in range(24)]
-        for k, key in enumerate(harmony.viterbi(local, np.full(len(heard), .45))):
-            keys[heard[k]] = key
+        # вся песня тянет к своей тональности: случайные соседи не должны рвать форму
+        whole = harmony.key_scores(full.sum(axis=0)[None, :])[0]
+        local += .2 * whole
+        raw = harmony.viterbi(local, np.full(len(heard), .9))
+        settled, side = structure.settle(raw, local)
+        for k, key in enumerate(settled):
+            keys[heard[k]] = int(key)
             scores[heard[k]] = local[k]
+    else:
+        side = []
     parts, i = [], 0
     while i < len(bars):
         j = i + 1
@@ -133,22 +145,69 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         parts.append(_part(keys[i], scores[i:j], j - i, edges[bars[i][0]], edges[bars[j - 1][1]]))
         i = j
 
+    # отклонения: короткие заходы и побочные доминанты внутри устойчивой тональности
+    devs = [{"start": round(float(edges[bars[heard[a]][0]]), 3),
+             "end": round(float(edges[bars[heard[b - 1]][1]]), 3),
+             "val": harmony.key_name(int(key)), "via": ""} for a, b, key in side]
+    spans, at = [], 0
+    for i in range(1, count + 1):
+        if i == count or path[i] != path[at]:
+            spans.append((edges[at], edges[i], None if path[at] == none_id else int(path[at])))
+            at = i
+
+    def key_of(t):
+        i = int(np.searchsorted(edges[[a for a, _ in bars]], t, "right")) - 1
+        return keys[max(0, i)]
+
+    for found_dev in structure.applied(spans, key_of):
+        if not any(d["start"] - .1 <= found_dev["start"] < d["end"] for d in devs):
+            devs.append(found_dev)
+    devs.sort(key=lambda d: d["start"])
+
     step(.96, "Отмечаем сомнения")
+    # размер один на песню; «свободно» только там, где пульса нет долго
+    alive = [bool(np.median(tone[a:b]) >= .12 or np.median(pulse[a:b]) > .35) for a, b in bars]
+    alive = [x and float(np.median(pulse[a:b])) >= .1 for x, (a, b) in zip(alive, bars)]
+    i = 0
+    while i < len(alive):  # провалы короче четырёх тактов — это всё ещё тот же счёт
+        j = i + 1
+        while j < len(alive) and alive[j] == alive[i]:
+            j += 1
+        if not alive[i] and j - i < 4 and any(alive):
+            alive[i:j] = [True] * (j - i)
+        i = j
     meters, i = [], 0
-    sizes = [grid[a][0] if np.median(tone[a:b]) >= .12 or np.median(pulse[a:b]) > .35 else 0
-             for a, b in bars]
+    name = f"{size}/4"
     while i < len(bars):
         j = i + 1
-        while j < len(bars) and sizes[j] == sizes[i]:
+        while j < len(bars) and alive[j] == alive[i]:
             j += 1
-        a, b = bars[i][0], bars[j - 1][1]
-        meters.append(_meter(sizes[i], accent[a:b], pulse[a:b], edges[a], edges[b]))
+        a, b = edges[bars[i][0]], edges[bars[j - 1][1]]
+        if not alive[i]:
+            meters.append(mark("meter", a, b, "?", "none", why="Нет ровного пульса: свободное время."))
+        elif size_margin > .06:
+            meters.append(mark("meter", a, b, name))
+        else:
+            other = "6/8" if size == 3 else "3/4"
+            meters.append(mark("meter", a, b, name, "doubt", [name, other],
+                               "Сильные доли выделены слабо: размер может быть другим."))
         i = j
 
+    per_bar = np.array([full[a:b].sum(axis=0) for a, b in bars])
+    envelope = np.asarray(result["wave"])
+    starts = [float(edges[a]) for a, _ in bars] + [duration]
+    loud = [float(envelope[int(a / duration * len(envelope)):max(int(b / duration * len(envelope)),
+                  int(a / duration * len(envelope)) + 1)].mean()) for a, b in zip(starts, starts[1:])]
+    form = structure.sections(starts, per_bar, loud,
+                              [0 if k is None else harmony.KEYS[k][0] for k in keys])
+
     values = 60 / np.diff(edges[:-1])
-    smooth = [float(np.median(values[max(0, k - 2):k + 3])) for k in range(len(values))]
-    result["tempo"] = [[round(float(t), 2), round(v, 1) if p > .12 else 0]
-                       for t, v, p in zip(times[:-1], smooth, pulse)]
+    smooth = [float(np.median(values[max(0, k - 6):k + 7])) for k in range(len(values))]
+    # короткий провал пульса не рвёт график
+    weak = np.array([p <= .12 for p in pulse[:len(smooth)]])
+    near = np.convolve(weak.astype(float), np.ones(9) / 9, "same")
+    result["tempo"] = [[round(float(t), 2), 0 if w > .8 else round(v, 1)]
+                       for t, v, w in zip(times[:-1], smooth, near)]
     shown = str(int(round(bpm)))
     if forced_bpm:  # человек сказал сам: показываем его число
         result["bpm"] = mark("bpm", 0, duration, str(int(round(forced_bpm))), "ok")
@@ -164,7 +223,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
                              why="Темп меняется по ходу: смотри график." if spread > .05 else "")
     result.update(beats=[round(float(t), 3) for t in edges[:-1]],
                   bars=[round(float(edges[a]), 3) for a, _ in bars],
-                  parts=parts, chords=chords, meters=meters)
+                  parts=parts, chords=chords, meters=meters, devs=devs,
+                  sections=[list(x) for x in form], size=size)
     progress(1.0, "Готово")
     return result
 
@@ -178,16 +238,33 @@ def _chord(state, none_id, score, tone, start, end):
     second = order[0]
     margin = mean[state] - mean[second]
     name, alt = harmony.chord_name(state), harmony.chord_name(second)
-    if margin > .03 and mean[state] > .72 and tone.mean() > .3:
+    root, _, tones = harmony.CHORDS[state]
+    other_root, _, other_tones = harmony.CHORDS[second]
+    # тот же корень и та же терция: спор лишь о надстройке, трезвучие слышно уверенно
+    same_triad = root == other_root and tones[1] == other_tones[1]
+    if mean[state] > .6 and tone.mean() > .2 and (margin > .025 or same_triad):
         return mark("chord", start, end, name)
-    if harmony.CHORDS[state][0] == harmony.CHORDS[second][0]:
-        why = "Корень слышен, а вид аккорда нет: терция или септима звучит слабо."
-    elif len({(harmony.CHORDS[state][0] + t) % 12 for t in harmony.CHORDS[state][2]}
-             & {(harmony.CHORDS[second][0] + t) % 12 for t in harmony.CHORDS[second][2]}) >= 2:
+    if root == other_root:
+        why = "Корень слышен, а вид аккорда нет: терция звучит слабо."
+    elif len({(root + t) % 12 for t in tones} & {(other_root + t) % 12 for t in other_tones}) >= 2:
         why = "Набор нот подходит под оба аккорда."
     else:
         why = "Аккорд звучит неотчётливо: мешают мелодия, ударные или плотный микс."
     return mark("chord", start, end, name, "doubt", [name, alt], why)
+
+
+def _inversion(item, state, bass):
+    """Если внизу уверенно звучит не корень, а другой тон аккорда: C/E, G/B."""
+    low = bass.sum(axis=0)
+    total = float(low.sum())
+    if total <= 0:
+        return
+    root, _, tones = harmony.CHORDS[state]
+    top = int(low.argmax())
+    if (top != root and (top - root) % 12 in tones and low[top] / total > .5
+            and low[root] / total < .15):
+        item["val"] += "/" + harmony.NAMES[top]
+        item["alt"] = [item["val"], *item["alt"][1:]] if item["alt"] else []
 
 
 def _part(key, scores, length, start, end):
@@ -197,9 +274,9 @@ def _part(key, scores, length, start, end):
     mean = scores.mean(axis=0)
     second = int([i for i in np.argsort(mean)[::-1] if i != key][0])
     name, alt = harmony.key_name(key), harmony.key_name(second)
-    close = mean[key] - mean[second] < .12
+    close = mean[key] - mean[second] < .07
     if harmony.relative(key, second):
-        close = mean[key] - mean[second] < .22  # у параллельных общие ноты, спрос строже
+        close = mean[key] - mean[second] < .16  # у параллельных общие ноты, спрос строже
     if not close and length >= 4:
         return mark("part", start, end, name)
     if length < 4:

@@ -106,5 +106,68 @@ class Engine(unittest.TestCase):
         self.assertTrue(model.valid("meter", "7/8"))
 
 
+def band():
+    """Песня «как живая»: вступление, куплеты и припевы с повторами, бридж с побочными
+    доминантами и последние припевы тоном выше; поверх мелодия и барабаны."""
+    rng = np.random.default_rng(3)
+    roots = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+    verse, chorus = "C G Am F C G F G", "F G Em Am Dm G C C"
+    bridge, high = "Am Em F C D7 G E7 Am", "G A F#m Bm Em A D D"
+    form = [("C G Am F", .35), (verse, .6), (chorus, 1.0), (verse, .6), (chorus, 1.0),
+            (bridge, .55), (high, 1.0), (high, 1.0)]
+    out, beat = [], 60 / 104
+    for line, volume in form:
+        for name in line.split():
+            n = int(4 * beat * RATE)
+            t = np.arange(n) / RATE
+            root, quality = roots[name[0]] + ("#" in name), name[1:].replace("#", "")
+            tones = [0, 3, 7] if quality.startswith("m") else [0, 4, 7]
+            tones += [10] if "7" in quality else []
+            x = np.zeros(n)
+            for i in tones:
+                f = 440 * 2 ** ((60 + root + i - 69) / 12)
+                for harmonic, a in ((1, 1), (2, .35), (3, .15)):
+                    x += a * np.sin(2 * np.pi * f * harmonic * t) * .05
+            for k in range(4):
+                i = int(k * beat * RATE)
+                s = t[:n - i]
+                low = 440 * 2 ** ((36 + root + (7 if k == 2 else 0) - 69) / 12)
+                x[i:] += np.sin(2 * np.pi * low * s) * np.exp(-s * 3) * .18
+                if k in (0, 2):
+                    x[i:] += np.sin(2 * np.pi * 55 * s * (1 + np.exp(-s * 30))) * np.exp(-s * 14) * .3
+                else:
+                    x[i:] += rng.uniform(-1, 1, len(s)) * np.exp(-s * 22) * .14
+                x[i:] += rng.uniform(-1, 1, len(s)) * np.exp(-s * 90) * .05
+                note = 72 + root + int(rng.choice(tones + [2, 5, 9]))
+                j = i + int(beat * RATE * .5)
+                s = t[:max(0, min(n - j, int(beat * RATE * .5)))]
+                x[j:j + len(s)] += np.sin(2 * np.pi * 440 * 2 ** ((note - 69) / 12) * s) * .05 * np.exp(-s * 2)
+            out.append(x * volume)
+    mono = np.concatenate(out).astype(np.float32)
+    return np.stack([mono, mono])
+
+
+class Form(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = model.prepare(engine.analyze(band()))
+
+    def test_one_meter(self):
+        self.assertEqual([m["val"] for m in self.result["meters"]], ["4/4"])
+
+    def test_one_modulation_with_direction(self):
+        found = model.changes(self.result)
+        self.assertEqual([(c["from"], c["to"]) for c in found], [("C", "D")])
+        self.assertIn("большая секунда вверх", found[0]["step"])
+
+    def test_deviations_are_not_modulations(self):
+        self.assertEqual([d["val"] for d in self.result["devs"]], ["G", "Am"])
+
+    def test_sections_by_repeats(self):
+        names = [name.split()[0] for _, _, name, _ in self.result["sections"]]
+        self.assertEqual(names[:5], ["Вступление", "Куплет", "Припев", "Куплет", "Припев"], names)
+        self.assertIn("Бридж", names)
+
+
 if __name__ == "__main__":
     unittest.main()
