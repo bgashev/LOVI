@@ -72,6 +72,8 @@ QPushButton:disabled {{ color: {T['mu']}; }}
 QPushButton#main {{ color: {T['fg']}; font-weight: 700; }}
 QPushButton#soft {{ background: {T['soft']}; color: {T['fg']}; }}
 QPushButton#soft:hover {{ border: 1px solid {T['ac']}; }}
+QPushButton#unplug {{ background: {T['soft']}; color: {T['fg']}; }}
+QPushButton#unplug:hover {{ background: {T['ac']}; color: {T['on']}; }}
 QPushButton#go {{ background: {T['ac']}; color: {T['on']}; font-weight: 800; font-size: 15px; border-radius: 21px; padding: 0 24px; min-height: 42px; }}
 QPushButton#go:hover {{ background: {T['ac2']}; }}
 QPushButton#go:disabled {{ background: {T['soft']}; color: {T['mu']}; }}

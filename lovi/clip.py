@@ -110,8 +110,11 @@ class App(QApplication):
     и от внутренних объектов встроенного браузера, и на Mac программа падала."""
 
     on_quit = None
+    on_file = None  # Mac: «Открыть с помощью» и файлы, брошенные на значок в Dock
 
     def event(self, event):
+        if event.type() == QEvent.FileOpen and self.on_file:
+            self.on_file(event.file())
         if event.type() == QEvent.Quit and self.on_quit:
             self.on_quit()
         return super().event(event)

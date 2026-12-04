@@ -24,6 +24,8 @@ LINES = {
                (15, 16.8), (17.4, 15), (18.5, 11)], [(12, 17.5), (12, 21)], [(4, 3), (20, 21)]],
     "photo": [[(4, 7), (11, 7)], [(17, 7), (20, 7)], [(4, 17), (7, 17)], [(13, 17), (20, 17)],
               [(14, 4), (14, 10)], [(10, 14), (10, 20)]],
+    "editor": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(3, 14), (21, 14)],
+               [(9, 14), (9, 19)], [(15, 14), (15, 19)], [(10, 7.5), (14.5, 9.5), (10, 11.5), (10, 7.5)]],
     "video": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)],
               [(10, 9), (15, 12), (10, 15), (10, 9)]],
     "audio": [[(4, 10), (4, 14)], [(8, 6), (8, 18)], [(12, 9), (12, 15)],
@@ -130,6 +132,7 @@ class Card(QAbstractButton):
         super().__init__(parent)
         self.key, self.name, self.note = key, name, note
         self.lift, self.anim, self.dim = 0.0, None, False
+        self.count = None  # у категорий: сколько инструментов внутри
         self.pin = None  # None — обычный вид, 0 — выбирают нижние пункты, 1–3 — место
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -183,6 +186,14 @@ class Card(QAbstractButton):
             p.drawText(QRectF(box.left() + 6, box.top() + box.height() * .61 + down, room, high),
                        Qt.AlignCenter,
                        QFontMetricsF(face).elidedText(text, Qt.ElideRight, room))
+        if self.count:
+            chip = QRectF(box.right() - 36, box.top() + 11, 24, 20)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(chip, 10, 10)
+            p.setFont(font(11))
+            p.setPen(QColor(T["mu"]))
+            p.drawText(chip, Qt.AlignCenter, str(self.count))
         if self.pin is not None:  # место внизу: номер в кружке
             spot = QRectF(box.right() - 34, box.top() + 10, 24, 24)
             p.setPen(Qt.NoPen if self.pin else QPen(QColor(T["mu"]), 1.4, Qt.DashLine))

@@ -36,8 +36,35 @@ wait(900)
 w.set_section(TOOLS)
 wait(900)
 tools = w.tools
-assert len(tools.cards) == len(PAGES) + 4  # три раздела и QR в своём окне
-assert all(card.geometry().bottom() <= w.height() - 70 for card in tools.cards)
+assert len(tools.cards) == len(PAGES) + 5  # три раздела, QR и редактор в своих окнах
+
+def fits():
+    items = tools.shown()
+    assert items and all(c.isVisible() and c.geometry().bottom() <= w.height() - 70 for c in items)
+
+
+assert len(tools.tiles) == 5 and tools.shown() == tools.tiles
+fits()
+for tile in tools.tiles:
+    tile.click()
+    wait(700)
+    assert tools.group and len(tools.shown()) == tile.count, tools.group
+    fits()
+    w.escape()
+    wait(700)
+    assert tools.group is None and tools.shown() == tools.tiles
+inside = {c.key for c in tools.cards}
+from lovi.toolbox import CATEGORIES
+assert inside == {k for c in CATEGORIES for k in c[4]}, "инструмент без категории"
+tools.tiles[1].click()
+wait(500)
+tools.open("voice")
+wait(400)
+w.escape()
+wait(700)
+assert tools.group == "audio" and len(tools.shown()) == 4  # назад в ту же категорию
+tools.home()
+wait(700)
 for key in PAGES:
     tools.open(key)
     wait(250)

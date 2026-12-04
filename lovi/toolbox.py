@@ -31,7 +31,8 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
-         ("video", "Обрезать видео", "Лучший кусок", "tool.trim_video"),
+         ("editor", "Видеоредактор", "Монтаж · BETA", "tool.editor"),
+         ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
@@ -41,6 +42,14 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
             ("compress", "Компрессор", "Уменьшить вес"))
+# витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
+# повторяются там, где умеют работать с этим типом файлов
+CATEGORIES = (
+    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Обрезка, голос, формат", "audio", ("audio", "voice", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "convert", "compress")),
+    ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
+    ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
@@ -50,6 +59,8 @@ def suits(key, path):
         return False
     if key in ("cutout", "photo"):
         return ext in PHOTO or ext == ".gif"
+    if key == "editor":
+        return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
         return ext in convert.VIDEO_TYPES
     if key == "audio":
@@ -842,7 +853,7 @@ class Trimmer(Page):
 
 
 class VideoTrim(Trimmer):
-    key, title, empty = "video", "Обрезать видео", "Брось сюда видео"
+    key, title, empty = "video", "Быстрая обрезка", "Брось сюда видео"
 
     def __init__(self, box):
         super().__init__(box)
@@ -2482,6 +2493,18 @@ class Toolbox(QWidget):
             card = Card(key, name, note, self)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
+        self.tiles = []  # пять категорий; карточки инструментов открываются внутри них
+        for key, name, note, icon, inside in CATEGORIES:
+            tile = Card(icon, name, note, self)
+            tile.count = len(inside)
+            tile.clicked.connect(lambda _=False, key=key: self.enter(key))
+            self.tiles.append(tile)
+        self.group = None  # открытая категория
+        self.offer = []    # что можно сделать с брошенным файлом
+        self.up = button("←", "round", lambda: self.home())
+        self.up.setAccessibleName("Назад к категориям")
+        self.up.setParent(self)
+        self.up.hide()
         self.picking = None  # пока выбирают нижние три: список ключей по местам
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
@@ -2493,6 +2516,38 @@ class Toolbox(QWidget):
         if key not in self.pages:
             self.pages[key] = PAGES[key](self)
         return self.pages[key]
+
+    def deep(self):
+        """Есть куда вернуться: открыт инструмент, категория или выбор для файла."""
+        return bool(self.page or self.waiting or self.group)
+
+    def enter(self, key):
+        self.group = key
+        self.arrange()
+        self.rise()
+        self.setFocus()
+        self.update()
+
+    def home(self):
+        """На самый верх: к пяти категориям."""
+        inside, self.group = self.group, None
+        self.back()
+        if inside:
+            self.rise()
+
+    def shown(self):
+        """Что сейчас лежит на витрине."""
+        if self.page:
+            return []
+        if self.picking is not None:
+            return list(self.cards)
+        by_key = {card.key: card for card in self.cards}
+        if self.waiting:
+            return [by_key[k] for k in self.offer]
+        if self.group:
+            inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
+            return [by_key[k] for k in inside]
+        return list(self.tiles)
 
     def press_card(self, key):
         if self.picking is not None:
@@ -2532,10 +2587,10 @@ class Toolbox(QWidget):
 
     def show_pins(self):
         for card in self.cards:
-            card.dim = False
             card.pin = (None if self.picking is None else
                         self.picking.index(card.key) + 1 if card.key in self.picking else 0)
             card.update()
+        self.arrange()
         self.update()
 
     def open(self, key):
@@ -2544,6 +2599,11 @@ class Toolbox(QWidget):
             if self.waiting:
                 self.back(False)
             return self.host.open_qr()
+        if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
+            files = [p for p in self.waiting if suits(key, p)]
+            if self.waiting:
+                self.back(False)
+            return self.host.open_editor(files)
         page = self.screen(key)
         if self.page is page and not self.waiting:
             return
@@ -2553,8 +2613,9 @@ class Toolbox(QWidget):
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
         self.page = page
-        for card in self.cards:
-            card.hide()
+        if self.group and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
+            self.group = None
+        self.arrange()
         page.setGeometry(self.rect())
         page.show()
         page.refresh()
@@ -2574,9 +2635,6 @@ class Toolbox(QWidget):
             self.page.hide()
             self.page = None
         self.waiting, self.message = [], ""
-        for card in self.cards:
-            card.dim = False
-            card.show()
         self.arrange()
         self.setFocus()
         self.update()
@@ -2592,7 +2650,7 @@ class Toolbox(QWidget):
 
     def rise(self):
         """Карточки всплывают по очереди."""
-        for i, card in enumerate(self.cards):
+        for i, card in enumerate(self.shown()):
             home = card.pos()
             far = 34 + i * 9
             card.move(home.x(), home.y() + far)
@@ -2626,9 +2684,9 @@ class Toolbox(QWidget):
         if len(keys) == 1:
             self.open(keys[0])
             return
-        for card in self.cards:
-            card.dim = card.key not in keys
-            card.update()
+        self.offer = keys
+        self.arrange()
+        self.rise()
         self.message = "Что сделать с этим файлом?"
         self.update()
 
@@ -2670,6 +2728,8 @@ class Toolbox(QWidget):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
         if self.picking is not None:
             return self.pin_mode(False)
+        if not self.page and not self.waiting and self.group:
+            return self.home()
         if self.page and getattr(self.page, "escape", None) and self.page.escape():
             return
         self.back()
@@ -2688,15 +2748,27 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def arrange(self):
-        across = 4 if self.width() >= 690 else 3
-        lines = -(-len(self.cards) // across)
-        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 232)
+        items = self.shown()
+        for card in (*self.cards, *self.tiles):
+            card.setVisible(card in items)
+        self.up.setVisible(bool(self.group or self.waiting) and not self.page
+                           and self.picking is None)
+        self.up.setGeometry(SIDE, TOP + 8, 30, 30)
+        if not items:
+            return
+        tiles = items[0] in self.tiles
+        wide_window = self.width() >= 690
+        across = 3 if tiles else min(4 if wide_window else 3, len(items))
+        if len(items) == 4 and not wide_window:
+            across = 2
+        lines = -(-len(items) // across)
+        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
         room = self.height() - 150 - BOTTOM - 14 * (lines - 1)
         high = min(max(room / lines, 108), 176)
         top = 150 + max((room - lines * high) / 2, 0)
-        for i, card in enumerate(self.cards):
+        for i, card in enumerate(items):
             line = i // across
-            here = min(len(self.cards) - line * across, across)  # неполный ряд по центру
+            here = min(len(items) - line * across, across)  # неполный ряд по центру
             left = (self.width() - here * wide - 16 * (here - 1)) / 2
             card.setGeometry(int(left + (i % across) * (wide + 16)),
                              int(top + line * (high + 14)), int(wide), int(high))
@@ -2713,7 +2785,7 @@ class Toolbox(QWidget):
     def showEvent(self, _):
         if not self.page:
             self.arrange()
-            for i, card in enumerate(self.cards):  # карточки всплывают по очереди
+            for i, card in enumerate(self.shown()):  # карточки всплывают по очереди
                 home = card.pos()
                 card.move(home.x(), home.y() + 40 + i * 12)
                 animate(card, float(40 + i * 12), 0.0, 520 + i * 40,
@@ -2727,10 +2799,15 @@ class Toolbox(QWidget):
             return
         p.setFont(heading(27))
         p.setPen(QColor(T["fg"]))
-        wide = p.fontMetrics().horizontalAdvance("Инструменты")
-        left = (self.width() - wide - 58) / 2  # заголовок и пометка вместе по центру
-        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, "Инструменты")
-        beta(p, left + wide + 10, 93)
+        title = next((c[1] for c in CATEGORIES if c[0] == self.group), "Инструменты")
+        if self.waiting or self.picking is not None:
+            title = "Инструменты"
+        mark = 58 if title == "Инструменты" else 0
+        wide = p.fontMetrics().horizontalAdvance(title)
+        left = (self.width() - wide - mark) / 2  # заголовок и пометка вместе по центру
+        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, title)
+        if mark:
+            beta(p, left + wide + 10, 93)
         p.setFont(font(14, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
         p.drawText(QRectF(0, 114, self.width(), 24), Qt.AlignCenter,

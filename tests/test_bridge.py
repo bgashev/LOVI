@@ -117,6 +117,21 @@ class Firewall(unittest.TestCase):
         self.assertEqual(bridge.rank(["192.168.56.1", "10.0.0.2"])[0], "10.0.0.2")
 
 
+class Thumb(unittest.TestCase):
+    def test_small_jpeg_or_nothing(self):
+        import io
+        import tempfile
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as folder:
+            good, bad = os.path.join(folder, "a.png"), os.path.join(folder, "b.jpg")
+            Image.new("RGBA", (900, 600), (255, 0, 0, 128)).save(good)
+            with open(bad, "wb") as f:
+                f.write(b"not a picture")
+            small = Image.open(io.BytesIO(bridge.thumbnail(good)))
+            self.assertEqual((small.format, small.size), ("JPEG", (168, 112)))
+            self.assertIsNone(bridge.thumbnail(bad))
+
+
 class Device(unittest.TestCase):
     def test_names_from_agent(self):
         iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) Version/18.5 Safari/604.1"
@@ -125,6 +140,14 @@ class Device(unittest.TestCase):
         self.assertEqual(bridge.device_of(samsung), ("Samsung SM-G991B", "Samsung Internet"))
         short = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit Chrome/140 Mobile Safari"
         self.assertEqual(bridge.device_of(short), ("Android", "Chrome"))
+        mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.5 Safari/605.1"
+        win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140 Safari/537.36"
+        tab = "Mozilla/5.0 (Linux; Android 14; SM-X700) Chrome/140 Safari"
+        self.assertEqual(bridge.device_of(mac), ("Mac", "Safari"))
+        self.assertEqual(bridge.device_of(mac, True), ("iPad", "Safari"))
+        self.assertEqual([bridge.type_of(a) for a in (iphone, short, tab, mac, win)],
+                         ["phone", "phone", "tablet", "computer", "computer"])
+        self.assertEqual(bridge.type_of(mac, True), "tablet")
 
 
 if __name__ == "__main__":

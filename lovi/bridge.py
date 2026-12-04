@@ -1,9 +1,10 @@
-"""«Мост»: передача файлов между компьютером и телефоном по одной сети Wi-Fi.
+"""«Мост»: передача файлов между компьютером и другим устройством по одной сети Wi-Fi.
 
 Маленький веб-сервер на самом компьютере. Доступ только по случайному адресу из QR-кода,
 отдаются только те файлы, которые добавили в окне. Интернет не участвует.
 """
 import html
+import io
 import json
 import os
 import re
@@ -106,16 +107,53 @@ def free_path(folder, name):
     return path
 
 
-def kind_of(agent):
-    for mark, title in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android")):
+PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp",
+            ".tif", ".tiff")
+
+
+def thumbnail(path, side=168):
+    """Маленькое превью картинки в JPEG или None. Сам файл при этом не считается переданным."""
+    try:
+        from PIL import Image, ImageOps
+        from . import pdfmaker  # noqa: F401  (учит Pillow открывать HEIC)
+        with Image.open(path) as picture:
+            picture.draft("RGB", (side, side))
+            small = ImageOps.exif_transpose(picture)
+            small.thumbnail((side, side))
+            if small.mode != "RGB":
+                flat = Image.new("RGB", small.size, "white")
+                flat.paste(small, mask=small.convert("RGBA").getchannel("A"))
+                small = flat
+            out = io.BytesIO()
+            small.save(out, "JPEG", quality=80)
+        return out.getvalue()
+    except Exception:  # битый или слишком большой файл: останется значок с расширением
+        return None
+
+
+def kind_of(agent, touch=False):
+    """Как назвать того, кто подключился. touch: «Mac» с тачскрином, то есть iPad."""
+    if touch and "Macintosh" in agent:
+        return "iPad"
+    for mark, title in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                        ("Windows", "Windows-ПК"), ("Macintosh", "Mac"), ("CrOS", "Chromebook"),
+                        ("Linux", "Linux-ПК")):
         if mark in agent:
             return title
-    return "Телефон"
+    return "Устройство"
 
 
-def device_of(agent):
-    """(название устройства, браузер): всё, что телефон сам сообщает о себе."""
-    title = kind_of(agent)
+def type_of(agent, touch=False):
+    """«phone», «tablet» или «computer»: какую картинку рисовать."""
+    title = kind_of(agent, touch)
+    if title == "iPad" or (title == "Android" and "Mobile" not in agent):
+        return "tablet"
+    return "computer" if title in ("Windows-ПК", "Mac", "Chromebook", "Linux-ПК") else "phone"
+
+
+def device_of(agent, touch=False):
+    """(название устройства, браузер): всё, что гость сам сообщает о себе."""
+    title = kind_of(agent, touch)
     if title == "Android":
         found = re.search(r"Android [\d.]+; ([^;)]+?)(?: Build/[^;)]*)?[;)]", agent)
         model = found.group(1).strip() if found else ""
@@ -141,6 +179,8 @@ class Hub:
         self.shared, self.received = [], []
         self.phone, self.seen = "", 0.0
         self.device = ("", "")
+        self.kind = "phone"
+        self.touching = set()  # agent-строки «Маков» с тачскрином: это iPad
         self.deadline = time.monotonic() + life
         self.closed = threading.Event()
         self.busy = 0
@@ -193,6 +233,7 @@ class Hub:
                     "received": [dict(i) for i in self.received],
                     "phone": self.phone,
                     "device": self.device,
+                    "kind": self.kind,
                     "online": bool(self.phone) and (time.monotonic() - self.seen < 6
                                                     or self.busy > 0)}
 
@@ -261,8 +302,12 @@ class _Handler(BaseHTTPRequestHandler):
             if hub.life >= LIFE:  # подключился: пока он заглядывает, мост не сгорит
                 hub.life = LINKED
                 hub.touch()
-            hub.phone = kind_of(agent)
-            hub.device = device_of(agent)
+            if "touch=1" in parts.query:
+                hub.touching.add(agent)
+            touch = agent in hub.touching
+            hub.phone = kind_of(agent, touch)
+            hub.device = device_of(agent, touch)
+            hub.kind = type_of(agent, touch)
             hub.seen = time.monotonic()
         return "/".join(pieces[2:]), parse_qs(parts.query)
 
@@ -297,8 +342,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.answer(200, "text/html; charset=utf-8", PAGE.encode())
         elif path == "list":
             state = hub.snapshot()
-            self.reply({"files": [{k: i[k] for k in ("id", "name", "size", "done")}
+            self.reply({"files": [dict({k: i[k] for k in ("id", "name", "size", "done", "sent")},
+                                       thumb=i["name"].lower().endswith(PICTURES))
                                   for i in state["shared"]]})
+        elif path.startswith("thumb/") and hub.item(path[6:]):
+            small = thumbnail(hub.item(path[6:])["path"])
+            if small:
+                self.answer(200, "image/jpeg", small)
+            else:
+                self.answer(404, "text/plain; charset=utf-8", b"")
         elif path.startswith("file/") and hub.item(path[5:]):
             self.send_file(hub.item(path[5:]), "view" in query)
         elif path == "all.zip":
@@ -502,50 +554,86 @@ class _Stream:
 PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LOVI Studio</title><style>
-:root{--bg:#171412;--card:#221e1b;--ln:#38312c;--tx:#f5f0ea;--mu:#968d84;--ac:#ff7262;--on:#1b1715}
+:root{--bg:#171412;--card:#221e1b;--ln:#38312c;--tx:#f5f0ea;--mu:#968d84;--ac:#ff7262;--on:#1b1715;--ok:#2fc57e}
 @media(prefers-color-scheme:light){:root{--bg:#f4f0e9;--card:#fffdf9;--ln:#e4ddd3;--tx:#1d1b18;--mu:#77716a;--ac:#ff5c39;--on:#fff}}
-*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:24px 16px 40px;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
-h1{font-size:22px;font-weight:900;letter-spacing:.02em}h1 b{font-size:12px;background:var(--ac);color:var(--on);border-radius:20px;padding:3px 10px;vertical-align:4px}
-.mu{color:var(--mu);font-size:13px}#state i{display:inline-block;width:8px;height:8px;border-radius:8px;background:#2fc57e;margin-right:7px}#state.off i{background:#fb7185}
-.file{position:relative;overflow:hidden;display:flex;flex-wrap:wrap;align-items:center;gap:9px 11px;padding:11px;border-radius:18px;background:var(--card);border:1px solid var(--ln)}
-.file s{flex:none;width:42px;height:42px;border-radius:12px;background:var(--ac);color:var(--on);text-decoration:none;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900}
-.file div{min-width:0;flex:1 1 calc(100% - 55px)}.file span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;font-size:14px}.file small{color:var(--mu)}
-.file a{flex:1;text-align:center;color:var(--tx);text-decoration:none;font-size:13px;font-weight:700;padding:8px 12px;border-radius:20px;background:var(--ln)}
-.file em{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--ac)}.file.ok{border-color:#2fc57e}.file.ok em{background:#2fc57e}.file.bad{border-color:#fb7185}
-.big,.pick{display:block;text-align:center;border-radius:28px;font-weight:800;text-decoration:none}.big{background:var(--ac);color:var(--on);padding:16px}
-.pick{border:2px dashed var(--ln);padding:22px;cursor:pointer}input{position:absolute;width:1px;height:1px;opacity:0}#head1,#head2{margin-top:8px}[hidden]{display:none!important}
+@property --p{syntax:'<number>';inherits:false;initial-value:0}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}body{background:var(--bg);color:var(--tx);font:15px/1.4 -apple-system,system-ui,sans-serif;padding:20px 16px 40px;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+[hidden]{display:none!important}.mu{color:var(--mu);font-size:13px}.center{text-align:center}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}h1{font-size:21px;font-weight:900;white-space:nowrap}h1 b{font-size:11px;background:var(--ac);color:var(--on);border-radius:20px;padding:3px 9px;vertical-align:3px}
+#state{font-size:12px;color:var(--mu);background:var(--card);padding:6px 11px;border-radius:20px}#state i{display:inline-block;width:7px;height:7px;border-radius:7px;background:var(--ok);margin-right:6px;animation:pulse 1.6s infinite}#state.off i{background:#fb7185;animation:none}@keyframes pulse{50%{opacity:.3}}
+.pair{display:flex;align-items:center;justify-content:center;gap:14px;font-size:11px;text-align:center}.pair figure{width:118px}.pair svg{display:block;margin:0 auto;width:74px;height:55px;fill:none;stroke:var(--ac);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.pair p{display:flex;gap:7px;margin-bottom:14px}.pair p i{width:6px;height:6px;border-radius:6px;background:var(--ac);animation:hop 1.4s infinite ease-in-out}.pair p i:nth-child(2){animation-delay:.18s}.pair p i:nth-child(3){animation-delay:.36s}@keyframes hop{0%,70%,100%{opacity:.3}35%{opacity:1;transform:translateY(-6px)}}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-radius:30px;padding:4px;position:sticky;top:8px;z-index:2;box-shadow:0 6px 18px #0002}.seg button{position:relative;font:800 15px -apple-system,system-ui,sans-serif;border:0;background:none;color:var(--tx);padding:11px;transition:color .3s;cursor:pointer}.seg s{position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);background:var(--tx);border-radius:30px;transition:transform .45s cubic-bezier(.3,1.3,.4,1)}.seg.r s{transform:translateX(100%)}.seg button.on{color:var(--bg)}
+.list{display:flex;flex-direction:column;gap:9px}
+.row{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--ln);border-radius:20px;padding:10px;animation:in .45s both cubic-bezier(.2,.9,.3,1.25);transition:border-color .3s}@keyframes in{from{opacity:0;transform:translateY(14px) scale(.95)}}
+.row.ok{border-color:var(--ok)}.row.bad{border-color:#fb7185}
+.main{flex:1;min-width:0;display:flex;gap:12px;align-items:center;color:inherit;text-decoration:none}.main div{min-width:0}
+.pic{flex:none;width:56px;height:56px;border-radius:14px;background:var(--ac);color:var(--on);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;position:relative;overflow:hidden}.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.main span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;font-size:14px}.main small{color:var(--mu)}
+.ring{flex:none;width:46px;height:46px;border-radius:50%;background:conic-gradient(var(--ac) calc(var(--p)*1%),var(--ln) 0);display:flex;align-items:center;justify-content:center;text-decoration:none;color:var(--tx);transition:--p .6s linear,transform .2s}.ring:active{transform:scale(.9)}
+.ring:before{content:'↓';width:38px;height:38px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:18px}.up .ring:before{content:'↑'}
+.ok .ring{background:var(--ok)}.ok .ring:before{content:'✓';color:var(--ok)}.bad .ring:before{content:'!';color:#fb7185}
+.big{display:block;text-align:center;border-radius:28px;font-weight:800;text-decoration:none;background:var(--ac);color:var(--on);padding:16px}
+#in,#media,#any{position:absolute;width:1px;height:1px;opacity:0}
+.orb{margin:30px auto 34px;width:200px;height:200px;border-radius:50%;background:var(--ac);color:var(--on);display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:900;font-size:18px;position:relative;cursor:pointer;transition:transform .2s}.orb:active{transform:scale(.95)}.orb em{font-size:46px;font-style:normal;line-height:1}.orb:before,.orb:after{content:'';position:absolute;inset:0;border-radius:50%;border:2px solid var(--ac);animation:wave 2.4s infinite;pointer-events:none}.orb:after{animation-delay:1.2s}@keyframes wave{to{transform:scale(1.4);opacity:0}}
+.chips{display:flex;gap:8px;justify-content:center;margin-bottom:6px}.chips label{background:var(--card);border:1px solid var(--ln);padding:11px 18px;border-radius:24px;font-weight:700;font-size:14px;cursor:pointer}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
-<h1>LOVI <b>Studio</b></h1><div id="state" class="mu"><i></i><span>Компьютер на связи</span></div>
-<div id="head1" class="mu">С компьютера</div><div id="down" style="display:flex;flex-direction:column;gap:10px"></div>
-<a id="all" class="big" href="all.zip" hidden>Скачать всё архивом</a>
-<div id="tip" class="mu" hidden>Фото и видео в «Фото»: нажми «Открыть», затем «Поделиться» или удерживай картинку. «Скачать» кладёт файл в «Файлы» или «Загрузки».</div>
-<div id="head2" class="mu">На компьютер</div><div id="up" style="display:flex;flex-direction:column;gap:10px"></div>
-<label class="pick">＋ Отправить на компьютер<input id="in" type="file" multiple></label>
-<div class="mu" style="text-align:center">Не закрывай страницу, пока идёт отправка. Из галереи iPhone может пережать видео: оригинал надёжнее выбирать через «Файлы».</div>
+<div class="top"><h1>LOVI <b>Studio</b></h1><div id="state"><i></i><span>Компьютер на связи</span></div></div>
+<div class="pair mu"><figure><svg id="from" viewBox="0 0 110 82"></svg>Компьютер с LOVI</figure><p><i></i><i></i><i></i></p><figure><svg id="to" viewBox="0 0 110 82"></svg><span id="me"></span></figure></div>
+<div class="seg" id="seg"><s></s><button class="on" id="t0">Забрать</button><button id="t1">Отправить</button></div>
+<section id="take" class="list">
+<div id="down" class="list"></div>
+<a id="all" class="big" href="all.zip" hidden>Забрать всё архивом</a>
+<div id="tip" class="mu center" hidden>Фото и видео в «Фото»: нажми на файл, затем «Поделиться» или удерживай картинку. Кольцо справа кладёт файл в «Файлы» или «Загрузки».</div>
+</section>
+<section id="give" class="list" hidden>
+<label class="orb" for="in"><em>＋</em>Отправить<input id="in" type="file" multiple></label>
+<div class="chips"><label for="media">Фото и видео</label><label for="any">Файлы</label></div>
+<input id="media" type="file" accept="image/*,video/*" multiple><input id="any" type="file" multiple>
+<div id="up" class="list"></div>
+<div class="mu center">Не закрывай страницу, пока идёт отправка.<span id="gallery" hidden> Из галереи iPhone или iPad может пережать видео: оригинал надёжнее выбирать через «Файлы».</span></div>
+</section>
 <script>
 const $=s=>document.querySelector(s);
+const ua=navigator.userAgent,touchMac=/Macintosh/.test(ua)&&navigator.maxTouchPoints>1;
+const mine=/iPad/.test(ua)||touchMac||(/Android/.test(ua)&&!/Mobile/.test(ua))?'tablet':/iPhone|Android|Mobile/.test(ua)?'phone':'computer';
+const ART={phone:'<rect x="35" y="6" width="40" height="70" rx="10"/><path d="M48 13h14M46 69h18"/>',tablet:'<rect x="24" y="8" width="62" height="68" rx="9"/><path d="M46 68h18"/>',computer:'<rect x="20" y="14" width="70" height="48" rx="6"/><path d="M8 68h94l-5 7H13zM47 68h16"/>'};
+for(const[id,kind]of[['from','computer'],['to',mine]])$('#'+id).innerHTML=ART[kind];
+$('#me').textContent={phone:'Этот телефон',tablet:'Этот планшет',computer:'Этот компьютер'}[mine];
+const apple=/iPhone|iPad/.test(ua)||touchMac;$('#gallery').hidden=!apple;
+function tab(n){$('#seg').classList.toggle('r',n===1);$('#t0').classList.toggle('on',n===0);$('#t1').classList.toggle('on',n===1);$('#take').hidden=n!==0;$('#give').hidden=n!==1}
+$('#t0').onclick=()=>tab(0);$('#t1').onclick=()=>tab(1);
 const size=n=>n<1024?n+' Б':n<1048576?(n/1024).toFixed(0)+' КБ':n<1073741824?(n/1048576).toFixed(1).replace('.',',')+' МБ':(n/1073741824).toFixed(2).replace('.',',')+' ГБ';
-function card(name,note){const d=document.createElement('div');d.className='file';d.innerHTML='<s></s><div><span></span><small></small></div><em></em>';
- d.querySelector('s').textContent=(name.includes('.')?name.split('.').pop():'').slice(0,4).toUpperCase();d.querySelector('span').textContent=name;d.querySelector('small').textContent=note;return d}
-function link(text,href,save){const a=document.createElement('a');a.textContent=text;a.href=href;if(save)a.setAttribute('download','');return a}
-let last='';
-async function refresh(){try{const r=await fetch('list',{cache:'no-store'});if(!r.ok)throw 0;const {files}=await r.json();
- $('#state').className='mu';$('#state span').textContent='Компьютер на связи';
- const key=JSON.stringify(files);if(key!==last){last=key;const box=$('#down');box.textContent='';let media=false;
-  for(const f of files){const c=card(f.name,size(f.size)+(f.done?' · передано':''));if(f.done)c.classList.add('ok');
-   if(/\\.(jpe?g|png|gif|webp|mp4|mov|m4v|mp3|m4a|wav)$/i.test(f.name)){media=true;c.insertBefore(link('Открыть','file/'+f.id+'?view=1'),c.lastChild)}
-   c.insertBefore(link('Скачать','file/'+f.id,true),c.lastChild);box.append(c)}
-  if(!files.length){const n=document.createElement('div');n.className='mu';n.textContent='Пока пусто. Добавь файлы в окне на компьютере.';box.append(n)}
-  $('#all').hidden=files.length<2;$('#tip').hidden=!media}}
- catch(e){$('#state').className='mu off';$('#state span').textContent='Нет связи: открой новый код на компьютере'}}
-setInterval(refresh,1500);refresh();
+const ext=name=>(name.includes('.')?name.split('.').pop():'').slice(0,4).toUpperCase();
+function row(name,note,href){const d=document.createElement('div');d.className='row';
+ const m=document.createElement(href?'a':'div');m.className='main';if(href)m.href=href;
+ m.innerHTML='<i class="pic" style="font-style:normal"></i><div><span></span><small></small></div>';
+ m.querySelector('.pic').textContent=ext(name);m.querySelector('span').textContent=name;m.querySelector('small').textContent=note;d.append(m);return d}
+function picture(d,src){const i=new Image();i.alt='';i.onload=()=>d.querySelector('.pic').append(i);i.src=src}
+function ring(d,href){const a=document.createElement(href?'a':'span');a.className='ring';if(href){a.href=href;a.setAttribute('download','');a.setAttribute('aria-label','Скачать')}d.append(a);return a}
+const rows=new Map();let last=null;
+async function refresh(){try{const r=await fetch(touchMac?'list?touch=1':'list',{cache:'no-store'});if(!r.ok)throw 0;const {files}=await r.json();
+ $('#state').className='';$('#state span').textContent='Компьютер на связи';
+ const key=files.map(f=>f.id).join();
+ if(key!==last){last=key;const box=$('#down');box.textContent='';rows.clear();let media=false;
+  for(const f of files){const see=/\\.(jpe?g|png|gif|webp|mp4|mov|m4v|mp3|m4a|wav)$/i.test(f.name);media=media||see;
+   const d=row(f.name,size(f.size),see?'file/'+f.id+'?view=1':null);d.style.animationDelay=Math.min(rows.size,8)*50+'ms';
+   if(f.thumb)picture(d,'thumb/'+f.id);ring(d,'file/'+f.id);rows.set(f.id,d);box.append(d)}
+  if(!files.length){const n=document.createElement('div');n.className='mu center';n.textContent='Пока пусто. Добавь файлы в окне на компьютере.';box.append(n)}
+  $('#t0').textContent=files.length?'Забрать · '+files.length:'Забрать';
+  $('#all').hidden=files.length<2;$('#tip').hidden=!media||mine==='computer'}
+ for(const f of files){const d=rows.get(f.id);d.classList.toggle('ok',f.done);d.querySelector('.ring').style.setProperty('--p',f.done?100:f.size?Math.min(100,f.sent/f.size*100):0);
+  d.querySelector('small').textContent=size(f.size)+(f.done?' · передано':'')}}
+ catch(e){$('#state').className='off';$('#state span').textContent='Нет связи: открой новый код'}}
+setInterval(refresh,1000);refresh();
 const queue=[];let working=false;
-function next(){if(working||!queue.length)return;working=true;const [file,c]=queue.shift(),x=new XMLHttpRequest(),note=c.querySelector('small'),bar=c.querySelector('em');
+function next(){if(working||!queue.length)return;working=true;const [file,d]=queue.shift(),x=new XMLHttpRequest(),note=d.querySelector('small'),bar=d.querySelector('.ring');
  x.open('POST','upload?name='+encodeURIComponent(file.name));
- x.upload.onprogress=e=>{if(e.lengthComputable){bar.style.width=e.loaded/e.total*100+'%';note.textContent=size(e.loaded)+' из '+size(e.total)}};
- const end=(ok,text)=>{c.classList.add(ok?'ok':'bad');bar.style.width=ok?'100%':'0';note.textContent=text;working=false;next()};
- x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(e){}end(x.status===200,x.status===200?'На компьютере':(d.error||'Не отправилось'))};
+ x.upload.onprogress=e=>{if(e.lengthComputable){bar.style.setProperty('--p',e.loaded/e.total*100);note.textContent=size(e.loaded)+' из '+size(e.total)}};
+ const end=(ok,text)=>{d.classList.add(ok?'ok':'bad');note.textContent=text;working=false;next()};
+ x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch(e){}end(x.status===200,x.status===200?'На компьютере':(r.error||'Не отправилось'))};
  x.onerror=()=>end(false,'Нет связи с компьютером');x.send(file)}
-$('#in').onchange=e=>{for(const f of e.target.files){const c=card(f.name,'В очереди');$('#up').append(c);queue.push([f,c])}e.target.value='';next()};
+for(const input of ['#in','#media','#any'])$(input).onchange=e=>{for(const f of e.target.files){const d=row(f.name,'В очереди');d.classList.add('up');ring(d);
+ if(/^image\\//.test(f.type))picture(d,URL.createObjectURL(f));$('#up').prepend(d);queue.push([f,d])}e.target.value='';next()};
 addEventListener('beforeunload',e=>{if(working||queue.length)e.preventDefault()});
 </script></body></html>"""

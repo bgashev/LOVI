@@ -360,6 +360,7 @@ class Window(QWidget):
         self.installing = False
         self.browser = self.logout_veil = None
         self.qr = None  # окно QR-кода, создаётся по первому обращению
+        self.editor = None  # окно видеоредактора, так же
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -850,8 +851,8 @@ class Window(QWidget):
     def pick_slot(self, slot):
         if slot != TOOLS:
             return self.open_target(self.pins()[slot])
-        if self.section == TOOLS and (self.tools.page or self.tools.waiting):
-            self.tools.back()
+        if self.section == TOOLS and self.tools.deep():
+            self.tools.home()
         self.set_section(TOOLS)
 
     def take_files(self, index, paths):
@@ -2444,8 +2445,7 @@ class Window(QWidget):
             self.close_drawer()
         elif self.peek:
             self.close_peek()
-        elif self.state == "home" and self.section == TOOLS and (self.tools.page
-                                                                or self.tools.waiting):
+        elif self.state == "home" and self.section == TOOLS and self.tools.deep():
             self.tools.escape()
         elif self.state == "home" and self.section:
             self.set_section(LOADER)
@@ -2667,7 +2667,7 @@ class Window(QWidget):
                 self.go_home()
             order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
             self.take_files(section, list(order.values()))
-        if phone:  # «Отправить на телефон»: «Мост» поверх всего
+        if phone:  # «Отправить через Мост»: «Мост» поверх всего
             self.to_phone(sorted(dict.fromkeys(phone), key=natural))
 
     def wake(self):
@@ -2954,7 +2954,7 @@ class Window(QWidget):
 
     # --- мост с телефоном -------------------------------------------------
     def to_phone(self, paths=()):
-        """Открыть «Мост»; paths — что сразу предложить телефону."""
+        """Открыть «Мост»; paths — что сразу предложить гостю."""
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
@@ -2967,7 +2967,7 @@ class Window(QWidget):
         self.setFocus()
 
     def phone_arrived(self, name):
-        text = f"С телефона прилетел файл: {name}"
+        text = f"Прилетел файл по «Мосту»: {name}"
         if self.tray and not self.isVisible():
             self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
         else:
@@ -3260,6 +3260,15 @@ class Window(QWidget):
             self.qr = QrWindow(self)
         self.qr.open()
 
+    def open_editor(self, paths=()):
+        if self.editor is None:
+            try:
+                from .editor.window import EditorWindow
+            except ImportError:
+                return self.notice("Не хватает модулей видео. Переустанови компоненты через run.bat")
+            self.editor = EditorWindow(self)
+        self.editor.open(paths)
+
     def ensure_browser(self):
         if self.browser is None:
             try:
@@ -3346,6 +3355,8 @@ class Window(QWidget):
             self.browser.open()
         if self.qr and self.qr.isVisible():
             self.qr.load()
+        if self.editor:
+            self.editor.retheme()
         self.update()
         title_bar(self, self.dark_now())
         if fade:
@@ -3688,6 +3699,8 @@ class Window(QWidget):
             return
         self.phone_page.shut()
         self.tools.shutdown()
+        if self.editor:
+            self.editor.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
@@ -3843,6 +3856,12 @@ def run():
     window.start_stats()
     if wanted:
         window.message(message)
+
+    def opened(path):  # на Mac файлы приходят событием, а не строкой запуска
+        if os.path.isfile(path):
+            window.message(shellmenu.pack((shellmenu.PHONE, [path])))
+
+    app.on_file = opened
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())

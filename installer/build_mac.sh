@@ -36,6 +36,15 @@ setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/
 setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
+# «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
+for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \
+  "Add :CFBundleDocumentTypes:0:CFBundleTypeName string File" \
+  "Add :CFBundleDocumentTypes:0:CFBundleTypeRole string Viewer" \
+  "Add :CFBundleDocumentTypes:0:LSHandlerRank string Alternate" \
+  "Add :CFBundleDocumentTypes:0:LSItemContentTypes array" \
+  "Add :CFBundleDocumentTypes:0:LSItemContentTypes:0 string public.data"; do
+  /usr/libexec/PlistBuddy -c "$step" "$PLIST"
+done
 # самая старая macOS, на которой запустится встроенный Qt
 QTCORE=$(find "$APP" -type f -name QtCore -path '*QtCore.framework*' | head -1)
 MINOS=$(otool -l "$QTCORE" | awk '/minos/ {print $2; exit}')

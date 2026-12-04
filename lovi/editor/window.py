@@ -1,0 +1,905 @@
+"""Окно видеоредактора, макет «Стол монтажёра»: материалы слева, экран посередине,
+свойства справа, лента внизу во всю ширину."""
+import os
+import threading
+
+from PySide6.QtCore import QMimeData, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPainter, QPixmap, QRegion
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QVBoxLayout,
+                               QWidget)
+
+from .. import convert, pdfmaker, stats
+from ..frame import Drops, make_grips, place_grips
+from ..playlist import clock
+from ..store import data_dir
+from ..typeface import DISPLAY
+from ..widgets import T, Segmented, button, label, round_menu, window_shape
+from . import export, media
+from .controls import IconButton, Ticks
+from .keys import letter
+from .model import FPS, History, Project, q, write
+from .playback import Engine
+from .pretrim import PreTrim
+from .stage import Stage
+from .timeline import Timeline
+
+RADIUS, TOP = 24, 56
+MIME = "application/x-lovi-media"
+PROJECT_EXT = ".lovivideo"
+FILES = convert.VIDEO_TYPES + convert.AUDIO_TYPES + pdfmaker.TYPES
+
+
+def tall_time(t):
+    frames = round(t * FPS)
+    return f"{clock(frames // FPS)}.{frames % FPS:02d}"
+
+
+class Card(QFrame):
+    def __init__(self, width=None):
+        super().__init__()
+        self.setObjectName("edcard")
+        if width:
+            self.setFixedWidth(width)
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(14, 12, 14, 12)
+        self.box.setSpacing(8)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(self.rect(), 20, 20)
+
+
+class Library(QListWidget):
+    """Материалы проекта. Их можно перетащить на ленту."""
+
+    def __init__(self):
+        super().__init__()
+        self.setViewMode(QListWidget.IconMode)
+        self.setIconSize(QSize(94, 58))
+        self.setGridSize(QSize(102, 82))
+        self.setMovement(QListWidget.Static)
+        self.setResizeMode(QListWidget.Adjust)
+        self.setDragEnabled(True)
+        self.setFocusPolicy(Qt.NoFocus)  # клавиши монтажа не должны застревать в списке
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.setAccessibleName("Материалы проекта")
+
+    def startDrag(self, _):
+        item = self.currentItem()
+        if not item:
+            return
+        data = QMimeData()
+        data.setData(MIME, item.data(Qt.UserRole).encode())
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.setPixmap(item.icon().pixmap(94, 58))
+        drag.exec(Qt.CopyAction)
+
+
+class Work(QWidget):
+    """Сигналы из фоновых потоков в окно."""
+    imported = Signal(object, str, str)   # материал, куда на ленту, ошибка
+    art = Signal(str, object, object)     # путь, миниатюра PNG, волна
+    progress = Signal(float)
+    finished = Signal(str, str)           # путь готового ролика, ошибка
+
+
+class EditorWindow(QWidget):
+    def __init__(self, host=None, folder=None):
+        super().__init__(host, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        self.host = host
+        self.home = folder or os.path.join(str(data_dir()), "editor")
+        self.cache = os.path.join(self.home, "cache")
+        self.autosave_path = os.path.join(self.home, "autosave.json")
+        os.makedirs(self.cache, exist_ok=True)
+        self.project = Project()
+        self.library, self.arts = {}, {}
+        self.history = History(self.project)
+        self.press_at, self.stop_export, self.exporting = None, threading.Event(), None
+        self.setWindowTitle("LOVI: видеоредактор")
+        self.setAcceptDrops(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.work = Work(self)
+        self.work.hide()
+        self.work.imported.connect(self.imported)
+        self.work.art.connect(self.got_art)
+        self.work.progress.connect(self.export_progress)
+        self.work.finished.connect(self.export_finished)
+        self.engine = Engine(self.project, self)
+        self.stage = Stage(self.project, self.engine)
+        self.timeline = Timeline(self.project, self.art_of)
+        self.build()
+        self.engine.redraw.connect(self.stage.update)
+        self.engine.moved.connect(self.head_moved)
+        self.engine.state.connect(self.state_changed)
+        self.engine.broken.connect(
+            lambda path: self.toast("Не получается проиграть: " + os.path.basename(path)))
+        self.stage.clicked.connect(self.engine.toggle)
+        self.stage.moved.connect(self.timeline.update)
+        self.stage.placed.connect(self.commit)
+        self.timeline.seek.connect(self.scrub)
+        self.timeline.picked.connect(self.picked)
+        self.timeline.touched.connect(self.dragging)
+        self.timeline.edited.connect(self.commit)
+        self.timeline.dropped.connect(self.drop_media)
+        self.saver = QTimer(self)
+        self.saver.setSingleShot(True)
+        self.saver.setInterval(600)
+        self.saver.timeout.connect(self.autosave)
+        self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
+        self.grips = make_grips(self)
+        room = self.screen().availableGeometry()
+        self.resize(min(1280, room.width() - 40), min(800, room.height() - 40))
+        self.setMinimumSize(1060, 660)
+        self.restore()
+
+    # --- разметка ------------------------------------------------------------------
+    def build(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 0, 14, 14)
+        root.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(8, 8, 96, 0)
+        head.setSpacing(6)
+        title = label("LOVI · Видеоредактор")
+        title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 14px; font-weight: 800;")
+        title.setAttribute(Qt.WA_TransparentForMouseEvents)
+        beta = label("BETA", "accent")
+        beta.setAttribute(Qt.WA_TransparentForMouseEvents)
+        head.addWidget(title)
+        head.addWidget(beta)
+        head.addStretch()
+        self.formats = Segmented([("9:16", "9:16"), ("16:9", "16:9"), ("1:1", "1:1"),
+                                  ("led", "LED")], "9:16", 56, 30, True)
+        self.formats.changed.connect(self.set_format)
+        head.addWidget(self.formats)
+        head.addStretch()
+        for icon, title_, keys, slot in (("new", "Новый", "", self.new_project),
+                                         ("open", "Открыть", "", self.open_project),
+                                         ("save", "Сохранить", "Ctrl+S", self.save_project)):
+            head.addWidget(IconButton(icon, title_, keys, slot))
+        self.export_button = button("Экспорт", "acc", self.export_clicked)
+        self.export_button.setFocusPolicy(Qt.NoFocus)
+        self.export_button.setMinimumWidth(112)
+        head.addWidget(self.export_button)
+        root.addLayout(head)
+
+        middle = QHBoxLayout()
+        middle.setSpacing(10)
+        left = Card(236)
+        row = QHBoxLayout()
+        row.addWidget(label("Материалы", "head"), 1)
+        row.addWidget(IconButton("add", "Добавить", "", self.choose_files, round_=True))
+        left.box.addLayout(row)
+        self.list = Library()
+        self.list.itemDoubleClicked.connect(self.pick_piece)
+        self.list.customContextMenuRequested.connect(self.library_menu)
+        left.box.addWidget(self.list, 1)
+        hint = label("Двойной щелчок: выбрать кусок.\nПеретащи на ленту: весь файл.", "muted")
+        hint.setWordWrap(True)
+        left.box.addWidget(hint)
+        middle.addWidget(left)
+
+        centre = QVBoxLayout()
+        centre.setSpacing(6)
+        centre.addWidget(self.stage, 1)
+        transport = QHBoxLayout()
+        transport.addStretch()
+        self.play_button = IconButton("play", "Играть", "Пробел", self.engine.toggle, round_=True)
+        transport.addWidget(self.play_button)
+        self.time_label = label("")
+        self.time_label.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 12px; font-weight: 800;")
+        self.time_label.setMinimumWidth(170)
+        transport.addWidget(self.time_label)
+        transport.addStretch()
+        centre.addLayout(transport)
+        middle.addLayout(centre, 1)
+
+        side = Card(256)
+        scroll = QScrollArea()  # на невысоком экране ползунки листаются, а не сплющиваются
+        scroll.setWidgetResizable(True)
+        scroll.setFocusPolicy(Qt.NoFocus)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.inspector = QWidget()
+        self.inspector.box = QVBoxLayout(self.inspector)
+        self.inspector.box.setContentsMargins(0, 0, 6, 0)
+        self.inspector.box.setSpacing(8)
+        scroll.setWidget(self.inspector)
+        side.box.addWidget(scroll)
+        middle.addWidget(side)
+        root.addLayout(middle, 1)
+
+        dock = Card()
+        tools = QHBoxLayout()
+        tools.setSpacing(2)
+        self.tools, self.lines = {}, []
+
+        def tool(key, icon, title_, keys, slot, check=None):
+            item = IconButton(icon, title_, keys, slot)
+            if check is not None:
+                item.setCheckable(True)
+                item.setChecked(check)
+            self.tools[key] = item
+            tools.addWidget(item)
+
+        def gap():
+            line = QFrame()
+            line.setFixedSize(1, 20)
+            self.lines.append(line)
+            tools.addSpacing(8)
+            tools.addWidget(line)
+            tools.addSpacing(8)
+
+        tool("split", "split", "Разрезать", "S", self.split)
+        tool("delete", "delete", "Удалить", "Del", self.delete)
+        tool("ripple", "ripple", "Удалить и подтянуть", "Shift+Del", lambda: self.delete(True))
+        gap()
+        tool("freeze", "freeze", "Стоп-кадр", "F", self.freeze)
+        tool("marker", "marker", "Маркер", "M", self.marker)
+        gap()
+        tool("magnet", "magnet", "Магнит", "N", self.toggle_magnet, True)
+        tool("guides", "guides", "Безопасные зоны", "G", self.toggle_guides, False)
+        gap()
+        tool("undo", "undo", "Отменить", "Ctrl+Z", self.undo)
+        tool("redo", "redo", "Вернуть", "Ctrl+Y", self.redo)
+        tools.addStretch()
+        self.message = label("", "muted")
+        tools.addWidget(self.message)
+        dock.box.addLayout(tools)
+        dock.box.addWidget(self.timeline)
+        root.addWidget(dock)
+        self.retheme()
+        self.quiet = QTimer(self)
+        self.quiet.setSingleShot(True)
+        self.quiet.timeout.connect(lambda: self.message.setText(""))
+
+    def retheme(self):
+        self.list.setStyleSheet(
+            f"QListWidget {{ background: transparent; border: none; font-size: 10px; }}"
+            f"QListWidget::item {{ border-radius: 10px; color: {T['mu']}; }}"
+            f"QListWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
+        for line in self.lines:
+            line.setStyleSheet(f"background: {T['line']};")
+        self.update()
+
+    def toast(self, text):
+        self.message.setText(text)
+        self.quiet.start(5000)
+
+    # --- свойства справа ---------------------------------------------------------------
+    def clear_inspector(self):
+        def drop(layout):
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget():
+                    item.widget().hide()
+                    item.widget().deleteLater()
+                elif item.layout():
+                    drop(item.layout())
+        drop(self.inspector.box)
+
+    def show_inspector(self):
+        self.clear_inspector()
+        box = self.inspector.box
+        clip = self.project.get(self.timeline.selected)
+        if not clip:
+            box.addWidget(label("Свойства", "head"))
+            hint = label("Выбери клип на ленте.", "muted")
+            box.addWidget(hint)
+            box.addSpacing(10)
+            box.addWidget(label("Маркеры", "head"))
+            if not self.project.markers:
+                empty = label("M ставит метку там, где стоит головка.", "muted")
+                empty.setWordWrap(True)
+                box.addWidget(empty)
+            marks = QListWidget()
+            marks.setFocusPolicy(Qt.NoFocus)
+            marks.setStyleSheet("QListWidget { background: transparent; border: none; }"
+                                "QListWidget::item { padding: 5px 2px; }")
+            for index, (second, text) in enumerate(self.project.markers):
+                marks.addItem(f"{tall_time(second)}   {text or 'без подписи'}")
+            marks.itemClicked.connect(
+                lambda item: self.scrub(self.project.markers[marks.row(item)][0]))
+            marks.itemDoubleClicked.connect(lambda item: self.rename_marker(marks.row(item)))
+            box.addWidget(marks, 1)
+            return
+        name = label(clip.name if clip.kind != "image" else "Картинка", "head")
+        name.setText(name.fontMetrics().elidedText(name.text(), Qt.ElideMiddle, 220))
+        box.addWidget(name)
+        box.addWidget(label(f"с {tall_time(clip.start)}, длина {clip.dur:.1f} с", "muted"))
+
+        def slider(title_, low, high, value, default, show, apply):
+            item = Ticks(title_, low, high, value, default, show)
+
+            def change(new):
+                target = self.project.get(clip.id)
+                if target:
+                    apply(target, new)
+                    self.stage.update()
+                    self.timeline.update()
+
+            item.changed.connect(change)
+            item.released.connect(lambda: self.commit(rebuild=False))
+            box.addWidget(item)
+
+        percent = lambda v: f"{round(v * 100)}%"
+        seconds = lambda v: f"{v:.1f} с"
+        if clip.track != "sound":
+            slider("Масштаб", .1, 3.0, clip.scale, .5 if clip.track == "over" else 1.0, percent,
+                   lambda c, v: setattr(c, "scale", round(v, 3)))
+            slider("Сдвиг по ширине", -1.0, 1.0, clip.x, 0.0, percent,
+                   lambda c, v: setattr(c, "x", round(v, 3)))
+            slider("Сдвиг по высоте", -1.0, 1.0, clip.y, 0.0, percent,
+                   lambda c, v: setattr(c, "y", round(v, 3)))
+            fit = Segmented([("fit", "Вписать"), ("fill", "Заполнить")],
+                            "fill" if clip.fill else "fit", 104, 30, True)
+            fit.changed.connect(lambda key: self.set_fill(clip.id, key == "fill"))
+            box.addWidget(fit, 0, Qt.AlignHCenter)
+        if clip.sound or clip.kind == "audio":
+            slider("Громкость", 0.0, 2.0, clip.volume, 1.0, percent,
+                   lambda c, v: setattr(c, "volume", round(v, 3)))
+            top = min(5.0, clip.dur)
+            slider("Нарастание", 0.0, top, clip.fade_in, 0.0, seconds,
+                   lambda c, v: setattr(c, "fade_in", round(v, 2)))
+            slider("Затухание", 0.0, top, clip.fade_out, 0.0, seconds,
+                   lambda c, v: setattr(c, "fade_out", round(v, 2)))
+        box.addStretch()
+
+    def set_fill(self, ident, fill):
+        clip = self.project.get(ident)
+        if clip:
+            clip.fill = fill
+            self.commit(rebuild=False)
+
+    def rename_marker(self, row):
+        text, ok = QInputDialog.getText(self, "Маркер", "Подпись:",
+                                        text=self.project.markers[row][1])
+        if ok:
+            self.project.markers[row][1] = text.strip()[:80]
+            self.commit()
+
+    # --- состояние -----------------------------------------------------------------------
+    def commit(self, rebuild=True):
+        """Правка сделана: запомнить для отмены, обновить экран, отложенно сохранить."""
+        self.history.commit()
+        self.after_change(rebuild)
+
+    def after_change(self, rebuild=True):
+        if self.project.get(self.timeline.selected) is None:
+            self.timeline.selected = None
+        self.stage.selected = self.timeline.selected
+        self.engine.refresh()
+        self.timeline.t = self.engine.t
+        self.timeline.update()
+        if rebuild:
+            self.show_inspector()
+        self.head_moved(self.engine.t)
+        self.tools["undo"].setEnabled(bool(self.history.past))
+        self.tools["redo"].setEnabled(bool(self.history.future))
+        self.saver.start()
+
+    def dragging(self):
+        self.engine.pause()
+        self.stage.update()
+
+    def picked(self, ident):
+        self.stage.selected = ident
+        self.stage.update()
+        self.show_inspector()
+
+    def scrub(self, second):
+        self.engine.pause()
+        self.engine.seek(second)
+
+    def head_moved(self, t):
+        self.timeline.follow(t) if self.engine.playing else setattr(self.timeline, "t", t)
+        self.timeline.update()
+        self.stage.update()
+        self.time_label.setText(f"{tall_time(t)}  /  {tall_time(self.project.duration())}")
+
+    def state_changed(self, playing):
+        self.play_button.icon_name = "pause" if playing else "play"
+        self.play_button.update()
+
+    def set_format(self, key):
+        if key != self.project.fmt:
+            self.project.fmt = key
+            self.commit()
+
+    # --- правки ---------------------------------------------------------------------------
+    def under_head(self):
+        """Над чем работают кнопки: выбранный клип под головкой, иначе главный."""
+        t = self.engine.t
+        chosen = self.project.get(self.timeline.selected)
+        if chosen and chosen.covers(t):
+            return chosen
+        for track in ("main", "over", "sound"):
+            clip = self.project.at(track, t)
+            if clip:
+                return clip
+
+    def split(self):
+        self.engine.pause()
+        clip = self.under_head()
+        right = clip and self.project.split(clip.id, self.engine.t)
+        if not right:
+            return self.toast("Поставь головку внутрь клипа")
+        self.timeline.selected = right.id
+        self.commit()
+
+    def delete(self, ripple=False):
+        ident = self.timeline.selected
+        if ident is None:
+            clip = self.under_head()
+            ident = clip.id if clip else None
+        self.engine.pause()
+        if not self.project.delete(ident, ripple):
+            return self.toast("Нечего удалять")
+        self.timeline.selected = None
+        self.commit()
+
+    def trim_here(self, edge):
+        self.engine.pause()
+        clip = self.under_head()
+        if not clip:
+            return self.toast("Под головкой нет клипа")
+        self.project.trim(clip.id, edge, self.engine.t)
+        self.commit()
+
+    def freeze(self):
+        self.engine.pause()
+        clip = self.project.at("main", self.engine.t)
+        if not clip or clip.kind != "video":
+            return self.toast("Стоп-кадр снимается с видео на главной дорожке")
+        try:
+            still = media.freeze(clip.path, clip.source_at(self.engine.t), self.cache, clip.hdr)
+        except (convert.Failed, OSError) as error:
+            return self.toast(str(error))
+        frozen = self.project.freeze(self.engine.t, still)
+        if frozen:
+            self.timeline.selected = frozen.id
+            self.commit()
+
+    def marker(self):
+        self.project.mark(self.engine.t)
+        self.commit()
+
+    def toggle_magnet(self):
+        self.timeline.magnet = not self.timeline.magnet
+        self.tools["magnet"].setChecked(self.timeline.magnet)
+        self.toast("Магнит включён" if self.timeline.magnet else "Магнит выключен")
+
+    def toggle_guides(self):
+        self.stage.guides = not self.stage.guides
+        self.tools["guides"].setChecked(self.stage.guides)
+        self.stage.update()
+
+    def undo(self):
+        self.engine.pause()
+        if self.history.undo():
+            self.formats.select(self.project.fmt)
+            self.after_change()
+
+    def redo(self):
+        self.engine.pause()
+        if self.history.redo():
+            self.formats.select(self.project.fmt)
+            self.after_change()
+
+    # --- материалы ------------------------------------------------------------------------
+    def choose_files(self):
+        kinds = " ".join("*" + e for e in FILES)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Добавить в проект", self.folder(),
+                                                f"Видео, фото и звук ({kinds})")
+        self.take(paths)
+
+    def folder(self):
+        settings = getattr(self.host, "settings", None) or {}
+        folder = settings.get("folder") or os.path.expanduser("~")
+        return folder if os.path.isdir(folder) else os.path.expanduser("~")
+
+    def take(self, paths, track="", at=-1.0):
+        """Разобрать файлы в фоне. track не пуст: сразу положить на ленту."""
+        if not paths:
+            return
+        self.toast("Читаю файлы…")
+
+        def run(files=list(paths), at=at):
+            for path in files:
+                try:
+                    self.work.imported.emit(media.probe(path, self.cache), track, "")
+                except Exception as error:  # плохой файл не должен ронять редактор
+                    reason = str(error) if isinstance(error, convert.Failed) else "не открывается"
+                    self.work.imported.emit(None, "", f"{os.path.basename(path)}: {reason}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def imported(self, info, track, error):
+        if error:
+            return self.toast(error)
+        self.message.setText("")
+        self.remember(info)
+        if track:
+            self.put(info, None if track == "end" else track)
+
+    def remember(self, info):
+        path = info["path"]
+        if path in self.library:
+            return
+        self.library[path] = info
+        item = QListWidgetItem(info.get("title") or os.path.basename(path))
+        item.setData(Qt.UserRole, path)
+        item.setToolTip(item.text())
+        item.setIcon(self.placeholder(info["kind"]))
+        self.list.addItem(item)
+        threading.Thread(target=self.make_art, args=(dict(info),), daemon=True).start()
+        self.saver.start()
+
+    def placeholder(self, kind):
+        picture = QPixmap(94, 58)
+        picture.fill(QColor({"video": "#3F6F8F", "image": "#7A63C7", "audio": "#1F5B4B"}[kind]))
+        return QIcon(picture)
+
+    def make_art(self, info):
+        thumb, wave = None, None
+        try:
+            if info["kind"] != "audio":
+                thumb = media.frame(info["path"], min(1.0, info["length"] / 4), 120,
+                                    info.get("hdr", ""))
+            if info.get("sound") or info["kind"] == "audio":
+                wave = media.peaks(info["path"])
+        except Exception:
+            pass  # без миниатюры клип всё равно работает
+        try:
+            self.work.art.emit(info["path"], thumb, wave)
+        except RuntimeError:
+            pass  # окно уже закрыли
+
+    def got_art(self, path, thumb, wave):
+        image = QImage.fromData(thumb) if thumb else QImage()
+        self.arts[path] = (image, wave)
+        if not image.isNull():
+            for row in range(self.list.count()):
+                item = self.list.item(row)
+                if item.data(Qt.UserRole) == path:
+                    item.setIcon(QIcon(QPixmap.fromImage(image).scaled(
+                        94, 58, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                        .copy(0, 0, 94, 58)))
+        self.timeline.update()
+
+    def art_of(self, clip):
+        return self.arts.get(clip.path, (None, None))
+
+    def pick_piece(self, item):
+        info = self.library.get(item.data(Qt.UserRole))
+        if not info:
+            return
+        self.engine.pause()
+        if info["kind"] == "image":
+            return self.put(info)
+        window = PreTrim(self, info, self.project.fmt)
+        if window.exec() == PreTrim.Accepted:
+            start, dur = window.cut()
+            self.put(info, src=start, dur=dur)
+        window.deleteLater()
+
+    def put(self, info, track=None, at=None, src=0.0, dur=None):
+        if not os.path.isfile(info["path"]):
+            return self.toast("Файл пропал с диска")
+        try:
+            clip = self.project.add(info, track or None, at, src, dur)
+        except ValueError as error:
+            return self.toast(str(error).capitalize())
+        self.timeline.selected = clip.id
+        first = len(self.project.clips) == 1
+        self.commit()
+        if first:
+            self.timeline.fit()
+
+    def drop_media(self, path, track, second):
+        info = self.library.get(path)
+        if info:
+            self.put(info, track or None, second)
+
+    def library_menu(self, pos):
+        item = self.list.itemAt(pos)
+        if not item:
+            return
+        menu = round_menu(QMenu(self))
+        add = menu.addAction("Положить на ленту целиком")
+        over = menu.addAction("Положить поверх")
+        remove = menu.addAction("Убрать из материалов")
+        chosen = menu.exec(self.list.mapToGlobal(pos))
+        info = self.library.get(item.data(Qt.UserRole))
+        if chosen == add:
+            self.put(info)
+        elif chosen == over:
+            self.put(info, "over", self.engine.t)
+        elif chosen == remove:
+            if any(c.path == info["path"] for c in self.project.clips):
+                return self.toast("Этот файл стоит на ленте: сначала убери клип")
+            del self.library[info["path"]]
+            self.list.takeItem(self.list.row(item))
+            self.saver.start()
+
+    def dragEnterEvent(self, event):
+        if any(u.isLocalFile() for u in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        files = [p for p in paths if p.lower().endswith(PROJECT_EXT)]
+        if files:
+            return self.load_file(files[0])
+        on_tape = self.timeline.geometry().translated(
+            self.timeline.parentWidget().pos()).contains(event.position().toPoint())
+        self.take(paths, "end" if on_tape else "")
+        event.acceptProposedAction()
+
+    # --- проект на диске ----------------------------------------------------------------
+    def snapshot(self):
+        import json
+        return json.dumps({"project": json.loads(self.project.to_json()),
+                           "library": list(self.library.values())}, ensure_ascii=False)
+
+    def autosave(self):
+        try:
+            write(self.autosave_path, self.snapshot())
+        except OSError:
+            self.toast("Автосохранение не удалось: проверь место на диске")
+
+    def apply(self, text):
+        """Загрузить проект из текста. ValueError, если он испорчен."""
+        import json
+        try:
+            data = json.loads(text)
+            project = Project.from_json(json.dumps(data["project"]))
+            items = [i for i in data["library"] if os.path.isfile(i["path"])
+                     and i["kind"] in ("video", "image", "audio")]
+        except (KeyError, TypeError):
+            raise ValueError("файл проекта повреждён") from None
+        self.engine.close()
+        self.project.__dict__.update(project.__dict__)
+        self.library.clear()
+        self.list.clear()
+        for info in items:
+            self.remember(info)
+        self.history = History(self.project)
+        self.formats.select(self.project.fmt)
+        self.timeline.selected = None
+        self.engine.t = 0.0
+        self.after_change()
+        self.timeline.fit()
+        gone = self.project.missing()
+        if gone:
+            self.toast("Не нашёл файлы: " + ", ".join(map(os.path.basename, gone[:3])))
+
+    def restore(self):
+        try:
+            with open(self.autosave_path, encoding="utf-8") as file:
+                self.apply(file.read())
+        except FileNotFoundError:
+            self.after_change()
+        except (OSError, ValueError):
+            try:  # испорченный черновик откладываем в сторону, а не стираем
+                os.replace(self.autosave_path, self.autosave_path + ".broken")
+            except OSError:
+                pass
+            self.after_change()
+            self.toast("Прошлый черновик не открылся")
+
+    def new_project(self):
+        if self.project.clips and QMessageBox.question(
+                self, "Новый проект", "Начать с чистого листа? Несохранённое пропадёт.") \
+                != QMessageBox.Yes:
+            return
+        import json
+        self.apply(json.dumps({"project": json.loads(Project(self.project.fmt).to_json()),
+                               "library": []}))
+
+    def save_project(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить проект", os.path.join(self.folder(), "Мой ролик" + PROJECT_EXT),
+            f"Проект LOVI (*{PROJECT_EXT})")
+        if not path:
+            return
+        if not path.lower().endswith(PROJECT_EXT):
+            path += PROJECT_EXT
+        try:
+            write(path, self.snapshot())
+            self.toast("Проект сохранён")
+        except OSError:
+            self.toast("Не получилось сохранить проект")
+
+    def open_project(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть проект", self.folder(),
+                                              f"Проект LOVI (*{PROJECT_EXT})")
+        if path:
+            self.load_file(path)
+
+    def load_file(self, path):
+        try:
+            with open(path, encoding="utf-8") as file:
+                self.apply(file.read())
+        except (OSError, ValueError, UnicodeError):
+            self.toast("Этот проект не открывается")
+
+    # --- экспорт -------------------------------------------------------------------------
+    def export_clicked(self):
+        if self.exporting:
+            self.stop_export.set()
+            return
+        if not self.project.clips:
+            return self.toast("На ленте пусто")
+        menu = round_menu(QMenu(self))
+        choices = {menu.addAction(text): key for key, text in (
+            ("high", "Высокое качество"), ("normal", "Обычное"), ("small", "Лёгкий файл"))}
+        chosen = menu.exec(self.export_button.mapToGlobal(self.export_button.rect().bottomLeft()))
+        if not chosen:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Куда сохранить ролик",
+            convert.free_path(self.folder(), "LOVI ролик", "mp4"), "Видео MP4 (*.mp4)")
+        if path:
+            self.start_export(path if path.lower().endswith(".mp4") else path + ".mp4",
+                              choices[chosen])
+
+    def start_export(self, path, quality):
+        self.engine.pause()
+        self.stop_export.clear()
+        snapshot = Project.from_json(self.project.to_json())  # можно монтировать дальше
+
+        def run():
+            try:
+                export.render(snapshot, path, quality, self.work.progress.emit,
+                              self.stop_export.is_set)
+                self.work.finished.emit(path, "")
+            except pdfmaker.Cancelled:
+                self.work.finished.emit("", "")
+            except Exception as error:
+                reason = str(error) if isinstance(error, convert.Failed) else \
+                    f"сбой: {type(error).__name__}"
+                self.work.finished.emit("", reason)
+
+        self.exporting = threading.Thread(target=run, daemon=True)
+        self.exporting.start()
+        self.export_progress(0.0)
+
+    def export_progress(self, share):
+        if self.exporting:
+            self.export_button.setText(f"{round(share * 100)}% · стоп")
+
+    def export_finished(self, path, error):
+        self.exporting = None
+        self.export_button.setText("Экспорт")
+        if error:
+            self.toast("Экспорт не получился: " + error)
+        elif path:
+            stats.track("tool.editor")
+            self.toast("Готово: " + os.path.basename(path))
+        else:
+            self.toast("Экспорт остановлен")
+
+    # --- клавиши ---------------------------------------------------------------------------
+    def keyPressEvent(self, event):
+        key, code, mods = letter(event), event.key(), event.modifiers()
+        shift, ctrl = bool(mods & Qt.ShiftModifier), bool(mods & Qt.ControlModifier)
+        if ctrl:
+            action = {"Z": self.redo if shift else self.undo, "Y": self.redo,
+                      "S": self.save_project, "E": self.export_clicked}.get(key)
+        elif code == Qt.Key_Space or key == "K":
+            action = self.engine.toggle
+        elif key == "L":  # ещё раз: вдвое быстрее
+            action = lambda: self.engine.play(2.0 if self.engine.playing else 1.0)
+        elif key == "J":  # назад плеер играть не умеет: прыгаем по секунде
+            action = lambda: self.scrub(self.engine.t - 1)
+        elif code in (Qt.Key_Delete, Qt.Key_Backspace):
+            action = lambda: self.delete(shift)
+        elif code in (Qt.Key_Left, Qt.Key_Right):
+            step = (1.0 if shift else 1 / FPS) * (1 if code == Qt.Key_Right else -1)
+            action = lambda: self.scrub(self.engine.t + step)
+        elif code in (Qt.Key_Up, Qt.Key_Down):
+            action = lambda: self.jump(1 if code == Qt.Key_Down else -1)
+        elif code == Qt.Key_Home:
+            action = lambda: self.scrub(0)
+        elif code == Qt.Key_End:
+            action = lambda: self.scrub(self.project.duration())
+        elif code == Qt.Key_Escape:
+            action = lambda: self.timeline.select(None)
+        else:
+            action = {"S": self.split, "I": lambda: self.trim_here("a"),
+                      "O": lambda: self.trim_here("b"), "M": self.marker, "F": self.freeze,
+                      "N": self.toggle_magnet, "G": self.toggle_guides}.get(key)
+        if action:
+            action()
+        else:
+            super().keyPressEvent(event)
+
+    def jump(self, direction):
+        t = self.engine.t
+        points = [p for p in self.project.stops() if (p - t) * direction > .5 / FPS]
+        if points:
+            self.scrub(min(points) if direction > 0 else max(points))
+
+    # --- окно ---------------------------------------------------------------------------------
+    def open(self, paths=()):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.setFocus()
+        self.engine.refresh()
+        self.take(list(paths))
+
+    def full(self):
+        return self.isMaximized() or self.isFullScreen()
+
+    def toggle_max(self):
+        self.showNormal() if self.isMaximized() else self.showMaximized()
+
+    def shape_window(self):
+        if self.full():
+            self.clearMask()
+        else:
+            self.setMask(QRegion(window_shape(self.rect(), RADIUS).toFillPolygon().toPolygon()))
+        for grip in self.grips:
+            grip.setVisible(not self.full())
+            grip.raise_()
+        place_grips(self.grips, self.width(), self.height())
+        self.drops.move(self.width() - self.drops.width() - 18, 10)
+        self.drops.raise_()
+
+    def resizeEvent(self, _):
+        if hasattr(self, "grips"):
+            self.shape_window()
+
+    def showEvent(self, _):
+        QTimer.singleShot(0, self.timeline.fit)
+
+    def changeEvent(self, event):
+        if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
+            self.shape_window()
+        super().changeEvent(event)
+
+    def paintEvent(self, _):
+        QPainter(self).fillRect(self.rect(), QColor(T["bg"]))
+
+    def mousePressEvent(self, event):
+        top = event.button() == Qt.LeftButton and event.position().y() < TOP
+        self.press_at = event.position() if top else None
+
+    def mouseMoveEvent(self, event):
+        if self.press_at is not None and (event.position() - self.press_at).manhattanLength() > 4:
+            self.press_at = None
+            if self.windowHandle():
+                self.windowHandle().startSystemMove()
+
+    def mouseReleaseEvent(self, _):
+        self.press_at = None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() < TOP:
+            self.press_at = None
+            self.toggle_max()
+
+    def closeEvent(self, event):
+        self.rest()  # начатый экспорт доделывается и при закрытом окне
+        super().closeEvent(event)
+
+    def rest(self):
+        """Окно закрыли: сохранить черновик и отпустить файлы."""
+        self.saver.stop()
+        self.autosave()
+        self.engine.close()
+
+    def shutdown(self):
+        """Закрывают всю программу."""
+        if self.exporting:
+            self.stop_export.set()
+            self.exporting.join(10)
+        self.rest()

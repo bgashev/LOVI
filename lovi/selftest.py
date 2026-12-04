@@ -45,6 +45,24 @@ def run_selftest(report_path) -> int:
         except BaseException:
             results[name] = {"ok": False, "info": traceback.format_exc()[-1500:]}
 
+    def editor():  # окно редактора открылось, короткий проект превратился в ролик
+        import subprocess
+        import tempfile
+        from . import convert
+        from .editor import export, media
+        from .editor.window import EditorWindow
+        with tempfile.TemporaryDirectory() as folder:
+            source, out = os.path.join(folder, "in.mp4"), os.path.join(folder, "out.mp4")
+            subprocess.run([convert.tool(), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                            "color=red:s=320x240:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                            "-pix_fmt", "yuv420p", source], check=True,
+                           creationflags=convert.NO_WINDOW)
+            window = EditorWindow(None, os.path.join(folder, "home"))
+            window.put(media.probe(source, window.cache))
+            export.render(window.project, out, "small")
+            window.shutdown()
+            return f"{os.path.getsize(out)} байт"
+
     def libraries():
         import brotli, certifi, curl_cffi, gallery_dl, mutagen, requests, websockets, yt_dlp, yt_dlp_ejs
         import Cryptodome
@@ -254,6 +272,7 @@ def run_selftest(report_path) -> int:
     check("probe", probe_child)
     check("window", window)
     check("qr", qr)
+    check("editor", editor)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

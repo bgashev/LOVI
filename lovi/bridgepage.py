@@ -1,11 +1,11 @@
-"""Экран «Мост»: слева компьютер, справа телефон, посередине код, который становится мостом."""
+"""Экран «Мост»: слева компьютер, справа гость, посередине код, который становится мостом."""
 import math
 import os
 import sys
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap)
+from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import bridge, stats
@@ -23,15 +23,15 @@ EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".a
        "video": (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"),
        "audio": (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"),
        "pdf": (".pdf",)}
-ACTIONS = (("photo", "Фоторедактор"), ("cutout", "Удалить фон"), ("video", "Обрезать видео"),
+ACTIONS = (("photo", "Фоторедактор"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
            ("audio", "Обрезать звук"), ("voice", "Удалить голос"), ("split", "Разделить PDF"),
            ("join", "Соединить PDF"), ("order", "Порядок страниц"), ("convert", "Конвертер"),
            ("compress", "Сжать"))
-WORDS = {"wait": ("Наведи камеру", "Телефон и компьютер должны быть в одной сети Wi-Fi"),
-         "on": ("{phone} на связи", "Забирай файлы с телефона или кидай сюда свои"),
-         "down": ("Улетает на телефон", "Скачивается напрямую, без интернета и без сжатия"),
-         "up": ("Летит с телефона", "Не закрывай окно, пока идёт передача"),
-         "got": ("Прилетело с телефона", "Куда отправить?"),
+WORDS = {"wait": ("Наведи камеру", "Или открой адрес в браузере другого компьютера. Сеть должна быть одна"),
+         "on": ("{phone} на связи", "Забирай файлы там или кидай сюда свои"),
+         "down": ("Улетает получателю", "Скачивается напрямую, без интернета и без сжатия"),
+         "up": ("Летит сюда", "Не закрывай окно, пока идёт передача"),
+         "got": ("Прилетело", "Куда отправить?"),
          "dead": ("Код сгорел", "Он живёт 10 минут без действий"),
          "none": ("Нет сети", "Подключи компьютер к Wi-Fi или кабелю и попробуй снова")}
 
@@ -183,22 +183,25 @@ class BridgePage(QWidget):
         self.close_btn = button("✕", "round", self.tuck)
         self.close_btn.setToolTip("Свернуть: мост продолжит работать")
         self.close_btn.setAccessibleName("Свернуть")
-        self.end_btn = button("Отключить", "chip", self.shut)
+        self.end_btn = button("Отключить", "unplug", self.shut)
         self.end_btn.setToolTip("Разорвать мост: код перестанет работать")
         self.add_btn = button("+ Файлы", "soft", self.browse)
         self.code_btn = button("Показать код", "chip", self.flip_code)
         self.net_btn = button("Другой адрес", "chip", self.next_address)
-        self.net_btn.setToolTip("Если телефон не открывает страницу: у компьютера несколько сетей")
+        self.net_btn.setToolTip("Если страница не открывается: у компьютера несколько сетей")
         self.allow_btn = button(ALLOW, "chip", self.allow_access)
-        self.allow_btn.setToolTip("Пустая страница на телефоне: Windows не впускает его. "
+        self.allow_btn.setToolTip("Пустая страница на другом устройстве: Windows не впускает его. "
                                   "Появится запрос прав, нажми «Да»")
         self.can_allow = sys.platform == "win32"
         self.new_btn = button("Новый код", "go", self.restart)
+        self.copy_btn = button("", "chip", self.copy_address)
+        self.copy_btn.setToolTip("Вставь в браузер другого компьютера в той же сети")
         self.folder_btn = button("Папка", "soft", self.open_folder)
         self.chips = {key: button(title, "soft", lambda key=key: self.forward(key))
                       for key, title in ACTIONS}
         for item in (self.close_btn, self.add_btn, self.code_btn, self.net_btn, self.new_btn,
-                     self.allow_btn, self.folder_btn, self.end_btn, *self.chips.values()):
+                     self.allow_btn, self.folder_btn, self.end_btn, self.copy_btn,
+                     *self.chips.values()):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
         self.timer = QTimer(self)
@@ -210,6 +213,7 @@ class BridgePage(QWidget):
 
     # --- жизнь моста ---
     counted = frozenset()
+    copied = False
     lamp = 0
     picture = (None, None)  # (ключ, готовый код)
     last_tick = 0.0
@@ -296,10 +300,17 @@ class BridgePage(QWidget):
         keep = getattr(self.parentWidget(), "set_option", None)
         if ok and keep:
             keep("firewall", sys.executable)
-        self.allow_btn.setText("Готово: обнови страницу на телефоне" if ok else ALLOW)
+        self.allow_btn.setText("Готово: обнови страницу там" if ok else ALLOW)
         if ok and self.hub:
             self.hub.touch()
         self.arrange()
+
+    def copy_address(self):
+        if self.hub:
+            QGuiApplication.clipboard().setText(self.hub.url)
+            self.copied = True
+            self.arrange()
+            QTimer.singleShot(1600, lambda: (setattr(self, "copied", False), self.arrange()))
 
     def next_address(self):
         paths = self.kept()
@@ -345,7 +356,7 @@ class BridgePage(QWidget):
             self.tick()
 
     def browse(self):
-        paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить на телефон",
+        paths, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить через «Мост»",
                                                 self.folder)
         if paths:
             self.add(paths)
@@ -479,7 +490,7 @@ class BridgePage(QWidget):
             items = [(i, True) for i in got if not i["failed"]][::-1]
             items += [(i, False) for i in shared if self.moves.get(i["id"], 0) < 1]
         area = self.column(right).adjusted(10, 10, -10, -10)
-        room = max(int((area.height() - (0 if right else 46)) // ROW), 1)
+        room = max(int((area.height() - 46) // ROW), 1)  # снизу кнопка
         hidden = max(len(items) - room, 0)
         if hidden:
             room -= 1
@@ -492,9 +503,16 @@ class BridgePage(QWidget):
         w, h = self.width(), self.height()
         self.close_btn.setGeometry(w - 52, 46, 30, 30)
         alive = self.state not in ("none", "dead")
+        right = self.column(True)  # зеркально «+ Файлы»
         self.end_btn.setVisible(alive)
-        self.end_btn.adjustSize()
-        self.end_btn.move(EDGE, 48)
+        self.end_btn.setGeometry(int(right.x() + 10), int(right.bottom() - 46),
+                                 int(right.width() - 20), 36)
+        waiting = alive and self.state == "wait" and bool(self.ips)
+        self.copy_btn.setVisible(waiting)
+        if waiting:  # адрес внизу сам и есть кнопка копирования
+            self.copy_btn.setText("Адрес скопирован" if self.copied
+                                  else f"●  {self.ips[self.ip_at]} · копировать")
+            self.copy_btn.adjustSize()
         left = self.column(False)
         self.add_btn.setVisible(alive and self.hover < .3)
         self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 46),
@@ -575,7 +593,7 @@ class BridgePage(QWidget):
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         w, h = self.width(), self.height()
         title, note = WORDS.get(self.state, WORDS["none"])
-        title = title.format(phone=self.shape.get("phone") or "Телефон")
+        title = title.format(phone=self.shape.get("phone") or "Устройство")
         if self.state == "got" and not self.received():
             note = ""
         p.setFont(display(25))
@@ -587,7 +605,7 @@ class BridgePage(QWidget):
         if self.state in ("none", "dead"):
             return
         device, browser = self.shape.get("device") or ("", "")
-        for right, name in ((False, "КОМПЬЮТЕР"), (True, device.upper() or "ТЕЛЕФОН")):
+        for right, name in ((False, "КОМПЬЮТЕР"), (True, device.upper() or "ДРУГОЕ УСТРОЙСТВО")):
             area = self.column(right)
             p.setFont(display(11))
             p.setPen(QColor(T["mu"]))
@@ -604,7 +622,7 @@ class BridgePage(QWidget):
         left_rows, left_hidden = self.rows(False)
         right_rows, right_hidden = self.rows(True)
         if not right_rows:
-            self.paint_phone(p, self.column(True), device, browser)
+            self.paint_device(p, self.column(True), device, browser)
         for item, rect, incoming in left_rows:
             move = self.moves.get(item["id"], 0.0)
             if not incoming and move > 0:  # улетает на сторону телефона по дуге
@@ -643,15 +661,22 @@ class BridgePage(QWidget):
             p.setFont(font(12, False))
             p.setPen(QColor(T["mu"]))
             p.drawText(area.adjusted(16, 0, -16, -50), Qt.AlignCenter | Qt.TextWordWrap,
-                       "Брось сюда файлы для телефона")
+                       "Брось сюда файлы для отправки")
         seconds = int(self.hub.left()) if self.hub else 0
         texts = [f"●  {self.ips[self.ip_at]}", "Мост открыт, пока работает программа" if self.hub and self.hub.phone
                  else f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
         p.setFont(font(12, False))
         widths = [p.fontMetrics().horizontalAdvance(t) + 28 for t in texts]
+        button_here = not self.copy_btn.isHidden()
+        if button_here:
+            widths[0] = self.copy_btn.width()
         x = (w - sum(widths) - 10) / 2
-        for text, wide in zip(texts, widths):
+        for n, (text, wide) in enumerate(zip(texts, widths)):
             pill = QRectF(x, h - 44, wide, 28)
+            if n == 0 and button_here:
+                self.copy_btn.move(int(x), int(h - 30 - self.copy_btn.height() / 2))
+                x += wide + 10
+                continue
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(pill, 14, 14)
@@ -750,7 +775,7 @@ class BridgePage(QWidget):
             p.setFont(font(11, False))
             many = f"{self.carried} шт. · " if self.carried > 1 else ""
             p.drawText(line.translated(0, 24), Qt.AlignCenter, p.fontMetrics().elidedText(
-                f"{many}улетит на {device or 'телефон'}", Qt.ElideRight, int(line.width())))
+                f"{many}улетит на {device or 'другое устройство'}", Qt.ElideRight, int(line.width())))
             p.setBrush(Qt.NoBrush)
             for n in range(2):  # круги расходятся от курсора
                 wave = (self.clock * .9 + n / 2) % 1
@@ -844,23 +869,48 @@ class BridgePage(QWidget):
                                      dot, dot))
             p.restore()
 
-    def paint_phone(self, p, area, device, browser):
-        """Бледный телефон на пустой стороне и подпись, кто на связи."""
+    def paint_device(self, p, area, device, browser):
+        """Бледный контур гостя на пустой стороне: телефон, планшет или компьютер."""
+        kind = self.shape.get("kind", "phone") if device else "phone"
         high = min(area.height() * .56, 190.0)
-        wide = high * .5
-        body = QRectF(area.center().x() - wide / 2, area.center().y() - high / 2 - 22, wide, high)
+        room = area.width() - 28
+        if kind == "computer":
+            wide = min(high * 1.1, room)
+            body = QRectF(area.center().x() - wide * .43, area.center().y() - wide * .36 - 22,
+                          wide * .86, wide * .58)
+        else:
+            if kind == "tablet":
+                wide = min(high * .78, room)
+                high = wide / .78
+            else:
+                wide = high * .5
+            body = QRectF(area.center().x() - wide / 2, area.center().y() - high / 2 - 22,
+                          wide, high)
         tone = QColor(T["ac" if device else "mu"])
         tone.setAlpha(70 if device else 55)
         wash = QColor(tone)
         wash.setAlpha(14)
         p.save()
-        p.setPen(QPen(tone, 2))
+        p.setPen(QPen(tone, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(wash)
-        p.drawRoundedRect(body, wide * .22, wide * .22)
-        p.drawRoundedRect(QRectF(body.center().x() - wide * .17, body.top() + 8, wide * .34, 9),
-                          4.5, 4.5)
-        p.drawLine(QPointF(body.center().x() - wide * .18, body.bottom() - 10),
-                   QPointF(body.center().x() + wide * .18, body.bottom() - 10))
+        bottom = body.bottom()
+        if kind == "computer":
+            p.drawRoundedRect(body, 10, 10)
+            base = QPainterPath(QPointF(body.center().x() - wide / 2, bottom + 7))
+            base.lineTo(body.center().x() + wide / 2, bottom + 7)
+            base.lineTo(body.center().x() + wide / 2 - 9, bottom + 17)
+            base.lineTo(body.center().x() - wide / 2 + 9, bottom + 17)
+            base.closeSubpath()
+            p.drawPath(base)
+            bottom += 17
+        else:
+            round_ = wide * (.22 if kind == "phone" else .12)
+            p.drawRoundedRect(body, round_, round_)
+            if kind == "phone":
+                p.drawRoundedRect(QRectF(body.center().x() - wide * .17, body.top() + 8,
+                                         wide * .34, 9), 4.5, 4.5)
+            p.drawLine(QPointF(body.center().x() - wide * .18, body.bottom() - 10),
+                       QPointF(body.center().x() + wide * .18, body.bottom() - 10))
         centre = body.center()
         busy = self.state in ("up", "down")
         p.setBrush(Qt.NoBrush)
@@ -869,10 +919,11 @@ class BridgePage(QWidget):
             ring = QColor(tone)
             ring.setAlpha(int(tone.alpha() * (1 - beat * .8)))
             p.setPen(QPen(ring, 1.6))
-            p.drawEllipse(centre, wide * .38 * beat + 3, wide * .38 * beat + 3)
+            reach = min(body.width(), body.height()) * .38 * beat + 3
+            p.drawEllipse(centre, reach, reach)
         if device:
             note = {"up": "отправляет файлы", "down": "принимает файлы"}.get(self.state, "на связи")
-            line = QRectF(area.x() + 12, body.bottom() + 14, area.width() - 24, 20)
+            line = QRectF(area.x() + 12, bottom + 14, area.width() - 24, 20)
             p.setFont(font(13))
             p.setPen(QColor(T["fg"]))
             p.drawText(line, Qt.AlignCenter, p.fontMetrics().elidedText(
@@ -933,7 +984,7 @@ class BridgePage(QWidget):
 
 
 class PhoneButton(QAbstractButton):
-    """Значок телефона рядом с кнопками окна."""
+    """Значок «Моста» рядом с кнопками окна."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -941,14 +992,14 @@ class PhoneButton(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setToolTip("Мост с телефоном: передать файлы по Wi-Fi")
-        self.setAccessibleName("Мост с телефоном")
+        self.setToolTip("Мост: передать файлы по Wi-Fi")
+        self.setAccessibleName("Мост")
         self.lamp = 0
 
     def set_lamp(self, value):
         self.lamp = value
-        self.setToolTip(("Мост с телефоном: передать файлы по Wi-Fi", "Мост открыт, ждёт телефон",
-                         "Мост открыт: телефон на связи")[value])
+        self.setToolTip(("Мост: передать файлы по Wi-Fi", "Мост открыт, ждёт устройство",
+                         "Мост открыт: устройство на связи")[value])
         self.update()
 
     def paintEvent(self, _):

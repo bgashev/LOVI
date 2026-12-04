@@ -1,5 +1,5 @@
 """Меню по правой кнопке в Проводнике: «Конвертировать в LOVI», «Сжать в LOVI»
-и «Отправить на телефон».
+и «Отправить через Мост».
 
 Проводник запускает программу отдельно на каждый выделенный файл, поэтому просьбы
 собираются в одну пачку: первая копия становится хозяйкой, остальные отдают ей путь
@@ -69,5 +69,5 @@ def registry_lines():
         for ext in extensions(flag):
             key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
             lines += entry(key, flag, title)
-    key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # телефону годится любой файл
-    return lines + entry(key, "--phone", "Отправить на телефон (LOVI Studio)")
+    key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # «Мосту» годится любой файл
+    return lines + entry(key, "--phone", "Отправить через LOVI Studio")
