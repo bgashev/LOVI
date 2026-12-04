@@ -40,6 +40,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
+         ("llm", "LOVI ИИ", "Свой чат · ALFA", "tool.llm"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"),
@@ -52,7 +53,8 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"loader": "скачать ссылка youtube instagram tiktok download",
+WORDS = {"llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
+         "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
          "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
@@ -79,13 +81,13 @@ CATEGORIES = (
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "Загрузки, архивы, QR", "qr", ("loader", "viewtorrent", "viewarchive", "qr", "record")))
+    ("other", "Прочее", "ИИ, загрузки, архивы, QR", "qr", ("llm", "loader", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm"):  # файлы с витрины не берут
         return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
@@ -2566,7 +2568,8 @@ class Ghost(QWidget):
 FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
-        "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage")}
+        "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
+        "llm": ("llm.page", "LlmPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 
@@ -2817,7 +2820,8 @@ class Toolbox(QWidget):
         """Файлы бросили в раздел или выбрали в окне."""
         paths = [p for p in paths if os.path.isfile(p)]
         if self.page:
-            fit = [p for p in paths if suits(self.page.key, p)]
+            fit = paths if self.page.key == "llm" else \
+                [p for p in paths if suits(self.page.key, p)]  # ИИ сам скажет, что не текст
             if fit:
                 if not self.page.work.running:
                     self.page.add(fit)

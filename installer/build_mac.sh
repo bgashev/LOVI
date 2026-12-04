@@ -69,6 +69,12 @@ MINOS=$(otool -l "$QTCORE" | awk '/minos/ {print $2; exit}')
 echo "Минимальная macOS: $MINOS"
 setkey LSMinimumSystemVersion "$MINOS"
 
+# движок нейросетей кладём рядом, не через PyInstaller: у него свои ссылки между библиотеками
+python installer/get_llama.py "$APP/Contents/Resources/llm"
+find "$APP/Contents/Resources/llm" -type f \( -name '*.dylib' -o -name llama-server \) \
+  -exec codesign --force --sign - {} \;
+env -i "$APP/Contents/Resources/llm/llama-server" --version
+
 # подпись «для себя»: без неё программы на Apple Silicon не запускаются
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

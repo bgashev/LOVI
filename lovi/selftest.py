@@ -421,6 +421,19 @@ def run_selftest(report_path) -> int:
     check("encoders", encoders)
     check("deno", deno)
     check("gallery-dl", gallery)
+    def llm_check():
+        from .llm import engine, store
+        binary = engine.server_path()
+        if not binary:
+            raise RuntimeError("в сборке нет llama-server")
+        flags = 0x08000000 if os.name == "nt" else 0
+        out = subprocess.run([binary, "--version"], capture_output=True, timeout=60,
+                             cwd=os.path.dirname(binary), creationflags=flags)
+        if out.returncode:
+            raise RuntimeError(f"движок не запустился: {out.returncode}")
+        return f"память {store.memory_gb():.0f} ГБ"
+
+    check("llm", llm_check)
     check("probe", probe_child)
     check("window", window)
     check("qr", qr)
