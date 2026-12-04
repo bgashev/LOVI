@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 
@@ -322,6 +323,39 @@ def run_selftest(report_path) -> int:
         main.hide()
         return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
 
+    def viewing():  # просмотрщики открываются в собранной программе, PDF правится
+        import importlib
+        import zipfile
+        from PIL import Image
+        from PySide6.QtWidgets import QApplication
+        from . import viewers
+        folder = tempfile.mkdtemp(prefix="lovi-test-")
+        paths = {kind: os.path.join(folder, name) for kind, name in
+                 (("photo", "a.png"), ("pdf", "a.pdf"), ("cdr", "a.cdr"))}
+        Image.new("RGB", (120, 90), (255, 90, 50)).save(paths["photo"])
+        Image.new("RGB", (200, 300), "white").save(paths["pdf"])
+        with zipfile.ZipFile(paths["cdr"], "w") as box:
+            box.write(paths["photo"], "previews/page1.png")
+        importlib.import_module(".viewers.player", __package__)
+        opened = []
+        for kind, path in paths.items():
+            window = viewers.open_viewer(None, kind, path)
+            for _ in range(100):
+                QApplication.processEvents()
+                if kind == "pdf" or (window.canvas.image.width() == 120):
+                    break
+                time.sleep(.05)
+            if kind == "pdf":
+                window.turn(1)
+                if window.doc.pageCount() != 1 or not window.edits.changed:
+                    raise RuntimeError("PDF не открылся или не правится")
+                window.edits.steps = [window.edits.current]
+            elif window.canvas.image.width() != 120:
+                raise RuntimeError(f"{kind}: картинка не показалась")
+            window.close()
+            opened.append(kind)
+        return ", ".join(opened)
+
     def newtools():  # увеличение, вектор, ластик и запись: модули доехали и окна открываются
         from PIL import Image, ImageDraw
         from PySide6.QtWidgets import QApplication
@@ -371,6 +405,7 @@ def run_selftest(report_path) -> int:
     check("editor", editor)
     check("analysis", analysis)
     check("newtools", newtools)
+    check("viewers", viewing)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

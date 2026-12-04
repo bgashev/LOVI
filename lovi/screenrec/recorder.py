@@ -236,7 +236,7 @@ class Recording:
                 run(join_command(segment.video, taps, segment.first, segment.mac_mic, part))
                 ready.append(part)
             if not ready:
-                raise Failed(errors[-1][:140] if errors else "ничего не записалось")
+                raise Failed(" · ".join(errors[-3:])[:300] if errors else "ничего не записалось")
             listing = os.path.join(self.folder, "list.txt")
             with open(listing, "w", encoding="utf-8") as file:
                 file.writelines(f"file '{os.path.basename(p)}'\n" for p in ready)

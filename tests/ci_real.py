@@ -85,6 +85,68 @@ def record():
             f"({take.sound_problem()}), {info['duration']:.2f} с, {os.path.getsize(target)} байт")
 
 
+def gdigrab():
+    """Что именно не нравится FFmpeg при захвате: все варианты с полным выводом."""
+    import subprocess
+    from lovi import engine
+    from lovi.screenrec import system
+    x, y, w, h = system.monitors()[0]
+    tool = engine.ffmpeg_path()
+    base = [tool, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "30"]
+    variants = {
+        "всё": [], "область": ["-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}"],
+        "без мыши": ["-draw_mouse", "0"]}
+    report = [f"{tool} монитор {(x, y, w, h)}"]
+    for name, extra in variants.items():
+        ran = subprocess.run([*base, *extra, "-i", "desktop", "-frames:v", "5", "-f", "null", "-"],
+                             capture_output=True, timeout=60)
+        report.append(f"{name}: {ran.returncode} {ran.stderr.decode('utf-8', 'replace')[-400:]}")
+    return "\n".join(report)
+
+
+def viewers_check():
+    """Просмотрщики на настоящей системе: открыть, проверить, снять."""
+    import subprocess
+    from PIL import Image
+    from PySide6.QtCore import QEventLoop, QTimer
+    from lovi import engine, typeface, viewers
+    from lovi.ui import Window
+    typeface.load()
+    folder = tempfile.mkdtemp()
+    photo = os.path.join(folder, "photo.png")
+    Image.new("RGB", (1200, 800), (194, 84, 60)).save(photo)
+    clip = os.path.join(folder, "clip.mp4")
+    subprocess.run([engine.ffmpeg_path(), "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "testsrc2=s=640x360:d=6", "-f", "lavfi", "-i", "sine=f=330:d=6", "-shortest",
+                    "-pix_fmt", "yuv420p", clip], check=True)
+    document = os.path.join(folder, "doc.pdf")
+    Image.new("RGB", (800, 1100), "white").save(document)
+
+    def wait(seconds):
+        loop = QEventLoop()
+        QTimer.singleShot(int(seconds * 1000), loop.quit)
+        loop.exec()
+
+    window, notes = Window(), []
+    for kind, path in (("photo", photo), ("player", clip), ("pdf", document)):
+        view = viewers.open_viewer(window, kind, path)
+        wait(3)
+        if kind == "player":
+            frame = view.screen_.videoSink().videoFrame()
+            notes.append(f"кадр {frame.width()}x{frame.height()}, {view.player.position()} мс")
+            if not frame.isValid() or view.player.duration() < 5000:
+                raise RuntimeError("видео не играет: " + view.player.errorString())
+        if kind == "pdf":
+            view.turn(1)
+            wait(1)
+            if not view.edits.changed:
+                raise RuntimeError("PDF не правится")
+            view.edits.steps = [view.edits.current]
+        view.screen().grabWindow(view.winId()).save(os.path.join(SHOTS, f"view-{kind}.png"))
+        view.close()
+    return "; ".join(notes) or "ok"
+
+
 def screens():
     """Окна инструментов на настоящей системе: снимки для глаз."""
     from PySide6.QtCore import QEventLoop, QTimer
@@ -125,7 +187,9 @@ if __name__ == "__main__":
     step("стереть объект (LaMa)", eraser)
     for key in ("fast", "art", "photo"):
         step("увеличение " + key, lambda key=key: upscale(key))
+    step("просмотрщики", viewers_check)
     if sys.platform == "win32":
+        step("захват gdigrab", gdigrab)
         step("запись экрана", record)
         step("окна", screens)
     print("провалено:", failed or "ничего", flush=True)

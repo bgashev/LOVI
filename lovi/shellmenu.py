@@ -7,10 +7,11 @@
 import json
 import os
 
-from . import convert, pdfmaker
+from . import convert, pdfmaker, viewers
 
 PHONE = 3  # не раздел окна: открывается «Мост»
-FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE}  # номера разделов окна
+VIEW = 4  # открыть в просмотрщике: главное окно не нужно
+FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW}  # номера разделов
 VERBS = (("LOVI.Convert", "--convert", "Конвертировать в LOVI"),
          ("LOVI.Compress", "--compress", "Сжать в LOVI"))
 
@@ -62,6 +63,38 @@ def entry(key, flag, title):
         f'ValueData: """{{app}}\\LOVI.exe"" {flag} ""%1"""']
 
 
+def view_extensions(kind):
+    """Чем предлагаем LOVI в «Открыть с помощью». .ts не трогаем: это ещё и код."""
+    return [ext for ext in viewers.KINDS[kind] if ext != ".ts"]
+
+
+def value(key, name, data, flags=""):
+    named = f'ValueName: "{name}"; ' if name else ""
+    return (f'Root: HKCU; Subkey: "{key}"; ValueType: string; {named}ValueData: "{data}"'
+            + (f"; Flags: {flags}" if flags else ""))
+
+
+def viewer_lines():
+    """Просмотрщики как программы для файлов. Умолчание не трогаем: его выбирает человек."""
+    capabilities = "Software\\LOVI\\Capabilities"
+    lines = [value(capabilities, "ApplicationName", "LOVI", "uninsdeletekey"),
+             value(capabilities, "ApplicationDescription",
+                   "Просмотр фото, видео, музыки, PDF и макетов CorelDRAW"),
+             value("Software\\RegisteredApplications", "LOVI", capabilities, "uninsdeletevalue")]
+    for kind in viewers.KINDS:
+        progid = f"LOVI.{kind}"
+        key = f"Software\\Classes\\{progid}"
+        lines += [value(key, "", f"LOVI {viewers.TITLES[kind]}", "uninsdeletekey"),
+                  value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
+                  value(key + "\\shell\\open\\command", "",
+                        '""{app}\\LOVI.exe"" --view ""%1""')]
+        for ext in view_extensions(kind):
+            lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
+                            "uninsdeletevalue"),
+                      value(capabilities + "\\FileAssociations", ext, progid)]
+    return lines
+
+
 def registry_lines():
     """Строки раздела [Registry] установщика."""
     lines = []
@@ -70,4 +103,4 @@ def registry_lines():
             key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
             lines += entry(key, flag, title)
     key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # «Мосту» годится любой файл
-    return lines + entry(key, "--phone", "Отправить через LOVI Studio")
+    return lines + entry(key, "--phone", "Отправить через LOVI Studio") + viewer_lines()

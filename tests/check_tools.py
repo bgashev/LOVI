@@ -16,7 +16,7 @@ errors = []
 sys.excepthook = lambda *a: (errors.append(a), sys.__excepthook__(*a))
 from lovi import ui  # noqa: E402
 from lovi.island import TOOLS  # noqa: E402
-from lovi.toolbox import FULL, HIDDEN, PAGES  # noqa: E402
+from lovi.toolbox import FULL, HIDDEN, PAGES, VIEWERS  # noqa: E402
 
 
 def wait(ms):
@@ -36,7 +36,8 @@ wait(900)
 w.set_section(TOOLS)
 wait(900)
 tools = w.tools
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 4  # три раздела и редактор в своём окне
+# три раздела, редактор и просмотрщики в своих окнах
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 4 + len(VIEWERS)
 
 def fits():
     items = tools.shown()
@@ -62,7 +63,7 @@ tools.open("voice")
 wait(400)
 w.escape()
 wait(700)
-assert tools.group == "audio" and len(tools.shown()) == 5  # назад в ту же категорию
+assert tools.group == "audio" and len(tools.shown()) == 6  # назад в ту же категорию
 tools.home()
 wait(700)
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:
