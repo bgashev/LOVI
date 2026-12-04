@@ -2825,7 +2825,7 @@ class Toolbox(QWidget):
         """Файлы бросили в раздел или выбрали в окне."""
         paths = [p for p in paths if os.path.isfile(p)]
         if self.page:
-            fit = paths if self.page.key == "llm" else \
+            fit = paths if self.page.key in ("llm", "disk") else \
                 [p for p in paths if suits(self.page.key, p)]  # ИИ сам скажет, что не текст
             if fit:
                 if not self.page.work.running:
