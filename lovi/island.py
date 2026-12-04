@@ -34,7 +34,7 @@ KEYS = ("loader", "convert", "compress")  # разделы по порядку �
 SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
          "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ",
-         "upscale": "Увеличить"}
+         "upscale": "Увеличить", "vector": "Вектор"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины

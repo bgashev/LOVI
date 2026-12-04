@@ -23,7 +23,7 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-binaries onnxruntime \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-binaries onnxruntime --collect-all vtracer \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \

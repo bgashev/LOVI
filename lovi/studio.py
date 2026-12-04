@@ -24,7 +24,8 @@ def sheet():
         "padding: 0 17px; font-size: 13px; font-weight: 700; }"
         f"QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; }}"
         f"QPushButton#chip:hover {{ border: 1px solid {T['ac']}; }}"
-        f"QPushButton#chipon {{ background: {T['fg']}; color: {T['bg']}; }}"
+        f"QPushButton#chipon {{ background: {T['fg']}; color: {T['bg']}; "
+        f"border: 1px solid {T['fg']}; }}"
         f"QPushButton#round {{ min-width: 44px; max-width: 44px; min-height: 44px; "
         "max-height: 44px; border-radius: 22px; font-size: 18px; }"
         f"QPushButton:disabled {{ color: {T['mu']}; }}")

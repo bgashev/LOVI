@@ -7,5 +7,6 @@ pi-heif
 pikepdf
 segno
 numpy
+vtracer>=1.0
 onnxruntime
 deno

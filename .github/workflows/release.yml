@@ -45,7 +45,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico `
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
-            --collect-binaries onnxruntime `
+            --collect-binaries onnxruntime --collect-all vtracer `
             --exclude-module imageio_ffmpeg --exclude-module deno `
             --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" main.py
           if ($LASTEXITCODE) { exit 1 }

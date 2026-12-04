@@ -48,6 +48,16 @@ class PicturePage(FullPage):
         for item in (self.run_btn, self.stop_btn, self.folder_btn, self.open_btn):
             item.setParent(self)
         self.panel = QRect()
+        self.zoom_btns = []
+        for label, tip, slot in (("−", "Отдалить", lambda: self.view.zoom(1 / 1.5)),
+                                 ("+", "Приблизить", lambda: self.view.zoom(1.5)),
+                                 ("⤢", "Вся картинка", self.view.fit)):
+            item = button(label, "soft", slot)
+            item.setParent(self)
+            item.setToolTip(tip)
+            item.setAccessibleName(tip)
+            item.setStyleSheet("padding: 0;")
+            self.zoom_btns.append(item)
         self.controls_list = []  # виджеты панели настроек
 
     # --- файлы -----------------------------------------------------------------------
@@ -172,6 +182,9 @@ class PicturePage(FullPage):
         self.invite.setVisible(not full)
         for item in (self.view, self.strip, self.run_btn, self.folder_btn, *self.controls_list):
             item.setVisible(full)
+        for item in self.zoom_btns:
+            item.setVisible(full)
+            item.raise_()
         self.stop_btn.setVisible(full and self.work.running)
         self.run_btn.setVisible(full and not self.work.running)
         self.open_btn.setVisible(full and any(i["out"] for i in self.items)
@@ -198,6 +211,8 @@ class PicturePage(FullPage):
         left = w - PANEL - 12
         self.view.setGeometry(x, y, left, h - 72)
         self.strip.setGeometry(x, y + h - 64, left, 64)
+        for i, item in enumerate(self.zoom_btns):
+            item.setGeometry(x + left - 158 + i * 50, y + h - 72 - 56, 44, 44)
         px, pw = self.panel.x() + 14, PANEL - 28
         bottom = self.panel.bottom() - 13
         self.run_btn.setGeometry(px, bottom - 52, pw, 52)
