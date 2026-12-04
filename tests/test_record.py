@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from lovi.screen import recorder
+from lovi.screenrec import recorder
 
 LISTING = """[AVFoundation indev @ 0x1] AVFoundation video devices:
 [AVFoundation indev @ 0x1] [0] FaceTime HD Camera

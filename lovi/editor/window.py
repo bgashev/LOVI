@@ -6,8 +6,8 @@ import threading
 from PySide6.QtCore import QMimeData, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QVBoxLayout,
-                               QWidget)
+                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea,
+                               QVBoxLayout, QWidget)
 
 from .. import convert, pdfmaker, stats
 from ..frame import Drops, make_grips, place_grips
@@ -15,10 +15,11 @@ from ..playlist import clock
 from ..store import data_dir
 from ..typeface import DISPLAY
 from ..widgets import T, Segmented, button, label, round_menu, window_shape
-from . import export, media
-from .controls import IconButton, Ticks
+from . import export, inspector, media, titles
+from .controls import IconButton
 from .keys import letter
 from .model import FPS, History, Project, q, write
+from .panes import Panes
 from .playback import Engine
 from .pretrim import PreTrim
 from .stage import Stage
@@ -35,12 +36,16 @@ def tall_time(t):
     return f"{clock(frames // FPS)}.{frames % FPS:02d}"
 
 
+LEFT_WIDE, SIDE_WIDE = (200, 236, 460), (284, 292, 460)  # наименьшая, обычная, наибольшая
+
+
 class Card(QFrame):
     def __init__(self, width=None):
         super().__init__()
         self.setObjectName("edcard")
         if width:
-            self.setFixedWidth(width)
+            self.setMinimumWidth(width[0])
+            self.setMaximumWidth(width[2])
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(14, 12, 14, 12)
         self.box.setSpacing(8)
@@ -113,7 +118,15 @@ class EditorWindow(QWidget):
         self.engine = Engine(self.project, self)
         self.stage = Stage(self.project, self.engine)
         self.timeline = Timeline(self.project, self.art_of)
+        self.typing = QTimer(self)  # пока печатают, перерисовываем не на каждую букву
+        self.typing.setSingleShot(True)
+        self.typing.setInterval(350)
+        self.typing.timeout.connect(self.typed)
+        self.typed_text = None
+        self.tab, self.anim_side, self.stop_at, self.page = {}, "in", None, None
         self.build()
+        self.stage.clicked.connect(self.setFocus)
+        self.timeline.seek.connect(lambda *_: self.setFocus())
         self.engine.redraw.connect(self.stage.update)
         self.engine.moved.connect(self.head_moved)
         self.engine.state.connect(self.state_changed)
@@ -170,9 +183,8 @@ class EditorWindow(QWidget):
         head.addWidget(self.export_button)
         root.addLayout(head)
 
-        middle = QHBoxLayout()
-        middle.setSpacing(10)
-        left = Card(236)
+        self.columns = middle = Panes(Qt.Horizontal)
+        left = Card(LEFT_WIDE)
         row = QHBoxLayout()
         row.addWidget(label("Материалы", "head"), 1)
         row.addWidget(IconButton("add", "Добавить", "", self.choose_files, round_=True))
@@ -186,7 +198,10 @@ class EditorWindow(QWidget):
         left.box.addWidget(hint)
         middle.addWidget(left)
 
-        centre = QVBoxLayout()
+        middle_box = QWidget()
+        middle_box.setMinimumWidth(300)
+        centre = QVBoxLayout(middle_box)
+        centre.setContentsMargins(0, 0, 0, 0)
         centre.setSpacing(6)
         centre.addWidget(self.stage, 1)
         transport = QHBoxLayout()
@@ -199,10 +214,10 @@ class EditorWindow(QWidget):
         transport.addWidget(self.time_label)
         transport.addStretch()
         centre.addLayout(transport)
-        middle.addLayout(centre, 1)
+        middle.addWidget(middle_box)
 
-        side = Card(256)
-        scroll = QScrollArea()  # на невысоком экране ползунки листаются, а не сплющиваются
+        side = Card(SIDE_WIDE)
+        self.scroll = scroll = QScrollArea()  # на невысоком экране ползунки листаются, а не сплющиваются
         scroll.setWidgetResizable(True)
         scroll.setFocusPolicy(Qt.NoFocus)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -213,7 +228,7 @@ class EditorWindow(QWidget):
         scroll.setWidget(self.inspector)
         side.box.addWidget(scroll)
         middle.addWidget(side)
-        root.addLayout(middle, 1)
+        middle.setStretchFactor(1, 1)
 
         dock = Card()
         tools = QHBoxLayout()
@@ -239,7 +254,10 @@ class EditorWindow(QWidget):
         tool("split", "split", "Разрезать", "S", self.split)
         tool("delete", "delete", "Удалить", "Del", self.delete)
         tool("ripple", "ripple", "Удалить и подтянуть", "Shift+Del", lambda: self.delete(True))
+        tool("copy", "copy", "Копия", "Ctrl+D", self.duplicate)
         gap()
+        tool("text", "text", "Надпись", "T", self.add_title)
+        tool("detach", "detach", "Отделить звук", "", self.detach_sound)
         tool("freeze", "freeze", "Стоп-кадр", "F", self.freeze)
         tool("marker", "marker", "Маркер", "M", self.marker)
         gap()
@@ -252,8 +270,16 @@ class EditorWindow(QWidget):
         self.message = label("", "muted")
         tools.addWidget(self.message)
         dock.box.addLayout(tools)
-        dock.box.addWidget(self.timeline)
-        root.addWidget(dock)
+        dock.box.addWidget(self.timeline, 1)
+        self.rows = Panes(Qt.Vertical)
+        self.rows.addWidget(middle)
+        self.rows.addWidget(dock)
+        self.rows.setStretchFactor(0, 1)  # при росте окна растёт кадр, лента держит высоту
+        self.rows.setStretchFactor(1, 0)
+        root.addWidget(self.rows, 1)
+        for panes in (self.columns, self.rows):
+            panes.settled.connect(self.keep_layout)
+            panes.reset.connect(self.reset_layout)
         self.retheme()
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
@@ -272,6 +298,41 @@ class EditorWindow(QWidget):
         self.message.setText(text)
         self.quiet.start(5000)
 
+    # --- размеры областей -------------------------------------------------------------
+    def apply_layout(self, sizes=None):
+        """Расставить границы: сохранённые или обычные."""
+        sizes = sizes or {}
+        wide = max(self.columns.width(), self.width() - 28)
+        left = sizes.get("left", LEFT_WIDE[1])
+        side = sizes.get("side", SIDE_WIDE[1])
+        self.columns.setSizes([left, max(300, wide - left - side), side])
+        high = max(self.rows.height(), self.height() - 80)
+        dock = sizes.get("dock") or self.rows.widget(1).sizeHint().height()
+        self.rows.setSizes([max(200, high - dock), dock])
+
+    def saved_layout(self):
+        import json
+        try:
+            with open(os.path.join(self.home, "layout.json"), encoding="utf-8") as file:
+                data = json.load(file)
+            return {k: int(v) for k, v in data.items() if k in ("left", "side", "dock")}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def keep_layout(self):
+        import json
+        columns, rows = self.columns.sizes(), self.rows.sizes()
+        try:
+            write(os.path.join(self.home, "layout.json"),
+                  json.dumps({"left": columns[0], "side": columns[2], "dock": rows[1]}))
+        except OSError:
+            pass
+
+    def reset_layout(self):
+        self.apply_layout()
+        self.keep_layout()
+        self.timeline.update()
+
     # --- свойства справа ---------------------------------------------------------------
     def clear_inspector(self):
         def drop(layout):
@@ -285,71 +346,189 @@ class EditorWindow(QWidget):
         drop(self.inspector.box)
 
     def show_inspector(self):
+        self.typed()
+        clip = self.project.get(self.timeline.selected)
+        # та же страница перестраивается: прокрутка остаётся на месте
+        page = clip and (clip.id, self.tab.get(clip.kind), self.anim_side)
+        keep = self.scroll.verticalScrollBar().value() if page == self.page else 0
+        self.page = page
+        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(keep))
         self.clear_inspector()
         box = self.inspector.box
-        clip = self.project.get(self.timeline.selected)
+        if clip:
+            inspector.build(self, box, clip)
+        else:
+            inspector.markers(self, box)
+
+    def stamp(self, t):
+        return tall_time(t)
+
+    def set_tab(self, kind, key):
+        self.tab[kind] = key
+        QTimer.singleShot(0, self.show_inspector)  # кнопка не должна исчезнуть под пальцем
+
+    def set_anim_side(self, side):
+        self.anim_side = side
+        QTimer.singleShot(0, self.show_inspector)
+
+    def set_anim(self, ident, key):
+        clip = self.project.get(ident)
         if not clip:
-            box.addWidget(label("Свойства", "head"))
-            hint = label("Выбери клип на ленте.", "muted")
-            box.addWidget(hint)
-            box.addSpacing(10)
-            box.addWidget(label("Маркеры", "head"))
-            if not self.project.markers:
-                empty = label("M ставит метку там, где стоит головка.", "muted")
-                empty.setWordWrap(True)
-                box.addWidget(empty)
-            marks = QListWidget()
-            marks.setFocusPolicy(Qt.NoFocus)
-            marks.setStyleSheet("QListWidget { background: transparent; border: none; }"
-                                "QListWidget::item { padding: 5px 2px; }")
-            for index, (second, text) in enumerate(self.project.markers):
-                marks.addItem(f"{tall_time(second)}   {text or 'без подписи'}")
-            marks.itemClicked.connect(
-                lambda item: self.scrub(self.project.markers[marks.row(item)][0]))
-            marks.itemDoubleClicked.connect(lambda item: self.rename_marker(marks.row(item)))
-            box.addWidget(marks, 1)
             return
-        name = label(clip.name if clip.kind != "image" else "Картинка", "head")
-        name.setText(name.fontMetrics().elidedText(name.text(), Qt.ElideMiddle, 220))
-        box.addWidget(name)
-        box.addWidget(label(f"с {tall_time(clip.start)}, длина {clip.dur:.1f} с", "muted"))
+        setattr(clip, "anim_out" if self.anim_side == "out" else "anim_in", key)
+        self.commit(rebuild=False)
+        QTimer.singleShot(0, self.show_inspector)
+        if key:
+            self.show_anim(ident)
 
-        def slider(title_, low, high, value, default, show, apply):
-            item = Ticks(title_, low, high, value, default, show)
+    def show_anim(self, ident):
+        """Проиграть только кусок с анимацией, чтобы сразу увидеть результат."""
+        clip = self.project.get(ident)
+        if not clip:
+            return
+        if self.anim_side == "out":
+            took = min(clip.anim_out_dur, clip.dur)
+            start, stop = max(clip.start, clip.end - took - .4), clip.end - 1 / FPS
+        else:
+            took = min(clip.anim_in_dur, clip.dur)
+            start, stop = clip.start, min(clip.end - 1 / FPS, clip.start + took + .4)
+        self.engine.pause()
+        self.engine.seek(start)
+        self.stop_at = stop
+        QTimer.singleShot(120, self.engine.play)
 
-            def change(new):
-                target = self.project.get(clip.id)
-                if target:
-                    apply(target, new)
-                    self.stage.update()
-                    self.timeline.update()
+    def anim_for_all(self, ident):
+        clip = self.project.get(ident)
+        if not clip:
+            return
+        name = "anim_out" if self.anim_side == "out" else "anim_in"
+        for other in self.project.on(clip.track):
+            setattr(other, name, getattr(clip, name))
+            setattr(other, name + "_dur", getattr(clip, name + "_dur"))
+        self.commit(rebuild=False)
+        self.toast("Поставил всей дорожке")
 
-            item.changed.connect(change)
-            item.released.connect(lambda: self.commit(rebuild=False))
-            box.addWidget(item)
+    # --- надписи, скорость, поворот -------------------------------------------------------
+    def redraw_title(self, clip):
+        info = titles.render(clip.text, clip.look, self.project.size, self.cache)
+        clip.path, clip.width, clip.height = info["path"], info["width"], info["height"]
 
-        percent = lambda v: f"{round(v * 100)}%"
-        seconds = lambda v: f"{v:.1f} с"
-        if clip.track != "sound":
-            slider("Масштаб", .1, 3.0, clip.scale, .5 if clip.track == "over" else 1.0, percent,
-                   lambda c, v: setattr(c, "scale", round(v, 3)))
-            slider("Сдвиг по ширине", -1.0, 1.0, clip.x, 0.0, percent,
-                   lambda c, v: setattr(c, "x", round(v, 3)))
-            slider("Сдвиг по высоте", -1.0, 1.0, clip.y, 0.0, percent,
-                   lambda c, v: setattr(c, "y", round(v, 3)))
-            fit = Segmented([("fit", "Вписать"), ("fill", "Заполнить")],
-                            "fill" if clip.fill else "fit", 104, 30, True)
-            fit.changed.connect(lambda key: self.set_fill(clip.id, key == "fill"))
-            box.addWidget(fit, 0, Qt.AlignHCenter)
-        if clip.sound or clip.kind == "audio":
-            slider("Громкость", 0.0, 2.0, clip.volume, 1.0, percent,
-                   lambda c, v: setattr(c, "volume", round(v, 3)))
-            top = min(5.0, clip.dur)
-            slider("Нарастание", 0.0, top, clip.fade_in, 0.0, seconds,
-                   lambda c, v: setattr(c, "fade_in", round(v, 2)))
-            slider("Затухание", 0.0, top, clip.fade_out, 0.0, seconds,
-                   lambda c, v: setattr(c, "fade_out", round(v, 2)))
-        box.addStretch()
+    def refresh_titles(self):
+        """Картинки надписей под текущий формат кадра (и если кэш почистили)."""
+        for clip in self.project.clips:
+            if clip.kind == "text":
+                self.redraw_title(clip)
+
+    def typed(self):
+        if not self.typed_text:
+            return
+        ident, text = self.typed_text
+        self.typed_text = None
+        self.typing.stop()
+        clip = self.project.get(ident)
+        if clip and clip.text != text:
+            clip.text = text[:titles.LIMIT]
+            self.redraw_title(clip)
+            self.commit(rebuild=False)
+
+    def set_title(self, ident, **changes):
+        self.typed()
+        clip = self.project.get(ident)
+        if clip:
+            clip.look = {**titles.clean(clip.look), **changes}
+            self.redraw_title(clip)
+            self.commit(rebuild=False)
+            QTimer.singleShot(0, self.show_inspector)
+
+    def restyle_title(self, clip, key, value):
+        """Ползунок оформления: надпись перерисовывается прямо под рукой."""
+        clip.look = {**titles.clean(clip.look), key: round(value, 3)}
+        self.redraw_title(clip)
+        self.engine.redraw.emit()
+
+    def apply_preset(self, ident, preset):
+        self.typed()
+        clip = self.project.get(ident)
+        if clip:
+            clip.look = titles.look(preset)
+            clip.y = next(p[3] for p in titles.PRESETS if p[0] == preset)
+            clip.x = 0.0
+            self.redraw_title(clip)
+            self.commit(rebuild=False)
+            QTimer.singleShot(0, self.show_inspector)
+
+    def place_title(self, ident, across, down):
+        """Девять мест на кадре: -1, 0, 1 по каждой оси, с полями безопасной зоны."""
+        clip = self.project.get(ident)
+        if not clip:
+            return
+        wide, high = self.project.size
+        free_x = max(0.0, .5 - clip.width * clip.scale / wide / 2 - .05)
+        free_y = max(0.0, .5 - clip.height * clip.scale / high / 2 - .12)
+        clip.x, clip.y = round(across * free_x, 3), round(down * free_y, 3)
+        self.commit(rebuild=False)
+        QTimer.singleShot(0, self.show_inspector)
+
+    def add_title(self):
+        self.engine.pause()
+        try:
+            info = titles.render("Твой текст", titles.look("title"), self.project.size,
+                                 self.cache)
+        except OSError as error:
+            return self.toast(str(error))
+        clip = self.project.add(info, "text", self.engine.t, dur=3.0)
+        clip.text, clip.look = "Твой текст", titles.look("title")
+        clip.anim_in = clip.anim_out = "fade"
+        clip.anim_in_dur = clip.anim_out_dur = .3
+        self.tab["text"] = "words"
+        self.timeline.selected = clip.id
+        self.stage.selected = clip.id
+        self.engine.seek(clip.start + .5)  # сразу видно, что получилось
+        self.commit()
+        edit = self.inspector.findChildren(QPlainTextEdit)
+        if edit:
+            edit[-1].setFocus()
+            edit[-1].selectAll()
+
+    def chosen(self):
+        return self.project.get(self.timeline.selected) or self.under_head()
+
+    def duplicate(self):
+        self.engine.pause()
+        clip = self.chosen()
+        copy = clip and self.project.duplicate(clip.id)
+        if not copy:
+            return self.toast("Выбери клип")
+        self.timeline.selected = copy.id
+        self.commit()
+
+    def detach_sound(self):
+        self.engine.pause()
+        clip = self.chosen()
+        if not clip or clip.kind != "video" or not clip.sound:
+            return self.toast("Выбери видео со звуком")
+        sound = self.project.detach_sound(clip.id)
+        if not sound:
+            return self.toast("На дорожке звука в этом месте занято")
+        self.timeline.selected = sound.id
+        self.commit()
+
+    def set_speed(self, ident, speed):
+        self.engine.pause()
+        if self.project.set_speed(ident, speed):
+            self.commit()
+
+    def rotate(self, ident):
+        clip = self.project.get(ident)
+        if clip:
+            clip.rotate = (clip.rotate + 90) % 360
+            self.commit()
+
+    def mirror(self, ident):
+        clip = self.project.get(ident)
+        if clip:
+            clip.mirror = not clip.mirror
+            self.commit()
 
     def set_fill(self, ident, fill):
         clip = self.project.get(ident)
@@ -394,10 +573,14 @@ class EditorWindow(QWidget):
         self.show_inspector()
 
     def scrub(self, second):
+        self.stop_at = None
         self.engine.pause()
         self.engine.seek(second)
 
     def head_moved(self, t):
+        if self.stop_at is not None and t >= self.stop_at and self.engine.playing:
+            self.stop_at = None
+            QTimer.singleShot(0, self.engine.pause)
         self.timeline.follow(t) if self.engine.playing else setattr(self.timeline, "t", t)
         self.timeline.update()
         self.stage.update()
@@ -410,6 +593,7 @@ class EditorWindow(QWidget):
     def set_format(self, key):
         if key != self.project.fmt:
             self.project.fmt = key
+            self.refresh_titles()
             self.commit()
 
     # --- правки ---------------------------------------------------------------------------
@@ -419,7 +603,7 @@ class EditorWindow(QWidget):
         chosen = self.project.get(self.timeline.selected)
         if chosen and chosen.covers(t):
             return chosen
-        for track in ("main", "over", "sound"):
+        for track in ("main", "over", "sound", "text"):
             clip = self.project.at(track, t)
             if clip:
                 return clip
@@ -483,12 +667,14 @@ class EditorWindow(QWidget):
     def undo(self):
         self.engine.pause()
         if self.history.undo():
+            self.refresh_titles()
             self.formats.select(self.project.fmt)
             self.after_change()
 
     def redo(self):
         self.engine.pause()
         if self.history.redo():
+            self.refresh_titles()
             self.formats.select(self.project.fmt)
             self.after_change()
 
@@ -666,6 +852,8 @@ class EditorWindow(QWidget):
             raise ValueError("файл проекта повреждён") from None
         self.engine.close()
         self.project.__dict__.update(project.__dict__)
+        self.typed_text = None
+        self.refresh_titles()
         self.library.clear()
         self.list.clear()
         for info in items:
@@ -752,6 +940,8 @@ class EditorWindow(QWidget):
 
     def start_export(self, path, quality):
         self.engine.pause()
+        self.typed()
+        self.refresh_titles()
         self.stop_export.clear()
         snapshot = Project.from_json(self.project.to_json())  # можно монтировать дальше
 
@@ -792,7 +982,8 @@ class EditorWindow(QWidget):
         shift, ctrl = bool(mods & Qt.ShiftModifier), bool(mods & Qt.ControlModifier)
         if ctrl:
             action = {"Z": self.redo if shift else self.undo, "Y": self.redo,
-                      "S": self.save_project, "E": self.export_clicked}.get(key)
+                      "S": self.save_project, "E": self.export_clicked,
+                      "D": self.duplicate}.get(key)
         elif code == Qt.Key_Space or key == "K":
             action = self.engine.toggle
         elif key == "L":  # ещё раз: вдвое быстрее
@@ -815,7 +1006,8 @@ class EditorWindow(QWidget):
         else:
             action = {"S": self.split, "I": lambda: self.trim_here("a"),
                       "O": lambda: self.trim_here("b"), "M": self.marker, "F": self.freeze,
-                      "N": self.toggle_magnet, "G": self.toggle_guides}.get(key)
+                      "N": self.toggle_magnet, "G": self.toggle_guides,
+                      "T": self.add_title}.get(key)
         if action:
             action()
         else:
@@ -859,6 +1051,9 @@ class EditorWindow(QWidget):
             self.shape_window()
 
     def showEvent(self, _):
+        if not getattr(self, "laid", False):
+            self.laid = True
+            self.apply_layout(self.saved_layout())
         QTimer.singleShot(0, self.timeline.fit)
 
     def changeEvent(self, event):
@@ -893,6 +1088,7 @@ class EditorWindow(QWidget):
 
     def rest(self):
         """Окно закрыли: сохранить черновик и отпустить файлы."""
+        self.typed()
         self.saver.stop()
         self.autosave()
         self.engine.close()

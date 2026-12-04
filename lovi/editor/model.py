@@ -9,7 +9,8 @@ from dataclasses import asdict, dataclass, field, fields
 
 FPS = 30
 FORMATS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "led": (1280, 720)}
-TRACKS = ("over", "main", "sound")  # сверху вниз, как на экране
+TRACKS = ("text", "over", "main", "sound")  # сверху вниз, как на экране
+SPEEDS = (.25, .5, 1.0, 1.5, 2.0, 4.0)
 STILL = 4.0       # сколько секунд стоит картинка, пока её не растянули
 LEAST = 3 / FPS   # короче трёх кадров клип не делаем
 VERSION = 1
@@ -21,6 +22,8 @@ def q(seconds):
 
 
 def accepts(track, kind):
+    if track == "text":
+        return kind == "text"
     return kind == "audio" if track == "sound" else kind in ("video", "image")
 
 
@@ -29,7 +32,7 @@ class Clip:
     id: int
     track: str
     path: str
-    kind: str               # video, image, audio
+    kind: str               # video, image, audio, text (надпись, нарисованная в PNG)
     start: float            # где стоит на ленте
     dur: float              # сколько идёт на ленте
     src: float = 0.0        # с какой секунды файла
@@ -45,6 +48,15 @@ class Clip:
     x: float = 0.0          # сдвиг центра в долях кадра
     y: float = 0.0
     fill: bool = False      # False: вписать целиком, True: заполнить кадр
+    speed: float = 1.0
+    rotate: int = 0         # 0, 90, 180, 270 по часовой
+    mirror: bool = False
+    anim_in: str = ""       # как появляется (anim.KEYS) и за сколько секунд
+    anim_in_dur: float = .6
+    anim_out: str = ""
+    anim_out_dur: float = .6
+    text: str = ""          # что написано в клипе-надписи
+    look: dict = field(default_factory=dict)  # оформление надписи (titles.BASE)
 
     @property
     def end(self):
@@ -54,12 +66,17 @@ class Clip:
     def name(self):
         return os.path.basename(self.path)
 
+    @property
+    def still(self):
+        return self.kind in ("image", "text")
+
     def covers(self, t):
         return self.start - 1e-6 <= t < self.end - 1e-6
 
     def source_at(self, t):
         """Какая секунда файла видна в момент t."""
-        return 0.0 if self.kind == "image" else self.src + min(max(t - self.start, 0), self.dur)
+        return 0.0 if self.still else \
+            self.src + min(max(t - self.start, 0), self.dur) * self.speed
 
 
 def place(clip, wide, high):
@@ -67,7 +84,11 @@ def place(clip, wide, high):
 
     Одной этой функцией пользуются и предпросмотр, и экспорт: расходиться им негде."""
     sw, sh = clip.width or wide, clip.height or high
-    fit = (max if clip.fill else min)(wide / sw, high / sh) * clip.scale
+    if clip.rotate in (90, 270):
+        sw, sh = sh, sw
+    # надпись уже нарисована в пикселях кадра: её под кадр не растягиваем
+    fit = clip.scale if clip.kind == "text" else \
+        (max if clip.fill else min)(wide / sw, high / sh) * clip.scale
     w, h = max(2, round(sw * fit / 2) * 2), max(2, round(sh * fit / 2) * 2)
     return w, h, round((wide - w) / 2 + clip.x * wide), round((high - h) / 2 + clip.y * high)
 
@@ -112,14 +133,15 @@ class Project:
     def add(self, media, track=None, at=None, src=0.0, dur=None):
         """media: словарь из media.probe. Без at клип встаёт в конец дорожки."""
         kind = media["kind"]
-        track = track or ("sound" if kind == "audio" else "main")
+        track = track or {"audio": "sound", "text": "text"}.get(kind, "main")
         if not accepts(track, kind):
             raise ValueError("такой клип на эту дорожку не кладётся")
-        length = 0.0 if kind == "image" else float(media["length"])
-        src = 0.0 if kind == "image" else q(max(0.0, min(src, length - LEAST)))
-        whole = STILL if kind == "image" else length - src
-        dur = q(whole if dur is None else min(dur, whole if kind != "image" else dur))
-        if kind != "image":  # округление вверх не должно вылезти за конец файла
+        still = kind in ("image", "text")
+        length = 0.0 if still else float(media["length"])
+        src = 0.0 if still else q(max(0.0, min(src, length - LEAST)))
+        whole = STILL if still else length - src
+        dur = q(whole if dur is None else min(dur, whole if not still else dur))
+        if not still:  # округление вверх не должно вылезти за конец файла
             while src + dur > length + 1e-6 and dur > LEAST:
                 dur = q(dur - 1 / FPS)
         dur = max(dur, q(LEAST))
@@ -143,10 +165,11 @@ class Project:
         self.last_id += 1
         right = Clip(**asdict(clip))
         right.id, right.start, right.dur = self.last_id, t, q(clip.end - t)
-        if clip.kind != "image":
-            right.src = q(clip.src + (t - clip.start))
+        if not clip.still:
+            right.src = q(clip.src + (t - clip.start) * clip.speed)
         clip.dur = q(t - clip.start)
         right.fade_in, clip.fade_out = 0.0, 0.0
+        right.anim_in, clip.anim_out = "", ""
         self.clips.append(right)
         return right
 
@@ -176,22 +199,22 @@ class Project:
         if not clip:
             return
         others = [c for c in self.on(clip.track) if c.id != clip.id]
-        still = clip.kind == "image"
+        still = clip.still
         if edge == "a":
             wall = max((c.end for c in others if c.end <= clip.start + 1e-6), default=0.0)
             if not still:
-                wall = max(wall, clip.start - clip.src)
+                wall = max(wall, clip.start - clip.src / clip.speed)
             new = q(min(max(t, wall), clip.end - LEAST))
             if new < wall - 1e-6:
                 new = q(new + 1 / FPS)
             end = clip.end
             if not still:
-                clip.src = max(0.0, q(clip.src + (new - clip.start)))
+                clip.src = max(0.0, q(clip.src + (new - clip.start) * clip.speed))
             clip.start, clip.dur = new, q(end - new)
         else:
             wall = min((c.start for c in others if c.start >= clip.end - 1e-6), default=1e9)
             if not still:
-                wall = min(wall, clip.start + clip.length - clip.src)
+                wall = min(wall, clip.start + (clip.length - clip.src) / clip.speed)
             new = q(max(min(t, wall), clip.start + LEAST))
             if new > wall + 1e-6:
                 new = q(new - 1 / FPS)
@@ -217,6 +240,51 @@ class Project:
         frozen = self.add(still, "main", at=t, dur=seconds)
         frozen.scale, frozen.x, frozen.y, frozen.fill = clip.scale, clip.x, clip.y, clip.fill
         return frozen
+
+    def set_speed(self, ident, speed):
+        """Ускорить или замедлить: кусок файла тот же, меняется длина на ленте.
+
+        Всё, что правее на той же дорожке, сдвигается следом: щелей и наложений не будет."""
+        clip = self.get(ident)
+        if not clip or clip.still or speed not in SPEEDS or speed == clip.speed:
+            return False
+        span, before, end = clip.dur * clip.speed, clip.dur, clip.end
+        dur = max(q(span / speed), q(LEAST))
+        while clip.length and clip.src + dur * speed > clip.length + 1e-6 and dur > LEAST:
+            dur = q(dur - 1 / FPS)
+        later = [c for c in self.on(clip.track) if c.id != clip.id and c.start >= end - 1e-6]
+        clip.speed, clip.dur = speed, dur
+        for other in later:
+            other.start = q(other.start + dur - before)
+        clip.fade_in, clip.fade_out = min(clip.fade_in, dur), min(clip.fade_out, dur)
+        return True
+
+    def duplicate(self, ident):
+        """Копия сразу после оригинала (или в ближайшем свободном месте)."""
+        clip = self.get(ident)
+        if not clip:
+            return None
+        self.last_id += 1
+        copy = Clip(**asdict(clip))
+        copy.id = self.last_id
+        copy.start = self.free_start(clip.track, clip.end, clip.dur)
+        self.clips.append(copy)
+        return copy
+
+    def detach_sound(self, ident):
+        """Звук видео переезжает на звуковую дорожку: его можно резать и двигать отдельно.
+        None, если у клипа нет звука или место на дорожке занято."""
+        clip = self.get(ident)
+        if not clip or clip.kind != "video" or not clip.sound \
+                or self.free_start("sound", clip.start, clip.dur) != clip.start:
+            return None
+        self.last_id += 1
+        sound = Clip(self.last_id, "sound", clip.path, "audio", clip.start, clip.dur, clip.src,
+                     clip.length, sound=True, volume=clip.volume, fade_in=clip.fade_in,
+                     fade_out=clip.fade_out, speed=clip.speed)
+        clip.sound, clip.volume, clip.fade_in, clip.fade_out = False, 0.0, 0.0, 0.0
+        self.clips.append(sound)
+        return sound
 
     def mark(self, t, text=""):
         t = q(t)
@@ -269,14 +337,18 @@ class Project:
                           int(data["last_id"]))
             if project.fmt not in FORMATS or any(
                     c.track not in TRACKS or not accepts(c.track, c.kind) or not c.dur > 0
-                    or c.start < 0 for c in clips):
+                    or c.start < 0 or c.speed not in SPEEDS or c.rotate not in (0, 90, 180, 270)
+                    or not isinstance(c.look, dict) or not 0 < c.anim_in_dur <= 10
+                    or not 0 < c.anim_out_dur <= 10 for c in clips):
                 raise ValueError
         except (KeyError, TypeError, AttributeError, ValueError):
             raise ValueError("файл проекта повреждён") from None
         return project
 
     def missing(self):
-        return sorted({c.path for c in self.clips if not os.path.isfile(c.path)})
+        # надписи не считаются: их картинку всегда можно нарисовать заново
+        return sorted({c.path for c in self.clips
+                       if c.kind != "text" and not os.path.isfile(c.path)})
 
 
 def write(path, text):

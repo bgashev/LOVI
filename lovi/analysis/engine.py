@@ -188,8 +188,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         elif size_margin > .06:
             meters.append(mark("meter", a, b, name))
         else:
-            other = "6/8" if size == 3 else "3/4"
-            meters.append(mark("meter", a, b, name, "doubt", [name, other],
+            second = "6/8" if size == 3 else "3/4"
+            meters.append(mark("meter", a, b, name, "doubt", [name, second],
                                "Сильные доли выделены слабо: размер может быть другим."))
         i = j
 

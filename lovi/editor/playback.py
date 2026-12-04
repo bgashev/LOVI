@@ -196,7 +196,7 @@ class Engine(QObject):
         if (not clip or clip.kind != "video" or deck.ident != clip.id or self.rate != 1.0
                 or deck.player.playbackState() != QMediaPlayer.PlayingState):
             return
-        real = clip.start + deck.position() - clip.src
+        real = clip.start + (deck.position() - clip.src) / clip.speed
         gap = real - self.t
         if clip.covers(real) and abs(gap) < DRIFT:
             self.base += gap * .1
@@ -213,7 +213,7 @@ class Engine(QObject):
         if not clip and track == "main" and self.t and not self.playing:
             last = self.project.at(track, self.t - 1 / FPS)  # в самом конце держим кадр
             clip = last if last and self.t >= self.project.duration() - 1 / FPS else None
-        if not clip or clip.kind == "image":
+        if not clip or clip.still:
             deck.ident = None
             deck.roll(False)
             return
@@ -233,12 +233,13 @@ class Engine(QObject):
             deck.ident = clip.id
         elif seek:
             deck.show(clip.path, second, self.playing)
-        elif self.playing and deck.loaded() and abs(deck.position() - second) > DRIFT * self.rate:
+        elif self.playing and deck.loaded() \
+                and abs(deck.position() - second) > DRIFT * self.rate * max(1.0, clip.speed):
             if self.since_seek.elapsed() > 500:
                 self.since_seek.restart()
                 deck.seek(second)
         deck.roll(self.playing)
-        deck.player.setPlaybackRate(self.rate)
+        deck.player.setPlaybackRate(self.rate * clip.speed)
         level = clip.volume
         if clip.fade_in:
             level *= min(1.0, (self.t - clip.start) / clip.fade_in)
@@ -252,7 +253,8 @@ class Engine(QObject):
         ahead = next((c for c in self.project.on("main") if c.start >= horizon - 1e-6), None)
         if not ahead or ahead.kind != "video" or ahead.start - self.t > AHEAD:
             return
-        if clip and clip.path == ahead.path and abs(clip.src + clip.dur - ahead.src) < 2 / FPS \
+        if clip and clip.path == ahead.path and clip.speed == ahead.speed \
+                and abs(clip.src + clip.dur * clip.speed - ahead.src) < 2 / FPS \
                 and abs(clip.end - ahead.start) < 1e-6:
             return  # это просто разрез: играем дальше тем же проигрывателем
         standby = self.decks["next"]
@@ -262,7 +264,7 @@ class Engine(QObject):
 
     # --- что рисовать -----------------------------------------------------------
     def picture(self, clip):
-        if clip.kind == "image":
+        if clip.still:
             image = self.stills.get(clip.path)
             if image is None:
                 image = self.stills[clip.path] = QImage(clip.path)

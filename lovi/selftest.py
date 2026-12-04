@@ -62,6 +62,11 @@ def run_selftest(report_path) -> int:
             window = EditorWindow(None, os.path.join(folder, "home"))
             window.put(media.probe(source, window.cache))
             export.render(window.project, out, "small")
+            window.add_title()  # надпись с анимацией: кадры идут через Qt и обратно в FFmpeg
+            first = window.project.on("main")[0]
+            first.anim_in, first.anim_out = "pop", "glitch"
+            first.anim_in_dur = first.anim_out_dur = .3
+            export.render(window.project, out, "small")
             usual, export.LONG = export.LONG, 0  # длинный проект: граф уходит в FFmpeg файлом
             try:
                 export.render(window.project, out, "small")
@@ -317,6 +322,45 @@ def run_selftest(report_path) -> int:
         main.hide()
         return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
 
+    def newtools():  # увеличение, вектор, ластик и запись: модули доехали и окна открываются
+        from PIL import Image, ImageDraw
+        from PySide6.QtWidgets import QApplication
+        from . import vectorize
+        from .screenrec import sound
+        from .ui import Window
+        folder = tempfile.mkdtemp(prefix="lovi-test-")
+        picture = Image.new("RGB", (240, 160), "white")
+        ImageDraw.Draw(picture).ellipse((40, 30, 200, 130), fill=(255, 90, 50))
+        path = os.path.join(folder, "circle.png")
+        picture.save(path)
+        flat, _ = vectorize.flatten(vectorize.prepared(picture.convert("RGBA")), "logo")
+        svg = vectorize.trace(flat, "logo", 2, picture.size)
+        if "<path" not in svg:
+            raise RuntimeError("трассировка не дала контуров")
+        vectorize.write_pdf(svg, os.path.join(folder, "circle.pdf"))
+        if sys.platform == "win32" and sound.library() is None:
+            raise RuntimeError("не загрузился модуль звука для записи экрана")
+        main = Window()
+        main.show()
+        main.set_section(main_tools())
+        opened = []
+        for key in ("upscale", "vector", "record", "eraser"):
+            if key == "eraser":
+                main.tools.open_mode(key, path, lambda *_: None)
+            else:
+                main.tools.open(key)
+            page = main.tools.page
+            QApplication.processEvents()
+            page.grab()
+            opened.append(page.key)
+        for page in main.tools.pages.values():
+            if hasattr(page, "shutdown"):
+                page.shutdown()
+        main.hide()
+        if len(set(opened)) != 4:
+            raise RuntimeError(f"открылось не всё: {opened}")
+        return f"контуров: {vectorize.count_paths(svg)}"
+
     check("webp", webp)
     check("encoders", encoders)
     check("deno", deno)
@@ -326,6 +370,7 @@ def run_selftest(report_path) -> int:
     check("qr", qr)
     check("editor", editor)
     check("analysis", analysis)
+    check("newtools", newtools)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

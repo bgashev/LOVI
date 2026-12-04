@@ -62,6 +62,23 @@ jobs:
           Copy-Item "$root/bin/*" dist/LOVI/ffmpeg -Exclude ffplay.exe
           Copy-Item "$root/LICENSE*" dist/LOVI/ffmpeg
 
+      # Только на проверочной ветке: настоящие нейросети, запись экрана и снимки окон
+      - name: Real check
+        if: github.ref == 'refs/heads/mac'
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $env:PATH = "$PWD\dist\LOVI\ffmpeg;$env:PATH"
+          python tests/ci_real.py
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/mac'
+        with:
+          name: windows-shots
+          path: ci-shots/
+          retention-days: 3
+
       - name: Build installer
         shell: pwsh
         run: |
@@ -109,6 +126,11 @@ jobs:
 
       - name: Unit tests
         run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
+
+      - name: Real check
+        if: github.ref == 'refs/heads/mac'
+        timeout-minutes: 15
+        run: python tests/ci_real.py
 
       - name: Build program and disk image
         run: bash installer/build_mac.sh

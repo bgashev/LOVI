@@ -169,5 +169,26 @@ class Form(unittest.TestCase):
         self.assertIn("Бридж", names)
 
 
+class DoubtfulTempo(unittest.TestCase):
+    """Было падение: пометка размера затирала второй вариант темпа."""
+
+    def test_pulse_with_two_readings(self):
+        from unittest import mock
+
+        from lovi.analysis import rhythm
+        t = np.arange(44100 * 12) / 44100
+        chord = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) * .12
+        audio = np.stack([chord * (.2 + np.exp(-(t % .5) * 18))] * 2)
+        real = rhythm.tempo
+
+        def twofold(env, forced=None):
+            bpm, _, period, clear = real(env, forced)
+            return bpm, bpm / 2, period, np.maximum(clear, .5)
+
+        with mock.patch.object(rhythm, "tempo", twofold):
+            result = engine.analyze(audio)
+        self.assertEqual(result["bpm"]["st"], "doubt")
+
+
 if __name__ == "__main__":
     unittest.main()

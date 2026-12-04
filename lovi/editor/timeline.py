@@ -1,5 +1,5 @@
 """Лента: линейка, три дорожки, головка, маркеры и магнит."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainterPath, QPen
 
 from ..parts import font
@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QWidget
 from .model import FPS, TRACKS, q
 
 LEFT, RULER, GAP = 66, 22, 6
-NAMES = {"over": "Поверх", "main": "Видео", "sound": "Звук"}
-HEIGHTS = {"over": 36, "main": 62, "sound": 42}
-COLOURS = {"video": "#3F6F8F", "image": "#7A63C7", "audio": "#1F5B4B"}
+NAMES = {"text": "Текст", "over": "Поверх", "main": "Видео", "sound": "Звук"}
+HEIGHTS = {"text": 26, "over": 34, "main": 58, "sound": 42}
+COLOURS = {"video": "#3F6F8F", "image": "#7A63C7", "audio": "#1F5B4B", "text": "#B4532F"}
 EDGE = 8      # столько пикселей у края клипа тянут его длину
 REACH = 9     # на таком расстоянии срабатывает магнит
 
@@ -34,7 +34,8 @@ class Timeline(QWidget):
         self.drag, self.guide = None, None
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
-        self.setFixedHeight(RULER + sum(HEIGHTS.values()) + GAP * 3 + 10)
+        self.setMinimumHeight(RULER + sum(HEIGHTS.values()) + GAP * len(HEIGHTS) + 10)
+        self.setMaximumHeight(RULER + sum(HEIGHTS.values()) * 3 + GAP * len(HEIGHTS) + 10)
         self.setAccessibleName("Лента монтажа")
 
     # --- пересчёт ---------------------------------------------------------------
@@ -44,12 +45,18 @@ class Timeline(QWidget):
     def time(self, x):
         return max(0.0, self.offset + (x - LEFT) / self.zoom)
 
+    def sizeHint(self):
+        return QSize(800, self.minimumHeight())
+
     def lane(self, track):
+        # лента растянута выше обычного: дорожки растут вместе с ней
+        free = self.height() - RULER - GAP * len(HEIGHTS) - 10
+        grow = max(1.0, free / sum(HEIGHTS.values()))
         top = RULER
         for name in TRACKS:
             if name == track:
-                return QRectF(LEFT, top, self.width() - LEFT - 10, HEIGHTS[name])
-            top += HEIGHTS[name] + GAP
+                return QRectF(LEFT, top, self.width() - LEFT - 10, HEIGHTS[name] * grow)
+            top += HEIGHTS[name] * grow + GAP
 
     def box(self, clip):
         lane = self.lane(clip.track)
@@ -240,7 +247,7 @@ class Timeline(QWidget):
         p.setClipPath(shape, Qt.IntersectClip)
         p.fillRect(box, QColor(COLOURS[clip.kind]))
         thumb, wave = self.art(clip)
-        if thumb is not None and not thumb.isNull():
+        if thumb is not None and not thumb.isNull() and clip.kind != "audio":
             wide = thumb.width() * box.height() / max(thumb.height(), 1)
             x = box.left()
             if x < LEFT:
@@ -257,7 +264,7 @@ class Timeline(QWidget):
             high = box.height() * (.7 if clip.track == "sound" else .32)
             x = max(box.left(), float(LEFT))
             while x < min(box.right(), self.width()):
-                second = clip.src + (x - self.box(clip).left()) / self.zoom
+                second = clip.src + (x - self.box(clip).left()) / self.zoom * clip.speed
                 index = int(second * 20)
                 level = wave[index] * min(clip.volume, 1.5) if 0 <= index < len(wave) else 0
                 tall = max(1.0, min(1.0, level) * high)
@@ -266,11 +273,14 @@ class Timeline(QWidget):
                 x += 4
         p.setFont(font(10))
         text = QRectF(max(box.left(), LEFT) + 8, box.top() + 3, box.width() - 14, 15)
+        name = " ".join(clip.text.split()) if clip.kind == "text" else \
+            "Картинка" if clip.kind == "image" else clip.name
+        if clip.speed != 1:
+            name = f"{clip.speed:g}× · {name}"
         p.setPen(QColor(0, 0, 0, 160))
-        p.drawText(text.translated(0, 1), Qt.AlignLeft | Qt.AlignVCenter, clip.name if clip.kind != "image"
-                   else "Картинка")
+        p.drawText(text.translated(0, 1), Qt.AlignLeft | Qt.AlignVCenter, name)
         p.setPen(QColor("#FFFFFF"))
-        p.drawText(text, Qt.AlignLeft | Qt.AlignVCenter, clip.name if clip.kind != "image" else "Картинка")
+        p.drawText(text, Qt.AlignLeft | Qt.AlignVCenter, name)
         for share, side in ((clip.fade_in, box.left()), (-clip.fade_out, box.right())):
             if share:
                 p.setPen(QPen(QColor("#FFFFFF"), 1.2))

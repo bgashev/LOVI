@@ -80,6 +80,29 @@ class Model(unittest.TestCase):
         self.assertFalse(p.mark(15))
         self.assertEqual(p.markers, [])
 
+    def test_speed_keeps_the_same_piece_and_shifts_neighbours(self):
+        p = Project()
+        a, b = p.add(video()), p.add(video())
+        self.assertTrue(p.set_speed(a.id, 2.0))
+        self.assertEqual((a.dur, b.start, a.source_at(1)), (5, 5, 2))
+        right = p.split(a.id, 2)
+        self.assertEqual((right.src, right.dur, right.speed), (4, 3, 2.0))
+        p.trim(right.id, "b", 100)
+        self.assertEqual(right.dur, 3)  # дальше файла не вытянуть
+        p.set_speed(a.id, .5)
+        self.assertEqual((a.dur, right.start, b.start), (8, 8, 11))
+        self.assertFalse(p.set_speed(a.id, 3.0))
+
+    def test_detach_sound_and_duplicate(self):
+        p = Project()
+        a = p.add(video())
+        sound = p.detach_sound(a.id)
+        self.assertEqual((sound.track, sound.kind, sound.dur, a.sound), ("sound", "audio", 10, False))
+        self.assertIsNone(p.detach_sound(a.id))
+        copy = p.duplicate(a.id)
+        self.assertEqual((copy.start, copy.dur), (10, 10))
+        self.assertNotEqual(copy.id, a.id)
+
     def test_freeze(self):
         p = Project()
         a = p.add(video())
@@ -227,6 +250,70 @@ class Export(unittest.TestCase):
         export.render(p, out, "small")
         self.assertAlmostEqual(convert.probe(out)["duration"], 2, delta=.1)
         self.assertLessEqual(loudness(out, 1), 1.0)
+
+    def app(self):
+        from PySide6.QtWidgets import QApplication
+        return QApplication.instance() or QApplication([])
+
+    def test_speed_turn_title_and_fade(self):
+        from lovi.editor import titles
+        self.app()
+        p = Project("16:9")
+        a = p.add(self.red, dur=4)
+        a.anim_in, a.anim_in_dur = "fade", 1.0
+        p.set_speed(a.id, 2.0)            # 4 с файла за 2 с
+        b = p.add(self.blue, dur=1)
+        p.set_speed(b.id, .25)            # 1 с файла за 4 с
+        b.rotate, b.mirror = 90, True
+        look = {**titles.look("plate"), "plate_color": "#3FD0A8"}
+        title = p.add(titles.render("Привет", look, p.size, self.cache), "text", 3.0, dur=2)
+        title.text, title.look = "Привет", look
+        title.anim_out, title.anim_out_dur = "left", .5
+        out = os.path.join(self.folder, "new.mp4")
+        export.render(p, out, "small")
+        self.assertAlmostEqual(convert.probe(out)["duration"], 6, delta=.1)
+        self.assertLess(picture(out, 0.02).getpixel((960, 540))[0], 80)   # из чёрного
+        self.assertTrue(near(picture(out, 1.5).getpixel((960, 540)), (255, 0, 0)))
+        turned = picture(out, 2.5)
+        self.assertTrue(near(turned.getpixel((960, 540)), (0, 0, 255)))
+        self.assertTrue(near(turned.getpixel((100, 540)), (0, 0, 0)))     # стоя: по бокам поля
+        self.assertGreater(loudness(out, 1.5), .05)
+        green = lambda image: sum(1 for x in image.getdata() if near(x, (63, 208, 168)))
+        self.assertGreater(green(picture(out, 4.0).resize((480, 270))), 200)
+        self.assertEqual(green(picture(out, 5.5).resize((480, 270))), 0)
+
+    def test_every_animation_renders(self):
+        """Все 15 появлений и 15 исчезаний доходят до готового файла."""
+        from lovi.editor import anim
+        self.app()
+        self.assertEqual(len(anim.KEYS), 15)
+        p = Project("1:1")
+        for number, key in enumerate(anim.KEYS):
+            clip = p.add(self.red if number % 2 == 0 else self.logo, dur=.4)
+            clip.anim_in = clip.anim_out = key
+            clip.anim_in_dur = clip.anim_out_dur = .2
+        out = os.path.join(self.folder, "anim.mp4")
+        export.render(p, out, "small")
+        self.assertAlmostEqual(convert.probe(out)["duration"], 6, delta=.15)
+        self.assertGreater(loudness(out, .15), .05)  # у видео звук не потерялся
+        self.assertTrue(near(picture(out, .2).getpixel((540, 540)), (255, 0, 0)))
+        self.assertTrue(near(picture(out, .6).getpixel((540, 540)), (0, 255, 0)))
+        self.assertLess(sum(picture(out, 0.0).getpixel((540, 540))), 90)
+
+    def test_animated_layer_keeps_sound_and_transparency(self):
+        self.app()
+        p = Project("16:9")
+        p.add(self.blue, dur=3)
+        top = p.add(self.red, "over", at=0, dur=2)
+        top.anim_in, top.anim_in_dur = "right", .5
+        p.add(self.music, at=2, dur=1)
+        out = os.path.join(self.folder, "layer.mp4")
+        export.render(p, out, "small")
+        self.assertTrue(near(picture(out, 1).getpixel((960, 540)), (255, 0, 0)))
+        self.assertTrue(near(picture(out, 1).getpixel((100, 100)), (0, 0, 255)))
+        self.assertTrue(near(picture(out, 0.02).getpixel((960, 540)), (0, 0, 255)))
+        self.assertGreater(loudness(out, 1), .05)
+        self.assertGreater(loudness(out, 2.4), .05)
 
     def test_many_sound_pieces(self):
         p = Project("1:1")

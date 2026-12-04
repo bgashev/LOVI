@@ -2539,7 +2539,7 @@ class Ghost(QWidget):
 FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
-        "eraser": ("eraser", "EraserPage"), "record": ("screen.page", "RecordPage")}
+        "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 

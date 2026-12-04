@@ -12,6 +12,7 @@ import tempfile
 
 from .. import convert
 from ..convert import Failed
+from . import frames
 from .media import tonemap
 from .model import FPS, place, q
 
@@ -54,15 +55,21 @@ def segments(project):
 
 
 def _input(clip, length):
-    if clip.kind == "image":
+    if clip.still:
         return ["-loop", "1", "-framerate", str(FPS), "-t", f"{length:.6f}", "-i", clip.path]
-    return ["-ss", f"{clip.src:.6f}", "-t", f"{length + .5:.6f}", "-i", clip.path]
+    return ["-ss", f"{clip.src:.6f}", "-t", f"{length * clip.speed + .5:.6f}", "-i", clip.path]
 
 
 def _sound(clip, length):
     """Цепочка фильтров звука клипа: ровно length секунд."""
     chain = [f"aresample={RATE}:async=1:first_pts=0",
              "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={clip.volume:.3f}"]
+    speed = clip.speed
+    while speed < .5 - 1e-9:  # меньше половины atempo за один раз не умеет
+        chain.append("atempo=0.5")
+        speed *= 2
+    if abs(speed - 1) > 1e-9:
+        chain.append(f"atempo={speed:.4f}")
     fade_in, fade_out = min(clip.fade_in, length), min(clip.fade_out, length)
     if fade_in > 0:
         chain.append(f"afade=t=in:d={fade_in:.3f}")
@@ -70,6 +77,42 @@ def _sound(clip, length):
         chain.append(f"afade=t=out:st={length - fade_out:.3f}:d={fade_out:.3f}")
     chain += ["apad", f"atrim=0:{length:.6f}"]
     return ",".join(chain)
+
+
+def _picture(clip):
+    """Начало видеоцепочки клипа: скорость, ровные кадры, HDR, поворот и зеркало."""
+    chain = f"setpts=(PTS-STARTPTS)/{clip.speed:.4f}," if clip.speed != 1 else ""
+    chain += f"fps={FPS},{tonemap(clip.hdr)}"
+    chain += {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(clip.rotate, "")
+    return chain + ("hflip," if clip.mirror else "")
+
+
+def animated(clip):
+    return clip is not None and bool(clip.anim_in or clip.anim_out)
+
+
+def frames_commands(project, clip, length, out, background):
+    """Две команды для анимированного клипа: читать его кадры и записать готовый холст.
+
+    background: клип главной дорожки (чёрный фон и звук), иначе прозрачный слой без звука."""
+    wide, high = project.size
+    w, h, _, _ = place(clip, wide, high)
+    head = [convert.tool(), "-hide_banner", "-nostdin", "-v", "error"]
+    source = [*head, *_input(clip, length), "-an", "-vf",
+              f"{_picture(clip)}scale={w}:{h},setsar=1,format=bgra",
+              "-frames:v", str(round(length * FPS)), "-f", "rawvideo", "-"]
+    writer = [convert.tool(), "-hide_banner", "-y", "-v", "error", "-f", "rawvideo",
+              "-pix_fmt", "bgra", "-s", f"{wide}x{high}", "-r", str(FPS), "-i", "-"]
+    if not background:
+        return source, [*writer, "-c:v", "qtrle", "-pix_fmt", "argb", out]
+    if clip.sound:
+        writer += [*_input(clip, length), "-filter_complex",
+                   f"[1:a:0]{_sound(clip, length)}[a]"]
+    else:
+        writer += ["-filter_complex", f"anullsrc=r={RATE}:cl=stereo,atrim=0:{length:.6f}[a]"]
+    return source, [*writer, "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset",
+                    "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+                    "-t", f"{length:.6f}", out]
 
 
 def segment_command(project, clip, length, out):
@@ -82,7 +125,7 @@ def segment_command(project, clip, length, out):
     else:
         w, h, left, top = place(clip, wide, high)
         inputs = _input(clip, length)
-        graph.append(f"[0:v]fps={FPS},{tonemap(clip.hdr)}scale={w}:{h},setsar=1,"
+        graph.append(f"[0:v]{_picture(clip)}scale={w}:{h},setsar=1,"
                      f"setpts=PTS-STARTPTS[pic]")
         graph.append(f"[bg][pic]overlay={left}:{top}:eof_action=repeat,format=yuv420p[v]")
         graph.append(f"[0:a:0]{_sound(clip, length)}[a]" if clip.sound else silence)
@@ -93,23 +136,33 @@ def segment_command(project, clip, length, out):
             "-t", f"{length:.6f}", "-progress", "pipe:1", "-nostats", out]
 
 
-def final_command(project, base, out, quality="normal"):
+def final_command(project, base, out, quality="normal", layers=None):
     """Поверх склеенной главной дорожки: наложения и дорожка звука."""
     wide, high = project.size
     total = project.duration()
     inputs, graph = ["-i", base], []
     video, mix, number = "0:v", ["[0:a]"], 1
-    for clip in project.on("over"):
+    for clip in [*project.on("over"), *project.on("text")]:  # надписи поверх всего
         w, h, left, top = place(clip, wide, high)
-        inputs += _input(clip, clip.dur)
-        graph.append(f"[{number}:v]fps={FPS},{tonemap(clip.hdr)}format=rgba,scale={w}:{h},"
-                     f"setsar=1,trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
-                     f"[o{number}]")
+        ready = (layers or {}).get(clip.id)  # анимированный слой уже нарисован во весь кадр
+        if ready:
+            left = top = 0
+            inputs += ["-i", ready]
+            graph.append(f"[{number}:v]format=rgba,setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
+                         f"[o{number}]")
+        else:
+            inputs += _input(clip, clip.dur)
+            graph.append(f"[{number}:v]{_picture(clip)}format=rgba,scale={w}:{h},"
+                         f"setsar=1,trim=0:{clip.dur:.6f},setpts=PTS-STARTPTS+{clip.start:.6f}/TB"
+                         f"[o{number}]")
         graph.append(f"[{video}][o{number}]overlay={left}:{top}:eof_action=pass:"
                      f"enable='between(t,{clip.start - .5 / FPS:.6f},"
                      f"{clip.end - .5 / FPS:.6f})'[v{number}]")
         video = f"v{number}"
         if clip.sound:
+            if ready:  # у нарисованного слоя звука нет: берём из исходника
+                number += 1
+                inputs += _input(clip, clip.dur)
             graph.append(f"[{number}:a:0]{_sound(clip, clip.dur)},"
                          f"adelay={round(clip.start * 1000)}:all=1[a{number}]")
             mix.append(f"[a{number}]")
@@ -157,8 +210,13 @@ def render(project, target, quality="normal", progress=lambda *_: None,
 
         for number, (clip, length) in enumerate(parts):
             name = f"s{number:05d}.mkv"
-            convert.run_ffmpeg(segment_command(project, clip, length, os.path.join(work, name)),
-                               length, report(length), cancelled)
+            out_part = os.path.join(work, name)
+            if animated(clip):
+                source, writer = frames_commands(project, clip, length, out_part, True)
+                frames.render(project, clip, length, source, writer, report(length), cancelled)
+            else:
+                convert.run_ffmpeg(segment_command(project, clip, length, out_part),
+                                   length, report(length), cancelled)
             names.append(name)
             done += length
         listing = os.path.join(work, "list.txt")
@@ -171,8 +229,15 @@ def render(project, target, quality="normal", progress=lambda *_: None,
                            lambda *_: None, cancelled)
         for name in names:  # черновики больше не нужны: не держим двойной объём
             os.remove(os.path.join(work, name))
+        layers = {}
+        for clip in [*project.on("over"), *project.on("text")]:
+            if animated(clip):
+                layers[clip.id] = os.path.join(work, f"layer{clip.id}.mov")
+                source, writer = frames_commands(project, clip, clip.dur, layers[clip.id], False)
+                frames.render(project, clip, clip.dur, source, writer, cancelled=cancelled,
+                              background=False)
         out = os.path.join(work, "out.mp4")
-        convert.run_ffmpeg(shorten(final_command(project, base, out, quality), work), total,
+        convert.run_ffmpeg(shorten(final_command(project, base, out, quality, layers), work), total,
                            report(total), cancelled)
         os.replace(out, target)
         progress(1.0)
