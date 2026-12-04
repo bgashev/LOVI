@@ -33,7 +33,7 @@ def main(target):
         server = "llama-server.exe" if sys.platform == "win32" else "llama-server"
         root = next((folder for folder, _, files in os.walk(unpacked) if server in files), None)
         if not root:
-            raise SystemExit("в выпуске нет llama-server")
+            raise SystemExit("llama-server not found in the release archive")
         os.makedirs(target, exist_ok=True)
         for item in sorted(os.listdir(root)):
             path = os.path.join(root, item)
@@ -48,7 +48,7 @@ def main(target):
                 shutil.copy2(os.path.join(system, item), os.path.join(target, item))
         else:
             os.chmod(os.path.join(target, server), 0o755)
-        print("движок:", sorted(os.listdir(target)))
+        print("engine:", ", ".join(sorted(os.listdir(target))).encode("ascii", "replace").decode())
 
 
 if __name__ == "__main__":
