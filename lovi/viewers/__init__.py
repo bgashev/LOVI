@@ -1,4 +1,4 @@
-"""Просмотрщики LOVI (ALFA): фото, видео и звук, PDF, CDR.
+"""Отдельные окна LOVI (ALFA): фото, видео и звук, PDF, CDR, архивы, торренты.
 
 Лёгкие отдельные окна, чтобы открывать ими файлы по умолчанию. Этот модуль не тянет Qt:
 его читает и запуск программы, и меню Проводника."""
@@ -12,11 +12,17 @@ KINDS = {
                ".opus", ".wma", ".aif", ".aiff"),
     "pdf": (".pdf",),
     "cdr": (".cdr", ".cdt", ".cmx"),
+    "archive": (".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz",
+                ".cbz", ".cbr", ".iso", ".cab"),
+    "torrent": (".torrent",),
 }
-TITLES = {"photo": "Фото", "player": "Плеер", "pdf": "PDF", "cdr": "CDR"}
+TITLES = {"photo": "Фото", "player": "Плеер", "pdf": "PDF", "cdr": "CDR", "archive": "Архив",
+          "torrent": "Торрент"}
 
 
 def kind_of(path):
+    if path.startswith("magnet:?"):
+        return "torrent"
     ext = os.path.splitext(path)[1].lower()
     return next((kind for kind, found in KINDS.items() if ext in found), None)
 
@@ -35,5 +41,5 @@ def open_viewer(host, kind, path=None):
         window = windows[kind] = module.Viewer(host)
     window.present()
     if path:
-        window.load(os.path.abspath(path))
+        window.load(path if path.startswith("magnet:") else os.path.abspath(path))
     return window

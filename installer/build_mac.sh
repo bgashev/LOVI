@@ -23,7 +23,7 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
@@ -58,6 +58,8 @@ for kind, extensions in viewers.KINDS.items():
         "CFBundleTypeName": f"LOVI {viewers.TITLES[kind]}",
         "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
         "CFBundleTypeExtensions": [e[1:] for e in extensions if e != ".ts"]})
+plist["CFBundleURLTypes"] = [{"CFBundleURLName": "magnet", "CFBundleURLSchemes": ["magnet"],
+                              "CFBundleTypeRole": "Viewer"}]
 with open(path, "wb") as file:
     plistlib.dump(plist, file)
 PY

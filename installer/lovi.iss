@@ -48,7 +48,7 @@ Name: "{autoprograms}\LOVI"; Filename: "{app}\LOVI.exe"; AppUserModelID: "bgashe
 Name: "{autodesktop}\LOVI"; Filename: "{app}\LOVI.exe"; AppUserModelID: "bgashev.lovi"; Tasks: desktopicon
 
 [Registry]
-; меню по правой кнопке; строки собирает lovi/shellmenu.py (registry_lines)
+; меню по правой кнопке и «Открыть с помощью»; строки собирает lovi/shellmenu.py (registry_lines)
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueData: "Конвертировать в LOVI"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.3gp\shell\LOVI.Convert"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
@@ -353,9 +353,72 @@ Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; Va
 Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
 Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
 Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Phone\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --phone ""%1"""
-; просмотрщики LOVI в «Открыть с помощью» (viewer_lines)
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.rar\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.7z\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tar\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.gz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tgz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bz2\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tbz2\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.xz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.txz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbz\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cbr\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueData: "Распаковать здесь (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\LOVI.Extract\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --extract ""%1"""
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueData: "В архив (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\*\shell\LOVI.Pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueData: "В архив (LOVI)"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --pack ""%1"""
 Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Просмотр фото, видео, музыки, PDF и макетов CorelDRAW"
+Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "LOVI"; ValueData: "Software\LOVI\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\LOVI.photo"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LOVI.photo\DefaultIcon"; ValueType: string; ValueData: "{app}\LOVI.exe,0"
@@ -451,6 +514,47 @@ Root: HKCU; Subkey: "Software\Classes\.cdt\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cdt"; ValueData: "LOVI.cdr"
 Root: HKCU; Subkey: "Software\Classes\.cmx\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cdr"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cmx"; ValueData: "LOVI.cdr"
+Root: HKCU; Subkey: "Software\Classes\LOVI.archive"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.archive\DefaultIcon"; ValueType: string; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.archive\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --view ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.rar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rar"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.7z\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".7z"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.tar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tar"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.gz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gz"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.tgz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tgz"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.bz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bz2"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.tbz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tbz2"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.xz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xz"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.txz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txz"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbz"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbr"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.iso\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".iso"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\.cab\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cab"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\LOVI.torrent"; ValueType: string; ValueData: "LOVI Торрент"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\DefaultIcon"; ValueType: string; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --view ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "LOVI.torrent"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".torrent"; ValueData: "LOVI.torrent"
+Root: HKCU; Subkey: "Software\Classes\LOVI.magnet"; ValueType: string; ValueData: "LOVI Торрент: magnet-ссылка"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.magnet"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\LOVI.magnet\DefaultIcon"; ValueType: string; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.magnet\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI.exe"" --view ""%1"""
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\URLAssociations"; ValueType: string; ValueName: "magnet"; ValueData: "LOVI.magnet"
 
 [Run]
 ; обычная установка: галочка «Запустить»

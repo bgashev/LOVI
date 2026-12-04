@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
+from PySide6.QtWidgets import (QMessageBox, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
@@ -360,7 +360,9 @@ class Window(QWidget):
         self.installing = False
         self.browser = self.logout_veil = None
         self.editor = None  # окно видеоредактора, так же
-        self.viewers, self.pending_view = {}, []  # окна просмотрщиков
+        self.viewers, self.pending_view = {}, []  # отдельные окна: просмотрщики, архив, торрент
+        self.packing = []
+        self.torrents = None  # движок торрентов, запускается по требованию
         self.grown = None  # размер окна до того, как оно подросло под большой инструмент
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
@@ -2541,6 +2543,8 @@ class Window(QWidget):
                 self.tray.status = self.work_status
                 self.tray.stop.connect(self.stop_all)
                 self.tray.shots.connect(self.set_shots)
+                self.tray.recording = self.recording
+                self.tray.record.connect(self.tray_record)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.tray.links.connect(self.set_links)
                 self.tray.set_links(bool(self.settings.get("links", True)))
@@ -2686,21 +2690,78 @@ class Window(QWidget):
         if not wanted:
             return self.wake()
         section, paths = wanted
-        if section == shellmenu.VIEW:
-            return self.view(paths)
+        if section in (shellmenu.VIEW, shellmenu.PACK, shellmenu.EXTRACT):
+            return self.view(paths, section)
         self.handed.setdefault(section, []).extend(paths)
         self.hand.start(HANDOVER)
 
-    def view(self, paths):
-        """Открыть файл в просмотрщике; главное окно не трогаем."""
+    def recording(self):
+        page = self.tools.pages.get("record")
+        return bool(page and page.state in ("wait", "rec"))
+
+    def tray_record(self):
+        """Из трея: идущую запись остановить, иначе показать окно записи с предпросмотром."""
+        if self.recording():
+            return self.tools.pages["record"].toggle()
+        self.wake()
+        self.skip_intro()
+        if self.gate:
+            return
+        self.close_drawer()
+        self.sheet.set_open(False)
+        self.phone_page.tuck()
+        if self.state != "home":
+            self.go_home()
+        self.open_target("record")
+
+    def start_torrents(self):
+        """Движок торрентов один на программу; None, если модуль не загрузился."""
+        if self.torrents is None:
+            try:
+                from .torrent.service import Service
+                self.torrents = Service(self)
+            except Exception:
+                return None
+            self.torrents.finished.connect(self.torrent_ready)
+        return self.torrents
+
+    def torrent_ready(self, name):
+        if self.tray:
+            self.tray.icon.showMessage("LOVI Торрент", f"Скачано: {name}")
+
+    def resume_torrents(self):
+        """С прошлого раза остались загрузки — продолжаем сами."""
+        try:
+            from .torrent.service import pending
+        except ImportError:
+            return
+        if pending() and not self.gate:
+            self.start_torrents()
+
+    def view(self, paths, section=shellmenu.VIEW):
+        """Открыть файл в своём окне; главное окно не трогаем."""
         if self.gate:  # сначала условия, файл подождёт
-            self.pending_view = list(paths)
+            self.pending_view.append((section, list(paths)))
             return self.wake()
+        if section == shellmenu.PACK:  # Проводник шлёт по одному: собираем пачку
+            self.packing.extend(paths)
+            if len(self.packing) == len(paths):
+                QTimer.singleShot(HANDOVER, self.pack_handed)
+            return
         for path in paths:
             kind = viewers.kind_of(path)
-            if kind:
-                stats.track("tool.view_" + ("photo" if kind == "photo" else kind))
+            if not kind:
+                continue
+            stats.track("tool.view_" + kind)
+            if section == shellmenu.EXTRACT and kind == "archive":
+                viewers.open_viewer(self, kind).unpack_now(path)
+            else:
                 viewers.open_viewer(self, kind, path)
+
+    def pack_handed(self):
+        paths, self.packing = self.packing, []
+        stats.track("tool.view_archive")
+        viewers.open_viewer(self, "archive").pack(sorted(dict.fromkeys(paths), key=natural))
 
     def close_viewers(self):
         """False, если какой-то просмотрщик не хочет закрываться (несохранённый PDF)."""
@@ -3109,9 +3170,9 @@ class Window(QWidget):
         gate.hide()
         gate.deleteLater()
         self.input.setFocus()
-        if self.pending_view:
-            paths, self.pending_view = self.pending_view, []
-            self.view(paths)
+        waiting, self.pending_view = self.pending_view, []
+        for section, paths in waiting:
+            self.view(paths, section)
         stats.flush_soon()
 
     # --- рамка окна -------------------------------------------------------
@@ -3749,9 +3810,16 @@ class Window(QWidget):
             self.hide()
             self.tray.hint()
             return
+        if (self.torrents and not self.quitting and not app.isSavingSession() and self.torrents.busy()
+                and QMessageBox.question(self, "Загрузки идут", "Торренты остановятся до следующего "
+                                         "запуска. Всё равно выйти?") != QMessageBox.Yes):
+            event.ignore()
+            return
         if not self.close_viewers():
             event.ignore()
             return
+        if self.torrents:
+            self.torrents.stop()
         self.phone_page.shut()
         self.tools.shutdown()
         if self.editor:
@@ -3909,17 +3977,24 @@ def run():
 
     sys.excepthook = count_crash
     window.start_stats()
-    viewing = bool(wanted) and wanted[0] == shellmenu.VIEW
+    viewing = bool(wanted) and wanted[0] in (shellmenu.VIEW, shellmenu.PACK, shellmenu.EXTRACT)
 
     def opened(path):  # на Mac файлы приходят событием, а не строкой запуска
         nonlocal viewing
-        if os.path.isfile(path):
+        if os.path.isfile(path) or path.startswith("magnet:"):
             section = shellmenu.VIEW if viewers.kind_of(path) else shellmenu.PHONE
             viewing = viewing or section == shellmenu.VIEW
             window.message(shellmenu.pack((section, [path])))
 
     app.on_file = opened
-    app.aboutToQuit.connect(lambda: [w.shutdown() for w in window.viewers.values()])
+    def leaving():
+        for view in window.viewers.values():
+            view.shutdown()
+        if window.torrents:
+            window.torrents.stop()
+
+    app.aboutToQuit.connect(leaving)
+    QTimer.singleShot(3000, window.resume_torrents)
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())

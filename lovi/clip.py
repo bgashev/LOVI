@@ -114,7 +114,7 @@ class App(QApplication):
 
     def event(self, event):
         if event.type() == QEvent.FileOpen and self.on_file:
-            self.on_file(event.file())
+            self.on_file(event.file() or event.url().toString())  # magnet приходит ссылкой
         if event.type() == QEvent.Quit and self.on_quit:
             self.on_quit()
         return super().event(event)
@@ -159,6 +159,7 @@ class Tray(QObject):
     links = Signal(bool)      # ловить ли ссылки
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
+    record = Signal()         # открыть запись экрана или остановить идущую
 
     def __init__(self, icon, parent=None):
         super().__init__(parent)
@@ -184,6 +185,8 @@ class Tray(QObject):
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
         add(f"Открыть {NAME}", self.show_window.emit)
+        self.recording = lambda: False  # идёт ли запись; задаёт окно программы
+        self.record_action = add("Запись экрана…", self.record.emit)
         self.catching = self.linking = True
         self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
         self.link_action = add("", lambda: self.set_links(not self.linking, True))
@@ -221,6 +224,8 @@ class Tray(QObject):
         return f"{NAME} ловит ссылки из буфера" if self.linking else f"{NAME} в трее"
 
     def refresh(self):
+        self.record_action.setText("■  Остановить запись" if self.recording()
+                                   else "Запись экрана…")
         state = self.status()
         for item in (self.row_action, self.stop_action, self.line):
             item.setVisible(state is not None)

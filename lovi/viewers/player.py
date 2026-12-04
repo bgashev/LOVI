@@ -19,6 +19,7 @@ from ..toolparts import painter
 from ..widgets import T, button, label, round_menu
 from . import KINDS
 from .base import ViewerWindow
+from .eqpanel import EqPanel, Pipe
 
 AUDIO = (".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma", ".aif", ".aiff")
 RATES = (.5, .75, 1.0, 1.25, 1.5, 2.0)
@@ -214,7 +215,19 @@ class Viewer(ViewerWindow):
         row.addWidget(self.volume)
         row.addWidget(IconButton("full", "Во весь экран", "F", self.toggle_full))
         box.addLayout(row)
+        self.pipe = Pipe(self.player, self.audio)
+        saved = self.memory.get("eq")
+        self.eq = EqPanel(saved if isinstance(saved, list) and len(saved) == 7 and
+                          all(isinstance(g, (int, float)) for g in saved) else (0,) * 7)
+        self.eq.changed.connect(self.apply_eq)
+        self.eq.hide()
+        holder = QVBoxLayout()
+        holder.setContentsMargins(14, 0, 14, 0)
+        holder.addWidget(self.eq)
+        self.root.addLayout(holder)
         self.root.addWidget(self.panel)
+        self.volume.valueChanged.connect(lambda _: self.pipe.volume())
+        self.action("eq", "Эквалайзер", "E", self.toggle_eq)
         self.action("camera", "Кадр в PNG", "C", self.snapshot)
         self.action("list", "Дорожки", "", self.tracks_menu)
 
@@ -231,7 +244,7 @@ class Viewer(ViewerWindow):
         self.idle, self.pointer = time.monotonic(), None
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.hide_panel)
-        for keys, slot in (("Space", self.toggle), ("K", self.toggle),
+        for keys, slot in (("E", self.toggle_eq), ("Space", self.toggle), ("K", self.toggle),
                            ("Left", lambda: self.jump(-5)), ("Right", lambda: self.jump(5)),
                            ("J", lambda: self.jump(-10)), ("Shift+Right", lambda: self.jump(30)),
                            ("Shift+Left", lambda: self.jump(-30)),
@@ -255,6 +268,8 @@ class Viewer(ViewerWindow):
         self.wave.setFixedHeight(64 if sound else 30)
         self.resume_at = self.memory.get("places", {}).get(path, 0)
         self.player.setSource(QUrl.fromLocalFile(path))
+        self.pipe.clear()
+        self.apply_eq(tuple(self.eq.gains))
         self.player.play()
         if sound:
             threading.Thread(target=self.make_wave, args=(path,), daemon=True).start()
@@ -322,6 +337,24 @@ class Viewer(ViewerWindow):
         except OSError:
             pass
 
+    # --- эквалайзер -------------------------------------------------------------
+    def toggle_eq(self):
+        self.eq.setVisible(not self.eq.isVisible())
+
+    def apply_eq(self, gains):
+        """Ровный эквалайзер или другая скорость — звук идёт обычным путём, без обработки."""
+        self.pipe.eq.set(gains)
+        self.memory["eq"] = list(gains)
+        wanted = not self.pipe.eq.flat and abs(self.player.playbackRate() - 1) < .01
+        self.eq.note = ""
+        if not wanted:
+            self.pipe.stop()
+            if not self.pipe.eq.flat:
+                self.eq.note = "Работает только на скорости 1×"
+        elif not self.pipe.start():
+            self.eq.note = "Звуковая карта не поддерживает эквалайзер"
+        self.eq.update()
+
     # --- управление ------------------------------------------------------------
     def toggle(self):
         if not self.path:
@@ -333,6 +366,8 @@ class Viewer(ViewerWindow):
 
     def state_changed(self, state):
         playing = state == QMediaPlayer.PlayingState
+        if not playing:
+            self.pipe.clear()
         self.play_button.icon_name = "pause" if playing else "play"
         self.play_button.update()
         self.record.spin.start() if playing else self.record.spin.stop()
@@ -345,9 +380,11 @@ class Viewer(ViewerWindow):
         self.time.setText(f"{clock(at / 1000)} / {clock(length / 1000)}")
 
     def seek_share(self, share):
+        self.pipe.clear()
         self.player.setPosition(round(share * self.player.duration()))
 
     def jump(self, seconds):
+        self.pipe.clear()
         at = self.player.position() + int(seconds * 1000)
         self.player.setPosition(max(0, min(self.player.duration(), at)))
 
@@ -362,6 +399,7 @@ class Viewer(ViewerWindow):
 
     def toggle_mute(self):
         self.audio.setMuted(not self.audio.isMuted())
+        self.pipe.volume()
         self.mute_button.icon_name = "mute" if self.audio.isMuted() else "volume"
         self.mute_button.update()
 
@@ -373,6 +411,7 @@ class Viewer(ViewerWindow):
     def set_rate(self, rate):
         self.player.setPlaybackRate(rate)
         self.rate_button.setText(f"{rate:g}×")
+        self.apply_eq(tuple(self.eq.gains))
 
     def rate_step(self, by):
         now = min(range(len(RATES)), key=lambda i: abs(RATES[i] - self.player.playbackRate()))
@@ -426,6 +465,8 @@ class Viewer(ViewerWindow):
     def full_changed(self, full):
         super().full_changed(full)
         self.panel.setVisible(True)
+        if full:
+            self.eq.hide()
         self.unsetCursor()
         if full:
             self.idle = time.monotonic()
@@ -464,6 +505,7 @@ class Viewer(ViewerWindow):
 
     def shutdown(self):
         self.remember()
+        self.pipe.stop()
         self.player.stop()
         self.player.setSource(QUrl())  # отпустить файл: на Windows иначе не удалить
         self.path = None

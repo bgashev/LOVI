@@ -11,7 +11,9 @@ from . import convert, pdfmaker, viewers
 
 PHONE = 3  # не раздел окна: открывается «Мост»
 VIEW = 4  # открыть в просмотрщике: главное окно не нужно
-FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW}  # номера разделов
+PACK, EXTRACT = 5, 6  # «В архив» и «Распаковать здесь»
+FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW,  # номера разделов
+         "--pack": PACK, "--extract": EXTRACT}
 VERBS = (("LOVI.Convert", "--convert", "Конвертировать в LOVI"),
          ("LOVI.Compress", "--compress", "Сжать в LOVI"))
 
@@ -23,11 +25,19 @@ def extensions(flag):
     return sorted(set(both))
 
 
+def takes(section, path):
+    """Что можно передать разделу: файл, папку (в архив) или magnet-ссылку (посмотреть)."""
+    if section == VIEW and path.startswith("magnet:?"):
+        return True
+    return os.path.isfile(path) or (section == PACK and os.path.isdir(path))
+
+
 def request(argv):
     """(раздел, [пути]) из командной строки или None."""
     for number, word in enumerate(argv[1:], 1):
         if word in FLAGS:
-            paths = [os.path.abspath(p) for p in argv[number + 1:] if os.path.isfile(p)]
+            paths = [p if p.startswith("magnet:") else os.path.abspath(p)
+                     for p in argv[number + 1:] if takes(FLAGS[word], p)]
             return (FLAGS[word], paths) if paths else None
     return None
 
@@ -43,7 +53,7 @@ def unpack(data):
     try:
         message = json.loads(data.decode("utf-8"))
         section = int(message["section"])
-        paths = [p for p in message["paths"] if isinstance(p, str) and os.path.isfile(p)]
+        paths = [p for p in message["paths"] if isinstance(p, str) and takes(section, p)]
     except (ValueError, KeyError, TypeError):
         return None
     return (section, paths) if section in FLAGS.values() and paths else None
@@ -79,7 +89,7 @@ def viewer_lines():
     capabilities = "Software\\LOVI\\Capabilities"
     lines = [value(capabilities, "ApplicationName", "LOVI", "uninsdeletekey"),
              value(capabilities, "ApplicationDescription",
-                   "Просмотр фото, видео, музыки, PDF и макетов CorelDRAW"),
+                   "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"),
              value("Software\\RegisteredApplications", "LOVI", capabilities, "uninsdeletevalue")]
     for kind in viewers.KINDS:
         progid = f"LOVI.{kind}"
@@ -92,6 +102,25 @@ def viewer_lines():
             lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
                             "uninsdeletevalue"),
                       value(capabilities + "\\FileAssociations", ext, progid)]
+    # magnet-ссылки: предлагаемся, но чужую программу не вытесняем
+    key = "Software\\Classes\\LOVI.magnet"
+    lines += [value(key, "", "LOVI Торрент: magnet-ссылка", "uninsdeletekey"),
+              value(key, "URL Protocol", ""),
+              value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
+              value(key + "\\shell\\open\\command", "", '""{app}\\LOVI.exe"" --view ""%1""'),
+              value(capabilities + "\\URLAssociations", "magnet", "LOVI.magnet")]
+    return lines
+
+
+def archive_lines():
+    """«Распаковать здесь» на архивах, «В архив» на любых файлах и папках."""
+    lines = []
+    for ext in viewers.KINDS["archive"]:
+        key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\LOVI.Extract"
+        lines += entry(key, "--extract", "Распаковать здесь (LOVI)")
+    for where in ("*", "Directory"):
+        key = f"Software\\Classes\\{where}\\shell\\LOVI.Pack"
+        lines += entry(key, "--pack", "В архив (LOVI)")
     return lines
 
 
@@ -103,4 +132,4 @@ def registry_lines():
             key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
             lines += entry(key, flag, title)
     key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # «Мосту» годится любой файл
-    return lines + entry(key, "--phone", "Отправить через LOVI Studio") + viewer_lines()
+    return lines + entry(key, "--phone", "Отправить через LOVI Studio") + archive_lines() + viewer_lines()

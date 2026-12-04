@@ -82,7 +82,7 @@ class Segment:
         source, filters = video_input(options)
         filters = [*filters, "crop=trunc(iw/2)*2:trunc(ih/2)*2"]
         command = [engine.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y",
-                   "-thread_queue_size", "256", *source, "-vf", ",".join(filters),
+                   *source, "-vf", ",".join(filters),
                    "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "22",
                    "-pix_fmt", "yuv420p", "-r", str(options["fps"])]
         if self.mac_mic:

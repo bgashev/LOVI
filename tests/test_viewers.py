@@ -85,6 +85,26 @@ class Cdr(unittest.TestCase):
         self.assertEqual(cdrfile.read(self.path(short))["images"], [])
 
 
+class Eq(unittest.TestCase):
+    def level(self, gains, frequency):
+        import numpy as np
+        from lovi.viewers.eqdsp import Equalizer
+        eq = Equalizer(48000)
+        eq.set(gains)
+        wave = (.1 * np.sin(2 * np.pi * frequency * np.arange(48000) / 48000)).astype(np.float32)
+        sound = np.stack([wave, wave], 1)
+        out = np.concatenate([eq.process(sound[i:i + 1254]) for i in range(0, 48000, 1254)])
+        self.assertEqual(out.shape, sound.shape)
+        self.assertLess(np.abs(np.diff(out[8000:, 0])).max(), .5)  # без щелчков на стыках
+        return 20 * np.log10(np.sqrt((out[8000:, 0] ** 2).mean()) / np.sqrt((wave ** 2).mean()))
+
+    def test_flat_keeps_level_and_bands_work(self):
+        self.assertAlmostEqual(self.level((0,) * 7, 1000), 0, delta=.2)
+        self.assertAlmostEqual(self.level((0, 0, 0, -12, 0, 0, 0), 1000), -12, delta=1.5)
+        bass = (12, 0, 0, 0, 0, 0, 0)  # с запасом от перегруза: подъём 12 − 7,2
+        self.assertAlmostEqual(self.level(bass, 60) - self.level(bass, 6000), 12, delta=2.5)
+
+
 class Pdf(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

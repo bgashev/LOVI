@@ -1,0 +1,461 @@
+"""Архивы без Qt: посмотреть, распаковать, проверить и создать.
+
+ZIP (в том числе с паролем), 7z, TAR и сжатые одиночные файлы читаем сами; RAR, ISO и CAB —
+системным bsdtar (есть в Windows 10+ и macOS). Распаковка всегда идёт во временную папку
+рядом с целью: чужие файлы не перетираются, пути наружу не выходят, ссылки не создаются."""
+import bz2
+import gzip
+import lzma
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+
+CHUNK = 1 << 20
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+TAR_ENDS = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
+SINGLE = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
+SYSTEM = (".rar", ".cbr", ".iso", ".cab")
+FORMATS = {"zip": ".zip", "7z": ".7z", "targz": ".tar.gz"}
+
+
+class ArcError(Exception):
+    pass
+
+
+class NeedPassword(ArcError):
+    pass
+
+
+class Cancelled(ArcError):
+    pass
+
+
+class Entry:
+    def __init__(self, name, size=0, packed=None, folder=False, when="", raw=None, locked=False):
+        self.name, self.size, self.packed = name, size, packed
+        self.folder, self.when, self.raw, self.locked = folder, when, raw or name, locked
+
+
+def kind(path):
+    low = path.lower()
+    if low.endswith(TAR_ENDS):
+        return "tar"
+    ext = os.path.splitext(low)[1]
+    if ext in (".zip", ".cbz"):
+        return "zip"
+    if ext == ".7z":
+        return "7z"
+    if ext in SYSTEM:
+        return "system"
+    if ext in SINGLE:
+        return "single"
+    with open(path, "rb") as file:
+        head = file.read(8)
+    if head.startswith(b"PK"):
+        return "zip"
+    if head.startswith(b"7z\xbc\xaf"):
+        return "7z"
+    if head.startswith(b"Rar!"):
+        return "system"
+    raise ArcError("это не архив, который я знаю")
+
+
+def stem(path):
+    name = os.path.basename(path)
+    for end in sorted(TAR_ENDS, key=len, reverse=True):
+        if name.lower().endswith(end):
+            return name[:-len(end)] or "архив"
+    return os.path.splitext(name)[0] or "архив"
+
+
+def safe(name):
+    """Путь внутри архива → безопасный относительный, None если лезет наружу."""
+    parts = []
+    for part in name.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." or (not parts and re.fullmatch(r"[A-Za-z]:", part)):
+            return None
+        part = re.sub(r'[<>:"|?*\x00-\x1f]', "_", part)
+        if os.name == "nt":
+            part = part.rstrip(" .") or "_"
+            if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", part):
+                part = "_" + part
+        parts.append(part)
+    return "/".join(parts) or None
+
+
+def free_name(path):
+    """«имя (2).ext», если имя занято."""
+    if not os.path.lexists(path):
+        return path
+    folder, name = os.path.split(path)
+    base, ext = (name, "") if os.path.isdir(path) else os.path.splitext(name)
+    if base.lower().endswith(".tar"):
+        base, ext = base[:-4], base[-4:] + ext
+    number = 2
+    while os.path.lexists(os.path.join(folder, f"{base} ({number}){ext}")):
+        number += 1
+    return os.path.join(folder, f"{base} ({number}){ext}")
+
+
+def _russian(info):
+    """Старые архиваторы Windows пишут русские имена в cp866 без пометки: чиним кракозябры."""
+    if info.flag_bits & 0x800:
+        return info.filename
+    try:
+        fixed = info.filename.encode("cp437").decode("cp866")
+    except (UnicodeError, ValueError):
+        return info.filename
+    return fixed if re.search("[а-яА-ЯёЁ]{2}", fixed) else info.filename
+
+
+def _zip(path, password=""):
+    try:
+        import pyzipper
+        box = pyzipper.AESZipFile(path)
+    except ImportError:
+        box = zipfile.ZipFile(path)
+    if password:
+        box.setpassword(password.encode("utf-8"))
+    return box
+
+
+def system_tar():
+    if sys.platform == "win32":
+        own = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
+        return own if os.path.isfile(own) else None
+    return shutil.which("bsdtar")
+
+
+def _bsdtar(args, timeout=3600):
+    tool = system_tar()
+    if not tool:
+        raise ArcError("в этой системе нечем открыть такой архив")
+    env = dict(os.environ, LC_ALL="C.UTF-8" if sys.platform != "darwin" else "en_US.UTF-8")
+    ran = subprocess.run([tool, *args], capture_output=True, creationflags=NO_WINDOW, env=env,
+                         timeout=timeout, stdin=subprocess.DEVNULL)
+    if ran.returncode:
+        text = ran.stderr.decode("utf-8", "replace")
+        if re.search("(?i)passphrase|password|encrypt", text):
+            raise ArcError("RAR с паролем эта версия открыть не умеет")
+        raise ArcError("архив не читается: " + (text.strip().splitlines() or ["?"])[-1][:100])
+    out = ran.stdout
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        return out.decode("mbcs" if os.name == "nt" else "utf-8", "replace")
+
+
+def _needs_7z(path, password):
+    import py7zr
+    try:
+        with py7zr.SevenZipFile(path, password=password or None) as box:
+            if box.needs_password() and not password:
+                raise NeedPassword("нужен пароль")
+            return [Entry(i.filename, i.uncompressed or 0, i.compressed, i.is_directory,
+                          i.creationtime.strftime("%d.%m.%Y %H:%M") if i.creationtime else "",
+                          locked=box.needs_password()) for i in box.list()]
+    except NeedPassword:
+        raise
+    except py7zr.exceptions.PasswordRequired as error:
+        raise NeedPassword("нужен пароль") from error
+    except Exception as error:
+        if password:
+            raise NeedPassword("пароль не подошёл") from error
+        raise ArcError("архив повреждён") from error
+
+
+def entries(path, password=""):
+    what = kind(path)
+    try:
+        if what == "zip":
+            with _zip(path) as box:
+                return [Entry(_russian(i), i.file_size, i.compress_size, i.is_dir(),
+                              f"{i.date_time[2]:02d}.{i.date_time[1]:02d}."
+                              f"{i.date_time[0]} {i.date_time[3]:02d}:{i.date_time[4]:02d}",
+                              i.filename, bool(i.flag_bits & 1)) for i in box.infolist()]
+        if what == "7z":
+            return _needs_7z(path, password)
+        if what == "tar":
+            with tarfile.open(path) as box:
+                return [Entry(m.name, m.size, None, m.isdir(),
+                              time.strftime("%d.%m.%Y %H:%M", time.localtime(m.mtime)))
+                        for m in box.getmembers() if m.isfile() or m.isdir()]
+        if what == "single":
+            name = os.path.splitext(os.path.basename(path))[0]
+            return [Entry(name, 0, os.path.getsize(path))]
+        found = []
+        for line in _bsdtar(["-tvf", path], 600).splitlines():
+            # -rw-r--r--  0 user group  123 Jan  1 12:00 имя
+            match = re.match(r"([-dlh])\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\w{3}\s+\d+\s+[\d:]+)\s(.*)",
+                             line)
+            if match and match.group(1) in "-d":
+                found.append(Entry(match.group(4).rstrip("/"), int(match.group(2)), None,
+                                   match.group(1) == "d", match.group(3)))
+        return found
+    except ArcError:
+        raise
+    except Exception as error:  # у каждого формата свои ошибки повреждения
+        raise ArcError("архив повреждён или не читается") from error
+
+
+def _chosen(found, names):
+    """Выбранные записи; папка берётся вместе со всем внутри."""
+    if names is None:
+        return found
+    wanted = [n.rstrip("/") for n in names]
+    return [e for e in found if any(e.name.rstrip("/") == n or e.name.startswith(n + "/")
+                                    for n in wanted)]
+
+
+class _Meter:
+    def __init__(self, total, progress, cancel):
+        self.total, self.done, self.report, self.cancel = max(1, total), 0, progress, cancel
+
+    def add(self, size):
+        if self.cancel is not None and self.cancel.is_set():
+            raise Cancelled("остановлено")
+        self.done += size
+        if self.report:
+            self.report(min(1.0, self.done / self.total))
+
+    def pour(self, source, target):
+        while True:
+            block = source.read(CHUNK)
+            if not block:
+                return
+            target.write(block)
+            self.add(len(block))
+
+
+def _unpack_into(path, folder, found, password, meter, everything):
+    """Распаковать записи found в пустую папку folder."""
+    what = kind(path)
+
+    def place(entry):
+        name = safe(entry.name)
+        if name is None:
+            return None
+        target = os.path.join(folder, *name.split("/"))
+        if entry.folder:
+            os.makedirs(target, exist_ok=True)
+            return None
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        return free_name(target)
+
+    if what == "zip":
+        with _zip(path, password) as box:
+            for entry in found:
+                target = place(entry)
+                if target is None:
+                    continue
+                if entry.locked and not password:
+                    raise NeedPassword("нужен пароль")
+                try:
+                    with box.open(entry.raw) as source, open(target, "wb") as out:
+                        meter.pour(source, out)
+                except RuntimeError as error:  # неверный пароль ZIP
+                    raise NeedPassword("пароль не подошёл") from error
+                except zipfile.BadZipFile as error:
+                    if entry.locked:
+                        raise NeedPassword("пароль не подошёл") from error
+                    raise
+    elif what == "7z":
+        import py7zr
+        bad = [e for e in found if safe(e.name) is None]
+        targets = [e.name for e in found if e not in bad]
+        try:
+            with py7zr.SevenZipFile(path, password=password or None) as box:
+                if box.needs_password() and not password:
+                    raise NeedPassword("нужен пароль")
+                if everything and not bad:
+                    box.extractall(folder)
+                else:
+                    box.extract(folder, targets=targets)
+        except ArcError:
+            raise
+        except Exception as error:
+            if password:
+                raise NeedPassword("пароль не подошёл") from error
+            raise ArcError("архив повреждён") from error
+        meter.add(meter.total)
+    elif what == "tar":
+        wanted = {e.name for e in found}
+        with tarfile.open(path) as box:
+            for member in box:
+                if member.name not in wanted or not (member.isfile() or member.isdir()):
+                    continue
+                target = place(Entry(member.name, folder=member.isdir()))
+                if target:
+                    with box.extractfile(member) as source, open(target, "wb") as out:
+                        meter.pour(source, out)
+    elif what == "single":
+        target = place(found[0])
+        with SINGLE[os.path.splitext(path.lower())[1]](path, "rb") as source, \
+                open(target, "wb") as out:
+            meter.pour(source, out)
+    else:
+        args = ["-xf", path, "-C", folder]
+        if not everything:
+            args += [re.sub(r"([\[\]*?\\])", r"\\\1", e.name) for e in found if not e.folder]
+        _bsdtar(args)
+        meter.add(meter.total)
+    for root, folders, files in os.walk(folder):  # ссылки наружу не оставляем
+        for name in [*folders, *files]:
+            if os.path.islink(os.path.join(root, name)):
+                os.remove(os.path.join(root, name))
+
+
+def extract(path, destination, names=None, password="", progress=None, cancel=None):
+    """Распаковать в папку destination. Возвращает, что показать человеку (файл или папку).
+
+    Одна вещь внутри кладётся прямо в destination, несколько — в папку с именем архива."""
+    found = entries(path, password)
+    chosen = _chosen(found, names)
+    if not chosen:
+        raise ArcError("распаковывать нечего")
+    total = sum(e.size for e in chosen)
+    os.makedirs(destination, exist_ok=True)
+    if total > shutil.disk_usage(destination).free:
+        raise ArcError("на диске не хватит места")
+    staging = tempfile.mkdtemp(prefix=".lovi-unpack-", dir=destination)
+    try:
+        meter = _Meter(total or os.path.getsize(path), progress, cancel)
+        try:
+            _unpack_into(path, staging, chosen, password, meter, names is None)
+        except ArcError:
+            raise
+        except OSError as error:
+            raise ArcError(f"не получилось записать: {error.strerror or error}") from error
+        except Exception as error:
+            raise ArcError("архив повреждён") from error
+        meter.add(0)
+        top = os.listdir(staging)
+        if not top:
+            raise ArcError("внутри не оказалось файлов, которые можно распаковать")
+        if len(top) == 1:
+            target = free_name(os.path.join(destination, top[0]))
+            os.replace(os.path.join(staging, top[0]), target)
+        else:
+            target = free_name(os.path.join(destination, stem(path)))
+            os.replace(staging, target)
+        return target
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def test(path, password="", progress=None, cancel=None):
+    """Проверить целостность: распаковать во временную папку и выбросить."""
+    folder = tempfile.mkdtemp(prefix="lovi-check-")
+    try:
+        extract(path, folder, None, password, progress, cancel)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def gather(sources):
+    """[(путь на диске, имя в архиве, размер)] для файлов и папок; пустые папки тоже."""
+    found, taken = [], set()
+    for source in sources:
+        source = os.path.abspath(source)
+        base = os.path.basename(source.rstrip("/\\")) or "диск"
+        top, number = base, 2
+        while top.casefold() in taken:
+            name, ext = os.path.splitext(base)
+            top, number = f"{name} ({number}){ext}", number + 1
+        taken.add(top.casefold())
+        if os.path.isfile(source):
+            found.append((source, top, os.path.getsize(source)))
+            continue
+        for root, folders, files in os.walk(source):
+            inner = os.path.relpath(root, source).replace("\\", "/")
+            prefix = top if inner == "." else f"{top}/{inner}"
+            folders.sort()
+            if not files and not folders:
+                found.append((root, prefix + "/", 0))
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                if os.path.isfile(full) and not os.path.islink(full):
+                    found.append((full, f"{prefix}/{name}", os.path.getsize(full)))
+    return found
+
+
+def create(sources, target, fmt="zip", level=5, password="", progress=None, cancel=None):
+    """Создать архив; возвращает путь. level 0..9. Пароль: ZIP (AES-256) и 7z."""
+    items = gather(sources)
+    if not items:
+        raise ArcError("класть в архив нечего")
+    if password and fmt == "targz":
+        raise ArcError("TAR.GZ не умеет пароль: выбери ZIP или 7z")
+    target = free_name(target)
+    part = target + ".part"
+    items = [i for i in items if os.path.abspath(i[0]) not in (target, part)]
+    meter = _Meter(sum(i[2] for i in items), progress, cancel)
+
+    try:
+        if fmt == "zip":
+            how = zipfile.ZIP_STORED if level == 0 else zipfile.ZIP_DEFLATED
+            if password:
+                import pyzipper
+                box = pyzipper.AESZipFile(part, "w", compression=how, compresslevel=level or None,
+                                          encryption=pyzipper.WZ_AES)
+                box.setpassword(password.encode("utf-8"))
+            else:
+                box = zipfile.ZipFile(part, "w", how, compresslevel=level or None)
+            with box:
+                for full, name, size in items:
+                    if name.endswith("/"):
+                        box.writestr(name, b"")
+                        continue
+                    if password:
+                        info = box.zipinfo_cls.from_file(full, name)
+                    else:
+                        info = zipfile.ZipInfo.from_file(full, name)
+                    info.compress_type = how
+                    if not password:
+                        info._compresslevel = level or None
+                    with open(full, "rb") as source, box.open(info, "w", force_zip64=True) as out:
+                        meter.pour(source, out)
+        elif fmt == "7z":
+            import py7zr
+            filters = [{"id": py7zr.FILTER_LZMA2, "preset": level}] if level else \
+                [{"id": py7zr.FILTER_COPY}]
+            if password:
+                filters.append({"id": py7zr.FILTER_CRYPTO_AES256_SHA256})
+            with py7zr.SevenZipFile(part, "w", filters=filters, password=password or None,
+                                    header_encryption=bool(password)) as box:
+                for full, name, size in items:
+                    meter.add(0)
+                    box.write(full, name.rstrip("/"))
+                    meter.add(size)
+        else:
+            with tarfile.open(part, "w:gz", compresslevel=level) as box:
+                for full, name, size in items:
+                    info = box.gettarinfo(full, name.rstrip("/"))
+                    if info.isfile():
+                        with open(full, "rb") as source:
+                            box.addfile(info, _Counted(source, meter))
+                    else:
+                        box.addfile(info)
+        os.replace(part, target)
+        return target
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+class _Counted:
+    def __init__(self, source, meter):
+        self.source, self.meter = source, meter
+
+    def read(self, size=-1):
+        block = self.source.read(size)
+        self.meter.add(len(block))
+        return block

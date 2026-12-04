@@ -16,6 +16,7 @@ from . import KINDS, TITLES, kind_of
 RADIUS, TOP = 20, 52
 
 ICONS.update({
+    "eq": '<path d="M5 4v16M12 4v16M19 4v16M3 15h4M10 8h4M17 13h4"/>',
     "prev": '<path d="M15 5l-7 7 7 7"/>',
     "next": '<path d="M9 5l7 7-7 7"/>',
     "zoom_in": '<circle cx="11" cy="11" r="7"/><path d="M16 16l5 5M8 11h6M11 8v6"/>',
