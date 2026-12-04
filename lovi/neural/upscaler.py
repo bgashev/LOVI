@@ -1,0 +1,144 @@
+"""Три нейросети увеличения и аккуратная обработка по плиткам без швов."""
+import os
+import threading
+import urllib.request
+
+import numpy as np
+
+from .. import store, toolwork
+from . import onnxbuild
+
+_RELEASE = "https://github.com/xinntao/Real-ESRGAN/releases/download/"
+SCALE = 4  # все три сети увеличивают вчетверо; ×2 получается уменьшением результата
+LIMIT = 120_000_000  # больше стольких пикселей на выходе не делаем: не хватит памяти
+
+MODELS = {
+    "photo": dict(
+        title="Фото: максимум деталей", note="кожа, ткань, пейзаж · медленно",
+        credit="Real-ESRGAN x4plus", build=onnxbuild.rrdb, tile=160,
+        url=_RELEASE + "v0.1.0/RealESRGAN_x4plus.pth", name="RealESRGAN_x4plus", size=67040989,
+        sha="4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"),
+    "fast": dict(
+        title="Быстро: обычные фото", note="снимки из мессенджеров · быстрее всех",
+        credit="Real-ESRGAN general x4v3", build=onnxbuild.compact, tile=256,
+        url=_RELEASE + "v0.2.5.0/realesr-general-x4v3.pth", name="realesr-general-x4v3",
+        size=4885111, sha="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"),
+    "art": dict(
+        title="Рисунок и логотипы", note="чистые линии и заливки",
+        credit="Real-ESRGAN x4plus anime 6B", build=onnxbuild.rrdb, tile=192,
+        url=_RELEASE + "v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+        name="RealESRGAN_x4plus_anime_6B", size=17938799,
+        sha="f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da"),
+}
+OVERLAP = 12
+_lock = threading.Lock()
+_open = {}  # одна открытая сеть: переключение моделей не копит память
+
+
+def folder():
+    return store.data_dir() / "models"
+
+
+def ready(key):
+    return (folder() / (MODELS[key]["name"] + ".onnx")).exists()
+
+
+def prepare(key, progress=lambda *_: None, cancelled=lambda: False, opener=None):
+    """Скачать веса (с проверкой отпечатка) и один раз собрать из них ONNX."""
+    model = MODELS[key]
+    target = folder() / (model["name"] + ".onnx")
+    with _lock:
+        if target.exists():
+            return target
+        source = model["name"] + ".pth"
+        toolwork.download(model["url"], source, model["size"], model["sha"],
+                          lambda s: progress(s, "Качаю нейросеть"), cancelled, opener)
+        progress(1.0, "Собираю нейросеть")
+        try:
+            data = model["build"](onnxbuild.read_pth(folder() / source))
+            part = target.with_suffix(f".{os.getpid()}.part")
+            part.write_bytes(data)
+            os.replace(part, target)
+        except Exception as problem:
+            raise toolwork.Failed("не получилось собрать нейросеть: " + str(problem)[:100]) from None
+        (folder() / source).unlink(missing_ok=True)
+    return target
+
+
+def session(key):
+    if key not in _open:
+        _open.clear()
+        _open[key] = toolwork.open_net(MODELS[key]["name"] + ".onnx")
+    return _open[key]
+
+
+def tiles(length, size, overlap=OVERLAP):
+    """Начала плиток вдоль стороны: соседние перекрываются, последняя прижата к краю."""
+    if length <= size:
+        return [0]
+    step = size - overlap * 2
+    starts = list(range(0, length - size, step))
+    return starts + [length - size]
+
+
+def feather(size, left, right, ramp):
+    """Вес пикселей плитки вдоль стороны: к внутренним краям плавно сходит на нет."""
+    weight = np.ones(size, np.float32)
+    if ramp:
+        slope = (np.arange(ramp, dtype=np.float32) + 1) / (ramp + 1)
+        if left:
+            weight[:ramp] = slope
+        if right:
+            weight[-ramp:] *= slope[::-1]
+    return weight
+
+
+def enlarge(rgb, run, tile, progress=lambda *_: None, cancelled=lambda: False, scale=SCALE):
+    """rgb — uint8 (h, w, 3). Плитки с перекрытием складываются с плавным переходом."""
+    high, wide = rgb.shape[:2]
+    tall, broad = min(tile, high), min(tile, wide)
+    rows, cols = tiles(high, tall), tiles(wide, broad)
+    out = np.zeros((high * scale, wide * scale, 3), np.float32)
+    weight = np.zeros((high * scale, wide * scale, 1), np.float32)
+    ramp, total, done = OVERLAP * scale, len(rows) * len(cols), 0
+    for y in rows:
+        for x in cols:
+            if cancelled():
+                raise toolwork.Cancelled()
+            piece = rgb[y:y + tall, x:x + broad].astype(np.float32).transpose(2, 0, 1)[None] / 255
+            made = np.clip(run(piece)[0].transpose(1, 2, 0), 0, 1)
+            # по самому краю плитки сеть видит меньше контекста: этот кант почти не берём
+            wy = feather(tall * scale, y > 0, y + tall < high, ramp)
+            wx = feather(broad * scale, x > 0, x + broad < wide, ramp)
+            mix = (wy[:, None] * wx[None, :])[..., None]
+            where = (slice(y * scale, (y + tall) * scale), slice(x * scale, (x + broad) * scale))
+            out[where] += made * mix
+            weight[where] += mix
+            done += 1
+            progress(done / total)
+    out /= weight
+    return (out * 255 + .5).astype(np.uint8)
+
+
+def run_net(key):
+    net = session(key)
+    name = net.get_inputs()[0].name
+    return lambda piece: net.run(None, {name: piece})[0]
+
+
+def upscale(image, key, factor, progress=lambda *_: None, cancelled=lambda: False):
+    """PIL-картинка → увеличенная в factor раз (2 или 4). Прозрачность сохраняется."""
+    from PIL import Image
+    if image.width * image.height * factor * factor > LIMIT or \
+            image.width * image.height * SCALE * SCALE > LIMIT * 2:
+        raise toolwork.Failed("картинка слишком большая для такого увеличения")
+    alpha = image.getchannel("A") if "A" in image.getbands() else None
+    rgb = np.asarray(image.convert("RGB"))
+    made = Image.fromarray(enlarge(rgb, run_net(key), MODELS[key]["tile"], progress, cancelled))
+    size = (image.width * factor, image.height * factor)
+    if made.size != size:
+        made = made.resize(size, Image.LANCZOS)
+    if alpha is not None:
+        made = made.convert("RGBA")
+        made.putalpha(alpha.resize(size, Image.LANCZOS))
+    return made

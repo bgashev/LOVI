@@ -37,6 +37,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
+         ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"))
@@ -49,7 +50,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "voice", "convert", "compress")),
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("analysis", "audio", "voice", "convert", "compress")),
-    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
     ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr")))
 PHOTO = tuple(pdfmaker.TYPES)
@@ -59,6 +60,8 @@ def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
     if key == "qr":  # своё окно, файлы с витрины не берёт
         return False
+    if key == "upscale":
+        return ext in PHOTO
     if key in ("cutout", "photo"):
         return ext in PHOTO or ext == ".gif"
     if key == "editor":
@@ -2479,7 +2482,8 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage")}
+FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
+        "upscale": ("upscale", "UpscalePage")}
 
 
 def full_page(key):
