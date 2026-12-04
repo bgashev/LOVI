@@ -107,8 +107,13 @@ class Arc(unittest.TestCase):
     def test_system_reader(self):
         import subprocess
         iso = os.path.join(self.root, "disk.iso")
+        folder = "Проект/макеты"
+        if sys.platform == "win32":  # tar.exe не создаёт диск из папки с кириллицей
+            folder = "disk"
+            os.makedirs(os.path.join(self.root, folder))
+            Path(self.root, folder, "a.txt").write_text("a", encoding="utf-8")
         subprocess.run([arc.system_tar(), "--format", "iso9660", "-cf", iso, "-C", self.root,
-                        "Проект/макеты"], check=True)
+                        folder], check=True)
         self.assertEqual(arc.kind(iso), "system")
         names = [e.name for e in arc.entries(iso) if not e.folder]
         self.assertEqual(len(names), 1, names)

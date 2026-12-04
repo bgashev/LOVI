@@ -3,6 +3,7 @@
 ZIP (в том числе с паролем), 7z, TAR и сжатые одиночные файлы читаем сами; RAR, ISO и CAB —
 системным bsdtar (есть в Windows 10+ и macOS). Распаковка всегда идёт во временную папку
 рядом с целью: чужие файлы не перетираются, пути наружу не выходят, ссылки не создаются."""
+import contextlib
 import bz2
 import gzip
 import lzma
@@ -309,8 +310,12 @@ def _unpack_into(path, folder, found, password, meter, everything):
         meter.add(meter.total)
     for root, folders, files in os.walk(folder):  # ссылки наружу не оставляем
         for name in [*folders, *files]:
-            if os.path.islink(os.path.join(root, name)):
-                os.remove(os.path.join(root, name))
+            item = os.path.join(root, name)
+            if os.path.islink(item):
+                os.remove(item)
+            else:  # с диска (ISO) всё приходит «только для чтения»: иначе не переместить
+                with contextlib.suppress(OSError):
+                    os.chmod(item, os.stat(item).st_mode | (0o700 if name in folders else 0o600))
 
 
 def extract(path, destination, names=None, password="", progress=None, cancel=None):
