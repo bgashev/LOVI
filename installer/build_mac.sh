@@ -36,6 +36,7 @@ setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/
 setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
+setkey NSMicrophoneUsageDescription "LOVI пишет голос, только когда в записи экрана включён микрофон."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \
   "Add :CFBundleDocumentTypes:0:CFBundleTypeName string File" \

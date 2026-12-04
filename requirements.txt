@@ -9,4 +9,5 @@ segno
 numpy
 vtracer>=1.0
 onnxruntime
+soundcard; sys_platform == "win32"
 deno

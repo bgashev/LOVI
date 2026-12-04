@@ -37,6 +37,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
+         ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
@@ -49,17 +50,17 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "voice", "convert", "compress")),
+    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "voice", "convert", "compress")),
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("analysis", "audio", "voice", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "vector", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
-    ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr")))
+    ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key == "qr":  # своё окно, файлы с витрины не берёт
+    if key in ("qr", "record"):  # файлы с витрины не берут
         return False
     if key in ("upscale", "vector"):
         return ext in PHOTO
@@ -2538,7 +2539,7 @@ class Ghost(QWidget):
 FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
-        "eraser": ("eraser", "EraserPage")}
+        "eraser": ("eraser", "EraserPage"), "record": ("screen.page", "RecordPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 
