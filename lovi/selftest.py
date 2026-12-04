@@ -354,7 +354,29 @@ def run_selftest(report_path) -> int:
                 raise RuntimeError(f"{kind}: картинка не показалась")
             window.close()
             opened.append(kind)
-        return ", ".join(opened)
+        from .viewers import arc
+        packed = arc.create([paths["photo"]], os.path.join(folder, "a.7z"), "7z", password="1")
+        arc.test(packed, "1")
+        locked = arc.create([paths["photo"]], os.path.join(folder, "b.zip"), "zip", password="1")
+        arc.test(locked, "1")
+        window = viewers.open_viewer(None, "archive", packed)
+        window.close()
+        try:
+            from .torrent import engine
+        except ImportError:
+            if sys.platform != "darwin":  # на старых macOS модуля может не быть
+                raise
+            opened.append("торрент недоступен")
+        else:
+            made = engine.create(paths["photo"], os.path.join(folder, "a.torrent"))
+            session = engine.Engine(os.path.join(folder, "torrents"),
+                                    {"enable_dht": False, "listen_interfaces": "127.0.0.1:0",
+                                     "enable_upnp": False, "enable_natpmp": False})
+            session.add(engine.parse(made), folder, paused=True)
+            session.shutdown()
+            importlib.import_module(".viewers.torrent", __package__)
+            opened.append("torrent")
+        return ", ".join(opened + ["archive"])
 
     def newtools():  # увеличение, вектор, ластик и запись: модули доехали и окна открываются
         from PIL import Image, ImageDraw

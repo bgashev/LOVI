@@ -35,7 +35,8 @@ SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compr
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
          "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ",
          "upscale": "Увеличить", "vector": "Вектор", "record": "Запись",
-         "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR"}
+         "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR",
+         "viewarchive": "Архив", "viewtorrent": "Торрент"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
 TALL, APART = 52, 88    # высота раскрытой капсулы и разлёт целей от середины

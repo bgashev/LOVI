@@ -46,8 +46,11 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewphoto", "LOVI Фото", "Просмотр · ALFA", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук · ALFA", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "Читать и править · ALFA", "tool.view_pdf"),
-         ("viewcdr", "LOVI CDR", "Макеты · ALFA", "tool.view_cdr"))
-VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr"}
+         ("viewcdr", "LOVI CDR", "Макеты · ALFA", "tool.view_cdr"),
+         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · ALFA", "tool.view_archive"),
+         ("viewtorrent", "LOVI Торрент", "Загрузки · ALFA", "tool.view_torrent"))
+VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
+           "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
 WORDS = {"loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
@@ -62,7 +65,9 @@ WORDS = {"loader": "скачать ссылка youtube instagram tiktok downloa
          "viewphoto": "просмотрщик изображений фото картинки открыть heic gif",
          "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
          "viewpdf": "просмотрщик пдф документ читать редактор подпись",
-         "viewcdr": "coreldraw корел макет cdr просмотрщик"}
+         "viewcdr": "coreldraw корел макет cdr просмотрщик",
+         "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
+         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -74,7 +79,7 @@ CATEGORIES = (
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr", "record")))
+    ("other", "Прочее", "Загрузки, архивы, QR", "qr", ("loader", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
