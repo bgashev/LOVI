@@ -1,0 +1,246 @@
+"""Что с разбором делает человек: правит, подтверждает, выгружает. Без Qt."""
+import copy
+import hashlib
+import json
+import os
+import struct
+
+from .harmony import KEYS, NAMES
+
+LISTS = ("parts", "chords", "meters")
+STATES = {"sure": "уверенно", "doubt": "под сомнением", "none": "не определить", "ok": "проверено мной"}
+FLATS = {"Db": "C#", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb", "H": "B"}
+VERSION = 1
+
+
+def parse(text):
+    """«Am7» → (9, "m7"); None, если это не нота."""
+    text = (text or "").strip()
+    text = text[:1].upper() + text[1:]
+    for size in (2, 1):
+        root = FLATS.get(text[:size], text[:size])
+        if root in NAMES:
+            return NAMES.index(root), text[size:]
+    return None
+
+
+def valid(kind, text):
+    if kind == "bpm":
+        return text.isdigit() and 30 <= int(text) <= 300
+    if kind == "meter":
+        top, _, bottom = text.partition("/")
+        return top.isdigit() and bottom in ("2", "4", "8") and 1 <= int(top) <= 15
+    found = parse(text)
+    if not found:
+        return False
+    if kind == "part":
+        return found[1] in ("", "m")
+    return len(found[1]) <= 8
+
+
+def tidy(kind, text):
+    text = text.strip()
+    return text if kind in ("bpm", "meter") else text[:1].upper() + text[1:]
+
+
+def minor(quality):
+    return quality.startswith("m") and not quality.startswith("maj")
+
+
+def key_title(value):
+    found = parse(value)
+    return value.rstrip("m") + (" минор" if minor(found[1]) else " мажор") if found else "неясно"
+
+
+def part_at(result, t):
+    return next((p for p in result["parts"] if p["start"] <= t < p["end"]), result["parts"][-1])
+
+
+def degree(result, chord):
+    """(ступень римскими, функция T/S/D) или ("", "")."""
+    own = parse(chord["val"])
+    key = parse(part_at(result, (chord["start"] + chord["end"]) / 2)["val"])
+    if not own or not key:
+        return "", ""
+    step = (own[0] - key[0]) % 12
+    roman = ("I", "♭II", "II", "III", "III", "IV", "♯IV", "V", "VI", "VI", "VII", "VII")[step]
+    function = ("T", "S", "S", "T", "T", "S", "D", "D", "S", "T" if not minor(key[1]) else "S",
+                "D", "D")[step]
+    return roman.lower() if minor(own[1]) or own[1] == "dim" else roman, function
+
+
+def modulations(result):
+    out = []
+    for before, after in zip(result["parts"], result["parts"][1:]):
+        a, b = parse(before["val"]), parse(after["val"])
+        if before["val"] == after["val"]:
+            continue
+        if not b:
+            text = "гармония пропадает"
+        elif not a:
+            text = "→ " + after["val"]
+        else:
+            step = (b[0] - a[0]) % 12
+            related = minor(a[1]) != minor(b[1]) and step == (3 if minor(a[1]) else 9)
+            how = "в параллельную" if related else "на тон вверх" if step == 2 else \
+                  "на полтона вверх" if step == 1 else "модуляция"
+            text = f"{before['val']} → {after['val']} · {how}"
+        out.append((after, text))
+    return out
+
+
+def prepare(result):
+    """Запомнить, как было найдено: к этому можно вернуться."""
+    for item in markers(result):
+        item.setdefault("orig", {k: copy.copy(item[k]) for k in ("start", "end", "val", "st")})
+    return result
+
+
+def markers(result):
+    return [result["bpm"], result["a4"]] + [m for name in LISTS for m in result[name]]
+
+
+def issues(result):
+    found = [m for name in LISTS for m in result[name] if m["st"] in ("doubt", "none")]
+    return sorted(found, key=lambda m: (m["start"], m["end"]))
+
+
+def listing(result, item):
+    return next((result[name] for name in LISTS if any(m is item for m in result[name])), None)
+
+
+def move(result, item, t):
+    """Передвинуть начало участка (к ближайшей доле) вместе с концом соседа слева."""
+    items = listing(result, item)
+    i = next((n for n, m in enumerate(items or []) if m is item), 0)
+    if not i:
+        return False
+    marks = [b for b in result["beats"] if items[i - 1]["start"] < b < item["end"]]
+    if not marks:
+        return False
+    t = min(marks, key=lambda b: abs(b - t))
+    if t == item["start"]:
+        return False
+    item["start"] = items[i - 1]["end"] = t
+    return True
+
+
+def nudge(result, item, direction):
+    beats = result["beats"]
+    side = [b for b in beats if (b - item["start"]) * direction > .01]
+    return bool(side) and move(result, item, min(side, key=lambda b: abs(b - item["start"])))
+
+
+def edit(item, value):
+    item["val"], item["st"] = tidy(item["kind"], value), "ok"
+
+
+def revert(result, item):
+    orig = item["orig"]
+    if item["start"] != orig["start"]:
+        move(result, item, orig["start"])
+    item["val"], item["st"] = orig["val"], orig["st"]
+
+
+def stamp(t):
+    return f"{int(t // 60)}:{t % 60:04.1f}"
+
+
+def report(result, name):
+    lines = [f"LOVI Studio · Анализ звука (BETA)", f"{name} · {stamp(result['duration'])}", ""]
+    bpm, a4 = result["bpm"], result["a4"]
+    lufs = "тишина" if result["lufs"] is None else f"{result['lufs']} LUFS"
+    lines += [f"Темп {bpm['val']} BPM [{STATES[bpm['st']]}]",
+              f"Строй A4 {a4['val']} Гц [{STATES[a4['st']]}]",
+              f"Громкость {lufs} · true peak {result['peak']} dBTP · клиппинг: "
+              + (", ".join(stamp(t) for t in result["clips"][:20]) or "нет"),
+              f"Стерео: корреляция {result['corr']}", "", "ТОНАЛЬНОСТИ"]
+    lines += [f"{stamp(p['start'])}–{stamp(p['end'])}  {key_title(p['val'])} [{STATES[p['st']]}]"
+              for p in result["parts"]]
+    lines += ["", "МОДУЛЯЦИИ"]
+    lines += [f"{stamp(p['start'])}  {text}" for p, text in modulations(result)] or ["нет"]
+    lines += ["", "РАЗМЕР"]
+    lines += [f"{stamp(m['start'])}  {m['val']} [{STATES[m['st']]}]" for m in result["meters"]]
+    lines += ["", "АККОРДЫ"]
+    for c in result["chords"]:
+        roman, function = degree(result, c)
+        flag = " ?" if c["st"] == "doubt" else " ✓" if c["st"] == "ok" else ""
+        lines.append(f"{stamp(c['start'])}  {c['val']}{flag}" + (f"  {roman} · {function}" if roman else ""))
+    lines += ["", "СТОИТ ПРОВЕРИТЬ"]
+    lines += [f"{stamp(m['start'])}  {m['val']}: {m['why']}" for m in issues(result)] or ["нечего"]
+    return "\n".join(lines) + "\n"
+
+
+def _length(n):
+    out = [n & 127]
+    while n > 127:
+        n >>= 7
+        out.append(n & 127 | 128)
+    return bytes(out[::-1])
+
+
+def midi(result):
+    """MIDI-файл: карта темпа по долям, размеры, тональности и маркеры. Время в DAW совпадает."""
+    ppq = 480
+    beats = list(result["beats"]) + [result["duration"]]
+    if beats[0] > .02:
+        beats.insert(0, 0.0)
+
+    def tick(t):
+        for i in range(len(beats) - 1):
+            if t < beats[i + 1] or i == len(beats) - 2:
+                return max(0, round((i + (t - beats[i]) / (beats[i + 1] - beats[i])) * ppq))
+        return 0
+
+    events = []
+
+    def meta(at, kind, data, order):
+        events.append((at, order, bytes([255, kind]) + _length(len(data)) + data))
+
+    for i, (a, b) in enumerate(zip(beats, beats[1:])):
+        meta(i * ppq, 0x51, min(0xFFFFFF, max(1, round((b - a) * 1e6))).to_bytes(3, "big"), 0)
+    for m in result["meters"]:
+        if "/" in m["val"]:
+            top, bottom = (int(v) for v in m["val"].split("/"))
+            meta(tick(m["start"]), 0x58, bytes([top, bottom.bit_length() - 1, 24, 8]), 1)
+    sharps = {0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: 6, 1: -5, 8: -4, 3: -3, 10: -2, 5: -1}
+    for p in result["parts"]:
+        found = parse(p["val"])
+        if found:
+            low = minor(found[1])
+            count = sharps[(found[0] + 3) % 12 if low else found[0]]
+            meta(tick(p["start"]), 0x59, struct.pack("bB", count, int(low)), 2)
+        text = f"== {p['val']}" + (" ?" if p["st"] == "doubt" else "")
+        meta(tick(p["start"]), 0x06, text.encode(), 3)
+    for c in result["chords"]:
+        text = c["val"] + (" ?" if c["st"] == "doubt" else "")
+        meta(tick(c["start"]), 0x06, text.encode(), 4)
+    body, last = bytearray(), 0
+    for at, _, data in sorted(events, key=lambda e: e[:2]):
+        body += _length(at - last) + data
+        last = at
+    body += b"\x00\xff\x2f\x00"
+    return b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq) + b"MTrk" + struct.pack(">I", len(body)) + bytes(body)
+
+
+def session(folder, path):
+    """Где лежит сохранённый разбор этого файла (по пути, весу и времени)."""
+    info = os.stat(path)
+    key = f"{os.path.abspath(path)}|{info.st_size}|{int(info.st_mtime)}|{VERSION}"
+    return os.path.join(folder, hashlib.sha1(key.encode()).hexdigest()[:20] + ".json")
+
+
+def save(target, result):
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target + ".tmp", "w", encoding="utf-8") as out:
+        json.dump(result, out, ensure_ascii=False)
+    os.replace(target + ".tmp", target)
+
+
+def load(target):
+    try:
+        with open(target, encoding="utf-8") as source:
+            result = json.load(source)
+        return result if all(name in result for name in LISTS + ("bpm", "a4", "beats")) else None
+    except (OSError, ValueError):
+        return None

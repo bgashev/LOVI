@@ -281,6 +281,23 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"в FFmpeg нет: {lost}")
         return "есть"
 
+    def analysis():  # разбор синтезированного пульса и его окно
+        import numpy as np
+        from PySide6.QtWidgets import QApplication
+        from .analysis import engine as brain, model
+        from .analysis.window import AnalysisWindow
+        t = np.arange(44100 * 12) / 44100
+        beat = np.exp(-(t % .5) * 18)
+        chord = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 261.63, 329.63)) * .12
+        sound = (chord + np.sin(2 * np.pi * 110 * t) * beat * .4).astype(np.float32)
+        result = model.prepare(brain.analyze(np.stack([sound, sound])))
+        window = AnalysisWindow(None, tempfile.mkdtemp(prefix="lovi-test-"))
+        window.show()
+        QApplication.processEvents()
+        window.shutdown()
+        window.close()
+        return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
+
     check("webp", webp)
     check("encoders", encoders)
     check("deno", deno)
@@ -289,6 +306,7 @@ def run_selftest(report_path) -> int:
     check("window", window)
     check("qr", qr)
     check("editor", editor)
+    check("analysis", analysis)
     check("fonts", fonts)
     check("tools", tools)
     check("compress_video", video)

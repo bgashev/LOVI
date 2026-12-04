@@ -30,6 +30,8 @@ LINES = {
               [(10, 9), (15, 12), (10, 15), (10, 9)]],
     "audio": [[(4, 10), (4, 14)], [(8, 6), (8, 18)], [(12, 9), (12, 15)],
               [(16, 4), (16, 20)], [(20, 10), (20, 14)]],
+    "analysis": [[(3, 12), (6, 12), (8, 6), (11, 18), (14, 4), (16, 15), (18, 12), (21, 12)],
+                 [(4, 21), (9, 21)], [(12, 21), (20, 21)]],
     "split": [[(7, 3), (17, 3), (17, 9), (7, 9), (7, 3)],
               [(7, 15), (17, 15), (17, 21), (7, 21), (7, 15)],
               [(3, 12), (6, 12)], [(10, 12), (14, 12)], [(18, 12), (21, 12)]],
@@ -166,24 +168,27 @@ class Card(QAbstractButton):
         p.setPen(QPen(QColor(T["ac"]), 2) if k > .05 or self.hasFocus() else Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(box, 24, 24)
-        middle = QPointF(box.center().x(), box.top() + box.height() * .34)
+        small = self.height() < 114  # низкая плитка: значок меньше и только название
+        middle = QPointF(box.center().x(), box.top() + box.height() * (.37 if small else .34))
         p.setPen(Qt.NoPen)
         disc = QColor(T["ac"])
         disc.setAlphaF(min(.12 + .88 * max(k, 0), 1))
         p.setBrush(disc)
-        radius = 25 + 3 * k
+        radius = (16 if small else 25) + 3 * k
         p.drawEllipse(middle, radius, radius)
         p.save()
         p.translate(middle)
         p.rotate(-8 * math.sin(min(max(k, 0), 1) * math.pi))
-        draw_icon(p, self.key, QPointF(), 28 + 3 * k, QColor(T["on" if k > .5 else "ac"]))
+        draw_icon(p, self.key, QPointF(), (19 if small else 28) + 3 * k, QColor(T["on" if k > .5 else "ac"]))
         p.restore()
         room = box.width() - 12
-        for down, high, face, color, text in ((0, 22, font(15), "fg", self.name),
-                                              (23, 18, font(12, False), "mu", self.note)):
+        rows = ((0, 22, font(13 if small else 15), "fg", self.name),
+                (23, 18, font(12, False), "mu", self.note))
+        for down, high, face, color, text in rows[:1] if small else rows:
             p.setFont(face)
             p.setPen(QColor(T[color]))
-            p.drawText(QRectF(box.left() + 6, box.top() + box.height() * .61 + down, room, high),
+            p.drawText(QRectF(box.left() + 6,
+                              box.top() + box.height() * (.66 if small else .61) + down, room, high),
                        Qt.AlignCenter,
                        QFontMetricsF(face).elidedText(text, Qt.ElideRight, room))
         if self.count:
@@ -195,7 +200,8 @@ class Card(QAbstractButton):
             p.setPen(QColor(T["mu"]))
             p.drawText(chip, Qt.AlignCenter, str(self.count))
         if self.pin is not None:  # место внизу: номер в кружке
-            spot = QRectF(box.right() - 34, box.top() + 10, 24, 24)
+            size = 20 if small else 24
+            spot = QRectF(box.right() - size - 9, box.top() + 8, size, size)
             p.setPen(Qt.NoPen if self.pin else QPen(QColor(T["mu"]), 1.4, Qt.DashLine))
             p.setBrush(QColor(T["ac"]) if self.pin else Qt.NoBrush)
             p.drawEllipse(spot)

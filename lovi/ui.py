@@ -361,6 +361,7 @@ class Window(QWidget):
         self.browser = self.logout_veil = None
         self.qr = None  # окно QR-кода, создаётся по первому обращению
         self.editor = None  # окно видеоредактора, так же
+        self.analysis = None  # окно анализа звука, так же
         self.bridge = Bridge()
         self.bridge.probed.connect(self.on_probed)
         self.bridge.image.connect(self.on_image)
@@ -3269,6 +3270,15 @@ class Window(QWidget):
             self.editor = EditorWindow(self)
         self.editor.open(paths)
 
+    def open_analysis(self, paths=()):
+        if self.analysis is None:
+            try:
+                from .analysis.window import AnalysisWindow
+            except ImportError:
+                return self.notice("Не хватает модулей звука. Переустанови компоненты через run.bat")
+            self.analysis = AnalysisWindow(self)
+        self.analysis.open(paths)
+
     def ensure_browser(self):
         if self.browser is None:
             try:
@@ -3357,6 +3367,8 @@ class Window(QWidget):
             self.qr.load()
         if self.editor:
             self.editor.retheme()
+        if self.analysis:
+            self.analysis.retheme()
         self.update()
         title_bar(self, self.dark_now())
         if fade:
@@ -3701,6 +3713,8 @@ class Window(QWidget):
         self.tools.shutdown()
         if self.editor:
             self.editor.shutdown()
+        if self.analysis:
+            self.analysis.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()

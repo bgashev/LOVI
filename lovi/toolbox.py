@@ -34,6 +34,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("editor", "Видеоредактор", "Монтаж · BETA", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
+         ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
@@ -46,7 +47,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
     ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Обрезка, голос, формат", "audio", ("audio", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("analysis", "audio", "voice", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("split", "join", "order", "compress")),
     ("other", "Прочее", "Скачать и QR-код", "qr", ("loader", "qr")))
@@ -65,6 +66,8 @@ def suits(key, path):
         return ext in convert.VIDEO_TYPES
     if key == "audio":
         return ext in convert.AUDIO_TYPES
+    if key == "analysis":
+        return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "voice":
         return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     return ext == ".pdf"
@@ -2604,6 +2607,11 @@ class Toolbox(QWidget):
             if self.waiting:
                 self.back(False)
             return self.host.open_editor(files)
+        if key == "analysis":  # отдельное окно, берёт один файл
+            files = [p for p in self.waiting if suits(key, p)]
+            if self.waiting:
+                self.back(False)
+            return self.host.open_analysis(files)
         page = self.screen(key)
         if self.page is page and not self.waiting:
             return
@@ -2763,15 +2771,23 @@ class Toolbox(QWidget):
             across = 2
         lines = -(-len(items) // across)
         wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
-        room = self.height() - 150 - BOTTOM - 14 * (lines - 1)
-        high = min(max(room / lines, 108), 176)
+        gap, row_gap = 16, 14
+        if self.picking is not None:
+            # выбор нижних трёх показывает всё сразу: рядов столько, чтобы ничего
+            # не сплющилось и не ушло под капсулу
+            gap = row_gap = 12
+            across = max(3, min(5, int((self.width() - 2 * SIDE + gap) // (150 + gap))))
+            lines = -(-len(items) // across)
+            wide = min((self.width() - 2 * SIDE - gap * (across - 1)) / across, 200)
+        room = self.height() - 150 - BOTTOM - row_gap * (lines - 1)
+        high = min(room / lines if self.picking is not None else max(room / lines, 108), 176)
         top = 150 + max((room - lines * high) / 2, 0)
         for i, card in enumerate(items):
             line = i // across
             here = min(len(items) - line * across, across)  # неполный ряд по центру
-            left = (self.width() - here * wide - 16 * (here - 1)) / 2
-            card.setGeometry(int(left + (i % across) * (wide + 16)),
-                             int(top + line * (high + 14)), int(wide), int(high))
+            left = (self.width() - here * wide - gap * (here - 1)) / 2
+            card.setGeometry(int(left + (i % across) * (wide + gap)),
+                             int(top + line * (high + row_gap)), int(wide), int(high))
 
     def hideEvent(self, event):
         self.pin_mode(False)

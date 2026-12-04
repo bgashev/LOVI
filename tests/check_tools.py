@@ -36,7 +36,7 @@ wait(900)
 w.set_section(TOOLS)
 wait(900)
 tools = w.tools
-assert len(tools.cards) == len(PAGES) + 5  # три раздела, QR и редактор в своих окнах
+assert len(tools.cards) == len(PAGES) + 6  # три раздела; QR, редактор и анализ в своих окнах
 
 def fits():
     items = tools.shown()
@@ -62,7 +62,7 @@ tools.open("voice")
 wait(400)
 w.escape()
 wait(700)
-assert tools.group == "audio" and len(tools.shown()) == 4  # назад в ту же категорию
+assert tools.group == "audio" and len(tools.shown()) == 5  # назад в ту же категорию
 tools.home()
 wait(700)
 for key in PAGES:
