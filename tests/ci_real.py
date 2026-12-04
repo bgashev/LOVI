@@ -249,6 +249,31 @@ def disk():
             f"{result.seconds:.0f} с, закрыто {result.denied}")
 
 
+def voice_speed():
+    """Удаление голоса на настоящей модели: процессор и, если есть, видеокарта."""
+    import numpy
+    from lovi import store as appstore, voice
+    from lovi.neural import device
+    voice.fetch()
+    t = numpy.arange(voice.RATE * 12, dtype=numpy.float32) / voice.RATE
+    mix = numpy.stack([numpy.sin(2 * numpy.pi * 220 * t), numpy.sin(2 * numpy.pi * 330 * t)]) * .3
+    report = []
+    for gpu in (False, True):
+        settings = appstore.load_settings()
+        settings["gpu"] = gpu
+        appstore.save_settings(settings)
+        model = voice.open_model()
+        began = time.time()
+        out = voice.separate(mix.astype(numpy.float32), lambda c: voice.minus_of(c, model))
+        if out.shape != mix.shape or not numpy.isfinite(out).all():
+            raise RuntimeError("голос: странный результат")
+        report.append(f"{'с видеокартой' if gpu else 'процессор'}: {time.time() - began:.1f} с "
+                      f"({device.last['where']})")
+    settings["gpu"] = False
+    appstore.save_settings(settings)
+    return f"{device.provider()} · " + "; ".join(report)
+
+
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)
     from PySide6.QtCore import Qt
@@ -259,6 +284,7 @@ if __name__ == "__main__":
     for key in ("fast", "art", "photo"):
         step("увеличение " + key, lambda key=key: upscale(key))
     step("просмотрщики", viewers_check)
+    step("удаление голоса и ускорение", voice_speed)
     step("LOVI ИИ", llm)
     step("обход диска", disk)
     if sys.platform == "win32":

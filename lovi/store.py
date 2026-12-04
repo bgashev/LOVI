@@ -70,6 +70,7 @@ def load_settings() -> dict:
         "shot_format": "png",
         "autostart": True,
         "heal": True,         # самолечение загрузчиков
+        "gpu": False,         # считать нейросети ещё и видеокартой
     }
     settings.update(_read("settings.json", {}))
     settings["cookies_mode"] = "browser"  # вход только через встроенный браузер

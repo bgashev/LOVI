@@ -333,10 +333,14 @@ def fetch_model(progress=_never, cancelled=_never, opener=None):
 def open_net(name):
     try:
         import onnxruntime
-        options = onnxruntime.SessionOptions()
-        options.log_severity_level = 3
-        return onnxruntime.InferenceSession(str(store.data_dir() / "models" / name), options,
-                                            providers=["CPUExecutionProvider"])
+        from .neural import device
+
+        def options():
+            made = onnxruntime.SessionOptions()
+            made.log_severity_level = 3
+            return made
+
+        return device.Net(store.data_dir() / "models" / name, options)
     except Exception as error:
         raise Failed("нейросеть не запустилась: " + str(error)[:100]) from None
 
