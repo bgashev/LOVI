@@ -45,7 +45,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico `
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
-            --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
+            --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --exclude-module imageio_ffmpeg --exclude-module deno `
             --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" main.py
           if ($LASTEXITCODE) { exit 1 }
@@ -182,12 +182,20 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое:" \
-            "- Анализ звука (Инструменты, Аудио): аккорды и ступени, тональности и модуляции," \
-            "  темп, размер, строй A4, громкость, пики, спектр и стерео." \
-            "- Сомнительные места помечены, их можно проверить и поправить вручную." \
-            "- Выгрузка маркеров в MIDI и текстового отчёта." \
-            "- Выбор трёх своих пунктов внизу: все карточки помещаются целиком." "" \
+            "Новые инструменты:" \
+            "- Запись экрана: экран, окно или область, звук, отсчёт, пауза, MP4 и сразу обрезка." \
+            "- Увеличить фото без мыла: три открытые нейросети, x2 и x4, сравнение шторкой, пакет." \
+            "- Растр в вектор: SVG и PDF, пресеты, цвета, удаление фона, пакет." \
+            "- Стереть объект: кистью прямо в фоторедакторе." "" \
+            "Видеоредактор (ALFA):" \
+            "- Надписи с настройкой шрифта, цвета, обводки, тени, плашки и готовыми стилями." \
+            "- 15 анимаций появления и 15 исчезания для видео, фото и текста." \
+            "- Скорость, поворот, зеркало, отделение звука, копия клипа." \
+            "- Области окна растягиваются мышью, в том числе лента." "" \
+            "Анализ звука:" \
+            "- Новый «Пульт»: разделы песни, модуляции из тональности в тональность, крупные аккорды." \
+            "- Точнее и без подтормаживаний. Анализ и QR теперь внутри главного окна." "" \
+            "Нейросети скачиваются один раз при первом использовании и работают на твоём компьютере." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \

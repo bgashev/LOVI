@@ -13,7 +13,7 @@ if not exist .venv\ready.flag (
 .venv\Scripts\python -m pip install -U -r requirements.txt pyinstaller || goto fail
 for /f "delims=" %%i in ('.venv\Scripts\python -c "import deno;print(deno.find_deno_bin())"') do set "DENO=%%i"
 .venv\Scripts\python make_icon.py || goto fail
-.venv\Scripts\python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl --collect-all imageio_ffmpeg --add-binary "%DENO%;." main.py || goto fail
+.venv\Scripts\python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico --collect-submodules lovi --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl --collect-all imageio_ffmpeg --add-binary "%DENO%;." main.py || goto fail
 echo.
 echo Done: dist\LOVI\LOVI.exe  (keep the whole LOVI folder together)
 explorer dist\LOVI
