@@ -178,6 +178,48 @@ def screens():
     return ", ".join(shown)
 
 
+def llm():
+    """Все модели витрины находятся в хранилище; младшая скачивается и отвечает."""
+    import urllib.error
+    import urllib.request
+    from lovi.llm import catalog, engine, store
+    problems = []
+    for model in catalog.models():
+        try:
+            files = store.remote_files(model)
+            gb = sum(size for _, size, _ in files) / 1e9
+            print("    ", model["key"], [f[0] for f in files], f"{gb:.2f} ГБ", flush=True)
+            if not all(digest for _, _, digest in files) or abs(gb - model["gb"]) > model["gb"] * .2:
+                problems.append(f"{model['key']}: {gb:.2f} ГБ вместо {model['gb']}")
+        except Exception as error:
+            problems.append(f"{model['key']}: {error}")
+    began = time.time()
+    models = store.Store(tempfile.mkdtemp())
+    path = models.download("qwen35-2b", lambda *_: None, lambda: False)
+    loaded = time.time() - began
+    server = engine.Server()
+    try:
+        server.start(path, lambda *_: None, lambda: False)
+        stranger = urllib.request.Request(f"http://127.0.0.1:{server.port}/v1/chat/completions",
+                                          b"{}", {"Content-Type": "application/json"})
+        try:
+            engine.LOCAL.open(stranger, timeout=30)
+            problems.append("движок ответил без ключа")
+        except urllib.error.HTTPError as error:
+            if error.code != 401:
+                problems.append(f"без ключа код {error.code}")
+        text, speed = server.chat(
+            [{"role": "user", "content": "Назови столицу Казахстана одним словом."}],
+            False, lambda *_: None, lambda: False, temperature=0)
+    finally:
+        server.stop()
+    if not text.strip():
+        problems.append("пустой ответ")
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return f"скачано за {loaded:.0f} с, ответ {text.strip()[:60]!r}, {speed:.0f} ток/с"
+
+
 if __name__ == "__main__":
     os.makedirs(SHOTS, exist_ok=True)
     from PySide6.QtCore import Qt
@@ -188,6 +230,7 @@ if __name__ == "__main__":
     for key in ("fast", "art", "photo"):
         step("увеличение " + key, lambda key=key: upscale(key))
     step("просмотрщики", viewers_check)
+    step("LOVI ИИ", llm)
     if sys.platform == "win32":
         step("захват gdigrab", gdigrab)
         step("запись экрана", record)

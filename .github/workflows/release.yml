@@ -63,6 +63,12 @@ jobs:
           Copy-Item "$root/bin/*" dist/LOVI/ffmpeg -Exclude ffplay.exe
           Copy-Item "$root/LICENSE*" dist/LOVI/ffmpeg
 
+      - name: Add AI engine
+        shell: pwsh
+        run: |
+          python installer/get_llama.py dist/LOVI/llm
+          if ($LASTEXITCODE) { exit 1 }
+
       # Только на проверочной ветке: настоящие нейросети, запись экрана и снимки окон
       - name: Real check
         if: github.ref == 'refs/heads/mac'
@@ -70,6 +76,7 @@ jobs:
         timeout-minutes: 15
         run: |
           $env:PATH = "$PWD\dist\LOVI\ffmpeg;$env:PATH"
+          $env:LOVI_LLAMA = "$PWD\dist\LOVI\llm\llama-server.exe"
           python tests/ci_real.py
           if ($LASTEXITCODE) { exit 1 }
 
@@ -131,7 +138,9 @@ jobs:
       - name: Real check
         if: github.ref == 'refs/heads/mac'
         timeout-minutes: 15
-        run: python tests/ci_real.py
+        run: |
+          python installer/get_llama.py ci-llm
+          LOVI_LLAMA="$PWD/ci-llm/llama-server" python tests/ci_real.py
 
       - name: Build program and disk image
         run: bash installer/build_mac.sh
@@ -188,6 +197,11 @@ jobs:
             "- Увеличить фото без мыла: три открытые нейросети, x2 и x4, сравнение шторкой, пакет." \
             "- Растр в вектор: SVG и PDF, пресеты, цвета, удаление фона, пакет." \
             "- Стереть объект: кистью прямо в фоторедакторе." "" \
+            "- LOVI ИИ (ALFA): открытые языковые модели скачиваются прямо в программе и отвечают на твоём компьютере." \
+            "- LOVI Фото, Плеер (с 7-полосным эквалайзером), PDF и CDR (ALFA): можно назначить программами по умолчанию." \
+            "- LOVI Архив (ALFA): открывать и создавать ZIP и 7z, открывать RAR, пароль." \
+            "- LOVI Торрент (ALFA): торрент-файлы и magnet-ссылки." \
+            "- Поиск по инструментам и запись экрана из трея." "" \
             "Видеоредактор (ALFA):" \
             "- Надписи с настройкой шрифта, цвета, обводки, тени, плашки и готовыми стилями." \
             "- 15 анимаций появления и 15 исчезания для видео, фото и текста." \
