@@ -45,13 +45,15 @@ def run_selftest(report_path) -> int:
         except BaseException:
             results[name] = {"ok": False, "info": traceback.format_exc()[-1500:]}
 
-    def editor():  # окно редактора открылось, короткий проект превратился в ролик
+    def editor():  # окно редактора открылось, проект стал роликом, исходник отпущен
         import subprocess
         import tempfile
+        import time
+        from PySide6.QtWidgets import QApplication
         from . import convert
         from .editor import export, media
         from .editor.window import EditorWindow
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             source, out = os.path.join(folder, "in.mp4"), os.path.join(folder, "out.mp4")
             subprocess.run([convert.tool(), "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
                             "color=red:s=320x240:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1",
@@ -60,8 +62,22 @@ def run_selftest(report_path) -> int:
             window = EditorWindow(None, os.path.join(folder, "home"))
             window.put(media.probe(source, window.cache))
             export.render(window.project, out, "small")
+            usual, export.LONG = export.LONG, 0  # длинный проект: граф уходит в FFmpeg файлом
+            try:
+                export.render(window.project, out, "small")
+            finally:
+                export.LONG = usual
             window.shutdown()
-            return f"{os.path.getsize(out)} байт"
+            size, end = os.path.getsize(out), time.time() + 10
+            while True:  # плеер отпускает файл не мгновенно
+                QApplication.processEvents()
+                try:
+                    os.remove(source)
+                    return f"{size} байт, исходник отпущен"
+                except PermissionError:
+                    if time.time() > end:
+                        raise
+                    time.sleep(.1)
 
     def libraries():
         import brotli, certifi, curl_cffi, gallery_dl, mutagen, requests, websockets, yt_dlp, yt_dlp_ejs
