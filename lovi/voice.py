@@ -64,11 +64,15 @@ def fetch(progress=_never, cancelled=_never, opener=None, studio=False):
 def open_model(name=NAME):
     try:
         import onnxruntime
-        options = onnxruntime.SessionOptions()
-        options.log_severity_level = 3
-        options.enable_cpu_mem_arena = False  # иначе пик памяти заметно выше
-        return onnxruntime.InferenceSession(str(store.data_dir() / "models" / name), options,
-                                            providers=["CPUExecutionProvider"])
+        from .neural import device
+
+        def options():
+            made = onnxruntime.SessionOptions()
+            made.log_severity_level = 3
+            made.enable_cpu_mem_arena = False  # иначе пик памяти заметно выше
+            return made
+
+        return device.Net(store.data_dir() / "models" / name, options)
     except Exception as error:
         raise toolwork.Failed("нейросеть не запустилась: " + str(error)[:100]) from None
 

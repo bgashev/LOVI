@@ -328,6 +328,14 @@ def catch_note(on):
     return "Ловлю" if on else "Не ловлю"
 
 
+def gpu_note(on):
+    """Подпись под переключателем ускорения."""
+    if not on:
+        return "Только CPU"
+    from .neural import device
+    return "GPU и CPU" if device.provider() else "Нет GPU"
+
+
 def stats_note(on):
     return (f"Без ссылок и имён файлов · номер {stats.short_id()}" if on else
             "Выключена, прошлые данные будут удалены")
@@ -3339,15 +3347,26 @@ class Window(QWidget):
         self.app_card = VersionCard(__version__)
         self.app_card.clicked.connect(lambda _=False: self.app_button())
         page.addWidget(self.app_card, 0, Qt.AlignLeft)
-        self.heal_switch = clip.Toggle("Самолечение", "Сама обновит загрузчики, если что-то сломалось",
-                                       bool(self.settings.get("heal")))
+        self.heal_switch = clip.Toggle("Самолечение", "Чинит сама",
+                                       bool(self.settings.get("heal")), width=212)
         self.heal_switch.toggled.connect(self.set_heal)
-        page.addWidget(self.heal_switch, 0, Qt.AlignLeft)
+        self.gpu_switch = clip.Toggle("Видеокарта", gpu_note(self.settings.get("gpu")),
+                                      bool(self.settings.get("gpu")), width=212)
+        self.gpu_switch.setToolTip("Тяжёлые нейросети (голос, фон, ластик, апскейл) считать "
+                                   "видеокартой и процессором: берётся то, что быстрее")
+        self.gpu_switch.toggled.connect(self.set_gpu)
+        pair = row(self.heal_switch, self.gpu_switch)
+        pair.setSpacing(6)
+        page.addLayout(pair)
         self.stats_switch = clip.Toggle("Помогать улучшать LOVI Studio", stats_note(stats.enabled()),
                                         stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
         page.addWidget(self.stats_switch, 0, Qt.AlignLeft)
         self.sheet.resize(self.size())
+
+    def set_gpu(self, on):
+        self.set_option("gpu", bool(on))
+        self.gpu_switch.set_note(gpu_note(on))
 
     def set_option(self, key, value):
         self.settings[key] = value

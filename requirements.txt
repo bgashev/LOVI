@@ -8,7 +8,8 @@ pikepdf
 segno
 numpy
 vtracer>=1.0
-onnxruntime
+onnxruntime; sys_platform != "win32"
+onnxruntime-directml; sys_platform == "win32"
 soundcard; sys_platform == "win32"
 py7zr>=1.0
 pyzipper
