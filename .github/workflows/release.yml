@@ -217,7 +217,8 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "- Windows: в «Открыть с помощью» вместо lovi.exe теперь «LOVI Плеер», «LOVI Фото», «LOVI PDF», «LOVI CDR», «LOVI Архив» и «LOVI Торрент»." \
-            "- Сама программа в системе подписана как «LOVI Studio»." "" \
+            "- Сама программа в системе подписана как «LOVI Studio»." \
+            "- Анализ звука: протяни мышью по волне, чтобы узнать средний BPM отрывка." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \

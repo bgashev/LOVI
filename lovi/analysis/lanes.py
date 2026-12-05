@@ -128,12 +128,13 @@ class Timeline(QWidget):
     sought = Signal(float)
     edited = Signal()
     jumped = Signal(object)   # модуляция: послушать переход
+    ranged = Signal(object)   # выделенный отрывок (от, до) или None
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.result, self.selected, self.position = None, None, 0.0
         self.start, self.span = 0.0, 60.0
-        self.loop = None
+        self.loop = self.fragment = self.anchor = None
         self.drag, self.reveal = None, 1.0
         self.base = self.hot = None
         self.pills, self.renders = [], 0
@@ -142,6 +143,7 @@ class Timeline(QWidget):
 
     def show_result(self, result):
         self.result, self.selected, self.position, self.loop = result, None, 0.0, None
+        self.fragment = self.anchor = None
         self.start, self.span = 0.0, result["duration"]
         self.redraw()
 
@@ -270,13 +272,21 @@ class Timeline(QWidget):
             self.picked.emit(item)
         elif kind == "mod":
             self.jumped.emit(item)
+        elif kind == "seek" and self.row(event.position().y()) != "sections":
+            self.anchor = (event.position().x(), item)  # клик перемотает, протяжка выделит
         elif kind in ("seek", "section"):
             self.sought.emit(max(0.0, min(self.result["duration"] - .05, item)))
 
     def mouseMoveEvent(self, event):
         if not self.result:
             return
-        if self.drag:
+        if self.anchor:
+            x, t = self.anchor
+            if self.fragment or abs(event.position().x() - x) > 6:
+                other = max(0.0, min(self.result["duration"], self.t(event.position().x())))
+                self.fragment = (min(t, other), max(t, other))
+                self.update()
+        elif self.drag:
             if model.move(self.result, self.drag, self.t(event.position().x())):
                 self.drag["st"] = "ok"
                 self.redraw()
@@ -286,8 +296,16 @@ class Timeline(QWidget):
                            else Qt.ArrowCursor)
             self.setToolTip(f"{item['how']}\n{item['step']}" if kind == "mod" else "")
 
-    def mouseReleaseEvent(self, _):
-        if self.drag:
+    def mouseReleaseEvent(self, event):
+        if self.anchor:
+            x, t = self.anchor
+            self.anchor = None
+            if abs(event.position().x() - x) > 6 and self.fragment:
+                self.ranged.emit(self.fragment)
+            else:
+                self.drop_fragment()
+                self.sought.emit(max(0.0, min(self.result["duration"] - .05, t)))
+        elif self.drag:
             self.drag = None
             self.edited.emit()
 
@@ -298,6 +316,12 @@ class Timeline(QWidget):
         picture.setDevicePixelRatio(ratio)
         picture.fill(Qt.transparent)
         return picture
+
+    def drop_fragment(self):
+        if self.fragment:
+            self.fragment = None
+            self.update()
+            self.ranged.emit(None)
 
     def block(self, p, item, top, high, fill, label="", size=12, light=False):
         a, b = self.x(item["start"]), self.x(item["end"])
@@ -480,6 +504,14 @@ class Timeline(QWidget):
                 p.setPen(QPen(QColor(T["ac"]), 2))
                 p.setBrush(tint(T["ac"], 28))
                 p.drawRoundedRect(QRectF(a, top - 3, b - a, high + 6), 8, 8)
+        if self.fragment:
+            a, b = (max(LEFT, min(self.width() - PAD, self.x(t))) for t in self.fragment)
+            if b > a:
+                tempo = rows["tempo"]
+                bottom = tempo[0] + tempo[1] if tempo[1] else top + high
+                p.setPen(QPen(tint(T["ac"], 180), 1, Qt.DashLine))
+                p.setBrush(tint(T["ac"], 34))
+                p.drawRoundedRect(QRectF(a, top - 3, b - a, bottom - top + 6), 8, 8)
         if LEFT <= x <= self.width() - PAD:
             p.setPen(QPen(tint(T["ac"], 60), 7))
             p.drawLine(QPointF(x, 8), QPointF(x, self.height() - 8))

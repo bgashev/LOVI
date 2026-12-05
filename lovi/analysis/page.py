@@ -15,7 +15,7 @@ from ..store import data_dir
 from ..studio import FullPage, Invite, card, drop_menu, text
 from ..toolparts import painter
 from ..widgets import T, animate, button, label, restyle
-from . import dsp, engine, model
+from . import dsp, engine, model, rhythm
 from .lanes import Now, Stats, Timeline, warn
 
 RATES = (1.0, .85, .7, .5)
@@ -136,6 +136,66 @@ class Inspector(QWidget):
         card(painter(self), self.rect(), 20, edge=T["ac"])
 
 
+class FragmentBar(QWidget):
+    """Плашка выделенного отрывка: средний темп, поправка счёта вдвое, прослушать, убрать."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.range, self.found = page, None, None
+        self.half_btn = button("½", "chip", lambda: self.scale(.5))
+        self.double_btn = button("×2", "chip", lambda: self.scale(2))
+        self.play_btn = button("▶ Отрывок", "chip", lambda: page.play(*self.range))
+        self.close_btn = button("✕", "chip", page.lanes.drop_fragment)
+        self.items = (self.half_btn, self.double_btn, self.play_btn, self.close_btn)
+        tips = ("Счёт вдвое медленнее", "Счёт вдвое быстрее", "Послушать отрывок", "Убрать выделение")
+        for item, tip in zip(self.items, tips):
+            item.setParent(self)
+            item.setToolTip(tip)
+            item.setAccessibleName(tip)
+            item.setStyleSheet("padding: 0 4px;")
+        self.hide()
+
+    def show_range(self, span, found):
+        self.range, self.found = span, found
+        for item in (self.half_btn, self.double_btn):
+            item.setEnabled(bool(found))
+        self.show()
+        self.raise_()
+        self.update()
+
+    def scale(self, factor):
+        self.found = {k: v if k == "beats" else round(v * factor, 1) for k, v in self.found.items()}
+        self.update()
+
+    def lines(self):
+        a, b = self.range
+        where = f"ОТРЫВОК {model.stamp(a)} – {model.stamp(b)} · {b - a:.1f} с"
+        f = self.found
+        if not f:
+            return where, ("Выдели хотя бы 4 секунды" if b - a < rhythm.SHORTEST
+                           else "Ровных ударов тут не слышно")
+        spread = "темп ровный" if f["high"] - f["low"] < 2 else f"гуляет {f['low']:.0f}–{f['high']:.0f}"
+        return where, f"{f['bpm']:.1f} BPM в среднем · {spread}"
+
+    def resizeEvent(self, _):
+        x, y = 16, self.height() - 56
+        for item, wide in zip(self.items, (56, 56, 130, 44)):
+            item.setGeometry(x, y, wide, 44)
+            x += wide + 8
+
+    def paintEvent(self, _):
+        if not self.range:
+            return
+        p = painter(self)
+        card(p, QRectF(self.rect()), 20)
+        where, value = self.lines()
+        room = self.width() - 32
+        align = Qt.AlignLeft | Qt.AlignVCenter
+        text(p, QRectF(16, 10, room, 16), where, 10, T["mu"], 800, align=align, elide=True)
+        text(p, QRectF(16, 30, room, max(24, self.height() - 94)), value, 22, None, 800, True,
+             align, elide=True)
+
+
 class AnalysisPage(FullPage):
     key, title, empty = "analysis", "Анализ звука", "Аудио или видео"
     want, least = (1180, 780), (900, 640)
@@ -170,6 +230,8 @@ class AnalysisPage(FullPage):
         self.lanes.sought.connect(self.play)
         self.lanes.edited.connect(self.changed)
         self.lanes.jumped.connect(self.play_move)
+        self.lanes.ranged.connect(self.show_fragment)
+        self.fragment_bar = FragmentBar(self)
         self.now = Now(self)
         self.now.picked.connect(self.select)
         self.now.jumped.connect(self.play_move)
@@ -227,6 +289,7 @@ class AnalysisPage(FullPage):
         self.now.setVisible(ready and not self.selected)
         if not ready:
             self.inspector.hide()
+            self.fragment_bar.hide()
         self.move_btn.setEnabled(bool(ready and model.changes(self.result)))
         self.arrange()
         self.update()
@@ -245,6 +308,7 @@ class AnalysisPage(FullPage):
         self.now.setGeometry(x, under_y, w, under)
         self.inspector.setGeometry(x, under_y, w, under)
         self.lanes.setGeometry(x, y + 82, w, max(160, under_y - 8 - (y + 82)))
+        self.fragment_bar.setGeometry(x, under_y, w, under)
         mid = self.transport_box.y() + 10
         self.play_btn.setGeometry(x + 10, self.transport_box.y() + 6, 52, 52)
         self.clock_text.setGeometry(x + 72, mid, 148, 44)
@@ -333,6 +397,7 @@ class AnalysisPage(FullPage):
         self.player.setSource(QUrl.fromLocalFile(os.path.join(self.temp.name, f"{self.number}.wav")))
         self.stats.result = self.result
         self.lanes.show_result(self.result)
+        self.fragment_bar.hide()
         self.now.show_result(self.result)
         self.lanes.reveal = 0.0
         animate(self, 0.0, 1.0, 1100, self.revealing, QEasingCurve.InOutSine)
@@ -511,8 +576,21 @@ class AnalysisPage(FullPage):
         later = [c for c in found if c["at"] > self.lanes.position + 4]
         self.play_move(later[0] if later else found[0])
 
+    # --- отрывок -------------------------------------------------------------------------
+    def show_fragment(self, span):
+        if not span or not self.result:
+            self.fragment_bar.hide()
+            self.now.setVisible(bool(self.result) and not self.selected)
+            return
+        if self.selected:
+            self.close_inspector()
+        self.now.hide()
+        near = float(self.result["bpm"]["val"]) if self.result["bpm"]["st"] != "none" else None
+        self.fragment_bar.show_range(span, rhythm.fragment(self.audio, *span, near))
+
     # --- выбор и правка --------------------------------------------------------------
     def select(self, item, listen=True):
+        self.lanes.drop_fragment()
         self.selected = self.lanes.selected = item
         if item["kind"] != "bpm":
             self.lanes.reveal_marker(item)
@@ -649,6 +727,9 @@ class AnalysisPage(FullPage):
             super().keyPressEvent(event)
 
     def escape(self):
+        if self.lanes.fragment:
+            self.lanes.drop_fragment()
+            return True
         if self.inspector.isVisible():
             self.close_inspector()
             return True
