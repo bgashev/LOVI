@@ -234,67 +234,6 @@ def _level2(measure, bar, hands, segments, mood, bpm, last):
             at += size
 
 
-def _level3(measure, bar, hands, segments, mood, bpm, last):
-    total = measure.beats * BEAT
-    loud = {"calm": .5, "flow": .62, "big": .82, "turn": .68}[mood]
-    unit = 2 if bpm <= 148 else 4                      # в быстрой песне — четвертями
-    for start, length, chord in segments:
-        if not chord:
-            hold(measure.right, start, length, total, [])
-            hold(measure.left, start, length, total, [])
-            continue
-        voice = hands.voicing(chord)
-        base = hands.low(chord)
-        third = next((t for t in chord.tones if t in (3, 4, 5, 2)), 7)
-        fifth = next((t for t in chord.tones if t in (6, 7, 8)), 7)
-        measure.pedal.append(start)
-        if last:
-            top = voice + [voice[0] + 12]
-            hold(measure.right, start, length, total, _chord_notes(top, chord, bar),
-                 roll=True, fermata=True, velocity=.6)
-            hold(measure.left, start, length, total,
-                 _chord_notes([base, base + fifth, base + 12], chord, bar),
-                 roll=True, fermata=True, velocity=.55)
-            continue
-        # левая: ломаная фигура 1-5-8-10, характер зависит от раздела
-        up = [base, base + fifth, base + 12, base + 12 + third]
-        if mood == "calm":
-            hold(measure.left, start, length, total,
-                 _chord_notes([base, base + fifth], chord, bar), roll=True, velocity=loud)
-        else:
-            shape = {"flow": [up[0], up[1], up[2], up[1]], "big": [up[0], up[1], up[2], up[3], up[2], up[1]],
-                     "turn": [up[0], up[2], up[1], up[2]]}[mood]
-            step = unit if mood == "big" else max(unit, 4 if mood == "flow" else unit)
-            at, n = start, 0
-            while at < start + length:
-                size = min(step, start + length - at)
-                hold(measure.left, at, size, total,
-                     _chord_notes([shape[n % len(shape)]], chord, bar),
-                     velocity=loud - (0 if n % len(shape) == 0 else .14))
-                at, n = at + size, n + 1
-        # правая: арпеджио по обращению; в припеве сильная доля берётся аккордом
-        ladder = voice + [voice[0] + 12]
-        if mood == "calm":
-            order, step = list(range(len(ladder))) + [len(ladder) - 2], max(unit, 4)
-        elif mood == "turn":
-            order, step = [len(ladder) - 1, 1, 2, 0, 1, 2], unit
-        elif mood == "big":
-            order, step = [None, 1, 2, len(ladder) - 1, 2, 1, 2, len(ladder) - 1], unit
-        else:
-            order, step = [0, 1, 2, len(ladder) - 1, 2, 1], unit
-        at, n = start, 0
-        while at < start + length:
-            size = min(step, start + length - at)
-            pick = order[n % len(order)]
-            if pick is None:
-                notes = [voice[0], voice[-2], voice[0] + 12]
-                notes, accent = sorted(set(notes)), loud + .05
-            else:
-                notes, accent = [ladder[min(pick, len(ladder) - 1)]], loud - (0 if at % 8 == 0 else .12)
-            hold(measure.right, at, size, total, _chord_notes(notes, chord, bar), velocity=accent)
-            at, n = at + size, n + 1
-
-
 def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
     """Октава в левой, аккорд в правой. repeat — бить аккорд по долям (в быстрой песне через долю)."""
     total = measure.beats * BEAT
@@ -334,9 +273,14 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
     simplify = (lambda c: c.triad()) if level == 1 else (lambda c: c)
     hands, out, mood = Hands(level), [], "flow"
     previous = None
+    if level == 3:
+        from . import concert
+        grand = concert.Concert(hands, bpm, hold, _chord_notes)
+    phrase = 0              # такт фразы из четырёх, с начала раздела
     for n, bar in enumerate(bars):
         if bar.section:
             mood = role(bar.section)
+            phrase = 0
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
                           pickup=n == 0 and bar.beats < size)
         segments = spans(bar, simplify, most=1 if level == 1 else 0)
@@ -355,10 +299,16 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
         elif level == 2:
             _level2(measure, bar, hands, segments, mood, bpm, last)
         elif level == 3:
-            _level3(measure, bar, hands, segments, mood, bpm, last)
+            after = bars[n + 1] if not last else None
+            ending = bool(after) and (phrase == 3 or bool(after.section))
+            upcoming = next((c for c in after.chords if c), None) if after else None
+            if ending and after.section and role(after.section) == "big" and mood != "big":
+                measure.dynamic = measure.dynamic or "cresc."
+            grand.write(measure, bar, segments, mood, last, phrase, ending, upcoming)
         elif level == 5:
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
+        phrase = 0 if measure.pickup else (phrase + 1) % 4
     unit = BEAT
     if level == 4:
         from . import detail, record
