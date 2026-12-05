@@ -162,7 +162,6 @@ class Card(QAbstractButton):
         self.key, self.name, self.note = key, name, note
         self.lift, self.anim, self.dim = 0.0, None, False
         self.count = None  # у категорий: сколько инструментов внутри
-        self.pin = None  # None — обычный вид, 0 — выбирают нижние пункты, 1–3 — место
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(f"{name}. {note}")
@@ -226,16 +225,6 @@ class Card(QAbstractButton):
             p.setFont(font(11))
             p.setPen(QColor(T["mu"]))
             p.drawText(chip, Qt.AlignCenter, str(self.count))
-        if self.pin is not None:  # место внизу: номер в кружке
-            size = 20 if small else 24
-            spot = QRectF(box.right() - size - 9, box.top() + 8, size, size)
-            p.setPen(Qt.NoPen if self.pin else QPen(QColor(T["mu"]), 1.4, Qt.DashLine))
-            p.setBrush(QColor(T["ac"]) if self.pin else Qt.NoBrush)
-            p.drawEllipse(spot)
-            if self.pin:
-                p.setFont(font(12))
-                p.setPen(QColor(T["on"]))
-                p.drawText(spot, Qt.AlignCenter, str(self.pin))
 
 
 def blend(a, b, t):
