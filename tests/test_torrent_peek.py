@@ -66,6 +66,8 @@ class Peek(unittest.TestCase):
         key = self.leecher.add(params, self.out, priorities)
         added = self.leecher.handles[key]
         self.assertTrue(self.wait(lambda: added.status().is_finished, added))
+        # «готово» приходит раньше, чем Windows допишет последний кусок на диск
+        self.wait(lambda: self.got("a.bin") == 300_000)
         self.assertEqual(self.got("a.bin"), 300_000)
         self.assertEqual(self.got(os.path.join("inner", "b.bin")), 0)
 
