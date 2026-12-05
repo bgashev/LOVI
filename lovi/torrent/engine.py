@@ -20,6 +20,34 @@ def available():
     return True
 
 
+def stage_of(state, peers, down, error=False, paused=False, queued=False, finished=False):
+    """Что сейчас происходит с загрузкой: ключ для анимации."""
+    if error:
+        return "error"
+    if paused:
+        return "pause"
+    if queued:
+        return "queue"
+    if state.startswith("checking"):
+        return "check"
+    if finished:
+        return "seed"
+    if state == "downloading_metadata":
+        return "meta" if peers else "search"
+    if not peers:
+        return "search"
+    return "load" if down >= 1024 else "wait"
+
+
+def stage_text(stage, progress, state):
+    if stage == "check":
+        return f"Проверяю, что уже скачано · {progress * 100:.0f}%"
+    return {"search": "Шаг 1 из 3 · ищу участников раздачи",
+            "meta": "Шаг 2 из 3 · узнаю, что внутри",
+            "wait": "Шаг 2 из 3 · подключился, жду данные",
+            "load": "Шаг 3 из 3 · качаю"}.get(stage, state)
+
+
 class Item:
     """Снимок одной загрузки для экрана."""
 
@@ -44,6 +72,9 @@ class Item:
                       "В очереди" if self.queued else STATES.get(state, state))
         if self.finished and not (self.paused or self.error or self.queued):
             self.state = "Раздаю"
+        self.stage = stage_of(state, self.peers, self.down, bool(self.error), self.paused,
+                              self.queued, self.finished)
+        self.label = stage_text(self.stage, self.progress, self.state)
         self.ratio = self.sent / max(1, self.received or self.done)
         left = self.size - self.done
         self.eta = left / self.down if self.down > 512 and left > 0 else None
@@ -155,6 +186,12 @@ class Engine:
         handle.clear_error()
         handle.set_flags(lt.torrent_flags.auto_managed)
         handle.resume()
+        # после паузы соединения оборваны: не ждём очередного опроса, ищем участников сразу
+        for ask in (handle.force_reannounce, handle.force_dht_announce):
+            try:
+                ask()
+            except RuntimeError:
+                pass
         self.keep(key)
 
     def remove(self, key, with_files=False):
