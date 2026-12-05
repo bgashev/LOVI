@@ -2,7 +2,6 @@
 
 Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
 как с размытием, и ничего не стоит видеокарте."""
-import math
 import random
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,

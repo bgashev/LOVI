@@ -7,12 +7,13 @@ import uuid
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
-                           QTextDocument)
+                           QTextCharFormat, QTextCursor, QTextDocument)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
+from shiboken6 import isValid
 
-from .. import stats, store as appstore
+from .. import healer, stats, store as appstore
 from .. import viewers
 from ..studio import FullPage, drop_menu
 from ..toolbox import Work, suits
@@ -20,6 +21,7 @@ from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
+from .ask import Card
 from .dropfx import DropField
 from .sky import Sky
 from .swarm import Swarm
@@ -197,7 +199,28 @@ class Markdown(QTextBrowser):
         self.source = text
         self.document().setMarkdown(text, QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
+        if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
+            self.lighten_links()
         self.fit()
+
+    def lighten_links(self):
+        block = self.document().begin()
+        while block.isValid():
+            spans = []
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                if part.charFormat().isAnchor():
+                    spans.append((part.position(), part.length()))
+                it += 1
+            for start, length in spans:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(start)
+                cursor.setPosition(start + length, QTextCursor.KeepAnchor)
+                look = QTextCharFormat()
+                look.setForeground(QColor("#ffb7a3"))
+                cursor.mergeCharFormat(look)
+            block = block.next()
 
     def fit(self):
         self.document().setTextWidth(max(80, self.viewport().width()))
@@ -250,7 +273,14 @@ class Message(QFrame):
             self.thought.hide()
             self.text.hide()
             self.tools.hide()
-            if made["kind"] == "tool":
+            if made["kind"] == "ask":
+                self.setObjectName("bare")  # у плашки своя карточка и тень
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = Card(made)
+                box.addWidget(self.card)
+                page.listen_card(self, made)
+            elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made)
                 box.addWidget(self.plaque)
             else:
@@ -308,9 +338,13 @@ class Message(QFrame):
         if made["kind"] == "voice":
             if there:
                 box.addWidget(parts.Voice(path))
+            elif not path:  # ещё готовится
+                self.canvas = parts.Develop(340, 120, "Подбираю голос")
+                box.addWidget(self.canvas)
         else:
             wide, high = media.size_for(made.get("shape", "1:1"), 340, 4)
-            self.canvas = parts.Develop(wide, high)
+            self.canvas = parts.Develop(wide, high, "Снимаю кадры" if made["kind"] == "video"
+                                        else "Собираю свет")
             box.addWidget(self.canvas)
             if there:
                 self.picture(animate=False)
@@ -337,6 +371,9 @@ class Message(QFrame):
     def finished(self, made):
         self.made = made
         if made["kind"] == "voice":
+            if self.canvas:
+                self.canvas.clock.stop()
+                self.canvas.hide()
             self.layout().insertWidget(self.layout().indexOf(self.after), parts.Voice(made["path"]))
         else:
             self.picture()
@@ -1245,7 +1282,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         self.panel.hide()
         if question and self.mode in ("auto", "text") and self.role in HANDS:
-            steps = skills.understand(question, files or self.earlier_files())
+            # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
+            # загрузки или QR следующая ссылка переставала пониматься
+            known = files or ([] if skills.URL.search(question) else self.earlier_files())
+            steps = skills.understand(question, known)
             if steps:
                 return self.run_steps(question, steps)
         if not files:
@@ -1349,6 +1389,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if key in skills.SKILLS or key == "open_tool"]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        ask = self.wants_choice(steps)
+        if ask:
+            return self.offer(ask, steps[0][1])
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -1400,6 +1443,82 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.save_chats()
         self.show_history()
         self.sync()
+
+    # --- плашка выбора ----------------------------------------------------------------
+    def wants_choice(self, steps):
+        """Что спросить плашкой: "download", "qr" или "" — настройки уже сказаны словами."""
+        if len(steps) != 1:
+            return ""
+        key, args = steps[0]
+        said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                     if m["role"] == "user"), "").lower()
+        if (key == "download" and args.get("what", "video") == "video" and not args.get("height")
+                and not args.get("quality")
+                and not re.search(r"\b(mp4|mkv|webm|mov)\b|лучш|максимальн", said)):
+            return "download"
+        if key == "make_qr" and not args.get("style") and str(args.get("text") or "").strip():
+            # адрес из поиска вырезаем: слово внутри ссылки — это не просьба о стиле
+            words = re.sub(r"https?://\S+", " ", said)
+            for pattern, style in ((r"строг", "strict"), (r"фирменн", "brand"),
+                                   (r"креатив", "creative")):
+                if re.search(pattern, words):
+                    args["style"] = style
+                    return ""
+            return "qr"
+        return ""
+
+    def offer(self, ask, args):
+        made = {"kind": "ask", "ask": ask, "args": dict(args)}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": "(жду выбора настроек в плашке)"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def listen_card(self, message, made):
+        card = message.card
+        card.chosen.connect(lambda args: self.picked_choice(message, made, args))
+        if made["ask"] != "download":
+            return
+        if made.get("info"):  # уже смотрели: второй раз по сети не ходим
+            return card.describe(made["info"])
+        url, settings = str(made["args"].get("url", "")), dict(self.box.host.settings)
+        work = Work(self)  # владелец — страница: плашку могут убрать раньше, чем придёт ответ
+
+        def done(info, error, stopped):
+            work.deleteLater()
+            if info and info.get("kind") == "video":
+                made["info"] = {name: info.get(name)
+                                for name in ("title", "duration", "qualities", "audio_size")}
+                self.save_chats()
+            if not isValid(card):
+                return
+            if error or not info:
+                card.fail(error)
+            elif info.get("kind") != "video":
+                card.fail("Это не одно видео: скачаю всё, что есть по ссылке")
+            else:
+                card.describe(made["info"])
+
+        work.finished.connect(done)
+        work.start(lambda progress, cancelled: healer.probe(url, settings))
+
+    def picked_choice(self, message, made, args):
+        """Выбрали: плашка уходит, на её месте обычная работа инструмента."""
+        if self.reply.running:
+            message.card.setEnabled(True)
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
+        self.feed.removeWidget(message)
+        message.hide()
+        message.deleteLater()
+        if made["ask"] == "qr":
+            return self.run_steps("", [("make_qr", args)], asked=False)
+        args.setdefault("quality", "best")  # разобрать не вышло — качаем как есть
+        self.run_steps("", [("download", args)], asked=False)
 
     def open_place(self, args, files):
         key, host = args.get("tool"), self.box.host

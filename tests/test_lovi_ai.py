@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from lovi.llm import catalog, media, page, parts  # noqa: E402
+from lovi.llm.ask import Card  # noqa: E402
 
 
 class Ask(unittest.TestCase):
@@ -56,6 +57,20 @@ class Looks(unittest.TestCase):
             widget.grab()
         widget.finish(picture, animate=False)
         self.assertEqual(widget.grab().toImage().pixelColor(60, 45).name(), "#204060")
+
+    def test_choice_card(self):
+        card = Card({"ask": "download", "args": {"url": "https://youtu.be/a", "what": "video"}})
+        self.assertFalse(card.ready())
+        card.describe({"title": "Ролик", "duration": 60, "audio_size": 0,
+                       "qualities": [("best", "1440p", 0), ("1080", "1080p", 0)]})
+        self.assertEqual(card.result()["quality"], "1080")
+        card.pick("format", 1)
+        self.assertEqual(card.result()["quality"], "1080.mkv")
+        card.pick("format", 2)
+        self.assertEqual((card.result()["what"], card.result()["quality"]), ("audio", "mp3"))
+        qr = Card({"ask": "qr", "args": {"text": "https://lovi.voob.kz"}})
+        qr.pick("style", 2)
+        self.assertEqual(qr.result()["style"], "creative")
 
     def test_wave(self):
         with tempfile.TemporaryDirectory() as folder:

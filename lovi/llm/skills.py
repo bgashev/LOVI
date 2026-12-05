@@ -280,6 +280,13 @@ def make_qr(files, args, say, cancelled, ctx):
     text = str(args.get("text") or "").strip()
     if not text:
         raise toolwork.Failed("не вижу, что положить в QR-код")
+    style = args.get("style")
+    if style in ("brand", "creative"):  # выбран в плашке; строгий идёт обычным путём, с SVG
+        from . import qrstyle
+        target = convert.free_path(ctx["folder"], "QR-код", "png")
+        if not qrstyle.render(text, style).save(str(target)):
+            raise toolwork.Failed("не смог сохранить картинку")
+        return [str(target)]
     code = segno.make(text, error="m", micro=False)
     made = []
     for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10})):
@@ -299,6 +306,9 @@ def download(files, args, say, cancelled, ctx):
     height = int(float(args.get("height") or 0))
     if what == "video" and height:
         quality = str(min(engine.RESOLUTIONS, key=lambda r: abs(r - height)))
+    chosen = str(args.get("quality") or "")  # выбрано в плашке
+    if chosen and (engine.split_video(chosen)[0] or engine.split_audio(chosen)[0]):
+        quality = chosen
     settings = dict(ctx["settings"], folder=ctx["folder"])
     job = None
 
