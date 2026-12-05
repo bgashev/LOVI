@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout
                                QWidget)
 
 from ..parts import font
-from ..studio import drop_menu
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
@@ -156,9 +155,8 @@ class Roster(QWidget):
         self.host.select("" if key == self.host.book.active_id else key)
 
     def menu(self, key, at):
-        from ..studio import menu
         active = key == self.host.book.active_id
-        menu(self.window(), [
+        lens.Menu(self.window(), [
             ("Настроить", lambda: self.host.edit(key)),
             ("Познакомиться", lambda: self.host.edit(key, 4)),
             ("Без персоны" if active else "Выбрать", lambda: self.host.select("" if active else key)),
@@ -243,7 +241,7 @@ class Badge(QAbstractButton):
 
     def menu(self):
         key = self.host.book.active_id
-        drop_menu(self, [("Настроить", lambda: self.host.edit(key)),
+        lens.drop(self, [("Настроить", lambda: self.host.edit(key)),
                          ("Познакомиться", lambda: self.host.edit(key, 4)),
                          ("Без персоны", lambda: self.host.select(""))])
 
@@ -344,7 +342,7 @@ class MeetBar(QWidget):
         row.addStretch()
         for title, word in (("Назад", "назад"), ("Пропустить", "пропусти"),
                             ("Подвести итог", "хватит")):
-            row.addWidget(button(title, "mini", lambda word=word: self.host.answer(word)))
+            row.addWidget(lens.capsule(title, "mini", lambda word=word: self.host.answer(word)))
         row.addStretch()
         box.addLayout(row)
         self.glide = QVariantAnimation(self)
@@ -401,7 +399,7 @@ class Notice(QFrame):
         row.setSpacing(10)
         self.label = QLabel()
         row.addWidget(self.label)
-        self.undo = button("Отменить", "", self.take_back)
+        self.undo = lens.capsule("Отменить", "", self.take_back)
         row.addWidget(self.undo)
         self.action = None
         self.timer = QTimer(self)
@@ -708,15 +706,15 @@ class Wizard(Panel):
          self.meet_step)[self.step](column, item)
         column.addStretch()  # лишнюю высоту забирает низ, а не промежутки между блоками
         if not self.new:
-            self.foot.addWidget(button("Удалить персону", "mini",
+            self.foot.addWidget(lens.capsule("Удалить персону", "mini",
                                        lambda: self.host.delete(self.key)))
         self.foot.addStretch()
         if self.step:
-            self.foot.addWidget(button("Назад", "soft", lambda: self.go(self.step - 1)))
+            self.foot.addWidget(lens.capsule("Назад", "soft", lambda: self.go(self.step - 1)))
         if self.step < len(STEPS) - 1:
-            self.foot.addWidget(button("Далее", "go", lambda: self.go(self.step + 1)))
+            self.foot.addWidget(lens.capsule("Далее", "go", lambda: self.go(self.step + 1)))
         else:
-            self.foot.addWidget(button("Готово", "go", self.finish))
+            self.foot.addWidget(lens.capsule("Готово", "go", self.finish))
 
     def finish(self):
         self.new = False
@@ -791,10 +789,10 @@ class Wizard(Panel):
         wish.textChanged.connect(lambda text: self.put("prompt", text))
         wish.returnPressed.connect(self.draw)
         side.addWidget(wish)
-        row = row_of(button("Остановить" if drawing else "Нарисовать", "go",
+        row = row_of(lens.capsule("Остановить" if drawing else "Нарисовать", "go",
                             self.host.art.cancel if drawing else self.draw))
         if item["avatar"] and not drawing:
-            row.insertWidget(1, button("Вернуть силуэт", "mini", self.silhouette))
+            row.insertWidget(1, lens.capsule("Вернуть силуэт", "mini", self.silhouette))
         side.addLayout(row)
         self.note = label("Рисую…" if drawing else "Можно пропустить: останется силуэт по голосу.",
                           "muted", True)
@@ -824,7 +822,7 @@ class Wizard(Panel):
         problem = self.host.draw(self.item)
         if problem == "model":
             self.note.setText("Сначала нужна модель картинок.")
-            self.foot.insertWidget(0, button("Скачать модель", "soft", self.get_model))
+            self.foot.insertWidget(0, lens.capsule("Скачать модель", "soft", self.get_model))
         elif problem:
             self.note.setText(problem)
         else:
@@ -929,7 +927,7 @@ class Wizard(Panel):
             words_.addWidget(label(title, "plain"))
             words_.addWidget(label(note, "muted", True))
             row.addLayout(words_, 1)
-            row.addWidget(button("Начать", "go" if way == "call" else "soft",
+            row.addWidget(lens.capsule("Начать", "go" if way == "call" else "soft",
                                  lambda way=way: self.meet(way)))
             column.addSpacing(6)
             column.addLayout(row)
@@ -980,9 +978,9 @@ class MemoryPanel(Panel):
         if not memory.items:
             column.addWidget(label("Пока пусто.", "plain"))
         if memory.items:
-            self.foot.addWidget(button("Стереть всё", "mini", self.wipe))
+            self.foot.addWidget(lens.capsule("Стереть всё", "mini", self.wipe))
         self.foot.addStretch()
-        self.foot.addWidget(button("Готово", "go", self.dismiss))
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
 
     def show_tab(self, key):
         self.tab = key
@@ -1027,7 +1025,7 @@ class MemoryPanel(Panel):
             row.addWidget(label(" ".join(text.split()), "muted", True), 1)
             column.addLayout(row)
         self.foot.addStretch()
-        self.foot.addWidget(button("Готово", "go", self.dismiss))
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
 
     def command(self):
         try:
@@ -1097,7 +1095,7 @@ class SummaryPanel(Panel):
         self.area.setMinimumHeight(300)
         column.addWidget(self.area)
         self.foot.addStretch()
-        self.foot.addWidget(button("Вставить в правила", "go", self.accept))
+        self.foot.addWidget(lens.capsule("Вставить в правила", "go", self.accept))
 
     def accept(self):
         item = self.host.book.find(self.key)

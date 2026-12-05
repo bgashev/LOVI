@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QLi
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from ..studio import drop_menu
 from ..widgets import T, button
 from . import lens
 
@@ -260,7 +259,7 @@ class Shelf(lens.Glass):
 
     def menu(self, row):
         chat = row.chat
-        drop_menu(row, [("Открепить" if chat.get("pin") else "Закрепить", lambda: self.pin_chat(chat)),
+        lens.drop(row, [("Открепить" if chat.get("pin") else "Закрепить", lambda: self.pin_chat(chat)),
                         ("Переименовать", lambda: self.edit(chat)),
                         ("Удалить разговор", lambda: self.remove_chat(chat))])
 

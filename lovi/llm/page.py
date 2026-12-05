@@ -16,7 +16,7 @@ from shiboken6 import isValid
 from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import FullPage, drop_menu
+from ..studio import FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
@@ -658,10 +658,10 @@ class LlmPage(FullPage):
         self.modes.picked.connect(self.set_mode)
         under.addWidget(self.modes)
         under.addStretch()
-        self.shape_btn = button("", "mini", self.pick_shape)
-        self.speech_btn = button("", "mini", self.pick_speech)
-        self.role_btn = button("", "mini", self.pick_role)
-        self.who_btn = button("", "mini", self.pick_voice)
+        self.shape_btn = lens.Capsule("", self.pick_shape, "bare", trail="down")
+        self.speech_btn = lens.Capsule("", self.pick_speech, "bare", trail="down")
+        self.role_btn = lens.Capsule("", self.pick_role, "bare", trail="down")
+        self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
         for item in (self.shape_btn, self.who_btn, self.speech_btn, self.role_btn):
             under.addWidget(item)
         dock.addLayout(under)
@@ -687,7 +687,7 @@ class LlmPage(FullPage):
             rail.addWidget(item)
         self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
 
-        self.unload_btn = button("Выгрузить из памяти", "mini", self.unload)
+        self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
                                     self.rename_chat, self.pin_chat, self.unload_btn)
         self.toast = history.Toast(self.stack)
@@ -897,8 +897,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.input.setFocus()
 
     def pick_shape(self):
-        drop_menu(self.shape_btn, [(("✓ " if s == self.shape else "") + s,
-                                    lambda s=s: self.set_shape(s)) for s in media.SHAPES])
+        lens.drop(self.shape_btn, [(s, lambda s=s: self.set_shape(s), s == self.shape)
+                                   for s in media.SHAPES])
 
     def set_shape(self, shape):
         self.shape = shape
@@ -906,8 +906,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def pick_speech(self):
-        drop_menu(self.speech_btn, [(("✓ " if v == self.speech else "") + name,
-                                     lambda v=v: self.set_speech(v))
+        lens.drop(self.speech_btn, [(name, lambda v=v: self.set_speech(v), v == self.speech)
                                     for v, name in ((.5, "Очень медленно"), (.7, "Медленно"),
                                                     (.9, "Чуть медленнее"), (1.0, "Обычный темп"),
                                                     (1.2, "Бодрее"), (1.3, "Быстро"),
@@ -915,8 +914,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def pick_voice(self):
         count = (media.find(self.picked["voice"]) or {}).get("voices", 1)
-        drop_menu(self.who_btn, [(("✓ " if i == self.voice_no else "") + self.voice_name(i),
-                                  lambda i=i: self.set_voice(i)) for i in range(count)])
+        lens.drop(self.who_btn, [(self.voice_name(i), lambda i=i: self.set_voice(i),
+                                  i == self.voice_no) for i in range(count)])
 
     def voice_name(self, number):
         return voices.name(number) if self.picked.get("voice") == "supertonic" \
@@ -1073,19 +1072,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         kind = self.mode_kind()
         self.chip.set(names[kind] or f"{lens.KIND_TITLES[kind]}: скачать модель")
         self.shape_btn.setVisible(self.mode in ("image", "video"))
-        self.shape_btn.setText(f"Формат {self.shape} ▾")
+        self.shape_btn.setText(f"Формат {self.shape}")
         voice = media.find(self.picked["voice"]) or {}
         count = voice.get("voices", 1)
         item = self.persona.book.active
         self.voice_no = min(item["voice"] if item else self.voice_no, count - 1)
         self.who_btn.setVisible(self.mode == "voice" and count > 1)
-        self.who_btn.setText(self.voice_name(self.voice_no) + " ▾")
+        self.who_btn.setText(self.voice_name(self.voice_no))
         # у клона темп не настраивается: он берётся из образца
         self.speech_btn.setVisible(self.mode == "voice" and voice.get("engine") != "clone")
-        self.speech_btn.setText(f"Темп ×{self.speech:g} ▾")
+        self.speech_btn.setText(f"Темп ×{self.speech:g}")
         self.input.setPlaceholderText(HINTS[self.mode])
         self.role_btn.setVisible(self.mode in ("auto", "text"))
-        self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]) + " ▾")
+        self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]))
         self.think_btn.set(on=self.think)
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()

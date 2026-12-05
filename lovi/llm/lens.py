@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from ..widgets import T, groove, thumb, WINDOW, button, window_shape
+from ..widgets import T, groove, thumb, WINDOW, window_shape
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос"}
 
@@ -269,9 +269,9 @@ class Round(QAbstractButton):
 class Capsule(QAbstractButton):
     """Кнопка-капсула разговора. ink — «Чернила» (главное действие), "" — матовое стекло."""
 
-    def __init__(self, text, slot=None, kind="", icon="", height=30):
+    def __init__(self, text, slot=None, kind="", icon="", height=30, trail="", wide=0):
         super().__init__()
-        self.kind, self.icon_name = kind, icon
+        self.kind, self.icon_name, self.trail, self.least = kind, icon, trail, wide
         self.setFixedHeight(height)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -282,7 +282,8 @@ class Capsule(QAbstractButton):
 
     def sizeHint(self):
         wide = QFontMetrics(font(12, True)).horizontalAdvance(self.text())
-        return QSize(wide + (46 if self.icon_name else 28), self.height())
+        wide += (46 if self.icon_name else 28) + (16 if self.trail else 0)
+        return QSize(max(wide, self.least), self.height())
 
     def setText(self, text):
         super().setText(text)
@@ -302,7 +303,11 @@ class Capsule(QAbstractButton):
         if self.isDown():
             box = box.adjusted(1.5, 1, -1.5, -1)
         hot = self.underMouse() or self.hasFocus()
-        if self.kind == "ink" or self.isChecked():
+        if self.kind == "bare" and not self.isChecked():
+            p.setPen(Qt.NoPen)
+            p.setBrush(tint("fg", .07) if hot else Qt.NoBrush)
+            ink = QColor(T["fg"] if hot else T["mu"])
+        elif self.kind == "ink" or self.isChecked():
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"] if hot else T["fg"]))
             ink = QColor("#ffffff" if hot else T["bg"])
@@ -317,10 +322,105 @@ class Capsule(QAbstractButton):
         if self.icon_name:
             draw(p, self.icon_name, QPointF(box.left() + 18, box.center().y()), 14, ink, 2)
             words = box.adjusted(18, 0, 0, 0)
+        if self.trail:
+            draw(p, self.trail, QPointF(box.right() - 15, box.center().y()), 13, ink, 2.2)
+            words = words.adjusted(0, 0, -14, 0)
         p.setPen(ink)
         p.setFont(font(12, True))
         p.drawText(words, Qt.AlignCenter, self.text())
         p.end()
+
+
+def capsule(text, kind="", slot=None, wide=0):
+    """Вместо общей кнопки программы: go — «Чернила», soft — стекло, остальное без рамки."""
+    look = {"go": "ink", "soft": ""}.get(kind, "bare")
+    return Capsule(text, slot, look, height=34 if look == "ink" else 30, wide=wide)
+
+
+class _Choice(QAbstractButton):
+    """Строка выпадающего списка; выбранная лежит в чернильной капсуле."""
+
+    def __init__(self, text, current):
+        super().__init__()
+        self.current = current
+        self.setText(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedHeight(34)
+        self.setMinimumWidth(QFontMetrics(font(13, True)).horizontalAdvance(text) + 44)
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(0, 1, 0, -1)
+        hot = self.underMouse() or self.hasFocus()
+        p.setPen(Qt.NoPen)
+        if self.current:
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(box, 16, 16)
+        elif hot:
+            p.setPen(QPen(QColor(T["ac"]), 1))
+            p.drawRoundedRect(box.adjusted(.5, 0, -.5, 0), 16, 16)
+        p.setPen(QColor(T["bg"] if self.current else T["fg"]))
+        p.setFont(font(13, True))
+        p.drawText(box.adjusted(16, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        p.end()
+
+
+class Menu(QFrame):
+    """Выпадающий список LOVI AI: items — [(подпись, действие[, выбрано])]."""
+
+    def __init__(self, parent, items):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(6, 6, 6, 6)
+        box.setSpacing(1)
+        self.rows = []
+        for text, slot, *current in items:
+            row = _Choice(text, bool(current and current[0]))
+            row.clicked.connect(lambda _=False, slot=slot: (self.close(), slot()))
+            box.addWidget(row)
+            self.rows.append(row)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 20, 20)
+        p.end()
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Down: 1, Qt.Key_Up: -1}.get(event.key())
+        if not step:
+            return super().keyPressEvent(event)
+        now = self.focusWidget()
+        at = self.rows.index(now) if now in self.rows else (-1 if step > 0 else 0)
+        self.rows[(at + step) % len(self.rows)].setFocus()
+
+    def popup(self, at):
+        self.adjustSize()
+        self.move(at)
+        self.show()
+
+
+def drop(anchor, items):
+    """Список под кнопкой (или над ней, если внизу не помещается)."""
+    box = Menu(anchor.window(), items)
+    size = box.sizeHint()
+    at = anchor.mapToGlobal(QPoint(anchor.width() - size.width(), anchor.height() + 6))
+    if at.y() + size.height() > anchor.screen().availableGeometry().bottom():
+        at.setY(anchor.mapToGlobal(QPoint(0, 0)).y() - size.height() - 6)
+    box.popup(at)
+    return box
 
 
 class Pills(QWidget):
@@ -795,11 +895,11 @@ class ModelSheet(QWidget):
         self.main = None
         row = next((r for r in rows if r["key"] == self.peek), None)
         if self.kind == "text":
-            self.foot.addWidget(button("Своя модель (.gguf)…", "", self.page.own_model))
+            self.foot.addWidget(capsule("Своя модель (.gguf)…", "", self.page.own_model))
         if self.kind == "voice" and hasattr(self.page, "pick_sample"):
-            self.foot.addWidget(button(self.page.sample_title(), "", self.page.pick_sample))
-        self.foot.addWidget(button("Папка моделей…", "", self.page.choose_folder))
-        self.foot.addWidget(button("Проверить сейчас", "", lambda: self.page.check_models(True)))
+            self.foot.addWidget(capsule(self.page.sample_title(), "", self.page.pick_sample))
+        self.foot.addWidget(capsule("Папка моделей…", "", self.page.choose_folder))
+        self.foot.addWidget(capsule("Проверить сейчас", "", lambda: self.page.check_models(True)))
         self.checked = QLabel(self.page.checked_line())
         self.checked.setObjectName("muted")
         self.foot.addWidget(self.checked)
@@ -809,13 +909,12 @@ class ModelSheet(QWidget):
             return
         state = self.page.state(row["key"])
         if (state["have"] or state["partial"]) and not state["busy"]:
-            self.foot.addWidget(button("Удалить", "soft",
+            self.foot.addWidget(capsule("Удалить", "soft",
                                        lambda key=row["key"]: self.page.remove_model(key)))
         if state["mark"] == "update" and not state["busy"]:
-            self.foot.addWidget(button("Обновить", "soft",
+            self.foot.addWidget(capsule("Обновить", "soft",
                                        lambda key=row["key"]: self.page.update_model(key)))
-        self.main = button("", "go", lambda key=row["key"]: self.page.act(key))
-        self.main.setMinimumWidth(220)
+        self.main = capsule("", "go", lambda key=row["key"]: self.page.act(key), 220)
         self.foot.addWidget(self.main)
         self.sync()
 
