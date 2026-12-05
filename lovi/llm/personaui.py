@@ -955,9 +955,12 @@ class MemoryPanel(Panel):
             return self.commands(column)
         column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
                                "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
-                               "«я люблю…», «у меня есть…», а всё остальное — по слову «запомни».",
+                               "«я люблю…», «у меня есть…», по слову «запомни», а если включено — модель "
+                               "после ответа сама выделяет остальное.",
                                "muted", True))
-        column.addLayout(row_of(pick("Пополнять из разговоров", memory.auto, self.toggle)))
+        column.addLayout(row_of(pick("Пополнять из разговоров", memory.auto, self.toggle),
+                                pick("Модель сама выделяет факты", memory.smart,
+                                     self.toggle_smart)))
         for category, items in memory.grouped():
             if not items:
                 continue
@@ -1046,6 +1049,10 @@ class MemoryPanel(Panel):
         self.host.memory.auto = not self.host.memory.auto
         self.host.memory.save()
 
+    def toggle_smart(self):
+        self.host.memory.smart = not self.host.memory.smart
+        self.host.memory.save()
+
     def edit(self, key, text):
         entry = next((i for i in self.host.memory.items if i["id"] == key), None)
         if entry and entry["text"] != text.strip():
@@ -1119,6 +1126,9 @@ class Host(QObject):
         self.meeting = None  # persona.Interview, пока идёт знакомство
         self.meeting_chat = ""
         self.art, self.summing = Work(self), Work(self)
+        self.noting = Work(self)  # «умная» память читает сообщение после ответа
+        self.noting.finished.connect(self.noted)
+        self.noted_from = ""
         self.art.progress.connect(self.drawing)
         self.art.finished.connect(self.drawn)
         self.art_for = ("", "")
@@ -1253,6 +1263,35 @@ class Host(QObject):
 
     def learn(self, said):
         found = persona.learn(self.memory, said)
+        if found:
+            keys = [i["id"] for i in found]
+
+            def undo():
+                for key in keys:
+                    self.memory.forget(key)
+                self.refresh()
+
+            self.tell("Запомнил: " + "; ".join(i["text"] for i in found), undo)
+            self.refresh()
+
+    def reflect(self, said):
+        """Ответ готов: пока модель свободна, пусть выделит факты о человеке."""
+        memory, server = self.memory, self.page.server
+        if not (memory.auto and memory.smart and server.alive and persona.worth_reading(said)) \
+                or self.noting.running:
+            return
+        self.noted_from = said
+        ask = [{"role": "system", "content": persona.EXTRACT}, {"role": "user", "content": said}]
+
+        def job(_progress, cancelled):
+            return server.chat(ask, False, lambda *_: None, cancelled, temperature=.1)[0]
+
+        self.noting.start(job)
+
+    def noted(self, answer, error, stopped):
+        if error or stopped or not answer or not self.memory.auto:
+            return
+        found = persona.extracted(self.memory, self.noted_from, answer)
         if found:
             keys = [i["id"] for i in found]
 
@@ -1489,7 +1528,7 @@ class Host(QObject):
         return False
 
     def shutdown(self):
-        for work in (self.art, self.summing):
+        for work in (self.art, self.summing, self.noting):
             work.cancel()
             if work.thread:
                 work.thread.join(3)

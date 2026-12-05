@@ -33,7 +33,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import aloud, docs, history, modelhint, office, personaui, slash
+from . import aloud, docs, history, modelhint, office, personaui, recap, slash
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -1572,6 +1572,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not editing or editing[0] != self.chat["id"] or not (question or self.attached):
             return
         del self.chat["messages"][editing[1]:]
+        recap.forget(self.chat, editing[1])
         self.show_chat()
 
     def eventFilter(self, watched, event):
@@ -1681,6 +1682,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
         self.reader.stop()
+        self.persona.noting.cancel()  # новое сообщение важнее разбора старого
         self.rewind(question)
         if not files and self.persona.take(question):
             return
@@ -1759,13 +1761,23 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if document:
             system += docs.instruction(document[0])
         self.document = (document[0], question) if document else None
-        history = [{"role": "system", "content": system}] + spoken(self.chat["messages"])
+        chat = self.chat
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
             server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
+            upto = recap.cut(chat)
+            if upto:
+                progress(.9, "Сжимаю начало разговора в конспект")
+                recap.keep(chat, upto, server.chat(recap.request(chat, upto), False,
+                                                   lambda *_: None, cancelled, temperature=.2)[0])
+                if cancelled():
+                    raise Cancelled()
             progress(1.0, "Читаю вопрос")
+            note = recap.note(chat)
+            history = [{"role": "system", "content": system + ("\n\n" + note if note else "")}] \
+                + spoken(chat["messages"][recap.start(chat):])
             if tools:
                 result = server.chat(history, think, emit, cancelled, tools=tools)
             else:
@@ -2700,6 +2712,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.input.setPlainText(question.get("shown", ""))
             self.show_chat()
         self.answer = None
+        if text and not error and not stopped:
+            asked = next((m for m in reversed(self.chat["messages"]) if m["role"] == "user"), None)
+            if asked and not asked.get("files") and not asked.get("meet"):
+                self.persona.reflect(asked.get("shown", ""))
         document, self.document = self.document, None
         if document and text.strip() and not error and not stopped:
             self.make_document(text, *document)

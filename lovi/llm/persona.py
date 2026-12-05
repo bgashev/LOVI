@@ -115,10 +115,12 @@ class Memory:
     def __init__(self):
         data = appstore._read("llm_memory.json", {})
         self.auto = bool(data.get("auto", True))
+        self.smart = bool(data.get("smart", True))
         self.items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("text")]
 
     def save(self):
-        appstore._write("llm_memory.json", {"auto": self.auto, "items": self.items})
+        appstore._write("llm_memory.json", {"auto": self.auto, "smart": self.smart,
+                                            "items": self.items})
 
     def add(self, category, text, key=""):
         """key — для того, что бывает только одно (имя, город): новое заменяет старое."""
@@ -213,6 +215,44 @@ def asked_to_remember(said):
     if not match or re.match(r"(это|его|ее|её)\s*$", match.group(1).strip(), re.I):
         return ""
     return match.group(1).strip()
+
+
+# --- «умная» память: факты выделяет сама модель --------------------------------------
+ABOUT_SELF = re.compile(r"\b(я|мне|меня|мной|мой|моя|мои|мо[её]|у нас|мы|наш[аеи]?)\b", re.I)
+EXTRACT = ("Выпиши из сообщения прочные факты, которые человек ПРЯМО сказал о себе, своей работе, "
+           "вкусах, близких и вещах. Ничего не додумывай. Сиюминутные просьбы и вопросы — не "
+           "факты. Каждый факт отдельной строкой: Категория | факт. Категории: "
+           + "; ".join(CATEGORIES) + ". Если таких фактов нет, ответь одним словом: НЕТ.")
+
+
+def worth_reading(said):
+    """Стоит ли отдавать сообщение модели: человек говорит о себе и без секретов."""
+    return 15 <= len(said) <= 1500 and bool(ABOUT_SELF.search(said)) and not secret(said)
+
+
+def _stems(text):
+    return {word[:4] for word in re.findall(r"\w{3,}", text.lower().replace("ё", "е"))}
+
+
+def extracted(memory, said, answer):
+    """Разобрать ответ модели и добавить новое. Берём только то, что опирается на слова
+    человека: так выдумки модели в память не попадают."""
+    heard, added = _stems(said), []
+    for line in answer.splitlines()[:8]:
+        category, bar, fact = line.strip(" -•*\t").partition("|")
+        fact = fact.strip(" .*")
+        category = next((c for c in CATEGORIES if c.lower() == category.strip(" *").lower()), "")
+        words = _stems(fact)
+        if not bar or not category or not words or secret(fact) \
+                or len(words & heard) * 2 < len(words) \
+                or any(words <= _stems(i["text"]) for i in memory.items):
+            continue
+        item = memory.add(category, fact[0].upper() + fact[1:])
+        if item:
+            added.append(item)
+        if len(added) == 3:
+            break
+    return added
 
 
 # --- что получает модель --------------------------------------------------------------
