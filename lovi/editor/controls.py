@@ -42,9 +42,10 @@ class IconButton(QAbstractButton):
     """Только значок. Под курсором кнопка раскрывается и показывает название."""
     H = 36
 
-    def __init__(self, icon, title, keys="", slot=None, round_=False):
+    def __init__(self, icon, title, keys="", slot=None, round_=False, still=False):
         super().__init__()
         self.icon_name, self.title, self.round, self.grow = icon, title, round_, 0.0
+        self.still = still  # не раскрывается: соседи не дёргаются, название — в подсказке
         self.setToolTip(f"{title} · {keys}" if keys else title)
         self.setAccessibleName(title)
         self.setCursor(Qt.PointingHandCursor)
@@ -59,7 +60,7 @@ class IconButton(QAbstractButton):
 
     def step(self, value):
         self.grow = value
-        if not self.round:
+        if not (self.round or self.still):
             wide = QFontMetrics(font(12)).horizontalAdvance(self.title) + 10
             self.setFixedWidth(self.H + round(wide * value))
         self.update()

@@ -1,11 +1,73 @@
 """Бесшовная рамка: окно без полосы заголовка."""
+import sys
+
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .widgets import T, window_shape
 
 GRIP, CORNER = 6, 14
+
+
+class Corners(QWidget):
+    """Стирает всё за скруглением поверх любых детей окна — со сглаживанием, в отличие от маски."""
+
+    def __init__(self, parent, radius):
+        super().__init__(parent)
+        self.radius = radius
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setStyleSheet("background: transparent;")  # стиль окна не должен красить нас
+
+    def paintEvent(self, _):
+        outside = QPainterPath()
+        outside.addRect(QRectF(self.rect()))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+        p.fillPath(outside.subtracted(window_shape(QRectF(self.rect()), self.radius)), QColor("black"))
+
+
+def corner_way(native, platform=sys.platform, build=None):
+    """Чем скруглять окно. native — внутри видео или веб-страница: прозрачное окно с ними
+    на Windows капризно, поэтому там углы отдаём системе (Windows 11), на старой — маска."""
+    if platform != "win32" or not native:
+        return "smooth"
+    if build is None:
+        build = sys.getwindowsversion().build
+    return "system" if build >= 22000 else "mask"
+
+
+def prepare_corners(window, radius, native=False):
+    """Звать в __init__, пока у окна ещё нет системного окна."""
+    window.corner_way, window.corner_radius = corner_way(native), radius
+    window.corners = None
+    if window.corner_way == "smooth":
+        window.setAttribute(Qt.WA_TranslucentBackground)
+        window.corners = Corners(window, radius)
+
+
+def round_corners(window, full):
+    """После каждой смены размера и состояния окна."""
+    way = window.corner_way
+    if way == "smooth":
+        window.corners.setGeometry(window.rect())
+        window.corners.setVisible(not full)
+        window.corners.raise_()
+    elif way == "system":
+        try:
+            import ctypes
+            value = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(int(window.winId())), 33, ctypes.byref(value), ctypes.sizeof(value))
+        except (OSError, AttributeError):
+            pass
+    elif full:
+        window.clearMask()
+    else:
+        window.setMask(QRegion(window_shape(QRectF(window.rect()), window.corner_radius)
+                               .toFillPolygon().toPolygon()))
 
 
 class Edge(QWidget):
