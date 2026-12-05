@@ -81,6 +81,17 @@ QLabel#weight {{ font-size: 34px; font-weight: 300; }}
 QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}
 QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}
+QLabel#prefsHead {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
+QLabel#prefsBig {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
+QLabel#rowTitle {{ font-size: 14px; font-weight: 700; }}
+QLabel#rowSize {{ font-size: 12px; font-weight: 700; }}
+QLabel#mpath {{ font-size: 12px; font-weight: 600; }}
+QLabel#bigPath {{ font-size: 19px; font-weight: 800; }}
+QLabel#group {{ color: {T['mu']}; font-size: 10px; font-weight: 800; letter-spacing: 1px; }}
+QPushButton#link {{ background: transparent; border: none; color: {T['mu']}; font-size: 12px;
+    font-weight: 700; padding: 6px 4px; }}
+QPushButton#link:hover {{ color: {T['fg']}; }}
+QFrame#prefsCard {{ background: {T['bg']}; border-radius: 22px; }}
 QLabel#name {{ font-weight: 700; }}
 QLabel#muted {{ color: {T['mu']}; font-size: 12px; }}
 QLabel#accent {{ color: {T['ac']}; font-size: 13px; font-weight: 700; }}

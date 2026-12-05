@@ -1,54 +1,30 @@
-"""Окно входа «Пропуск»: слева живая карточка LOVI ID, справа форма."""
+"""Окно входа в LOVI STUDIO ID: форма по центру на живом матовом фоне."""
 import re
+import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QFont, QColor, QDesktopServices, QFontMetricsF, QPainter
+from PySide6.QtCore import QEasingCurve, QPointF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from .. import terms, typeface
-from ..parts import font
+from .. import terms
 from ..widgets import T, Segmented, animate, label, window_shape
-from . import CODE, PASSWORD, api, face, later, session
+from . import CODE, PASSWORD, api, backdrop, face, later, session
 from .codeboxes import CodeBoxes
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TITLES = {"reg": ("Создай LOVI STUDIO ID", "Один аккаунт для программы. Займёт минуту."),
           "login": ("С возвращением", "Войди в свой LOVI STUDIO ID."),
           "forgot": ("Новый пароль", "Пришлём код на почту.")}
-WIDE = 820  # уже этого карточка слева не помещается
 
 
-class Card(QWidget):
-    """Пропуск: имя и почта появляются на нём, пока их набирают."""
+class Check(QWidget):
+    """Галочка «получилось» над последним шагом."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(380, 280)
-        self.name, self.mail, self.ready, self.pop = "", "", False, 0.0
-        self.pix = None
-        self.timer = QTimer(self)
-        self.timer.setInterval(50)
-        self.timer.timeout.connect(self.update)
-
-    def showEvent(self, event):
-        self.timer.start()
-        super().showEvent(event)
-
-    def hideEvent(self, event):
-        self.timer.stop()
-        super().hideEvent(event)
-
-    def show_who(self, name, mail):
-        self.name, self.mail = name, mail
-        self.update()
-
-    def finish(self, pix=None):
-        self.ready, self.pix = True, pix
+        self.setFixedSize(80, 80)
+        self.pop = 0.0
         animate(self, 0.0, 1.0, 600, self._pop, QEasingCurve.OutBack)
-
-    def reset(self):
-        self.ready, self.pop, self.pix = False, 0.0, None
-        self.update()
 
     def _pop(self, value):
         self.pop = value
@@ -56,33 +32,14 @@ class Card(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        rect = QRectF(0, 6, 380, 240)
-        glow = QColor(T["ac"])
-        p.setPen(Qt.NoPen)
-        for i in range(10, 0, -1):  # мягкая тень акцентом
-            glow.setAlpha(7)
-            p.setBrush(glow)
-            p.drawRoundedRect(rect.adjusted(24 - i * 2, 40 - i, i * 2 - 24, i * 2.6),
-                              30 + i, 30 + i)
-        p.setBrush(face.card_fill(rect))
-        p.drawRoundedRect(rect, 30, 30)
-        face.paint_shine(p, rect, 30)
-        p.setPen(QColor("#FFFFFF"))
-        p.setFont(typeface.display(14, QFont.Black))
-        head = rect.adjusted(26, 22, -26, 0)
-        p.drawText(head, Qt.AlignLeft | Qt.AlignTop, "LOVI STUDIO ID")
-        p.drawText(head, Qt.AlignRight | Qt.AlignTop, "активен" if self.ready else "новый")
-        face.paint_face(p, QRectF(rect.x() + 26, rect.y() + 78, 58, 58), self.name, self.pix)
-        p.setPen(QColor("#FFFFFF"))
-        for text, y, face_, alpha in ((self.name or "Твоё имя", 150, typeface.display(24, QFont.Black), 255),
-                                      (self.mail or "твоя почта", 188, font(13, False), 190)):
-            p.setFont(face_)
-            p.setPen(QColor(255, 255, 255, alpha))
-            cut = QFontMetricsF(face_).elidedText(text, Qt.ElideRight, 328)
-            p.drawText(QRectF(rect.x() + 26, rect.y() + y, 328, 34), Qt.AlignLeft, cut)
+        p.setRenderHint(QPainter.Antialiasing)
         if self.pop > 0:
-            face.paint_check(p, QPointF(rect.right() - 55, rect.y() + 107), 31 * self.pop)
+            glow = QColor(T["ac"])
+            glow.setAlpha(46)
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(40, 40), 37 * self.pop, 37 * self.pop)
+            face.paint_check(p, QPointF(40, 40), 30 * self.pop)
 
 
 class PassGate(QWidget):
@@ -98,19 +55,20 @@ class PassGate(QWidget):
         self.values = {"name": "", "email": "", "pass": ""}
         self.fields = {}
         self.setAccessibleName("Вход в LOVI STUDIO ID")
+        self.born = time.monotonic()
+        self.clock = QTimer(self)  # живой фон
+        self.clock.setInterval(40)
+        self.clock.timeout.connect(self.update)
         row = QHBoxLayout(self)
         row.setContentsMargins(24, 52, 24, 18)
-        row.addStretch(2)
-        self.card = Card()
-        row.addWidget(self.card, 0, Qt.AlignVCenter)
-        row.addStretch(2)
+        row.addStretch()
         column = QWidget()
         column.setFixedWidth(380)
         self.box = QVBoxLayout(column)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.box.setSpacing(0)
         row.addWidget(column)
-        row.addStretch(3)
+        row.addStretch()
         self.body = None
         self.setStyleSheet(face.sheet())
         self.offline = None
@@ -133,12 +91,11 @@ class PassGate(QWidget):
         {"form": self._form, "code": self._code, "done": self._done}[self.step](box)
         self.skip = face.link("", self.skipped.emit)
         self.skip.setVisible(False)
-        box.addWidget(self.skip, 0, Qt.AlignLeft)
+        box.addWidget(self.skip, 0, Qt.AlignHCenter)
         if self.step != "done":
-            box.addWidget(face.link("Выйти из программы", self.refused.emit), 0, Qt.AlignLeft)
+            box.addWidget(face.link("Выйти из программы", self.refused.emit), 0, Qt.AlignHCenter)
         box.addStretch()
         self._network(self.offline is not True, None)
-        self.card.show_who(self.values["name"], self.values["email"])
         target = next(iter(self.fields.values()), None) or getattr(self, "boxes", None) or self.go
         self.target = target if self.step != "done" else self.go
         self.setFocusProxy(self.target)
@@ -148,18 +105,21 @@ class PassGate(QWidget):
     def _text(self, box, text, name="muted"):
         item = label(text, name)
         item.setWordWrap(True)
+        item.setAlignment(Qt.AlignHCenter)
         box.addWidget(item)
         return item
 
     def _head(self, box, title, text):
         head = label(title, "title")
         head.setWordWrap(True)
+        head.setAlignment(Qt.AlignHCenter)
         box.addWidget(head)
         self._text(box, text)
 
     def _error(self, box):
         self.error = label("", "bad")
         self.error.setWordWrap(True)
+        self.error.setAlignment(Qt.AlignHCenter)
         self.error.setMinimumHeight(18)
         box.addWidget(self.error)
 
@@ -176,7 +136,6 @@ class PassGate(QWidget):
 
     def _typed(self, key, text):
         self.values[key] = text
-        self.card.show_who(self.values["name"], self.values["email"])
 
     def _form(self, box):
         mode = self.mode
@@ -184,12 +143,13 @@ class PassGate(QWidget):
             news = label("LOVI обновилась: теперь нужен аккаунт. Файлы и настройки на месте.",
                          "accent")
             news.setWordWrap(True)
+            news.setAlignment(Qt.AlignHCenter)
             box.addWidget(news)
         self._head(box, *TITLES[mode])
         if mode != "forgot":
             self.tabs = Segmented([("reg", "Регистрация"), ("login", "Вход")], mode, 124, 36, True)
             self.tabs.changed.connect(lambda key: QTimer.singleShot(0, lambda: self.switch(key)))
-            box.addWidget(self.tabs, 0, Qt.AlignLeft)
+            box.addWidget(self.tabs, 0, Qt.AlignHCenter)
         if mode == "reg":
             self._field(box, "name", "Имя", "Как тебя зовут")
         self._field(box, "email", "Почта", "ты@почта.kz")
@@ -198,15 +158,14 @@ class PassGate(QWidget):
                         f"не меньше {PASSWORD} знаков" if mode == "reg" else "твой пароль", True)
         self._error(box)
         self.go = face.ink("Войти" if mode == "login" else "Получить код", self.submit)
-        box.addWidget(self.go, 0, Qt.AlignLeft)
+        box.addWidget(self.go, 0, Qt.AlignHCenter)
         if mode == "login":
-            box.addWidget(face.link("Забыл пароль", lambda: self.switch("forgot")), 0, Qt.AlignLeft)
+            box.addWidget(face.link("Забыл пароль", lambda: self.switch("forgot")), 0, Qt.AlignHCenter)
         elif mode == "forgot":
-            box.addWidget(face.link("Назад ко входу", lambda: self.switch("login")), 0,
-                          Qt.AlignLeft)
+            box.addWidget(face.link("Назад ко входу", lambda: self.switch("login")), 0, Qt.AlignHCenter)
         else:
             self._text(box, "Имя, почту и аватарку храним на сервере LOVI.")
-            box.addWidget(face.link("Конфиденциальность", self.privacy), 0, Qt.AlignLeft)
+            box.addWidget(face.link("Конфиденциальность", self.privacy), 0, Qt.AlignHCenter)
 
     def _code(self, box):
         self._head(box, "Код из письма",
@@ -214,23 +173,24 @@ class PassGate(QWidget):
                    "Не видно письма — загляни в «Спам».")
         self.boxes = CodeBoxes()
         self.boxes.filled.connect(lambda _: None if self.mode == "forgot" else self.submit())
-        box.addWidget(self.boxes, 0, Qt.AlignLeft)
+        box.addWidget(self.boxes, 0, Qt.AlignHCenter)
         if self.mode == "forgot":
             self._field(box, "pass", "Новый пароль", f"не меньше {PASSWORD} знаков", True)
         self._error(box)
         self.go = face.ink("Сменить пароль" if self.mode == "forgot" else "Подтвердить",
                            self.submit)
-        box.addWidget(self.go, 0, Qt.AlignLeft)
-        box.addWidget(face.link("Отправить код ещё раз", self.again), 0, Qt.AlignLeft)
-        box.addWidget(face.link("Изменить почту", self.back), 0, Qt.AlignLeft)
+        box.addWidget(self.go, 0, Qt.AlignHCenter)
+        box.addWidget(face.link("Отправить код ещё раз", self.again), 0, Qt.AlignHCenter)
+        box.addWidget(face.link("Изменить почту", self.back), 0, Qt.AlignHCenter)
 
     def _done(self, box):
         name = session.who().get("name") or self.values["name"]
         word = "Готово" if self.mode == "reg" else "Вошли"
+        box.addWidget(Check(), 0, Qt.AlignHCenter)
         self._head(box, f"{word}, {name}" if name else word,
                    "Дальше LOVI открывается сразу и работает как раньше.")
         self.go = face.ink("Начать пользоваться LOVI", self.entered.emit)
-        box.addWidget(self.go, 0, Qt.AlignLeft)
+        box.addWidget(self.go, 0, Qt.AlignHCenter)
 
     # --- действия ----------------------------------------------------------
     def switch(self, mode):
@@ -352,8 +312,6 @@ class PassGate(QWidget):
             return self.say(str(error))
         self.step = "done" if inside else "code"
         self.build()
-        if inside:
-            self.card.finish()
 
     def _confirmed(self, _, error):
         if error:
@@ -365,7 +323,6 @@ class PassGate(QWidget):
                            email=who.get("email") or self.values["email"], **{"pass": ""})
         self.verified, self.step = None, "done"
         self.build()
-        self.card.finish(face.picture())
 
     def again(self):
         email = self.values["email"].strip()
@@ -384,18 +341,21 @@ class PassGate(QWidget):
             self.skip.setVisible(True)
 
     # --- окно -------------------------------------------------------------
-    def resizeEvent(self, _):
-        self.card.setVisible(self.width() >= WIDE)
-
     def showEvent(self, event):
         super().showEvent(event)
+        self.clock.start()
         if getattr(self, "target", None):
             self.target.setFocus()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(window_shape(self.rect()), QColor(T["bg"]))
+        p.setClipPath(window_shape(self.rect()))
+        backdrop.paint(p, self.width(), self.height(), time.monotonic() - self.born)
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
 
     def keyPressEvent(self, event):
         event.accept()  # клавиши не доходят до экрана под входом
