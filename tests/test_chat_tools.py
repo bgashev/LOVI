@@ -125,5 +125,21 @@ class Chips(unittest.TestCase):
             self.assertIn(icon, lens.ICONS)
 
 
+class Tables(unittest.TestCase):
+    TEXT = "Вот:\n\n| Что | Цена |\n|---|---|\n| Кот | 5 |\n| Пёс | 7 |\n\nИтог."
+
+    def test_table_is_drawn_and_read_by_rows(self):
+        view = page.Markdown()
+        view.set(self.TEXT)
+        table = view.document().rootFrame().childFrames()[0]
+        self.assertEqual((table.rows(), table.columns()), (3, 2))
+        self.assertEqual(table.format().border(), 0)
+        head = table.cellAt(0, 0).format().background().color().name()
+        self.assertEqual(head, page.T["fg"].lower())
+        said = " ".join(aloud.phrases(self.TEXT))
+        self.assertIn("Кот, 5.", said)
+        self.assertNotIn("---", said)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,8 @@ import uuid
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer,
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
-                           QTextCharFormat, QTextCursor, QTextDocument)
+                           QTextCharFormat, QTextCursor, QTextDocument,
+                           QTextLength, QTextTable)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
@@ -191,6 +192,13 @@ def poster(video):
     return target if os.path.isfile(target) else ""
 
 
+# просьбу сравнить или разложить по полочкам модель оформляет таблицей
+TABLES = ("Если просят сравнить, свести данные или дать структурированный ответ, оформляй это "
+          "таблицей Markdown (| Признак | Первое | Второе |) с короткими ячейками, а вывод — "
+          "одной-двумя фразами под ней. Обычный разговор пиши без таблиц.")
+TABLE_ROLES = ("plain", "ads", "code", "own")
+
+
 class Markdown(QTextBrowser):
     """Ответ модели. Разметка без HTML, ничего не подгружает и никуда не переходит."""
 
@@ -216,9 +224,45 @@ class Markdown(QTextBrowser):
         self.source = text
         self.document().setMarkdown(text, QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
+        self.dress_tables()
         if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
             self.lighten_links()
         self.fit()
+
+    def dress_tables(self):
+        """Таблица в стиле чата: «чернильная» шапка, тонкие линии строк, без решётки."""
+        frames = [self.document().rootFrame()]
+        while frames:
+            frame = frames.pop()
+            frames += frame.childFrames()
+            if not isinstance(frame, QTextTable):
+                continue
+            look = frame.format()
+            look.setBorder(0)
+            look.setCellSpacing(0)
+            look.setCellPadding(7)
+            look.setTopMargin(6)
+            look.setBottomMargin(8)
+            look.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+            frame.setFormat(look)
+            stripe = QColor(T["fg"])
+            stripe.setAlphaF(.055)
+            for row in range(frame.rows()):
+                for column in range(frame.columns()):
+                    cell = frame.cellAt(row, column)
+                    paint = cell.format()
+                    if row == 0:
+                        paint.setBackground(QColor(T["fg"]))
+                    else:
+                        paint.setBackground(stripe if row % 2 == 0 else QColor(0, 0, 0, 0))
+                    cell.setFormat(paint)
+                    if row == 0:
+                        cursor = cell.firstCursorPosition()
+                        cursor.setPosition(cell.lastCursorPosition().position(),
+                                           QTextCursor.KeepAnchor)
+                        ink = QTextCharFormat()
+                        ink.setForeground(QColor(T["bg"]))
+                        cursor.mergeCharFormat(ink)
 
     def lighten_links(self):
         block = self.document().begin()
@@ -1798,6 +1842,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
         if document:
             system += docs.instruction(document[0])
+        elif self.role in TABLE_ROLES:
+            system += "\n\n" + TABLES
         self.document = (document[0], question) if document else None
         chat = self.chat
         think, server, emit = self.think, self.server, self.stream.piece.emit

@@ -26,6 +26,10 @@ def phrases(text):
     text = re.sub(r"```.*?(```|$)", " ", text, flags=re.S)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"https?://\S+", " ", text)
+    # таблицу читаем построчно: черту под шапкой пропускаем, ячейки — через запятую
+    text = re.sub(r"(?m)^\s*\|[\s:|-]+\|\s*$\n?", "", text)
+    text = re.sub(r"(?m)^\s*\|(.*)\|\s*$",
+                  lambda row: ", ".join(c.strip() for c in row[1].split("|")) + ".", text)
     text = re.sub(r"[*_`|]+", "", text)  # иначе «**Да.** Дальше» не делится на фразы
     return [p for p in map(clean, media.sentences(text)) if p]
 
