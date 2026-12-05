@@ -5,6 +5,7 @@ say(доля, подпись) двигает плашку в разговоре.
 import os
 import re
 
+from . import qrwords
 from .. import compress as press
 from .. import convert, pdfmaker, toolwork
 
@@ -353,23 +354,58 @@ def analyze_audio(files, args, say, cancelled, ctx):
 
 def make_qr(files, args, say, cancelled, ctx):
     import segno
-    text = str(args.get("text") or "").strip()
-    if not text:
+    items = [str(item).strip() for item in args.get("items") or [] if str(item).strip()]
+    if not items:
+        items = [str(args.get("text") or "").strip()]
+    if not items[0]:
         raise toolwork.Failed("не вижу, что положить в QR-код")
     style = args.get("style")
-    if style in ("brand", "creative"):  # выбран в плашке; строгий идёт обычным путём, с SVG
-        from . import qrstyle
-        target = convert.free_path(ctx["folder"], "QR-код", "png")
-        if not qrstyle.render(text, style).save(str(target)):
-            raise toolwork.Failed("не смог сохранить картинку")
-        return [str(target)]
-    code = segno.make(text, error="m", micro=False)
+    look = {key: args[key] for key in qrwords.OPTION if args.get(key)}
+    if look.get("logo") is True:
+        raise toolwork.Failed("для логотипа приложи картинку к просьбе")
     made = []
-    for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10})):
-        target = convert.free_path(ctx["folder"], "QR-код", ext)
-        code.save(target, border=4, **extra)
-        made.append(target)
+    for number, text in enumerate(items):
+        if cancelled():
+            raise toolwork.Cancelled()
+        say(number / len(items), "Рисую QR-код")
+        name = "QR-код" if len(items) == 1 else f"QR-код {number + 1}"
+        if text.startswith("WIFI:"):
+            name = "QR-код Wi-Fi"
+        elif text.startswith("BEGIN:VCARD"):
+            name = "QR-код визитка"
+        if look or style in ("brand", "creative"):  # строгий без настроек идёт обычным путём, с SVG
+            from . import qrstyle
+            target = convert.free_path(ctx["folder"], name, "png")
+            try:
+                picture = qrstyle.render(text, style or "strict", look=look)
+            except ValueError as problem:
+                raise toolwork.Failed(str(problem))
+            if not picture.save(str(target)):
+                raise toolwork.Failed("не смог сохранить картинку")
+            made.append(str(target))
+            continue
+        code = segno.make(text, error="m", micro=False)
+        for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10})):
+            target = convert.free_path(ctx["folder"], name, ext)
+            code.save(target, border=4, **extra)
+            made.append(target)
     return made
+
+
+def picked(pick, videos):
+    """«all», «first:5», «last:3» или «1-3,7» → ролики."""
+    pick = str(pick or "all")
+    if pick == "all":
+        return videos
+    kind, _, count = pick.partition(":")
+    if count:
+        return videos[:int(count)] if kind == "first" else videos[-int(count):]
+    wanted = set()
+    for part in pick.split(","):
+        low, _, high = part.strip().partition("-")
+        if low.isdigit():
+            wanted.update(range(int(low), int(high if high.isdigit() else low) + 1))
+    return [video for video in videos if video["n"] in wanted]
 
 
 def download(files, args, say, cancelled, ctx):
@@ -385,7 +421,23 @@ def download(files, args, say, cancelled, ctx):
     chosen = str(args.get("quality") or "")  # выбрано в плашке
     if chosen and (engine.split_video(chosen)[0] or engine.split_audio(chosen)[0]):
         quality = chosen
+    if what == "subs":
+        quality = f"sub:{args.get('sub_format') or 'srt'}:{args.get('lang') or 'ru'}"
     settings = dict(ctx["settings"], folder=ctx["folder"])
+    playlist = None
+    if engine.playlist_of(url) or engine.channel_of(url):
+        say(0.0, "Смотрю список роликов")
+        try:
+            info = engine.probe(url, settings)
+        except Exception as problem:
+            raise toolwork.Failed(str(problem))
+        videos = [item for item in info.get("items", []) if not item.get("dead")]
+        videos = picked(args.get("pick"), videos)
+        if not videos:
+            raise toolwork.Failed("таких роликов в списке нет")
+        if what == "subs":
+            raise toolwork.Failed("субтитры скачиваю по одному ролику: дай ссылку на ролик")
+        playlist = {"title": info.get("title"), "videos": videos, "total": len(info["items"])}
     job = None
 
     def update(state):
@@ -393,13 +445,36 @@ def download(files, args, say, cancelled, ctx):
             job.stop()
         say(state.get("progress") or 0.0, state.get("state") or "Качаю")
 
-    job = engine.Job(url, quality, settings, update)
+    job = engine.Job(url, quality, settings, update, playlist=playlist, cut=args.get("cut"))
     try:
-        return [str(path) for path in job.run()]
+        made = [str(path) for path in job.run()]
     except engine.Cancelled:
         raise toolwork.Cancelled()
     except engine.Failure as problem:
         raise toolwork.Failed(str(problem))
+    if job.note:
+        ctx["notes"].append(job.note)
+    return made
+
+
+def erase_object(files, args, say, cancelled, ctx):
+    from PIL import Image
+
+    from ..neural import inpaint
+    mask = str(args.get("mask") or "")
+    if not os.path.isfile(mask):
+        raise toolwork.Failed("сначала закрась на фото то, что убрать")
+    picture = toolwork.load_picture(files[0])[0]
+    if picture.getchannel("A").getextrema()[0] == 255:
+        picture = picture.convert("RGB")
+    selection = Image.open(mask).convert("L").resize(picture.size, Image.BILINEAR)
+    inpaint.prepare(lambda share, caption="": say(share * .5, caption), cancelled)
+    result = inpaint.erase(picture, selection, lambda share, caption="": say(.5 + share * .5, caption),
+                           cancelled)
+    ext = "png" if result.mode == "RGBA" else "jpg"
+    target = convert.free_path(ctx["folder"], f"{toolwork._stem(files[0])} — без лишнего", ext)
+    result.save(target, **({"quality": 95} if ext == "jpg" else {}))
+    return [str(target)]
 
 
 def pack(files, args, say, cancelled, ctx):
@@ -488,6 +563,8 @@ SKILLS = {skill.key: skill for skill in (
            "reverse": {"type": "boolean"}}),
     Skill("to_phone", "Мост с телефоном", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
+    Skill("erase_object", "Стираю лишнее", PHOTO, erase_object,
+          "Стереть объект, надпись или человека с фото (человек закрашивает кистью)"),
     Skill("vectorize", "Перевожу в вектор", PHOTO, vectorize_picture,
           "Перевести растровую картинку в вектор SVG или PDF",
           {"format": _text("формат", "svg", "pdf", "both")}),
@@ -499,9 +576,15 @@ SKILLS = {skill.key: skill for skill in (
     Skill("analyze_audio", "Разбираю звук", AUDIO + VIDEO, analyze_audio,
           "Определить темп, тональность и аккорды, сделать MIDI"),
     Skill("make_qr", "Делаю QR-код", ANY, make_qr, "Сделать QR-код из текста или ссылки",
-          {"text": _text("что зашить в код")}, need_files=False),
+          {"text": _text("что зашить в код"),
+           "dots": _text("форма точек", "square", "rounded", "dots", "lines"),
+           "eyes": _text("форма глаз", "square", "rounded", "circle"),
+           "color": _text("цвет #rrggbb"), "color2": _text("второй цвет градиента #rrggbb"),
+           "caption": _text("подпись на рамке")}, need_files=False),
     Skill("download", "Скачиваю", ANY, download, "Скачать видео, звук или фото по ссылке",
-          {"url": _text("ссылка"), "what": _text("что", "video", "audio", "photos", "cover"),
+          {"url": _text("ссылка"), "what": _text("что", "video", "audio", "photos", "cover", "subs"),
+           "pick": _text("для плейлиста или канала: all, first:5, 1-3,7"),
+           "lang": _text("язык субтитров: ru, en, kk"),
            "height": _number("качество видео, например 1080")}, need_files=False),
     Skill("pack", "Упаковываю", ANY, pack, "Запаковать файлы в архив",
           {"format": _text("формат", "zip", "7z"), "password": _text("пароль")}, many=True),
@@ -627,9 +710,42 @@ def _upscale_args(text):
     return {"factor": int(next(g for g in factor.groups() if g))} if factor else {}
 
 
+def _link_args(rest):
+    what = "subs" if "субтитр" in rest else \
+        "audio" if re.search(r"(звук|аудио|мп3|mp3|песн|музык)", rest) else \
+        "photos" if re.search(r"(фото|картинк)", rest) else \
+        "cover" if re.search(r"обложк|превью", rest) else "video"
+    args = {"what": what}
+    height = re.search(r"\b(2160|1440|1080|720|480|360)p?\b", rest)
+    if height:
+        args["height"] = int(height[1])
+    if what == "subs":
+        lang = next((code for stem, code in (("русск", "ru"), ("англ", "en"), ("казах", "kk"))
+                     if stem in rest), "")
+        if lang:
+            args["lang"] = lang
+            args["sub_format"] = "txt" if re.search(r"txt|текстом", rest) else \
+                "vtt" if "vtt" in rest else "srt"
+        return args
+    span = _trim_args(rest)
+    if span and span.get("end", 0) > span.get("start", 0):
+        args["cut"] = [int(span["start"]), int(span["end"])]
+    first = re.search(r"(перв|последн)\w+\s+(\d+)\s*(?:ролик|видео|шт)", rest)
+    numbers = re.search(r"(?:ролики|видео номер\w*|номера)\s+(\d[\d\s,\-]*)", rest)
+    if first:
+        args["pick"] = f"{'first' if first[1] == 'перв' else 'last'}:{first[2]}"
+    elif numbers:
+        args["pick"] = re.sub(r"\s+", "", numbers[1].strip(" ,-"))
+    elif re.search(r"\bвсе\b|\bцеликом\b|весь (плейлист|канал)", rest):
+        args["pick"] = "all"
+    return args
+
+
 RULES = (
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
+    ("erase_object", r"((сотри|стереть|замажь)\w*|(убери|удали|убрать)\w*[^.]{0,24}"
+                     r"(объект|предмет|надпис|водян\w+ знак|прохож|человек|лишне|провод))", lambda t: {}),
     ("remove_background", r"((убер|удал|убрать|вырежь|вырежи)\w*[^.]{0,20}фон|без фона)",
      lambda t: {"background": "white"} if "бел" in t else {}),
     ("upscale", r"(увелич|апскейл|upscale|повыс\w+ (качество|разрешение))", _upscale_args),
@@ -675,6 +791,11 @@ def understand(question, files=()):
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
     link = URL.search(question)
+    code = qrwords.parse(question)
+    if code:
+        if code.get("logo"):
+            code["logo"] = next((p for p in files if os.path.splitext(p)[1].lower() in PHOTO), True)
+        return [("make_qr", code)]
     if link and not files:
         url = link[0].rstrip(".,)")
         if url.startswith("magnet:"):
@@ -682,18 +803,9 @@ def understand(question, files=()):
         if re.search(r"\b(qr|кьюар|куар)", text):
             return [("make_qr", {"text": url})]
         rest = text.replace(link[0].lower(), " ").strip(" .,!")
-        if not rest or re.search(r"(скача|загруз|сохрани|download|качни)", rest):
-            what = "audio" if re.search(r"(звук|аудио|мп3|mp3|песн|музык)", rest) else \
-                "photos" if re.search(r"(фото|картинк)", rest) else \
-                "cover" if re.search(r"обложк|превью", rest) else "video"
-            height = re.search(r"\b(2160|1440|1080|720|480|360)p?\b", rest)
-            return [("download", {"url": url, "what": what,
-                                  **({"height": int(height[1])} if height else {})})]
+        if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
+            return [("download", {"url": url, **_link_args(rest)})]
         return []
-    qr = re.match(r"\s*(?:сделай|создай|сгенерируй)?\s*(?:qr|кьюар|куар)[- ]?(?:код)?\s*"
-                  r"(?:для|из|с текстом|:)\s*(.+)", question, re.I | re.S)
-    if qr:
-        return [("make_qr", {"text": qr[1].strip()})]
     found = []
     exts = {os.path.splitext(p)[1].lower() for p in files}
     for key, pattern, args in RULES:

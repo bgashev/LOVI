@@ -12,6 +12,8 @@ from ..widgets import T
 from . import qrstyle
 
 WIDE, SHADOW = 430, 18
+LINE, SHOWN = 30, 6  # строка списка роликов и сколько видно разом
+LIST_QUALITY = (("best", "Максимум"), ("1080", "1080p"), ("720", "720p"), ("mp3", "MP3"))
 FORMATS = (("mp4", "MP4"), ("mkv", "MKV"), ("mp3", "MP3"), ("wav", "WAV"))
 
 
@@ -46,27 +48,60 @@ class Card(QWidget):
         self.setCursor(Qt.ArrowCursor)
         self.setAccessibleName("Выбор настроек")
         self.setFocusPolicy(Qt.StrongFocus)
+        self.items, self.off, self.first = [], set(), 0  # список роликов
         if self.kind == "qr":
-            text = str(self.args.get("text", ""))
+            text = str(self.args.get("text") or (self.args.get("items") or [""])[0])
             try:
                 self.codes = [qrstyle.render(text, key, 360) for key, _, _ in qrstyle.STYLES]
             except ValueError:  # столько в один код не помещается
                 self.codes, self.problem = [], "Текст слишком длинный для QR-кода"
-        self.tall = 268 if self.kind == "qr" else \
-            124 + 46 * len(self.form["rows"]) if self.kind == "form" else 214
-        self.setFixedSize(WIDE + SHADOW * 2, self.tall + SHADOW * 2)
+        self.resize_card()
         self.clock = QTimer(self)
         self.clock.setInterval(16)
         self.clock.timeout.connect(self.step)
+
+    def resize_card(self):
+        self.tall = 268 if self.kind == "qr" else \
+            124 + 46 * len(self.form["rows"]) if self.kind == "form" else \
+            166 + LINE * min(SHOWN, len(self.items)) if self.kind == "list" else 214
+        self.setFixedSize(WIDE + SHADOW * 2, self.tall + SHADOW * 2)
 
     # --- данные ----------------------------------------------------------------------
     def describe(self, info):
         """Что нашлось по ссылке."""
         self.info = info
+        if self.kind == "list":
+            self.items = info.get("items", [])
+            if len(self.items) > 10:  # длинный список целиком по одной кнопке не качаем
+                self.off = {item["n"] for item in self.items[5:]}
+            self.resize_card()
+            return self.wake()
+        if self.kind == "subs":
+            return self.subtitles(info)
         self.choices = list(info.get("qualities") or [("best", "Максимум", 0)])[:4]
         names = [label for _, label, _ in self.choices]
         self.picks["quality"] = names.index("1080p") if "1080p" in names else 0
         self.thumbs.pop("quality", None)
+        self.wake()
+
+    def subtitles(self, info):
+        """Нашлись дорожки: дальше это обычная плашка из строк."""
+        tracks = (info.get("subs") or [])[:5]
+        if not tracks:
+            return self.fail("У этого ролика нет субтитров")
+        short = {"ru": "Рус", "en": "Англ", "kk": "Қаз"}
+        self.form = {"title": str(info.get("title") or "Субтитры"), "sub": "Субтитры",
+                     "button": "Скачать", "rows": [
+                         {"key": "lang", "label": "Язык", "pick": 0, "many": False,
+                          "options": [[t["code"], short.get(t["code"].split("-")[0],
+                                                            t["code"].split("-")[0].upper())]
+                                      for t in tracks]},
+                         {"key": "sub_format", "label": "Формат", "pick": 0, "many": False,
+                          "options": [["srt", "SRT"], ["txt", "Текст"], ["vtt", "VTT"]]}]}
+        self.kind = "form"
+        self.born = time.monotonic()
+        self.picks.update(row0=0, row1=0)
+        self.resize_card()
         self.wake()
 
     def fail(self, problem):
@@ -81,7 +116,20 @@ class Card(QWidget):
                 pick = self.picks[f"row{number}"]
                 chosen[line["key"]] = [line["options"][i][0] for i in sorted(pick)] \
                     if line["many"] else line["options"][pick][0]
+            if self.args.get("what") == "subs":
+                return dict(self.args, **chosen)
             return chosen
+        if self.kind == "list":
+            if self.problem:
+                return dict(self.args, pick="all", quality="best")
+            wanted = [str(i["n"]) for i in self.items if i["n"] not in self.off]
+            name = LIST_QUALITY[self.picks.get("quality", 0)][0]
+            args.update(pick="all" if len(wanted) == len(self.items) else ",".join(wanted))
+            if name == "mp3":
+                args.update(what="audio", quality="mp3")
+            else:
+                args.update(what="video", quality=name)
+            return args
         if self.kind == "qr":
             args["style"] = qrstyle.STYLES[self.picks["style"]][0]
             return args
@@ -147,6 +195,16 @@ class Card(QWidget):
             return {"style": [QRectF(box.left() + 14 + i * (wide + 8), box.top() + 14, wide, 188)
                               for i in range(3)]}
         found = {}
+        if self.kind == "list":
+            if self.items:
+                area = QRectF(box.left() + 92, self.button().top() - 48, WIDE - 106, 36)
+                wide = (area.width() - 6) / len(LIST_QUALITY)
+                found["quality"] = [QRectF(area.left() + 3 + i * wide, area.top() + 3, wide, 30)
+                                    for i in range(len(LIST_QUALITY))]
+                found["video"] = [QRectF(box.left() + 14, box.top() + 56 + LINE * i, WIDE - 28, LINE)
+                                  for i in range(min(SHOWN, len(self.items)))]
+                found["all"] = [QRectF(box.right() - 104, box.top() + 16, 90, 30)]
+            return found
         if self.kind == "form":
             for number, line in enumerate(self.form["rows"]):
                 area = QRectF(box.left() + 92, box.top() + 66 + 46 * number, WIDE - 106, 36)
@@ -174,6 +232,8 @@ class Card(QWidget):
             return not self.problem
         if self.kind == "form":  # из нескольких галочек нужна хотя бы одна настройка
             return any(not line["many"] for line in self.form["rows"]) and self.chose_something()
+        if self.kind == "list":
+            return bool(self.problem) or any(i["n"] not in self.off for i in self.items)
         return bool(self.info or self.problem)
 
     def chose_something(self):
@@ -196,6 +256,12 @@ class Card(QWidget):
         return None
 
     def pick(self, group, index):
+        if group == "video":
+            self.off ^= {self.items[self.first + index]["n"]}
+            return self.wake()
+        if group == "all":  # всё отмечено — снять всё, иначе отметить всё
+            self.off = set() if self.off else {item["n"] for item in self.items}
+            return self.wake()
         if isinstance(self.picks.get(group), set):  # можно отметить несколько
             self.picks[group] ^= {index}
             return self.wake()
@@ -210,6 +276,16 @@ class Card(QWidget):
             self.wake()
 
     # --- ввод ------------------------------------------------------------------------
+    def wheelEvent(self, event):
+        last = max(0, len(self.items) - SHOWN)
+        step = -1 if event.angleDelta().y() > 0 else 1
+        moved = max(0, min(last, self.first + step))
+        if self.kind != "list" or moved == self.first:
+            return event.ignore()  # край списка: дальше листается разговор
+        self.first = moved
+        event.accept()
+        self.update()
+
     def mouseMoveEvent(self, event):
         found = self.under(event.position())
         if found != self.hover:
@@ -231,7 +307,7 @@ class Card(QWidget):
             self.pick(*found)
 
     def keyPressEvent(self, event):
-        group = "row0" if self.kind == "form" else "style" if self.kind == "qr" else "quality" if "quality" in self.groups() else "format"
+        group = "quality" if self.kind == "list" else "row0" if self.kind == "form" else "style" if self.kind == "qr" else "quality" if "quality" in self.groups() else "format"
         rects = self.groups().get(group)
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.go()
@@ -277,7 +353,8 @@ class Card(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(shown, 26, 26)
         p.setClipPath(clip)
-        {"qr": self.paint_qr, "form": self.paint_form}.get(self.kind, self.paint_download)(p, box)
+        {"qr": self.paint_qr, "form": self.paint_form, "list": self.paint_list,
+         "subs": self.paint_download}.get(self.kind, self.paint_download)(p, box)
         p.end()
 
     def paint_segment(self, p, group, rects, labels):
@@ -341,6 +418,49 @@ class Card(QWidget):
             else:
                 self.write(p, self.button(), "Отметь нужное", 12, T["mu"], False, Qt.AlignHCenter)
 
+    def paint_list(self, p, box):
+        x, y = box.left() + 14, box.top() + 14
+        count = sum(i["n"] not in self.off for i in self.items)
+        if self.row(p, 0):
+            title = str((self.info or {}).get("title") or self.args.get("url", ""))
+            under = self.problem or (f"отмечено {count} из {len(self.items)}" if self.items else
+                                     "смотрю список" + "." * (int(time.monotonic() * 3) % 4))
+            self.write(p, QRectF(x + 2, y, WIDE - 134, 20), title, 15, T["fg"])
+            self.write(p, QRectF(x + 2, y + 21, WIDE - 134, 18), under, 12,
+                       T["bad"] if self.problem else T["mu"], False)
+            if self.items:
+                self.write(p, self.groups()["all"][0], "Отметить все" if self.off else "Снять все",
+                           12, T["ac"], True, Qt.AlignRight)
+        groups = self.groups()
+        for i, rect in enumerate(groups.get("video", [])):
+            if not self.row(p, 1):
+                continue
+            item = self.items[self.first + i]
+            on = item["n"] not in self.off
+            mark = QRectF(rect.left() + 2, rect.center().y() - 9, 18, 18)
+            p.setPen(Qt.NoPen if on else QPen(QColor(T["line"]), 1.5))
+            p.setBrush(QColor(T["ac"] if on else T["soft"]))
+            p.drawRoundedRect(mark, 6, 6)
+            if on:
+                p.setPen(QPen(QColor(T["on"]), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                c = mark.center()
+                p.drawPolyline(QPolygonF([c + QPointF(-4, 0), c + QPointF(-1, 3), c + QPointF(4, -3)]))
+            seconds = int(item.get("duration") or 0)
+            self.write(p, QRectF(rect.left() + 28, rect.top(), WIDE - 112, LINE),
+                       f"{item['n']}. {item['title']}", 13, T["fg"] if on else T["mu"], False)
+            if seconds:
+                self.write(p, QRectF(rect.right() - 54, rect.top(), 50, LINE),
+                           f"{seconds // 60}:{seconds % 60:02d}", 11, T["mu"], False, Qt.AlignRight)
+        if "quality" in groups and self.row(p, 2):
+            self.write(p, QRectF(x, self.button().top() - 48, 74, 36), "Качество", 12, T["mu"], False)
+            self.paint_segment(p, "quality", groups["quality"], [n for _, n in LIST_QUALITY])
+        if self.row(p, 3):
+            if len(self.items) > SHOWN:
+                self.write(p, QRectF(x, self.button().top(), 220, 40), "колесо листает список",
+                           11, T["mu"], False)
+            if self.ready() and (self.items or self.problem):
+                self.paint_button(p, "Скачать всё" if self.problem else f"Скачать {count}  ↓")
+
     def paint_download(self, p, box):
         x, y = box.left() + 14, box.top() + 14
         url = str(self.args.get("url", ""))
@@ -359,6 +479,9 @@ class Card(QWidget):
             title = str((self.info or {}).get("title") or url)
             seconds = int((self.info or {}).get("duration") or 0)
             under = site + (f" · {seconds // 60}:{seconds % 60:02d}" if seconds else "")
+            cut = self.args.get("cut")
+            if cut:
+                under += f" · кусок {cut[0] // 60}:{cut[0] % 60:02d}–{cut[1] // 60}:{cut[1] % 60:02d}"
             if self.problem:
                 under = self.problem
             elif not self.info:
@@ -410,6 +533,8 @@ class Card(QWidget):
             p.setPen(QPen(QColor(T["ac"]), 2))
             p.drawRoundedRect(ring, 16, 16)
         if self.row(p, 3):
+            items = self.args.get("items") or []
             self.write(p, QRectF(box.left() + 16, self.button().top(), WIDE - 170, 40),
+                       f"{len(items)} кодов, один стиль" if items else
                        str(self.args.get("text", "")).replace("\n", " "), 13, T["mu"], False)
             self.paint_button(p, "Сделать")

@@ -216,5 +216,33 @@ class Settings(unittest.TestCase):
                          {"mono": True, "fade_out": 3, "volume": "2"})
 
 
+class Wave2(unittest.TestCase):
+    def test_qr_words(self):
+        one = skills.understand("сделай qr с круглыми точками синий для https://lovi.voob.kz")[0][1]
+        self.assertEqual((one["text"], one["dots"], one["color"]),
+                         ("https://lovi.voob.kz", "dots", "#1d3f9e"))
+        net = skills.understand("qr для wifi Home пароль 12345678")[0][1]
+        self.assertEqual(net["text"], "WIFI:T:WPA;S:Home;P:12345678;;")
+        card = skills.understand("сделай qr визитка: Влад Бгашев, +7 700 000 00 00, a@b.kz")[0][1]
+        self.assertIn("TEL:+77000000000", card["text"])
+        many = skills.understand("сделай qr для https://a.kz и https://b.kz")[0][1]
+        self.assertEqual(len(many["items"]), 2)
+
+    def test_loader_words(self):
+        cut = skills.understand("https://youtu.be/a скачай фрагмент с 1:00 по 2:30")[0][1]
+        self.assertEqual(cut["cut"], [60, 150])
+        subs = skills.understand("https://youtu.be/a скачай субтитры на русском")[0][1]
+        self.assertEqual((subs["what"], subs["lang"], subs["sub_format"]), ("subs", "ru", "srt"))
+        some = skills.understand("https://youtube.com/playlist?list=x скачай первые 5 роликов")[0][1]
+        self.assertEqual(some["pick"], "first:5")
+        videos = [{"n": n} for n in range(1, 9)]
+        self.assertEqual([v["n"] for v in skills.picked("1-3,7", videos)], [1, 2, 3, 7])
+        self.assertEqual([v["n"] for v in skills.picked("last:2", videos)], [7, 8])
+
+    def test_erase_words(self):
+        self.assertEqual(skills.understand("убери прохожего", ["a.jpg"])[0][0], "erase_object")
+        self.assertEqual(skills.understand("убери фон", ["a.jpg"])[0][0], "remove_background")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, Q
 from shiboken6 import isValid
 
 from .. import healer, stats, store as appstore
+from .. import engine as loader
 from .. import viewers
 from ..studio import FullPage, drop_menu
 from ..toolbox import Work, suits
@@ -23,7 +24,8 @@ from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
-from . import forms, shelf
+from . import forms, qrwords, shelf
+from .erasecard import EraseCard
 from .dropfx import DropField
 from .sky import Sky
 from .swarm import Swarm
@@ -237,6 +239,17 @@ class Markdown(QTextBrowser):
         event.ignore()  # крутится вся переписка, а не отдельный ответ
 
 
+def slim(info):
+    """Из найденного по ссылке в разговоре храним только то, что показывает плашка."""
+    if info.get("kind") == "playlist":
+        return {"kind": "playlist", "title": info.get("title"),
+                "items": [{"n": i["n"], "title": i["title"][:90], "duration": i.get("duration", 0)}
+                          for i in info.get("items", []) if not i.get("dead")]}
+    return {**{name: info.get(name) for name in ("title", "duration", "qualities", "audio_size")},
+            "subs": [{"code": t["code"], "name": t["name"], "kind": t["kind"]}
+                     for t in info.get("subs") or []]}
+
+
 class Message(QFrame):
     def __init__(self, role, content="", thought="", attached="", made=None, page=None):
         super().__init__()
@@ -282,6 +295,12 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "erase":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.card = EraseCard(made["files"])
+                box.addWidget(self.card)
+                page.listen_erase(self, made)
             elif made["kind"] == "bridge":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -1481,6 +1500,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [step for step, mine in zip(steps, phone) if not mine]
         if any(phone) and not steps:
             return self.bridge_here(attached or earlier)
+        if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
+            photos = skills.inputs("erase_object", (attached, earlier))
+            if photos:
+                return self.erase_here(photos[0])
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
@@ -1548,11 +1571,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         key, args = steps[0]
         said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
                      if m["role"] == "user"), "").lower()
+        if key == "download":
+            url = str(args.get("url", ""))
+            if loader.playlist_of(url) or loader.channel_of(url):
+                return "" if args.get("pick") else "list"
+            if args.get("what") == "subs" and not args.get("lang"):
+                return "subs"
         if (key == "download" and args.get("what", "video") == "video" and not args.get("height")
                 and not args.get("quality")
                 and not re.search(r"\b(mp4|mkv|webm|mov)\b|лучш|максимальн", said)):
             return "download"
-        if key == "make_qr" and not args.get("style") and str(args.get("text") or "").strip():
+        if key == "make_qr" and not args.get("style") \
+                and not any(args.get(name) for name in qrwords.OPTION) \
+                and str(args.get("text") or (args.get("items") or [""])[0]).strip():
             # адрес из поиска вырезаем: слово внутри ссылки — это не просьба о стиле
             words = re.sub(r"https?://\S+", " ", said)
             for pattern, style in ((r"строг", "strict"), (r"фирменн", "brand"),
@@ -1588,6 +1619,33 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
+    def erase_here(self, path):
+        made = {"kind": "erase", "files": [path]}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": "(жду, пока закрасят лишнее кистью на фото)"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def listen_erase(self, message, made):
+        message.card.chosen.connect(lambda mask: self.erased(message, made, mask))
+
+    def erased(self, message, made, mask):
+        if self.reply.running:
+            message.card.setEnabled(True)
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.drop(message, made)
+        self.run_steps("", [("erase_object", {"mask": mask})], asked=False, using=made["files"])
+
+    def drop(self, message, made):
+        self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
+        self.feed.removeWidget(message)
+        message.hide()
+        message.deleteLater()
+
     def offer(self, ask, args, **extra):
         made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
         self.chat["messages"].append({"role": "assistant", "media": made,
@@ -1602,7 +1660,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def listen_card(self, message, made):
         card = message.card
         card.chosen.connect(lambda args: self.picked_choice(message, made, args))
-        if made["ask"] != "download":
+        if made["ask"] not in ("download", "list", "subs"):
             return
         if made.get("info"):  # уже смотрели: второй раз по сети не ходим
             return card.describe(made["info"])
@@ -1611,16 +1669,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
         def done(info, error, stopped):
             work.deleteLater()
-            if info and info.get("kind") == "video":
-                made["info"] = {name: info.get(name)
-                                for name in ("title", "duration", "qualities", "audio_size")}
+            wanted = "playlist" if made["ask"] == "list" else "video"
+            if info and info.get("kind") == wanted:
+                made["info"] = slim(info)
                 self.save_chats()
             if not isValid(card):
                 return
             if error or not info:
                 card.fail(error)
-            elif info.get("kind") != "video":
-                card.fail("Это не одно видео: скачаю всё, что есть по ссылке")
+            elif info.get("kind") != wanted:
+                card.fail("Это не одно видео: скачаю всё, что есть по ссылке" if wanted == "video"
+                          else "Не вижу здесь списка роликов")
             else:
                 card.describe(made["info"])
 
@@ -1632,10 +1691,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             message.card.setEnabled(True)
             return self.box.say("Дождись ответа или нажми «Стоп»")
-        self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
-        self.feed.removeWidget(message)
-        message.hide()
-        message.deleteLater()
+        self.drop(message, made)
         if made["ask"] == "qr":
             return self.run_steps("", [("make_qr", args)], asked=False)
         if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
@@ -1643,7 +1699,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             filled = dict(forms.apply(key, made["args"], args), chosen=True)
             steps = [(key, filled)] + ([("to_phone", {})] if made.get("phone") else [])
             return self.run_steps("", steps, asked=False, using=made["files"])
-        args.setdefault("quality", "best")  # разобрать не вышло — качаем как есть
+        if args.get("what") != "subs":
+            args.setdefault("quality", "best")  # разобрать не вышло — качаем как есть
         self.run_steps("", [("download", args)], asked=False)
 
     def open_place(self, args, files):
