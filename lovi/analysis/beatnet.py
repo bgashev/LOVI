@@ -126,19 +126,23 @@ def maker(progress=toolwork._never, cancelled=lambda: False):
     return run
 
 
-def grid(low, session=None, cancelled=lambda: False):
-    if session is None:
-        from ..neural import device
-        from .. import store
-        import onnxruntime
+def session(name):
+    """Открытая нейросеть из папки моделей."""
+    import onnxruntime
 
-        def options():
-            made = onnxruntime.SessionOptions()
-            made.log_severity_level = 3
-            return made
+    from .. import store
+    from ..neural import device
 
-        session = device.Net(store.data_dir() / "models" / NAME, options)
-    beat, down = frames(session, spectrogram(low), cancelled)
+    def options():
+        made = onnxruntime.SessionOptions()
+        made.log_severity_level = 3
+        return made
+
+    return device.Net(store.data_dir() / "models" / name, options)
+
+
+def grid(low, net=None, cancelled=lambda: False):
+    beat, down = frames(net or session(NAME), spectrogram(low), cancelled)
     beats = peaks(beat)
     if not len(beats):
         return None

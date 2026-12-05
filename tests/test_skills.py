@@ -113,7 +113,8 @@ class Work(unittest.TestCase):
     def test_sound(self):
         song = self.sound()
         self.assertTrue(self.run_skill("trim", [song], start=1, end=3))
-        with mock.patch("lovi.analysis.beatnet.maker", return_value=None):  # сеть не качаем
+        with mock.patch("lovi.analysis.beatnet.maker", return_value=None), \
+                mock.patch("lovi.analysis.chordnet.maker", return_value=None):  # сети не качаем
             made = self.run_skill("analyze_audio", [song])
         self.assertEqual(len(made), 3)
         self.assertIn("BPM", self.ctx["notes"][0])
