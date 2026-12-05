@@ -28,6 +28,10 @@ from .call import CallView
 from . import forms, qrwords, shelf
 from .edges import Edges
 from .erasecard import EraseCard
+from . import notescard, notesjob
+from .. import convert
+from ..analysis import model as analysis_model, scoreview
+from ..analysis.score import engrave, musicxml
 from . import docs, history
 from .smooth import SmoothInput
 from .dropfx import DropField
@@ -305,6 +309,13 @@ class Message(QFrame):
                 self.card = EraseCard(made["files"], made.get("what", ""))
                 box.addWidget(self.card)
                 page.listen_erase(self, made)
+            elif made["kind"] == "notes":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.card = notescard.ResultCard(made, page.notes_cache()) \
+                    if made["step"] == "result" else notescard.StepCard(made)
+                box.addWidget(self.card)
+                page.listen_notes(self, made)
             elif made["kind"] == "bridge":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -1450,6 +1461,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
             steps = skills.understand(question, known)
+            wish = self.wants_notes(question, files, known, steps)
+            if wish:
+                return self.notes_here(question, *wish)
             if steps:
                 return self.run_steps(question, steps)
         if not files and not document:
@@ -1602,6 +1616,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             photos = skills.inputs("erase_object", (attached, earlier))
             if photos:
                 return self.erase_here(photos[0], str(steps[0][1].get("what") or ""))
+        if len(steps) == 1 and steps[0][0] == "analyze_audio" \
+                and not steps[0][1].get("chosen"):
+            sound = self.notes_files(skills.inputs("analyze_audio", (attached, earlier)))
+            if sound:
+                said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                             if m["role"] == "user"), "")
+                pick = notesjob.asked(said) or notesjob.asked("разбор трека")
+                return self.add_note_step("task", pick, sound[0])
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
@@ -1728,6 +1750,241 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
+    # --- ноты и разбор: плашки по шагам ------------------------------------------------
+    def notes_home(self):
+        """Те же сохранённые разборы, что у «Анализа звука»."""
+        return os.path.join(str(appstore.data_dir()), "analysis")
+
+    def notes_cache(self):
+        return os.path.join(self.notes_home(), "chat")
+
+    def notes_files(self, files):
+        return [p for p in files if p.lower().endswith(notesjob.MEDIA) and os.path.isfile(p)]
+
+    def wants_notes(self, question, attached, known, steps):
+        """(выбор, файлы), если просят ноты или разбор записи. Иначе None."""
+        if any(key != "analyze_audio" for key, _ in steps):
+            return None
+        pick, sound = notesjob.asked(question), self.notes_files(known)
+        if not pick or not sound:
+            return None
+        if not attached and not re.search(
+                r"(сдела|напиши|дай|покажи|разбери|проанализируй|определи|сними|собери|выпиши)",
+                question, re.I):
+            return None  # вопрос о прошлом результате: пусть отвечает модель
+        return pick, sound
+
+    def notes_here(self, question, pick, files):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        attached = self.paths + self.loose
+        names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      "files": names, "paths": attached})
+        self.place(Message("user", question, "", names))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        self.add_note_step("task", pick, files[0])
+
+    def add_note(self, made, content):
+        self.chat["messages"].append({"role": "assistant", "media": made, "content": content})
+        message = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+        return message
+
+    def add_note_step(self, step, pick, path):
+        made = {"kind": "notes", "step": step, "pick": dict(pick), "src": path, "files": [path],
+                "chosen": ""}
+        return self.add_note(made, "(жду выбора в плашке про ноты и разбор)")
+
+    def hear_start(self, path):
+        """Прослушать начало в фоне: рояль это или нет. Подсказка, а не приговор."""
+        work = Work(self)
+        chat = self.chat
+
+        def done(piano, error, stopped):
+            work.deleteLater()
+            if error or stopped:
+                piano = False
+            for message in chat["messages"]:
+                made = message.get("media") or {}
+                if made.get("kind") == "notes" and made.get("src") == path \
+                        and made.get("step") != "result" and made["pick"].get("piano") is None:
+                    made["pick"]["piano"] = bool(piano)
+                    if made["step"] != "full":  # там нейросеть уже выбрана человеком
+                        made["pick"]["net"] = "piano" if piano else "fast"
+            self.save_chats()
+            if chat is not self.chat:
+                return
+            for index in range(self.feed.count()):
+                card = getattr(self.feed.itemAt(index).widget(), "card", None)
+                if isinstance(card, notescard.StepCard) and card.made.get("src") == path:
+                    card.say()
+
+        work.finished.connect(done)
+        work.start(lambda progress, cancelled: notesjob.listen_start(path))
+
+    def listen_notes(self, message, made):
+        card = message.card
+        if made["step"] == "result":
+            card.followed.connect(lambda key: self.notes_follow(made, key))
+            card.opened.connect(lambda what: self.notes_open(made, what))
+            return
+        card.chosen.connect(lambda args: self.notes_picked(message, made, args["key"]))
+        if made["step"] == "task" and made["pick"].get("piano") is None \
+                and os.path.isfile(made["src"]):
+            self.hear_start(made["src"])
+
+    def notes_picked(self, message, made, key):
+        """Выбрали: плашка уходит, на её место встаёт следующая (как у загрузки)."""
+        if self.reply.running:
+            message.card.unlock()
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.drop(message, made)
+        step, pick = made["step"], dict(made["pick"])
+        if step == "level":
+            pick["level"] = int(key)
+        elif step == "full":
+            pick["full"] = key == "full"
+        else:
+            pick[step] = key
+        if step == "task" and key == "minus":
+            return self.notes_minus(made["src"])
+        after = notesjob.next_step(step, pick)
+        if after:
+            return self.add_note_step(after, pick, made["src"])
+        self.notes_run(pick, made["src"])
+
+    def notes_minus(self, path):
+        self.run_steps("", [("remove_voice", {"chosen": True})], asked=False, using=[path])
+
+    def notes_follow(self, made, key):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        pick, path = dict(made["pick"]), made["src"]
+        said = dict(notescard.follow_ups(pick)).get(key, "")
+        self.chat["messages"].append({"role": "user", "content": said, "shown": said})
+        self.place(Message("user", said))
+        if key == "minus":
+            return self.notes_minus(path)
+        if key == "write":
+            pick["task"] = "notes"
+            return self.add_note_step("level", pick, path)
+        if key == "simpler":
+            pick["level"] = 1
+        elif key == "down":
+            pick["shift"] -= 2
+        elif key == "chords":
+            pick["task"] = "chords"
+        elif key == "relisten":
+            pick["net"] = "fast" if pick["net"] == "piano" else "piano"
+        self.notes_run(pick, path)
+
+    def notes_open(self, made, what):
+        if what == "analysis":
+            return self.open_place({"tool": "analysis"}, [made["src"]])
+        if os.path.isfile(what):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(what))
+
+    def notes_run(self, pick, path):
+        """Долгая часть идёт обычной плашкой работы, потом на её месте карточка результата."""
+        tool = {"kind": "tool", "state": "run", "files": [], "notes": [],
+                "title": {"notes": "Пишу ноты", "midi": "Собираю MIDI",
+                          "chords": "Слушаю аккорды"}.get(pick["task"], "Разбираю трек")}
+        self.answer = self.place(Message("assistant", made=tool, page=self))
+        self.stick = True
+        self.status_line.setText(notesjob.ready(pick))
+        if not os.path.isfile(path):
+            return self.task_end(tool, "fail", error="Файл переместили или удалили.")
+        if notesjob.needs_ears(pick) and pick["net"] == "piano" and self.server.alive:
+            self.server.stop()  # нейросети рояля нужна память
+        self.task = {"made": tool, "began": time.monotonic(), "phone": False,
+                     "notes": (dict(pick), path)}
+        self.idle.stop()
+        home, cache = self.notes_home(), self.notes_cache()
+        title, artist = scoreview.split_name(path)
+
+        def job(progress, cancelled):
+            data = notesjob.work(path, home, pick, progress, cancelled)
+            score = data["score"]
+            if score is not None:
+                data["midi"] = notesjob.midi(score)
+                if pick["task"] != "midi":
+                    progress(.93, "Раскладываю ноты по листам")
+                    level = dict(notesjob.LEVELS)[pick["level"]]
+                    data["options"] = engrave.Options(
+                        title=title, subtitle=" · ".join(x for x in (artist, level) if x))
+                    data["pages"] = engrave.layout(musicxml.write(score), data["options"])
+                    data["wav"] = notesjob.sound(
+                        score, cache, lambda v: progress(.94 + .05 * v, "Настраиваю рояль"),
+                        cancelled)
+            return data
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def notes_files_out(self, pick, path, data):
+        """Сложить PDF, MIDI и тексты в «LOVI AI», первый лист — картинкой для карточки."""
+        folder, cache = str(self.out_folder()), self.notes_cache()
+        stem, name = os.path.splitext(os.path.basename(path))[0], os.path.basename(path)
+        task, result, out = pick["task"], data["result"], {}
+        if pick["shift"]:
+            stem += f" ({pick['shift']:+d})"
+
+        def write(key, label, ext, content):
+            target = convert.free_path(folder, f"{stem} — {label}", ext)
+            with open(target, "wb") as file:
+                file.write(content if isinstance(content, bytes) else content.encode("utf-8"))
+            out[key] = str(target)
+
+        if data.get("pages"):
+            pages, options = data["pages"], data["options"]
+            target = str(convert.free_path(folder, f"{stem} — ноты", "pdf"))
+            engrave.pdf(target, [(pages, options)])
+            out["pdf"], out["wav"] = target, data["wav"]
+            os.makedirs(cache, exist_ok=True)
+            png = os.path.splitext(data["wav"])[0] + ".png"
+            scoreview.picture(pages[0], 0, len(pages), options, 940, 1.0).save(png, "PNG")
+            out["png"] = png
+        if data.get("midi"):
+            write("midi", "ноты", "mid", data["midi"])
+        if task == "chords":
+            write("txt", "аккорды", "txt", analysis_model.sheet(result, name))
+        elif task in ("info", "all"):
+            write("txt", "разбор", "txt", analysis_model.report(result, name))
+        return out
+
+    def notes_done(self, task, data, error, stopped):
+        tool, (pick, path) = task["made"], task["notes"]
+        self.status_line.setText("")
+        if not error and not stopped:
+            try:
+                out = self.notes_files_out(pick, path, data)
+                info = notesjob.summary(data["result"])
+            except (OSError, ValueError) as problem:
+                error = f"Файлы не записались: {problem}"
+        if error or stopped:
+            return self.task_end(tool, "stop" if stopped else "fail", error)
+        stats.track("tool.llm")
+        if self.answer:
+            self.feed.removeWidget(self.answer)
+            self.answer.hide()
+            self.answer.deleteLater()
+            self.answer = None
+        made = {"kind": "notes", "step": "result", "pick": pick, "src": path, "files": [path],
+                "info": info, "out": out}
+        self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
+
     def listen_erase(self, message, made):
         message.card.chosen.connect(lambda mask: self.erased(message, made, mask))
 
@@ -1833,9 +2090,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
-    def task_done(self, error, stopped):
+    def task_done(self, error, stopped, result=None):
         task, self.task = self.task, None
         made = task["made"]
+        if task.get("notes"):
+            self.notes_done(task, result, error, stopped)
+            return self.idle.start(IDLE * 1000)
         seconds = time.monotonic() - task["began"]
         made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
         if not stopped and not error:
@@ -2007,7 +2267,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def reply_done(self, result, error, stopped):
         self.flush.stop()
         if self.task:
-            return self.task_done(error, stopped)
+            return self.task_done(error, stopped, result)
         if self.job:
             return self.made_done(result, error, stopped)
         text, thought = self.buffer
