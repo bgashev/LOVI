@@ -34,6 +34,22 @@ class PersonaTest(unittest.TestCase):
         book.remove(first["id"])
         self.assertEqual((len(book.items), book.active), (4, None))
 
+    def test_instructions_stay_small(self):
+        book, memory = persona.Book(), persona.Memory()
+        item = book.add()
+        item.update(rules="п" * 4000, goal="ц" * 900,
+                    facts=[{"text": "ф" * 300, "date": ""} for _ in range(50)])
+        for n in range(3):
+            path = os.path.join(self.temp.name, f"{n}.md")
+            Path(path).write_text("н" * 5000, encoding="utf-8")
+            book.attach(item, path)
+        for n in range(80):
+            memory.add("Основное", f"{n} " + "м" * 180)
+        book.select(item["id"])
+        text = persona.instructions(book, memory)
+        self.assertLessEqual(len(text), persona.ALL_LIMIT)
+        self.assertIn("Навык «0.md»", text)
+
     def test_memory_learns_and_replaces(self):
         memory = persona.Memory()
         got = persona.learn(memory, "Меня зовут Влад, я живу в Павлодаре. У меня есть айфон 16 Pro.")

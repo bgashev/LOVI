@@ -10,8 +10,10 @@ from . import voices
 
 MOST = 5                      # персон можно сохранить
 SKILL_TYPES = (".md", ".txt")
-SKILL_LIMIT, SKILLS_LIMIT = 3000, 6000   # знаков из файла и из всех навыков в указания модели
-MEMORY_LIMIT = 2200
+# Память локальной модели невелика (8192 токена на всё), поэтому добавка к указаниям ограничена.
+SKILL_LIMIT = 3000      # знаков из одного файла навыка
+FACTS_LIMIT, MEMORY_LIMIT = 800, 1000
+ALL_LIMIT = 6000        # вся добавка: персона, навыки и память
 CATEGORIES = ("Основное", "Личное", "Интересы", "Сфера деятельности", "Предпочтения: любит",
               "Предпочтения: не терпит", "Окружение", "Имущество")
 FEMALE_VOICE, MALE_VOICE = voices.PAIR
@@ -214,37 +216,45 @@ def asked_to_remember(said):
 
 
 # --- что получает модель --------------------------------------------------------------
+def newest(lines, limit):
+    """Свежие строки, пока помещаются."""
+    kept, size = [], 0
+    for line in reversed(lines):
+        if size + len(line) <= limit:
+            kept.insert(0, line)
+            size += len(line)
+    return kept
+
+
 def instructions(book, memory):
-    """Добавка к указаниям модели: выбранная персона и то, что известно о человеке."""
+    """Добавка к указаниям модели: выбранная персона и то, что известно о человеке.
+
+    Навыки идут последними и занимают только оставшееся место."""
     out = []
     item = book.active
     if item:
         out.append(f"Сейчас ты — персона по имени «{item['name']}».")
         if item["goal"]:
-            out.append("Твоя цель: " + item["goal"])
+            out.append("Твоя цель: " + item["goal"][:500])
         if item["rules"]:
             out.append("Правила общения:\n" + item["rules"][:3000])
-        if item["facts"]:
-            out.append("Тебя просили запомнить:\n" +
-                       "\n".join("- " + f["text"] for f in item["facts"][-40:]))
-        room = SKILLS_LIMIT
-        for skill in item["skills"]:
-            if not skill["on"] or room <= 0:
-                continue
-            text = book.skill_text(item, skill["name"])[:room]
-            if text:
-                out.append(f"Навык «{skill['name']}»:\n{text}")
-                room -= len(text)
-    lines, size = [], 0
-    for category, items in memory.grouped():
-        for entry in reversed(items):
-            line = f"- {category}: {entry['text']}"
-            if size + len(line) <= MEMORY_LIMIT:
-                lines.append(line)
-                size += len(line)
-    if lines:
+        facts = newest(["- " + f["text"] for f in item["facts"]], FACTS_LIMIT)
+        if facts:
+            out.append("Тебя просили запомнить:\n" + "\n".join(facts))
+    known = newest([f"- {category}: {entry['text']}" for category, items in memory.grouped()
+                    for entry in items], MEMORY_LIMIT)
+    if known:
         out.append("Что известно о собеседнике (учитывай молча, не пересказывай без повода):\n"
-                   + "\n".join(lines))
+                   + "\n".join(known))
+    room = ALL_LIMIT - len("\n\n".join(out))
+    for skill in item["skills"] if item else ():
+        head = f"Навык «{skill['name']}»:\n"
+        if not skill["on"] or room - len(head) - 2 < 100:
+            continue
+        text = book.skill_text(item, skill["name"])[:room - len(head) - 2]
+        if text:
+            out.append(head + text)
+            room -= len(head) + len(text) + 2
     return "\n\n".join(out)
 
 
