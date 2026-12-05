@@ -11,7 +11,7 @@ from PySide6.QtCore import QMimeData, Qt  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from lovi.llm import aloud, office, page, slash  # noqa: E402
+from lovi.llm import aloud, chips, lens, office, page, slash  # noqa: E402
 from lovi.llm.smooth import SmoothInput  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -109,6 +109,20 @@ class Adult(unittest.TestCase):
             self.assertFalse(media.forbidden(fine), fine)
         with self.assertRaises(media.Failed):
             media.make_picture(None, "sd15", "nude child", "1:1", "x.png", "", None, None)
+
+
+class Chips(unittest.TestCase):
+    def test_attachments_become_chips(self):
+        got = chips.parse("📎 ролик.mp4  📎 мой отчёт.xlsx")
+        self.assertEqual([(i, n) for i, n, _ in got],
+                         [("video", "ролик.mp4"), ("sheet", "мой отчёт.xlsx")])
+        self.assertEqual(chips.parse("🔗 a.kz"), [("link", "a.kz", "Статья по ссылке")])
+        self.assertEqual(chips.parse(""), [])
+        for icon, _, _ in (*chips.KINDS, ("link", 0, 0), ("file", 0, 0), ("check", 0, 0),
+                           ("close", 0, 0), ("stop", 0, 0), ("open", 0, 0), ("folder", 0, 0),
+                           ("play", 0, 0), ("pause", 0, 0), ("copy", 0, 0), ("minus", 0, 0),
+                           ("undo", 0, 0), ("rubber", 0, 0)):
+            self.assertIn(icon, lens.ICONS)
 
 
 if __name__ == "__main__":

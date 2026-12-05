@@ -4,8 +4,8 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl,
-                            QVariantAnimation, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer,
+                            QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QTextCharFormat, QTextCursor, QTextDocument)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
@@ -20,7 +20,7 @@ from ..studio import FullPage, drop_menu
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import catalog, engine, lens, media, parts, plaque, skills, store
+from . import chips, catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
@@ -33,7 +33,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import aloud, docs, history, modelhint, office, personaui, recap, slash
+from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -275,10 +275,17 @@ class Message(QFrame):
         self.think_btn = button("", "chip", self.toggle)
         self.thought = Markdown("mu")
         self.text = Markdown("bg" if role == "user" else "fg")
-        self.note = QLabel(attached)
-        self.note.setObjectName("note")
-        self.note.setVisible(bool(attached))
-        box.addWidget(self.note)
+        found = chips.parse(attached) if role == "user" else []
+        for row in found:
+            box.addWidget(chips.Chip(*row))
+        if found:
+            box.addSpacing(2)
+        else:  # не вложения, а обычная подпись
+            note = QLabel(attached)
+            note.setObjectName("note")
+            note.setVisible(bool(attached))
+            box.addWidget(note)
+        self.bar = None
         box.addWidget(self.think_btn, 0, Qt.AlignLeft)
         box.addWidget(self.thought)
         box.addWidget(self.text)
@@ -286,7 +293,7 @@ class Message(QFrame):
         self.tools = QWidget()
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
-        self.copy_btn = button("Копировать", "", self.copy)
+        self.copy_btn = lens.Round("copy", "Копировать", self.copy, 28)
         row.addWidget(self.copy_btn)
         self.say_btn = None
         self.speed = QLabel()
@@ -355,17 +362,31 @@ class Message(QFrame):
                 lambda _=False: page.reader.toggle(self.content, self.say_btn))
             self.tools.layout().insertWidget(1, self.say_btn)
             return
-        row = QHBoxLayout()
+        # значки стоят под тёмной плашкой, а не внутри: плашка остаётся по размеру слов
+        self.bar = QWidget()
+        row = QHBoxLayout(self.bar)
+        row.setContentsMargins(0, 0, 4, 0)
         row.setSpacing(2)
         row.addStretch()
-        self.say_btn = lens.Round("pencil", "Изменить сообщение", lambda: page.edit(self), 26, "ink")
+        self.say_btn = lens.Round("pencil", "Изменить сообщение", lambda: page.edit(self), 26)
         row.addWidget(self.say_btn)
-        row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26,
-                                 "ink"))
-        self.layout().addLayout(row)
+        row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26))
+        self.layout().setContentsMargins(16, 11, 16, 0)
+        self.layout().addSpacing(2)
+        self.layout().addWidget(self.bar)
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.objectName() == "mine":
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect())
+            if self.bar:
+                box.setBottom(self.bar.y() - 2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(box, 20, 20)
+            p.end()
         if self.objectName() == "theirs":
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
@@ -402,8 +423,7 @@ class Message(QFrame):
         self.text.set(content or ("" if thought else "…"))
         self.text.setVisible(bool(content) or not thought)
         self.think_btn.setVisible(bool(thought))
-        self.think_btn.setText(("▾ " if self.open else "▸ ")
-                               + ("Рассуждение" if content else "Думаю…"))
+        self.think_btn.setText("Рассуждение" if content else "Думаю…")
         self.thought.setVisible(bool(thought) and self.open)
         if self.thought.isVisibleTo(self):
             self.thought.set(thought)
@@ -434,9 +454,9 @@ class Message(QFrame):
         self.after = QWidget()
         row = QHBoxLayout(self.after)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(button("Открыть", "soft", lambda: self.reveal(False)))
-        row.addWidget(button("Папка", "", lambda: self.reveal(True)))
-        row.addWidget(button("Ещё вариант", "", lambda: self.page.again(self.made)))
+        row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(False), "ink", "open"))
+        row.addWidget(lens.Capsule("Папка", lambda: self.reveal(True), "", "folder"))
+        row.addWidget(lens.Capsule("Ещё вариант", lambda: self.page.again(self.made), "", "retry"))
         row.addStretch()
         box.addWidget(self.after)
         self.after.setVisible(there)
@@ -473,8 +493,14 @@ class Message(QFrame):
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.content)
-        self.copy_btn.setText("Скопировано")
-        QTimer.singleShot(1400, lambda: self.copy_btn.setText("Копировать"))
+        self.copy_btn.set("check")
+        self.copy_btn.setToolTip("Скопировано")
+
+        def back():
+            self.copy_btn.set("copy")
+            self.copy_btn.setToolTip("Копировать")
+
+        QTimer.singleShot(1400, self.copy_btn, back)
 
 
 class Generation(QObject):
@@ -801,7 +827,7 @@ class LlmPage(FullPage):
         base, edge = (lens.css(c) for c in lens.glass())
         style = f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QFrame#mine {{ background: {T['fg']}; border-radius: 20px; }}
+QFrame#mine {{ background: transparent; border: none; }}
 QFrame#mine QLabel#note {{ color: {T['bg']}; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
@@ -1701,7 +1727,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.save_answer(question, document[0])
             if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
                 document = None
-        if question and not document and self.mode in ("auto", "text") and self.role in HANDS:
+        link = web.wanted(question) if not files and not document \
+            and self.mode in ("auto", "text") else ""
+        if link and web.is_video(link):
+            self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
+                                     "«расшифруй кратко».")
+            return
+        if question and not document and not link and self.mode in ("auto", "text") \
+                and self.role in HANDS:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
@@ -1711,7 +1744,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.notes_here(question, *wish)
             if steps:
                 return self.run_steps(question, steps)
-        if not files and not document:
+        if not files and not document and not link:
             kind, wanted = intent(question, self.mode)
             if kind != "text":
                 return self.create(kind, wanted, question)
@@ -1727,6 +1760,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.suggest(advice, question)
         names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
         files = "  ".join("📎 " + name for name in names)
+        if link:
+            files = "🔗 " + link.split("//", 1)[-1].split("/", 1)[0]
         content = question
         if self.attached:
             content = "\n\n".join(f"Файл «{name}»:\n{text}" for name, text in self.attached) \
@@ -1739,9 +1774,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.chat["title"] = (question or names[0]).splitlines()[0][:60]
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
+        if link:
+            message["web"] = True
         tools = None
-        if not document and self.role in HANDS and (self.loose or skills.URL.search(question)
-                                   or ACTIONISH.search(question)):
+        # прочитана чужая страница — инструменты модели в этом разговоре не даём
+        read_web = link or any(m.get("web") for m in self.chat["messages"])
+        if not document and not read_web and self.role in HANDS \
+                and (self.loose or skills.URL.search(question) or ACTIONISH.search(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
@@ -1767,6 +1806,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         def job(progress, cancelled):
             server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
+            if link:
+                progress(.9, "Читаю страницу")
+                title, page_text = web.read(link)
+                message["content"] = web.message(link, title, page_text,
+                                                 question.replace(link, "").strip() or "Перескажи.")
+                if cancelled():
+                    raise Cancelled()
             upto = recap.cut(chat)
             if upto:
                 progress(.9, "Сжимаю начало разговора в конспект")
@@ -2015,7 +2061,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def wants_words(self, question, attached):
         """Приложили запись и ждут текст (или просят расшифровать прошлую)."""
         pick = words.wanted(question)
-        if not pick or not (attached or question and words.ASKED.search(question)):
+        if not pick or skills.URL.search(question):
+            return False
+        asked = words.ASKED.search(question) or words.SUBS.search(question) \
+            and words.ORDER.search(question)
+        if not (attached or question and asked):
             return False
         sound = self.notes_files(attached or self.earlier_files())
         if not sound or not self.role in HANDS:
@@ -2048,8 +2098,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.answer = self.place(Message("assistant", made=tool, page=self))
         self.stick = True
         self.idle.stop()
-        self.task = {"made": tool, "began": time.monotonic(), "phone": False, "words": path}
+        if pick.get("subs"):
+            tool["title"] = "Субтитры"
+        self.task = {"made": tool, "began": time.monotonic(), "phone": False, "words": path,
+                     "pick": pick}
         store, server = self.models, self.server
+        out = str(self.out_folder()) if pick.get("mux") else ""
 
         def job(progress, cancelled):
             for key in absent:
@@ -2074,6 +2128,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                         result = words.proofread(result, ask, progress, cancelled)
                     if pick["brief"]:
                         short = words.brief(result, ask, progress, cancelled)
+            if pick.get("mux"):
+                if path.lower().endswith(convert.VIDEO_TYPES):
+                    progress(.95, "Вшиваю субтитры в видео")
+                    result["video"] = words.mux(path, words.subtitles(result), out)
+                else:
+                    notes.append("Это звук без картинки: вшивать некуда, сделал только файл.")
             return result, short, notes
 
         self.reply.start(job)
@@ -2084,15 +2144,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def words_done(self, task, data, error, stopped):
         tool, path = task["made"], task["words"]
         self.status_line.setText("")
+        subs = task.get("pick", {}).get("subs")
         if not error and not stopped:
             result, short, notes = data
-            text = words.plain(result)
+            text = words.subtitles(result) if subs else words.plain(result)
             try:
                 stem = os.path.splitext(os.path.basename(path))[0]
-                target = str(convert.free_path(str(self.out_folder()), f"{stem} — текст", "txt"))
+                target = str(convert.free_path(str(self.out_folder()),
+                                               stem if subs else f"{stem} — текст",
+                                               "srt" if subs else "txt"))
                 with open(target, "w", encoding="utf-8-sig") as file:
                     file.write(text)
                 tool["files"], tool["notes"] = [target], notes
+                if result.get("video"):
+                    tool["files"].append(result["video"])
             except OSError as problem:
                 error = f"Файл не записался: {problem}"
         seconds = time.monotonic() - task["began"]
@@ -2102,6 +2167,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         stats.track("tool.llm")
         said = f"**Кратко**\n\n{short}\n\n**Полный текст**\n\n{text}" if short else text
+        if subs:
+            blocks = text.strip().split("\n\n")
+            said = f"Субтитры готовы, реплик: {len(blocks)}. Начало:\n\n" \
+                + "\n".join("- " + " ".join(b.split("\n")[2:]) for b in blocks[:4])
         self.chat["messages"].append({"role": "assistant", "content": said})
         self.place(Message("assistant", said))
         self.save_chats()

@@ -220,16 +220,7 @@ class ResultCard(QWidget):
         head = QHBoxLayout()
         head.setSpacing(10)
         if os.path.isfile(out.get("wav", "")):
-            self.play_btn = QPushButton("▶")
-            self.play_btn.setCursor(Qt.PointingHandCursor)
-            self.play_btn.setAccessibleName("Слушать")
-            self.play_btn.setFixedSize(34, 34)
-            self.play_btn.setStyleSheet(
-                f"QPushButton {{ background: {T['fg']}; color: {T['bg']}; border: none;"
-                " border-radius: 17px; font-size: 12px; padding: 0px; min-width: 34px;"
-                " max-width: 34px; min-height: 34px; max-height: 34px; }"
-                f"QPushButton:hover {{ background: {T['ac']}; }}")
-            self.play_btn.clicked.connect(lambda *_: self.toggle())
+            self.play_btn = lens.Round("play", "Слушать", self.toggle, 34, "go")
             head.addWidget(self.play_btn)
         words = QVBoxLayout()
         words.setSpacing(1)
@@ -245,7 +236,7 @@ class ResultCard(QWidget):
         words.addWidget(about)
         head.addLayout(words, 1)
         panel.box.addLayout(head)
-        passport = QLabel(f"<b>{info['key']}</b> &nbsp;·&nbsp; ♩ <b>{info['bpm']}</b> &nbsp;·&nbsp; "
+        passport = QLabel(f"<b>{info['key']}</b> &nbsp;·&nbsp; темп <b>{info['bpm']}</b> &nbsp;·&nbsp; "
                           f"<b>{info['meter']}</b> &nbsp;·&nbsp; {info['length']}")
         passport.setStyleSheet(f"color: {T['fg']}; font-size: 13px;")
         panel.box.addWidget(passport)
@@ -264,7 +255,7 @@ class ResultCard(QWidget):
                 link.setToolTip(f"Лежит в папке «LOVI AI»: {os.path.basename(path)}")
                 row.addWidget(link)
         row.addStretch()
-        row.addWidget(pill("В «Анализ звука» ↗", lambda: self.opened.emit("analysis"), soft=True))
+        row.addWidget(pill("В «Анализ звука»", lambda: self.opened.emit("analysis"), soft=True))
         panel.box.addLayout(row)
         offers = follow_ups(pick)
         for at in range(0, len(offers), 3):
@@ -303,7 +294,7 @@ class ResultCard(QWidget):
         if self.play_btn is not None:
             playing = self.player.playbackState() == QMediaPlayer.PlayingState
             wav = self.player.source().toLocalFile()
-            self.play_btn.setText("❚❚" if playing and wav == self.made["out"].get("wav") else "▶")
+            self.play_btn.set("pause" if playing and wav == self.made["out"].get("wav") else "play")
 
     def toggle(self):
         player = self.sounding()

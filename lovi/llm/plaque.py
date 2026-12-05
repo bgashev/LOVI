@@ -6,11 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from ..widgets import T, button
-from . import dots
-
-MARKS = {"run": "●", "done": "✓", "fail": "✕", "stop": "■"}
-
+from . import chips, dots, lens
 
 class Field(QWidget):
     """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
@@ -47,7 +43,7 @@ class Plaque(QFrame):
         box.setSpacing(6)
         head = QHBoxLayout()
         head.setSpacing(8)
-        self.mark = QLabel()
+        self.mark = chips.State()
         self.title = QLabel()
         self.title.setStyleSheet("font-weight: 700;")
         self.state = QLabel()
@@ -60,7 +56,7 @@ class Plaque(QFrame):
         self.line = Field()
         box.addWidget(self.line)
         self.rows = QVBoxLayout()
-        self.rows.setSpacing(2)
+        self.rows.setSpacing(6)
         box.addLayout(self.rows)
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -76,9 +72,7 @@ class Plaque(QFrame):
 
     def show_made(self, made):
         state = made.get("state", "run")
-        colour = {"done": "ok", "fail": "bad"}.get(state, "ac")
-        self.mark.setText(MARKS.get(state, "●"))
-        self.mark.setStyleSheet(f"color: {T[colour]}; font-weight: 800;")
+        self.mark.set(state)
         self.title.setText(made.get("title", ""))
         self.line.setVisible(state == "run")
         if state != "run":
@@ -97,14 +91,16 @@ class Plaque(QFrame):
         widget = QWidget()
         row = QHBoxLayout(widget)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setSpacing(6)
+        row.addWidget(chips.Badge(path))
         name = QLabel()
-        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 220))
+        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 240))
         name.setToolTip(path)
         row.addWidget(name, 1)
         if there:
-            row.addWidget(button("Открыть", "soft", lambda: self.reveal(path)))
-            row.addWidget(button("Папка", "", lambda: self.reveal(os.path.dirname(path))))
+            row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
+            row.addWidget(lens.Round("folder", "Показать в папке",
+                                     lambda: self.reveal(os.path.dirname(path)), 30, "glass"))
         else:
             gone = QLabel("удалён")
             gone.setObjectName("muted")

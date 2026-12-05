@@ -10,7 +10,8 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from .. import toolwork
 from ..eraser import SIZES, MaskView
 from ..neural import findobject, inpaint
-from ..widgets import T, button
+from ..widgets import T
+from . import lens
 
 WIDE, HIGH = 430, 360
 
@@ -85,14 +86,15 @@ class EraseCard(QWidget):
         box.addWidget(self.view)
         row = QHBoxLayout()
         row.setSpacing(6)
-        self.smaller = button("−", "chip", lambda: self.resize_brush(-1))
-        self.bigger = button("+", "chip", lambda: self.resize_brush(1))
-        self.undo = button("↺", "chip", self.view.undo_stroke)
+        self.smaller = lens.Round("minus", "Кисть тоньше", lambda: self.resize_brush(-1), 30, "glass")
+        self.bigger = lens.Round("plus", "Кисть толще", lambda: self.resize_brush(1), 30, "glass")
+        self.undo = lens.Round("undo", "Убрать последний мазок", self.view.undo_stroke, 30,
+                               "glass")
         self.smaller.setToolTip("Кисть тоньше")
         self.bigger.setToolTip("Кисть толще")
         self.undo.setToolTip("Убрать последний мазок")
-        self.go = button("Стереть", "go", self.run)
-        self.wipe = button("Резинка", "chip", self.toggle_rubber)
+        self.go = lens.Capsule("Стереть", self.run, "ink", "rubber")
+        self.wipe = lens.Capsule("Резинка", self.toggle_rubber)
         self.wipe.setToolTip("Убрать лишнее из красного")
         self.wipe.setCheckable(True)
         for item in (self.smaller, self.bigger, self.undo, self.wipe):

@@ -4,8 +4,11 @@
 диктовке), английский — Whisper turbo. Тишину и паузы находит Silero VAD."""
 import difflib
 import json
+import os
 import re
 import subprocess
+import tempfile
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -246,6 +249,44 @@ def srt(result):
                    for i, (a, b, words) in enumerate(parts, 1))
 
 
+CUE = 84  # знаков в одной реплике субтитров: две строки на экране
+
+
+def subtitles(result):
+    """SRT для экрана: длинные куски речи делим, время — по доле букв."""
+    parts = []
+    for paragraph in result["paragraphs"]:
+        for start, end, text in paragraph["parts"]:
+            lines = textwrap.wrap(text, CUE, break_long_words=False)
+            total, at = sum(map(len, lines)), start
+            for line in lines:
+                till = at + (end - start) * len(line) / total
+                parts.append((at, till, "\n".join(textwrap.wrap(line, CUE // 2 + 4,
+                                                                break_long_words=False))))
+                at = till
+    return srt({"paragraphs": [{"parts": parts}]})
+
+
+def mux(video, text, folder):
+    """Видео с дорожкой субтитров внутри (картинка и звук не пережимаются)."""
+    import imageio_ffmpeg
+
+    stem, ext = os.path.splitext(os.path.basename(video))
+    mp4 = ext.lower() in (".mp4", ".mov", ".m4v")
+    target = str(convert.free_path(folder, f"{stem} — с субтитрами", ext[1:] if mp4 else "mkv"))
+    with tempfile.TemporaryDirectory() as temp:
+        track = os.path.join(temp, "subs.srt")
+        Path(track).write_text(text, encoding="utf-8")
+        done = subprocess.run(
+            [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-v", "error", "-i", video, "-i", track,
+             "-map", "0:v", "-map", "0:a?", "-map", "1:0", "-c", "copy", "-c:s",
+             "mov_text" if mp4 else "srt", target],
+            capture_output=True, creationflags=0x08000000 if os.name == "nt" else 0)
+    if done.returncode or not os.path.isfile(target):
+        raise Failed("не получилось вшить субтитры в это видео")
+    return target
+
+
 # --- корректура и «Кратко» языковой моделью ------------------------------------------
 PROOF = ("Ты корректор. Тебе дают расшифровку речи. Расставь знаки препинания и заглавные буквы, "
          "исправь явные орфографические ошибки. Слова не добавляй, не убирай, не заменяй и не "
@@ -330,6 +371,9 @@ def load_saved(path):
 ASKED = re.compile(r"расшифр|транскриб|транскрипц|стенограм|\b(в|как) текст(ом)?\b|"
                    r"текст(ом)? (из|с|этого|этой)\b|что (тут |здесь |там )?говор|"
                    r"что (сказано|говорится)", re.I)
+SUBS = re.compile(r"субтитр|\bsrt\b", re.I)
+ORDER = re.compile(r"сдела|созда|добав|вшей|вшить|налож|нужн|давай|сгенер|напиши|теперь", re.I)
+MUX = re.compile(r"вшей|вшить|в (само |это )?видео|внутр|дорожк", re.I)
 SHORT = re.compile(r"перескаж|вкратце|\bкратк|выжимк|саммари|о ч[её]м", re.I)
 CAREFUL = re.compile(r"коррект|без ошибок|грамотн|вычита", re.I)
 
@@ -339,10 +383,12 @@ def wanted(question):
 
     Пустое сообщение с записью тоже значит «дай текст»."""
     said = question.strip()
-    if said and not (ASKED.search(said) or SHORT.search(said)):
+    subs = bool(SUBS.search(said))
+    if said and not (subs or ASKED.search(said) or SHORT.search(said)):
         return None
     language = "kk" if re.search("казах|қазақ", said, re.I) else \
         "en" if re.search("англ|english", said, re.I) else \
         "ru" if re.search(r"на русском|по-русски", said, re.I) else "auto"
     return {"language": language, "brief": bool(SHORT.search(said)),
-            "proof": bool(CAREFUL.search(said))}
+            "proof": bool(CAREFUL.search(said)), "subs": subs,
+            "mux": subs and bool(MUX.search(said))}

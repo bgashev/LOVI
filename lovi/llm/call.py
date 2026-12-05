@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QWidget
 
 from ..parts import font
 from ..typeface import DISPLAY
-from ..widgets import T, button
-from . import ears, hear, media, orbs, persona, skills, voices
+from ..widgets import T
+from . import lens, ears, hear, media, orbs, persona, skills, voices
 from .voicedock import Dock
 from .voicer import Voicer
 
@@ -64,8 +64,8 @@ class CallView(QWidget):
         self.writing = self.voicing = False
         self.heard_at = 0.0
         self.words = False
-        self.mute_btn = button("Выключить микрофон", "soft", self.toggle_mute)
-        self.end_btn = button("Закончить", "go", self.finish)
+        self.mute_btn = lens.Capsule("Выключить микрофон", self.toggle_mute, "", "mic", 38)
+        self.end_btn = lens.Capsule("Закончить", self.finish, "ink", "close", 38)
         self.dock = Dock(self, (self.mute_btn, self.end_btn))
         self.dock.picked.connect(self.switch_voice)
         self.dock.paced.connect(self.set_pace)

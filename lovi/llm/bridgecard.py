@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QWidget
 from shiboken6 import isValid
 
 from ..parts import font
-from ..widgets import T, button
-from . import dots
+from ..widgets import T
+from . import lens, dots
 
 WIDE, TALL = 430, 262
 
@@ -23,10 +23,10 @@ class BridgeCard(QWidget):
         self.files = [p for p in files if os.path.isfile(p)]
         self.born = time.monotonic()
         self.setFixedSize(WIDE, TALL)
-        self.open_btn = button("Открыть мост", "soft", self.begin)
-        self.full_btn = button("Окно моста", "", self.full)
-        self.close_btn = button("Закрыть", "", self.end)
-        self.allow_btn = button("Разрешить доступ", "soft", self.allow)
+        self.open_btn = lens.Capsule("Открыть мост", self.begin, "ink", "open")
+        self.full_btn = lens.Capsule("Окно моста", self.full)
+        self.close_btn = lens.Capsule("Закрыть", self.end, "", "close")
+        self.allow_btn = lens.Capsule("Разрешить доступ", self.allow, "ink")
         for item in (self.open_btn, self.full_btn, self.close_btn, self.allow_btn):
             item.setParent(self)
         self.mine = None  # мост, который открыла эта плашка

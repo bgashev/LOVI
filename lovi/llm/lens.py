@@ -4,10 +4,10 @@
 как с размытием, и ничего не стоит видеокарте."""
 import random
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,
-                            Signal)
-from PySide6.QtGui import (QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
-                           QRadialGradient)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -160,6 +160,31 @@ ICONS = {
     "retry": (((18.5, 9), (16.6, 6.5), (13.8, 5.2), (10.6, 5.2), (7.8, 6.6), (5.8, 9.2),
                (5.1, 12.2), (5.9, 15.4), (7.9, 17.7), (10.7, 18.9), (13.9, 18.8), (16.7, 17.3),
                (18.4, 15)), ((18.8, 4.6), (18.8, 9.3), (14.2, 9.3))),
+    "music": (((9, 17), (9, 5), (19, 3), (19, 15)), ((9, 17), (8.2, 18.8), (6.4, 19.4), (4.8, 18.6),
+              (4.6, 17), (5.6, 15.6), (7.4, 15.2), (9, 16)), ((19, 15), (18.2, 16.8),
+              (16.4, 17.4), (14.8, 16.6), (14.6, 15), (15.6, 13.6), (17.4, 13.2), (19, 14))),
+    "link": (((10, 14), (14, 10)), ((11, 7), (13.5, 4.8), (16.5, 4.6), (19, 6.5), (19.6, 9.6),
+             (18, 12), (16, 13.6)), ((13, 17), (10.5, 19.2), (7.5, 19.4), (5, 17.5),
+             (4.4, 14.4), (6, 12), (8, 10.4))),
+    "sheet": (((4, 5), (20, 5), (20, 19), (4, 19), (4, 5)), ((4, 10), (20, 10)),
+              ((4, 14.5), (20, 14.5)), ((10, 10), (10, 19))),
+    "slides": (((4, 5), (20, 5), (20, 16), (4, 16), (4, 5)), ((12, 16), (12, 19)),
+               ((8, 20), (16, 20)), ((8, 12), (11, 9), (13, 11), (16, 8))),
+    "subs": (((4, 5), (20, 5), (20, 19), (4, 19), (4, 5)), ((7, 12), (11, 12)),
+             ((13.5, 12), (17, 12)), ((7, 15.5), (14, 15.5))),
+    "check": (((6, 12.5), (10.5, 17), (18.5, 8)),),
+    "folder": (((3, 6), (9, 6), (11, 8.5), (21, 8.5), (21, 19), (3, 19), (3, 6)),),
+    "open": (((14, 4), (20, 4), (20, 10)), ((20, 4), (11, 13)),
+             ((18, 14), (18, 20), (4, 20), (4, 6), (10, 6))),
+    "play": (((8, 5.5), (18.5, 12), (8, 18.5), (8, 5.5)),),
+    "pause": (((8.5, 6), (8.5, 18)), ((15.5, 6), (15.5, 18))),
+    "copy": (((9, 9), (20, 9), (20, 20), (9, 20), (9, 9)), ((15, 9), (15, 4), (4, 4), (4, 15),
+             (9, 15))),
+    "minus": (((5, 12), (19, 12)),),
+    "undo": (((8.5, 5), (4, 9.5), (8.5, 14)), ((4, 9.5), (14.5, 9.5), (18, 10.6), (19.7, 13.6),
+             (18.9, 17.2), (16, 19), (10, 19))),
+    "rubber": (((9, 19), (4, 14), (14, 4), (20, 10), (11, 19), (9, 19)), ((9, 9), (15, 15)),
+               ((11, 19), (20, 19))),
 }
 
 
@@ -170,7 +195,7 @@ def draw(p, name, centre, size, colour, width=1.7):
     p.scale(size / 24, size / 24)
     pen = QPen(QColor(colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(QColor(colour) if name == "play" else Qt.NoBrush)
     for line in ICONS[name]:
         path = QPainterPath(QPointF(*line[0]))
         for point in line[1:]:
@@ -241,6 +266,63 @@ class Round(QAbstractButton):
         p.end()
 
 
+class Capsule(QAbstractButton):
+    """Кнопка-капсула разговора. ink — «Чернила» (главное действие), "" — матовое стекло."""
+
+    def __init__(self, text, slot=None, kind="", icon="", height=30):
+        super().__init__()
+        self.kind, self.icon_name = kind, icon
+        self.setFixedHeight(height)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(text)
+        self.setText(text)
+        if slot:
+            self.clicked.connect(lambda _=False: slot())
+
+    def sizeHint(self):
+        wide = QFontMetrics(font(12, True)).horizontalAdvance(self.text())
+        return QSize(wide + (46 if self.icon_name else 28), self.height())
+
+    def setText(self, text):
+        super().setText(text)
+        self.setAccessibleName(text)
+        self.setFixedWidth(self.sizeHint().width())
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.isDown():
+            box = box.adjusted(1.5, 1, -1.5, -1)
+        hot = self.underMouse() or self.hasFocus()
+        if self.kind == "ink" or self.isChecked():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"] if hot else T["fg"]))
+            ink = QColor("#ffffff" if hot else T["bg"])
+        else:
+            p.setPen(QPen(QColor(T["ac"]) if hot else glass()[1], 1))
+            p.setBrush(glass()[0])
+            ink = QColor(T["ac"] if hot else T["fg"])
+        if not self.isEnabled():
+            p.setOpacity(.4)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        words = box
+        if self.icon_name:
+            draw(p, self.icon_name, QPointF(box.left() + 18, box.center().y()), 14, ink, 2)
+            words = box.adjusted(18, 0, 0, 0)
+        p.setPen(ink)
+        p.setFont(font(12, True))
+        p.drawText(words, Qt.AlignCenter, self.text())
+        p.end()
+
+
 class Pills(QWidget):
     """Ряд кнопок, где подсветка плавно переезжает на выбранную."""
     picked = Signal(str)
@@ -266,7 +348,6 @@ class Pills(QWidget):
         self.setFixedWidth(sum(self.widths()) + 4 * (len(self.items) - 1) + 2 * self.ROOM)
 
     def widths(self):
-        from PySide6.QtGui import QFontMetrics
         metrics = QFontMetrics(font(13))
         extra = 45 if self.icons else 30
         return [metrics.horizontalAdvance(name) + extra for _, name in self.items]
@@ -387,7 +468,6 @@ class FileChip(QWidget):
 
     def __init__(self, name, size, remove):
         super().__init__()
-        from PySide6.QtGui import QFontMetrics
         self.name = name
         self.note = size if isinstance(size, str) else f"{size:,} знаков".replace(",", " ")
         metrics = QFontMetrics(font(12))
@@ -431,7 +511,6 @@ class Chip(QAbstractButton):
         self.set(self.name)
 
     def set(self, name):
-        from PySide6.QtGui import QFontMetrics
         self.name = QFontMetrics(font(13)).elidedText(name, Qt.ElideRight, 260)
         self.setAccessibleName("Модель: " + name)
         self.setFixedWidth(QFontMetrics(font(13)).horizontalAdvance(self.name)
@@ -439,7 +518,6 @@ class Chip(QAbstractButton):
         self.update()
 
     def paintEvent(self, _):
-        from PySide6.QtGui import QFontMetrics
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         slab(p, self.rect(), 18)
@@ -518,7 +596,6 @@ class Card(QAbstractButton):
             "ВЫБРАНА" if self.state["have"] and self.state["chosen"] else \
             "СКАЧАНА" if self.state["have"] else "НОВАЯ" if row.get("new") else ""
         if badge:
-            from PySide6.QtGui import QFontMetrics
             p.setFont(font(10))
             long = QFontMetrics(font(10)).horizontalAdvance(badge) + 18
             p.setPen(Qt.NoPen)
@@ -771,7 +848,7 @@ class ModelSheet(QWidget):
         self.main.setEnabled(state["busy"] or state["have"] or state["mark"] != "gone")
         self.main.setText("Пауза" if state["busy"] else
                           "Больше не скачать" if state["mark"] == "gone" and not state["have"] else
-                          "✓ Выбрана" if state["have"] and state["chosen"] else
+                          "Выбрана" if state["have"] and state["chosen"] else
                           "Выбрать" if state["have"] else
                           "Продолжить" if state["partial"] else "Скачать и выбрать")
 

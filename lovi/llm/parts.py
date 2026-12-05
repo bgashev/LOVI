@@ -8,8 +8,8 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QImage, QLinearGrad
                            QPainterPath, QPen, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
-from ..widgets import T, button
-from . import dots
+from ..widgets import T
+from . import lens, dots
 
 FOG = .75  # с: за столько слово выходит из дымки
 
@@ -197,8 +197,7 @@ class Voice(QWidget):
         self.path, self.player = path, None
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        self.play = button("▶", "go", self.toggle)
-        self.play.setAccessibleName("Слушать")
+        self.play = lens.Round("play", "Слушать", self.toggle, 34, "go")
         self.wave = Wave(path)
         row.addWidget(self.play)
         row.addWidget(self.wave)
@@ -227,4 +226,4 @@ class Voice(QWidget):
         self.wave.update()
 
     def state(self, _):
-        self.play.setText("❚❚" if self.player.isPlaying() else "▶")
+        self.play.set("pause" if self.player.isPlaying() else "play")
