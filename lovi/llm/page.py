@@ -40,6 +40,7 @@ from . import aloud, docs, history, modelhint, office, personaui, recap, slash, 
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
+from .underrow import UnderRow
 from .swarm import Swarm
 from .wait import LOADING, Wait
 
@@ -802,21 +803,15 @@ class LlmPage(FullPage):
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
         dock.addLayout(top)
-        under = QHBoxLayout()
-        under.setSpacing(4)
-        under.addStretch()
         self.modes = lens.Pills(MODES, self.mode, ink=True, bare=True)
         self.modes.picked.connect(self.set_mode)
-        under.addWidget(self.modes)
-        under.addStretch()
         self.shape_btn = lens.Capsule("", self.pick_shape, "bare", trail="down")
         self.speech_btn = lens.Capsule("", self.pick_speech, "bare", trail="down")
         self.length_btn = lens.Capsule("", self.pick_length, "bare", trail="down")
         self.role_btn = lens.Capsule("", self.pick_role, "bare", trail="down")
         self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
-        for item in (self.shape_btn, self.who_btn, self.speech_btn, self.length_btn, self.role_btn):
-            under.addWidget(item)
-        dock.addLayout(under)
+        dock.addWidget(UnderRow(self.modes, (self.shape_btn, self.who_btn, self.speech_btn,
+                                             self.length_btn, self.role_btn)))
         main.addWidget(self.dock)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
