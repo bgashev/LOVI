@@ -33,7 +33,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import docs, history, modelhint, personaui
+from . import aloud, docs, history, modelhint, office, personaui, slash
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -61,7 +61,7 @@ ROLE_NOTES = {"plain": "Отвечает по делу на твоём язык�
               "kazakh": "Только перевод на казахский и обратно",
               "own": "Опиши сам, кем быть модели"}
 TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", ".html", ".css",
-         ".xml", ".yml", ".yaml", ".ini", ".pdf")
+         ".xml", ".yml", ".yaml", ".ini", ".pdf", ".xlsx", ".xlsm", ".pptx")
 BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".tiff", ".psd",
          ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm")
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
@@ -112,8 +112,12 @@ def read_document(path):
     low = path.lower()
     if low.endswith(BLIND):
         raise ValueError("картинки, звук и видео модель пока не читает. "
-                         "Приложи текст, PDF или Word")
-    if low.endswith(".docx"):
+                         "Приложи текст, PDF, Word, Excel или PowerPoint")
+    if low.endswith((".xls", ".ppt")):
+        raise ValueError("старый формат Office: сохрани как .xlsx или .pptx")
+    if low.endswith(tuple(office.KINDS)):
+        content = office.read(path, ATTACH_LIMIT)
+    elif low.endswith(".docx"):
         content = read_word(path)
     elif low.endswith(".pdf"):
         from PySide6.QtPdf import QPdfDocument
@@ -132,7 +136,7 @@ def read_document(path):
         with open(path, "rb") as file:
             raw = file.read(ATTACH_LIMIT * 4 + 4)
         if b"\0" in raw[:4000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            raise ValueError("этот файл модель прочитать не может: нужен текст, PDF или Word")
+            raise ValueError("этот файл модель прочитать не может: нужен текст, PDF, Word, Excel или PowerPoint")
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             content = raw.decode("utf-16", "replace")
         else:
@@ -284,6 +288,7 @@ class Message(QFrame):
         row.setContentsMargins(0, 0, 0, 0)
         self.copy_btn = button("Копировать", "", self.copy)
         row.addWidget(self.copy_btn)
+        self.say_btn = None
         self.speed = QLabel()
         self.speed.setObjectName("muted")
         row.addWidget(self.speed)
@@ -339,6 +344,25 @@ class Message(QFrame):
         else:
             self.show_parts(content, thought)
             self.tools.setVisible(role != "user" and bool(content))
+
+    def equip(self, page):
+        """Значки: у ответа — «вслух», у своего сообщения — изменить и переспросить."""
+        if self.made or self.say_btn:
+            return
+        if self.role != "user":
+            self.say_btn = lens.Round("speaker", "Прочитать вслух", size=28)
+            self.say_btn.clicked.connect(
+                lambda _=False: page.reader.toggle(self.content, self.say_btn))
+            self.tools.layout().insertWidget(1, self.say_btn)
+            return
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        row.addStretch()
+        self.say_btn = lens.Round("pencil", "Изменить сообщение", lambda: page.edit(self), 26, "ink")
+        row.addWidget(self.say_btn)
+        row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26,
+                                 "ink"))
+        self.layout().addLayout(row)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -531,6 +555,8 @@ class LlmPage(FullPage):
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
         self.persona = personaui.Host(self)
+        self.editing = None  # (разговор, номер сообщения), которое правят
+        self.reader = aloud.Reader(self)
         self.build()
         self.persona.build()
         self.show_chat()
@@ -584,7 +610,9 @@ class LlmPage(FullPage):
         self.input.setObjectName("ask")
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
+        self.input.take = self.pasted
         self.input.textChanged.connect(self.grow_input)
+        self.input.textChanged.connect(self.slash_show)
         self.input.textChanged.connect(self.send_face)
         self.warm_timer = QTimer(self)
         self.warm_timer.setSingleShot(True)
@@ -644,6 +672,8 @@ class LlmPage(FullPage):
         self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
         self.drawer_move.valueChanged.connect(self.drawer_step)
 
+        self.slash = slash.Menu(self.stack)
+        self.slash.chosen.connect(self.slash_chosen)
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -1052,6 +1082,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.send_btn.setAccessibleName(tip)
 
     def open_call(self):
+        self.reader.stop()
         if self.call is None:
             self.call = CallView(self)
         self.call.begin()
@@ -1376,6 +1407,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.drawer.fill(self.chats, self.chat)
 
     def show_chat(self):
+        self.reader.stop()
+        if self.editing and self.editing[0] != self.chat["id"]:
+            self.cancel_edit()
         self.clean(self.feed)
         for message in self.chat["messages"]:
             self.place(Message(message["role"], message.get("shown", message["content"]),
@@ -1391,6 +1425,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def place(self, message):
         """Свои реплики справа, ответы слева."""
+        message.equip(self)
         if message.role == "user":
             message.setMaximumWidth(430)
             message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
@@ -1421,7 +1456,127 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.stick:
             self.scroll.verticalScrollBar().setValue(high)
 
+    # --- заготовки «/», вставка, правка своих сообщений --------------------------------
+    def slash_show(self):
+        self.slash.show_for(self.input.toPlainText())
+        if not self.slash.isHidden():
+            at = self.dock.mapTo(self.stack, self.dock.rect().topLeft())
+            self.slash.setFixedWidth(min(520, self.dock.width()))
+            self.slash.move(at.x(), max(0, at.y() - self.slash.height() - 8))
+            self.slash.raise_()
+
+    def slash_chosen(self, name, text):
+        if name in (slash.ADD, slash.DROP):
+            self.input.clear()
+            return self.slash_add() if name == slash.ADD else self.slash_drop()
+        self.type_in(text)
+
+    def slash_add(self):
+        name, ok = QInputDialog.getText(self.window(), "Своя заготовка", "Имя без «/»:")
+        if not ok or not name.strip():
+            return
+        text, ok = QInputDialog.getMultiLineText(self.window(), "Своя заготовка",
+                                                 "Что подставлять в поле:")
+        if ok:
+            try:
+                self.box.say("Готово: набери /" + slash.save(name, text))
+            except (OSError, ValueError) as error:
+                self.box.say(f"Не сохранил: {error}")
+
+    def slash_drop(self):
+        names = [name for name, _ in slash.mine()]
+        name, ok = QInputDialog.getItem(self.window(), "Убрать заготовку", "Какую:", names, 0,
+                                        False)
+        if ok and name:
+            slash.remove(name)
+
+    def type_in(self, text):
+        self.input.setPlainText(text)
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    def pasted(self, mime):
+        """Ctrl+V: файлы и картинка из буфера становятся вложением. True — забрали."""
+        paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths and mime.hasImage() and not mime.hasText():
+            image = QImage(mime.imageData())
+            if image.isNull():
+                return False
+            try:
+                folder = os.path.join(self.out_folder(), "Вставленное")
+                os.makedirs(folder, exist_ok=True)
+            except OSError:
+                self.box.say("Не получилось сохранить картинку из буфера")
+                return True
+            path = os.path.join(folder, f"вставка-{time.strftime('%Y%m%d-%H%M%S')}-"
+                                        f"{uuid.uuid4().hex[:4]}.png")
+            if not image.save(path, "PNG"):
+                self.box.say("Не получилось сохранить картинку из буфера")
+                return True
+            paths = [path]
+            self.status_line.setText("Картинку модель не видит, но инструменты с ней работают.")
+        if not paths:
+            return False
+        self.add(paths)
+        return True
+
+    def own_index(self, widget):
+        """Номер сообщения в разговоре по его пузырю."""
+        shown = (self.feed.itemAt(i).widget() for i in range(self.feed.count()))
+        mine = [w for w in shown if isinstance(w, Message) and w.role == "user"]
+        said = [i for i, m in enumerate(self.chat["messages"]) if m["role"] == "user"]
+        if widget not in mine or len(mine) != len(said):
+            return None
+        return said[mine.index(widget)]
+
+    def edit(self, widget):
+        """Вернуть своё сообщение в поле. Разговор режется только при отправке."""
+        if self.reply.running:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return False
+        at = self.own_index(widget)
+        if at is None or self.chat["messages"][at].get("meet"):
+            self.box.say("Это сообщение изменить нельзя")
+            return False
+        message = self.chat["messages"][at]
+        paths = message.get("paths", [])
+        if not all(map(os.path.isfile, paths)):
+            self.box.say("Файл из этого сообщения удалён или перемещён")
+            return False
+        self.detach()
+        if paths:
+            self.add(paths)
+        self.editing = (self.chat["id"], at)
+        self.type_in(message.get("shown", message["content"]))
+        self.status_line.setText("Правишь сообщение: оно и всё после него заменятся. "
+                                 "Esc — отменить.")
+        return True
+
+    def ask_again(self, widget):
+        if self.edit(widget):
+            self.send()
+
+    def cancel_edit(self):
+        self.editing = None
+        self.input.clear()
+        self.detach()
+        self.status_line.setText("")
+
+    def rewind(self, question):
+        """Отправка исправленного: убрать старое сообщение и всё после него."""
+        editing, self.editing = self.editing, None
+        if not editing or editing[0] != self.chat["id"] or not (question or self.attached):
+            return
+        del self.chat["messages"][editing[1]:]
+        self.show_chat()
+
     def eventFilter(self, watched, event):
+        if watched is self.input and event.type() == QEvent.KeyPress \
+                and not event.modifiers() & Qt.ShiftModifier and self.slash.key(event.key()):
+            return True
         if watched is self.input and event.type() == QEvent.KeyPress \
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter) \
                 and not event.modifiers() & Qt.ShiftModifier:
@@ -1454,6 +1609,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         ears.allowed(self, self.start_listening)
 
     def start_listening(self, granted):
+        self.reader.stop()
         if not granted:
             return self.status_line.setText("Нет доступа к микрофону: разреши его в настройках.")
         self.panel.hide()
@@ -1499,6 +1655,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def hideEvent(self, event):
+        self.reader.stop()
+        self.slash.hide()
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
         call = getattr(self, "call", None)
         if not event.spontaneous() and call is not None and call.isVisible():
@@ -1520,6 +1678,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        self.reader.stop()
+        self.rewind(question)
         if not files and self.persona.take(question):
             return
         if self.mode in ("auto", "text") and self.wants_words(question, files):
@@ -2556,7 +2716,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.call is not None and self.call.isVisible():
             self.call.finish()
             return True
+        if not self.slash.isHidden():
+            self.slash.hide()
+            return True
         if self.persona.escape():
+            return True
+        if self.editing:
+            self.cancel_edit()
             return True
         if self.ears.listening:
             self.stop_hearing()
@@ -2571,6 +2737,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return False
 
     def shutdown(self):
+        self.reader.stop()
         self.persona.shutdown()
         if self.call is not None:
             self.call.finish()

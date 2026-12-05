@@ -17,6 +17,7 @@ BURST = 40     # вставку крупнее показываем сразу
 class SmoothInput(QPlainTextEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.take = None        # своя обработка вставки: картинки и файлы из буфера
         self.setCursorWidth(0)  # свой курсор рисуем сами
         self.fading = []        # (выделение буквы, когда появилась)
         self.spot = None        # где курсор нарисован сейчас
@@ -26,6 +27,16 @@ class SmoothInput(QPlainTextEdit):
         self.clock.timeout.connect(self.step)
         self.document().contentsChange.connect(self.arrived)
         self.cursorPositionChanged.connect(self.wake)
+
+    # --- вставка ---------------------------------------------------------------------
+    def canInsertFromMimeData(self, source):
+        if self.take and (source.hasImage() or source.hasUrls()):
+            return True
+        return super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        if not (self.take and self.take(source)):
+            super().insertFromMimeData(source)
 
     # --- буквы -------------------------------------------------------------------------
     def arrived(self, at, removed, added):

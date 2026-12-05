@@ -1,0 +1,100 @@
+"""Чат LOVI AI: Excel и PowerPoint на вход, вставка, правка сообщения, «вслух», команды «/»."""
+import os
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QMimeData, Qt  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from lovi.llm import aloud, office, page, slash  # noqa: E402
+from lovi.llm.smooth import SmoothInput  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
+MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+REL = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+
+def pack(folder, name, parts):
+    path = os.path.join(folder, name)
+    with zipfile.ZipFile(path, "w") as box:
+        for part, text in parts.items():
+            box.writestr(part, text)
+    return path
+
+
+def rels(*pairs):
+    return "<Relationships>" + "".join(
+        f'<Relationship Id="{i}" Target="{t}"/>' for i, t in pairs) + "</Relationships>"
+
+
+class Office(unittest.TestCase):
+    def test_excel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pack(folder, "a.xlsx", {
+                "xl/workbook.xml": f'<workbook {MAIN} {REL}><sheets>'
+                                   '<sheet name="Цены" r:id="r1"/></sheets></workbook>',
+                "xl/_rels/workbook.xml.rels": rels(("r1", "worksheets/sheet1.xml")),
+                "xl/sharedStrings.xml": f"<sst {MAIN}><si><t>Лак</t></si></sst>",
+                "xl/styles.xml": f'<styleSheet {MAIN}><cellXfs><xf numFmtId="0"/>'
+                                 '<xf numFmtId="14"/></cellXfs></styleSheet>',
+                "xl/worksheets/sheet1.xml": f'<worksheet {MAIN}><sheetData><row r="1">'
+                    '<c r="A1" t="s"><v>0</v></c><c r="C1"><v>1500</v></c>'
+                    '<c r="D1" s="1"><v>45658</v></c></row></sheetData></worksheet>'})
+            self.assertEqual(page.read_document(path), "Лист «Цены»:\nЛак\t\t1500\t01.01.2025")
+
+    def test_slides_and_broken(self):
+        a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+        with tempfile.TemporaryDirectory() as folder:
+            path = pack(folder, "a.pptx", {
+                "ppt/presentation.xml": f'<p {REL}><sldIdLst><sldId r:id="r2"/></sldIdLst></p>',
+                "ppt/_rels/presentation.xml.rels": rels(("r2", "slides/slide1.xml")),
+                "ppt/slides/slide1.xml": f"<s {a}><a:p><a:r><a:t>Итоги </a:t></a:r>"
+                                         "<a:r><a:t>года</a:t></a:r></a:p></s>"})
+            self.assertEqual(page.read_document(path), "Слайд 1:\nИтоги года")
+            bad = os.path.join(folder, "b.xlsx")
+            with open(bad, "wb") as file:
+                file.write(b"not a zip")
+            with self.assertRaises(ValueError):
+                office.read(bad, 100)
+
+
+class Typing(unittest.TestCase):
+    def test_paste_is_taken(self):
+        field, seen = SmoothInput(), []
+        field.take = lambda mime: mime.hasImage() and not seen.append(1)
+        picture = QMimeData()
+        picture.setImageData(QImage(4, 4, QImage.Format_RGB32))
+        self.assertTrue(field.canInsertFromMimeData(picture))
+        field.insertFromMimeData(picture)
+        words = QMimeData()
+        words.setText("привет")
+        field.insertFromMimeData(words)
+        self.assertEqual((len(seen), field.toPlainText()), (1, "привет"))
+
+    def test_slash(self):
+        with mock.patch.object(slash.appstore, "_read", return_value=[["мой", "Текст"]]):
+            self.assertEqual(slash.matches("/мо")[0], ("мой", "Текст"))
+            self.assertIn("перескажи", [n for n, _ in slash.matches("/")])
+            self.assertFalse(slash.matches("/перескажи это"))
+            self.assertFalse(slash.matches("обычный текст"))
+        with self.assertRaises(ValueError):
+            slash.save("перескажи", "x")
+        menu, got = slash.Menu(None), []
+        menu.chosen.connect(lambda name, text: got.append(name))
+        menu.show_for("/пе")
+        menu.key(Qt.Key_Down)
+        menu.key(Qt.Key_Return)
+        self.assertEqual(got, ["переведи"])
+
+    def test_aloud_skips_markup(self):
+        self.assertEqual(aloud.phrases("**Да.** Смотри [сайт](https://a.kz).\n```\nx=1\n```"),
+                         ["Да.", "Смотри сайт."])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -95,13 +95,8 @@ class CallView(QWidget):
         return ""
 
     def voice_key(self, text=""):
-        ready = [m["key"] for m in media.VOICE
-                 if m.get("engine") != "clone" and self.page.models.path(m["key"])]
-        if media.KAZAKH.search(text):
-            return "issai" if "issai" in ready else ""
-        others = [key for key in ready if key != "issai"] or ready
-        picked = self.page.picked.get("voice")
-        return picked if picked in others else others[0] if others else ""
+        from .aloud import voice_key
+        return voice_key(self.page, text)
 
     def named(self):
         """Имена есть только у десяти голосов Supertonic."""
