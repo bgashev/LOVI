@@ -14,6 +14,10 @@ VIEW = 4  # открыть в просмотрщике: главное окно 
 PACK, EXTRACT = 5, 6  # «В архив» и «Распаковать здесь»
 FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW,  # номера разделов
          "--pack": PACK, "--extract": EXTRACT}
+# Windows подписывает пункт «Открыть с помощью» именем из самой программы, а не из реестра.
+# Поэтому у каждого просмотрщика свой крошечный запускатель (их собирает installer/launchers.py)
+LAUNCHERS = {"photo": "LOVI-Photo.exe", "player": "LOVI-Player.exe", "pdf": "LOVI-PDF.exe",
+             "cdr": "LOVI-CDR.exe", "archive": "LOVI-Archive.exe", "torrent": "LOVI-Torrent.exe"}
 VERBS = (("LOVI.Convert", "--convert", "Конвертировать в LOVI"),
          ("LOVI.Compress", "--compress", "Сжать в LOVI"))
 
@@ -39,6 +43,9 @@ def request(argv):
             paths = [p if p.startswith("magnet:") else os.path.abspath(p)
                      for p in argv[number + 1:] if takes(FLAGS[word], p)]
             return (FLAGS[word], paths) if paths else None
+    # LOVI.exe выбрали руками в «Открыть с помощью»: путь приходит без ключа
+    if argv[1:] and all(os.path.isfile(p) and viewers.kind_of(p) for p in argv[1:]):
+        return VIEW, [os.path.abspath(p) for p in argv[1:]]
     return None
 
 
@@ -94,21 +101,42 @@ def viewer_lines():
     for kind in viewers.KINDS:
         progid = f"LOVI.{kind}"
         key = f"Software\\Classes\\{progid}"
-        lines += [value(key, "", f"LOVI {viewers.TITLES[kind]}", "uninsdeletekey"),
-                  value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
-                  value(key + "\\shell\\open\\command", "",
-                        '""{app}\\LOVI.exe"" --view ""%1""')]
+        lines += program(key, kind, f"LOVI {viewers.TITLES[kind]}")
         for ext in view_extensions(kind):
             lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
                             "uninsdeletevalue"),
                       value(capabilities + "\\FileAssociations", ext, progid)]
     # magnet-ссылки: предлагаемся, но чужую программу не вытесняем
     key = "Software\\Classes\\LOVI.magnet"
-    lines += [value(key, "", "LOVI Торрент: magnet-ссылка", "uninsdeletekey"),
-              value(key, "URL Protocol", ""),
-              value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
-              value(key + "\\shell\\open\\command", "", '""{app}\\LOVI.exe"" --view ""%1""'),
+    lines += program(key, "torrent", "LOVI Торрент: magnet-ссылка")
+    lines += [value(key, "URL Protocol", ""),
               value(capabilities + "\\URLAssociations", "magnet", "LOVI.magnet")]
+    return lines + name_lines()
+
+
+def program(key, kind, title):
+    """Тип файла: название, значок, команда и подпись программы."""
+    name = f"LOVI {viewers.TITLES[kind]}"
+    return [value(key, "", title, "uninsdeletekey"),
+            value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
+            value(key + "\\Application", "ApplicationName", name),
+            value(key + "\\Application", "ApplicationIcon", "{app}\\LOVI.exe,0"),
+            value(key + "\\shell\\open\\command", "",
+                  f'""{{app}}\\{LAUNCHERS[kind]}"" ""%1""')]
+
+
+def name_lines():
+    """Как Windows называет наши exe; старое «lovi.exe» из её кэша убираем."""
+    applications = "Software\\Classes\\Applications"
+    lines = [value(f"{applications}\\LOVI.exe", "FriendlyAppName", "LOVI Studio", "uninsdeletekey"),
+             # сам LOVI.exe в «Открыть с помощью» не показываем: там уже есть просмотрщики
+             value(f"{applications}\\LOVI.exe", "NoOpenWith", "")]
+    lines += [value(f"{applications}\\{exe}", "FriendlyAppName", f"LOVI {viewers.TITLES[kind]}",
+                    "uninsdeletekey") for kind, exe in LAUNCHERS.items()]
+    cache = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache"
+    lines += [f'Root: HKCU; Subkey: "{cache}"; ValueType: none; '
+              f'ValueName: "{{app}}\\LOVI.exe.{field}"; Flags: deletevalue'
+              for field in ("FriendlyAppName", "ApplicationCompany")]
     return lines
 
 

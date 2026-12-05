@@ -42,13 +42,17 @@ jobs:
           $deno = python -c "import deno; print(deno.find_deno_bin())"
           python make_icon.py
           if ($LASTEXITCODE) { exit 1 }
-          python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico `
+          python installer/launchers.py version $env:VERSION
+          if ($LASTEXITCODE) { exit 1 }
+          python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.ico --version-file version.txt `
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all py7zr --collect-all pyzipper --collect-all libtorrent `
             --exclude-module imageio_ffmpeg --exclude-module deno `
             --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" main.py
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Add FFmpeg
@@ -110,6 +114,26 @@ jobs:
           if (-not $test.WaitForExit(300000)) { $test.Kill(); throw 'selftest timeout' }
           Get-Content $report -Encoding utf8
           if ($test.ExitCode) { throw "selftest: $($test.ExitCode)" }
+
+      # «Открыть с помощью»: имена программ, команды в реестре и запускатель на деле
+      - name: Open with names
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\LOVI"
+          $names = Get-ChildItem "$dir\LOVI*.exe" | ForEach-Object { "$($_.Name)=$($_.VersionInfo.FileDescription)" }
+          $names
+          if ($names.Count -ne 7 -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
+          $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.player\shell\open\command').'(default)'
+          if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
+          Add-Type -AssemblyName System.Drawing
+          $picture = "$env:RUNNER_TEMP\проверка фото.png"
+          (New-Object System.Drawing.Bitmap 64,64).Save($picture)
+          Start-Process "$dir\LOVI-Photo.exe" -ArgumentList "`"$picture`""
+          Start-Sleep 20
+          $run = Get-CimInstance Win32_Process -Filter "Name='LOVI.exe'" | Where-Object { $_.CommandLine -like '*--view*проверка фото.png*' }
+          if (-not $run) { throw 'launcher did not start LOVI' }
+          "launcher ok: $($run[0].CommandLine)"
+          Stop-Process -Name LOVI -Force
 
       - uses: actions/upload-artifact@v4
         with:
@@ -192,28 +216,8 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новые инструменты:" \
-            "- Запись экрана: экран, окно или область, звук, отсчёт, пауза, MP4 и сразу обрезка." \
-            "- Увеличить фото без мыла: три открытые нейросети, x2 и x4, сравнение шторкой, пакет." \
-            "- Растр в вектор: SVG и PDF, пресеты, цвета, удаление фона, пакет." \
-            "- Стереть объект: кистью прямо в фоторедакторе." "" \
-            "- LOVI ИИ (ALFA): открытые языковые модели скачиваются прямо в программе и отвечают на твоём компьютере." \
-            "- LOVI Фото, Плеер (с 7-полосным эквалайзером), PDF и CDR (ALFA): можно назначить программами по умолчанию." \
-            "- LOVI Архив (ALFA): открывать и создавать ZIP и 7z, открывать RAR, пароль." \
-            "- LOVI Торрент (ALFA): торрент-файлы и magnet-ссылки." \
-            "- LOVI TouchPad (ALFA): телефон вместо мыши, клавиатуры и пульта по QR-коду." \
-            "- LOVI Память (ALFA): что занимает диск, крупные файлы и дубликаты." \
-            "- Поиск по инструментам и запись экрана из трея." \
-            "- Настройки → Свежесть → «Видеокарта» (по умолчанию выключено): нейросети, в том числе удаление голоса, считаются на том, что окажется быстрее." "" \
-            "Видеоредактор (ALFA):" \
-            "- Надписи с настройкой шрифта, цвета, обводки, тени, плашки и готовыми стилями." \
-            "- 15 анимаций появления и 15 исчезания для видео, фото и текста." \
-            "- Скорость, поворот, зеркало, отделение звука, копия клипа." \
-            "- Области окна растягиваются мышью, в том числе лента." "" \
-            "Анализ звука:" \
-            "- Новый «Пульт»: разделы песни, модуляции из тональности в тональность, крупные аккорды." \
-            "- Точнее и без подтормаживаний. Анализ и QR теперь внутри главного окна." "" \
-            "Нейросети скачиваются один раз при первом использовании и работают на твоём компьютере." "" \
+            "- Windows: в «Открыть с помощью» вместо lovi.exe теперь «LOVI Плеер», «LOVI Фото», «LOVI PDF», «LOVI CDR», «LOVI Архив» и «LOVI Торрент»." \
+            "- Сама программа в системе подписана как «LOVI Studio»." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
