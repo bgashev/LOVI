@@ -41,6 +41,7 @@ from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
 from .underrow import UnderRow
+from .livingedge import LivingEdge
 from .swarm import Swarm
 from .wait import LOADING, Wait
 
@@ -712,6 +713,7 @@ class LlmPage(FullPage):
             self.speech = 1.0
         self.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
         self.job = None  # что сейчас делается: dict для картинки, видео и голоса
+        self.online = False  # сейчас читаем страницу из интернета
         self.picked = {kind: settings.get("media_" + kind, "") for kind in media.KINDS}
         self.seconds = settings.get("llm_music_len", 60)
         if self.seconds not in media.LENGTHS:
@@ -847,6 +849,7 @@ class LlmPage(FullPage):
 
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
+        self.edge_line = LivingEdge(self.dock, self.edge_state)
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -920,6 +923,34 @@ class LlmPage(FullPage):
         lines = self.input.document().size().height()  # строк, не пикселей
         self.input.setFixedHeight(int(min(5, max(1, lines)) * self.input.fontMetrics()
                                       .lineSpacing()) + 22)
+
+    def model_name(self, key):
+        found = (media.find(key) or catalog.find(key)) if key else None
+        if found:
+            return found["name"]
+        return os.path.splitext(os.path.basename(key[5:]))[0] if key.startswith("file:") else ""
+
+    def edge_state(self):
+        """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
+        if self.job:
+            kind = self.job["kind"]
+            verb = {"image": "рисует", "video": "снимает", "voice": "озвучивает",
+                    "music": "сочиняет"}[kind]
+            return self.model_name(self.job["model"]), verb, kind, True, False
+        if self.reply.running and not self.task:
+            verb = "читает сайт" if self.online else "пишет"
+            return self.model_name(self.model), verb, "text", True, self.online
+        if self.task:
+            web = bool(self.task.get("web"))
+            return "Инструменты", "скачивают" if web else "работают", "text", True, web
+        if self.loading:
+            kind = media.kind_of(self.loading) or "text"
+            return self.model_name(self.loading), "скачивается", kind, True, True
+        kind = self.mode_kind()
+        name = self.model_name(self.chosen(kind))
+        if not name or not self.models.path(self.chosen(kind)):
+            return "Модель не скачана", "", kind, False, False
+        return name, "", kind, False, False
 
     def mode_kind(self):
         return self.mode if self.mode in media.KINDS else "text"
@@ -1971,7 +2002,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             server.start(path, progress, cancelled)
             if link:
                 progress(.9, "Читаю страницу")
-                title, page_text = web.read(link)
+                self.online = True
+                try:
+                    title, page_text = web.read(link)
+                finally:
+                    self.online = False
                 message["content"] = web.message(link, title, page_text,
                                                  question.replace(link, "").strip() or "Перескажи.")
                 if cancelled():
@@ -2124,7 +2159,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.open_place(args, attached or earlier)
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
                    "notes": made["notes"]}
-        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone)}
+        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone),
+                     "web": any(key == "download" for key, _ in steps)}
         self.idle.stop()
 
         def job(progress, cancelled):
