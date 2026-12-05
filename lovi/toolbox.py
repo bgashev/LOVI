@@ -44,6 +44,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI AI", "Свой чат · ALFA", "tool.llm"),
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
+         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · ALFA", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск · ALFA", "tool.disk"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
@@ -57,7 +58,8 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
+WORDS = {"webcam": "веб камера вебка микрофон телефон webcam zoom obs",
+         "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
@@ -83,17 +85,17 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
+    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "webcam", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "webcam", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "disk", "viewtorrent", "viewarchive", "qr", "record")))
+    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "disk"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk"):  # файлы с витрины не берут
         return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
@@ -2571,6 +2573,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisP
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
+        "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 

@@ -63,7 +63,7 @@ tools.open("voice")
 wait(400)
 w.escape()
 wait(700)
-assert tools.group == "audio" and len(tools.shown()) == 6  # назад в ту же категорию
+assert tools.group == "audio" and len(tools.shown()) == 7  # назад в ту же категорию
 tools.home()
 wait(700)
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:

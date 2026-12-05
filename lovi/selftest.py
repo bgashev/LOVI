@@ -475,6 +475,16 @@ def run_selftest(report_path) -> int:
         return f"дисков: {len(scan.volumes())}"
 
     check("touchpad-disk", new_tools)
+
+    def phone_camera():
+        from .phonecam import cert, server
+        if "LOVI Камера" not in server.PAGE.read_text(encoding="utf-8"):
+            raise RuntimeError("нет страницы камеры")
+        with tempfile.TemporaryDirectory() as folder:
+            server.Hub(certificate=cert.ensure(folder, "127.0.0.1")).stop()
+        return "https"
+
+    check("phone-camera", phone_camera)
     def voice_check():
         from .llm import media
         if media.engine_path() is None:
