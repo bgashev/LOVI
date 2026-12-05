@@ -6,9 +6,17 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from lovi import frame
+
+
+class Filled(QWidget):
+    """Как окна LOVI: сами заливают весь прямоугольник."""
+
+    def paintEvent(self, _):
+        QPainter(self).fillRect(self.rect(), QColor("white"))
 
 
 class Corners(unittest.TestCase):
@@ -23,10 +31,9 @@ class Corners(unittest.TestCase):
         self.assertEqual(frame.corner_way(True, "darwin"), "smooth")
 
     def test_edge_is_antialiased(self):
-        window = QWidget()
+        window = Filled()
         frame.prepare_corners(window, 20)
         window.resize(200, 150)
-        window.setStyleSheet("background: white;")
         window.show()
         frame.round_corners(window, False)
         QApplication.processEvents()

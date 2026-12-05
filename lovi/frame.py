@@ -18,6 +18,7 @@ class Corners(QWidget):
         self.radius = radius
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setStyleSheet("background: transparent;")  # стиль окна не должен красить нас
 
     def paintEvent(self, _):
         outside = QPainterPath()
