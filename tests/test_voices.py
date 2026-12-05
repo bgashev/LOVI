@@ -38,16 +38,24 @@ class VoicesTest(unittest.TestCase):
         dock.show_voice(5)  # не из пары: список открыт сразу
         self.assertEqual(len(dock.cells()), 10)
         track = dock.track()
-        for x in (track.left() + 1, track.right() - 1):
+        for x in (dock.bars(track).left() + 1, dock.bars(track).right() - 1):
             QTest.mouseClick(dock, Qt.LeftButton, Qt.NoModifier,
                              QPoint(int(x), int(track.center().y())))
         self.assertEqual((picked, paced), ([7], [.5, 1.5]))
         felt, track = [], dock.mood_track()
         dock.felt.connect(felt.append)
-        for x in (track.left() + 1, track.right() - 1):
+        for x in (dock.bars(track).left() + 1, dock.bars(track).right() - 1):
             QTest.mouseClick(dock, Qt.LeftButton, Qt.NoModifier,
                              QPoint(int(x), int(track.center().y())))
         self.assertEqual(felt, [0, len(voices.MOODS) - 1])
+        # тянем плавно, отпустили — волна примагнитилась к шагу
+        bars = dock.bars(dock.track())
+        y = int(dock.track().center().y())
+        spot = QPoint(int(bars.left() + bars.width() * .73), y)
+        QTest.mousePress(dock, Qt.LeftButton, Qt.NoModifier, spot)
+        self.assertAlmostEqual(dock.at["speed"], .73, delta=.02)
+        QTest.mouseRelease(dock, Qt.LeftButton, Qt.NoModifier, spot)
+        self.assertEqual((dock.speed, round(dock.at["speed"], 2)), (1.2, .7))
 
     def test_mood_changes_words_not_the_voice(self):
         self.assertEqual(voices.tone("Ура!! Готово!", 0), "Ура. Готово.")

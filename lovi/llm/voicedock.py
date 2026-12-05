@@ -1,7 +1,10 @@
 """Нижняя панель «Созвона»: две персоны крупно, остальные голоса раскрываются под ними.
 
-Подсветка одна на все десять голосов и плавно перетекает от выбранного к новому."""
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+Подсветка одна на все десять голосов и плавно перетекает от выбранного к новому.
+Ползунки — «Волна»: она всё время живёт, тянется плавно, а отпущенная примагничивается к шагу."""
+from math import cos, sin
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -11,7 +14,7 @@ from ..widgets import T
 from . import lens, voices
 
 WIDE, PAD, PAIR_HIGH, MORE, ROW, ACT = 430, 10, 54, 34, 40, 54
-PACE, SLOW, FAST, KNOB, MOOD_KNOB = 44, .5, 1.5, 58, 74
+PACE, SLOW, FAST, VALUE, BARS = 44, .5, 1.5, 68, 30  # VALUE — ширина капсулы со значением
 
 
 def mix(a, b, t):
@@ -34,12 +37,21 @@ class Dock(QWidget):
         self.share = 0.0            # насколько раскрыт список
         self.speed, self.dragging = 1.0, ""  # какой ползунок тянут
         self.mood = voices.MOOD
+        self.at = {name: self.rest(name) for name in ("speed", "mood")}  # где стоит край волны
+        self.phase = {"speed": 0.0, "mood": 0.0}
         self.start, self.t = None, 1.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("Выбор голоса")
         self.slide = self.motion(420, self.put_thumb)
         self.fold = self.motion(360, self.put_share)
+        self.snap = {}
+        for name in self.at:
+            self.snap[name] = self.motion(380, lambda value, name=name: self.put_at(name, value))
+            self.snap[name].setEasingCurve(QEasingCurve.OutBack)  # лёгкий «щелчок» магнита
+        self.wave = QTimer(self)
+        self.wave.setInterval(33)
+        self.wave.timeout.connect(self.flow)
         self.place()
 
     def motion(self, time, step):
@@ -58,12 +70,47 @@ class Dock(QWidget):
         self.place()
         self.update()
 
+    def put_at(self, name, value):
+        self.at[name] = value
+        self.update()
+
+    def rest(self, name):
+        """Положение края волны ровно на выбранном шаге."""
+        if name == "speed":
+            return (self.speed - SLOW) / (FAST - SLOW)
+        return self.mood / (len(voices.MOODS) - 1)
+
+    def settle(self, name):
+        anim = self.snap[name]
+        anim.stop()
+        if not self.isVisible():
+            return self.put_at(name, self.rest(name))
+        anim.setStartValue(float(self.at[name]))
+        anim.setEndValue(float(self.rest(name)))
+        anim.start()
+
+    def flow(self):
+        for name in self.phase:  # чем выше значение, тем живее волна
+            self.phase[name] += .07 + .16 * min(1.0, max(0.0, self.at[name]))
+        self.update(self.mood_track().united(self.track()).toAlignedRect().adjusted(-4, -6, 4, 6))
+
+    def showEvent(self, event):
+        self.wave.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.wave.stop()  # панель не видно — не тратим процессор
+        super().hideEvent(event)
+
     # --- состояние ---------------------------------------------------------------------
     def show_voice(self, number, listed=True, speed=1.0, mood=voices.MOOD):
         """Без анимации: созвон только открылся."""
         self.current, self.listed, self.start, self.t = number, listed, None, 1.0
         self.speed, self.dragging = min(FAST, max(SLOW, speed)), ""
         self.mood = min(len(voices.MOODS) - 1, max(0, mood))
+        for name in self.at:
+            self.snap[name].stop()
+            self.at[name] = self.rest(name)
         self.open = listed and number not in voices.PAIR
         self.share = float(self.open)
         self.dress()
@@ -95,6 +142,8 @@ class Dock(QWidget):
         if value != self.speed:
             self.speed = value
             self.paced.emit(value)
+            if self.dragging != "speed":
+                self.settle("speed")
             self.update()
 
     def set_mood(self, number):
@@ -102,17 +151,23 @@ class Dock(QWidget):
         if number != self.mood:
             self.mood = number
             self.felt.emit(number)
+            if self.dragging != "mood":
+                self.settle("mood")
             self.update()
 
     def drag(self, x):
-        speed = self.dragging == "speed"
-        knob = KNOB if speed else MOOD_KNOB
-        track = (self.track() if speed else self.mood_track()).adjusted(3 + knob / 2, 0,
-                                                                        -3 - knob / 2, 0)
-        share = (x - track.left()) / track.width()
-        if speed:
+        """Край волны идёт точно за курсором, значение — по ближайшему шагу."""
+        name = self.dragging
+        bars = self.bars(self.track() if name == "speed" else self.mood_track())
+        share = min(1.0, max(0.0, (x - bars.left()) / bars.width()))
+        self.snap[name].stop()
+        self.put_at(name, share)
+        if name == "speed":
             return self.set_speed(SLOW + share * (FAST - SLOW))
         self.set_mood(round(share * (len(voices.MOODS) - 1)))
+
+    def bars(self, track):
+        return track.adjusted(3, 0, -VALUE - 8, 0)
 
     def slider_at(self, point):
         # «Эмоции» есть только у голосов с именами: там мы управляем тем, что они говорят
@@ -212,7 +267,10 @@ class Dock(QWidget):
 
     def mousePressEvent(self, event):
         event.accept()  # нажатие по панели не должно перебивать ответ
-        self.dragging = self.slider_at(event.position())
+        slider = self.slider_at(event.position())
+        if slider and event.position().x() > self.bars(self.track()).right() + 6:
+            return  # капсула со значением только показывает, а не прыгает на максимум
+        self.dragging = slider
         if self.dragging:
             return self.drag(event.position().x())
         found = self.under(event.position())
@@ -222,7 +280,9 @@ class Dock(QWidget):
             self.choose(found)
 
     def mouseReleaseEvent(self, event):
-        self.dragging = ""
+        name, self.dragging = self.dragging, ""
+        if name:
+            self.settle(name)
         event.accept()
 
     def wheelEvent(self, event):
@@ -248,26 +308,39 @@ class Dock(QWidget):
         self.choose(order[(at + step) % len(order)])
 
     # --- рисование ---------------------------------------------------------------------
-    def paint_slider(self, p, title, track, share, knob_wide, text):
-        """Тонкая линия и чернильная капсула на ней."""
+    def heights(self, name):
+        """Высоты столбиков и насколько каждый закрашен."""
+        value = min(1.0, max(0.0, self.at[name]))
+        amp = 4 + value * 24 if name == "mood" else 6 + value * 18
+        step = .9 if name == "mood" else .55 + value * 1.4
+        edge = value * (BARS - 1)
+        found = []
+        for i in range(BARS):
+            wave = abs(sin(i * step - self.phase[name]) * cos(i * .37 + self.phase[name] * .4))
+            lit = min(1.0, max(0.0, edge - i + 1))
+            idle = 5 + 2 * wave
+            found.append((idle + (4 + amp * wave - idle) * lit, lit))
+        return found
+
+    def paint_slider(self, p, title, name, track, text):
+        """Звуковая волна и капсула со значением."""
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         p.drawText(QRectF(PAD + 8, track.top(), 70, track.height()), Qt.AlignVCenter, title)
-        room = track.width() - 6 - knob_wide
-        left, mid = track.left() + 3 + knob_wide / 2, track.center().y()
-        rail = QColor(T["fg"])
-        rail.setAlphaF(.14)
-        p.setPen(QPen(rail, 2, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(left, mid), QPointF(left + room, mid))
-        if share > 0:
-            p.setPen(QPen(QColor(T["fg"]), 2, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QPointF(left, mid), QPointF(left + room * share, mid))
-        knob = QRectF(left - knob_wide / 2 + room * share, track.top() + 3, knob_wide,
-                      track.height() - 6)
-        self.ink(p, knob, knob.height() / 2)
+        bars, mid = self.bars(track), track.center().y()
+        wide = (bars.width() - 3 * (BARS - 1)) / BARS
+        p.setPen(Qt.NoPen)
+        for i, (high, lit) in enumerate(self.heights(name)):
+            color = QColor(T["fg"])
+            color.setAlphaF(.14 + .86 * lit)
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(bars.left() + i * (wide + 3), mid - high / 2, wide, high),
+                              wide / 2, wide / 2)
+        value = QRectF(track.right() - VALUE - 1, mid - 13, VALUE, 26)
+        self.ink(p, value, 13)
         p.setFont(font(12, True))
         p.setPen(QColor(T["bg"]))
-        p.drawText(knob, Qt.AlignCenter, text)
+        p.drawText(value, Qt.AlignCenter, text)
 
     def ink(self, p, rect, radius):
         """Чернильная плашка с мягкой тенью."""
@@ -278,12 +351,10 @@ class Dock(QWidget):
         p.drawRoundedRect(rect, radius, radius)
 
     def paint_sliders(self, p):
-        self.paint_slider(p, "Скорость", self.track(), (self.speed - SLOW) / (FAST - SLOW),
-                          KNOB, f"{self.speed:.1f}×".replace(".", ","))
+        self.paint_slider(p, "Скорость", "speed", self.track(),
+                          f"{self.speed:.1f}×".replace(".", ","))
         if self.listed:
-            self.paint_slider(p, "Эмоции", self.mood_track(),
-                              self.mood / (len(voices.MOODS) - 1), MOOD_KNOB,
-                              voices.MOODS[self.mood][0])
+            self.paint_slider(p, "Эмоции", "mood", self.mood_track(), voices.MOODS[self.mood][0])
 
     def paintEvent(self, _):
         p = QPainter(self)
