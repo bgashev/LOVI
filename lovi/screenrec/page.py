@@ -350,14 +350,19 @@ class RecordPage(FullPage):
         row(self.rates)
         row([self.cursor_btn, self.hide_btn], [pw // 2 - 20, pw - (pw // 2 - 20) - 6])
         low = left.bottom() - 62
-        wide_start = min(260, left.width() - 346)
+        ready = bool(self.result) and self.state == "idle"
+        narrow = left.width() < 600  # три кнопки готовой записи не лезут в ряд со стартом
+        taken = 140 if self.state == "rec" else 346 if ready and not narrow else 0
+        wide_start = min(260, left.width() - taken)
+        if ready and narrow:
+            self.preview.setHeight(h - 136)
         self.start_btn.setGeometry(left.x(), low, wide_start, 60)
         self.start_btn.setStyleSheet("min-height: 60px; max-height: 60px; border-radius: 30px; "
                                      "font-size: 17px;")
         self.pause_btn.setGeometry(left.x() + wide_start + 10, low + 8, 130, 44)
         right = left.x() + left.width()
         for item, wide in ((self.show_btn, 92), (self.play_btn, 112), (self.trim_btn, 118)):
-            item.setGeometry(right - wide, low + 8, wide, 44)
+            item.setGeometry(right - wide, low - 46 if ready and narrow else low + 8, wide, 44)
             item.setStyleSheet("padding: 0 6px;")
             right -= wide + 6
         self.allow_btn.setGeometry(self.preview.center().x() - 110, self.preview.center().y() + 50,
