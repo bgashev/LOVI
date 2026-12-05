@@ -28,7 +28,7 @@ from .call import CallView
 from . import forms, qrwords, shelf
 from .edges import Edges
 from .erasecard import EraseCard
-from . import history
+from . import docs, history
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -439,6 +439,18 @@ class Generation(QObject):
     piece = Signal(str, str)
 
 
+def spoken(messages):
+    """Разговор для модели: подряд идущие реплики одной стороны склеены (часть моделей
+    требует строгого чередования)."""
+    out = []
+    for message in messages:
+        if out and out[-1]["role"] == message["role"]:
+            out[-1]["content"] += "\n\n" + message["content"]
+        else:
+            out.append({"role": message["role"], "content": message["content"]})
+    return out
+
+
 class LlmPage(FullPage):
     key, title, empty = "llm", "LOVI AI", "Документ"
     badge = False
@@ -603,6 +615,7 @@ class LlmPage(FullPage):
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
         self.call = None
+        self.document = None  # (формат, просьба): ответ сохранить в файл
         self.ears.level.connect(self.sky.hear)
         self.ears.words.connect(self.sky.say)
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
@@ -1425,14 +1438,21 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                          "«сожми», «конвертируй в mp3»…")
             return
         self.panel.hide()
-        if question and self.mode in ("auto", "text") and self.role in HANDS:
+        document = docs.wanted(question, bool(files)) \
+            if question and self.mode in ("auto", "text") else None
+        if document and document[1]:
+            if self.last_answer():
+                return self.save_answer(question, document[0])
+            if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
+                document = None
+        if question and not document and self.mode in ("auto", "text") and self.role in HANDS:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
             steps = skills.understand(question, known)
             if steps:
                 return self.run_steps(question, steps)
-        if not files:
+        if not files and not document:
             kind, wanted = intent(question, self.mode)
             if kind != "text":
                 return self.create(kind, wanted, question)
@@ -1455,7 +1475,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
         tools = None
-        if self.role in HANDS and (self.loose or skills.URL.search(question)
+        if not document and self.role in HANDS and (self.loose or skills.URL.search(question)
                                    or ACTIONISH.search(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
@@ -1473,8 +1493,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         system = self.system_prompt()
         if self.role in HANDS:
             system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
-        history = [{"role": "system", "content": system}] + [
-            {"role": m["role"], "content": m["content"]} for m in self.chat["messages"]]
+        if document:
+            system += docs.instruction(document[0])
+        self.document = (document[0], question) if document else None
+        history = [{"role": "system", "content": system}] + spoken(self.chat["messages"])
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
@@ -1495,6 +1517,42 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.flush.start()
         self.status_line.setText("")
         self.sync()
+
+    # --- документы из разговора -------------------------------------------------------
+    def last_answer(self):
+        """Прошлый ответ словами. Пусто, если последним делом был файл или плашка."""
+        for message in reversed(self.chat["messages"]):
+            if message["role"] == "assistant":
+                made = message.get("media")
+                if not made:
+                    return message["content"]
+                if made.get("title") not in docs.TITLES.values():  # свой документ пропускаем
+                    return ""
+        return ""
+
+    def save_answer(self, question, fmt):
+        """«Сохрани это в Word»: берём прошлый ответ, модель не нужна."""
+        text = self.last_answer()
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.make_document(text, fmt, question)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def make_document(self, text, fmt, question):
+        made = {"kind": "tool", "title": docs.TITLES[fmt], "state": "done", "files": [], "notes": []}
+        try:
+            made["files"] = [docs.write(text, fmt, str(self.out_folder()), question)]
+            note = "(сделал файл " + os.path.basename(made["files"][0]) + ")"
+            stats.track("tool.llm")
+        except (OSError, ValueError) as error:
+            made.update(state="fail", error=f"Файл не получился: {error}")
+            note = "(файл не получился)"
+        self.chat["messages"].append({"role": "assistant", "media": made, "content": note})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
 
     # --- инструменты LOVI из разговора -------------------------------------------------
     def earlier_files(self):
@@ -1975,6 +2033,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.input.setPlainText(question.get("shown", ""))
             self.show_chat()
         self.answer = None
+        document, self.document = self.document, None
+        if document and text.strip() and not error and not stopped:
+            self.make_document(text, *document)
         self.status_line.setText("Не получилось: " + error if error else
                                  "Остановил" if stopped else "")
         self.save_chats()

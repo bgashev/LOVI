@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 import wave
+import zipfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -120,3 +121,49 @@ class Shelf(unittest.TestCase):
         field.setPlainText("x" * 200)  # крупная вставка видна сразу
         self.assertFalse(field.extraSelections())
         field.close()
+
+
+class Documents(unittest.TestCase):
+    TEXT = ("# План на неделю\n\nКоротко **о главном** <и> важном.\n\n- пункт один\n\n"
+            "| День | Сумма | Телефон |\n|---|---|---|\n| Пн | 1 250,5 | 87001234567890 |\n| =1+1 | 007 | x |\n")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_asked_format(self):
+        from lovi.llm import docs
+        self.assertEqual(docs.wanted("Выдай мне план тренировок в Word"), ("docx", False))
+        self.assertEqual(docs.wanted("составь смету, формат excel"), ("xlsx", False))
+        self.assertEqual(docs.wanted("напиши письмо клиенту pdf-файлом"), ("pdf", False))
+        self.assertEqual(docs.wanted("сохрани это в pdf"), ("pdf", True))
+        self.assertEqual(docs.wanted("а теперь в txt"), ("txt", True))
+        self.assertEqual(docs.wanted("сделай из этого конспект в word", True), ("docx", False))
+        for other in ("переведи этот docx в pdf", "объедини pdf", "как сделать pdf?",
+                      "сделай pdf из этих фото", "что такое excel"):
+            self.assertIsNone(docs.wanted(other), other)
+        self.assertIsNone(docs.wanted("сделай pdf", True))
+
+    def test_files_open(self):
+        from xml.dom import minidom
+
+        from pypdf import PdfReader
+
+        from lovi.llm import docs
+        folder = tempfile.mkdtemp()
+        made = {fmt: docs.write(self.TEXT, fmt, folder) for fmt in docs.TITLES}
+        self.assertTrue(made["pdf"].endswith("План на неделю.pdf"))
+        self.assertIn("План", PdfReader(made["pdf"]).pages[0].extract_text())
+        with open(made["txt"], encoding="utf-8-sig") as file:
+            self.assertIn("Пн\t1 250,5", file.read())
+        for fmt in ("docx", "xlsx"):
+            with zipfile.ZipFile(made[fmt]) as archive:
+                for name in archive.namelist():
+                    minidom.parseString(archive.read(name))
+        with zipfile.ZipFile(made["xlsx"]) as archive:
+            sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+        self.assertIn("<v>1250.5</v>", sheet)
+        self.assertNotIn("<f>", sheet)
+        self.assertIn(">007<", sheet)
+        self.assertIn(">87001234567890<", sheet)
+        self.assertTrue(docs.write(self.TEXT, "txt", folder).endswith("План на неделю 2.txt"))

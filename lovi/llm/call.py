@@ -185,6 +185,7 @@ class CallView(QWidget):
         self.ask(text)
 
     def ask(self, text):
+        from .page import spoken as turns
         page = self.page
         steps = skills.understand(text, page.earlier_files())
         if steps:  # дело для инструмента: там бывают плашки, их нажимают руками
@@ -196,8 +197,7 @@ class CallView(QWidget):
         if not page.chat["messages"]:
             page.chat["title"] = text[:60]
         page.chat["messages"].append({"role": "user", "content": text, "shown": text})
-        history = [{"role": "system", "content": page.system_prompt() + "\n\n" + RULE}] + [
-            {"role": m["role"], "content": m["content"]} for m in page.chat["messages"]]
+        history = [{"role": "system", "content": page.system_prompt() + "\n\n" + RULE}] + turns(page.chat["messages"])
         self.buffer, self.answer = "", ""
         self.writing, self.voicing = True, False
         path, server, cancel = page.models.path(page.model), page.server, self.cancel
