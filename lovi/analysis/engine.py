@@ -22,10 +22,12 @@ def mark(kind, start, end, val, st="sure", alt=None, why=""):
             "val": val, "st": st, "alt": alt or [], "why": why}
 
 
-def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None, backing=None):
+def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None, backing=None, grid=None):
     """audio — (2, N) при 44100 Гц. forced_bpm — темп, выбранный человеком вместо найденного.
     backing — тот же трек без вокала: по нему слушаем только гармонию (строй, аккорды,
-    тональности, разделы). Темп, доли, такты и размер всегда по оригиналу, чтобы сетка не ехала."""
+    тональности, разделы). Темп, доли, такты и размер всегда по оригиналу, чтобы сетка не ехала.
+    grid(low) — сетка от нейросети (beatnet): (доли, номера сильных, долей в такте) или None.
+    Темп, названный человеком, важнее неё."""
     def step(share, text):
         if cancelled():
             raise Cancelled()
@@ -51,8 +53,12 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     env, thump = dsp.onsets(low)
     bpm, other, period, clear = rhythm.tempo(env, forced_bpm)
     step(.34, "Расставляем доли")
-    marks = rhythm.beats(env, period)
-    times = marks / rhythm.FPS
+    net = None if grid is None or forced_bpm else grid(low)
+    if net is None:
+        times = rhythm.beats(env, period) / rhythm.FPS
+    else:
+        times, strong_at, net_size = net
+        bpm, other = float(60 / np.median(np.diff(times))), None
     if len(times) < 8:
         raise TooShort("пульс не нашёлся: слишком мало ударов")
     # доли на всю длину: начало и хвост достраиваются тем же шагом
@@ -60,6 +66,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     head = np.arange(times[0] - first, -first * .5, -first)[::-1]
     tail = np.arange(times[-1] + last, duration - last * .4, last)
     times = np.concatenate([np.clip(head, 0, None), times, tail])
+    if net is not None:  # номера сильных долей сдвигаются на достроенное начало
+        strong_at = [i + len(head) for i in strong_at]
     edges = np.append(times, duration)
 
     step(.46, "Слушаем строй")
@@ -102,8 +110,15 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     change = np.concatenate([[0], 1 - (unit[1:] * unit[:-1]).sum(axis=1)])
     accent = hit / (hit.std() + 1e-9) + 1.4 * change / (change.std() + 1e-9)
     size, size_margin = rhythm.song_meter(accent[pulse > .12] if (pulse > .12).sum() > 16 else accent)
-    grid = rhythm.meter(accent, 3.0, (size,))
-    downs = [i for i, (_, p) in enumerate(grid) if p == 0]
+    if net is None:
+        found_grid = rhythm.meter(accent, 3.0, (size,))
+        downs = [i for i, (_, p) in enumerate(found_grid) if p == 0]
+    else:
+        size, size_margin = net_size, 1.0
+        first_down, last_down = strong_at[0], strong_at[-1]
+        downs = (list(range(first_down % size, first_down, size)) + strong_at
+                 + list(range(last_down + size, count, size)))
+        downs = [i for i in downs if i < count]
     if not downs or downs[0] > 0:
         downs.insert(0, 0)
 
