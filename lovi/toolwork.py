@@ -338,7 +338,8 @@ def edit_command(path, info, edit, out_ext, target):
     before, graph, length = edit_plan(info, edit)
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     head = [convert.tool(), "-y", "-v", "error", "-nostdin", *before, "-i", path]
-    if not edit_changes(edit) and ext == out_ext and "." + ext in convert.AUDIO_TYPES:
+    # WAV пересохраняется без потерь и так, зато режется точно, а копия — по крупным блокам
+    if not edit_changes(edit) and ext == out_ext != "wav":
         return [*head, "-map", "0:a:0", "-vn", "-c:a", "copy", target], length
     codec = list(AUDIO_CODECS[out_ext])
     if out_ext == "wav" and re.search(r"\b(s24|s32|flt|dbl)|24 bit", info["audio"][0]):
