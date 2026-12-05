@@ -126,7 +126,7 @@ def render(score, progress=lambda *_: None, cancelled=lambda: False):
         a = int(at * RATE)
         stop = min(out.shape[1], a + piece.shape[1])
         out[:, a:stop] += piece[:, :stop - a]
-    out = room(out)
+    out = room(out, 2.4, .27) if score.hall else room(out)
     peak = float(np.abs(out).max())
     if peak > 0:
         out *= .89 / peak

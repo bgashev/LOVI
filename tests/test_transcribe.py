@@ -53,5 +53,36 @@ class Record(unittest.TestCase):
         self.assertIn("<measure", musicxml.write(self.score))
 
 
+class ChordsLevel(unittest.TestCase):
+    """Режим нот «Аккорды»: октава слева, аккорд справа."""
+
+    def result(self):
+        mark = lambda a, b, val: {"start": a, "end": b, "val": val, "st": "sure"}
+        beats = [i * .5 for i in range(16)]
+        return {"bpm": {"val": "120"}, "size": 4, "duration": 8.0, "beats": beats,
+                "bars": beats[::4], "parts": [mark(0, 8, "C")],
+                "chords": [mark(0, 2, "C"), mark(2, 4, "Am"), mark(4, 6, "F"), mark(6, 8, "G7")],
+                "meters": [], "sections": []}
+
+    def test_octave_and_chord(self):
+        from lovi.analysis.score import arrange, musicxml
+        score = arrange.arrange(self.result(), 5)
+        first = score.measures[0]
+        self.assertEqual(len(first.left), 1)
+        low, high = [p[0] for p in first.left[0].pitches]
+        self.assertEqual(high - low, 12)
+        self.assertEqual([len(n.pitches) for n in first.right], [3, 3, 3, 3])
+        self.assertEqual(first.pedal, [0])
+        self.assertTrue(score.hall)
+        self.assertIn("<measure", musicxml.write(score))
+
+    def test_hold_without_pedal(self):
+        from lovi.analysis.score import arrange
+        score = arrange.arrange(self.result(), 5, repeat=False, pedal=False)
+        self.assertEqual(len(score.measures[0].right), 1)
+        self.assertEqual(score.measures[0].pedal, [])
+        self.assertFalse(score.hall)
+
+
 if __name__ == "__main__":
     unittest.main()
