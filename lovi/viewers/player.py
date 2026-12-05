@@ -185,20 +185,20 @@ class Viewer(ViewerWindow):
         self.time.setMinimumWidth(110)
         row.addWidget(self.time)
         row.addStretch()
-        row.addWidget(IconButton("prev", "Предыдущий", "P", lambda: self.step(-1)))
+        row.addWidget(IconButton("prev", "Предыдущий", "P", lambda: self.step(-1), still=True))
         self.play_button = IconButton("play", "Играть", "Пробел", self.toggle, round_=True)
         row.addWidget(self.play_button)
-        row.addWidget(IconButton("next", "Следующий", "N", lambda: self.step(1)))
+        row.addWidget(IconButton("next", "Следующий", "N", lambda: self.step(1), still=True))
         row.addStretch()
         self.rate_button = button("1×", "soft", self.rate_menu)
         self.rate_button.setStyleSheet("min-height: 32px; max-height: 32px; border-radius: 16px; "
                                        "padding: 0 10px;")
         self.rate_button.setFocusPolicy(Qt.NoFocus)
         row.addWidget(self.rate_button)
-        self.loop_button = IconButton("loop", "Повтор", "L", self.toggle_loop)
+        self.loop_button = IconButton("loop", "Повтор", "L", self.toggle_loop, still=True)
         self.loop_button.setCheckable(True)
         row.addWidget(self.loop_button)
-        self.mute_button = IconButton("volume", "Звук", "M", self.toggle_mute)
+        self.mute_button = IconButton("volume", "Звук", "M", self.toggle_mute, still=True)
         row.addWidget(self.mute_button)
         self.volume = QSlider(Qt.Horizontal)
         self.volume.setRange(0, 100)
@@ -213,7 +213,7 @@ class Viewer(ViewerWindow):
             f"background: {T['ac']}; }}")
         self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
         row.addWidget(self.volume)
-        row.addWidget(IconButton("full", "Во весь экран", "F", self.toggle_full))
+        row.addWidget(IconButton("full", "Во весь экран", "F", self.toggle_full, still=True))
         box.addLayout(row)
         self.pipe = Pipe(self.player, self.audio)
         saved = self.memory.get("eq")
@@ -267,6 +267,8 @@ class Viewer(ViewerWindow):
         self.wave.levels, self.wave.share = [], 0.0
         self.wave.setFixedHeight(64 if sound else 30)
         self.resume_at = self.memory.get("places", {}).get(path, 0)
+        if self.pipe.eq.flat:
+            self.pipe.stop()  # новый файл на ровном эквалайзере — обычным путём
         self.player.setSource(QUrl.fromLocalFile(path))
         self.pipe.clear()
         self.apply_eq(tuple(self.eq.gains))
@@ -347,6 +349,9 @@ class Viewer(ViewerWindow):
         self.memory["eq"] = list(gains)
         wanted = not self.pipe.eq.flat and abs(self.player.playbackRate() - 1) < .01
         self.eq.note = ""
+        # уже идём через фильтр — на ровных ручках там и остаёмся: переключать пути
+        # посреди движения ручки — это щелчки и паузы
+        wanted = wanted or (self.pipe.on and abs(self.player.playbackRate() - 1) < .01)
         if not wanted:
             self.pipe.stop()
             if not self.pipe.eq.flat:

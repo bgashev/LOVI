@@ -4,17 +4,17 @@ import os
 import threading
 
 from PySide6.QtCore import QMimeData, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPainter, QPixmap, QRegion
+from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from .. import convert, pdfmaker, stats
-from ..frame import Drops, make_grips, place_grips
+from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..playlist import clock
 from ..store import data_dir
 from ..typeface import DISPLAY
-from ..widgets import T, Segmented, button, label, round_menu, window_shape
+from ..widgets import T, Segmented, button, label, round_menu
 from . import export, inspector, media, titles
 from .controls import IconButton
 from .keys import letter
@@ -97,6 +97,7 @@ class Work(QWidget):
 class EditorWindow(QWidget):
     def __init__(self, host=None, folder=None):
         super().__init__(host, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        prepare_corners(self, RADIUS)
         self.host = host
         self.home = folder or os.path.join(str(data_dir()), "editor")
         self.cache = os.path.join(self.home, "cache")
@@ -1035,10 +1036,7 @@ class EditorWindow(QWidget):
         self.showNormal() if self.isMaximized() else self.showMaximized()
 
     def shape_window(self):
-        if self.full():
-            self.clearMask()
-        else:
-            self.setMask(QRegion(window_shape(self.rect(), RADIUS).toFillPolygon().toPolygon()))
+        round_corners(self, self.full())
         for grip in self.grips:
             grip.setVisible(not self.full())
             grip.raise_()

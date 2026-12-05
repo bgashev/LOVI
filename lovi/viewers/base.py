@@ -2,15 +2,15 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QRegion, QShortcut
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QVBoxLayout,
                                QWidget)
 
 from ..editor.controls import ICONS, IconButton
-from ..frame import Drops, make_grips, place_grips
+from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..typeface import DISPLAY
-from ..widgets import T, button, label, round_menu, window_shape
+from ..widgets import T, button, label, round_menu
 from . import KINDS, TITLES, kind_of
 
 RADIUS, TOP = 20, 52
@@ -50,6 +50,7 @@ class ViewerWindow(QWidget):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         self.host, self.path = host, None
         self.press_at = None
+        prepare_corners(self, RADIUS, native=self.kind == "player")
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setWindowTitle(f"LOVI {TITLES[self.kind]}")
@@ -225,11 +226,7 @@ class ViewerWindow(QWidget):
 
     def shape(self):
         full = self.isMaximized() or self.isFullScreen()
-        if full:
-            self.clearMask()
-        else:
-            self.setMask(QRegion(window_shape(QRectF(self.rect()), RADIUS)
-                                 .toFillPolygon().toPolygon()))
+        round_corners(self, full)
         for grip in self.grips:
             grip.setVisible(not full)
             grip.raise_()

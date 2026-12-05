@@ -47,25 +47,20 @@ def heights(peaks):
 
 class Blade(QWidget):
     cancel = Signal()
-    listen = Signal()
-    folder = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)
         self.share = self.p = self.t = self.stamp = 0.0
-        self.caption, self.done, self.bars = "", False, heights([])
+        self.caption, self.bars = "", heights([])
         self.stop_btn = button("Отменить", "soft", self.cancel.emit)
-        self.listen_btn = button("Послушать", "acc", self.listen.emit)
-        self.folder_btn = button("Папка", "soft", self.folder.emit)
-        for item in (self.stop_btn, self.listen_btn, self.folder_btn):
-            item.setParent(self)
+        self.stop_btn.setParent(self)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.hide()
 
     def begin(self, peaks):
         self.share = self.p = self.t = 0.0
-        self.caption, self.done, self.bars = "", False, heights(peaks)
+        self.caption, self.bars = "", heights(peaks)
         self.stamp = time.monotonic()
         self.buttons()
         self.show()
@@ -77,20 +72,12 @@ class Blade(QWidget):
         self.caption = caption
         self.share = clamp(share)
 
-    def finish(self):
-        self.done, self.share = True, 1.0
-        self.buttons()
-        if not self.clock.isActive():
-            self.stamp = time.monotonic()
-            self.clock.start(30)
-        self.update()
-
     def end(self):
         self.clock.stop()
         self.hide()
 
     def waiting(self):
-        return not self.done and self.caption.startswith(("Качаю", "Читаю"))
+        return self.caption.startswith(("Качаю", "Читаю"))
 
     def tick(self):
         now = time.monotonic()
@@ -99,17 +86,12 @@ class Blade(QWidget):
         goal = 0.0 if self.waiting() else self.share
         if goal > self.p:
             step = (goal - self.p) * min(passed * 2.2, 1)
-            if self.done:  # конец дорисовываем бодро
-                step = max(step, passed * .7)
             self.p = min(self.p + step, goal)
         self.update()
-        if self.done and self.p >= 1:  # картинка встала: перерисовывать нечего
-            self.clock.stop()
 
     def showEvent(self, _):
         self.stamp = time.monotonic()
-        if not (self.done and self.p >= 1):
-            self.clock.start(30)
+        self.clock.start(30)
 
     def hideEvent(self, _):
         self.clock.stop()
@@ -126,15 +108,8 @@ class Blade(QWidget):
         scale, origin = self.frame()
         y = int(origin.y() + 572 * scale)
         middle = self.width() // 2
-        self.stop_btn.setVisible(not self.done)
-        self.listen_btn.setVisible(self.done)
-        self.folder_btn.setVisible(self.done)
         self.stop_btn.setFixedSize(130, 40)
-        self.listen_btn.setFixedSize(170, 40)
-        self.folder_btn.setFixedSize(120, 40)
         self.stop_btn.move(middle - 65, y)
-        self.listen_btn.move(middle - 150, y)
-        self.folder_btn.move(middle + 30, y)
 
     def resizeEvent(self, _):
         self.buttons()
@@ -159,23 +134,18 @@ class Blade(QWidget):
         p.drawText(rect, align, words)
 
     def paint_header(self, p):
-        over = self.done and self.p >= 1
         shown = self.share if self.waiting() else self.p
-        self.text(p, "Готово" if over else f"{min(int(shown * 100), 99)}%",
-                  QRectF(168, 40, 600, 48), 40, T["fg"])
-        if over:
-            note = "минус и голос лежат рядом с песней"
+        self.text(p, f"{min(int(shown * 100), 99)}%", QRectF(168, 40, 600, 48), 40, T["fg"])
+        tail = self.caption.rstrip(" ·")
+        if self.waiting() or not tail:
+            note = (tail or "Готовлюсь").lower()
         else:
-            tail = self.caption.rstrip(" ·")
-            if self.waiting() or not tail:
-                note = (tail or "Готовлюсь").lower()
-            else:
-                note = "отделяю голос · " + tail[:1].lower() + tail[1:]
+            note = "отделяю голос · " + tail[:1].lower() + tail[1:]
         self.text(p, note, QRectF(118, 91, 700, 22), 13, T["mu"], False)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["line"]))
         p.drawRoundedRect(QRectF(398, 118, 140, 3), 1.5, 1.5)
-        p.setBrush(QColor("#2fc57e" if over else T["ac"]))
+        p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(QRectF(398, 118, max(140 * clamp(shown), 3), 3), 1.5, 1.5)
 
     def paint_wave(self, p):

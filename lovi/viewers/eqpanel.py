@@ -27,6 +27,9 @@ class Pipe(QObject):
         self.format.setSampleFormat(QAudioFormat.Float)
         self.tap = QAudioBufferOutput(self.format, self)
         self.tap.audioBufferReceived.connect(self.take)
+        # Отвод подключён всегда, с самого начала: если подключать его посреди песни,
+        # плеер FFmpeg перестаёт давать звук до следующей перемотки или файла.
+        player.setAudioBufferOutput(self.tap)
         self.sink, self.device, self.pending = None, None, bytearray()
         self.timer = QTimer(self)
         self.timer.setInterval(15)
@@ -48,7 +51,6 @@ class Pipe(QObject):
         self.volume()
         self.eq.reset()
         self.player.setAudioOutput(None)
-        self.player.setAudioBufferOutput(self.tap)
         self.timer.start()
         return True
 
@@ -57,7 +59,6 @@ class Pipe(QObject):
             return
         self.on = False
         self.timer.stop()
-        self.player.setAudioBufferOutput(None)
         self.player.setAudioOutput(self.output)
         self.sink.stop()
         self.sink.deleteLater()

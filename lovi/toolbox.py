@@ -2280,10 +2280,8 @@ class VoiceSplit(Page):
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
-        self.scene = Blade(self)  # «Лезвие»: пока считаем и сразу после
+        self.scene = Blade(self)  # «Лезвие»: пока считаем
         self.scene.cancel.connect(self.work.cancel)
-        self.scene.listen.connect(self.hear)
-        self.scene.folder.connect(lambda: self.box.host.show_path(self.outputs[0]))
         self.refresh()
 
     def loaded(self):
@@ -2378,11 +2376,6 @@ class VoiceSplit(Page):
             self.refresh_busy()
             self.scene.begin(self.source)
 
-    def hear(self):
-        """Со сцены к дорожкам: сразу играем минус."""
-        self.scene.end()
-        self.play(0, 0.0)
-
     def refresh_busy(self):
         self.update()
         self.arrange()
@@ -2407,8 +2400,7 @@ class VoiceSplit(Page):
             track.length = self.info["duration"]
         for number, path in enumerate(self.outputs):
             self.load_wave(self.visit, number, path)
-        if self.scene.isVisibleTo(self):
-            self.scene.finish()
+        self.scene.end()  # посчитано: сразу дорожки, без промежуточного «Готово»
 
     def lock(self, on):
         self.kind.setEnabled(not on)
@@ -2812,11 +2804,16 @@ class Toolbox(QWidget):
     def rise(self):
         """Карточки всплывают по очереди."""
         for i, card in enumerate(self.shown()):
-            home = card.pos()
-            far = 34 + i * 9
-            card.move(home.x(), home.y() + far)
-            animate(card, float(far), 0.0, 440 + i * 30,
-                    lambda v, c=card, h=home: c.move(h.x(), h.y() + int(v)))
+            self.lift(card, 34 + i * 9, 440 + i * 30)
+
+    def lift(self, card, far, time_):
+        """Подъём к своему месту. Место берём на каждом кадре: после большого инструмента окно
+        сжимается уже во время анимации, и по старым координатам карточки уезжали вбок."""
+        def step(v):
+            card.move(card.home.x(), card.home.y() + int(v))
+
+        step(far)
+        animate(card, float(far), 0.0, time_, step)
 
     def slide(self, item, far):
         animate(item, float(far), 0.0, 320, lambda v: item.move(int(v), 0))
@@ -2955,6 +2952,7 @@ class Toolbox(QWidget):
             left = (self.width() - here * wide - gap * (here - 1)) / 2
             card.setGeometry(int(left + (i % across) * (wide + gap)),
                              int(top + line * (high + row_gap)), int(wide), int(high))
+            card.home = card.pos()
 
     def hideEvent(self, event):
         self.pin_mode(False)
@@ -2969,10 +2967,7 @@ class Toolbox(QWidget):
         if not self.page:
             self.arrange()
             for i, card in enumerate(self.shown()):  # карточки всплывают по очереди
-                home = card.pos()
-                card.move(home.x(), home.y() + 40 + i * 12)
-                animate(card, float(40 + i * 12), 0.0, 520 + i * 40,
-                        lambda v, c=card, h=home: c.move(h.x(), h.y() + int(v)))
+                self.lift(card, 40 + i * 12, 520 + i * 40)
 
     def paintEvent(self, _):
         p = painter(self)
