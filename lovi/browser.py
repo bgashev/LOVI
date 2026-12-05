@@ -2,13 +2,13 @@
 import re
 
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QRegion
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from . import cookiejar
-from .frame import Drops, make_grips, place_grips
+from .frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from .logout import LogoutVeil
 from .sites import SiteBar
 from .widgets import T, Elided, button, label, restyle, window_shape
@@ -32,6 +32,7 @@ class BrowserWindow(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        prepare_corners(self, RADIUS, native=True)
         self.press_at = None
         self.veil = None
         self.setWindowTitle("LOVI: вход на площадках")
@@ -108,12 +109,8 @@ class BrowserWindow(QWidget):
         self.showNormal() if self.isMaximized() else self.showMaximized()
 
     def shape_window(self):
-        """Углы срезаются маской: прозрачное окно с веб-страницей в Windows капризно."""
-        if self.full():
-            self.clearMask()
-        else:
-            outline = window_shape(self.rect(), RADIUS).toFillPolygon().toPolygon()
-            self.setMask(QRegion(outline))
+        """Прозрачное окно с веб-страницей в Windows капризно: там скругляет система."""
+        round_corners(self, self.full())
         for grip in self.grips:
             grip.setVisible(not self.full())
             grip.raise_()

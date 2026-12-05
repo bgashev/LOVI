@@ -1,27 +1,33 @@
 """LOVI Торрент: добавить .torrent или magnet, следить за загрузкой, управлять."""
 import os
 import threading
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
-                               QInputDialog, QLineEdit, QMenu, QMessageBox, QScrollArea,
-                               QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
+                               QInputDialog, QMenu, QMessageBox, QScrollArea,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..editor.controls import ICONS, IconButton
 from ..parts import font
+from ..screenrec.tiles import icon as draw
+from ..touchpad.page import Switch
 from ..toolparts import painter
-from ..widgets import T, Segmented, button, label, round_menu
+from ..widgets import T, Segmented, label, round_menu
 from . import kind_of, open_viewer
 from .archive import weight
 from .base import ViewerWindow
+from .dust import Dust
+from .torrent_add import BARE, DROP, AddDialog
 
 ICONS.update({
     "magnet": '<path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4"/>',
     "speed": '<path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/>',
 })
 ROW = 66
+BUSY = ("search", "meta", "wait", "check", "load")  # стадии, где полоса живая
 
 
 def eta(seconds):
@@ -82,14 +88,24 @@ class Pulse(QWidget):
         p.drawPath(line(down))
         p.setPen(QPen(QColor(T["mu"]), 1.2, Qt.DotLine))
         p.drawPath(line(up))
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(24))
-        text = f"↓ {weight(down[-1])}/с"
-        p.drawText(QRectF(box.left() + 18, box.top() + 10, 300, 32), Qt.AlignLeft, text)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(13, False))
-        p.drawText(QRectF(box.left() + 18, box.top() + 46, 300, 20), Qt.AlignLeft,
-                   f"↑ {weight(up[-1])}/с")
+        p.setClipping(False)
+        for i, (mark, colour, value, word) in enumerate((
+                ("arrow_down", T["ac"], down[-1], "загрузка"), ("up", T["ok"], up[-1], "отдача"))):
+            left = box.left() + 16 + i * 210
+            spot = QPointF(left + 18, box.top() + 30)
+            halo = QColor(colour)
+            halo.setAlpha(40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(spot, 18, 18)
+            draw(p, mark, spot, colour, 19)
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(19))
+            p.drawText(QRectF(left + 46, box.top() + 10, 160, 26), Qt.AlignLeft | Qt.AlignVCenter,
+                       f"{weight(value)}/с")
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(10, False))
+            p.drawText(QRectF(left + 46, box.top() + 36, 160, 16), Qt.AlignLeft, word)
 
 
 class Rows(QWidget):
@@ -102,10 +118,28 @@ class Rows(QWidget):
         super().__init__()
         self.items, self.current, self.shown = [], "", {}
         self.note = ""
+        self.coming = ""  # строка, которую пока рисует «пыльца»
         self.setAccessibleName("Загрузки")
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.update)
+
+    def animate(self):
+        """Таймер крутится, только пока что-то происходит и список на экране."""
+        wanted = self.isVisible() and any(i.stage in BUSY for i in self.items)
+        if wanted and not self.clock.isActive():
+            self.clock.start(40)
+        elif not wanted:
+            self.clock.stop()
+
+    def showEvent(self, _):
+        self.animate()
+
+    def hideEvent(self, _):
+        self.clock.stop()
 
     def set(self, items):
         self.items = items
+        self.animate()
         self.setMinimumHeight(max(1, len(items) * ROW))
         self.update()
 
@@ -135,38 +169,54 @@ class Rows(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, self.note)
             return
         for number, item in enumerate(self.items):
+            if item.key == self.coming:
+                continue
             box = QRectF(0, number * ROW, self.width(), ROW - 8)
             chosen = item.key == self.current
             p.setPen(QPen(QColor(T["ac"]), 1.5) if chosen else Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 16, 16)
             side = 170
+            kind = "pause" if item.paused or item.queued else "check" if item.finished \
+                else "arrow_down"
+            colour = T["bad"] if item.error else T["mu"] if kind == "pause" else \
+                T["ok"] if kind == "check" else T["ac"]
+            spot = QPointF(box.left() + 30, box.center().y())
+            halo = QColor(colour)
+            halo.setAlpha(36)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(spot, 18, 18)
+            draw(p, kind, spot, colour, 18)
             p.setPen(QColor(T["fg"]))
             p.setFont(font(13))
-            room = int(box.width() - side - 32)
-            p.drawText(QRectF(box.left() + 16, box.top() + 8, room, 20),
+            room = int(box.width() - side - 74)
+            p.drawText(QRectF(box.left() + 58, box.top() + 8, room, 20),
                        Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, room))
             p.setFont(font(11, False))
             p.setPen(QColor(T["bad" if item.error else "mu"]))
-            parts = [item.error or item.state]
+            parts = [item.error or item.label]
+            if item.stage in ("search", "meta", "wait", "check"):
+                parts[0] += "." * (int(time.monotonic() * 2.5) % 4)
             if item.has_info:
                 parts.append(f"{weight(item.done)} из {weight(item.size)}")
-            if not (item.paused or item.queued):
+            if not (item.paused or item.queued or item.stage in ("search", "check")):
                 parts.append(f"пиры {item.peers}, сиды {item.seeds}")
-            p.drawText(QRectF(box.left() + 16, box.top() + 28, room, 16),
+            p.drawText(QRectF(box.left() + 58, box.top() + 28, room, 16),
                        Qt.AlignLeft | Qt.AlignVCenter, "  ·  ".join(parts))
             shown = self.shown.get(item.key, item.progress)
             shown += (item.progress - shown) * .5
             self.shown[item.key] = shown
-            track = QRectF(box.left() + 16, box.bottom() - 10, box.width() - 32, 4)
+            track = QRectF(box.left() + 58, box.bottom() - 10, box.width() - 74, 4)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["line"]))
             p.drawRoundedRect(track, 2, 2)
             p.setBrush(QColor(T["mu" if item.paused or item.queued else
                                 "ok" if item.finished else "ac"]))
-            p.drawRoundedRect(QRectF(track.left(), track.top(), max(4, track.width() * shown), 4),
-                              2, 2)
+            filled = QRectF(track.left(), track.top(), max(4, track.width() * shown), 4)
+            p.drawRoundedRect(filled, 2, 2)
+            self.paint_stage(p, item.stage, track, filled)
             right = QRectF(box.right() - side - 16, box.top() + 8, side, 20)
             p.setPen(QColor(T["fg"]))
             p.setFont(font(13))
@@ -180,68 +230,39 @@ class Rows(QWidget):
                        "" if item.paused or item.queued else speed)
 
 
-class AddDialog(QDialog):
-    def __init__(self, parent, name, files, folder):
-        super().__init__(parent)
-        self.setWindowTitle("Добавить загрузку")
-        self.resize(520, 460 if files else 220)
-        self.setStyleSheet(f"QDialog {{ background: {T['bg']}; }} QCheckBox, QTreeWidget "
-                           f"{{ color: {T['fg']}; }} QTreeWidget, QLineEdit {{ background: "
-                           f"{T['card']}; color: {T['fg']}; border: 1px solid {T['line']}; "
-                           f"border-radius: 10px; padding: 4px; }}")
-        box = QVBoxLayout(self)
-        title = label(name or "magnet-ссылка")
-        title.setWordWrap(True)
-        title.setStyleSheet("font-size: 15px; font-weight: 700;")
-        box.addWidget(title)
-        self.tree = None
-        if files:
-            total = sum(size for path, size in files if ".pad" not in path)
-            box.addWidget(label(f"Всего {weight(total)}. Сними галочки с лишнего.", "muted"))
-            self.tree = QTreeWidget()
-            self.tree.setHeaderHidden(True)
-            self.tree.setColumnCount(2)
-            self.tree.setRootIsDecorated(False)
-            for index, (path, size) in enumerate(files):
-                item = QTreeWidgetItem([path.replace("\\", "/"), weight(size)])
-                item.setCheckState(0, Qt.Checked)
-                item.setData(0, Qt.UserRole, index)
-                self.tree.addTopLevelItem(item)
-                if "/.pad/" in "/" + path.replace("\\", "/"):
-                    item.setHidden(True)
-            self.tree.setColumnWidth(0, 380)
-            box.addWidget(self.tree, 1)
+    def paint_stage(self, p, stage, track, filled):
+        """Ищу — бегунок ходит туда-сюда; жду — полоса дышит; качаю — по скачанному бежит блик;
+        проверяю — луч проходит всю дорожку слева направо."""
+        if stage not in BUSY:
+            return
+        now = time.monotonic()
+        glow = QColor(T["ac"])
+        p.save()
+        p.setPen(Qt.NoPen)
+        if stage in ("search", "meta", "check"):
+            share = (now * .6) % 1 if stage == "check" else 1 - abs((now * .8) % 2 - 1)
+            wide = track.width() * .16
+            left = track.left() + (track.width() - wide) * share
+            fade = QLinearGradient(left, 0, left + wide, 0)
+            for stop, alpha in ((0, 0), (.5, 255), (1, 0)):
+                glow.setAlpha(alpha)
+                fade.setColorAt(stop, glow)
+            p.setBrush(fade)
+            p.drawRoundedRect(QRectF(left, track.top(), wide, 4), 2, 2)
+        elif stage == "wait":
+            glow.setAlpha(int(30 + 90 * (1 - abs((now * .9) % 2 - 1))))
+            p.setBrush(glow)
+            p.drawRoundedRect(track, 2, 2)
         else:
-            note = label("Список файлов появится, когда ответят другие участники раздачи.", "muted")
-            note.setWordWrap(True)
-            box.addWidget(note)
-        row = QHBoxLayout()
-        self.folder = QLineEdit(folder)
-        self.folder.setAccessibleName("Куда сохранить")
-        row.addWidget(self.folder, 1)
-        row.addWidget(button("Папка…", "soft", self.choose))
-        box.addLayout(row)
-        self.sequential = QCheckBox("Качать по порядку (можно смотреть, пока грузится)")
-        self.start = QCheckBox("Начать сразу")
-        self.start.setChecked(True)
-        box.addWidget(self.sequential)
-        box.addWidget(self.start)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(button("Отмена", "soft", self.reject))
-        row.addWidget(button("Добавить", "acc", self.accept))
-        box.addLayout(row)
-
-    def choose(self):
-        path = QFileDialog.getExistingDirectory(self, "Куда сохранить", self.folder.text())
-        if path:
-            self.folder.setText(path)
-
-    def priorities(self):
-        if not self.tree:
-            return None
-        return [4 if self.tree.topLevelItem(i).checkState(0) == Qt.Checked else 0
-                for i in range(self.tree.topLevelItemCount())]
+            clip = QPainterPath()
+            clip.addRoundedRect(filled, 2, 2)
+            p.setClipPath(clip)
+            x = filled.left() - 70 + (now * 220) % (filled.width() + 140)
+            light = QLinearGradient(x, 0, x + 70, 0)
+            for stop, alpha in ((0, 0), (.5, 170), (1, 0)):
+                light.setColorAt(stop, QColor(255, 255, 255, alpha))
+            p.fillRect(QRectF(x, filled.top(), 70, 4), light)
+        p.restore()
 
 
 class Viewer(ViewerWindow):
@@ -253,6 +274,8 @@ class Viewer(ViewerWindow):
     def __init__(self, host=None):
         super().__init__(host)
         self.service, self.problem, self.details_for = None, "", ""
+        self.dust = None
+        self.asking, self.asked = False, set()  # окно выбора файлов открыто; кого уже спросили
         try:
             self.service = self.make_service()
         except ImportError:
@@ -287,7 +310,7 @@ class Viewer(ViewerWindow):
         self.rows.picked.connect(self.pick)
         self.rows.opened.connect(self.open_item)
         self.rows.menu.connect(self.item_menu)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.rows)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget "
@@ -329,8 +352,8 @@ class Viewer(ViewerWindow):
         self.tab.changed.connect(lambda _: self.fill_details(True))
         row.addWidget(self.tab)
         row.addStretch()
-        self.sequential = QCheckBox("По порядку")
-        self.sequential.setStyleSheet(f"color: {T['fg']};")
+        self.sequential = Switch("По порядку")
+        self.sequential.setFixedWidth(150)
         self.sequential.toggled.connect(
             lambda on: self.act(lambda e, k: e.set_sequential(k, on)))
         row.addWidget(self.sequential)
@@ -365,6 +388,11 @@ class Viewer(ViewerWindow):
         self.rows.note = ("Брось сюда .torrent, вставь magnet-ссылку (Ctrl+V) или нажми «Открыть»"
                           if mode == "all" else "Здесь пока пусто")
         self.rows.set(items)
+        ready = next((i.key for i in self.service.items
+                      if i.held and i.has_info and i.key not in self.asked), "")
+        if ready and not self.asking and self.dust is None:
+            self.asked.add(ready)  # список пришёл — спросить один раз самим
+            QTimer.singleShot(0, lambda: self.ask_files(ready))
         self.pulse.update()
         count = len(self.service.items)
         self.name.setText(f"загрузок: {count}" if count else "")
@@ -453,6 +481,8 @@ class Viewer(ViewerWindow):
         item = self.item(key)
         if not item:
             return
+        if item.held:
+            return self.ask_files(key)
         files = self.service.engine.files(key)
         wanted = [f for f in files if f[3]]
         self.open_path(os.path.join(item.folder, wanted[0][0] if len(files) == 1 and wanted
@@ -465,9 +495,14 @@ class Viewer(ViewerWindow):
             self.refresh()
 
     def pause(self):
-        self.act(lambda e, k: e.pause(k))
+        item = self.item()
+        if item and not item.held:  # ждущая выбора и так ничего не качает
+            self.act(lambda e, k: e.pause(k))
 
     def resume(self):
+        item = self.item()
+        if item and item.held:
+            return self.ask_files(item.key)
         self.act(lambda e, k: e.resume(k))
 
     def toggle(self):
@@ -551,22 +586,105 @@ class Viewer(ViewerWindow):
             name, files = engine.contents(params)
         except ValueError as error:
             return self.say(str(error).capitalize())
-        dialog = AddDialog(self, name, files, self.service.save_folder())
-        if dialog.exec() != QDialog.Accepted:
+        core = self.service.engine
+        known = core.known(params)
+        if known:
+            self.say("Эта загрузка уже в списке")
+            self.rows.current = known
+            self.refresh()
+            return self.pick(known)
+        choice, dialog, found = self.ask_new(source, name, files)
+        if choice not in (QDialog.Accepted, BARE):
             return
-        priorities = dialog.priorities()
-        if priorities is not None and not any(priorities):
-            return self.say("Не выбрано ни одного файла")
+        hold = choice == BARE
+        if found is not None:
+            params.ti = found  # список уже получен — второй раз не спрашиваем
         try:
-            key = self.service.engine.add(params, dialog.folder.text().strip()
-                                          or self.service.save_folder(), priorities,
-                                          not dialog.start.isChecked(),
-                                          dialog.sequential.isChecked())
+            key = core.add(params, dialog.folder.text().strip() or self.service.save_folder(),
+                           None if hold else dialog.priorities(),
+                           not hold and not dialog.start.isChecked(),
+                           dialog.sequential.isChecked(), hold=hold)
         except (OSError, RuntimeError):
             return self.say("Не получилось добавить: проверь папку")
         self.refresh()
         self.rows.current = key
         self.pick(key)
+        if source.startswith("magnet:") and self.isVisible():
+            self.rows.coming = key  # строка появится из пылинок
+            self.rows.update()
+            QTimer.singleShot(60, lambda: self.sprinkle(source, key))  # ждём раскладку
+
+    def ask_new(self, source, name, files):
+        """Окно добавления. → (чем закрыли, окно, описание раздачи, если пришло по magnet)."""
+        core = self.service.engine
+        folder = self.service.save_folder()
+        if files or not source.startswith("magnet:"):
+            dialog = AddDialog(self, name, files, folder)
+            return dialog.exec(), dialog, None
+        try:
+            handle, spare = core.peek(source)
+        except (OSError, RuntimeError):
+            dialog = AddDialog(self, name, [], folder)
+            return dialog.exec(), dialog, None
+        found = []
+
+        def look():
+            ti, title, listed, peers = core.peeked(handle)
+            if ti is not None:
+                found[:] = [ti]
+            return title, listed, peers
+
+        try:
+            dialog = AddDialog(self, name, [], folder, peek=look)
+            choice = dialog.exec()
+            dialog.clock.stop()
+        finally:
+            core.unpeek(handle, spare)
+        return choice, dialog, found[0] if found else None
+
+    def ask_files(self, key):
+        """Выбор файлов у загрузки, которую добавили без списка."""
+        core, item = self.service.engine, self.item(key)
+        if self.asking or not item or not item.held:
+            return
+        ti, name, files, _ = core.peeked(core.handles[key])
+        if ti is None:
+            return self.say("Список файлов ещё не пришёл")
+        self.asking = True
+        dialog = AddDialog(self, name, files, item.folder, held=True)
+        choice = dialog.exec()
+        self.asking = False
+        if key not in core.handles:
+            return
+        if choice == DROP:
+            core.remove(key)
+        elif choice == QDialog.Accepted:
+            try:
+                core.release(key, dialog.priorities(), dialog.folder.text().strip(),
+                             not dialog.start.isChecked(), dialog.sequential.isChecked())
+            except (OSError, RuntimeError):
+                self.say("Не получилось начать: проверь папку")
+        self.refresh()
+
+    def sprinkle(self, link, key):
+        number = next((n for n, i in enumerate(self.rows.items) if i.key == key), None)
+        if number is None or self.rows.coming != key or not self.isVisible():
+            return self.arrived()
+        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2)
+        box = QRect(0, number * ROW, self.rows.width(), ROW - 8)
+        self.rows.coming = ""
+        shot = self.rows.grab(box)
+        self.rows.coming = key
+        spot = QRectF(self.rows.mapTo(self, box.topLeft()), box.size())
+        if self.dust:
+            self.dust.stop()
+            self.rows.coming = key
+        self.dust = Dust(self, link, shot, spot, self.arrived)
+
+    def arrived(self):
+        self.dust = None
+        self.rows.coming = ""
+        self.rows.update()
 
     def add_magnet(self):
         clip = QApplication.clipboard().text().strip()

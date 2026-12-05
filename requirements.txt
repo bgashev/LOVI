@@ -7,7 +7,11 @@ pi-heif
 pikepdf
 segno
 numpy
+mutagen
+cryptography
 vtracer>=1.0
+verovio>=6.0
+sherpa-onnx>=1.12
 onnxruntime; sys_platform != "win32"
 onnxruntime-directml; sys_platform == "win32"
 soundcard; sys_platform == "win32"

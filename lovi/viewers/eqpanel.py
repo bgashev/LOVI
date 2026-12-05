@@ -9,6 +9,7 @@ from ..parts import font
 from ..toolparts import painter
 from ..widgets import T, button, round_menu
 from .eqdsp import BANDS, LIMIT, NAMES, PRESETS, Equalizer
+from .tonedsp import Shifter
 
 RATE = 48000
 
@@ -20,6 +21,7 @@ class Pipe(QObject):
         super().__init__(player)
         self.player, self.output = player, output
         self.eq = Equalizer(RATE)
+        self.shift = Shifter()  # тон и темп
         self.on = False
         self.format = QAudioFormat()
         self.format.setSampleRate(RATE)
@@ -27,6 +29,9 @@ class Pipe(QObject):
         self.format.setSampleFormat(QAudioFormat.Float)
         self.tap = QAudioBufferOutput(self.format, self)
         self.tap.audioBufferReceived.connect(self.take)
+        # Отвод подключён всегда, с самого начала: если подключать его посреди песни,
+        # плеер FFmpeg перестаёт давать звук до следующей перемотки или файла.
+        player.setAudioBufferOutput(self.tap)
         self.sink, self.device, self.pending = None, None, bytearray()
         self.timer = QTimer(self)
         self.timer.setInterval(15)
@@ -47,8 +52,8 @@ class Pipe(QObject):
         self.on = True
         self.volume()
         self.eq.reset()
+        self.shift.reset()
         self.player.setAudioOutput(None)
-        self.player.setAudioBufferOutput(self.tap)
         self.timer.start()
         return True
 
@@ -57,7 +62,6 @@ class Pipe(QObject):
             return
         self.on = False
         self.timer.stop()
-        self.player.setAudioBufferOutput(None)
         self.player.setAudioOutput(self.output)
         self.sink.stop()
         self.sink.deleteLater()
@@ -72,6 +76,7 @@ class Pipe(QObject):
         """Перемотка и пауза: старое не доигрываем."""
         self.pending.clear()
         self.eq.reset()
+        self.shift.reset()
 
     def take(self, buffer):
         if not self.on or not buffer.isValid() or buffer.format().sampleFormat() != \
@@ -81,7 +86,12 @@ class Pipe(QObject):
         channels = buffer.format().channelCount()
         if channels != 2 or len(data) % 2:
             return
-        self.pending += self.eq.process(data.reshape(-1, 2)).astype(np.float32).tobytes()
+        # плеер отдаёт звук файла как есть, на скорости темпа: растягиваем сами
+        self.shift.set(self.shift.semitones, self.player.playbackRate())
+        data = self.shift.process(data.reshape(-1, 2))
+        if not self.eq.flat:
+            data = self.eq.process(data)
+        self.pending += data.astype(np.float32).tobytes()
         del self.pending[:-RATE * 8]  # не копим больше секунды
         self.flush()
 

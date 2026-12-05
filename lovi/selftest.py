@@ -323,6 +323,32 @@ def run_selftest(report_path) -> int:
         main.hide()
         return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
 
+    def notes():  # партитура: раскладка в двух потоках, PDF и звук рояля из собранной программы
+        import threading
+        from PySide6.QtWidgets import QApplication
+        from .analysis.score import arrange, engrave, musicxml, piano
+        QApplication.instance() or QApplication([])
+        chords = [{"start": 2.0 * i, "end": 2.0 * i + 2, "val": value, "st": "sure", "alt": []}
+                  for i, value in enumerate(("Am", "F", "C", "G"))]
+        song = {"duration": 8.0, "beats": [.5 * i for i in range(16)], "bars": [0.0, 2.0, 4.0, 6.0],
+                "chords": chords, "sections": [[0.0, 8.0, "Куплет", "A"]], "size": 4,
+                "bpm": {"val": "120"}, "parts": [{"start": 0, "end": 8.0, "val": "C"}]}
+        score = arrange.arrange(song, 3)
+        xml, options = musicxml.write(score), engrave.Options(title="Проверка")
+        done = []
+        worker = threading.Thread(target=lambda: done.append(engrave.layout(xml, options)))
+        worker.start()
+        worker.join()
+        pages = engrave.layout(xml, options)
+        if not done or not pages:
+            raise RuntimeError("ноты не разложились")
+        target = os.path.join(tempfile.mkdtemp(prefix="lovi-test-"), "notes.pdf")
+        engrave.pdf(target, [(pages, options)])
+        audio, _ = piano.render(score)
+        if float(abs(audio).max()) < .05:
+            raise RuntimeError("рояль молчит")
+        return f"листов: {len(pages)}, PDF {os.path.getsize(target)} байт"
+
     def viewing():  # просмотрщики открываются в собранной программе, PDF правится
         import importlib
         import zipfile
@@ -449,12 +475,36 @@ def run_selftest(report_path) -> int:
         return f"дисков: {len(scan.volumes())}"
 
     check("touchpad-disk", new_tools)
+
+    def phone_camera():
+        from .phonecam import cert, server
+        if "LOVI Камера" not in server.PAGE.read_text(encoding="utf-8"):
+            raise RuntimeError("нет страницы камеры")
+        with tempfile.TemporaryDirectory() as folder:
+            server.Hub(certificate=cert.ensure(folder, "127.0.0.1")).stop()
+        return "https"
+
+    check("phone-camera", phone_camera)
+    def voice_check():
+        from .llm import media
+        if media.engine_path() is None:
+            raise RuntimeError("в сборке нет движка картинок")
+        command = [sys.executable, "--voice-check"] if getattr(sys, "frozen", False) else \
+            [sys.executable, "-c", "import sherpa_onnx"]
+        flags = 0x08000000 if os.name == "nt" else 0
+        out = subprocess.run(command, capture_output=True, timeout=90, creationflags=flags)
+        if out.returncode:
+            raise RuntimeError(f"озвучка не загрузилась: {out.returncode}")
+        return "озвучка на месте"
+
     check("llm", llm_check)
+    check("media", voice_check)
     check("probe", probe_child)
     check("window", window)
     check("qr", qr)
     check("editor", editor)
     check("analysis", analysis)
+    check("notes", notes)
     check("newtools", newtools)
     check("viewers", viewing)
     check("fonts", fonts)

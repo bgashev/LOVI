@@ -10,9 +10,10 @@ from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, Q
 from .. import stats, toolwork
 from ..studio import FullPage, card, drop_menu, rounded, text
 from ..toolparts import painter
-from ..widgets import T, button, restyle
+from ..widgets import T, button
 from . import recorder, sound, system
 from .overlays import AreaPicker, Countdown, RecPanel
+from .tiles import StartButton, Tile
 
 PANEL = 316
 MODES = (("screen", "Экран"), ("window", "Окно"), ("area", "Область"))
@@ -70,22 +71,26 @@ class RecordPage(FullPage):
         self.hotkeys = system.Hotkeys(self)
         self.hotkeys.record.connect(self.toggle)
         self.hotkeys.pause.connect(self.toggle_pause)
-        self.modes = [button(n, "chip", lambda k=k: self.set_mode(k)) for k, n in MODES]
-        self.source_btn = button("", "soft", self.choose_source)
-        self.system_btn = button("", "chip", lambda: self.flip("system_sound", "record_system"))
-        self.mic_btn = button("", "chip", lambda: self.flip("mic_on", "record_mic"))
-        self.mic_pick = button("▾", "soft", self.choose_mic)
+        self.modes = [Tile("tile", n, lambda k=k: self.set_mode(k), k) for k, n in MODES]
+        self.source_btn = Tile("pick", "", self.choose_source)
+        self.system_btn = Tile("row", "", lambda: self.flip("system_sound", "record_system"),
+                               "speaker")
+        self.mic_btn = Tile("row", "", lambda: self.flip("mic_on", "record_mic"), "mic")
+        self.mic_pick = Tile("pick", "", self.choose_mic)
         self.mic_pick.setToolTip("Выбрать микрофон")
-        self.cursor_btn = button("", "chip", lambda: self.flip("cursor_on", "record_cursor"))
-        self.hide_btn = button("", "chip", lambda: self.flip("hide_main", "record_hide"))
-        self.waits = [button(f"{n} с" if n else "Сразу", "chip", lambda n=n: self.put("wait", n))
+        self.mic_pick.setAccessibleName("Выбрать микрофон")
+        self.cursor_btn = Tile("row", "Курсор", lambda: self.flip("cursor_on", "record_cursor"),
+                               "cursor")
+        self.hide_btn = Tile("row", "Прятать LOVI",
+                             lambda: self.flip("hide_main", "record_hide"), "hide")
+        self.waits = [Tile("seg", f"{n} с" if n else "Сразу", lambda n=n: self.put("wait", n))
                       for n in WAITS]
-        self.rates = [button(f"{n}", "chip", lambda n=n: self.put("fps", n)) for n in (30, 60)]
-        self.start_btn = button("●  Начать запись", "go", self.toggle)
+        self.rates = [Tile("seg", f"{n}", lambda n=n: self.put("fps", n)) for n in (30, 60)]
+        self.start_btn = StartButton(self.toggle)
         self.pause_btn = button("Пауза", "soft", self.toggle_pause)
-        self.trim_btn = button("✂ Обрезать", "soft", self.trim)
-        self.play_btn = button("▶ Смотреть", "soft", self.play)
-        self.show_btn = button("В папке", "soft", self.reveal)
+        self.trim_btn = Tile("act", "Обрезать", self.trim, "trim")
+        self.play_btn = Tile("act", "Смотреть", self.play, "play")
+        self.show_btn = Tile("act", "В папке", self.reveal, "folder")
         self.allow_btn = button("Открыть настройки", "go", system.open_screen_settings)
         self.options = [*self.modes, self.source_btn, self.system_btn, self.mic_btn, self.mic_pick,
                         self.cursor_btn, self.hide_btn, *self.waits, *self.rates]
@@ -212,41 +217,38 @@ class RecordPage(FullPage):
 
     def sync(self):
         for item, (key, _) in zip(self.modes, MODES):
-            restyle(item, "chipon" if key == self.mode else "chip")
+            item.set_on(key == self.mode)
         self.modes[1].setEnabled(system.WINDOWS)
         self.modes[1].setToolTip("" if system.WINDOWS else "Запись одного окна — только в Windows")
         if self.mode == "screen":
-            label = self.screen_title(self.screen_index, self.screen_now()) + "  ▾"
+            label = self.screen_title(self.screen_index, self.screen_now())
         elif self.mode == "window":
-            label = (self.window_item[1][:30] + "  ▾") if self.window_item else "Выбрать окно  ▾"
+            label = self.window_item[1][:40] if self.window_item else "Выбрать окно"
         else:
             ratio = self.screen_now().devicePixelRatio()
             label = f"{int(self.area.width() * ratio)}×{int(self.area.height() * ratio)} · заново" \
                 if self.area else "Выделить область"
         self.source_btn.setText(label)
         has_system = system.WINDOWS and sound.system_available()
-        mark = lambda on, name: ("✓ " if on else "") + name  # noqa: E731
-        self.system_btn.setText(mark(self.system_sound and has_system, "Звук компьютера")
-                                if has_system else "Звук компьютера: недоступен")
+        self.system_btn.setText("Звук компьютера" if has_system else "Звук ПК: недоступен")
         self.system_btn.setEnabled(has_system)
-        restyle(self.system_btn, "chipon" if has_system and self.system_sound else "chip")
-        name = f"Микрофон: {self.mic[1][:18]}" if self.mic_on and self.mic else "Микрофон"
-        self.mic_btn.setText(mark(self.mic_on, name))
-        restyle(self.mic_btn, "chipon" if self.mic_on else "chip")
-        for item, on, name in ((self.cursor_btn, self.cursor_on, "Курсор"),
-                               (self.hide_btn, self.hide_main, "Прятать LOVI")):
-            item.setText(mark(on, name))
-            restyle(item, "chipon" if on else "chip")
+        self.system_btn.set_on(bool(has_system and self.system_sound))
+        self.mic_btn.setText(self.mic[1] if self.mic_on and self.mic else "Микрофон")
+        self.mic_btn.setToolTip(self.mic_btn.text())
+        self.mic_btn.set_on(bool(self.mic_on))
+        self.cursor_btn.set_on(bool(self.cursor_on))
+        self.hide_btn.set_on(bool(self.hide_main))
         for item, n in zip(self.waits, WAITS):
-            restyle(item, "chipon" if n == self.wait else "chip")
+            item.set_on(n == self.wait)
         for item, n in zip(self.rates, (30, 60)):
-            restyle(item, "chipon" if n == self.fps else "chip")
+            item.set_on(n == self.fps)
         busy = self.state != "idle"
         for item in self.options:
             item.setEnabled(not busy and (item is not self.modes[1] or system.WINDOWS)
                             and (item is not self.system_btn or has_system))
-        self.start_btn.setText({"idle": "●  Начать запись", "wait": "Отменить",
-                                "rec": "■  Остановить", "saving": "Собираю видео…"}[self.state])
+        self.start_btn.setText({"idle": "Начать запись", "wait": "Отменить",
+                                "rec": "Остановить", "saving": "Собираю видео…"}[self.state])
+        self.start_btn.mode = self.state
         self.start_btn.setEnabled(self.state != "saving")
         paused = bool(self.recording and self.recording.paused)
         self.pause_btn.setText("Продолжить" if paused else "Пауза")
@@ -317,38 +319,51 @@ class RecordPage(FullPage):
         left = QRect(x, y, w - PANEL - 12, h)
         self.preview = QRect(left.x(), left.y(), left.width(), h - 84)
         px, pw = self.panel.x() + 14, PANEL - 28
-        gap = 5 if h < 560 else 12
-        cy = self.panel.y() + 12
-        self.titles = []
+        # ужимаем отступы и высоту плиток, если окно низкое
+        tight = h < 640
+        gap, tall, line = (6, 56, 38) if tight else (14, 70, 46)
+        cy = self.panel.y() + (8 if tight else 14)
+        self.titles, self.tracks = [], []
 
         def title(name):
             nonlocal cy
             self.titles.append((cy, name))
-            cy += 18
+            cy += 18 if tight else 22
 
-        def row(items, wides=None):
+        def row(items, high, wides=None, space=6, after=gap):
             nonlocal cy
-            wides = wides or [(pw - 6 * (len(items) - 1)) // len(items)] * len(items)
+            wides = wides or [(pw - space * (len(items) - 1)) // len(items)] * len(items)
             at = px
             for item, wide in zip(items, wides):
-                item.setGeometry(at, cy, wide, 44)
-                item.setStyleSheet("padding: 0 6px;")
-                at += wide + 6
-            cy += 44 + gap
+                item.setGeometry(at, cy, wide, high)
+                at += wide + space
+            cy += high + after
+
+        def segments(items):
+            self.tracks.append(QRect(px, cy, pw, line - 6))
+            at = px + 3
+            wide = (pw - 6) // len(items)
+            for item in items:
+                item.setGeometry(at, cy + 3, wide, line - 12)
+                at += wide
+            nonlocal_move(line - 6 + gap)
+
+        def nonlocal_move(by):
+            nonlocal cy
+            cy += by
 
         title("ЧТО ЗАПИСЫВАТЬ")
-        row(self.modes)
-        cy -= max(0, gap - 6)
-        row([self.source_btn])
+        row(self.modes, tall, after=6)
+        row([self.source_btn], line - 6)
         title("ЗВУК")
-        row([self.system_btn])
-        cy -= max(0, gap - 6)
-        row([self.mic_btn, self.mic_pick], [pw - 50, 44])
+        row([self.system_btn], line, after=4)
+        row([self.mic_btn, self.mic_pick], line, [pw - 50, 44])
         title("ОТСЧЁТ")
-        row(self.waits)
+        segments(self.waits)
         title("КАДРОВ В СЕКУНДУ")
-        row(self.rates)
-        row([self.cursor_btn, self.hide_btn], [pw // 2 - 20, pw - (pw // 2 - 20) - 6])
+        segments(self.rates)
+        row([self.cursor_btn], line, after=4)
+        row([self.hide_btn], line)
         low = left.bottom() - 62
         ready = bool(self.result) and self.state == "idle"
         narrow = left.width() < 600  # три кнопки готовой записи не лезут в ряд со стартом
@@ -357,13 +372,10 @@ class RecordPage(FullPage):
         if ready and narrow:
             self.preview.setHeight(h - 136)
         self.start_btn.setGeometry(left.x(), low, wide_start, 60)
-        self.start_btn.setStyleSheet("min-height: 60px; max-height: 60px; border-radius: 30px; "
-                                     "font-size: 17px;")
         self.pause_btn.setGeometry(left.x() + wide_start + 10, low + 8, 130, 44)
         right = left.x() + left.width()
         for item, wide in ((self.show_btn, 92), (self.play_btn, 112), (self.trim_btn, 118)):
             item.setGeometry(right - wide, low - 46 if ready and narrow else low + 8, wide, 44)
-            item.setStyleSheet("padding: 0 6px;")
             right -= wide + 6
         self.allow_btn.setGeometry(self.preview.center().x() - 110, self.preview.center().y() + 50,
                                    220, 44)
@@ -372,6 +384,10 @@ class RecordPage(FullPage):
         super().paintEvent(event)
         p = painter(self)
         card(p, self.panel, 22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        for track in self.tracks:
+            p.drawRoundedRect(QRectF(track), track.height() / 2, track.height() / 2)
         for y, name in self.titles:
             text(p, QRect(self.panel.x() + 16, y, 240, 16), name, 10, T["mu"], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
@@ -421,7 +437,7 @@ class RecordPage(FullPage):
             p.setBrush(QColor(20, 18, 16, 220))
             p.drawRoundedRect(pill, 19, 19)
             weight = f"{size / 1048576:.1f} МБ" if size >= 1048576 else f"{size // 1024} КБ"
-            line = f"✓ Готово · {int(seconds) // 60}:{int(seconds) % 60:02d} · " \
+            line = f"Готово · {int(seconds) // 60}:{int(seconds) % 60:02d} · " \
                    f"{weight} · {os.path.basename(path)}"
             text(p, pill.adjusted(16, 0, -16, 0), line, 12, "#FFFFFF", 700, elide=True)
 

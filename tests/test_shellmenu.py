@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from lovi import compress, convert, shellmenu  # noqa: E402
+from lovi import compress, convert, shellmenu, viewers  # noqa: E402
 
 
 class ShellMenu(unittest.TestCase):
@@ -41,6 +41,20 @@ class ShellMenu(unittest.TestCase):
         for junk in (b"show", b"", b"{}", b"[1]", b"\xff"):
             self.assertIsNone(shellmenu.unpack(junk))
 
+
+    def test_open_with_names(self):
+        script = "\n".join(shellmenu.registry_lines())
+        for kind, exe in shellmenu.LAUNCHERS.items():
+            self.assertIn('""{app}\\%s"" ""%%1""' % exe, script)
+        self.assertEqual(set(shellmenu.LAUNCHERS), set(viewers.KINDS))
+
+    def test_bare_path_opens_viewer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.mp3")
+            open(path, "wb").close()
+            self.assertEqual(shellmenu.request(["LOVI.exe", path]), (shellmenu.VIEW, [path]))
+            self.assertIsNone(shellmenu.request(["LOVI.exe", "--tray"]))
+            self.assertIsNone(shellmenu.request(["LOVI.exe"]))
 
 if __name__ == "__main__":
     unittest.main()

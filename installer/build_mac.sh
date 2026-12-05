@@ -23,11 +23,13 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
   --add-data "lovi/touchpad/page.html:lovi/touchpad" \
+  --add-data "lovi/phonecam/page.html:lovi/phonecam" \
+  --add-data "lovi/piano:lovi/piano" \
   --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
   main.py
 
@@ -50,19 +52,42 @@ done
 # просмотрщики: LOVI есть в «Открыть с помощью», умолчание человек выбирает сам
 PYTHONPATH=. python - "$PLIST" <<'PY'
 import plistlib, sys
-from lovi import viewers
+from lovi import fileicons, viewers
 path = sys.argv[1]
 with open(path, "rb") as file:
     plist = plistlib.load(file)
 for kind, extensions in viewers.KINDS.items():
-    plist["CFBundleDocumentTypes"].append({
-        "CFBundleTypeName": f"LOVI {viewers.TITLES[kind]}",
-        "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
-        "CFBundleTypeExtensions": [e[1:] for e in extensions if e != ".ts"]})
+    extensions = [e for e in extensions if e != ".ts"]
+    groups = [(fileicons.kind_for(kind), [e for e in extensions if e not in fileicons.AUDIO])]
+    if kind == "player":  # у музыки свой значок
+        groups.append(("music", [e for e in extensions if e in fileicons.AUDIO]))
+    for icon, group in groups:
+        plist["CFBundleDocumentTypes"].append({
+            "CFBundleTypeName": f"LOVI {viewers.TITLES[kind]}",
+            "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
+            "CFBundleTypeIconFile": f"file-{icon}.icns",
+            "CFBundleTypeExtensions": [e[1:] for e in group]})
 plist["CFBundleURLTypes"] = [{"CFBundleURLName": "magnet", "CFBundleURLSchemes": ["magnet"],
                               "CFBundleTypeRole": "Viewer"}]
 with open(path, "wb") as file:
     plistlib.dump(plist, file)
+PY
+# значки файлов (на Mac они одного цвета: менять их на ходу не даёт подпись программы)
+QT_QPA_PLATFORM=offscreen PYTHONPATH=. python - "$APP/Contents/Resources" <<'PY'
+import subprocess, sys, tempfile
+from pathlib import Path
+from PySide6.QtGui import QGuiApplication
+from lovi import fileicons
+app = QGuiApplication([])
+for kind in fileicons.TYPES:
+    folder = Path(tempfile.mkdtemp()) / f"{kind}.iconset"
+    folder.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
+            (folder / name).write_bytes(fileicons.png(kind, "dark", size * scale))
+    subprocess.run(["iconutil", "-c", "icns", str(folder), "-o",
+                    str(Path(sys.argv[1]) / f"file-{kind}.icns")], check=True)
 PY
 # самая старая macOS, на которой запустится встроенный Qt
 QTCORE=$(find "$APP" -type f -name QtCore -path '*QtCore.framework*' | head -1)
@@ -75,6 +100,11 @@ python installer/get_llama.py "$APP/Contents/Resources/llm"
 find "$APP/Contents/Resources/llm" -type f \( -name '*.dylib' -o -name llama-server \) \
   -exec codesign --force --sign - {} \;
 env -i "$APP/Contents/Resources/llm/llama-server" --version
+
+# картинки и видео: движок рядом с языковым; сам он требует macOS 26
+python installer/get_sd.py "$APP/Contents/Resources/sd"
+find "$APP/Contents/Resources/sd" -type f \( -name '*.dylib' -o -name sd-cli \) \
+  -exec codesign --force --sign - {} \;
 
 # подпись «для себя»: без неё программы на Apple Silicon не запускаются
 codesign --force --deep --sign - "$APP"

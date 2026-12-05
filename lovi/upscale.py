@@ -1,4 +1,4 @@
-"""«Увеличение без мыла»: три открытые нейросети, проба на кусочке и пакет."""
+"""«Увеличение без мыла»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
 import math
 import os
 import time
@@ -7,10 +7,12 @@ from PySide6.QtCore import QRect, Qt
 
 from . import stats, toolwork
 from .compare import Choice, qimage
+from .screenrec.tiles import Tile
 from .neural import upscaler
 from .picturebatch import PicturePage
-from .widgets import T, button, restyle
+from .widgets import T, button
 
+GROUPS = (("base", "Обычные"), ("max", "Максимум"))
 FORMATS = (("same", "Как был"), ("png", "PNG"), ("jpg", "JPG"))
 PROBE = 256     # сторона пробного кусочка, пикселей оригинала
 SHOWN = 6000    # длинная сторона готового, с которой его ещё показываем целиком
@@ -61,15 +63,19 @@ class UpscalePage(PicturePage):
         self.probing = False
         self.cards = [Choice(self, key, m["title"], m["note"], self.set_model)
                       for key, m in upscaler.MODELS.items()]
-        self.factors = [button(f"×{n}", "chip", lambda n=n: self.set_factor(n)) for n in (2, 4)]
-        self.formats = [button(name, "chip", lambda k=k: self.set_format(k))
-                        for k, name in FORMATS]
-        self.probe_btn = button("Проба на кусочке", "chip", self.probe)
+        if self.model not in upscaler.MODELS:
+            self.model = "photo"
+        self.group = upscaler.MODELS[self.model].get("group", "base")
+        self.groups = [Tile("seg", name, lambda k=k: self.set_group(k)) for k, name in GROUPS]
+        self.factors = [Tile("seg", f"×{n}", lambda n=n: self.set_factor(n)) for n in (2, 4)]
+        self.formats = [Tile("seg", name, lambda k=k: self.set_format(k)) for k, name in FORMATS]
+        self.probe_btn = Tile("act", "Проба на кусочке", self.probe, "probe")
+        self.tracks = []
         self.whole_btn = button("← Вся картинка", "soft", self.whole)
-        for item in (*self.factors, *self.formats, self.probe_btn, self.whole_btn):
+        for item in (*self.groups, *self.factors, *self.formats, self.probe_btn, self.whole_btn):
             item.setParent(self)
         self.whole_btn.hide()
-        self.controls_list = [*self.cards, *self.factors, *self.formats, self.probe_btn]
+        self.controls_list = [*self.groups, *self.cards, *self.factors, *self.formats, self.probe_btn]
         self.marks = {}
         self.sync()
         self.show_state()
@@ -79,6 +85,15 @@ class UpscalePage(PicturePage):
         self.model = key
         self.remember("model", key)
         self.reset_results()
+
+    def set_group(self, group):
+        """Переключить набор нейросетей; выбранной становится первая из набора."""
+        if group != self.group:
+            self.group = group
+            self.set_model(next(k for k, m in upscaler.MODELS.items()
+                                if m.get("group", "base") == group))
+        self.arrange()
+        self.sync()
 
     def set_factor(self, factor):
         self.factor = factor
@@ -105,10 +120,12 @@ class UpscalePage(PicturePage):
             model = upscaler.MODELS[card.key]
             card.mark = "✓ готова" if upscaler.ready(card.key) else megabytes(model["size"])
             card.update()
+        for item, (k, _) in zip(self.groups, GROUPS):
+            item.set_on(k == self.group)
         for item, n in zip(self.factors, (2, 4)):
-            restyle(item, "chipon" if n == self.factor else "chip")
+            item.set_on(n == self.factor)
         for item, (k, _) in zip(self.formats, FORMATS):
-            restyle(item, "chipon" if k == self.format else "chip")
+            item.set_on(k == self.format)
         waiting = sum(item["state"] != "done" for item in self.items)
         if not self.items:
             self.run_btn.setText("Увеличить")
@@ -162,27 +179,40 @@ class UpscalePage(PicturePage):
     # --- расстановка -----------------------------------------------------------------
     def layout_panel(self, area):
         x, y, w = area.x(), area.y(), area.width()
-        tight = area.height() < 440
-        high, gap = (46, 5) if tight else (58, 7)
+        tight = area.height() < 490
+        high, gap = (36, 3) if tight else (54, 6)
+        self.tracks = []
+
+        def segments(items):
+            nonlocal y
+            self.tracks.append(QRect(x, y, w, 38))
+            wide = (w - 6) // len(items)
+            for i, item in enumerate(items):
+                item.setGeometry(x + 3 + i * wide, y + 3, wide, 32)
+            y += 38
+
         self.model_title = y
-        y += 22
+        y += 20
+        if not self.groups[0].isHidden():
+            segments(self.groups)
+            y += gap + 2
         for card in self.cards:
+            own = upscaler.MODELS[card.key].get("group", "base") == self.group
+            card.setVisible(own and not self.groups[0].isHidden())
+            if not own:
+                continue
             card.setGeometry(x, y, w, high)
             y += high + gap
-        y += 4 if tight else 12
+        y += 3 if tight else 10
         self.factor_title = y
         y += 20
-        half = (w - 8) // 2
-        for i, item in enumerate(self.factors):
-            item.setGeometry(x + i * (half + 8), y, half, 44)
-        y += 44 + (6 if tight else 14)
+        segments(self.factors)
+        y += 5 if tight else 12
         self.format_title = y
         y += 20
-        third = (w - 12) // 3
-        for i, item in enumerate(self.formats):
-            item.setGeometry(x + i * (third + 6), y, third, 44)
-        y += 44 + (6 if tight else 12)
-        self.probe_btn.setGeometry(x, y, w, 44)
+        segments(self.formats)
+        y += 6 if tight else 14
+        self.probe_btn.setGeometry(x, y, w, 40 if tight else 44)
         self.info_top = y + 52
         self.info_room = area.bottom() - self.info_top
         self.whole_btn.adjustSize()
@@ -193,6 +223,10 @@ class UpscalePage(PicturePage):
         self.heading_line(p, self.model_title, "НЕЙРОСЕТЬ")
         self.heading_line(p, self.factor_title, "ВО СКОЛЬКО РАЗ")
         self.heading_line(p, self.format_title, "СОХРАНИТЬ КАК")
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.palette_color("bg"))
+        for track in self.tracks:
+            p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         item = self.item()
         if not item or self.work.running or self.info_room < 18:
             return

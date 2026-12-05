@@ -18,9 +18,11 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .parts import ActButton, font
+from .pinsheet import FULL as PIN_FULL, Drop as PinDrop, PinSheet
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
+from .spark import SparkCard, SparkWindow
 from .toolparts import (beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .voiceparts import Track
@@ -40,8 +42,9 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
-         ("llm", "LOVI ИИ", "Свой чат · ALFA", "tool.llm"),
+         ("llm", "LOVI AI", "Свой чат · ALFA", "tool.llm"),
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
+         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · ALFA", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск · ALFA", "tool.disk"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
@@ -55,7 +58,8 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
+WORDS = {"webcam": "веб камера вебка микрофон телефон webcam zoom obs",
+         "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
@@ -81,17 +85,17 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "convert", "compress")),
+    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "webcam", "voice", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "webcam", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "disk", "viewtorrent", "viewarchive", "qr", "record")))
+    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "disk"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk"):  # файлы с витрины не берут
         return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
@@ -158,18 +162,21 @@ class Work(QObject):
         super().__init__(parent)
         self.stop = threading.Event()
         self.running, self.share, self.thread = False, 0.0, None
+        self.caption, self.outcome = "", ""  # для островка задач
         self.progress.connect(self._note)
         self.finished.connect(self._end)  # первым: к этому мигу итог у экрана уже будет
 
-    def _note(self, share, _):
-        self.share = share
+    def _note(self, share, caption):
+        self.share, self.caption = share, caption
 
-    def _end(self, *_):
+    def _end(self, _, error, stopped):
         self.running = False
+        self.outcome = "stopped" if stopped else "error" if error else "done"
 
     def start(self, job):
         self.stop = threading.Event()
         self.running, self.share = True, 0.0
+        self.caption, self.outcome = "", ""
         stop = self.stop
 
         def work():
@@ -2280,10 +2287,8 @@ class VoiceSplit(Page):
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
-        self.scene = Blade(self)  # «Лезвие»: пока считаем и сразу после
+        self.scene = Blade(self)  # «Лезвие»: пока считаем
         self.scene.cancel.connect(self.work.cancel)
-        self.scene.listen.connect(self.hear)
-        self.scene.folder.connect(lambda: self.box.host.show_path(self.outputs[0]))
         self.refresh()
 
     def loaded(self):
@@ -2378,11 +2383,6 @@ class VoiceSplit(Page):
             self.refresh_busy()
             self.scene.begin(self.source)
 
-    def hear(self):
-        """Со сцены к дорожкам: сразу играем минус."""
-        self.scene.end()
-        self.play(0, 0.0)
-
     def refresh_busy(self):
         self.update()
         self.arrange()
@@ -2407,8 +2407,7 @@ class VoiceSplit(Page):
             track.length = self.info["duration"]
         for number, path in enumerate(self.outputs):
             self.load_wave(self.visit, number, path)
-        if self.scene.isVisibleTo(self):
-            self.scene.finish()
+        self.scene.end()  # посчитано: сразу дорожки, без промежуточного «Готово»
 
     def lock(self, on):
         self.kind.setEnabled(not on)
@@ -2574,6 +2573,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisP
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
+        "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
@@ -2609,6 +2609,12 @@ class Toolbox(QWidget):
             tile.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.tiles.append(tile)
         self.group = None  # открытая категория
+        self.spark = SparkCard(self)  # анонс будущего инструмента, шестая плитка
+        self.spark.clicked.connect(lambda _=False: self.open_spark())
+        self.spark_window = None
+        self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
+                                  self.pick_pin)
+        self.pin_drop = None
         self.offer = []    # что можно сделать с брошенным файлом
         self.up = button("←", "round", lambda: self.home())
         self.up.setAccessibleName("Назад к категориям")
@@ -2696,7 +2702,7 @@ class Toolbox(QWidget):
         if self.page:
             return []
         if self.picking is not None:
-            return list(self.cards)
+            return []  # вместо карточек — шторка над капсулой
         if self.query():
             return self.found()
         by_key = {card.key: card for card in self.cards}
@@ -2705,7 +2711,12 @@ class Toolbox(QWidget):
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
-        return list(self.tiles)
+        return [*self.tiles, self.spark]
+
+    def open_spark(self):
+        if not self.spark_window:
+            self.spark_window = SparkWindow(self.host)
+        self.spark_window.open(QRect(self.mapTo(self.host, self.rect().topLeft()), self.size()))
 
     def press_card(self, key):
         if self.picking is not None:
@@ -2719,35 +2730,69 @@ class Toolbox(QWidget):
     def pin_mode(self, on):
         if on == (self.picking is not None):
             return
+        self.land()
         if on:
             self.waiting = []
             self.picking = list(self.host.pins())
-            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.pin_sheet.show_group(0)
         else:
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
             self.host.set_pins((self.picking + spare)[:3])
             self.picking, self.message = None, ""
+            self.host.island.set_slots(self.host.pins())
+            self.host.mark_island()
         self.host.island.set_editing(on)
         self.show_pins()
 
-    def pick_pin(self, key):
+    def pick_pin(self, key, row=None):
+        if self.picking is None:
+            return
+        self.land()
+        added = False
         if key in self.picking:
             self.picking.remove(key)
             self.message = "Место свободно: нажми на то, что поставить"
         elif len(self.picking) < 3:
             self.picking.append(key)
-            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+            added = True
+            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
         else:
-            self.message = "Все три места заняты: сначала убери одну"
+            self.message = PIN_FULL
+            return self.show_pins()
         if len(self.picking) == 3:
             self.host.set_pins(self.picking)
+        self.host.island.set_slots((self.picking + ["", "", ""])[:3])
         self.show_pins()
+        if added and row is not None and row.isVisible():
+            self.fly(key, row, len(self.picking) - 1)
+
+    def fly(self, key, row, place):
+        """Капля из списка в капсулу; место в капсуле заполнится, когда она долетит."""
+        island, host = self.host.island, self.host
+        start = QRectF(QRect(row.mapTo(host, row.rect().topLeft()), row.size()))
+        goal = island.item_rect(place).translated(QPointF(island.pos()))
+        island.waiting = place
+        island.update()
+
+        def landed():
+            self.pin_drop, island.waiting = None, -1
+            island.press.snap(1)
+            island.press.to = 0.0
+            island.run()
+
+        self.pin_drop = PinDrop(host, key, start, goal, landed)
+
+    def land(self):
+        """Прошлую каплю не ждём: сразу на место."""
+        if self.pin_drop:
+            self.pin_drop.finish()
 
     def show_pins(self):
-        for card in self.cards:
-            card.pin = (None if self.picking is None else
-                        self.picking.index(card.key) + 1 if card.key in self.picking else 0)
-            card.update()
+        if self.picking is None:
+            self.pin_sheet.hide()
+        else:
+            self.pin_sheet.set_state(self.picking, self.message)
         self.arrange()
         self.update()
 
@@ -2812,11 +2857,16 @@ class Toolbox(QWidget):
     def rise(self):
         """Карточки всплывают по очереди."""
         for i, card in enumerate(self.shown()):
-            home = card.pos()
-            far = 34 + i * 9
-            card.move(home.x(), home.y() + far)
-            animate(card, float(far), 0.0, 440 + i * 30,
-                    lambda v, c=card, h=home: c.move(h.x(), h.y() + int(v)))
+            self.lift(card, 34 + i * 9, 440 + i * 30)
+
+    def lift(self, card, far, time_):
+        """Подъём к своему месту. Место берём на каждом кадре: после большого инструмента окно
+        сжимается уже во время анимации, и по старым координатам карточки уезжали вбок."""
+        def step(v):
+            card.move(card.home.x(), card.home.y() + int(v))
+
+        step(far)
+        animate(card, float(far), 0.0, time_, step)
 
     def slide(self, item, far):
         animate(item, float(far), 0.0, 320, lambda v: item.move(int(v), 0))
@@ -2888,6 +2938,8 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if self.spark_window and self.spark_window.isVisible():
+            return self.spark_window.leave()
         if not self.page and self.search.text():
             self.search.clear()
             return self.setFocus()
@@ -2917,12 +2969,17 @@ class Toolbox(QWidget):
     # --- вид ---
     def arrange(self):
         items = self.shown()
-        for card in (*self.cards, *self.tiles):
+        for card in (*self.cards, *self.tiles, self.spark):
             card.setVisible(card in items)
         self.up.setVisible(bool(self.group or self.waiting) and not self.page
                            and self.picking is None)
         self.up.setGeometry(SIDE, TOP + 8, 30, 30)
         self.search.setVisible(not self.page and self.picking is None and not self.waiting)
+        if self.picking is not None and not self.page:
+            self.pin_sheet.open(self.rect())
+            self.pin_sheet.raise_()
+        else:
+            self.pin_sheet.hide()
         wide_search = 184 if self.width() >= 800 else 164
         self.search.setGeometry(self.width() - SIDE - wide_search, 76, wide_search, 32)
         self.search.setStyleSheet(
@@ -2939,15 +2996,8 @@ class Toolbox(QWidget):
         lines = -(-len(items) // across)
         wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
         gap, row_gap = 16, 14
-        if self.picking is not None:
-            # выбор нижних трёх показывает всё сразу: рядов столько, чтобы ничего
-            # не сплющилось и не ушло под капсулу
-            gap = row_gap = 12
-            across = max(3, min(5, int((self.width() - 2 * SIDE + gap) // (150 + gap))))
-            lines = -(-len(items) // across)
-            wide = min((self.width() - 2 * SIDE - gap * (across - 1)) / across, 200)
         room = self.height() - 150 - BOTTOM - row_gap * (lines - 1)
-        high = min(room / lines if self.picking is not None else max(room / lines, 108), 176)
+        high = min(max(room / lines, 108), 176)
         top = 150 + max((room - lines * high) / 2, 0)
         for i, card in enumerate(items):
             line = i // across
@@ -2955,8 +3005,12 @@ class Toolbox(QWidget):
             left = (self.width() - here * wide - gap * (here - 1)) / 2
             card.setGeometry(int(left + (i % across) * (wide + gap)),
                              int(top + line * (high + row_gap)), int(wide), int(high))
+            card.home = card.pos()
 
     def hideEvent(self, event):
+        self.land()
+        if self.spark_window:
+            self.spark_window.hide()
         self.pin_mode(False)
         super().hideEvent(event)
 
@@ -2969,10 +3023,7 @@ class Toolbox(QWidget):
         if not self.page:
             self.arrange()
             for i, card in enumerate(self.shown()):  # карточки всплывают по очереди
-                home = card.pos()
-                card.move(home.x(), home.y() + 40 + i * 12)
-                animate(card, float(40 + i * 12), 0.0, 520 + i * 40,
-                        lambda v, c=card, h=home: c.move(h.x(), h.y() + int(v)))
+                self.lift(card, 40 + i * 12, 520 + i * 40)
 
     def paintEvent(self, _):
         p = painter(self)
@@ -2980,10 +3031,19 @@ class Toolbox(QWidget):
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         if self.page:
             return
+        if self.picking is not None:  # за шторкой — только тени карточек
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["bg"], T["card"], .55))
+            wide = min((self.width() - 2 * SIDE - 32) / 3, 270)
+            left = (self.width() - 3 * wide - 32) / 2
+            for i in range(6):
+                p.drawRoundedRect(QRectF(left + (i % 3) * (wide + 16), 150 + (i // 3) * 134,
+                                         wide, 118), 28, 28)
+            return
         p.setFont(heading(27))
         p.setPen(QColor(T["fg"]))
         title = next((c[1] for c in CATEGORIES if c[0] == self.group), "Инструменты")
-        if self.waiting or self.picking is not None:
+        if self.waiting:
             title = "Инструменты"
         mark = 58 if title == "Инструменты" else 0
         wide = p.fontMetrics().horizontalAdvance(title)

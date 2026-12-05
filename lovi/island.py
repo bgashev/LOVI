@@ -34,7 +34,7 @@ KEYS = ("loader", "convert", "compress")  # разделы по порядку �
 SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
          "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ",
-         "upscale": "Увеличить", "vector": "Вектор", "record": "Запись", "llm": "ИИ", "touchpad": "TouchPad", "disk": "Память",
+         "upscale": "Увеличить", "vector": "Вектор", "record": "Запись", "llm": "AI", "touchpad": "TouchPad", "webcam": "Камера", "disk": "Память",
          "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR",
          "viewarchive": "Архив", "viewtorrent": "Торрент"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
@@ -127,6 +127,7 @@ class Island(QWidget):
     picked = Signal(int)
     edit = Signal()
     editing = False
+    waiting = -1  # место, куда ещё летит капля: пока пустое
     muted = False  # открыт большой инструмент: капсула не должна ему мешать
 
     def __init__(self, parent):
@@ -164,7 +165,8 @@ class Island(QWidget):
 
     def measure_slots(self, pins):
         self.keys = (*pins, "tools")
-        self.names = [SHORT[key] for key in pins] + [NAMES[TOOLS]]
+        self.names = [SHORT.get(key, f"место {i + 1}") for i, key in enumerate(pins)]
+        self.names.append(NAMES[TOOLS])
         measure = QFontMetricsF(font(13))
         self.words = [measure.horizontalAdvance(name) for name in self.names]
         self.widths = [round(word + 25 + 32) for word in self.words]
@@ -556,7 +558,17 @@ class Island(QWidget):
                     p.translate(center)
                     p.rotate(2.6 * math.sin(time.monotonic() * 17 + i * 2))
                     p.translate(-center)
-                self.caption(p, center, self.keys[i], self.names[i], faded(name, shown))
+                if i == self.waiting:
+                    pass
+                elif not self.keys[i]:  # свободное место при выборе
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(faded("bg", .34 * shown), 1.4, Qt.DashLine, Qt.RoundCap))
+                    p.drawRoundedRect(self.item_rect(i).adjusted(2, 2, -2, -2), 19, 19)
+                    p.setPen(faded("bg", .5 * shown))
+                    p.setFont(font(12, False))
+                    p.drawText(self.item_rect(i), Qt.AlignCenter, self.names[i])
+                else:
+                    self.caption(p, center, self.keys[i], self.names[i], faded(name, shown))
                 p.restore()
 
         captions("bg")

@@ -49,6 +49,14 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.prober import serve
         sys.exit(serve())
+    if len(sys.argv) > 2 and sys.argv[1] == "--speak":
+        attach_streams()
+        from lovi.llm.media import speak_child
+        sys.exit(speak_child(sys.argv[2]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--voice-check":
+        attach_streams()
+        import sherpa_onnx  # noqa: F401  озвучка доехала до сборки
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
         attach_streams()
         from lovi.selftest import run_selftest

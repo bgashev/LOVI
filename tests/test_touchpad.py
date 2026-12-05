@@ -84,13 +84,13 @@ class TouchPad(unittest.TestCase):
                         {"t": "c", "b": "right", "n": 1}, {"t": "b", "b": "left", "d": True},
                         {"t": "s", "x": 0, "y": 5}, {"t": "text", "v": "привет"},
                         {"t": "m", "x": "NaN"}, {"t": "a", "a": "rm -rf"},
-                        {"t": "set", "settings": {"speed": 99, "tap": False, "evil": 1}}):
+                        {"t": "set", "settings": {"speed": 99, "pinch": False, "evil": 1}}):
             phone.send(message)
         self.assertTrue(wait(lambda: self.hub.changed))
         self.assertEqual(self.mouse.done, [
             ("move", 3, -2), ("move", 1, 0), ("button", "right", True), ("button", "right", False),
             ("button", "left", True), ("scroll", 0, 5), ("text", "привет")])
-        self.assertEqual((self.hub.settings["speed"], self.hub.settings["tap"]), (4.0, False))
+        self.assertEqual((self.hub.settings["speed"], self.hub.settings["pinch"]), (4.0, False))
         self.assertNotIn("evil", self.hub.settings)
         phone.close()  # пропал с зажатой кнопкой — отпускаем
         self.assertTrue(wait(lambda: ("button", "left", False) in self.mouse.done))
@@ -103,6 +103,25 @@ class TouchPad(unittest.TestCase):
         self.hub.answer(False)
         self.assertEqual(phone.read()["t"], "no")
         self.assertIsNone(self.hub.active)
+
+class Smooth(unittest.TestCase):
+    def test_big_move_goes_in_small_steps_and_loses_nothing(self):
+        done = []
+        glide = server.Glide(lambda x, y: done.append((x, y)))
+        self.addCleanup(glide.close)
+        glide.push(60, -30)
+        self.assertTrue(done, "первый шаг — сразу, без ожидания")
+        self.assertTrue(wait(lambda: abs(sum(x for x, _ in done) - 60) < 1e-6))
+        self.assertAlmostEqual(sum(y for _, y in done), -30)
+        self.assertGreater(len(done), 3)
+
+    def test_click_waits_for_cursor(self):
+        done = []
+        glide = server.Glide(lambda x, y: done.append(x))
+        self.addCleanup(glide.close)
+        glide.push(100, 0)
+        glide.flush()
+        self.assertAlmostEqual(sum(done), 100)
 
 
 if __name__ == "__main__":

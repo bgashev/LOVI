@@ -4,6 +4,7 @@
 выполняется), а граф сети собирается здесь же маленьким писателем формата ONNX."""
 import io
 import pickle
+import re
 import struct
 import zipfile
 from collections import OrderedDict
@@ -169,3 +170,17 @@ def rrdb(weights):
     for name in ("conv_up1", "conv_up2"):
         feat = g.lrelu(g.conv(g.nearest(feat, 2), name))
     return g.model(g.conv(g.lrelu(g.conv(feat, "conv_hr")), "conv_last"))
+
+
+def esrgan(weights):
+    """Та же RRDB-сеть, но с именами слоёв из старого ESRGAN (так выкладывают сети сообщества)."""
+    blocks = 1 + max(int(k.split(".")[3]) for k in weights if ".RDB1." in k)
+    plain = {"model.0": "conv_first", f"model.1.sub.{blocks}": "conv_body", "model.3": "conv_up1",
+             "model.6": "conv_up2", "model.8": "conv_hr", "model.10": "conv_last"}
+    renamed = {}
+    for key, value in weights.items():
+        stem, kind = key.rsplit(".", 1)
+        inner = re.fullmatch(r"model\.1\.sub\.(\d+)\.RDB(\d)\.conv(\d)\.0", stem)
+        name = f"body.{inner[1]}.rdb{inner[2]}.conv{inner[3]}" if inner else plain[stem]
+        renamed[f"{name}.{kind}"] = value
+    return rrdb(renamed)

@@ -64,15 +64,22 @@ def load_settings() -> dict:
         "cookies_mode": "none",
         "cookies_file": "",
         "theme": "light",
+        "file_icons": "dark",  # значки файлов: dark, light, app, system
         "clip": True,  # трей и слежение за ссылками включены с первого запуска
         "links": True,        # предлагать скачать скопированную ссылку (выключается из трея)
         "shots": True,        # предлагать сохранить снимок экрана из буфера
         "shot_format": "png",
         "autostart": True,
         "heal": True,         # самолечение загрузчиков
-        "gpu": False,         # считать нейросети ещё и видеокартой
+        "gpu": True,          # считать нейросети ещё и видеокартой
     }
-    settings.update(_read("settings.json", {}))
+    stored = _read("settings.json", {})
+    settings.update(stored)
+    if not stored.get("gpu_default"):
+        # раньше видеокарта по умолчанию была выключена и это записалось в настройки:
+        # включаем один раз, дальше решает человек
+        settings["gpu"] = True
+        settings["gpu_default"] = True
     settings["cookies_mode"] = "browser"  # вход только через встроенный браузер
     return settings
 

@@ -1,0 +1,189 @@
+"""Score → MusicXML. Знаки альтерации расставляются по правилам такта."""
+import xml.etree.ElementTree as ET
+
+from . import spelling
+from .arrange import BEAT
+
+SHARPS, FLATS = "FCGDAEB", "BEADGCF"
+TYPES = {16: ("whole", 0), 12: ("half", 1), 8: ("half", 0), 6: ("quarter", 1), 4: ("quarter", 0),
+         3: ("eighth", 1), 2: ("eighth", 0), 1: ("16th", 0)}
+KINDS = {"": ("major", ""), "m": ("minor", "m"), "7": ("dominant", "7"), "m7": ("minor-seventh", "m7"),
+         "maj7": ("major-seventh", "maj7"), "sus4": ("suspended-fourth", "sus4"),
+         "sus2": ("suspended-second", "sus2"), "dim": ("diminished", "dim"), "aug": ("augmented", "+"),
+         "6": ("major-sixth", "6"), "m6": ("minor-sixth", "m6"), "m7b5": ("half-diminished", "m7♭5"),
+         "dim7": ("diminished-seventh", "dim7"), "add9": ("major", "add9"), "9": ("dominant-ninth", "9"),
+         "5": ("power", "5")}
+SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
+PER_LINE = {1: 4, 2: 4, 3: 2}
+
+
+def sub(parent, tag, value=None, **attrs):
+    node = ET.SubElement(parent, tag, {k.replace("_", "-"): str(v) for k, v in attrs.items()})
+    if value is not None:
+        node.text = str(value)
+    return node
+
+
+def key_alter(signs, step):
+    if signs > 0 and step in SHARPS[:signs]:
+        return 1
+    if signs < 0 and step in FLATS[:-signs]:
+        return -1
+    return 0
+
+
+def _harmony(measure_node, chord, at, signs, minor):
+    node = sub(measure_node, "harmony")
+    step, alter = spelling.root(chord.root, signs, minor)
+    root = sub(node, "root")
+    sub(root, "root-step", step)
+    if alter:
+        sub(root, "root-alter", alter)
+    kind, label = KINDS[chord.quality]
+    sub(node, "kind", kind, text=label)
+    if chord.bass is not None:
+        low_step, low_alter = chord.bass_spelled(signs, minor)
+        bass = sub(node, "bass")
+        sub(bass, "bass-step", low_step)
+        if low_alter:
+            sub(bass, "bass-alter", low_alter)
+    if at:
+        sub(node, "offset", at)
+    sub(node, "staff", 1)
+
+
+def _words(measure_node, text, placement="above", staff=1, **style):
+    node = sub(measure_node, "direction", placement=placement)
+    sub(sub(node, "direction-type"), "words", text, **style)
+    sub(node, "staff", staff)
+
+
+def _beams(notes, group):
+    """{номер ноты: begin/continue/end} для восьмых и мельче внутри одной группы долей."""
+    out, run = {}, []
+
+    def close():
+        if len(run) > 1:
+            out[run[0]] = "begin"
+            out[run[-1]] = "end"
+            for i in run[1:-1]:
+                out[i] = "continue"
+        run.clear()
+
+    for i, note in enumerate(notes):
+        short = note.pitches and note.length <= 3
+        if run and (not short or note.start // group != notes[run[0]].start // group):
+            close()
+        if short:
+            run.append(i)
+    close()
+    return out
+
+
+def _voice(measure_node, notes, staff, voice, signs, state, total, pickup):
+    beams = _beams(notes, BEAT * 2 if total == 16 else BEAT)
+    for i, note in enumerate(notes):
+        kind, dots = TYPES[note.length]
+        whole_rest = not note.pitches and note.start == 0 and note.length == total
+        for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
+            node = sub(measure_node, "note")
+            if n:
+                sub(node, "chord")
+            if midi is None:
+                sub(node, "rest", **({"measure": "yes"} if whole_rest else {}))
+            else:
+                pitch = sub(node, "pitch")
+                sub(pitch, "step", step)
+                if alter:
+                    sub(pitch, "alter", alter)
+                sub(pitch, "octave", spelling.octave(midi, step, alter))
+            sub(node, "duration", note.length)
+            if note.tie_from:
+                sub(node, "tie", type="stop")
+            if note.tie_to:
+                sub(node, "tie", type="start")
+            sub(node, "voice", voice)
+            if not whole_rest:
+                sub(node, "type", kind)
+                for _ in range(dots):
+                    sub(node, "dot")
+            if midi is not None:
+                spot = (step, spelling.octave(midi, step, alter))
+                current = state.get(spot, key_alter(signs, step))
+                if current != alter and not note.tie_from:
+                    sub(node, "accidental", SIGN[alter])
+                state[spot] = alter
+            sub(node, "staff", staff)
+            if n == 0 and i in beams:
+                sub(node, "beam", beams[i], number=1)
+            marks = []
+            if note.tie_from:
+                marks.append(("tied", {"type": "stop"}))
+            if note.tie_to:
+                marks.append(("tied", {"type": "start"}))
+            if note.roll and midi is not None and len(note.pitches) > 1:
+                marks.append(("arpeggiate", {}))
+            if note.fermata and n == 0:
+                marks.append(("fermata", {}))
+            if marks:
+                box = sub(node, "notations")
+                for tag, attrs in marks:
+                    sub(box, tag, **attrs)
+
+
+def write(score, chords=True, sections=True, per_line=0):
+    """Строка MusicXML. per_line — тактов в строке (0 — по уровню)."""
+    per_line = per_line or PER_LINE[score.level]
+    root = ET.Element("score-partwise", version="3.1")
+    part_list = sub(root, "part-list")
+    info = sub(part_list, "score-part", id="P1")
+    sub(info, "part-name", "Фортепиано", print_object="no")
+    part = sub(root, "part", id="P1")
+    signs = beats = None
+    in_line = 0
+    for index, m in enumerate(score.measures):
+        node = sub(part, "measure", number=m.number, **({"implicit": "yes"} if m.pickup else {}))
+        total = m.beats * BEAT
+        new_line = index and (in_line >= per_line or (m.section and sections and in_line >= 2))
+        if new_line:
+            sub(node, "print", new_system="yes")
+            in_line = 0
+        in_line += 0 if m.pickup else 1
+        time = score.size if m.pickup else m.beats
+        if index == 0 or m.signs != signs or time != beats:
+            attributes = sub(node, "attributes")
+            if index == 0:
+                sub(attributes, "divisions", BEAT)
+            if m.signs != signs:
+                sub(sub(attributes, "key"), "fifths", m.signs)
+            if time != beats:
+                block = sub(attributes, "time")
+                sub(block, "beats", time)
+                sub(block, "beat-type", 4)
+            if index == 0:
+                sub(attributes, "staves", 2)
+                for number, (sign, line) in enumerate((("G", 2), ("F", 4)), 1):
+                    clef = sub(attributes, "clef", number=number)
+                    sub(clef, "sign", sign)
+                    sub(clef, "line", line)
+            signs, beats = m.signs, time
+        if index == 0:
+            _words(node, f"♩ = {score.bpm}", font_weight="bold")
+        if m.section and sections:
+            mark = sub(node, "direction", placement="above")
+            sub(sub(mark, "direction-type"), "rehearsal", m.section)
+            sub(mark, "staff", 1)
+        if m.dynamic:
+            _words(node, m.dynamic, "below", 1, font_style="italic", font_weight="bold")
+        if chords:
+            for at, chord in m.symbols:
+                _harmony(node, chord, at, m.signs, m.minor)
+        if index == 0 and score.level == 3:
+            _words(node, "педаль менять на каждый аккорд", "below", 2, font_style="italic")
+        state = {}
+        _voice(node, m.right, 1, 1, m.signs, state, total, m.pickup)
+        sub(sub(node, "backup"), "duration", total)
+        _voice(node, m.left, 2, 5, m.signs, {}, total, m.pickup)
+        if index == len(score.measures) - 1:
+            sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")

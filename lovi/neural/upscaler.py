@@ -9,7 +9,8 @@ from .. import store, toolwork
 from . import onnxbuild
 
 _RELEASE = "https://github.com/xinntao/Real-ESRGAN/releases/download/"
-SCALE = 4  # все три сети увеличивают вчетверо; ×2 получается уменьшением результата
+_PHHOFM = "https://github.com/Phhofm/models/releases/download/"  # Philip Hofmann, CC BY 4.0
+SCALE = 4  # все сети увеличивают вчетверо; ×2 получается уменьшением результата
 LIMIT = 120_000_000  # больше стольких пикселей на выходе не делаем: не хватит памяти
 
 MODELS = {
@@ -29,6 +30,22 @@ MODELS = {
         url=_RELEASE + "v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
         name="RealESRGAN_x4plus_anime_6B", size=17938799,
         sha="f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da"),
+    # тяжёлые: заметно медленнее, зато больше фактуры и меньше «пластика»
+    "real": dict(
+        title="Реализм: чистые фото", note="камера, студия · очень тяжёлая", group="max",
+        credit="4xNomos2 HQ DAT2 · CC BY 4.0", build=None, tile=128, square=True,
+        url=_PHHOFM + "4xNomos2_hq_dat2/4xNomos2_hq_dat2_fp32.onnx", name="4xNomos2_hq_dat2",
+        size=52855546, sha="f5b0b05f767ebc4b85431df6743f52995824eb3f965a8b9b97d94e5b896df5ca"),
+    "web": dict(
+        title="Реализм: сжатые фото", note="из соцсетей, с шумом · очень тяжёлая", group="max",
+        credit="4xRealWebPhoto v4 DAT2 · CC BY 4.0", build=None, tile=128, square=True,
+        url=_PHHOFM + "4xRealWebPhoto_v4_dat2/4xRealWebPhoto_v4_dat2_fp32_opset17.onnx",
+        name="4xRealWebPhoto_v4_dat2", size=48760847, sha="a9a3a9099e0108b793556ed9cf2123a61a727bbc611dd8d93475f7144596589e"),
+    "natural": dict(
+        title="Натурально: фактура", note="мягче и без перешарпа · тяжёлая", group="max",
+        credit="4xNomos8kSC · CC BY 4.0", build=onnxbuild.esrgan, tile=160,
+        url=_PHHOFM + "4xNomos8kSC/4xNomos8kSC.pth", name="4xNomos8kSC",
+        size=67076350, sha="d73b89267320411c7eb0ec7ab56ab17f1044f2408fed211588cee845bee48407"),
 }
 OVERLAP = 12
 _lock = threading.Lock()
@@ -49,6 +66,10 @@ def prepare(key, progress=lambda *_: None, cancelled=lambda: False, opener=None)
     target = folder() / (model["name"] + ".onnx")
     with _lock:
         if target.exists():
+            return target
+        if model["build"] is None:  # автор сам выложил готовый ONNX
+            toolwork.download(model["url"], target.name, model["size"], model["sha"],
+                              lambda s: progress(s, "Качаю нейросеть"), cancelled, opener)
             return target
         source = model["name"] + ".pth"
         toolwork.download(model["url"], source, model["size"], model["sha"],
@@ -93,9 +114,14 @@ def feather(size, left, right, ramp):
     return weight
 
 
-def enlarge(rgb, run, tile, progress=lambda *_: None, cancelled=lambda: False, scale=SCALE):
+def enlarge(rgb, run, tile, progress=lambda *_: None, cancelled=lambda: False, scale=SCALE,
+            square=False):
     """rgb — uint8 (h, w, 3). Плитки с перекрытием складываются с плавным переходом."""
     high, wide = rgb.shape[:2]
+    if square and min(high, wide) < tile:  # трансформерам нужна целая плитка: добиваем краями
+        padded = np.pad(rgb, ((0, max(0, tile - high)), (0, max(0, tile - wide)), (0, 0)), "edge")
+        made = enlarge(padded, run, tile, progress, cancelled, scale)
+        return made[:high * scale, :wide * scale]
     tall, broad = min(tile, high), min(tile, wide)
     rows, cols = tiles(high, tall), tiles(wide, broad)
     out = np.zeros((high * scale, wide * scale, 3), np.float32)
@@ -134,7 +160,8 @@ def upscale(image, key, factor, progress=lambda *_: None, cancelled=lambda: Fals
         raise toolwork.Failed("картинка слишком большая для такого увеличения")
     alpha = image.getchannel("A") if "A" in image.getbands() else None
     rgb = np.asarray(image.convert("RGB"))
-    made = Image.fromarray(enlarge(rgb, run_net(key), MODELS[key]["tile"], progress, cancelled))
+    made = Image.fromarray(enlarge(rgb, run_net(key), MODELS[key]["tile"], progress, cancelled,
+                                   square=MODELS[key].get("square", False)))
     size = (image.width * factor, image.height * factor)
     if made.size != size:
         made = made.resize(size, Image.LANCZOS)

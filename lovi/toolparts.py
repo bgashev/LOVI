@@ -41,6 +41,7 @@ LINES = {
     "llm": [[(4, 5), (20, 5), (20, 17), (11, 17), (6, 21), (6, 17), (4, 17), (4, 5)],
             [(12, 7.5), (13.2, 9.8), (15.5, 11), (13.2, 12.2), (12, 14.5), (10.8, 12.2), (8.5, 11),
              (10.8, 9.8), (12, 7.5)]],
+    "webcam": [[(3, 7), (15, 7), (15, 17), (3, 17), (3, 7)], [(15, 10.5), (21, 7.5), (21, 16.5), (15, 13.5)]],
     "touchpad": [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(4, 15), (20, 15)], [(12, 15), (12, 20)],
                  [(9, 7.5), (14.5, 11.5)]],
     "disk": [[(12, 3), (18.4, 5.6), (21, 12), (18.4, 18.4), (12, 21), (5.6, 18.4), (3, 12), (5.6, 5.6),
@@ -162,7 +163,6 @@ class Card(QAbstractButton):
         self.key, self.name, self.note = key, name, note
         self.lift, self.anim, self.dim = 0.0, None, False
         self.count = None  # у категорий: сколько инструментов внутри
-        self.pin = None  # None — обычный вид, 0 — выбирают нижние пункты, 1–3 — место
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(f"{name}. {note}")
@@ -226,16 +226,6 @@ class Card(QAbstractButton):
             p.setFont(font(11))
             p.setPen(QColor(T["mu"]))
             p.drawText(chip, Qt.AlignCenter, str(self.count))
-        if self.pin is not None:  # место внизу: номер в кружке
-            size = 20 if small else 24
-            spot = QRectF(box.right() - size - 9, box.top() + 8, size, size)
-            p.setPen(Qt.NoPen if self.pin else QPen(QColor(T["mu"]), 1.4, Qt.DashLine))
-            p.setBrush(QColor(T["ac"]) if self.pin else Qt.NoBrush)
-            p.drawEllipse(spot)
-            if self.pin:
-                p.setFont(font(12))
-                p.setPen(QColor(T["on"]))
-                p.drawText(spot, Qt.AlignCenter, str(self.pin))
 
 
 def blend(a, b, t):

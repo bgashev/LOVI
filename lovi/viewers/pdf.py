@@ -2,17 +2,18 @@
 добавить листы, вписать текст или картинку (подпись, печать).
 
 Правки копятся во временной копии; исходный файл меняется только по «Сохранить»."""
-import io
 import os
 import shutil
 import tempfile
 
-from PySide6.QtCore import QBuffer, QMarginsF, QModelIndex, QPoint, QRectF, QSize, QSizeF, Qt, QTimer
-from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPageLayout, QPageSize, QPainter,
-                           QPdfWriter, QPixmap, QShortcut)
-from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
+from PySide6.QtCore import (QMarginsF, QModelIndex, QObject, QPoint, QRectF, QSize, QSizeF, Qt,
+                          QTimer)
+from PySide6.QtGui import (QColor, QImage, QKeySequence, QPageSize, QPainter, QPdfWriter,
+                           QShortcut)
+from PySide6.QtPdf import QPdfDocument, QPdfPageRenderer, QPdfSearchModel
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QWidget)
+                               QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QStyle,
+                               QStyledItemDelegate, QWidget)
 
 from ..editor.controls import IconButton
 from ..parts import font
@@ -150,25 +151,93 @@ def text_stamp(text, points, colour):
     return draw
 
 
+class Render(QObject):
+    """Листы рисуются в отдельном потоке Qt, окно при этом не замирает. В работе всегда один
+    заказ: следующий выбирается заново, поэтому видимое всегда впереди, а лишнее не копится."""
+
+    def __init__(self, document, parent, wanted):
+        super().__init__(parent)
+        self.wanted = wanted  # () -> (лист, размер, отдать) или None
+        self.engine = QPdfPageRenderer(self)
+        self.engine.setDocument(document)
+        self.engine.setRenderMode(QPdfPageRenderer.RenderMode.MultiThreaded)
+        self.engine.pageRendered.connect(self.done)
+        self.busy = None  # (номер заказа, отдать)
+
+    def pump(self):
+        if self.busy:
+            return
+        job = self.wanted()
+        if job:
+            page, size, give = job
+            self.busy = (self.engine.requestPage(page, size), give)
+
+    def reset(self):
+        """Документ сменился: ответ на старый заказ уже не нужен."""
+        self.busy = None
+
+    def done(self, page, size, image, options, request):
+        if not self.busy or request != self.busy[0]:
+            return
+        give, self.busy = self.busy[1], None
+        give(image)
+        self.pump()
+
+
+class Thumbs(QStyledItemDelegate):
+    """Миниатюра по центру панели и номер под ней — без самовольной раскладки списка."""
+    SIZE = QSize(124, 158)
+
+    def sizeHint(self, option, index):
+        shape = index.data(Qt.UserRole + 1) or 1.41  # высота листа к ширине
+        return QSize(self.SIZE.width(), int(min(self.SIZE.height(), 100 * shape + 40)))
+
+    def paint(self, p, option, index):
+        box = QRectF(option.rect).adjusted(4, 2, -4, -2)
+        chosen = bool(option.state & QStyle.State_Selected)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        if chosen:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(box, 12, 12)
+        picture = index.data(Qt.UserRole)
+        room = QRectF(box.x() + 8, box.y() + 7, box.width() - 16, box.height() - 32)
+        if picture is not None:
+            k = min(room.width() / picture.width(), room.height() / picture.height())
+            w, h = picture.width() * k, picture.height() * k
+            paper = QRectF(room.center().x() - w / 2, room.center().y() - h / 2, w, h)
+        else:
+            paper = room.adjusted(14, 0, -14, 0)
+        p.fillRect(paper.translated(0, 2), QColor(0, 0, 0, 30))
+        p.fillRect(paper, QColor("#FFFFFF"))
+        if picture is not None:
+            p.drawImage(paper, picture)
+        p.setPen(QColor(T["fg" if chosen else "mu"]))
+        p.setFont(font(11, chosen))
+        p.drawText(QRectF(box.x(), box.bottom() - 21, box.width(), 18), Qt.AlignCenter,
+                   index.data(Qt.DisplayRole))
+        p.restore()
+
+
 class Pages(QWidget):
     """Лента листов: рисуются только те, что видно."""
 
     def __init__(self, viewer):
         super().__init__()
         self.viewer = viewer
-        self.boxes, self.cache = [], {}
+        self.boxes, self.cache, self.sizes = [], {}, []  # cache: лист -> (размер, картинка)
         self.placing = None  # (QImage-образец или None, текст)
         self.pointer = None
         self.setMouseTracking(True)
 
     def lay(self, width):
-        doc = self.viewer.doc
         self.boxes, y = [], GAP
         zoom = self.viewer.zoom
-        widest = max((doc.pagePointSize(i).width() for i in range(doc.pageCount())), default=1)
+        widest = max((s.width() for s in self.sizes), default=1)
         self.scale = zoom * 96 / 72 if zoom else max(.1, (width - 36) / widest)
-        for i in range(doc.pageCount()):
-            size = doc.pagePointSize(i)
+        for size in self.sizes:
             w, h = size.width() * self.scale, size.height() * self.scale
             self.boxes.append(QRectF(0, y, w, h))
             y += h + GAP
@@ -176,19 +245,36 @@ class Pages(QWidget):
         for box in self.boxes:
             box.moveLeft((full - box.width()) / 2)
         self.setFixedSize(full, int(y))
-        self.cache.clear()
-        self.update()
+        self.update()  # прежние картинки пока тянутся под новый размер, чёткие подъедут следом
 
-    def page_image(self, i):
-        if i not in self.cache:
-            box, ratio = self.boxes[i], self.devicePixelRatioF()
-            size = QSize(max(1, int(box.width() * ratio)), max(1, int(box.height() * ratio)))
-            if size.width() * size.height() > 24_000_000:
-                size *= (24_000_000 / (size.width() * size.height())) ** .5
-            self.cache[i] = self.viewer.doc.render(i, size)
-            while len(self.cache) > 8:
-                self.cache.pop(next(iter(self.cache)))
-        return self.cache[i]
+    def target(self, i):
+        """В каком размере нужна картинка листа сейчас."""
+        box, ratio = self.boxes[i], self.devicePixelRatioF()
+        size = QSize(max(1, int(box.width() * ratio)), max(1, int(box.height() * ratio)))
+        if size.width() * size.height() > 16_000_000:
+            size *= (16_000_000 / (size.width() * size.height())) ** .5
+        return size
+
+    def missing(self):
+        """Первый видимый (потом соседний) лист без чёткой картинки."""
+        shown = QRectF(self.visibleRegion().boundingRect())
+        if shown.isEmpty():
+            return None
+        seen = [i for i, box in enumerate(self.boxes) if box.intersects(shown)]
+        near = [i for i in ([seen[-1] + 1, seen[0] - 1] if seen else [])
+                if 0 <= i < len(self.boxes)]
+        for i in seen + near:
+            size = self.target(i)
+            if i not in self.cache or self.cache[i][0] != size:
+                return i, size
+        return None
+
+    def keep(self, i, size, image):
+        self.cache.pop(i, None)
+        self.cache[i] = (size, image)
+        while len(self.cache) > 8:
+            self.cache.pop(next(iter(self.cache)))
+        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -200,7 +286,11 @@ class Pages(QWidget):
                 continue
             p.fillRect(box.translated(0, 3), QColor(0, 0, 0, 28))
             p.fillRect(box, QColor("#FFFFFF"))
-            p.drawImage(box, self.page_image(i))
+            if i in self.cache:
+                p.drawImage(box, self.cache[i][1])
+            else:
+                p.setPen(QColor("#9a948c"))
+                p.drawText(box.intersected(shown), Qt.AlignCenter, "Рисую лист…")
             mark = QColor(T["ac"])
             mark.setAlpha(80)
             for number, (page, rect) in enumerate(found):
@@ -222,6 +312,8 @@ class Pages(QWidget):
                 p.setPen(QColor("#111111"))
                 p.drawText(QRectF(self.pointer.x(), self.pointer.y(), 4000, 400),
                            Qt.AlignLeft | Qt.AlignTop, text)
+        if self.viewer.render.busy is None and self.missing():
+            QTimer.singleShot(0, self.viewer.render.pump)
 
     def mouseMoveEvent(self, event):
         if self.placing:
@@ -253,11 +345,9 @@ class Viewer(ViewerWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         self.thumbs = QListWidget()
-        self.thumbs.setFixedWidth(140)
-        self.thumbs.setViewMode(QListWidget.IconMode)
-        self.thumbs.setIconSize(QSize(96, 128))
-        self.thumbs.setGridSize(QSize(120, 156))
-        self.thumbs.setMovement(QListWidget.Static)
+        self.thumbs.setFixedWidth(148)
+        self.thumbs.setItemDelegate(Thumbs(self.thumbs))
+        self.thumbs.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.thumbs.setFocusPolicy(Qt.NoFocus)
         self.thumbs.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.thumbs.setAccessibleName("Листы")
@@ -267,6 +357,8 @@ class Viewer(ViewerWindow):
         self.scroll.setAlignment(Qt.AlignHCenter)
         self.scroll.setFocusPolicy(Qt.NoFocus)
         self.pages = Pages(self)
+        self.render = Render(self.doc, self, self.next_render)
+        self.thumbs.verticalScrollBar().valueChanged.connect(lambda _: self.render.pump())
         self.scroll.setWidget(self.pages)
         self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
         body.addWidget(self.scroll, 1)
@@ -328,11 +420,15 @@ class Viewer(ViewerWindow):
         self.retheme()
 
     def retheme(self):
+        bars = (f"QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}"
+                f"QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}"
+                f"QScrollBar::handle {{ background: {T['mu']}; border-radius: 3px; min-height: 30px; "
+                f"min-width: 30px; }}"
+                f"QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}"
+                f"QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}")
         self.thumbs.setStyleSheet(
-            f"QListWidget {{ background: {T['bg']}; border: none; font-size: 10px; }}"
-            f"QListWidget::item {{ border-radius: 10px; color: {T['mu']}; }}"
-            f"QListWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
-        self.scroll.setStyleSheet(f"QScrollArea {{ background: {T['soft']}; border: none; }}")
+            f"QListWidget {{ background: {T['bg']}; border: none; padding: 4px 6px; }}" + bars)
+        self.scroll.setStyleSheet(f"QScrollArea {{ background: {T['soft']}; border: none; }}" + bars)
         self.pages.setStyleSheet("background: transparent;")
         self.scroll.viewport().setStyleSheet(f"background: {T['soft']};")
         self.search.setStyleSheet(f"QLineEdit {{ background: {T['card']}; color: {T['fg']}; "
@@ -364,43 +460,58 @@ class Viewer(ViewerWindow):
         self.reload(0)
 
     def reload(self, page):
+        self.render.reset()
+        self.pages.cache.clear()
         self.doc.close()
         self.found = []
         self.doc.load(self.edits.current)
+        self.pages.sizes = [self.doc.pagePointSize(i) for i in range(self.doc.pageCount())]
         self.thumbs.blockSignals(True)
         self.thumbs.clear()
         for i in range(self.doc.pageCount()):
-            self.thumbs.addItem(QListWidgetItem(str(i + 1)))
+            item = QListWidgetItem(str(i + 1))
+            item.setData(Qt.UserRole + 1, self.pages.sizes[i].height()
+                         / max(1.0, self.pages.sizes[i].width()))
+            self.thumbs.addItem(item)
         self.thumbs.blockSignals(False)
-        self.thumb_next = 0
-        QTimer.singleShot(0, self.make_thumbs)
         self.layout_pages()
         QTimer.singleShot(0, lambda: self.go_to(max(0, min(page, self.doc.pageCount() - 1))))
         self.save_button.setText("Сохранить •" if self.edits.changed else "Сохранить")
 
-    def make_thumbs(self):
-        """Миниатюры по одной, чтобы большой документ открывался сразу."""
-        for i in range(self.thumb_next, min(self.thumb_next + 4, self.thumbs.count())):
-            size = self.doc.pagePointSize(i)
-            k = min(96 / max(1, size.width()), 128 / max(1, size.height()))
-            image = self.doc.render(i, QSize(max(1, int(size.width() * k)),
-                                             max(1, int(size.height() * k))))
-            paper = QImage(image.size(), QImage.Format_RGB32)
-            paper.fill(Qt.white)
-            p = QPainter(paper)
-            p.drawImage(0, 0, image)
-            p.end()
-            icon = QIcon()
-            for mode in (QIcon.Normal, QIcon.Selected, QIcon.Active):  # без синей заливки
-                icon.addPixmap(QPixmap.fromImage(paper), mode)
-            self.thumbs.item(i).setIcon(icon)
-        self.thumb_next += 4
-        if self.thumb_next < self.thumbs.count():
-            QTimer.singleShot(1, self.make_thumbs)
+    def next_render(self):
+        """Что рисовать следующим: видимые листы, потом миниатюры (сначала те, что на виду)."""
+        if not self.edits or not self.pages.boxes:
+            return None
+        found = self.pages.missing()
+        if found:
+            i, size = found
+            return i, size, lambda image, i=i, size=size: self.pages.keep(i, size, image)
+        top = self.thumbs.indexAt(QPoint(self.thumbs.viewport().width() // 2, 4)).row()
+        count = self.thumbs.count()
+        for step in range(count):
+            i = (max(0, top) + step) % count
+            if self.thumbs.item(i).data(Qt.UserRole) is None:
+                size = self.pages.sizes[i]
+                k = min(216 / max(1, size.width()), 252 / max(1, size.height()))
+                small = QSize(max(1, int(size.width() * k)), max(1, int(size.height() * k)))
+                return i, small, lambda image, i=i: self.set_thumb(i, image)
+        return None
+
+    def set_thumb(self, i, image):
+        item = self.thumbs.item(i)
+        if item is None:
+            return
+        paper = QImage(image.size(), QImage.Format_RGB32)
+        paper.fill(Qt.white)
+        p = QPainter(paper)
+        p.drawImage(0, 0, image)
+        p.end()
+        item.setData(Qt.UserRole, paper)
 
     def layout_pages(self):
         if self.edits:
             self.pages.lay(self.scroll.viewport().width())
+            self.render.pump()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -424,6 +535,7 @@ class Viewer(ViewerWindow):
         self.thumbs.blockSignals(True)
         self.thumbs.setCurrentRow(i)
         self.thumbs.blockSignals(False)
+        self.render.pump()
 
     def go_to(self, i):
         if 0 <= i < len(self.pages.boxes):
@@ -655,6 +767,7 @@ class Viewer(ViewerWindow):
 
     def shutdown(self):
         if self.edits:
+            self.render.reset()
             self.doc.close()
             self.pages.boxes = []
             self.pages.cache.clear()

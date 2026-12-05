@@ -12,12 +12,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter,
+from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
 from PySide6.QtWidgets import (QMessageBox, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
+from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
 from . import caught
@@ -50,6 +51,7 @@ from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
+from .taskdock import TaskDock
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
@@ -126,6 +128,24 @@ def source_of(url):
         if any(host == t or host.endswith("." + t) for t in tails):
             return name
     return "other"
+
+
+class IconRow(QWidget):
+    """Как сейчас выглядят значки файлов."""
+
+    def __init__(self, tone):
+        super().__init__()
+        self.tone = tone
+        self.setFixedSize(336, 48)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        for i, kind in enumerate(fileicons.TYPES):
+            p.save()
+            p.translate(i * 48 + 2, 2)
+            fileicons.paint(p, kind, self.tone(), 44)
+            p.restore()
+        p.end()
 
 
 class Task(QObject):
@@ -419,6 +439,7 @@ class Window(QWidget):
         self.tools.moved.connect(self.mark_island)
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
+        self.taskdock = TaskDock(self)
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
@@ -2773,7 +2794,8 @@ class Window(QWidget):
 
     def close_viewers(self):
         """False, если какой-то просмотрщик не хочет закрываться (несохранённый PDF)."""
-        return all(window.close() for window in list(self.viewers.values()) if window.isVisible())
+        return all(window.close() for window in list(self.viewers.values())
+                   if window.isVisible() or getattr(window, "mini", None))
 
     def take_handed(self):
         batches, self.handed = self.handed, {}
@@ -3283,6 +3305,21 @@ class Window(QWidget):
         self.hue_timer.setInterval(30)
         self.hue_timer.timeout.connect(self.apply_hue)
 
+        if not MAC:
+            head = label("Значки файлов", "head")
+            head.setFixedWidth(336)
+            head.setContentsMargins(4, 0, 4, 0)
+            page.addSpacing(8)
+            page.addLayout(row(head))
+            self.icon_row = IconRow(self.icon_tone)
+            page.addLayout(row(self.icon_row))
+            self.icon_pick = Segmented([("dark", "Тёмные"), ("light", "Светлые"),
+                                        ("app", "Программа"), ("system", "Система")],
+                                       self.settings["file_icons"], 84, 36, True)
+            self.icon_pick.changed.connect(self.set_file_icons)
+            page.addLayout(row(self.icon_pick))
+            page.addWidget(note("«Программа» и «Система»: значки меняются вместе с темой."))
+
         page = self.sheet.add_page("folder", "Папка")
         self.folder_label = Elided(self.settings["folder"], "path")
         page.addWidget(self.folder_label)
@@ -3465,6 +3502,23 @@ class Window(QWidget):
             return hasattr(hints, "colorScheme") and hints.colorScheme() == Qt.ColorScheme.Dark
         return mode == "dark"
 
+    def system_dark(self):
+        hints = QApplication.styleHints()
+        return hasattr(hints, "colorScheme") and hints.colorScheme() == Qt.ColorScheme.Dark
+
+    def icon_tone(self):
+        return fileicons.tone_for(self.settings.get("file_icons", "dark"), self.dark_now(),
+                                  self.system_dark())
+
+    def sync_file_icons(self):
+        fileicons.apply(self.icon_tone())
+        if hasattr(self, "icon_row"):
+            self.icon_row.update()
+
+    def set_file_icons(self, mode):
+        self.set_option("file_icons", mode)
+        self.sync_file_icons()
+
     def apply_theme(self, animated=True):
         show = animated and self.isVisible()
         if self.theme_drop:
@@ -3480,6 +3534,7 @@ class Window(QWidget):
         for widget in self.findChildren(QWidget):
             widget.update()
         self.sun.set_night(self.dark_now())
+        self.sync_file_icons()
         self.converter.recolor()
         self.compressor.recolor()
         if self.browser and self.browser.isVisible():
@@ -3524,6 +3579,8 @@ class Window(QWidget):
     def system_changed(self, *_):
         if self.settings["theme"] == "system":
             self.apply_theme()
+        else:
+            self.sync_file_icons()
 
     # --- компоненты и обновление ---------------------------------------
     def show_missing(self):
@@ -3750,6 +3807,11 @@ class Window(QWidget):
                 self.phone_page.drag_enter(len(carried), event.position())
             return
         self.close_peek(back=False)
+        chat, carried = self.chat_page(), local_files(data)
+        if chat and carried:  # в чате LOVI AI свой приём файлов
+            event.acceptProposedAction()
+            chat.drop_fx.enter(carried, chat.mapFrom(self, event.position().toPoint()))
+            return
         if local_files(data):
             if self.state not in ("home", "smart") or self.intro:
                 return
@@ -3765,7 +3827,15 @@ class Window(QWidget):
             event.acceptProposedAction()
             self.hot = True
 
+    def chat_page(self):
+        """Открытый на экране чат LOVI AI или None."""
+        page = self.tools.page
+        return page if page and page.key == "llm" and page.isVisible() else None
+
     def dragMoveEvent(self, event):
+        chat = self.chat_page()
+        if chat:
+            chat.drop_fx.move_to(chat.mapFrom(self, event.position().toPoint()))
         if not self.phone_page.isHidden():
             self.phone_page.drag_move(event.position())
         if self.island.hunting:
@@ -3774,6 +3844,8 @@ class Window(QWidget):
 
     def dragLeaveEvent(self, _):
         self.hot = False
+        if self.chat_page():
+            self.chat_page().drop_fx.leave()
         self.phone_page.drag_leave()
         self.portal.close_()
         self.island.set_hunt(False)
@@ -3785,6 +3857,14 @@ class Window(QWidget):
         if not self.phone_page.isHidden():
             self.phone_page.dropped(event.position())
             self.phone_page.add(files)
+            return event.acceptProposedAction()
+        chat = self.chat_page()
+        if chat and files:
+            stats.track("app.drop")
+            before = len(chat.attached)
+            self.tools.take(files)
+            chat.drop_fx.drop(chat.mapFrom(self, event.position().toPoint()),
+                              len(chat.attached) > before)
             return event.acceptProposedAction()
         if files:
             target = self.island.zone_at(event.position())

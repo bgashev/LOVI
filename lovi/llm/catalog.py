@@ -3,6 +3,8 @@
 
 # ключ, название, репозиторий, сжатие, ≈ГБ, лицензия, для чего, что умеет, думает ли
 MODELS = (
+    ("qwen35-08b", "Qwen 3.5 · 0.8B", "unsloth/Qwen3.5-0.8B-GGUF", "Q4_K_M", 0.5,
+     "Apache 2.0", "Самая лёгкая", "Старый ноутбук: короткие ответы", True),
     ("qwen35-2b", "Qwen 3.5 · 2B", "lmstudio-community/Qwen3.5-2B-GGUF", "Q4_K_M", 1.3,
      "Apache 2.0", "Слабый компьютер", "Быстрые ответы, черновики, короткие тексты", True),
     ("phi4-mini", "Phi-4 mini", "unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M", 2.5,
@@ -13,17 +15,39 @@ MODELS = (
      "Apache 2.0", "Лёгкая от Google", "Переписать, перевести, ответить на вопрос", True),
     ("gemma4-e4b", "Gemma 4 · E4B", "ggml-org/gemma-4-E4B-it-GGUF", "Q4_0", 4.6,
      "Apache 2.0", "Тексты", "Заметно связнее младшей, всё ещё лёгкая", True),
+    ("r1-8b", "DeepSeek R1 · 8B", "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF", "Q4_K_M", 5.0,
+     "MIT", "Рассуждения", "Задачи по шагам: расчёты и логика", True),
     ("qwen35-9b", "Qwen 3.5 · 9B", "lmstudio-community/Qwen3.5-9B-GGUF", "Q4_K_M", 5.6,
      "Apache 2.0", "Для 16 ГБ", "Сценарии, разбор текста, код", True),
     ("gemma4-12b", "Gemma 4 · 12B", "ggml-org/gemma-4-12B-it-GGUF", "Q4_0", 7.2,
      "Apache 2.0", "Умнее", "Длинные тексты и аккуратные переводы", True),
     ("gpt-oss-20b", "gpt-oss · 20B", "ggml-org/gpt-oss-20b-GGUF", "MXFP4", 12.1,
      "Apache 2.0", "GPT от OpenAI", "Открытая модель OpenAI: рассуждения и код", True),
+    ("mistral-24b", "Mistral Small · 24B", "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
+     "Q4_K_M", 14.3, "Apache 2.0", "Европейская", "Живые тексты и инструкции", False),
     ("gemma4-26b", "Gemma 4 · 26B", "ggml-org/gemma-4-26B-A4B-it-GGUF", "Q4_0", 14.6,
      "Apache 2.0", "Мощный ПК", "Качество ближе к большим моделям", True),
+    ("qwen36-27b", "Qwen 3.6 · 27B", "ggml-org/Qwen3.6-27B-GGUF", "Q4_K_M", 19.1,
+     "Apache 2.0", "Код", "Сильная в коде, нужна мощная машина", True),
     ("qwen36-35b", "Qwen 3.6 · 35B", "ggml-org/Qwen3.6-35B-A3B-GGUF", "Q4_K_M", 20.5,
      "Apache 2.0", "Самая большая", "Нужно 32 ГБ памяти и больше", True),
 )
+# оценки на глаз, для выбора: тексты, русский, код, рассуждения, скорость (1–5)
+RATES = {
+    "qwen35-08b": (1, 1, 1, 1, 5), "qwen35-2b": (2, 2, 1, 2, 5), "phi4-mini": (2, 1, 3, 3, 4),
+    "qwen35-4b": (3, 3, 2, 3, 4), "gemma4-e2b": (3, 3, 1, 2, 4), "gemma4-e4b": (4, 3, 2, 3, 3),
+    "r1-8b": (3, 2, 3, 4, 2), "qwen35-9b": (4, 4, 3, 4, 3), "gemma4-12b": (4, 4, 3, 4, 2),
+    "gpt-oss-20b": (3, 3, 4, 5, 2), "mistral-24b": (4, 3, 3, 3, 1),
+    "gemma4-26b": (5, 4, 4, 4, 1), "qwen36-27b": (4, 4, 5, 5, 1), "qwen36-35b": (5, 4, 5, 5, 1),
+}
+RATE_NAMES = ("Тексты", "Русский язык", "Код", "Рассуждения", "Скорость")
+
+
+def memory_for(gb):
+    """Сколько памяти в компьютере желательно."""
+    return 6 if gb < 2 else 8 if gb < 5 else 16 if gb < 8 else 24 if gb < 16 else 32
+
+
 KEYS = ("key", "name", "repo", "quant", "gb", "license", "tag", "about", "thinks")
 
 
