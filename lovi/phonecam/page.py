@@ -199,7 +199,7 @@ class Seg(QWidget):
 
 
 class PhoneCamPage(FullPage):
-    key, title, empty = "webcam", "LOVI Камера · ALFA", ""
+    key, title, empty = "webcam", "LOVI Камера · BETA", ""
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):
