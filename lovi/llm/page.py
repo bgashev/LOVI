@@ -13,11 +13,12 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, Q
                                QVBoxLayout, QWidget)
 
 from .. import stats, store as appstore
+from .. import viewers
 from ..studio import FullPage, drop_menu
-from ..toolbox import Work
-from ..toolwork import Cancelled
+from ..toolbox import Work, suits
+from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import catalog, engine, lens, media, parts, store
+from . import catalog, engine, lens, media, parts, plaque, skills, store
 from .dropfx import DropField
 
 ROLES = (
@@ -46,6 +47,10 @@ BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".ti
          ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm")
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
 IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
+# роли, в которых ассистент знает программу и берётся за инструменты
+HANDS = ("plain", "own", "ads", "code")
+ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
+                       r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
@@ -59,6 +64,14 @@ ASKS = (
               r"постер|логотип|иллюстрацию))"),
     ("voice", r"(озвучь|произнеси|прочитай вслух)"),
 )
+
+
+def weight(path):
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return "файл"
+    return f"{size / 1048576:.1f} МБ" if size >= 1048576 else f"{max(1, size // 1024)} КБ"
 
 
 def read_word(path):
@@ -214,7 +227,7 @@ class Message(QFrame):
         box.addWidget(self.think_btn, 0, Qt.AlignLeft)
         box.addWidget(self.thought)
         box.addWidget(self.text)
-        self.canvas = None
+        self.canvas = self.plaque = None
         self.tools = QWidget()
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
@@ -233,7 +246,11 @@ class Message(QFrame):
             self.thought.hide()
             self.text.hide()
             self.tools.hide()
-            self.show_made(box)
+            if made["kind"] == "tool":
+                self.plaque = plaque.Plaque(made)
+                box.addWidget(self.plaque)
+            else:
+                self.show_made(box)
         else:
             self.show_parts(content, thought)
             self.tools.setVisible(role != "user" and bool(content))
@@ -323,7 +340,7 @@ class Generation(QObject):
 
 class LlmPage(FullPage):
     key, title, empty = "llm", "LOVI AI · ALFA", "Документ"
-    masks = "Текст, PDF и Word (%s)" % " ".join("*" + e for e in (*TEXTS, ".docx"))
+    masks = "Все файлы (*)"
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):
@@ -337,6 +354,9 @@ class LlmPage(FullPage):
         self.problem = ""
         self.stage = ""
         self.attached = []  # [(имя, текст)]
+        self.paths = []     # пути приложенных документов, в том же порядке
+        self.loose = []     # файлы не для чтения: с ними работают инструменты
+        self.task = None    # что делает инструмент прямо сейчас
         self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
         self.chat = self.fresh_chat()
         self.mode = "auto"
@@ -407,7 +427,7 @@ class LlmPage(FullPage):
         dock.addWidget(self.files_btn)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.attach_btn = lens.Round("plus", "Приложить текст, PDF или Word", self.browse)
+        self.attach_btn = lens.Round("plus", "Приложить файл: текст читаю, с остальными работаю инструментами", self.browse)
         self.input = QPlainTextEdit()
         self.input.setObjectName("ask")
         self.input.setFixedHeight(44)
@@ -799,6 +819,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def show_files(self):
         shown = getattr(self, "shown_files", None)
         names = [(name, len(text)) for name, text in self.attached]
+        names += [(os.path.basename(path), weight(path)) for path in self.loose]
         self.files_btn.setVisible(bool(names))
         self.dock.accent = bool(names)
         self.dock.update()
@@ -934,25 +955,32 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             try:
                 content = read_document(path)
             except (OSError, ValueError) as error:
-                self.box.say(f"{os.path.basename(path)}: {error}")
+                if os.path.isfile(path) and path not in self.loose:
+                    self.loose.append(path)  # не текст: пригодится инструментам
+                else:
+                    self.box.say(f"{os.path.basename(path)}: {error}")
                 continue
             used = sum(len(t) for _, t in self.attached)
             room = ATTACH_LIMIT - used
             if room < 200:
                 self.box.say("Больше текста модели не поместится")
-                break
+                self.loose.append(path)
+                continue
             if len(content) > room:
                 content = content[:room]
                 self.box.say("Файл большой: взял только начало")
             self.attached.append((os.path.basename(path), content))
+            self.paths.append(path)
         self.panel.hide()
         self.sync()
 
     def detach(self, index=None):
         if index is None:
-            self.attached = []
+            self.attached, self.paths, self.loose = [], [], []
+        elif index < len(self.attached):
+            del self.attached[index], self.paths[index:index + 1]
         else:
-            del self.attached[index:index + 1]
+            del self.loose[index - len(self.attached):index - len(self.attached) + 1]
         self.sync()
 
     # --- разговор --------------------------------------------------------------------
@@ -1066,10 +1094,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def send(self):
         question = self.input.toPlainText().strip()
+        files = self.paths + self.loose
         if not question and not self.attached:
+            if self.loose:
+                self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
+                                         "«сожми», «конвертируй в mp3»…")
             return
         self.panel.hide()
-        if not self.attached:
+        if question and self.mode in ("auto", "text") and self.role in HANDS:
+            steps = skills.understand(question, files or self.earlier_files())
+            if steps:
+                return self.run_steps(question, steps)
+        if not files:
             kind, wanted = intent(question, self.mode)
             if kind != "text":
                 return self.create(kind, wanted, question)
@@ -1077,26 +1113,36 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
             return self.open_models("text")
-        files = "  ".join("📎 " + name for name, _ in self.attached)
+        names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
+        files = "  ".join("📎 " + name for name in names)
         content = question
         if self.attached:
             content = "\n\n".join(f"Файл «{name}»:\n{text}" for name, text in self.attached) \
                 + "\n\n" + (question or "Кратко перескажи это.")
+        if self.loose:
+            content += "\n\n(Приложены файлы: " + ", ".join(map(os.path.basename, self.loose)) + ")"
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = (question or self.attached[0][0]).splitlines()[0][:22]
-        message = {"role": "user", "content": content, "shown": question, "files": files}
+            self.chat["title"] = (question or names[0]).splitlines()[0][:22]
+        message = {"role": "user", "content": content, "shown": question, "files": files,
+                   "paths": self.paths + self.loose}
+        tools = None
+        if self.role in HANDS and (self.loose or skills.URL.search(question)
+                                   or ACTIONISH.search(question)):
+            tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
         self.input.clear()
-        self.attached = []
+        self.attached, self.paths, self.loose = [], [], []
         self.answer = self.place(Message("assistant"))
         self.answer.live()
         self.buffer = ["", ""]
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
+        if self.role in HANDS:
+            system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
         history = [{"role": "system", "content": system}] + [
             {"role": m["role"], "content": m["content"]} for m in self.chat["messages"]]
         think, server, emit = self.think, self.server, self.stream.piece.emit
@@ -1104,10 +1150,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         def job(progress, cancelled):
             server.start(path, progress, cancelled)
             progress(1.0, "Читаю вопрос")
-            result = server.chat(history, think, emit, cancelled)
+            if tools:
+                result = server.chat(history, think, emit, cancelled, tools=tools)
+            else:
+                result = server.chat(history, think, emit, cancelled)
             if cancelled():
                 raise Cancelled()
-            return result
+            return (*result, list(getattr(server, "calls", ())) if tools else [])
 
         self.reply.start(job)
         self.save_chats()
@@ -1115,6 +1164,137 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.flush.start()
         self.status_line.setText("")
         self.sync()
+
+    # --- инструменты LOVI из разговора -------------------------------------------------
+    def earlier_files(self):
+        """Последнее, с чем работали в этом разговоре: «а теперь сожми его»."""
+        for message in reversed(self.chat["messages"]):
+            made = message.get("media") or {}
+            found = made.get("files") or ([made["path"]] if made.get("path") else []) \
+                or message.get("paths", [])
+            found = [p for p in found if os.path.isfile(p)]
+            if found:
+                return found
+        return []
+
+    def run_steps(self, question, steps, asked=True):
+        """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if asked:
+            attached = self.paths + self.loose
+        else:
+            attached = self.chat["messages"][-1].get("paths", [])
+        earlier = self.earlier_files()
+        if asked:
+            if not self.chat["messages"]:
+                self.clean(self.feed)
+                self.feed.setAlignment(Qt.AlignTop)
+                self.chat["title"] = question.splitlines()[0][:22]
+            names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+            self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                          "files": names, "paths": attached})
+            self.place(Message("user", question, "", names))
+            self.input.clear()
+            self.attached, self.paths, self.loose = [], [], []
+        # ссылку берём только из слов человека: из приложенного документа её не подсунуть
+        said = " ".join(m.get("shown", "") for m in self.chat["messages"] if m["role"] == "user")
+        steps = [(key, args) for key, args in steps if key in skills.SKILLS or key == "open_tool"]
+        steps = [(key, args) for key, args in steps
+                 if key != "download" or str(args.get("url", "")) in said]
+        opening = [args for key, args in steps if key == "open_tool"]
+        steps = [(key, args) for key, args in steps if key != "open_tool"]
+        title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
+        made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": []}
+        problem = "" if steps or opening else "Не понял, каким инструментом это сделать."
+        for key, _ in steps[:1]:
+            if skills.SKILLS[key].need_files and not skills.inputs(key, (attached, earlier)):
+                problem = "Пришли подходящий файл: перетащи его сюда или нажми «+»."
+        self.answer = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        if problem:
+            return self.task_end(made, "fail", error=problem)
+        if not steps:
+            args = opening[0]
+            name = skills.PLACES.get(args.get("tool"), "")
+            if not name:
+                return self.task_end(made, "fail", error="Не понял, какой инструмент открыть.")
+            made["title"] = f"Открыл: {name}"
+            self.task_end(made, "done")
+            return self.open_place(args, attached or earlier)
+        context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
+                   "notes": made["notes"]}
+        self.task = {"made": made, "began": time.monotonic()}
+        self.idle.stop()
+
+        def job(progress, cancelled):
+            outputs = []
+            for number, (key, args) in enumerate(steps):
+                skill = skills.SKILLS[key]
+                made["title"] = skill.title
+                files = skills.inputs(key, (outputs, attached, earlier)) \
+                    if skill.need_files or key == "pack" else []
+                if skill.need_files and not files:
+                    raise Failed("для следующего шага нет подходящего файла")
+
+                def say(share, caption="", number=number):
+                    progress((number + share) / len(steps), caption)
+
+                say(0.0)
+                result = skill.run(files, args, say, cancelled, context)
+                outputs = result + [p for p in outputs if p not in files]
+                made["files"] = outputs
+                if cancelled():
+                    raise Cancelled()
+            return outputs
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def open_place(self, args, files):
+        key, host = args.get("tool"), self.box.host
+        if key == "phone":
+            return host.to_phone(files)
+        if key == "viewtorrent" and str(args.get("url", "")).startswith("magnet:"):
+            return viewers.open_viewer(host, "torrent", args["url"])
+        if key.startswith("view"):
+            kind = key[4:]
+            fit = [p for p in files if viewers.kind_of(p) == kind]
+            return viewers.open_viewer(host, kind, fit[0] if fit else None)
+        if key == "editor":
+            return host.open_editor(files)
+        host.open_target(key)
+        if host.tools.page is not None and host.tools.page is not self and files:
+            fit = [p for p in files if suits(key, p)]
+            if fit:
+                host.tools.page.add(fit)
+
+    def task_end(self, made, state, error=""):
+        made.update(state=state, error=error)
+        if self.answer and self.answer.plaque:
+            self.answer.plaque.show_made(made)
+        files = ", ".join(map(os.path.basename, made["files"]))
+        said = {"done": f"(сделано инструментом LOVI: {made['title']}. {files} "
+                        f"{' '.join(made['notes'])})",
+                "stop": "(остановлено)"}.get(state, f"(не получилось: {error})")
+        self.chat["messages"].append({"role": "assistant", "content": said, "media": made})
+        self.answer = None
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def task_done(self, error, stopped):
+        task, self.task = self.task, None
+        made = task["made"]
+        seconds = time.monotonic() - task["began"]
+        made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
+        if not stopped and not error:
+            stats.track("tool.llm")
+        self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
+        self.idle.start(IDLE * 1000)
 
     # --- картинка, видео, голос --------------------------------------------------------
     def out_folder(self):
@@ -1242,6 +1422,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def reply_progress(self, share, caption):
+        if self.task:
+            if self.reply.running and self.answer and self.answer.plaque:
+                self.answer.plaque.title.setText(self.task["made"]["title"])
+                self.answer.plaque.progress(share, caption)
+            return
         if self.job:
             if self.reply.running:
                 self.status_line.setText(f"{caption} · {share * 100:.0f}%")
@@ -1258,6 +1443,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("")
 
     def show_answer(self):
+        if self.task:
+            return
         if self.job:
             return self.show_preview()
         text, thought = self.buffer
@@ -1266,9 +1453,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def reply_done(self, result, error, stopped):
         self.flush.stop()
+        if self.task:
+            return self.task_done(error, stopped)
         if self.job:
             return self.made_done(result, error, stopped)
         text, thought = self.buffer
+        calls = result[2] if result and len(result) > 2 else []
+        if calls and not text.strip():  # модель позвала инструмент вместо ответа
+            if self.answer:
+                self.answer.hide()
+                self.answer.deleteLater()
+                self.answer = None
+            return self.run_steps("", calls, asked=False)
         speed = result[1] if result else 0
         self.show_answer()
         if text or thought:
@@ -1292,7 +1488,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     # --- общее с остальными инструментами ----------------------------------------------
     def clear(self):
-        self.attached = []
+        self.attached, self.paths, self.loose = [], [], []
         self.sync()
 
     def loaded(self):

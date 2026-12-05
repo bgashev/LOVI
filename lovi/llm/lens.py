@@ -320,7 +320,8 @@ class FileChip(QWidget):
     def __init__(self, name, size, remove):
         super().__init__()
         from PySide6.QtGui import QFontMetrics
-        self.name, self.note = name, f"{size:,} знаков".replace(",", " ")
+        self.name = name
+        self.note = size if isinstance(size, str) else f"{size:,} знаков".replace(",", " ")
         metrics = QFontMetrics(font(12))
         self.shown = metrics.elidedText(name, Qt.ElideMiddle, 190)
         small = QFontMetrics(font(11, False)).horizontalAdvance(self.note)
