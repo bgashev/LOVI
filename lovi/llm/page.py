@@ -793,7 +793,7 @@ class LlmPage(FullPage):
         under = QHBoxLayout()
         under.setSpacing(4)
         under.addStretch()
-        self.modes = lens.Pills(MODES, self.mode, ink=True)
+        self.modes = lens.Pills(MODES, self.mode, ink=True, bare=True)
         self.modes.picked.connect(self.set_mode)
         under.addWidget(self.modes)
         under.addStretch()

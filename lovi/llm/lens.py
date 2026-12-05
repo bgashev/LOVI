@@ -428,17 +428,21 @@ class Pills(QWidget):
     picked = Signal(str)
     ROOM = 14  # поле по бокам: подсветка с разгона заезжает за крайнюю кнопку
 
-    def __init__(self, items, current, icons=True, ink=False):
+    def __init__(self, items, current, icons=True, ink=False, bare=False):
         """items — [(ключ, подпись)]; значок берётся по ключу.
-        ink — без дорожки: выбранный лежит в чернильной капсуле."""
+        ink — без дорожки: выбранный лежит в чернильной капсуле.
+        bare — только значки, подпись всплывает подсказкой."""
         super().__init__()
         self.items, self.current, self.icons, self.ink = list(items), current, icons, ink
+        self.bare = bare
         self.spot = None      # где сейчас подсветка
         self.hover = -1
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setFixedHeight(34)
+        if bare:
+            self.setToolTip(self.items[0][1])  # чтобы подсказки заметили виджет заранее
         self.slide = QVariantAnimation(self)
         self.slide.setDuration(460)
         curve = QEasingCurve(QEasingCurve.OutBack)
@@ -447,7 +451,15 @@ class Pills(QWidget):
         self.slide.valueChanged.connect(self.moved)
         self.setFixedWidth(sum(self.widths()) + 4 * (len(self.items) - 1) + 2 * self.ROOM)
 
+    def tip_rect(self):
+        """Под каким пунктом показывать подсказку."""
+        if self.hover < 0:
+            return self.rect()
+        return self.rect_of(self.items[self.hover][0]).toRect()
+
     def widths(self):
+        if self.bare:
+            return [44] * len(self.items)
         metrics = QFontMetrics(font(13))
         extra = 45 if self.icons else 30
         return [metrics.horizontalAdvance(name) + extra for _, name in self.items]
@@ -484,6 +496,8 @@ class Pills(QWidget):
 
     def mouseMoveEvent(self, event):
         self.hover = self.at(event.position())
+        if self.bare and self.hover >= 0:
+            self.setToolTip(self.items[self.hover][1])
         self.update()
 
     def leaveEvent(self, _):
@@ -531,7 +545,9 @@ class Pills(QWidget):
             ink = QColor.fromRgbF(*(a + (b - a) * share for a, b in
                                     zip(idle.getRgbF()[:3], over.getRgbF()[:3])))
             p.setPen(ink)
-            if self.icons:
+            if self.bare:
+                draw(p, key, box.center() - QPointF(0, 1 if self.ink else 0), 17, ink, 1.8)
+            elif self.icons:
                 draw(p, key, QPointF(box.x() + 20, box.center().y()), 15, ink, 1.8)
                 p.setPen(ink)
                 p.drawText(box.adjusted(33, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, name)

@@ -17,6 +17,7 @@ class Tip(QWidget):
                      Qt.WA_TransparentForMouseEvents):
             self.setAttribute(flag)
         self.source, self.face, self.t = None, QPixmap(), 0.0
+        self.text = ""
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(350)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -26,11 +27,12 @@ class Tip(QWidget):
         self.watch.timeout.connect(self._check)
 
     def popup(self, source, text):
-        if self.isVisible() and source is self.source:
+        if self.isVisible() and source is self.source and text == self.text:
             return
-        self.source = source
+        self.source, self.text = source, text
         self._picture(text)
-        spot = source.mapToGlobal(QPoint(source.width() // 2, source.height()))
+        part = getattr(source, "tip_rect", source.rect)()  # у ряда кнопок — под нужной
+        spot = source.mapToGlobal(QPoint(part.center().x(), source.height()))
         screen = QGuiApplication.screenAt(QCursor.pos()) or source.screen()
         area = screen.availableGeometry()
         width, height = self.width(), self.height()
