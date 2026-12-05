@@ -1,0 +1,793 @@
+"""Вид «Линза» для LOVI AI: фон, значки, переезжающая подсветка, чипы вложений и шторка моделей.
+
+Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
+как с размытием, и ничего не стоит видеокарте."""
+import math
+import random
+
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation,
+                            Signal)
+from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QRadialGradient)
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
+                               QScrollArea, QVBoxLayout, QWidget)
+
+from ..parts import font
+from ..widgets import T, button
+
+KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос"}
+
+
+def dark():
+    return QColor(T["bg"]).lightness() < 128
+
+
+def tint(name, alpha):
+    colour = QColor(T[name] if name in T else name)
+    colour.setAlphaF(alpha)
+    return colour
+
+
+def rgba(name, alpha):
+    """Цвет с прозрачностью для таблицы стилей."""
+    c = QColor(T[name] if name in T else name)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{int(alpha * 255)})"
+
+
+def glass():
+    """(заливка, кромка) стеклянной плиты."""
+    return (QColor(255, 255, 255, 13), QColor(255, 255, 255, 24)) if dark() \
+        else (QColor(255, 255, 255, 140), QColor(255, 255, 255, 230))
+
+
+def css(colour):
+    return f"rgba({colour.red()},{colour.green()},{colour.blue()},{colour.alpha()})"
+
+
+def slab(p, rect, radius, fill=None):
+    base, edge = glass()
+    p.setPen(QPen(edge, 1))
+    p.setBrush(fill or base)
+    p.drawRoundedRect(QRectF(rect).adjusted(.5, .5, -.5, -.5), radius, radius)
+
+
+# --- фон -------------------------------------------------------------------------------
+_grain = None
+
+
+def grain():
+    global _grain
+    if _grain is None:
+        noise = random.Random(5)
+        data = bytes(noise.randrange(256) for _ in range(128 * 128))
+        _grain = QImage(data, 128, 128, 128, QImage.Format_Grayscale8).copy()
+    return _grain
+
+
+def backdrop(p, rect):
+    """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном."""
+    rect = QRectF(rect)
+    p.fillRect(rect, QColor(T["bg"]))
+    p.save()
+    p.setClipRect(rect)
+    p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)
+    wide, high = rect.width() * .72, rect.height() * .52
+    p.scale(wide / 100, high / 100)
+    glow = QRadialGradient(QPointF(0, 0), 100)
+    strength = .27 if dark() else .34
+    glow.setColorAt(0, tint("ac", strength))
+    glow.setColorAt(.55, tint("ac", strength * .36))
+    glow.setColorAt(1, tint("ac", 0))
+    p.fillRect(QRectF(-100, -100, 200, 200), glow)
+    p.restore()
+    p.save()
+    p.setCompositionMode(QPainter.CompositionMode_Overlay)
+    p.setOpacity(.045)
+    tile = QPixmap.fromImage(grain())
+    p.drawTiledPixmap(rect.toRect(), tile)
+    p.restore()
+
+
+# --- значки ----------------------------------------------------------------------------
+# ломаные в клетке 24×24
+ICONS = {
+    "plus": (((12, 5), (12, 19)), ((5, 12), (19, 12))),
+    "auto": (((12, 3), (14, 10), (21, 12), (14, 14), (12, 21), (10, 14), (3, 12), (10, 10),
+              (12, 3)),),
+    "text": (((5, 6), (19, 6)), ((5, 12), (19, 12)), ((5, 18), (14, 18))),
+    "image": (((4, 5), (20, 5), (20, 19), (4, 19), (4, 5)), ((5, 17), (10, 12), (14, 16),
+              (16, 14), (19, 17)), ((9, 9.5), (9.1, 9.5))),
+    "video": (((4, 6), (16, 6), (16, 18), (4, 18), (4, 6)), ((16, 10), (21, 7), (21, 17),
+              (16, 14))),
+    "voice": (((5, 10), (5, 14)), ((9, 6), (9, 18)), ((13, 4), (13, 20)), ((17, 8), (17, 16)),
+              ((21, 11), (21, 13))),
+    "send": (((12, 19), (12, 5)), ((6, 11), (12, 5), (18, 11))),
+    "stop": (((8, 8), (16, 8), (16, 16), (8, 16), (8, 8)),),
+    "clock": (((12, 7), (12, 12), (15, 14)),),
+    "think": (((9, 4), (6, 6), (5, 9), (4, 12), (6, 16), (9, 18), (11, 20), (11, 4), (9, 4)),
+              ((15, 4), (18, 6), (19, 9), (20, 12), (18, 16), (15, 18), (13, 20), (13, 4),
+               (15, 4))),
+    "models": (((12, 3), (21, 8), (12, 13), (3, 8), (12, 3)), ((3, 13), (12, 18), (21, 13))),
+    "close": (((6, 6), (18, 18)), ((18, 6), (6, 18))),
+    "file": (((6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)), ((14, 3), (14, 8), (19, 8))),
+    "down": (((7, 10), (12, 15), (17, 10)),),
+}
+
+
+def draw(p, name, centre, size, colour, width=1.7):
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.translate(centre.x() - size / 2, centre.y() - size / 2)
+    p.scale(size / 24, size / 24)
+    pen = QPen(QColor(colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    for line in ICONS[name]:
+        path = QPainterPath(QPointF(*line[0]))
+        for point in line[1:]:
+            path.lineTo(QPointF(*point))
+        p.drawPath(path)
+    if name == "clock":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+    p.restore()
+
+
+class Round(QAbstractButton):
+    """Круглая кнопка со значком. kind: "" прозрачная, "glass", "go" — отправить."""
+
+    def __init__(self, icon, tip, slot=None, size=38, kind=""):
+        super().__init__()
+        self.icon_name, self.kind, self.on = icon, kind, False
+        self.setFixedSize(size, size)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        if slot:
+            self.clicked.connect(lambda _=False: slot())
+
+    def set(self, icon=None, on=None):
+        self.icon_name = icon or self.icon_name
+        self.on = self.on if on is None else on
+        self.update()
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.isDown():
+            box = box.adjusted(1.5, 1.5, -1.5, -1.5)
+        ink = QColor(T["fg"])
+        p.setPen(Qt.NoPen)
+        if self.kind == "go":
+            p.setBrush(QColor(T["ac2"] if self.underMouse() else T["ac"]))
+            p.drawEllipse(box)
+            ink = QColor("#ffffff")
+        elif self.on:
+            p.setBrush(QColor(T["fg"]))
+            p.drawEllipse(box)
+            ink = QColor(T["bg"])
+        else:
+            if self.kind == "glass":
+                p.setPen(QPen(glass()[1], 1))
+                p.setBrush(glass()[0])
+                p.drawEllipse(box)
+            if self.underMouse() or self.hasFocus():
+                p.setPen(Qt.NoPen)
+                p.setBrush(tint("fg", .08))
+                p.drawEllipse(box)
+        draw(p, self.icon_name, box.center(), 18, ink)
+        p.end()
+
+
+class Pills(QWidget):
+    """Ряд кнопок, где подсветка плавно переезжает на выбранную."""
+    picked = Signal(str)
+
+    def __init__(self, items, current, icons=True):
+        """items — [(ключ, подпись)]; значок берётся по ключу."""
+        super().__init__()
+        self.items, self.current, self.icons = list(items), current, icons
+        self.spot = None      # где сейчас подсветка
+        self.hover = -1
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setFixedHeight(34)
+        self.slide = QVariantAnimation(self)
+        self.slide.setDuration(460)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(1.15)
+        self.slide.setEasingCurve(curve)
+        self.slide.valueChanged.connect(self.moved)
+        self.setFixedWidth(sum(self.widths()) + 4 * (len(self.items) - 1))
+
+    def widths(self):
+        from PySide6.QtGui import QFontMetrics
+        metrics = QFontMetrics(font(13))
+        extra = 45 if self.icons else 30
+        return [metrics.horizontalAdvance(name) + extra for _, name in self.items]
+
+    def rect_of(self, key):
+        x = 0
+        for (item, _), wide in zip(self.items, self.widths()):
+            if item == key:
+                return QRectF(x, 0, wide, self.height())
+            x += wide + 4
+        return QRectF()
+
+    def moved(self, value):
+        self.spot = value
+        self.update()
+
+    def select(self, key, animate=True):
+        if key == self.current and self.spot is not None:
+            return
+        start = self.spot or self.rect_of(self.current)
+        self.current = key
+        self.slide.stop()
+        if animate and self.isVisible():
+            self.slide.setStartValue(QRectF(start))
+            self.slide.setEndValue(self.rect_of(key))
+            self.slide.start()
+        else:
+            self.spot = self.rect_of(key)
+        self.update()
+
+    def at(self, pos):
+        return next((i for i, (key, _) in enumerate(self.items)
+                     if self.rect_of(key).contains(pos)), -1)
+
+    def mouseMoveEvent(self, event):
+        self.hover = self.at(event.position())
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        index = self.at(event.position())
+        if index >= 0:
+            self.picked.emit(self.items[index][0])
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if not step:
+            return super().keyPressEvent(event)
+        keys = [k for k, _ in self.items]
+        self.picked.emit(keys[(keys.index(self.current) + step) % len(keys)])
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        spot = self.spot if self.spot is not None else self.rect_of(self.current)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(spot, 17, 17)
+        p.setFont(font(13))
+        for index, (key, name) in enumerate(self.items):
+            box = self.rect_of(key)
+            # цвет подписи меняется по мере того, как подсветка наезжает на неё
+            cover = max(0.0, min(box.right(), spot.right()) - max(box.left(), spot.left()))
+            share = min(1.0, cover / max(1.0, box.width()))
+            idle = QColor(T["fg"] if index == self.hover else T["mu"])
+            over = QColor(T["bg"])
+            ink = QColor.fromRgbF(*(a + (b - a) * share for a, b in
+                                    zip(idle.getRgbF()[:3], over.getRgbF()[:3])))
+            p.setPen(ink)
+            if self.icons:
+                draw(p, key, QPointF(box.x() + 20, box.center().y()), 15, ink, 1.8)
+                p.setPen(ink)
+                p.drawText(box.adjusted(33, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, name)
+            else:
+                p.drawText(box, Qt.AlignCenter, name)
+        p.end()
+
+
+class Glass(QFrame):
+    def __init__(self, radius=28, parent=None):
+        super().__init__(parent)
+        self.radius, self.accent = radius, False
+        self.solid = False  # плотная плита: под ней текст
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.solid:
+            under = QColor(T["card"])
+            under.setAlphaF(.97)
+            slab(p, self.rect(), self.radius, under)
+        else:
+            slab(p, self.rect(), self.radius)
+        if self.accent:
+            p.setPen(QPen(tint("ac", .85), 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(.7, .7, -.7, -.7), self.radius,
+                              self.radius)
+        p.end()
+
+
+class FileChip(QWidget):
+    """Приложенный файл: значок, имя, сколько взято и крестик."""
+
+    def __init__(self, name, size, remove):
+        super().__init__()
+        from PySide6.QtGui import QFontMetrics
+        self.name = name
+        self.note = size if isinstance(size, str) else f"{size:,} знаков".replace(",", " ")
+        metrics = QFontMetrics(font(12))
+        self.shown = metrics.elidedText(name, Qt.ElideMiddle, 190)
+        small = QFontMetrics(font(11, False)).horizontalAdvance(self.note)
+        self.setFixedSize(max(metrics.horizontalAdvance(self.shown), small) + 74, 42)
+        self.setToolTip(name)
+        self.setAccessibleName(f"Приложен файл {name}")
+        self.cross = Round("close", "Убрать файл", remove, 28)
+        self.cross.setParent(self)
+        self.cross.move(self.width() - 32, 7)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(tint("ac", .55), 1))
+        p.setBrush(tint("ac", .13))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
+        draw(p, "file", QPointF(20, 21), 18, T["ac"])
+        p.setFont(font(12))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(36, 5, self.width() - 68, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.shown)
+        p.setFont(font(11, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(36, 21, self.width() - 68, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.note)
+        p.end()
+
+
+class Orb(QWidget):
+    """Живая сфера на пустом экране."""
+
+    def __init__(self, size=112):
+        super().__init__()
+        self.size_ = size
+        self.setFixedSize(size + 70, size + 50)
+        self.t = 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(40)
+        self.clock.timeout.connect(self.step)
+
+    def showEvent(self, _):
+        self.clock.start()
+
+    def hideEvent(self, _):
+        self.clock.stop()
+
+    def step(self):
+        self.t += .04
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        wave = math.sin(self.t * 1.25)
+        centre = QPointF(self.width() / 2, self.height() / 2 - 6 + wave * 4)
+        r = self.size_ / 2 * (1 + .015 * wave)
+        halo = QRadialGradient(centre + QPointF(0, 14), r * 1.65)
+        halo.setColorAt(.4, tint("ac", .34))
+        halo.setColorAt(1, tint("ac", 0))
+        p.setBrush(halo)
+        p.drawEllipse(centre + QPointF(0, 14), r * 1.65, r * 1.65)
+        ball = QRadialGradient(centre, r, centre + QPointF(-r * .36, -r * .44))
+        for at, colour in ((0, "#ffffff"), (.12, "#ffe3d6"), (.34, "#ffb49a"), (.68, "#ff5c39"),
+                           (1, "#8d2a52")):
+            ball.setColorAt(at, QColor(colour))
+        p.setBrush(ball)
+        p.drawEllipse(centre, r, r)
+        p.end()
+
+
+class Chip(QAbstractButton):
+    """Капсула с моделью над разговором."""
+
+    def __init__(self, slot):
+        super().__init__()
+        self.name, self.note = "Выбери модель", "на этом компьютере"
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setFixedHeight(36)
+        self.clicked.connect(lambda _=False: slot())
+        self.set(self.name)
+
+    def set(self, name):
+        from PySide6.QtGui import QFontMetrics
+        self.name = QFontMetrics(font(13)).elidedText(name, Qt.ElideRight, 260)
+        self.setAccessibleName("Модель: " + name)
+        self.setFixedWidth(QFontMetrics(font(13)).horizontalAdvance(self.name)
+                           + QFontMetrics(font(12, False)).horizontalAdvance(self.note) + 80)
+        self.update()
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QFontMetrics
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        slab(p, self.rect(), 18)
+        if self.underMouse():
+            slab(p, self.rect(), 18)
+        dot = QRadialGradient(QPointF(19, 18), 9, QPointF(16, 15))
+        dot.setColorAt(0, QColor("#ffffff"))
+        dot.setColorAt(.7, QColor("#ff5c39"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(dot)
+        p.drawEllipse(QPointF(19, 18), 9, 9)
+        p.setFont(font(13))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(36, 0, self.width(), 36), Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        x = 44 + QFontMetrics(font(13)).horizontalAdvance(self.name)
+        p.setFont(font(12, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(x, 0, self.width(), 36), Qt.AlignLeft | Qt.AlignVCenter, self.note)
+        draw(p, "down", QPointF(self.width() - 18, 18), 15, T["mu"])
+        p.end()
+
+
+# --- шторка сравнения моделей -----------------------------------------------------------
+class Card(QAbstractButton):
+    W = 214
+
+    def __init__(self, row, state, shown, slot):
+        super().__init__()
+        self.row, self.state, self.shown = row, state, shown
+        self.setFixedWidth(self.W)
+        self.setMinimumHeight(300)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(row["name"])
+        self.setToolTip(row.get("tip", ""))
+        self.clicked.connect(lambda _=False: slot())
+
+    def sizeHint(self):
+        return QSize(self.W, 312)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        row = self.row
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        if self.shown:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(box, 22, 22)
+            ink, soft = QColor(T["bg"]), QColor(T["bg"])
+            soft.setAlphaF(.66)
+        else:
+            slab(p, self.rect(), 22)
+            if self.underMouse():
+                slab(p, self.rect(), 22)
+            ink, soft = QColor(T["fg"]), QColor(T["mu"])
+        wide = self.width() - 32
+        left = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
+        badge = "ВЫБРАНА" if self.state["have"] and self.state["chosen"] else \
+            "СКАЧАНА" if self.state["have"] else "НОВАЯ" if row.get("new") else ""
+        if badge:
+            from PySide6.QtGui import QFontMetrics
+            p.setFont(font(10))
+            long = QFontMetrics(font(10)).horizontalAdvance(badge) + 18
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]) if badge != "СКАЧАНА" else tint("ac", .28))
+            p.drawRoundedRect(QRectF(16, 14, long, 18), 9, 9)
+            p.setPen(QColor("#ffffff") if badge != "СКАЧАНА" else ink)
+            p.drawText(QRectF(16, 14, long, 18), Qt.AlignCenter, badge)
+        p.setFont(font(15))
+        p.setPen(ink)
+        p.drawText(QRectF(16, 40, wide, 40), left, row["name"])
+        p.setFont(font(12, False))
+        p.setPen(soft)
+        p.drawText(QRectF(16, 82, wide, 18), left, row["tag"])
+        p.setPen(ink)
+        p.drawText(QRectF(16, 106, wide, 52), left, row["about"])
+        y = 166
+        p.setFont(font(11, False))
+        for title, value in row["rate"]:
+            p.setPen(soft)
+            p.drawText(QRectF(16, y, 90, 16), Qt.AlignLeft | Qt.AlignVCenter, title)
+            p.setPen(Qt.NoPen)
+            track = QRectF(110, y + 6, self.width() - 126, 4)
+            p.setBrush(QColor(128, 128, 128, 60))
+            p.drawRoundedRect(track, 2, 2)
+            fill = QLinearGradient(track.topLeft(), track.topRight())
+            fill.setColorAt(0, QColor("#ffb08f"))
+            fill.setColorAt(1, QColor("#ff5c39"))
+            p.setBrush(fill)
+            p.drawRoundedRect(QRectF(track.x(), track.y(), track.width() * value / 5, 4), 2, 2)
+            y += 19
+        if self.state["busy"]:
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(16, self.height() - 48,
+                                     (self.width() - 32) * self.state["share"], 3), 1.5, 1.5)
+        p.setFont(font(21, False))
+        p.setPen(ink)
+        p.drawText(QRectF(16, self.height() - 42, wide, 30), Qt.AlignLeft | Qt.AlignBottom,
+                   row["weight"])
+        p.setFont(font(10, False))
+        p.setPen(soft)
+        p.drawText(QRectF(100, self.height() - 38, self.width() - 116, 24),
+                   Qt.AlignRight | Qt.AlignBottom, row["license"][:20])
+        p.end()
+
+
+class Cards(QScrollArea):
+    """Карточки в один ряд; колесо крутит вбок."""
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta()
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - (delta.y() or delta.x()))
+        event.accept()
+
+
+class ModelSheet(QWidget):
+    """Шторка снизу: модели одного вида карточками, действия — для выбранной.
+
+    rows(kind) и state(key) берутся у страницы."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.kind, self.peek = page, "text", ""
+        self.cards = {}
+        self.main = None
+        self.snap = QPixmap()
+        self.body = Glass(30, self)
+        self.body.setObjectName("sheet")
+        column = QVBoxLayout(self.body)
+        column.setContentsMargins(22, 16, 22, 14)
+        column.setSpacing(10)
+        head = QHBoxLayout()
+        title = QLabel("Модели")
+        title.setObjectName("head")
+        title.setFixedWidth(110)
+        head.addWidget(title)
+        head.addStretch()
+        self.tabs = Pills(KIND_TITLES.items(), "text", icons=False)
+        self.tabs.picked.connect(self.page.open_models)
+        head.addWidget(self.tabs)
+        head.addStretch()
+        close = QHBoxLayout()
+        close.addStretch()
+        close.addWidget(Round("close", "Закрыть", self.hide, 34))
+        holder = QWidget()
+        holder.setFixedWidth(110)
+        holder.setLayout(close)
+        close.setContentsMargins(0, 0, 0, 0)
+        head.addWidget(holder)
+        column.addLayout(head)
+        self.area = Cards()
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QFrame.NoFrame)
+        self.area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        column.addWidget(self.area, 1)
+        self.tip = QLabel()
+        self.tip.setObjectName("muted")
+        column.addWidget(self.tip)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(5)
+        column.addWidget(self.bar)
+        self.foot = QHBoxLayout()
+        self.foot.setSpacing(8)
+        column.addLayout(self.foot)
+        self.rise = QVariantAnimation(self)
+        self.rise.setDuration(480)
+        self.rise.setStartValue(0.0)
+        self.rise.setEndValue(1.0)
+        self.rise.setEasingCurve(QEasingCurve.OutCubic)
+        self.rise.valueChanged.connect(self.lift)
+        self.shown_share = 1.0
+        self.hide()
+
+    # --- показать и спрятать ---
+    def blur(self):
+        """Что было под шторкой — мягко и приглушённо."""
+        page = self.page
+        shot = page.grab(self.geometry())
+        small = shot.scaled(max(2, shot.width() // 14), max(2, shot.height() // 14),
+                            Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        return small.scaled(shot.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
+    def open_for(self, kind):
+        rows = self.page.rows(kind)
+        if kind != self.kind or not any(r["key"] == self.peek for r in rows):
+            self.peek = self.page.chosen(kind) or (rows[0]["key"] if rows else "")
+        self.kind = kind
+        fresh = not self.isVisible()
+        if fresh:
+            self.snap = self.blur()
+            self.shown_share = 0.0
+        self.show()
+        self.raise_()
+        self.tabs.select(kind, animate=not fresh)
+        self.build()
+        if fresh:
+            self.rise.start()
+
+    def lift(self, share):
+        self.shown_share = share
+        self.place()
+        self.update()
+
+    def place(self):
+        high = min(496, self.height() - 12)
+        down = (1 - self.shown_share) * (high + 20)
+        self.body.setGeometry(6, int(self.height() - high - 6 + down), self.width() - 12, high)
+
+    def resizeEvent(self, _):
+        self.place()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setOpacity(self.shown_share)
+        p.drawPixmap(self.rect(), self.snap)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 90 if dark() else 45))
+        p.setOpacity(1)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        solid = QColor(T["card"])
+        solid.setAlphaF(.94)
+        p.setBrush(solid)
+        p.drawRoundedRect(QRectF(self.body.geometry()), 30, 30)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if not self.body.geometry().contains(event.position().toPoint()):
+            self.hide()
+
+    # --- содержимое ---
+    def look(self, key):
+        self.peek = key
+        self.build()
+
+    def build(self):
+        rows = self.page.rows(self.kind)
+        position = self.area.horizontalScrollBar().value()
+        holder = QWidget()
+        line = QHBoxLayout(holder)
+        line.setContentsMargins(0, 2, 0, 6)
+        line.setSpacing(12)
+        line.setAlignment(Qt.AlignLeft)
+        self.cards = {}
+        for row in rows:
+            card = Card(row, self.page.state(row["key"]), row["key"] == self.peek,
+                        lambda key=row["key"]: self.look(key))
+            self.cards[row["key"]] = card
+            line.addWidget(card)
+        self.area.setWidget(holder)
+        QTimer.singleShot(0, lambda: self.settle(position))
+        while self.foot.count():
+            widget = self.foot.takeAt(0).widget()
+            if widget:
+                widget.hide()
+                widget.deleteLater()
+        self.main = None
+        row = next((r for r in rows if r["key"] == self.peek), None)
+        if self.kind == "text":
+            self.foot.addWidget(button("Своя модель (.gguf)…", "", self.page.own_model))
+        if self.kind == "voice" and hasattr(self.page, "pick_sample"):
+            self.foot.addWidget(button(self.page.sample_title(), "", self.page.pick_sample))
+        self.foot.addWidget(button("Папка моделей…", "", self.page.choose_folder))
+        self.foot.addStretch()
+        if not row:
+            self.tip.setText("")
+            return
+        state = self.page.state(row["key"])
+        if (state["have"] or state["partial"]) and not state["busy"]:
+            self.foot.addWidget(button("Удалить", "soft",
+                                       lambda key=row["key"]: self.page.remove_model(key)))
+        self.main = button("", "go", lambda key=row["key"]: self.page.act(key))
+        self.main.setMinimumWidth(220)
+        self.foot.addWidget(self.main)
+        self.sync()
+
+    def settle(self, position):
+        bar = self.area.horizontalScrollBar()
+        bar.setValue(position)
+        card = self.cards.get(self.peek)
+        if card:
+            self.area.ensureWidgetVisible(card, 20, 0)
+
+    def sync(self):
+        if not self.isVisible() or not self.main:
+            return
+        rows = self.page.rows(self.kind)
+        row = next((r for r in rows if r["key"] == self.peek), None)
+        if not row:
+            return
+        state = self.page.state(self.peek)
+        card = self.cards.get(self.peek)
+        if card:
+            card.state = state
+            card.update()
+        self.bar.setVisible(state["busy"])
+        self.bar.setValue(int(state["share"] * 1000))
+        note = state["caption"] if state["busy"] else \
+            " ".join(t for t in (row.get("tip", ""), state["fit"]) if t)
+        self.tip.setText(note)
+        self.tip.setToolTip(note + "\nОценки на карточках примерные.")
+        self.main.setText("Пауза" if state["busy"] else
+                          "✓ Выбрана" if state["have"] and state["chosen"] else
+                          "Выбрать" if state["have"] else
+                          "Продолжить" if state["partial"] else "Скачать и выбрать")
+
+
+class RoleRow(QAbstractButton):
+    """Строка в карточке ролей: название, что делает и галочка у выбранной."""
+
+    def __init__(self, title, note, on, slot):
+        super().__init__()
+        self.title, self.note, self.on = title, note, on
+        self.setFixedSize(288, 50)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setAccessibleName(f"{title}. {note}" + (". Выбрано" if on else ""))
+        self.clicked.connect(lambda _=False: slot())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(0, 1, 0, -1)
+        p.setPen(Qt.NoPen)
+        if self.on or self.underMouse() or self.hasFocus():
+            p.setBrush(tint("ac", .16) if self.on else tint("fg", .07))
+            p.drawRoundedRect(box, 14, 14)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QRectF(14, 7, 240, 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11, False))
+        note = p.fontMetrics().elidedText(self.note, Qt.ElideRight, 240)
+        p.drawText(QRectF(14, 27, 240, 16), Qt.AlignLeft | Qt.AlignVCenter, note)
+        if self.on:
+            p.setPen(QPen(QColor(T["ac"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            middle = QPointF(box.right() - 20, box.center().y())
+            p.drawLine(middle + QPointF(-5, 0), middle + QPointF(-1, 4))
+            p.drawLine(middle + QPointF(-1, 4), middle + QPointF(6, -4))
+
+
+class RolePop(QFrame):
+    """Всплывающая карточка «как отвечать»; открывается над своей кнопкой."""
+
+    def __init__(self, parent, rows):
+        """rows: (название, пояснение, выбрана ли, действие)."""
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(8, 10, 8, 8)
+        column.setSpacing(2)
+        head = QLabel("КАК ОТВЕЧАТЬ")
+        head.setStyleSheet(f"color: {T['mu']}; font-size: 10px; font-weight: 800; "
+                           "padding: 0 14px 4px; background: transparent;")
+        column.addWidget(head)
+        self.rows = []
+        for title, note, on, slot in rows:
+            row = RoleRow(title, note, on, lambda slot=slot: (self.close(), slot()))
+            self.rows.append(row)
+            column.addWidget(row)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(tint("fg", .12), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22, 22)
+
+    def over(self, anchor):
+        self.adjustSize()
+        spot = anchor.mapToGlobal(QPoint(anchor.width() - self.width(), -self.height() - 8))
+        self.move(spot)
+        self.show()

@@ -7,10 +7,11 @@ from dataclasses import replace
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import toolwork, voice
+from . import backing, model, transcribe
 from ..studio import face, sheet, text
 from ..widgets import T, Segmented, button, label, restyle
 from .icons import IconButton
@@ -24,10 +25,11 @@ def split_name(path):
     return (title.strip(), artist.strip()) if sep and title.strip() else (stem, "")
 
 
-def build(result, level, options, target, progress=lambda *_: None, cancelled=lambda: False):
+def build(result, level, options, target, progress=lambda *_: None, cancelled=lambda: False,
+          how=None):
     """Всё для одного уровня: партитура, листы, звук в файле target."""
     progress(.1, "Выстраиваю гармонию")
-    score = arrange.arrange(result, level)
+    score = arrange.arrange(result, level, **(how or {}))
     if not score.measures:
         raise toolwork.Failed("в разборе нет ни одного аккорда")
     progress(.35, "Раскладываю ноты по листам")
@@ -154,9 +156,17 @@ class ScoreView(QWidget):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.back = IconButton("back", "К разбору", self.close_view, parent=self)
-        self.levels = Segmented([(str(k), v) for k, v in arrange.LEVELS.items()], "2", 112, 38, True)
+        self.levels = Segmented([(str(k), v) for k, v in arrange.LEVELS.items()], "2", 82, 38, True)
         self.levels.setParent(self)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
+        # только для «Аккордов»: как играть правой и нужна ли педаль
+        self.how = {"repeat": True, "pedal": True}
+        self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 142, 36, True)
+        self.pedal = Segmented([("on", "С педалью"), ("off", "Без педали")], "on", 112, 36, True)
+        for name, item in (("repeat", self.repeat), ("pedal", self.pedal)):
+            item.setParent(self)
+            item.hide()
+            item.changed.connect(lambda key, name=name: self.change_how(name, key == "on"))
         self.play_btn = IconButton("play", "", self.toggle, "go", self)
         self.play_btn.setAccessibleName("Играть или пауза")
         self.time = label("")
@@ -191,9 +201,18 @@ class ScoreView(QWidget):
         names = " · ".join(x for x in (self.artist, arrange.LEVELS[level]) if x)
         return engrave.Options(title=self.title, subtitle=names)
 
+    def change_how(self, name, value):
+        if self.how[name] != value:
+            self.how[name] = value
+            self.made.pop(5, None)
+            self.choose(self.level)
+
     def choose(self, level):
         self.stop()
         self.level = level
+        self.repeat.setVisible(level == 5)
+        self.pedal.setVisible(level == 5)
+        self.arrange_rows()
         if self.levels.key() != str(level):
             self.levels.select(str(level))
         if level in self.made:
@@ -207,13 +226,21 @@ class ScoreView(QWidget):
         self.sheets.show_pages([], engrave.Options())
         token, result, options = self.token, self.result, self.options(level)
         target = os.path.join(self.page.temp.name, f"score-{self.page.number}-{token}.wav")
+        how = dict(self.how)
+
+        page = self.page
 
         def work():
             made, error = None, ""
             try:
+                if level == 4 and "heard" not in result:
+                    result["heard"] = transcribe.hear(
+                        page.audio, backing.cache(model.session(page.home, page.path)),
+                        lambda share, line: self.stepped.emit(share, line),
+                        lambda: token != self.token)
                 made = build(result, level, options, target,
                              lambda share, line: self.stepped.emit(share, line),
-                             lambda: token != self.token)
+                             lambda: token != self.token, how)
             except toolwork.Cancelled:
                 return
             except Exception as problem:
@@ -315,8 +342,17 @@ class ScoreView(QWidget):
         self.export_btn.setGeometry(w - wide, 2, wide, 44)
         self.time.setGeometry(w - wide - 128, 4, 116, 40)
         self.play_btn.setGeometry(w - wide - 192, 0, 48, 48)
-        self.scroll.setGeometry(0, 58, w, h - 58)
-        self.note.setGeometry(0, 58, w, h - 58)
+        self.arrange_rows()
+
+    def arrange_rows(self):
+        """Под шапкой листы; у «Аккордов» между ними строка настроек."""
+        top = 58
+        if self.level == 5:
+            self.repeat.move(0, top)
+            self.pedal.move(self.repeat.width() + 12, top)
+            top += 48
+        self.scroll.setGeometry(0, top, self.width(), self.height() - top)
+        self.note.setGeometry(0, top, self.width(), self.height() - top)
         self.note.raise_()
 
     def paintEvent(self, _):
@@ -367,11 +403,11 @@ class ExportDialog(QDialog):
         self.title.setAccessibleName("Название")
         self.author.setAccessibleName("Подпись под названием")
         self.levels = {}
-        levels = QHBoxLayout()
-        for key, name in arrange.LEVELS.items():
+        levels = QGridLayout()
+        for n, (key, name) in enumerate(arrange.LEVELS.items()):
             item = button(name, "tabon" if key == view.level else "tab", lambda key=key: self.flip(key))
             self.levels[key] = (item, key == view.level)
-            levels.addWidget(item)
+            levels.addWidget(item, n // 2, n % 2)
         self.size = Segmented([("small", "Мелко"), ("normal", "Обычно"), ("large", "Крупно")],
                               "normal", 90, 32, True)
         self.turn = Segmented([("tall", "Книжная"), ("wide", "Альбомная")], "tall", 135, 32, True)
@@ -390,7 +426,7 @@ class ExportDialog(QDialog):
             head.setStyleSheet(f"color: {T['mu']}; font-size: 10px; font-weight: 800;")
             side.addSpacing(6)
             side.addWidget(head)
-            side.addLayout(item) if isinstance(item, QHBoxLayout) else side.addWidget(item)
+            side.addLayout(item) if isinstance(item, QGridLayout) else side.addWidget(item)
         side.addSpacing(8)
         for item in (self.chords, self.sections, self.numbers):
             side.addWidget(item)
@@ -442,8 +478,10 @@ class ExportDialog(QDialog):
     def layouts(self):
         parts = []
         for level in self.chosen():
+            if level == 4 and "heard" not in self.view.result:
+                raise toolwork.Failed("сначала открой уровень «По записи»")
             if level not in self.scores:
-                self.scores[level] = arrange.arrange(self.view.result, level)
+                self.scores[level] = arrange.arrange(self.view.result, level, **self.view.how)
             options = self.options(level)
             per_line = 0
             if options.landscape:

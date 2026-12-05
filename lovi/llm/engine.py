@@ -133,10 +133,15 @@ class Server:
             self.log.close()
             self.log = None
 
-    def chat(self, messages, think, on_piece, cancelled, temperature=.7):
-        """Ответ по кусочкам: on_piece(рассуждение, текст). Возвращает (текст, токенов/с)."""
-        body = {"messages": trim(messages), "stream": True, "temperature": temperature,
+    def chat(self, messages, think, on_piece, cancelled, temperature=.7, tools=None):
+        """Ответ по кусочкам: on_piece(рассуждение, текст). Возвращает (текст, токенов/с).
+
+        Вызовы инструментов, о которых попросила модель, остаются в self.calls."""
+        self.calls, wanted = [], {}
+        body = {"messages": trim(messages, CONTEXT if tools else CONTEXT * 2), "stream": True, "temperature": temperature,
                 "max_tokens": 4096, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+        if tools:
+            body["tools"] = tools
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/v1/chat/completions",
             json.dumps(body).encode("utf-8"),
@@ -158,6 +163,11 @@ class Server:
                         raise Failed(str(packet["error"].get("message", "ошибка движка")))
                     choices = packet.get("choices") or []
                     delta = choices[0].get("delta", {}) if choices else {}
+                    for call in delta.get("tool_calls") or []:  # приходит по кусочкам
+                        one = wanted.setdefault(call.get("index", 0), ["", ""])
+                        part = call.get("function") or {}
+                        one[0] += part.get("name") or ""
+                        one[1] += part.get("arguments") or ""
                     thought = delta.get("reasoning_content") or ""
                     piece = delta.get("content") or ""
                     if thought or piece:
@@ -175,5 +185,11 @@ class Server:
             raise Failed(str(message)) from error
         except (OSError, ValueError) as error:
             raise Failed("движок остановился. Попробуй ещё раз или возьми модель поменьше") from error
+        for _, (name, raw) in sorted(wanted.items()):
+            try:
+                args = json.loads(raw or "{}")
+            except ValueError:
+                args = {}
+            self.calls.append((name, args if isinstance(args, dict) else {}))
         spent = time.monotonic() - began if began else 0
         return "".join(text), (count / spent if spent > .5 else 0)

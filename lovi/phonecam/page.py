@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QUrl, QVariantAnimation
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
@@ -12,9 +12,9 @@ from ..editor.controls import Ticks
 from ..parts import font
 from ..screenrec.tiles import Tile
 from ..studio import FullPage, drop_menu
-from ..touchpad.page import Code, Phone, Switch
+from ..touchpad.page import Code, Switch
 from ..widgets import T, button
-from . import audio, cert, server
+from . import audio, cert, guide, server, stage
 
 LOCAL = {"mirror": False, "turn": 0, "gain": 10, "buffer": "low", "device": None}
 CABLE_URL = ("https://existential.audio/blackhole/" if sys.platform == "darwin"
@@ -69,7 +69,7 @@ class Screen(QWidget):
         self.phone, self.image, self.chip, self.level, self.sound_only = phone, None, "", 0.0, False
         self.live = False
         phone.setParent(self)
-        self.setMinimumSize(360, 360)
+        self.setMinimumSize(300, 200)
 
     def resizeEvent(self, _):
         self.phone.setGeometry(self.rect().adjusted(8, 8, -8, -8))
@@ -131,7 +131,7 @@ class CameraWindow(QWidget):
 
 
 class Seg(QWidget):
-    """Сегменты на общей дорожке."""
+    """Сегменты на общей дорожке; тёмный ползунок переезжает к выбранному."""
 
     def __init__(self, options, current, pick):
         super().__init__()
@@ -139,17 +139,53 @@ class Seg(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(0)
-        self.tiles = {}
+        self.tiles, self.chosen = {}, None
+        self.thumb, self.start = QRectF(), QRectF()
+        self.move_to = QVariantAnimation(self)
+        self.move_to.setDuration(300)
+        self.move_to.setStartValue(0.0)
+        self.move_to.setEndValue(1.0)
+        self.move_to.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_to.valueChanged.connect(self.slide)
         for key, name in options:
-            tile = Tile("seg", name, lambda key=key: pick(key))
+            tile = Tile("slide", name, lambda key=key: pick(key))
             tile.setFixedHeight(30)
             row.addWidget(tile, len(name) + 4)
             self.tiles[key] = tile
         self.show_value(current)
 
+    def target(self):
+        tile = self.tiles.get(self.chosen)
+        return QRectF(tile.geometry()) if tile else QRectF()
+
+    def slide(self, share):
+        to, was = self.target(), self.start
+        self.thumb = QRectF(was.x() + (to.x() - was.x()) * share, to.y(),
+                            was.width() + (to.width() - was.width()) * share, to.height())
+        self.update()
+
     def show_value(self, current):
+        if current == self.chosen:
+            return
+        self.chosen = current
         for key, tile in self.tiles.items():
             tile.set_on(key == current)
+        self.move_to.stop()
+        if self.isVisible() and not self.thumb.isEmpty():
+            self.start = QRectF(self.thumb)
+            self.move_to.start()
+        else:
+            self.thumb = self.target()
+            self.update()
+
+    def resizeEvent(self, _):
+        self.move_to.stop()
+        self.layout().activate()
+        self.thumb = self.target()
+
+    def showEvent(self, _):
+        self.layout().activate()
+        self.thumb = self.target()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -157,10 +193,13 @@ class Seg(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["bg"]))
         p.drawRoundedRect(QRectF(self.rect()), 18, 18)
+        if not self.thumb.isEmpty():
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(self.thumb, 15, 15)
 
 
 class PhoneCamPage(FullPage):
-    key, title, empty = "webcam", "LOVI Камера · ALFA", ""
+    key, title, empty = "webcam", "LOVI Камера · BETA", ""
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):
@@ -203,8 +242,10 @@ class PhoneCamPage(FullPage):
         column = QVBoxLayout(left)
         column.setContentsMargins(14, 14, 14, 14)
         column.setSpacing(6)
+        self.steps = stage.Steps()
+        column.addWidget(self.steps)
         self.code = Code()
-        self.phone = Phone(self.code)
+        self.phone = stage.BigPhone(self.code)
         self.screen_ = Screen(self.phone)
         column.addWidget(self.screen_, 1)
         self.state = self.label("", "head")
@@ -213,6 +254,8 @@ class PhoneCamPage(FullPage):
         self.hint.setAlignment(Qt.AlignCenter)
         column.addWidget(self.state)
         column.addWidget(self.hint)
+        self.help_btn = button("Телефон ругается на сайт? Покажу, что нажать", "chip", self.open_guide)
+        column.addWidget(self.help_btn, 0, Qt.AlignHCenter)
         self.ask_row = QWidget()
         row = QHBoxLayout(self.ask_row)
         row.setContentsMargins(0, 0, 0, 0)
@@ -303,15 +346,14 @@ class PhoneCamPage(FullPage):
                                 lambda: QDesktopServices.openUrl(QUrl(CABLE_URL))))
         column.addWidget(self.label(
             "Как веб-камера: «Окно камеры» → в OBS «Захват окна» → «Запустить виртуальную камеру»."))
-        column.addWidget(self.label(
-            "Телефон один раз предупредит о сертификате: «Подробнее → всё равно открыть». "
-            "Это самодельный сертификат твоего же компьютера."))
+        column.addWidget(button("Предупреждение на телефоне", "chip", self.open_guide))
         self.firewall_btn = button("Открыть доступ в брандмауэре", "chip", self.firewall)
         self.firewall_btn.setVisible(sys.platform == "win32")
         column.addWidget(self.firewall_btn)
         column.addStretch()
         scroll.setWidget(right)
         pair.addWidget(scroll)
+        self.guide = guide.Guide(self, self.guide_seen)
         self.paint_style()
 
     def paint_style(self):
@@ -323,10 +365,12 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
     def retheme(self):
         super().retheme()
         self.paint_style()
+        self.guide.paint_style()
         self.sync()
 
     def layout_page(self, area):
         self.body_widget.setGeometry(area)
+        self.guide.place(area)
 
     def status(self):
         return "Телефон вместо веб-камеры и микрофона"
@@ -336,6 +380,18 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         if self.hub is None and not self.problem:
             self.start()
         self.sync()
+        # в первый раз плашка открывается сама, дальше только по кнопке
+        if self.hub and not self.hub.active and not self.box.host.settings.get("phonecam_guide"):
+            QTimer.singleShot(250, self.open_guide)
+
+    def open_guide(self):
+        if not self.guide.isVisible():
+            self.guide.place(self.body_widget.geometry())
+            self.guide.open(self.ip)
+
+    def guide_seen(self):
+        self.box.host.settings["phonecam_guide"] = True
+        store.save_settings(self.box.host.settings)
 
     # --- сервер -----------------------------------------------------------------------
     def start(self):
@@ -421,8 +477,15 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.screen_.sound_only = self.settings["mode"] == "audio"
         self.phone.setVisible(not active)
         self.phone.show_mode("off" if not hub else "ask" if asking else "on" if active else "wait")
-        self.code.setVisible(bool(hub) and not active)
+        self.code.setVisible(bool(hub) and not active and not asking)
+        self.steps.setVisible(bool(hub) and not active)
+        self.steps.show_mode(self.phone.mode)
         self.ask_row.setVisible(bool(asking))
+        compact = self.height() < 700      # невысокое окно: место нужнее телефону
+        self.help_btn.setVisible(bool(hub) and not active and not asking and not compact)
+        self.hint.setVisible(bool(self.hint.text()) and not compact)
+        if (asking or active) and self.guide.isVisible():  # телефон дошёл: плашка не нужна
+            self.guide.dismiss()
         for item in (self.window_btn, self.shot_btn, self.kick_btn):
             item.setVisible(bool(active))
         self.address_btn.setVisible(bool(hub) and not active)

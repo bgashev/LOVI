@@ -14,9 +14,10 @@ from pathlib import Path
 
 from ..store import data_dir
 from ..toolwork import Cancelled, Failed
-from . import catalog, media
+from . import catalog, fetch, media
 
 HOST = "https://huggingface.co"
+BIG = 48 << 20  # крупнее этого качаем несколькими соединениями
 FALLBACK = ("Q4_K_M", "Q4_0", "MXFP4", "Q8_0")
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
 
@@ -30,10 +31,10 @@ def default_folder() -> Path:
     return data_dir() / "llm"
 
 
-def _open(url, start=0, timeout=60):
+def _open(url, start=0, timeout=60, end=0):
     headers = {"User-Agent": "LOVI-Studio"}
-    if start:
-        headers["Range"] = f"bytes={start}-"
+    if start or end:
+        headers["Range"] = f"bytes={start}-{end - 1 if end else ''}"
     context = None
     if url.startswith("https:"):
         try:
@@ -148,7 +149,8 @@ class Store:
         place = self.place(key)
         if not place.is_dir():
             return 0
-        return sum(f.stat().st_size for f in place.iterdir()
+        return sum(fetch.kept(f) if f.suffix == ".part" else f.stat().st_size
+                   for f in place.iterdir()
                    if f.suffix in (".part", ".gguf", ".safetensors"))
 
     def size(self, key) -> int:
@@ -188,16 +190,46 @@ class Store:
                 raise Failed("архив повреждён, скачай ещё раз") from error
             archive.unlink()
             names = [(f.relative_to(place).as_posix(), f.stat().st_size)
-                     for f in sorted(place.rglob("*.onnx*")) + sorted(place.rglob("tokens.txt"))]
+                     for mask in ("*.onnx*", "tokens.txt", "tts.json", "*.bin")
+                     for f in sorted(place.rglob(mask))]
         (place / "model.json").write_text(json.dumps(
             {"repo": model.get("repo", ""), "files": names}, ensure_ascii=False),
             encoding="utf-8")
         return self.path(key)
 
+    def _fetch_parallel(self, url, target, part, size, digest, done, total, progress,
+                        cancelled):
+        def report(got, speed):
+            all_got = done + got
+            text = f"{all_got / 1e9:.2f} из {total / 1e9:.2f} ГБ"
+            progress(min(1.0, all_got / total),
+                     text + (f" · {fetch.speed_text(speed)}" if speed > 0 else ""))
+
+        if not fetch.parallel(lambda a, b: _open(url, a, end=b), part, size, report, cancelled):
+            return False  # сервер не отдаёт куски
+        if digest:
+            progress(min(1.0, (done + size) / total), "Проверяю скачанное")
+            check = hashlib.sha256()
+            with open(part, "rb") as file:
+                for chunk in iter(lambda: file.read(1 << 22), b""):
+                    if cancelled():
+                        raise Cancelled()
+                    check.update(chunk)
+        fetch.plan_path(part).unlink(missing_ok=True)
+        if part.stat().st_size != size or (digest and check.hexdigest() != digest):
+            part.unlink(missing_ok=True)
+            raise Failed("файл повреждён при скачивании, удалил его. Скачай ещё раз")
+        part.replace(target)
+        return True
+
     def _fetch(self, url, target, size, digest, done, total, progress, cancelled):
         part = target.with_name(target.name + ".part")
         check = hashlib.sha256()
         start = 0
+        if size > BIG or fetch.plan_path(part).exists():
+            if self._fetch_parallel(url, target, part, size, digest, done, total, progress,
+                                    cancelled):
+                return
         if part.is_file() and part.stat().st_size <= size:
             progress(done / total, "Проверяю скачанное")
             with open(part, "rb") as old:

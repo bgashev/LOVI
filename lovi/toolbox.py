@@ -8,8 +8,8 @@ import time
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                            QPixmap, QShortcut)
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
@@ -18,7 +18,7 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .parts import ActButton, font
-from .pinsheet import FULL as PIN_FULL, Drop as PinDrop, PinSheet
+from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
@@ -40,21 +40,21 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
-         ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
+         ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
-         ("llm", "LOVI AI", "Свой чат · ALFA", "tool.llm"),
-         ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
-         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · ALFA", "tool.webcam"),
-         ("disk", "LOVI Память", "Что занимает диск · ALFA", "tool.disk"),
+         ("llm", "LOVI AI", "Свой чат · BETA", "tool.llm"),
+         ("touchpad", "LOVI TouchPad", "Мышь в телефоне · BETA", "tool.touchpad"),
+         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · BETA", "tool.webcam"),
+         ("disk", "LOVI Память", "Что занимает диск · BETA", "tool.disk"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
          ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
          ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"),
-         ("viewphoto", "LOVI Фото", "Просмотр · ALFA", "tool.view_photo"),
-         ("viewplayer", "LOVI Плеер", "Видео и звук · ALFA", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Читать и править · ALFA", "tool.view_pdf"),
-         ("viewcdr", "LOVI CDR", "Макеты · ALFA", "tool.view_cdr"),
-         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · ALFA", "tool.view_archive"),
-         ("viewtorrent", "LOVI Торрент", "Загрузки · ALFA", "tool.view_torrent"))
+         ("viewphoto", "LOVI Фото", "Просмотр · BETA", "tool.view_photo"),
+         ("viewplayer", "LOVI Плеер", "Видео и звук · BETA", "tool.view_player"),
+         ("viewpdf", "LOVI PDF", "Читать и править · BETA", "tool.view_pdf"),
+         ("viewcdr", "LOVI CDR", "Макеты · BETA", "tool.view_cdr"),
+         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · BETA", "tool.view_archive"),
+         ("viewtorrent", "LOVI Торрент", "Загрузки · BETA", "tool.view_torrent"))
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
@@ -1056,130 +1056,6 @@ class VideoTrim(Trimmer):
             p.setFont(font(11))
             p.setPen(QColor(T["on"]))
             p.drawText(badge, Qt.AlignCenter, word)
-
-
-class AudioTrim(Trimmer):
-    key, title, empty = "audio", "Обрезать звук", "Брось сюда песню или запись"
-
-    def __init__(self, box):
-        super().__init__(box)
-        self.mode = Segmented((("copy", "Как есть"), ("fade", "Плавные края")), "copy",
-                              124, 32, True)
-        self.mode.setParent(self)
-        self.mode.changed.connect(lambda _: (self.hush(), self.fresh()))
-        self.player = Player()
-        self.listen = button("▶  Прослушать", "soft", self.toggle_play)
-        self.listen.setParent(self)
-        self.listen.setFixedSize(150, 32)
-        self.listen.setToolTip("Проиграть выбранный кусок (пробел)")
-        self.token, self.started, self.span_played = 0, 0.0, (0.0, 0.0)
-        self.temp = None
-        self.ticker = QTimer(self)
-        self.ticker.timeout.connect(self.tick_play)
-        self.loader.sound.connect(self.on_sound)
-        self.refresh()
-
-    def controls(self):
-        return [self.mode, self.listen]
-
-    # --- прослушивание ---
-    def playing(self):
-        return self.listen.text() != "▶  Прослушать"
-
-    def toggle_play(self):
-        if self.playing():
-            self.hush()
-            return
-        if not self.loaded() or self.work.running:
-            return
-        if not self.player.available():
-            self.box.say("На этом компьютере нечем проиграть звук")
-            return
-        self.token += 1
-        token, loader = self.token, self.loader
-        path, a, b, fade = self.path, self.line.a, self.line.b, self.mode.key() == "fade"
-        if not self.temp:
-            self.temp = tempfile.TemporaryDirectory(prefix="lovi-listen-")
-        target = os.path.join(self.temp.name, f"{token}.wav")
-        self.span_played = (a, b)
-        self.listen.setText("■  Готовлю…")
-
-        def load():
-            try:
-                toolwork.preview(path, a, b, target, fade)
-                loader.sound.emit(token, target, "")
-            except Exception as problem:
-                loader.sound.emit(token, "", str(problem))
-
-        threading.Thread(target=load, daemon=True).start()
-
-    def on_sound(self, token, path, error):
-        if token != self.token or not self.playing():
-            return
-        if error:
-            self.hush()
-            self.box.say(error[:1].upper() + error[1:])
-            return
-        self.player.play(path)
-        self.started = time.monotonic()
-        self.listen.setText("■  Стоп")
-        self.ticker.start(30)
-
-    def tick_play(self):
-        a, b = self.span_played
-        now = a + time.monotonic() - self.started
-        if now >= b:
-            self.hush()
-            return
-        self.line.head = now
-        self.line.update()
-
-    def hush(self):
-        if not self.playing():
-            return
-        self.token += 1
-        self.ticker.stop()
-        self.player.stop()
-        self.listen.setText("▶  Прослушать")
-        self.line.head = None
-        self.line.update()
-
-    def moved(self, end):
-        self.hush()
-        super().moved(end)
-
-    def forget(self):
-        self.hush()
-        super().forget()
-
-    def lock(self, on):
-        if on:
-            self.hush()
-        super().lock(on)
-
-    def hideEvent(self, event):
-        self.hush()
-        super().hideEvent(event)
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Space and self.loaded():
-            self.toggle_play()
-            return
-        super().keyPressEvent(event)
-
-    def options(self):
-        return False, self.mode.key() == "fade"
-
-    def status(self):
-        if not self.loaded():
-            return "Рингтон, припев, кусок интервью"
-        return f"{os.path.basename(self.path)} · стрелки двигают границу по 0,1 с"
-
-    def layout_body(self, area):
-        tall = min(area.height() - 56, 230)
-        top = area.top() + max((area.height() - tall - 48) // 2, 0)
-        self.line.setGeometry(area.left(), top, area.width(), tall)
-        self.place_row(top + tall + 14, area)
 
 
 # --- удаление фона ----------------------------------------------------------------
@@ -2524,7 +2400,7 @@ class VoiceSplit(Page):
         super().hideEvent(event)
 
 
-PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim, "audio": AudioTrim,
+PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
@@ -2568,7 +2444,8 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"),
+        "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
@@ -2734,7 +2611,7 @@ class Toolbox(QWidget):
         if on:
             self.waiting = []
             self.picking = list(self.host.pins())
-            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.message = PIN_HINT
             self.pin_sheet.show_group(0)
         else:
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
@@ -2756,7 +2633,7 @@ class Toolbox(QWidget):
         elif len(self.picking) < 3:
             self.picking.append(key)
             added = True
-            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.message = PIN_HINT
         else:
             self.message = PIN_FULL
             return self.show_pins()
@@ -2787,6 +2664,16 @@ class Toolbox(QWidget):
         """Прошлую каплю не ждём: сразу на место."""
         if self.pin_drop:
             self.pin_drop.finish()
+
+    def reorder_pins(self, keys):
+        """Свои три перетащили местами прямо в капсуле."""
+        if self.picking is None:
+            return
+        self.picking = [key for key in keys if key]
+        if len(self.picking) == 3:
+            self.host.set_pins(self.picking)
+        self.message = PIN_HINT
+        self.show_pins()
 
     def show_pins(self):
         if self.picking is None:
@@ -2878,7 +2765,7 @@ class Toolbox(QWidget):
             fit = paths if self.page.key in ("llm", "disk") else \
                 [p for p in paths if suits(self.page.key, p)]  # ИИ сам скажет, что не текст
             if fit:
-                if not self.page.work.running:
+                if not self.page.work.running or self.page.key == "llm":
                     self.page.add(fit)
                 else:
                     self.say("Дождись, пока закончу")
@@ -2924,9 +2811,33 @@ class Toolbox(QWidget):
         if text:
             if self.page:
                 self.host.notice(text)
+                self.toast(text)
             else:
                 self.quiet.start(5000)
         self.update()
+
+    def toast(self, text):
+        """Сообщение поверх открытого инструмента: строка главного окна под ним не видна."""
+        page = self.page
+        note = getattr(page, "toast_label", None)
+        if note is None:
+            note = page.toast_label = QLabel(page)
+            note.setWordWrap(True)
+            note.setAlignment(Qt.AlignCenter)
+            note.setAttribute(Qt.WA_TransparentForMouseEvents)
+            note.timer = QTimer(note)
+            note.timer.setSingleShot(True)
+            note.timer.timeout.connect(note.hide)
+        note.setStyleSheet(f"background: {T['fg']}; color: {T['bg']}; border-radius: 16px; "
+                           "padding: 9px 18px; font-size: 13px; font-weight: 700;")
+        note.setText(text)
+        wide = min(520, page.width() - 80)
+        note.setFixedWidth(wide)
+        note.adjustSize()
+        note.move((page.width() - wide) // 2, 112)
+        note.show()
+        note.raise_()
+        note.timer.start(5000)
 
     # --- работа ---
     def working(self):

@@ -1,7 +1,6 @@
-"""Три нейросети увеличения и аккуратная обработка по плиткам без швов."""
+"""Нейросети увеличения и аккуратная обработка по плиткам без швов."""
 import os
 import threading
-import urllib.request
 
 import numpy as np
 
@@ -10,7 +9,8 @@ from . import onnxbuild
 
 _RELEASE = "https://github.com/xinntao/Real-ESRGAN/releases/download/"
 _PHHOFM = "https://github.com/Phhofm/models/releases/download/"  # Philip Hofmann, CC BY 4.0
-SCALE = 4  # все сети увеличивают вчетверо; ×2 получается уменьшением результата
+_HF = "https://huggingface.co/"
+SCALE = 4  # все сети увеличивают вчетверо; ×2 получается уменьшением, ×8 — двумя проходами
 LIMIT = 120_000_000  # больше стольких пикселей на выходе не делаем: не хватит памяти
 
 MODELS = {
@@ -46,7 +46,20 @@ MODELS = {
         credit="4xNomos8kSC · CC BY 4.0", build=onnxbuild.esrgan, tile=160,
         url=_PHHOFM + "4xNomos8kSC/4xNomos8kSC.pth", name="4xNomos8kSC",
         size=67076350, sha="d73b89267320411c7eb0ec7ab56ab17f1044f2408fed211588cee845bee48407"),
+    "hat": dict(
+        title="HAT: самая детальная", note="резко и подробно · самая медленная", group="max",
+        credit="Real-HAT-GAN sharper · Apache 2.0", build=None, tile=192, square=True,
+        url=_HF + "MahoCommerce/Real_HAT_GAN_sharper-ONNX/resolve/main/onnx/model.onnx",
+        name="Real_HAT_GAN_sharper", size=161105121,
+        sha="b3df277d8f68cf440eca120d39aa659fb08e2537a22d368646e79acfc2062db6"),
+    "swin": dict(
+        title="Swin2SR: бережная", note="без выдуманной фактуры · тяжёлая", group="max",
+        credit="Swin2SR real-world · Apache 2.0", build=None, tile=128, square=True,
+        url=_HF + "Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/main/onnx/model.onnx",
+        name="swin2SR_realworld_x4", size=52772645,
+        sha="f496dc73dcc01d778b1a12eb4c4038d6b27cd1c0b5bcd4258455ed6d7816c835"),
 }
+FACTORS = (2, 4, 8)
 OVERLAP = 12
 _lock = threading.Lock()
 _open = {}  # одна открытая сеть: переключение моделей не копит память
@@ -152,16 +165,30 @@ def run_net(key):
     return lambda piece: net.run(None, {name: piece})[0]
 
 
+def plan(size, factor):
+    """Что пропускать через сеть: ×8 — это ×4 по картинке, увеличенной первым проходом вдвое."""
+    wide, high = size
+    return [(wide, high), (wide * 2, high * 2)] if factor == 8 else [(wide, high)]
+
+
 def upscale(image, key, factor, progress=lambda *_: None, cancelled=lambda: False):
-    """PIL-картинка → увеличенная в factor раз (2 или 4). Прозрачность сохраняется."""
+    """PIL-картинка → увеличенная в factor раз (2, 4 или 8). Прозрачность сохраняется."""
     from PIL import Image
     if image.width * image.height * factor * factor > LIMIT or \
             image.width * image.height * SCALE * SCALE > LIMIT * 2:
         raise toolwork.Failed("картинка слишком большая для такого увеличения")
     alpha = image.getchannel("A") if "A" in image.getbands() else None
     rgb = np.asarray(image.convert("RGB"))
-    made = Image.fromarray(enlarge(rgb, run_net(key), MODELS[key]["tile"], progress, cancelled,
-                                   square=MODELS[key].get("square", False)))
+    run, tile = run_net(key), MODELS[key]["tile"]
+    square = MODELS[key].get("square", False)
+    first = .2 if factor == 8 else 1.0  # второй проход идёт по вчетверо большей площади
+    made = Image.fromarray(enlarge(rgb, run, tile, lambda s: progress(s * first), cancelled,
+                                   square=square))
+    if factor == 8:
+        half = made.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+        made = Image.fromarray(enlarge(np.asarray(half), run, tile,
+                                       lambda s: progress(first + s * (1 - first)), cancelled,
+                                       square=square))
     size = (image.width * factor, image.height * factor)
     if made.size != size:
         made = made.resize(size, Image.LANCZOS)

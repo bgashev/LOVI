@@ -2,20 +2,57 @@
 import os
 import threading
 
-from PySide6.QtCore import QByteArray, Qt, Signal
-from PySide6.QtGui import QImage, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtCore import QBuffer, QByteArray, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout
 
 from ..store import data_dir
-from ..widgets import label
-from . import cdrfile
+from ..widgets import button, label
+from . import cdrfile, corel
 from .base import ViewerWindow
 from .photo import Canvas
+
+
+SIDE = 3600  # длинная сторона листа в чётком виде, пикселей
+
+
+def _load_into_memory(document, path):
+    """PDF читается из памяти: открытый файл Windows не даст ни удалить, ни переписать."""
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return
+    buffer = QBuffer(document)
+    buffer.setData(QByteArray(data))
+    buffer.open(QBuffer.ReadOnly)
+    document.load(buffer)
+
+
+def render_page(document, page):
+    """Лист PDF в картинку на белом."""
+    size = document.pagePointSize(page)
+    longest = max(size.width(), size.height())
+    if longest <= 0:
+        return QImage()
+    scale = SIDE / longest
+    drawn = document.render(page, QSize(max(1, round(size.width() * scale)),
+                                        max(1, round(size.height() * scale))))
+    if drawn.isNull():
+        return drawn
+    sheet = QImage(drawn.size(), QImage.Format_RGB32)
+    sheet.fill(QColor("white"))
+    painter = QPainter(sheet)
+    painter.drawImage(0, 0, drawn)
+    painter.end()
+    return sheet
 
 
 class Viewer(ViewerWindow):
     kind = "cdr"
     ready = Signal(str, object, str)
+    rendered = Signal(str, str, str)  # файл, PDF, что пошло не так ("busy" | "failed" | "")
 
     def __init__(self, host=None):
         super().__init__(host)
@@ -24,9 +61,21 @@ class Viewer(ViewerWindow):
         self.root.addWidget(self.canvas, 1)
         self.info = label("", "muted")
         self.info.setAlignment(Qt.AlignCenter)
-        self.info.setFixedHeight(26)
-        self.root.addWidget(self.info)
+        self.info.setFixedHeight(28)
+        self.info.setMinimumWidth(40)
+        self.sharpen = button("Чёткий вид", "acc", lambda: self.make_sharp(True))
+        self.sharpen.setFocusPolicy(Qt.NoFocus)
+        self.sharpen.setStyleSheet("min-height: 28px; max-height: 28px; border-radius: 14px; "
+                                   "padding: 0 14px;")
+        self.sharpen.hide()
+        foot = QHBoxLayout()
+        foot.setContentsMargins(14, 2, 14, 8)
+        foot.addWidget(self.info, 1)
+        foot.addWidget(self.sharpen)
+        self.root.addLayout(foot)
         self.images, self.page, self.about = [], 0, ""
+        self.document, self.state = None, ""  # PDF чёткого вида; "", "wait", "busy", "failed"
+        self.rendered.connect(self.show_sharp)
         self.action("prev", "Лист назад", "←", lambda: self.turn_page(-1))
         self.action("next", "Лист вперёд", "→", lambda: self.turn_page(1))
         self.action("zoom_out", "Дальше", "−", lambda: self.canvas.set_zoom(self.canvas.scale() / 1.25))
@@ -50,6 +99,8 @@ class Viewer(ViewerWindow):
     def load(self, path):
         self.opened(path)
         self.images, self.page, self.about = [], 0, ""
+        self.document, self.state = None, ""
+        self.sharpen.hide()
         self.canvas.note = "Открываю…"
         self.canvas.set(QImage())
         self.info.setText("")
@@ -86,21 +137,83 @@ class Viewer(ViewerWindow):
             self.canvas.set(images[0])
         self.update_info()
         self.canvas.update()
+        if images is not None and corel.available():
+            self.make_sharp()
+
+    def make_sharp(self, force=False):
+        path = self.path
+        if not path or self.state == "wait" or self.document is not None:
+            return
+        self.state = "wait"
+        self.sharpen.hide()
+        if not self.images:
+            self.canvas.note = "Открываю через CorelDRAW…"
+            self.canvas.update()
+        self.update_info()
+        folder = os.path.join(str(data_dir()), "cdr-preview", "sharp")
+
+        def work():
+            pdf, wrong = "", ""
+            try:
+                pdf = corel.export(path, folder, force, wanted=lambda: self.path == path)
+            except corel.Busy:
+                wrong = "busy"
+            except OSError:
+                wrong = "failed"
+            try:
+                self.rendered.emit(path, pdf, wrong)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_sharp(self, path, pdf, wrong):
+        if path != self.path:
+            return
+        document, first = None, QImage()
+        if pdf:
+            document = QPdfDocument(self)
+            _load_into_memory(document, pdf)
+            if document.pageCount() > 0:
+                first = render_page(document, 0)
+        if first.isNull():
+            self.state = wrong or "failed"
+            self.sharpen.show()
+            if not self.images:
+                self.canvas.note = ("Нажми «Чёткий вид», чтобы открыть через CorelDRAW"
+                                    if self.state == "busy" else "CorelDRAW не смог отдать макет")
+        else:
+            self.document, self.state, self.canvas.note = document, "", ""
+            self.images = [first] + [None] * (document.pageCount() - 1)
+            self.page = 0
+            self.canvas.set(first)
+        self.update_info()
+        self.canvas.update()
+
+    def sheet(self, number):
+        """Картинка листа; в чётком виде рисуется при первом заходе."""
+        if self.images[number] is None:
+            self.images[number] = render_page(self.document, number)
+        return self.images[number]
 
     def turn_page(self, by):
         if len(self.images) > 1:
             self.page = (self.page + by) % len(self.images)
-            self.canvas.set(self.images[self.page])
+            self.canvas.set(self.sheet(self.page))
         else:
             self.step(by)  # лист один: листаем файлы папки
 
     def update_info(self):
+        tail = {"wait": " · делаю чёткий вид в CorelDRAW…",
+                "busy": " · CorelDRAW открыт",
+                "failed": " · чёткий вид не получился"}.get(self.state, "")
         if not self.images:
-            return self.info.setText(self.about)
+            return self.info.setText(self.about + tail)
         image = self.images[self.page]
         pages = f"лист {self.page + 1} из {len(self.images)} · " if len(self.images) > 1 else ""
-        self.info.setText(f"{pages}{self.about} · превью {image.width()} × {image.height()} · "
-                          f"{round(self.canvas.scale() * 100)}%")
+        what = "чёткий вид" if self.document is not None else "эскиз из файла"
+        self.info.setText(f"{pages}{self.about} · {what} {image.width()} × {image.height()} · "
+                          f"{round(self.canvas.scale() * 100)}%{tail}")
 
     def preview_file(self):
         """Текущий лист как PNG для инструментов LOVI."""
@@ -138,6 +251,6 @@ class Viewer(ViewerWindow):
         if not self.images:
             return []
         return [("Превью в «Растр в вектор»", lambda: self.send("vector")),
-                ("Превью увеличить без мыла", lambda: self.send("upscale")),
+                ("Увеличить превью", lambda: self.send("upscale")),
                 ("Превью в фоторедактор", lambda: self.send("photo")),
                 ("Скопировать картинку", self.copy), ("Сохранить PNG…", self.export)]

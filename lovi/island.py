@@ -126,6 +126,8 @@ class Spring:
 class Island(QWidget):
     picked = Signal(int)
     edit = Signal()
+    reordered = Signal(list)  # свои три перетащили: новый порядок
+    drag = None  # место, которое сейчас тащат (только пока выбирают)
     editing = False
     waiting = -1  # место, куда ещё летит капля: пока пустое
     muted = False  # открыт большой инструмент: капсула не должна ему мешать
@@ -148,6 +150,8 @@ class Island(QWidget):
         self.hover_at, self.hover_on = Spring(0, 600, 48), Spring()
         self.press = Spring(0, 700, 24)
         self.glows = [Spring() for _ in NAMES]  # подсветка под курсором
+        self.shifts = [Spring(0, 520, 40) for _ in range(TOOLS)]  # соседи уступают место
+        self.grip = self.drag_x = 0.0
         for spring, value in zip((self.left, self.right), self.slot_edges(self.current)):
             spring.snap(value)
         self.frames = QTimer(self)
@@ -189,7 +193,7 @@ class Island(QWidget):
 
     def springs(self):
         return (self.spread, self.hunter, self.left, self.right, self.hover_at,
-                self.hover_on, self.press, *self.glows)
+                self.hover_on, self.press, *self.glows, *self.shifts)
 
     def run(self):
         if not self.frames.isActive():
@@ -227,6 +231,7 @@ class Island(QWidget):
             self.shake.start(33)
             self.set_open(True)
         else:
+            self.drop()
             self.shake.stop()
             self.closer.start(CHOSEN)
         self.update()
@@ -381,9 +386,52 @@ class Island(QWidget):
     def enterEvent(self, _):
         self.cool = False
 
+    # --- перетаскивание своих трёх ----------------------------------------
+    def carry(self, x):
+        """Пункт едет за курсором; перейдя середину соседа, меняется с ним местами."""
+        filled = sum(1 for key in self.keys[:TOOLS] if key)  # пустые места стоят в конце
+        half = self.widths[self.drag] / 2
+        first, last = self.item_rect(0), self.item_rect(filled - 1)
+        self.drag_x = min(max(x - self.grip, first.left() + half), last.right() - half)
+        while self.drag > 0 and self.drag_x - self.widths[self.drag] / 2 < \
+                self.item_rect(self.drag - 1).center().x():
+            self.swap(self.drag - 1)
+        while self.drag < filled - 1 and self.drag_x + self.widths[self.drag] / 2 > \
+                self.item_rect(self.drag + 1).center().x():
+            self.swap(self.drag + 1)
+        self.update()
+
+    def swap(self, target):
+        pins = list(self.keys[:TOOLS])
+        was = {key: self.slot_edges(i)[0] + self.shifts[i].x for i, key in enumerate(pins) if key}
+        pins[self.drag], pins[target] = pins[target], pins[self.drag]
+        self.measure_slots(pins)
+        for i, key in enumerate(pins):
+            other = key and i != target
+            self.shifts[i].snap(was[key] - self.slot_edges(i)[0] if other else 0)
+            self.shifts[i].to = 0.0
+        self.drag = target
+        self.run()
+
+    def drop(self):
+        if self.drag is None:
+            return
+        index, self.drag = self.drag, None
+        self.shifts[index].snap(self.drag_x - self.item_rect(index).center().x())
+        self.shifts[index].to = 0.0  # отпущенный доезжает на место
+        self.reordered.emit(list(self.keys[:TOOLS]))
+        self.run()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.drag is not None:
+            self.drop()
+            self.setCursor(Qt.OpenHandCursor)
+
     def mouseMoveEvent(self, event):
         if self.hunting:
             return
+        if self.drag is not None:
+            return self.carry(event.position().x())
         self.mouse = event.position()
         if self.opened:
             self.closer.stop()
@@ -395,6 +443,8 @@ class Island(QWidget):
             self.opener.stop()
         index = self.index_at(self.mouse)
         self.hover(index)
+        if self.movable(index):
+            self.setCursor(Qt.OpenHandCursor)
         if index < 0 and self.on_rest(self.mouse):
             self.setCursor(Qt.PointingHandCursor)
 
@@ -410,12 +460,21 @@ class Island(QWidget):
         index = self.index_at(point)
         if event.button() != Qt.LeftButton or (index < 0 and not self.on_rest(point)):
             return event.ignore()
-        if index >= 0:
+        if self.movable(index):
+            self.drag = index
+            self.drag_x = self.item_rect(index).center().x()
+            self.grip = point.x() - self.drag_x
+            self.setCursor(Qt.ClosedHandCursor)
+            self.update()
+        elif index >= 0:
             self.choose(index)
         else:
             self.cool = False
             self.mouse = point
             self.open_under_mouse()
+
+    def movable(self, index):
+        return self.editing and 0 <= index < TOOLS and bool(self.keys[index])
 
     def choose(self, index):
         if index == PENCIL:
@@ -551,10 +610,22 @@ class Island(QWidget):
             return
 
         def captions(name):
-            for i in range(COUNT):
+            order = sorted(range(COUNT), key=lambda i: i == self.drag)  # тащимый поверх всех
+            for i in order:
                 center = self.item_rect(i).center() + QPointF(0, (1 - shown) * 5)
+                if i == self.drag:
+                    center.setX(self.drag_x)
+                elif i < TOOLS:
+                    center.setX(center.x() + self.shifts[i].x)
                 p.save()
-                if self.editing and i < TOOLS:
+                if i == self.drag:  # приподнят над капсулой своей плашкой
+                    if name == "bg":
+                        lifted = self.item_rect(i)
+                        lifted.moveCenter(center)
+                        p.setPen(QPen(faded("ac", shown), 1.5))
+                        p.setBrush(QColor(T["fg"]))
+                        p.drawRoundedRect(lifted, ITEM / 2, ITEM / 2)
+                elif self.editing and i < TOOLS:
                     p.translate(center)
                     p.rotate(2.6 * math.sin(time.monotonic() * 17 + i * 2))
                     p.translate(-center)

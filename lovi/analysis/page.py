@@ -12,15 +12,16 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
 from .. import convert, engine as downloader, stats, toolwork, voice
 from ..store import data_dir
-from ..studio import FullPage, Invite, card, drop_menu, text
+from ..studio import TOP, FullPage, Invite, card, drop_menu, text
 from ..toolparts import painter
 from ..widgets import T, Segmented, button, label
-from . import backing, dsp, engine, model, rhythm
+from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
 from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
-from .scoreview import ScoreView
+from .scoreview import ScoreView, split_name
 from .vocalcard import VocalCard
-from .lanes import LEFT, Now, Stats, Timeline, warn
+from .deck import Now, Seek
+from .lanes import LEFT, Stats, Timeline, warn
 
 RATES = (1.0, .85, .7, .5)
 
@@ -242,6 +243,8 @@ class AnalysisPage(FullPage):
         self.now.picked.connect(self.select)
         self.now.jumped.connect(self.play_move)
         self.inspector = Inspector(self)
+        self.seek_bar = Seek(self)
+        self.seek_bar.sought.connect(self.play)
         self.play_btn = IconButton("play", "", self.toggle, "go")
         self.play_btn.setAccessibleName("Играть или пауза")
         self.prev_btn = IconButton("prev", "", lambda: self.section_step(-1))
@@ -269,10 +272,12 @@ class AnalysisPage(FullPage):
         self.clock_text.setStyleSheet("font-family: 'LOVI Display', 'Unbounded'; font-size: 12px; "
                                       "font-weight: 800;")
         self.notes_btn = IconButton("notes", "Ноты", self.open_notes, "go", self)
-        self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, parent=self)
-        self.actions += [self.notes_btn, self.voice_btn]
-        self.another_btn = self.action_button("Другой файл", self.browse)
-        self.export_btn = self.action_button("Экспорт ▾", self.export_menu)
+        self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, "flat", self)
+        self.another_btn = IconButton("file", "Другой файл", self.browse, "flat", self)
+        self.export_btn = IconButton("export", "Экспорт ▾", self.export_menu, "flat", self)
+        self.group = (self.voice_btn, self.another_btn, self.export_btn)
+        self.group_box = QRect()
+        self.actions += [self.notes_btn]
         self.transport_box = QRect()
         self.found = []
         self.listen_to = Segmented([("full", "Оригинал"), ("minus", "Без вокала")], "full", 96, 36, True)
@@ -296,17 +301,53 @@ class AnalysisPage(FullPage):
     def loaded(self):
         return self.result is not None
 
+    def heading_text(self):
+        return split_name(self.path)[0] if self.path and self.result else self.title
+
     def status(self):
         if self.note:
             return self.note
-        return os.path.basename(self.path) if self.path and self.result else \
-            "Всё считается на этом компьютере"
+        if not (self.path and self.result):
+            return "Всё считается на этом компьютере"
+        kind = os.path.splitext(self.path)[1][1:].upper()
+        length = self.result.get("duration")
+        time = f"{int(length) // 60}:{int(length) % 60:02d}" if length else ""
+        return " · ".join(x for x in (split_name(self.path)[1], kind, time) if x)
+
+    def arrange(self):
+        """Справа: «Разделы», общая плашка действий и главная кнопка «Ноты»."""
+        super().arrange()
+        shown = [b for b in self.group if not b.isHidden()]
+        self.group_box = QRect()
+        if not shown:
+            return
+        right = self.nav_btn.x() - 8
+        tight = self.width() < 1100   # на узком окне в плашке остаются одни значки
+        widths = []
+        for item in self.group:
+            item.setToolTip(item.text() if tight else "")
+        for item in shown:
+            widths.append(44 if tight else item.sizeHint().width() - 6)
+        left = right - sum(widths) - 2 * (len(shown) - 1) - 8
+        self.group_box = QRect(left, TOP + 4, right - left, 44)
+        x = left + 4
+        for item, wide in zip(shown, widths):
+            item.compact = tight
+            item.setGeometry(x, TOP + 8, wide, 36)
+            x += wide + 2
+        x = left - 8
+        if not self.notes_btn.isHidden():
+            x -= self.notes_btn.width()
+            self.notes_btn.move(x, TOP + 4)
+            x -= 8
+        self.head_edge = x
+        self.layout_page(self.body())
 
     def show_state(self):
         ready = self.result is not None and not self.work.running
         notes = ready and not self.score.isHidden()
         self.invite.setVisible(not ready)
-        for item in (self.stats, self.lanes, self.clock_text, *self.transport):
+        for item in (self.stats, self.lanes, self.seek_bar, self.clock_text, *self.transport):
             item.setVisible(ready and not notes)
         for item in (self.notes_btn, self.voice_btn, self.another_btn, self.export_btn):
             item.setVisible(ready and not notes)
@@ -325,17 +366,20 @@ class AnalysisPage(FullPage):
     def layout_page(self, area):
         self.invite.setGeometry(area)
         x, y, w, h = area.x(), area.y(), area.width(), area.height()
-        self.stats.setGeometry(x, y, w, 74)
+        self.stats.setGeometry(x, y, w, Stats.HIGH)
+        top = y + Stats.HIGH + 8
         bottom = y + h
-        self.transport_box = QRect(x, bottom - 64, w, 64)
-        under = max(126, min(196, int(h * .26)))
-        under_y = self.transport_box.y() - 8 - under
-        self.now.setGeometry(x, under_y, w, under)
-        self.inspector.setGeometry(x, under_y, w, under)
-        self.lanes.setGeometry(x, y + 82, w, max(160, under_y - 8 - (y + 82)))
-        self.fragment_bar.setGeometry(x, under_y, w, under)
-        mid = self.transport_box.y() + 10
-        self.play_btn.setGeometry(x + 10, self.transport_box.y() + 6, 52, 52)
+        # дека: лента аккордов, под ней перемотка и кнопки — всё на одной карточке
+        under = max(118, min(168, int(h * .23)))
+        self.transport_box = QRect(x, bottom - under - 88, w, under + 88)
+        under_y = self.transport_box.y() + 8
+        self.now.setGeometry(x + 14, under_y + 4, w - 28, under - 4)
+        self.inspector.setGeometry(x + 8, under_y, w - 16, under)
+        self.fragment_bar.setGeometry(x + 8, under_y, w - 16, under)
+        self.lanes.setGeometry(x, top, w, max(150, self.transport_box.y() - 8 - top))
+        self.seek_bar.setGeometry(x + 14, under_y + under + 2, w - 28, 22)
+        mid = bottom - 52
+        self.play_btn.setGeometry(x + 10, bottom - 56, 52, 52)
         self.clock_text.setGeometry(x + 72, mid, 148, 44)
         tight = w < 1040
         self.loop_btn.setText("" if tight else "Петля")
@@ -361,6 +405,11 @@ class AnalysisPage(FullPage):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if not self.group_box.isEmpty():
+            p = painter(self)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(QRectF(self.group_box), 22, 22)
         if self.result is not None and not self.work.running and self.score.isHidden():
             card(painter(self), self.transport_box, 20)
 
@@ -401,7 +450,10 @@ class AnalysisPage(FullPage):
             progress(0.0, "Читаем файл")
             try:
                 audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
-                result = saved or engine.analyze(audio, progress, cancelled, forced_bpm)
+                result = saved or engine.analyze(
+                    audio, progress, cancelled, forced_bpm,
+                    grid=None if forced_bpm else beatnet.maker(progress, cancelled),
+                    chords=chordnet.maker(progress, cancelled))
             except engine.Cancelled:
                 raise toolwork.Cancelled()
             except engine.TooShort as problem:
@@ -451,6 +503,7 @@ class AnalysisPage(FullPage):
         self.lanes.show_result(self.result)
         self.fragment_bar.hide()
         self.now.show_result(self.result)
+        self.seek_bar.show_result(self.result)
         self.lanes.reveal = 1.0
         self.selected = None
         self.changed()
@@ -501,6 +554,7 @@ class AnalysisPage(FullPage):
     def move_head(self, at):
         self.lanes.follow(at)
         self.now.follow(at)
+        self.seek_bar.follow(at)
         self.show_time(at)
 
     def seek(self, delta):
@@ -631,6 +685,7 @@ class AnalysisPage(FullPage):
         self.lanes.fresh = []
         self.voice_btn.set_on(False)
         self.voice_btn.setText("Убрать вокал")
+        self.arrange()
 
     def toggle_voice(self):
         if not self.result or self.vocal_busy:
@@ -678,7 +733,9 @@ class AnalysisPage(FullPage):
                         self.vocal_step.emit(token, .87, "Заново слушаю аккорды")
                         made = engine.analyze(
                             audio, lambda v, line: self.vocal_step.emit(token, .87 + v * .13, line),
-                            stopped, forced, backing=minus)
+                            stopped, forced, backing=minus,
+                            grid=None if forced else beatnet.maker(cancelled=stopped),
+                            chords=chordnet.maker(cancelled=stopped))
                         made["sections"] = backing.name_by_voice(
                             made["sections"], backing.sung_parts(audio, minus, made["sections"]))
                     write_wav(minus, playable)
@@ -728,9 +785,11 @@ class AnalysisPage(FullPage):
         self.stats.result = self.lanes.result = other
         self.lanes.fresh = backing.differences(other, self.versions["voice"]) if mode == "clean" else []
         self.now.show_result(other)
+        self.seek_bar.show_result(other)
         self.now.follow(self.lanes.position, force=True)
         self.voice_btn.set_on(mode == "clean")
         self.voice_btn.setText("Вокал убран" if mode == "clean" else "Убрать вокал")
+        self.arrange()
         self.changed()
         self.show_state()
 

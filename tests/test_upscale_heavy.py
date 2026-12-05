@@ -20,10 +20,27 @@ class Heavy(unittest.TestCase):
         self.assertEqual(set(seen), {(128, 128)})
         self.assertTrue(np.abs(made[::4, ::4].astype(int) - rgb).max() <= 1)
 
+    def test_eight_times_goes_twice_through_the_net(self):
+        from unittest import mock
+
+        from PIL import Image
+        seen = []
+
+        def run(piece):
+            seen.append(piece.shape[3])
+            return piece.repeat(4, 2).repeat(4, 3)
+
+        with mock.patch.object(upscaler, "run_net", lambda key: run):
+            made = upscaler.upscale(Image.new("RGB", (40, 30), (9, 8, 7)), "fast", 8)
+        self.assertEqual(made.size, (320, 240))
+        self.assertEqual(seen, [40, 80])
+        self.assertEqual(upscaler.plan((40, 30), 8), [(40, 30), (80, 60)])
+
     def test_every_model_is_described(self):
         for key, model in upscaler.MODELS.items():
             self.assertEqual(len(model["sha"]), 64, key)
-            self.assertTrue(model["url"].startswith("https://github.com/"), key)
+            self.assertTrue(model["url"].startswith(("https://github.com/",
+                                                     "https://huggingface.co/")), key)
             self.assertIn(model.get("group", "base"), ("base", "max"))
 
     def test_old_esrgan_names(self):

@@ -1,4 +1,5 @@
-"""Картинки и видео (stable-diffusion.cpp) и озвучка (sherpa-onnx) на своём компьютере."""
+"""Картинки и видео (stable-diffusion.cpp) и озвучка (sherpa-onnx, а клонирование голоса —
+llama-tts) на своём компьютере."""
 import json
 import os
 import platform
@@ -12,6 +13,7 @@ from collections import deque
 from pathlib import Path
 
 from ..toolwork import Cancelled, Failed
+from . import engine
 
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
 
@@ -33,6 +35,24 @@ IMAGE = (
          rate=(("Реализм", 2), ("Детали", 2), ("Скорость", 4), ("Слабый ПК", 4)),
          parts=(("second-state/stable-diffusion-v1-5-GGUF",
                  "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf", "-m"),)),
+    dict(key="flux2k", name="FLUX.2 klein 4B", gb=5.3, ram=16, license="Apache 2.0",
+         tag="Быстрое качество", about="Новое поколение: чёткие картинки за 4 шага",
+         tip="Запросы лучше по-английски. Нужна видеокарта, иначе очень долго.",
+         args=("--cfg-scale", "1.0", "--steps", "4"), side=1024, new=True,
+         rate=(("Реализм", 4), ("Детали", 5), ("Скорость", 4), ("Слабый ПК", 2)),
+         parts=(("leejet/FLUX.2-klein-4B-GGUF", "flux-2-klein-4b-Q4_0.gguf",
+                 "--diffusion-model"),
+                ("Comfy-Org/flux2-klein-4B", "split_files/vae/flux2-vae.safetensors", "--vae"),
+                ("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", "--llm"))),
+    dict(key="zimage-full", name="Z-Image", gb=7.9, ram=16, license="Apache 2.0",
+         tag="Разнообразие", about="Полная версия: больше стилей и вариантов, но медленнее",
+         tip="Рисует в несколько раз дольше, чем Turbo. Нужна видеокарта.",
+         args=("--cfg-scale", "5.0", "--steps", "28"), side=1024, new=True,
+         rate=(("Реализм", 5), ("Детали", 5), ("Скорость", 1), ("Слабый ПК", 1)),
+         parts=(("unsloth/Z-Image-GGUF", "z-image-Q4_K_M.gguf", "--diffusion-model"),
+                ("Comfy-Org/z_image_turbo", "split_files/vae/ae.safetensors", "--vae"),
+                ("unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                 "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
 )
 VIDEO = (
     dict(key="wan5b", name="Wan 2.2 · 5B", gb=8.5, ram=16, license="Apache 2.0",
@@ -47,6 +67,19 @@ VIDEO = (
                 ("Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
                  "split_files/vae/wan2.2_vae.safetensors", "--vae"),
                 ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
+    dict(key="wan13", name="Wan 2.1 · 1.3B", gb=6.6, ram=16, license="Apache 2.0",
+         tag="Карта послабее", about="Короткий ролик 480p: легче, чем Wan 2.2",
+         tip="Хватает видеокарты поскромнее. Запрос лучше по-английски.",
+         args=("-M", "vid_gen", "--cfg-scale", "6.0", "--sampling-method", "euler",
+               "--flow-shift", "3.0", "--steps", "20", "--video-frames", "33", "--fps", "16"),
+         side=832, new=True,
+         rate=(("Реализм", 3), ("Движение", 3), ("Скорость", 3), ("Слабый ПК", 3)),
+         parts=(("Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+                 "split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+                 "--diffusion-model"),
+                ("Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+                 "split_files/vae/wan_2.1_vae.safetensors", "--vae"),
+                ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
 )
 
 
@@ -57,7 +90,23 @@ def _voice(key, name, code, size, tag, about, license_):
                 rate=(("Естественность", 3), ("Скорость", 5), ("Слабый ПК", 5)))
 
 
+SUPERTONIC = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2"
+CLONE = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
+KAZAKH = re.compile("[әғқңөұүһі]", re.I)
 VOICE = (
+    dict(key="supertonic", name="Supertonic 3", gb=0.13, ram=4, license="OpenRAIL-M",
+         tag="10 голосов", about="Живая и чистая речь, 31 язык, очень быстро",
+         tip="Работает без видеокарты. Казахского нет. Номер голоса выбирается у поля ввода.",
+         archive=(SHERPA + SUPERTONIC, 128774318), voices=10, new=True,
+         rate=(("Естественность", 4), ("Скорость", 5), ("Слабый ПК", 5))),
+    dict(key="qwen3tts", name="Qwen3-TTS · клон", gb=2.3, ram=16, license="Apache 2.0",
+         tag="Клонирует голос", about="Читает текст голосом из твоего образца записи",
+         tip="Клонируй только свой голос или с согласия человека. Образец: 5–20 секунд "
+             "чистой речи. Казахского нет. Без видеокарты — долго.",
+         engine="clone", new=True,
+         rate=(("Естественность", 5), ("Скорость", 2), ("Слабый ПК", 2)),
+         parts=((CLONE, "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf", "-m"),
+                (CLONE, "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf", "--mmproj"))),
     _voice("irina", "Ирина", "ru_RU-irina-medium", 67153308, "Русский, женский",
            "Спокойный дикторский голос", "см. карточку голоса"),
     _voice("dmitri", "Дмитрий", "ru_RU-dmitri-medium", 67188551, "Русский, мужской",
@@ -220,8 +269,18 @@ def sentences(text, limit=300):
     return parts
 
 
+def language(text):
+    """Язык озвучки по буквам текста; казахского у новых голосов нет."""
+    if KAZAKH.search(text):
+        raise Failed("этот голос не знает казахского: выбери голос «Қазақша»")
+    return "ru" if re.search("[а-яё]", text, re.I) else "en"
+
+
 def _tts(folder):
     import sherpa_onnx
+    style = next(Path(folder).rglob("tts.json"), None)
+    if style:
+        return _supertonic(style.parent)
     root = next((p.parent for p in Path(folder).rglob("tokens.txt")), None)
     net = next(root.glob("*.onnx"), None) if root else None
     if not net:
@@ -233,7 +292,27 @@ def _tts(folder):
     return sherpa_onnx.OfflineTts(config)
 
 
-def speak(store, key, text, speed, output, progress, cancelled, load=_tts):
+def _supertonic(root):
+    import sherpa_onnx
+    part = {name: str(root / f"{name}.int8.onnx") for name in
+            ("duration_predictor", "text_encoder", "vector_estimator", "vocoder")}
+    model = sherpa_onnx.OfflineTtsSupertonicModelConfig(
+        tts_json=str(root / "tts.json"), unicode_indexer=str(root / "unicode_indexer.bin"),
+        voice_style=str(root / "voice.bin"), **part)
+    voice = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+        model=sherpa_onnx.OfflineTtsModelConfig(supertonic=model, num_threads=2)))
+
+    class Voice:
+        def generate(self, text, sid=0, speed=1.0):
+            how = sherpa_onnx.GenerationConfig()
+            how.sid, how.speed, how.num_steps = sid, speed, 8
+            how.extra = {"lang": language(text)}
+            return voice.generate(text, how)
+
+    return Voice()
+
+
+def speak(store, key, text, speed, output, progress, cancelled, load=_tts, sid=0):
     import numpy as np
     parts = sentences(text)
     if not parts:
@@ -247,7 +326,7 @@ def speak(store, key, text, speed, output, progress, cancelled, load=_tts):
         if cancelled():
             raise Cancelled()
         progress(.1 + .85 * index / len(parts), "Озвучиваю")
-        made = voice.generate(part, sid=0, speed=speed)
+        made = voice.generate(part, sid=sid, speed=speed)
         rate = made.sample_rate
         sound += [np.asarray(made.samples, np.float32), np.zeros(int(rate * .18), np.float32)]
     data = (np.clip(np.concatenate(sound[:-1]), -1, 1) * 32767).astype("<i2")
@@ -292,19 +371,21 @@ def speak_child(job_path):
         print(f"@{share:.3f} {caption}", flush=True)
 
     try:
-        speak(Folder(), "", job["text"], job["speed"], job["output"], progress, lambda: False)
+        speak(Folder(), "", job["text"], job["speed"], job["output"], progress, lambda: False,
+              sid=job.get("sid", 0))
     except Exception as error:
         print("!" + str(error).replace("\n", " ")[:250], flush=True)
         return 1
     return 0
 
 
-def speak_apart(store, key, text, speed, output, progress, cancelled, popen=subprocess.Popen):
+def speak_apart(store, key, text, speed, output, progress, cancelled, popen=subprocess.Popen,
+                sid=0):
     with tempfile.TemporaryDirectory() as temp:
         job = os.path.join(temp, "job.json")
         with open(job, "w", encoding="utf-8") as file:
             json.dump({"folder": str(store.place(key)), "text": text, "speed": speed,
-                       "output": output}, file, ensure_ascii=False)
+                       "output": output, "sid": sid}, file, ensure_ascii=False)
         flags = 0x08000000 if os.name == "nt" else 0
         root = str(Path(__file__).resolve().parents[2])
         process = popen(child_command(job), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -327,6 +408,91 @@ def speak_apart(store, key, text, speed, output, progress, cancelled, popen=subp
                 process.kill()
     if code or not os.path.isfile(output):
         raise Failed(problem or "озвучить не получилось")
+    return output
+
+
+# --- клонирование голоса (llama-tts из той же сборки llama.cpp) --------------------------
+def clone_engine():
+    server = engine.server_path()
+    if not server:
+        return None
+    tool = Path(server).with_name("llama-tts.exe" if os.name == "nt" else "llama-tts")
+    return str(tool) if tool.is_file() else None
+
+
+def chunks(text, limit=320):
+    """Куски по несколько предложений: движок на каждый кусок открывает модель заново."""
+    made = []
+    for part in sentences(text, limit):
+        if made and len(made[-1]) + len(part) < limit:
+            made[-1] += " " + part
+        else:
+            made.append(part)
+    return made
+
+
+def sample_to_wav(sample, target):
+    """Образец голоса любого формата (хоть из видео) — в wav: первые полминуты."""
+    import imageio_ffmpeg
+    flags = 0x08000000 if os.name == "nt" else 0
+    done = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-v", "error", "-i", sample,
+                           "-vn", "-t", "30", "-ac", "1", "-ar", "24000", target],
+                          capture_output=True, creationflags=flags)
+    if done.returncode or not os.path.isfile(target):
+        raise Failed("не получилось прочитать образец голоса: возьми другую запись")
+
+
+def speak_clone(store, key, text, sample, output, progress, cancelled, binary=None,
+                popen=subprocess.Popen, convert=sample_to_wav):
+    binary = binary or clone_engine()
+    if not binary:
+        raise Failed("в этой сборке нет движка клонирования голоса")
+    parts = chunks(text)
+    if not parts:
+        raise Failed("нечего озвучивать")
+    lang = language(text)
+    files = model_files(store, key)
+    model = find(key)
+    flags = 0x08000000 if os.name == "nt" else 0
+    with tempfile.TemporaryDirectory() as temp:
+        # внутри только короткие латинские имена: путь с русскими буквами движок не осилит
+        progress(.03, "Слушаю образец")
+        convert(sample, os.path.join(temp, "ref.wav"))
+        line = [binary]
+        for (_, path, flag) in model["parts"]:
+            line += [flag, files[path.rsplit("/", 1)[-1]]]
+        sound, form = [], None
+        for index, part in enumerate(parts):
+            progress(.05 + .9 * index / len(parts),
+                     f"Говорю твоим голосом: {index + 1} из {len(parts)}")
+            name = f"part{index}.wav"
+            process = popen([*line, "-p", part, "--tts-lang", lang, "--tts-speaker-file",
+                             "ref.wav", "-n", "1200", "-o", name], cwd=temp,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, creationflags=flags)
+            try:
+                while True:
+                    if cancelled():
+                        raise Cancelled()
+                    try:
+                        code = process.wait(timeout=.3)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            made = os.path.join(temp, name)
+            if code or not os.path.isfile(made):
+                raise Failed("движок голоса не справился. Возможно, не хватило памяти")
+            with wave.open(made, "rb") as piece:
+                form = piece.getparams()
+                sound.append(piece.readframes(piece.getnframes()))
+        pause = bytes(int(form.framerate * .18) * form.nchannels * form.sampwidth)
+        with wave.open(output, "wb") as out:
+            out.setparams(form)
+            out.writeframes(pause.join(sound))
+    progress(1.0, "Готово")
     return output
 
 
