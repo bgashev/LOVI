@@ -80,10 +80,13 @@ class IconButton(QAbstractButton):
     def paintEvent(self, _):
         p = painter(self)
         on = self.isCheckable() and self.isChecked()
-        colour = T["on"] if on or self.round else T["fg"]
+        colour = T["on"] if on or self.round else self.property("ink") or T["fg"]
         p.setPen(Qt.NoPen)
         back = QColor(T["fg"] if self.round else T["ac"] if on else T["soft"])
-        if not (on or self.round):
+        if self.property("ink") and not on:
+            back = QColor(self.property("ink"))
+            back.setAlphaF(.12 * self.grow)
+        elif not (on or self.round):
             back.setAlphaF(self.grow)
         p.setBrush(back)
         p.drawRoundedRect(QRectF(self.rect()), self.H / 2, self.H / 2)

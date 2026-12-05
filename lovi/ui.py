@@ -2775,7 +2775,8 @@ class Window(QWidget):
 
     def close_viewers(self):
         """False, если какой-то просмотрщик не хочет закрываться (несохранённый PDF)."""
-        return all(window.close() for window in list(self.viewers.values()) if window.isVisible())
+        return all(window.close() for window in list(self.viewers.values())
+                   if window.isVisible() or getattr(window, "mini", None))
 
     def take_handed(self):
         batches, self.handed = self.handed, {}

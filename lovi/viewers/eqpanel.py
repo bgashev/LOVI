@@ -9,6 +9,7 @@ from ..parts import font
 from ..toolparts import painter
 from ..widgets import T, button, round_menu
 from .eqdsp import BANDS, LIMIT, NAMES, PRESETS, Equalizer
+from .tonedsp import Shifter
 
 RATE = 48000
 
@@ -20,6 +21,7 @@ class Pipe(QObject):
         super().__init__(player)
         self.player, self.output = player, output
         self.eq = Equalizer(RATE)
+        self.shift = Shifter()  # тон и темп
         self.on = False
         self.format = QAudioFormat()
         self.format.setSampleRate(RATE)
@@ -50,6 +52,7 @@ class Pipe(QObject):
         self.on = True
         self.volume()
         self.eq.reset()
+        self.shift.reset()
         self.player.setAudioOutput(None)
         self.timer.start()
         return True
@@ -73,6 +76,7 @@ class Pipe(QObject):
         """Перемотка и пауза: старое не доигрываем."""
         self.pending.clear()
         self.eq.reset()
+        self.shift.reset()
 
     def take(self, buffer):
         if not self.on or not buffer.isValid() or buffer.format().sampleFormat() != \
@@ -82,7 +86,12 @@ class Pipe(QObject):
         channels = buffer.format().channelCount()
         if channels != 2 or len(data) % 2:
             return
-        self.pending += self.eq.process(data.reshape(-1, 2)).astype(np.float32).tobytes()
+        # плеер отдаёт звук файла как есть, на скорости темпа: растягиваем сами
+        self.shift.set(self.shift.semitones, self.player.playbackRate())
+        data = self.shift.process(data.reshape(-1, 2))
+        if not self.eq.flat:
+            data = self.eq.process(data)
+        self.pending += data.astype(np.float32).tobytes()
         del self.pending[:-RATE * 8]  # не копим больше секунды
         self.flush()
 
