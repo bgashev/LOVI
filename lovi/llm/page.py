@@ -25,6 +25,7 @@ from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
+from .edges import Edges
 from .erasecard import EraseCard
 from .dropfx import DropField
 from .sky import Sky
@@ -502,6 +503,7 @@ class LlmPage(FullPage):
         self.scroll.verticalScrollBar().rangeChanged.connect(self.follow)
         self.stick = True
         self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
+        self.scroll.viewport().setGraphicsEffect(Edges(self.scroll))
         main.addWidget(self.scroll, 1)
         self.status_line = QLabel()
         self.status_line.setObjectName("muted")
