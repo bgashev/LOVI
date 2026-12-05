@@ -7,7 +7,7 @@
 import json
 import os
 
-from . import convert, pdfmaker, viewers
+from . import convert, fileicons, pdfmaker, viewers
 
 PHONE = 3  # не раздел окна: открывается «Мост»
 VIEW = 4  # открыть в просмотрщике: главное окно не нужно
@@ -99,26 +99,38 @@ def viewer_lines():
                    "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"),
              value("Software\\RegisteredApplications", "LOVI", capabilities, "uninsdeletevalue")]
     for kind in viewers.KINDS:
-        progid = f"LOVI.{kind}"
-        key = f"Software\\Classes\\{progid}"
-        lines += program(key, kind, f"LOVI {viewers.TITLES[kind]}")
-        for ext in view_extensions(kind):
-            lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
-                            "uninsdeletevalue"),
-                      value(capabilities + "\\FileAssociations", ext, progid)]
+        own = [ext for ext in view_extensions(kind) if ext not in fileicons.AUDIO]
+        lines += viewer(capabilities, kind, kind, own)
+    # музыка — тот же плеер, но свой тип файла и свой значок
+    music = [ext for ext in view_extensions("player") if ext in fileicons.AUDIO]
+    lines += viewer(capabilities, "music", "player", music)
+    lines += [f'Root: HKCU; Subkey: "Software\\Classes\\{ext}\\OpenWithProgids"; ValueType: none; '
+              f'ValueName: "LOVI.player"; Flags: deletevalue' for ext in music]
     # magnet-ссылки: предлагаемся, но чужую программу не вытесняем
     key = "Software\\Classes\\LOVI.magnet"
-    lines += program(key, "torrent", "LOVI Торрент: magnet-ссылка")
+    lines += program(key, "torrent", "LOVI Торрент: magnet-ссылка", "torrent")
     lines += [value(key, "URL Protocol", ""),
               value(capabilities + "\\URLAssociations", "magnet", "LOVI.magnet")]
     return lines + name_lines()
 
 
-def program(key, kind, title):
+def viewer(capabilities, name, kind, extensions):
+    progid = f"LOVI.{name}"
+    key = f"Software\\Classes\\{progid}"
+    lines = program(key, kind, f"LOVI {viewers.TITLES[kind]}", fileicons.kind_for(name))
+    for ext in extensions:
+        lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
+                        "uninsdeletevalue"),
+                  value(capabilities + "\\FileAssociations", ext, progid)]
+    return lines
+
+
+def program(key, kind, title, icon):
     """Тип файла: название, значок, команда и подпись программы."""
     name = f"LOVI {viewers.TITLES[kind]}"
     return [value(key, "", title, "uninsdeletekey"),
-            value(key + "\\DefaultIcon", "", "{app}\\LOVI.exe,0"),
+            value(key + "\\DefaultIcon", "",
+                  "{app}\\icons\\" + fileicons.file_name(icon, "dark") + ",0"),
             value(key + "\\Application", "ApplicationName", name),
             value(key + "\\Application", "ApplicationIcon", "{app}\\LOVI.exe,0"),
             value(key + "\\shell\\open\\command", "",

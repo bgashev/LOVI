@@ -81,6 +81,11 @@ def build(version):
                         f"/win32icon:{ROOT / 'lovi.ico'}", f"/out:{out / exe}", str(code)],
                        check=True)
         print("ok", exe)
+    from PySide6.QtGui import QGuiApplication
+    from lovi import fileicons
+    QGuiApplication.instance() or globals().setdefault("_app", QGuiApplication([]))
+    fileicons.write_all(out / "icons")
+    print("ok", "icons")
 
 
 if __name__ == "__main__":

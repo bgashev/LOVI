@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#121110"><title>LOVI Камера</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#121110;color:#f4f0ea;font:15px/1.35 system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 14px)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 2px 10px;font-weight:800}
+#state{font-weight:500;font-size:13px;color:#a8a29a;text-align:right}
+main{flex:1;position:relative;border-radius:26px;overflow:hidden;background:#1d1b19;min-height:0}
+video{width:100%;height:100%;object-fit:contain}
+video.me{transform:scaleX(-1)}
+#cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:#1d1b19}
+#meter{height:5px;border-radius:3px;background:#2a2724;margin:10px 4px;overflow:hidden}
+#meter i{display:block;height:100%;width:0;background:#ff5c39;transition:width .08s}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+button{border:0;border-radius:22px;padding:16px 8px;background:#262320;color:inherit;font:600 14px system-ui,sans-serif}
+button.on{background:#f4f0ea;color:#121110}
+#start{background:#ff5c39;color:#fff;padding:18px 34px;font-size:17px}
+</style></head><body>
+<header><span>LOVI Камера</span><span id="state">Нажми «Начать»</span></header>
+<main><video id="view" playsinline muted autoplay></video>
+<div id="cover"><button id="start">Начать</button><div id="why">Браузер спросит доступ к камере и микрофону.<br>Всё идёт только по твоей сети.</div></div></main>
+<div id="meter"><i></i></div>
+<nav><button id="flip">Сменить камеру</button><button id="mute">Микрофон вкл</button><button id="dim">Погасить</button></nav>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const view = $("view"), canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", {alpha:false});
+let id; try { id = localStorage.getItem("lovicam"); } catch (e) {}
+if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("lovicam", id); } catch (e) {} }
+const base = location.pathname.replace(/\/$/, "");
+let S = {mode:"both", facing:"environment", res:"720", fps:"30", quality:6, noise:true, echo:false, auto:true};
+let stream = null, audioCtx = null, node = null, source = null, ws = null, audioWs = null;
+let posting = false, allowed = false, dead = false, muted = false, inflight = 0, encoding = false;
+let lastFrame = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
+const say = t => $("state").textContent = t;
+
+async function camera() {
+  const mine = ++capturing;
+  const wantVideo = S.mode !== "audio", wantAudio = S.mode !== "video";
+  const high = +S.res, size = {480:[854,480], 720:[1280,720], 1080:[1920,1080]}[high];
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const got = await navigator.mediaDevices.getUserMedia({
+    video: wantVideo && {facingMode:S.facing, width:{ideal:size[0]}, height:{ideal:size[1]}, frameRate:{ideal:+S.fps, max:+S.fps}},
+    audio: wantAudio && {echoCancellation:S.echo, noiseSuppression:S.noise, autoGainControl:S.auto, channelCount:1}});
+  if (mine !== capturing) { got.getTracks().forEach(t => t.stop()); return; }
+  stream = got;
+  view.srcObject = stream;
+  view.className = S.facing === "user" ? "me" : "";
+  view.play().catch(() => {});
+  await microphone();
+}
+
+async function microphone() {
+  if (source) { source.disconnect(); source = null; }
+  if (!stream.getAudioTracks().length) return;
+  if (!node) {
+    // кусок 512 отсчётов ≈ 11 мс
+    const code = "class P extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(512);this.n=0}" +
+      "process(i){const c=i[0][0];if(c)for(let k=0;k<c.length;k++){const v=Math.max(-1,Math.min(1,c[k]));this.b[this.n++]=v*32767;" +
+      "if(this.n===512){this.port.postMessage(this.b.slice().buffer);this.n=0}}return true}}registerProcessor('p',P)";
+    await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], {type:"application/javascript"})));
+    node = new AudioWorkletNode(audioCtx, "p", {numberOfOutputs:1});
+    const quiet = audioCtx.createGain(); quiet.gain.value = 0;
+    node.connect(quiet).connect(audioCtx.destination);
+    node.port.onmessage = e => sound(e.data);
+  }
+  source = audioCtx.createMediaStreamSource(stream);
+  source.connect(node);
+}
+
+function packet(kind, buffer) {
+  const out = new Uint8Array(buffer.byteLength + 1);
+  out[0] = kind; out.set(new Uint8Array(buffer), 1);
+  return out;
+}
+
+function sound(buffer) {
+  const v = new Int16Array(buffer);
+  let top = 0; for (let k = 0; k < v.length; k += 8) top = Math.max(top, Math.abs(v[k]));
+  $("meter").firstChild.style.width = muted ? "0" : Math.min(100, top / 200) + "%";
+  if (!allowed || muted) return;
+  if (!posting) {
+    if (audioWs && audioWs.readyState === 1 && audioWs.bufferedAmount < 16000) audioWs.send(packet(2, buffer));
+    return;
+  }
+  soundQueue.push(new Uint8Array(buffer));
+  while (soundQueue.length > 8) soundQueue.shift();
+  postSound();
+}
+
+async function postSound() {
+  if (soundBusy || !soundQueue.length) return;
+  soundBusy = true;
+  const parts = soundQueue.splice(0), size = parts.reduce((a, p) => a + p.length, 0);
+  const all = new Uint8Array(size + 1); all[0] = 2;
+  let at = 1; for (const p of parts) { all.set(p, at); at += p.length; }
+  try { await fetch(base + "/up?id=" + id, {method:"POST", body:all}); } catch (e) {}
+  soundBusy = false;
+  postSound();
+}
+
+function grab(now) {
+  requestAnimationFrame(grab);
+  if (!allowed || encoding || S.mode === "audio" || !view.videoWidth) return;
+  if (now - lastFrame < 1000 / +S.fps - 4) return;
+  if (!posting && (!ws || ws.readyState !== 1 || inflight >= 2 || ws.bufferedAmount > 100000)) return;
+  lastFrame = now; encoding = true;
+  const short = +S.res, scale = Math.min(1, short / Math.min(view.videoWidth, view.videoHeight));
+  const w = Math.round(view.videoWidth * scale), h = Math.round(view.videoHeight * scale);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  ctx.drawImage(view, 0, 0, w, h);
+  canvas.toBlob(async blob => {
+    try {
+      if (!blob || !allowed) return;
+      const data = packet(1, await blob.arrayBuffer());
+      if (posting) await fetch(base + "/up?id=" + id, {method:"POST", body:data});
+      else if (ws.readyState === 1) { inflight++; ws.send(data); }
+    } catch (e) {} finally { encoding = false; }
+  }, "image/jpeg", S.quality / 10);
+}
+
+function tell(message) {
+  if (posting) {
+    return fetch(base + "/say?id=" + id, {method:"POST", body:JSON.stringify(message)})
+      .then(r => r.json()).then(list => list.forEach(got)).catch(() => say("Нет связи с компьютером"));
+  }
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(message));
+}
+
+function got(m) {
+  if (m.t === "wait") say("Нажми «Разрешить» на компьютере");
+  else if (m.t === "ok" || m.t === "settings") {
+    const before = [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join();
+    S = m.settings;
+    if (m.t === "ok") { allowed = true; inflight = 0; if (!posting) openSound(); tell({t:"rate", v:audioCtx.sampleRate}); say("Идёт передача"); }
+    if (before !== [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join()) camera().catch(fail);
+  }
+  else if (m.t === "a") inflight = Math.max(0, inflight - 1);
+  else if (m.t === "pong") { rtt = Math.round(performance.now() - pingAt); if (allowed) say("Идёт передача · " + rtt + " мс"); }
+  else if (m.t === "no") stop("Компьютер отключил телефон");
+  else if (m.t === "busy") stop("Подключился другой телефон");
+  else if (m.t === "off") stop("На компьютере камера выключена");
+  else if (m.t === "gone") { allowed = false; tell({t:"hello", id, touch:true}); }
+}
+
+function stop(text) {
+  dead = true; allowed = false; say(text);
+  if (ws) ws.close();
+  if (audioWs) audioWs.close();
+}
+
+const socket = kind => new WebSocket("wss://" + location.host + base + "/ws?id=" + id + (kind ? "&kind=" + kind : ""));
+
+function openSound() {
+  if (audioWs) audioWs.close();
+  audioWs = socket("audio");
+}
+
+function connect() {
+  let opened = false;
+  ws = socket("");
+  ws.onopen = () => { opened = true; ws.send(JSON.stringify({t:"hello", id, touch:true})); };
+  ws.onmessage = e => got(JSON.parse(e.data));
+  ws.onclose = () => {
+    allowed = false;
+    if (dead) return;
+    if (!opened) { posting = true; tell({t:"hello", id, touch:true}); return; }  // Safari: идём через POST
+    say("Переподключаюсь…"); setTimeout(connect, 700);
+  };
+}
+
+setInterval(() => {
+  if (dead || !stream) return;
+  pingAt = performance.now();
+  tell({t:"ping", rtt});
+}, 700);
+
+function fail(e) {
+  say("Нет доступа");
+  $("cover").style.display = "flex";
+  $("why").textContent = e && e.name === "NotAllowedError" ? "Разреши камеру и микрофон в настройках браузера и обнови страницу." : "Камера не открылась: " + (e && e.message || e);
+}
+
+const awake = async () => { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} };
+
+$("start").onclick = async () => {
+  if (!navigator.mediaDevices) return fail({message:"браузер не даёт камеру. Открой адрес, начинающийся с https"});
+  audioCtx = audioCtx || new AudioContext({sampleRate:48000, latencyHint:"interactive"});
+  audioCtx.resume();
+  try { await camera(); } catch (e) { return fail(e); }
+  $("cover").style.display = "none";
+  say("Подключаюсь…"); awake(); connect(); requestAnimationFrame(grab);
+};
+$("flip").onclick = () => {
+  S.facing = S.facing === "user" ? "environment" : "user";
+  tell({t:"set", settings:S});
+  if (stream) camera().catch(fail);
+};
+$("mute").onclick = () => {
+  muted = !muted;
+  $("mute").classList.toggle("on", muted);
+  $("mute").textContent = muted ? "Микрофон выкл" : "Микрофон вкл";
+};
+let dimmed = false;
+$("dim").onclick = () => { dimmed = true; document.querySelectorAll("header,main,#meter,nav").forEach(e => e.style.opacity = ".04"); };
+document.addEventListener("click", e => {
+  if (dimmed && e.target.id !== "dim") { dimmed = false; document.querySelectorAll("header,main,#meter,nav").forEach(x => x.style.opacity = ""); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && stream) { awake(); audioCtx.resume(); } });
+</script></body></html>

@@ -204,40 +204,51 @@ class CompareView(QWidget):
 
 
 class Choice(QAbstractButton):
-    """Крупная карточка выбора: название, пояснение и пометка справа."""
+    """Крупная карточка выбора: значок, название, пояснение и пометка справа."""
+    MARKS = {"photo": "photo", "fast": "bolt", "art": "brush"}
 
     def __init__(self, parent, key, title, note, clicked):
         super().__init__(parent)
         self.key, self.title, self.note, self.mark = key, title, note, ""
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
         self.setAccessibleName(title)
         self.clicked.connect(lambda: clicked(key))
 
     def paintEvent(self, _):
+        from .screenrec.tiles import icon
         p = painter(self)
         on = self.isChecked()
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        fill = QColor(T["soft"])
-        if on:
-            fill = QColor(T["ac"])
-            fill.setAlpha(38)
-        p.setBrush(fill)
-        p.setPen(QPen(QColor(T["ac"] if on else T["soft"]), 1.6))
+        p.setBrush(QColor(T["soft"] if self.underMouse() and not on else T["bg"]))
+        p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
         p.drawRoundedRect(box, 16, 16)
         align = Qt.AlignLeft | Qt.AlignVCenter
-        two = self.height() >= 50
-        wide = self.width() - 28
-        text(p, QRectF(14, 8 if two else 0, wide - (56 if self.mark else 0),
-                       22 if two else self.height()), self.title, 13, None, 800, align=align,
-             elide=True)
+        two = self.height() >= 48
+        side = min(36, self.height() - 8)
+        spot = QRectF(10, (self.height() - side) / 2, side, side)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"] if on else T["card"]))
+        p.drawRoundedRect(spot, 11, 11)
+        icon(p, self.MARKS.get(self.key, "spark"), spot.center(), "#FFFFFF" if on else T["fg"],
+             side * .55)
+        left = spot.right() + 10
+        wide = self.width() - left - 10
+        ready = self.mark.startswith("✓")
+        extra = 20 if ready else 52 if self.mark else 0
+        text(p, QRectF(left, 8 if two else 0, wide - extra, 20 if two else self.height()),
+             self.title, 12, None, 800, align=align, elide=True)
         if two:
-            text(p, QRectF(14, self.height() - 28, wide, 18), self.note, 11, T["mu"], 500,
+            text(p, QRectF(left, self.height() - 26, wide, 18), self.note, 10, T["mu"], 500,
                  align=align, elide=True)
-        if self.mark:
-            text(p, QRectF(self.width() - 90, 8 if two else 0, 76, 22 if two else self.height()),
-                 self.mark, 10, T["ac"] if on else T["mu"], 800,
-                 align=Qt.AlignRight | Qt.AlignVCenter)
+        where = QRectF(self.width() - 66, 8 if two else 0, 54, 20 if two else self.height())
+        if ready:  # скачана: зелёная точка вместо слова
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ok"]))
+            p.drawEllipse(QPointF(where.right() - 4, where.center().y()), 4, 4)
+        elif self.mark:
+            text(p, where, self.mark, 10, T["mu"], 800, align=Qt.AlignRight | Qt.AlignVCenter)
 
 
 class Strip(QWidget):

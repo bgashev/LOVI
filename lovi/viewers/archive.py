@@ -6,15 +6,16 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainterPath, QShortcut
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLineEdit, QListWidget, QStackedWidget, QTreeWidget,
+                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QStackedWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..converter import natural
 from ..editor.controls import IconButton
 from ..parts import font
+from ..screenrec.tiles import Tile, icon as draw, pixmap_icon
 from ..toolparts import painter
 from ..widgets import T, Segmented, button, label
 from . import KINDS, arc, kind_of, open_viewer
@@ -111,6 +112,43 @@ class Tank(QWidget):
         p.drawText(QRectF(0, box.bottom() + 20, self.width(), 24), Qt.AlignCenter, self.title)
 
 
+class Hollow(QWidget):
+    """Пустой новый архив: куда бросить и чем добавить."""
+
+    def __init__(self, parent, files, folder):
+        super().__init__(parent)
+        self.buttons = (Tile("act", "Файлы", files, "file"), Tile("act", "Папка", folder, "folder"))
+        for item in self.buttons:
+            item.setParent(self)
+            item.setFixedSize(132, 42)
+
+    def resizeEvent(self, _):
+        for i, item in enumerate(self.buttons):
+            item.move(self.width() // 2 - 138 + i * 144, self.height() // 2 + 66)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(14, 14, -14, -14)
+        p.setPen(QPen(QColor(T["line"]), 1.6, Qt.DashLine))
+        p.drawRoundedRect(box, 20, 20)
+        spot = QPointF(self.width() / 2, self.height() / 2 - 62)
+        p.setPen(Qt.NoPen)
+        for radius, alpha in ((58, 16), (44, 30)):
+            halo = QColor(T["ac"])
+            halo.setAlpha(alpha)
+            p.setBrush(halo)
+            p.drawEllipse(spot, radius, radius)
+        draw(p, "box", spot, T["ac"], 44)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(16))
+        p.drawText(QRectF(0, spot.y() + 66, self.width(), 26), Qt.AlignCenter,
+                   "Брось сюда файлы и папки")
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11, False))
+        p.drawText(QRectF(0, spot.y() + 92, self.width(), 20), Qt.AlignCenter,
+                   "Запакую. Или открой готовый архив: Ctrl+O")
+
+
 class Packed(QWidget):
     """Полоса «сколько занимает → сколько внутри»."""
 
@@ -168,6 +206,7 @@ class Viewer(ViewerWindow):
                            ("Ctrl+F", self.search.setFocus), ("Backspace", self.up)):
             QShortcut(QKeySequence(keys), self, activated=slot)
         self.new_archive()
+        self.fill_pile()
         self.retheme()
 
     def retheme(self):
@@ -243,14 +282,21 @@ class Viewer(ViewerWindow):
                                "muted")
         self.hint_line.setAlignment(Qt.AlignCenter)
         box.addWidget(self.hint_line)
+        self.hint_line.hide()
         self.pile = QListWidget()
         self.pile.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.pile.setAccessibleName("Что запаковать")
         box.addWidget(self.pile, 1)
+        self.hollow = Hollow(self.pile, self.add_files, self.add_folder)
+        self.pile.installEventFilter(self)
         row = QHBoxLayout()
-        row.addWidget(self.pill("+ Файлы", self.add_files))
-        row.addWidget(self.pill("+ Папка", self.add_folder))
-        row.addWidget(self.pill("Убрать", self.drop_chosen))
+        self.pile_buttons = [Tile("act", name, slot, mark) for name, slot, mark in (
+            ("Файлы", self.add_files, "file"), ("Папка", self.add_folder, "folder"),
+            ("Убрать", self.drop_chosen, "trash"))]
+        for item in self.pile_buttons:
+            item.setFixedSize(118, 38)
+            item.setFocusPolicy(Qt.NoFocus)
+            row.addWidget(item)
         row.addStretch()
         self.total = label("", "muted")
         row.addWidget(self.total)
@@ -274,6 +320,11 @@ class Viewer(ViewerWindow):
         row.addStretch()
         row.addWidget(self.pill("Создать архив", self.make, "acc"))
         box.addLayout(row)
+
+    def eventFilter(self, source, event):
+        if source is self.pile and event.type() == QEvent.Resize:
+            self.hollow.resize(self.pile.size())
+        return super().eventFilter(source, event)
 
     def unpack_now(self, path):
         """«Распаковать здесь»: несколько архивов — по очереди."""
@@ -352,12 +403,14 @@ class Viewer(ViewerWindow):
         else:
             rows = children(self.found, self.folder)
         for name, is_folder, entry, size, packed in rows:
-            item = QTreeWidgetItem([("▸  " if is_folder else "     ") + name,
+            item = QTreeWidgetItem([name,
                                     weight(size) if size or not is_folder else "",
                                     weight(packed) if packed else "",
                                     entry.when if entry else ""])
             full = name if query else f"{self.folder}/{name}" if self.folder else name
             item.setData(0, Qt.UserRole, (full, is_folder))
+            item.setIcon(0, pixmap_icon("folder" if is_folder else "file",
+                                        T["ac"] if is_folder else T["mu"]))
             for column in (1, 2):
                 item.setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
             self.tree.addTopLevelItem(item)
@@ -464,7 +517,13 @@ class Viewer(ViewerWindow):
     def fill_pile(self):
         self.pile.clear()
         for path in self.sources:
-            self.pile.addItem(("▸  " if os.path.isdir(path) else "     ") + os.path.basename(path))
+            folder = os.path.isdir(path)
+            self.pile.addItem(QListWidgetItem(
+                pixmap_icon("folder" if folder else "file", T["ac"] if folder else T["mu"]),
+                os.path.basename(path)))
+        self.hollow.setVisible(not self.sources)
+        for item in self.pile_buttons:
+            item.setVisible(bool(self.sources))
         count = len(self.sources)
         self.total.setText(f"{count} {plural(count, 'пункт', 'пункта', 'пунктов')}" if count else "")
         if count and not self.out_name.text():

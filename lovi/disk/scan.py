@@ -21,7 +21,7 @@ KINDS = (
     ("docs", "Документы", "#3D8BEA", "pdf doc docx xls xlsx ppt pptx txt rtf csv odt pages key numbers"),
     ("archive", "Архивы и образы", "#B58863", "zip rar 7z tar gz bz2 xz iso img dmg cab"),
     ("apps", "Программы и игры", "#E5659A", "exe msi dll sys pak bin dat so dylib apk ipa jar app pkg"),
-    ("other", "Остальное", "#9A938A", ""),
+    ("other", "Остальное", "#6F7FA8", ""),
 )
 NAMES = {key: name for key, name, _, _ in KINDS}
 COLORS = {key: color for key, _, color, _ in KINDS}

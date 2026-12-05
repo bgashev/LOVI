@@ -64,6 +64,7 @@ def load_settings() -> dict:
         "cookies_mode": "none",
         "cookies_file": "",
         "theme": "light",
+        "file_icons": "dark",  # значки файлов: dark, light, app, system
         "clip": True,  # трей и слежение за ссылками включены с первого запуска
         "links": True,        # предлагать скачать скопированную ссылку (выключается из трея)
         "shots": True,        # предлагать сохранить снимок экрана из буфера

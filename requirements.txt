@@ -8,6 +8,7 @@ pikepdf
 segno
 numpy
 mutagen
+cryptography
 vtracer>=1.0
 verovio>=6.0
 sherpa-onnx>=1.12

@@ -4,14 +4,16 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
                                QInputDialog, QLineEdit, QMenu, QMessageBox, QScrollArea,
-                               QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..editor.controls import ICONS, IconButton
 from ..parts import font
+from ..screenrec.tiles import icon as draw
+from ..touchpad.page import Switch
 from ..toolparts import painter
 from ..widgets import T, Segmented, button, label, round_menu
 from . import kind_of, open_viewer
@@ -84,14 +86,24 @@ class Pulse(QWidget):
         p.drawPath(line(down))
         p.setPen(QPen(QColor(T["mu"]), 1.2, Qt.DotLine))
         p.drawPath(line(up))
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(24))
-        text = f"↓ {weight(down[-1])}/с"
-        p.drawText(QRectF(box.left() + 18, box.top() + 10, 300, 32), Qt.AlignLeft, text)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(13, False))
-        p.drawText(QRectF(box.left() + 18, box.top() + 46, 300, 20), Qt.AlignLeft,
-                   f"↑ {weight(up[-1])}/с")
+        p.setClipping(False)
+        for i, (mark, colour, value, word) in enumerate((
+                ("arrow_down", T["ac"], down[-1], "загрузка"), ("up", T["ok"], up[-1], "отдача"))):
+            left = box.left() + 16 + i * 210
+            spot = QPointF(left + 18, box.top() + 30)
+            halo = QColor(colour)
+            halo.setAlpha(40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(spot, 18, 18)
+            draw(p, mark, spot, colour, 19)
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(19))
+            p.drawText(QRectF(left + 46, box.top() + 10, 160, 26), Qt.AlignLeft | Qt.AlignVCenter,
+                       f"{weight(value)}/с")
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(10, False))
+            p.drawText(QRectF(left + 46, box.top() + 36, 160, 16), Qt.AlignLeft, word)
 
 
 class Rows(QWidget):
@@ -160,10 +172,21 @@ class Rows(QWidget):
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 16, 16)
             side = 170
+            kind = "pause" if item.paused or item.queued else "check" if item.finished \
+                else "arrow_down"
+            colour = T["bad"] if item.error else T["mu"] if kind == "pause" else \
+                T["ok"] if kind == "check" else T["ac"]
+            spot = QPointF(box.left() + 30, box.center().y())
+            halo = QColor(colour)
+            halo.setAlpha(36)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(spot, 18, 18)
+            draw(p, kind, spot, colour, 18)
             p.setPen(QColor(T["fg"]))
             p.setFont(font(13))
-            room = int(box.width() - side - 32)
-            p.drawText(QRectF(box.left() + 16, box.top() + 8, room, 20),
+            room = int(box.width() - side - 74)
+            p.drawText(QRectF(box.left() + 58, box.top() + 8, room, 20),
                        Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, room))
             p.setFont(font(11, False))
@@ -175,12 +198,12 @@ class Rows(QWidget):
                 parts.append(f"{weight(item.done)} из {weight(item.size)}")
             if not (item.paused or item.queued or item.stage in ("search", "check")):
                 parts.append(f"пиры {item.peers}, сиды {item.seeds}")
-            p.drawText(QRectF(box.left() + 16, box.top() + 28, room, 16),
+            p.drawText(QRectF(box.left() + 58, box.top() + 28, room, 16),
                        Qt.AlignLeft | Qt.AlignVCenter, "  ·  ".join(parts))
             shown = self.shown.get(item.key, item.progress)
             shown += (item.progress - shown) * .5
             self.shown[item.key] = shown
-            track = QRectF(box.left() + 16, box.bottom() - 10, box.width() - 32, 4)
+            track = QRectF(box.left() + 58, box.bottom() - 10, box.width() - 74, 4)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["line"]))
             p.drawRoundedRect(track, 2, 2)
@@ -386,8 +409,8 @@ class Viewer(ViewerWindow):
         self.tab.changed.connect(lambda _: self.fill_details(True))
         row.addWidget(self.tab)
         row.addStretch()
-        self.sequential = QCheckBox("По порядку")
-        self.sequential.setStyleSheet(f"color: {T['fg']};")
+        self.sequential = Switch("По порядку")
+        self.sequential.setFixedWidth(150)
         self.sequential.toggled.connect(
             lambda on: self.act(lambda e, k: e.set_sequential(k, on)))
         row.addWidget(self.sequential)
