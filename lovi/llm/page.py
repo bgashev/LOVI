@@ -23,7 +23,7 @@ from ..studio import FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import chips, catalog, engine, lens, media, parts, plaque, skills, store
+from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
@@ -76,11 +76,15 @@ ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|ко�
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
-         ("voice", "Голос"))
+         ("voice", "Голос"), ("music", "Музыка"))
 HINTS = {"auto": "Спроси или напиши: «Нарисуй…», «Озвучь…»",
          "text": "Спроси что-нибудь", "image": "Опиши картинку", "video": "Опиши ролик на пару секунд",
-         "voice": "Текст для озвучки"}
+         "voice": "Текст для озвучки",
+         "music": "Жанр, настроение, инструменты. Слова песни — после строки «Слова:»"}
 ASKS = (
+    # «напиши песню» — это про текст, поэтому сюда не входит
+    ("music", r"((сгенерируй|создай|сделай) (песню|трек|музыку|мелодию|бит|джингл|минус(овку)?)|"
+              r"сочини (музыку|мелодию|трек|бит|джингл)|спой)"),
     ("video", r"((сними|сгенерируй|сделай|создай)( (короткое |короткий )?(видео|ролик|анимацию))|сними)"),
     ("image", r"(нарисуй|изобрази|(сгенерируй|сделай|создай) (картинку|изображение|фото|обложку|"
               r"постер|логотип|иллюстрацию))"),
@@ -175,6 +179,10 @@ def intent(question, mode="auto"):
         if kind == "voice" and text.lower() in ("", "это", "ответ", "его", "её"):
             text = ""
     return kind, text
+
+
+def length_text(seconds):
+    return f"{seconds} с" if seconds < 60 else f"{seconds // 60} мин"
 
 
 def size_text(gb):
@@ -577,11 +585,12 @@ class Message(QFrame):
         made = self.made
         path = made.get("path", "")
         there = bool(path) and os.path.isfile(path)
-        if made["kind"] == "voice":
+        if made["kind"] in ("voice", "music"):
             if there:
                 box.addWidget(parts.Voice(path))
             elif not path:  # ещё готовится
-                self.canvas = parts.Develop(340, 120, "Подбираю голос")
+                self.canvas = parts.Develop(340, 120, "Подбираю голос" if made["kind"] == "voice"
+                                            else "Сочиняю музыку")
                 box.addWidget(self.canvas)
         else:
             wide, high = media.size_for(made.get("shape", "1:1"), 340, 4)
@@ -612,7 +621,7 @@ class Message(QFrame):
 
     def finished(self, made):
         self.made = made
-        if made["kind"] == "voice":
+        if made["kind"] in ("voice", "music"):
             if self.canvas:
                 self.canvas.clock.stop()
                 self.canvas.hide()
@@ -703,6 +712,9 @@ class LlmPage(FullPage):
         self.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
         self.job = None  # что сейчас делается: dict для картинки, видео и голоса
         self.picked = {kind: settings.get("media_" + kind, "") for kind in media.KINDS}
+        self.seconds = settings.get("llm_music_len", 60)
+        if self.seconds not in media.LENGTHS:
+            self.seconds = 60
         self.model = settings.get("llm_model", "")
         self.role = settings.get("llm_role", "plain")
         self.think = bool(settings.get("llm_think", False))
@@ -799,9 +811,10 @@ class LlmPage(FullPage):
         under.addStretch()
         self.shape_btn = lens.Capsule("", self.pick_shape, "bare", trail="down")
         self.speech_btn = lens.Capsule("", self.pick_speech, "bare", trail="down")
+        self.length_btn = lens.Capsule("", self.pick_length, "bare", trail="down")
         self.role_btn = lens.Capsule("", self.pick_role, "bare", trail="down")
         self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
-        for item in (self.shape_btn, self.who_btn, self.speech_btn, self.role_btn):
+        for item in (self.shape_btn, self.who_btn, self.speech_btn, self.length_btn, self.role_btn):
             under.addWidget(item)
         dock.addLayout(under)
         main.addWidget(self.dock)
@@ -1044,6 +1057,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.remember_setting("media_shape", shape)
         self.sync()
 
+    def pick_length(self):
+        lens.drop(self.length_btn, [(length_text(v), lambda v=v: self.set_length(v),
+                                     v == self.seconds) for v in media.LENGTHS])
+
+    def set_length(self, seconds):
+        self.seconds = seconds
+        self.remember_setting("llm_music_len", seconds)
+        self.sync()
+
     def pick_speech(self):
         lens.drop(self.speech_btn, [(name, lambda v=v: self.set_speech(v), v == self.speech)
                                     for v, name in ((.5, "Очень медленно"), (.7, "Медленно"),
@@ -1131,7 +1153,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                          line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
                          facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
-                         works=({"image": "Картинки", "video": "Видео", "voice": "Голос"}[kind],),
+                         works=({"image": "Картинки", "video": "Видео", "voice": "Голос",
+                                "music": "Музыка"}[kind],),
                          rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
                          adult=m.get("adult", False))
                     for m in media.KINDS[kind]]
@@ -1221,6 +1244,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         # у клона темп не настраивается: он берётся из образца
         self.speech_btn.setVisible(self.mode == "voice" and voice.get("engine") != "clone")
         self.speech_btn.setText(f"Темп ×{self.speech:g}")
+        self.length_btn.setVisible(self.mode == "music")
+        self.length_btn.setText(f"Длина {length_text(self.seconds)}")
         self.input.setPlaceholderText(HINTS[self.mode])
         self.role_btn.setVisible(self.mode in ("auto", "text"))
         self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]))
@@ -1933,6 +1958,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
+        memo = guides.context(question, lambda key: bool(self.models.path(key)))
+        if memo:
+            system += "\n\n" + memo
         if self.role in HANDS:
             system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
         if document:
@@ -2743,7 +2771,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         self.sync()
         model = self.picked[kind]
-        problem = "" if kind == "voice" else media.engine_problem()
+        problem = "" if kind == "voice" else \
+            media.music_problem() if kind == "music" else media.engine_problem()
         if problem:
             self.status_line.setText("Не получится: " + problem)
             return
@@ -2755,11 +2784,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             else:
                 return self.suggest(modelhint.kazakh(installed), question)
         if not model or not self.models.path(model):
-            if kind == "voice":
+            if kind in ("voice", "music"):
                 self.status_line.setText("Сначала скачай модель.")
                 return self.open_models(kind)
             return self.suggest(modelhint.pictures(kind, installed, self.ram), question)
-        suffix = {"image": ".png", "video": ".mp4", "voice": ".wav"}[kind]
+        suffix = {"image": ".png", "video": ".mp4", "voice": ".wav", "music": ".wav"}[kind]
         name = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
         try:
             folder = self.out_folder()
@@ -2772,7 +2801,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("Сначала выбери образец голоса (кнопка в списке моделей).")
             return self.open_models(kind)
         output = os.path.join(folder, name + suffix)
-        preview = os.path.join(folder, f".{name}-preview.png") if kind != "voice" else ""
+        preview = os.path.join(folder, f".{name}-preview.png") if kind in ("image", "video") else ""
         made = {"kind": kind, "model": model, "prompt": wanted, "shape": self.shape, "path": ""}
         if not self.chat["messages"]:
             self.clean(self.feed)
@@ -2788,7 +2817,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.idle.stop()
         models, server, speed, shape = self.models, self.server, self.speech, self.shape
 
-        who = self.voice_no
+        who, seconds = self.voice_no, self.seconds
 
         def work(progress, cancelled):
             if clone or kind != "voice":
@@ -2802,6 +2831,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                   sid=who)
                 return {"path": output}
             server.stop()  # языковая модель освобождает память
+            if kind == "music":
+                media.make_music(models, model, wanted, seconds, output, progress, cancelled)
+                return {"path": output}
             run = media.make_picture if kind == "image" else media.make_video
             path = run(models, model, wanted, shape, output, preview, progress, cancelled)
             return {"path": path, "poster": poster(path) if kind == "video" else ""}
@@ -2845,7 +2877,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if result:
             made = {key: job[key] for key in ("kind", "model", "prompt", "shape")}
             made.update(result)
-            word = {"image": "картинку", "video": "видео", "voice": "озвучку"}[made["kind"]]
+            word = {"image": "картинку", "video": "видео", "voice": "озвучку",
+                    "music": "музыку"}[made["kind"]]
             self.chat["messages"].append({"role": "assistant", "media": made,
                                           "content": f"(сделал {word}: {made['prompt'][:300]})"})
             self.answer.finished(made)

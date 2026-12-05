@@ -154,7 +154,29 @@ VOICE = (
     _voice("amy", "Amy", "en_US-amy-medium", 67223746, "Английский, женский",
            "Для английских вставок", "см. карточку голоса"),
 )
-KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE}
+# музыка: движок audio.cpp (Apache 2.0), модели одним файлом GGUF. ACE-Step берём в bf16:
+# в q8_0 его планировщик сбивается и сочиняет не то (так написано в документации движка)
+GGUF = "audio-cpp/audio.cpp-gguf"
+MUSIC = (
+    dict(key="acestep", family="ace_step", name="ACE-Step 1.5", gb=10.1, ram=16, license="MIT",
+         tag="Песни и минусовки", about="Музыка по описанию: с вокалом по твоим словам или без",
+         tip="Опиши жанр, настроение и инструменты. Слова песни пиши после строки «Слова:». "
+             "Нужна хорошая видеокарта.",
+         parts=((GGUF, "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf", "--model"),),
+         rate=(("Качество", 4), ("Русский вокал", 3), ("Скорость", 4), ("Слабый ПК", 1)),
+         new=True),
+    dict(key="heartmula", family="heartmula", name="HeartMuLa 3B", gb=7.7, ram=16,
+         license="Apache 2.0", tag="Песня по словам",
+         about="Поёт твой текст: английский, китайский, японский, корейский, испанский",
+         tip="Русского и казахского нет. Нужны слова после «Слова:», а в описании метки "
+             "по-английски через запятую. Нужна хорошая видеокарта.",
+         parts=((GGUF, "HeartMuLa-GGUF/heartmula-q8_0.gguf", "--model"),),
+         rate=(("Вокал", 4), ("Русский вокал", 1), ("Скорость", 2), ("Слабый ПК", 1)),
+         new=True),
+)
+LENGTHS = (30, 60, 120, 180)
+LYRICS = re.compile(r"^[ \t]*(слова|текст(?: песни)?|lyrics)[ \t]*:[ \t]*", re.I | re.M)
+KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE, "music": MUSIC}
 SHAPES = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "9:16": (9, 16)}
 STEP = re.compile(r"(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
 
@@ -276,6 +298,83 @@ def run_engine(line, progress, cancelled, popen=subprocess.Popen):
         reason = " ".join(bad[-2:])[:250]
         raise Failed("движок не справился" + (f": {reason}" if reason else
                      ". Возможно, не хватило памяти"))
+
+
+def music_path():
+    exe = "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
+    if frozen():
+        here = Path(sys.executable).parent
+        base = here.parent / "Resources" if sys.platform == "darwin" else here
+        own = next((base / "audio").rglob(exe), None)
+        return str(own) if own else None
+    return os.environ.get("LOVI_AUDIO") or shutil.which("audiocpp_cli")
+
+
+def music_problem():
+    return "" if music_path() else "в этой сборке нет движка музыки"
+
+
+def split_lyrics(text):
+    """(описание, слова): слова — всё после строки «Слова:»."""
+    found = LYRICS.search(text)
+    if not found:
+        return text.strip(), ""
+    return text[:found.start()].strip(), text[found.end():].strip()
+
+
+def sung_language(lyrics):
+    if KAZAKH.search(lyrics):
+        return "kk"
+    return "ru" if re.search("[а-яё]", lyrics, re.I) else "en"
+
+
+def music_command(binary, model, files, prompt, seconds, output, backend="", seed=-1):
+    about, lyrics = split_lyrics(prompt)
+    (_, path, flag), = model["parts"]
+    line = [binary, "--task", "gen", "--family", model["family"],
+            flag, files[path.rsplit("/", 1)[-1]],
+            "--backend", backend or ("metal" if sys.platform == "darwin" else "vulkan"),
+            "--out", output]
+    if seed >= 0:
+        line += ["--seed", str(seed)]
+    if model["family"] == "ace_step":
+        if not about:
+            about = "song"
+        line += ["--task-route", "text2music", "--text", about,
+                 "--lyrics", lyrics or "[Instrumental]", "--duration-seconds", str(seconds),
+                 "--session-option", "ace_step.mem_saver=true"]
+        if lyrics:  # иначе планировщик переписывает описание и может убрать вокал
+            line += ["--language", sung_language(lyrics),
+                     "--request-option", "use_cot_caption=false"]
+        return line
+    if not lyrics:
+        raise Failed("HeartMuLa поёт только по словам: добавь их после строки «Слова:». "
+                     "Для музыки без вокала возьми ACE-Step")
+    if re.search("[а-яё" + "әғқңөұүһі]", lyrics, re.I):
+        raise Failed("HeartMuLa не поёт по-русски и по-казахски: возьми ACE-Step")
+    tags = ",".join(t.strip() for t in re.split(r"[,;\n]+", about) if t.strip()) or "pop"
+    return line + ["--lyrics", lyrics, "--request-option", f"tags={tags}",
+                   "--request-option", f"duration_sec={seconds}",
+                   "--session-option", "heartmula.mem_saver=true"]
+
+
+def make_music(store, key, prompt, seconds, output, progress, cancelled, popen=subprocess.Popen,
+               binary=None):
+    if forbidden(prompt):
+        raise Failed(FORBIDDEN)
+    binary = binary or music_path()
+    if not binary:
+        raise Failed(music_problem())
+    if len(prompt) > 6000:
+        raise Failed("слишком длинный текст: сократи слова песни")
+    model = find(key)
+    line = music_command(binary, model, model_files(store, key), prompt, seconds, output)
+    # хода по шагам движок не сообщает, поэтому только подпись
+    run_engine(line, lambda share, _: progress(share, "Сочиняю музыку"), cancelled, popen)
+    if not os.path.isfile(output):
+        raise Failed("движок закончил, но файла нет")
+    progress(1.0, "Готово")
+    return output
 
 
 def model_files(store, key):

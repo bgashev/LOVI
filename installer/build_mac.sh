@@ -106,6 +106,11 @@ python installer/get_sd.py "$APP/Contents/Resources/sd"
 find "$APP/Contents/Resources/sd" -type f \( -name '*.dylib' -o -name sd-cli \) \
   -exec codesign --force --sign - {} \;
 
+# музыка: audio.cpp
+python installer/get_audio.py "$APP/Contents/Resources/audio"
+find "$APP/Contents/Resources/audio" -type f \( -name '*.dylib' -o -name audiocpp_cli \) \
+  -exec codesign --force --sign - {} \;
+
 # подпись «для себя»: без неё программы на Apple Silicon не запускаются
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

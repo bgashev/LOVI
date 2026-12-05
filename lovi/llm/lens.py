@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
 
 from ..parts import font
 from ..widgets import T, groove, thumb, WINDOW, window_shape
+from . import guides
 
-KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос"}
+KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
+               "music": "Музыка"}
 
 
 def dark():
@@ -809,6 +811,19 @@ class ModelSheet(QWidget):
         self.area.setFrameShape(QFrame.NoFrame)
         self.area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         column.addWidget(self.area, 1)
+        self.reading = False  # вместо карточек — памятка о выбранной модели
+        self.memo = QLabel()
+        self.memo.setWordWrap(True)
+        self.memo.setTextFormat(Qt.RichText)
+        self.memo.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.memo.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.memo_area = QScrollArea()
+        self.memo_area.setWidgetResizable(True)
+        self.memo_area.setFrameShape(QFrame.NoFrame)
+        self.memo_area.setWidget(self.memo)
+        self.memo_area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget {background: transparent;}")
+        self.memo_area.hide()
+        column.addWidget(self.memo_area, 1)
         self.tip = QLabel()
         self.tip.setObjectName("muted")
         column.addWidget(self.tip)
@@ -834,6 +849,8 @@ class ModelSheet(QWidget):
         rows = self.page.rows(kind)
         if kind != self.kind or not any(r["key"] == self.peek for r in rows):
             self.peek = self.page.chosen(kind) or (rows[0]["key"] if rows else "")
+        if kind != self.kind or not self.isVisible():
+            self.reading = False
         self.kind = kind
         fresh = not self.isVisible()
         if fresh:
@@ -883,6 +900,10 @@ class ModelSheet(QWidget):
             self.hide()
 
     # --- содержимое ---
+    def read(self):
+        self.reading = not self.reading
+        self.build()
+
     def look(self, key):
         self.peek = key
         self.build()
@@ -910,6 +931,13 @@ class ModelSheet(QWidget):
                 widget.deleteLater()
         self.main = None
         row = next((r for r in rows if r["key"] == self.peek), None)
+        text = guides.page(self.peek) if row and self.reading else ""
+        self.memo.setText(f"<h3>{row['name']}</h3>{text}" if text else "")
+        self.area.setVisible(not text)
+        self.memo_area.setVisible(bool(text))
+        if row:
+            self.foot.addWidget(capsule("К карточкам" if self.reading else "Памятка", "soft",
+                                        self.read))
         if self.kind == "text":
             self.foot.addWidget(capsule("Своя модель (.gguf)…", "", self.page.own_model))
         if self.kind == "voice" and hasattr(self.page, "pick_sample"):
