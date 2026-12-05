@@ -4,7 +4,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
                                QInputDialog, QLineEdit, QMenu, QMessageBox, QScrollArea,
@@ -19,6 +19,7 @@ from ..widgets import T, Segmented, button, label, round_menu
 from . import kind_of, open_viewer
 from .archive import weight
 from .base import ViewerWindow
+from .dust import Dust
 
 ICONS.update({
     "magnet": '<path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4"/>',
@@ -116,6 +117,7 @@ class Rows(QWidget):
         super().__init__()
         self.items, self.current, self.shown = [], "", {}
         self.note = ""
+        self.coming = ""  # строка, которую пока рисует «пыльца»
         self.setAccessibleName("Загрузки")
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
@@ -166,6 +168,8 @@ class Rows(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, self.note)
             return
         for number, item in enumerate(self.items):
+            if item.key == self.coming:
+                continue
             box = QRectF(0, number * ROW, self.width(), ROW - 8)
             chosen = item.key == self.current
             p.setPen(QPen(QColor(T["ac"]), 1.5) if chosen else Qt.NoPen)
@@ -333,6 +337,7 @@ class Viewer(ViewerWindow):
     def __init__(self, host=None):
         super().__init__(host)
         self.service, self.problem, self.details_for = None, "", ""
+        self.dust = None
         try:
             self.service = self.make_service()
         except ImportError:
@@ -367,7 +372,7 @@ class Viewer(ViewerWindow):
         self.rows.picked.connect(self.pick)
         self.rows.opened.connect(self.open_item)
         self.rows.menu.connect(self.item_menu)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.rows)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget "
@@ -647,6 +652,30 @@ class Viewer(ViewerWindow):
         self.refresh()
         self.rows.current = key
         self.pick(key)
+        if source.startswith("magnet:") and self.isVisible():
+            self.rows.coming = key  # строка появится из пылинок
+            self.rows.update()
+            QTimer.singleShot(60, lambda: self.sprinkle(source, key))  # ждём раскладку
+
+    def sprinkle(self, link, key):
+        number = next((n for n, i in enumerate(self.rows.items) if i.key == key), None)
+        if number is None or self.rows.coming != key or not self.isVisible():
+            return self.arrived()
+        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2)
+        box = QRect(0, number * ROW, self.rows.width(), ROW - 8)
+        self.rows.coming = ""
+        shot = self.rows.grab(box)
+        self.rows.coming = key
+        spot = QRectF(self.rows.mapTo(self, box.topLeft()), box.size())
+        if self.dust:
+            self.dust.stop()
+            self.rows.coming = key
+        self.dust = Dust(self, link, shot, spot, self.arrived)
+
+    def arrived(self):
+        self.dust = None
+        self.rows.coming = ""
+        self.rows.update()
 
     def add_magnet(self):
         clip = QApplication.clipboard().text().strip()
