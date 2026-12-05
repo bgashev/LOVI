@@ -23,7 +23,7 @@ from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
 from . import caught
-from . import terms
+from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
 from .catcher import SIZE, Catcher
@@ -3256,6 +3256,8 @@ class Window(QWidget):
         if terms.accepted(self.settings):
             return False
         stats.held = True
+        if account.enforced() and not account_session.signed_in():
+            return False  # согласие спросит окно входа в LOVI ID
         self.gate = terms.TermsGate(self)
         self.gate.setGeometry(self.rect())
         self.gate.agreed.connect(self.accept_terms)
@@ -3307,7 +3309,7 @@ class Window(QWidget):
         self.logins.dismiss()
         since = 0 if self.settings.get("id_seen") else self.settings.get("id_grace", 0)
         self.gate = PassGate(self, mode, bool(self.settings.get("id_grace")) and mode == "reg",
-                             account.grace_left(since))
+                             account.grace_left(since), not terms.accepted(self.settings))
         self.gate.setGeometry(self.rect())
         self.gate.entered.connect(self.account_entered)
         self.gate.skipped.connect(self.account_skipped)
@@ -3316,13 +3318,20 @@ class Window(QWidget):
         self.raise_chrome()
         self.gate.setFocus()
 
+    def agreed_at_gate(self):
+        if not terms.accepted(self.settings):
+            self.set_option("terms", terms.VERSION)
+        stats.held = False
+
     def account_entered(self):
+        self.agreed_at_gate()
         self.set_option("id_seen", True)
         self.drop_gate()
         self.gates_passed()
 
     def account_skipped(self):
         """Нет сети: пускаем, а когда она вернётся, спросим снова."""
+        self.agreed_at_gate()
         self.drop_gate()
         self.gates_passed()
         QTimer.singleShot(600_000, self.account_recheck)
@@ -3541,6 +3550,9 @@ class Window(QWidget):
         self.stats_switch.toggled.connect(self.set_stats)
         for switch in (self.heal_switch, self.gpu_switch, self.stats_switch):
             page.addWidget(switch)
+        page.addWidget(prefs.Row("file", "Оферта и конфиденциальность", "И правила использования",
+                                 button("Открыть", "soft", lambda: legal.LegalSheet(self.sheet)),
+                                 top=False))
 
         sheet.set_status("Тема", lambda: {"light": "Светлая", "dark": "Тёмная",
                                           "system": "Авто"}.get(self.settings["theme"], ""))

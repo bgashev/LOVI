@@ -2,11 +2,11 @@
 import re
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QEasingCurve, QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
 
-from .. import terms
+from .. import legal
 from ..widgets import T, Segmented, animate, label, window_shape
 from . import CODE, PASSWORD, api, backdrop, face, later, session
 from .codeboxes import CodeBoxes
@@ -42,16 +42,40 @@ class Check(QWidget):
             face.paint_check(p, QPointF(40, 40), 30 * self.pop)
 
 
+class Agree(QAbstractButton):
+    """Кружок согласия с галочкой."""
+
+    def __init__(self, on=False):
+        super().__init__()
+        self.setCheckable(True)
+        self.setChecked(on)
+        self.setFixedSize(22, 22)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Принимаю оферту и политику конфиденциальности")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        centre = QPointF(11, 11)
+        p.setPen(QPen(QColor(T["ac" if self.isChecked() or self.hasFocus() else "mu"]), 1.5))
+        p.setBrush(QColor(T["ac" if self.isChecked() else "card"]))
+        p.drawEllipse(centre, 9, 9)
+        if self.isChecked():
+            p.setPen(QPen(QColor("#FFFFFF"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([QPointF(7, 11.4), QPointF(10, 14.2), QPointF(15.4, 8.4)])
+
+
 class PassGate(QWidget):
     entered = Signal()   # вошёл
     skipped = Signal()   # нет сети, отложил
     refused = Signal()   # закрыть программу
 
-    def __init__(self, parent, mode="reg", updated=False, grace=0):
+    def __init__(self, parent, mode="reg", updated=False, grace=0, consent=False):
         super().__init__(parent)
         self.mode, self.step = mode, "form"
         self.updated, self.grace = updated, grace
         self.busy = False
+        self.consent, self.agreed, self.agree, self.legal = consent, False, None, None
         self.values = {"name": "", "email": "", "pass": ""}
         self.fields = {}
         self.setAccessibleName("Вход в LOVI STUDIO ID")
@@ -87,9 +111,9 @@ class PassGate(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(10)
         box.addStretch()
-        self.fields, self.go, self.tabs = {}, None, None
+        self.fields, self.go, self.tabs, self.agree = {}, None, None, None
         {"form": self._form, "code": self._code, "done": self._done}[self.step](box)
-        self.skip = face.link("", self.skipped.emit)
+        self.skip = face.link("", self.skip_now)
         self.skip.setVisible(False)
         box.addWidget(self.skip, 0, Qt.AlignHCenter)
         if self.step != "done":
@@ -156,6 +180,8 @@ class PassGate(QWidget):
         if mode != "forgot":
             self._field(box, "pass", "Пароль",
                         f"не меньше {PASSWORD} знаков" if mode == "reg" else "твой пароль", True)
+        if self._needs_consent():
+            self._consent(box)
         self._error(box)
         self.go = face.ink("Войти" if mode == "login" else "Получить код", self.submit)
         box.addWidget(self.go, 0, Qt.AlignHCenter)
@@ -165,7 +191,36 @@ class PassGate(QWidget):
             box.addWidget(face.link("Назад ко входу", lambda: self.switch("login")), 0, Qt.AlignHCenter)
         else:
             self._text(box, "Имя, почту и аватарку храним на сервере LOVI.")
-            box.addWidget(face.link("Конфиденциальность", self.privacy), 0, Qt.AlignHCenter)
+
+    def _needs_consent(self):
+        """Регистрация — всегда с согласием; вход и сброс — пока условия не приняты."""
+        return self.mode == "reg" or self.consent
+
+    def _consent(self, box):
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 4, 0, 0)
+        row.setSpacing(10)
+        row.addStretch()
+        self.agree = Agree(self.agreed)
+        self.agree.toggled.connect(self._agreed)
+        row.addWidget(self.agree, 0, Qt.AlignVCenter)
+        link = f"<a style='color:{T['ac']}; text-decoration:none' href="
+        words = label(f"Принимаю {link}'offer'>оферту</a>, {link}'privacy'>политику "
+                      f"конфиденциальности</a><br>и {link}'rules'>правила</a>", "muted")
+        words.setTextFormat(Qt.RichText)
+        words.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        words.linkActivated.connect(self.read)
+        row.addWidget(words)
+        row.addStretch()
+        box.addLayout(row)
+
+    def _agreed(self, on):
+        self.agreed = on
+        if on:
+            self.say("")
+
+    def read(self, key):
+        self.legal = legal.LegalSheet(self, key)
 
     def _code(self, box):
         self._head(box, "Код из письма",
@@ -193,6 +248,11 @@ class PassGate(QWidget):
         box.addWidget(self.go, 0, Qt.AlignHCenter)
 
     # --- действия ----------------------------------------------------------
+    def skip_now(self):
+        if self.consent and not self.agreed:
+            return self.say("Отметь, что принимаешь оферту и политику.")
+        self.skipped.emit()
+
     def switch(self, mode):
         if self.busy:
             return
@@ -204,9 +264,6 @@ class PassGate(QWidget):
         self.step = "form"
         self.values["pass"] = ""
         self.build()
-
-    def privacy(self):
-        QDesktopServices.openUrl(QUrl(f"{terms.SITE}privacy/?lang=ru"))
 
     def say(self, text):
         self.error.setText(text)
@@ -220,6 +277,8 @@ class PassGate(QWidget):
                 return "Это не похоже на почту."
             if self.mode == "login" and not self.values["pass"]:
                 return "Введи пароль."
+            if self._needs_consent() and not self.agreed:
+                return "Отметь, что принимаешь оферту и политику."
         elif len(self.boxes.code) < CODE:
             return f"Нужны все {CODE} цифр кода."
         new = (self.mode, self.step) in (("reg", "form"), ("forgot", "code"))

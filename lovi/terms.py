@@ -1,17 +1,16 @@
 """Первый запуск: оферта, конфиденциальность и правила. Пока не приняты, программа
 закрыта этим экраном, а статистика не отправляется."""
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from . import clip
+from . import clip, legal
 from .brand import NAME
 from .widgets import T, button, label, window_shape
 
-VERSION = "2026-11-29"  # редакция документов на сайте; сменится — спросим заново
+VERSION = "2026-12-06"  # редакция документов (legal.py); сменится — спросим заново
 SITE = "https://lovi.voob.kz/"
-DOCS = (("offer", "Публичная оферта"), ("privacy", "Конфиденциальность"),
-        ("rules", "Правила"))
+DOCS = legal.DOCS
 POINTS = ("Скачивай и обрабатывай только то, на что у тебя есть права.",
           "Файлы обрабатываются на твоём компьютере и не загружаются на наши серверы.",
           "Анонимная статистика включена. Выключить: Настройки → «Система».")
@@ -49,7 +48,6 @@ class TermsGate(QWidget):
         self.links = []
         for key, title in DOCS:
             item = button(title, "soft", lambda key=key: self.read(key))
-            item.setToolTip(f"Открыть на сайте: {SITE}{key}/")
             links.addWidget(item)
             self.links.append(item)
         box.addSpacing(4)
@@ -69,7 +67,7 @@ class TermsGate(QWidget):
         outer.addStretch()
 
     def read(self, key):
-        QDesktopServices.openUrl(QUrl(f"{SITE}{key}/?lang=ru"))
+        self.sheet = legal.LegalSheet(self, key)
 
     def paintEvent(self, _):
         p = QPainter(self)
