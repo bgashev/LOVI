@@ -17,7 +17,7 @@ from ..studio import drop_menu
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import hear, lens, media, orbs, parts, persona, voicedock, voices
+from . import hear, lens, media, orbs, parts, persona, slash, voicedock, voices
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -942,10 +942,17 @@ class Wizard(Panel):
 
 
 class MemoryPanel(Panel):
+    tab = "about"  # или "commands"
+
     def build(self):
         memory = self.host.memory
         column = self.fresh()
         self.title.setText("Память")
+        column.addLayout(row_of(*(pick(name, self.tab == key, lambda key=key: self.show_tab(key))
+                                  for key, name in (("about", "Обо мне"),
+                                                    ("commands", "Команды")))))
+        if self.tab == "commands":
+            return self.commands(column)
         column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
                                "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
                                "«я люблю…», «у меня есть…», а всё остальное — по слову «запомни».",
@@ -973,6 +980,67 @@ class MemoryPanel(Panel):
             self.foot.addWidget(button("Стереть всё", "mini", self.wipe))
         self.foot.addStretch()
         self.foot.addWidget(button("Готово", "go", self.dismiss))
+
+    def show_tab(self, key):
+        self.tab = key
+        self.build()
+
+    def commands(self, column):
+        """Команды, что набираются через «/»: свои правятся здесь, встроенные — для справки."""
+        column.addWidget(label("Набери «/» в поле ввода — и выбери из списка.", "muted", True))
+        column.addWidget(label("СВОИ"))
+        for name, text in slash.mine():
+            field = QLineEdit(" ".join(text.split()))
+            field.setObjectName("field")
+            field.setCursorPosition(0)
+            field.editingFinished.connect(
+                lambda field=field, name=name: self.reword(name, field))
+            row = QHBoxLayout()
+            row.addWidget(label("/" + name, "plain"))
+            row.addWidget(field, 1)
+            row.addWidget(lens.Round("close", "Убрать команду",
+                                     lambda name=name: self.uncommand(name), 30))
+            column.addLayout(row)
+        self.new_name, self.new_text = QLineEdit(), QLineEdit()
+        for field, hint in ((self.new_name, "имя"), (self.new_text, "Что подставлять в поле")):
+            field.setObjectName("field")
+            field.setPlaceholderText(hint)
+            field.returnPressed.connect(self.command)
+        self.new_name.setFixedWidth(130)
+        self.new_name.setMaxLength(25)
+        row = QHBoxLayout()
+        row.addWidget(self.new_name)
+        row.addWidget(self.new_text, 1)
+        row.addWidget(lens.Round("plus", "Добавить команду", self.command, 30))
+        column.addLayout(row)
+        self.wrong = label("", "muted", True)
+        column.addWidget(self.wrong)
+        column.addWidget(label("ВСТРОЕННЫЕ"))
+        for name, text in slash.BUILT:
+            row = QHBoxLayout()
+            name_ = label("/" + name, "plain")
+            name_.setFixedWidth(130)
+            row.addWidget(name_)
+            row.addWidget(label(" ".join(text.split()), "muted", True), 1)
+            column.addLayout(row)
+        self.foot.addStretch()
+        self.foot.addWidget(button("Готово", "go", self.dismiss))
+
+    def command(self):
+        try:
+            slash.save(self.new_name.text(), self.new_text.text())
+        except (OSError, ValueError) as error:
+            return self.wrong.setText(f"Не сохранил: {error}.")
+        QTimer.singleShot(0, self, self.build)  # поле, из которого пришли, ещё живо
+
+    def reword(self, name, field):
+        old = dict(slash.mine()).get(name)
+        if old is not None and field.isModified() and field.text().strip():
+            slash.save(name, field.text() + ("\n" if old.endswith("\n") else ""))
+
+    def uncommand(self, name):
+        slash.remove(name)
+        self.build()
 
     def toggle(self):
         self.host.memory.auto = not self.host.memory.auto

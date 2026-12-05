@@ -37,10 +37,15 @@ def save(name, text):
     name = "".join(name.lower().lstrip("/").split())[:24]
     if not name or not text.strip() or name in (ADD, DROP) or name in dict(BUILT):
         raise ValueError("нужно своё имя без «/» и текст заготовки")
-    rest = [x for x in mine() if x[0] != name]
-    if len(rest) >= MOST:
-        raise ValueError(f"своих заготовок не больше {MOST}")
-    appstore._write(FILE, [*rest, (name, text[:2000])])
+    own = mine()
+    at = next((i for i, x in enumerate(own) if x[0] == name), None)
+    if at is None:
+        if len(own) >= MOST:
+            raise ValueError(f"своих заготовок не больше {MOST}")
+        own.append((name, text[:2000]))
+    else:
+        own[at] = (name, text[:2000])  # правка не меняет порядок
+    appstore._write(FILE, own)
     return name
 
 
