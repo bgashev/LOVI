@@ -40,7 +40,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
-         ("llm", "LOVI ИИ", "Свой чат · ALFA", "tool.llm"),
+         ("llm", "LOVI AI", "Свой чат · ALFA", "tool.llm"),
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
          ("disk", "LOVI Память", "Что занимает диск · ALFA", "tool.disk"),
          ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),

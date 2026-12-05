@@ -1,4 +1,4 @@
-"""«LOVI ИИ»: открытые языковые модели на своём компьютере — скачать и разговаривать."""
+"""«LOVI AI»: открытые языковые модели на своём компьютере — скачать и разговаривать."""
 import os
 import time
 import uuid
@@ -234,7 +234,7 @@ class Generation(QObject):
 
 
 class LlmPage(FullPage):
-    key, title, empty = "llm", "LOVI ИИ · ALFA", "Документ"
+    key, title, empty = "llm", "LOVI AI · ALFA", "Документ"
     masks = "Текст и PDF (%s)" % " ".join("*" + e for e in TEXTS)
     want, least = (1100, 760), (900, 640)
 
@@ -471,7 +471,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         model = catalog.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
             answer = QMessageBox.question(
-                self.window(), "LOVI ИИ", f"{model['name']} вряд ли запустится: памяти мало.\n"
+                self.window(), "LOVI AI", f"{model['name']} вряд ли запустится: памяти мало.\n"
                 f"Всё равно скачать {model['gb']} ГБ?")
             if answer != QMessageBox.Yes:
                 return
@@ -495,7 +495,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         self.sync()
 
     def remove_model(self, key):
-        answer = QMessageBox.question(self.window(), "LOVI ИИ",
+        answer = QMessageBox.question(self.window(), "LOVI AI",
                                       "Удалить файлы этой модели с диска?")
         if answer != QMessageBox.Yes:
             return
