@@ -2,7 +2,7 @@
 import os
 import threading
 
-from PySide6.QtCore import QByteArray, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout
@@ -15,6 +15,19 @@ from .photo import Canvas
 
 
 SIDE = 3600  # длинная сторона листа в чётком виде, пикселей
+
+
+def _load_into_memory(document, path):
+    """PDF читается из памяти: открытый файл Windows не даст ни удалить, ни переписать."""
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return
+    buffer = QBuffer(document)
+    buffer.setData(QByteArray(data))
+    buffer.open(QBuffer.ReadOnly)
+    document.load(buffer)
 
 
 def render_page(document, page):
@@ -160,7 +173,7 @@ class Viewer(ViewerWindow):
         document, first = None, QImage()
         if pdf:
             document = QPdfDocument(self)
-            document.load(pdf)
+            _load_into_memory(document, pdf)
             if document.pageCount() > 0:
                 first = render_page(document, 0)
         if first.isNull():
