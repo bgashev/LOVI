@@ -364,50 +364,6 @@ class FileChip(QWidget):
         p.end()
 
 
-class Orb(QWidget):
-    """Живая сфера на пустом экране."""
-
-    def __init__(self, size=112):
-        super().__init__()
-        self.size_ = size
-        self.setFixedSize(size + 70, size + 86)  # с запасом, чтобы свечение не обрезалось
-        self.t = 0.0
-        self.clock = QTimer(self)
-        self.clock.setInterval(40)
-        self.clock.timeout.connect(self.step)
-
-    def showEvent(self, _):
-        self.clock.start()
-
-    def hideEvent(self, _):
-        self.clock.stop()
-
-    def step(self):
-        self.t += .04
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        wave = math.sin(self.t * 1.25)
-        centre = QPointF(self.width() / 2, self.height() / 2 - 6 + wave * 4)
-        r = self.size_ / 2 * (1 + .015 * wave)
-        glow = r * 1.45
-        halo = QRadialGradient(centre + QPointF(0, 10), glow)
-        halo.setColorAt(.4, tint("ac", .34))
-        halo.setColorAt(1, tint("ac", 0))
-        p.setBrush(halo)
-        p.drawEllipse(centre + QPointF(0, 10), glow, glow)
-        ball = QRadialGradient(centre, r, centre + QPointF(-r * .36, -r * .44))
-        for at, colour in ((0, "#ffffff"), (.12, "#ffe3d6"), (.34, "#ffb49a"), (.68, "#ff5c39"),
-                           (1, "#8d2a52")):
-            ball.setColorAt(at, QColor(colour))
-        p.setBrush(ball)
-        p.drawEllipse(centre, r, r)
-        p.end()
-
-
 class Chip(QAbstractButton):
     """Капсула с моделью над разговором."""
 

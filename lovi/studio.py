@@ -190,6 +190,13 @@ class FullPage(toolbox.Page):
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         p.drawText(QRectF(left, TOP + 4, wide, 26), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.heading_text(), Qt.ElideRight, int(wide)))
+        if self.key == "llm":  # фирменная точка после «AI», без анимации
+            metrics = p.fontMetrics()
+            base = TOP + 17 + (metrics.ascent() - metrics.descent()) / 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(QRectF(left + metrics.horizontalAdvance(self.heading_text()) + 3,
+                                 base - 5, 5, 5))
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         text(p, QRectF(left, TOP + 30, wide, 18), self.status(), 12, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)

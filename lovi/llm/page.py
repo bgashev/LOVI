@@ -22,6 +22,7 @@ from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .dropfx import DropField
 from .sky import Sky
+from .swarm import Swarm
 from .wait import LOADING, Wait
 
 ROLES = (
@@ -596,14 +597,21 @@ class LlmPage(FullPage):
         cursor.movePosition(cursor.MoveOperation.End)
         self.input.setTextCursor(cursor)
 
+    def mood(self):
+        """Что происходит, пока разговор пуст: это показывает рой в центре."""
+        heat = self.server.heat if hasattr(self.server, "heat") else None
+        if heat and heat[1].is_alive():
+            return "think"
+        return "hear" if self.input.toPlainText().strip() else "idle"
+
     def hello(self):
-        """Пустой экран: сфера, приглашение и три подсказки."""
+        """Пустой экран: рой искр, приглашение и три подсказки."""
         card = QWidget()
         column = QVBoxLayout(card)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
         column.addStretch()
-        column.addWidget(lens.Orb(), 0, Qt.AlignHCenter)
+        column.addWidget(Swarm(self.mood), 0, Qt.AlignHCenter)
         title = QLabel("Что придумаем сегодня?")
         title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)

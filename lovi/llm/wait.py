@@ -1,12 +1,12 @@
 """Ожидание ответа: вместо пустого «…» видно, что происходит и сколько уже идёт."""
-import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from ..widgets import T
+from .swarm import Cloud
 
 LOADING = "Загружаю модель в память"
 NOTES = {LOADING: "первый раз это дольше обычного",
@@ -17,6 +17,8 @@ class Wait(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.stage, self.began = "Думаю", time.monotonic()
+        self.cloud = Cloud(150)
+        self.cloud.weight.update(idle=0.0, think=1.0)
         self.setFixedHeight(42)
         self.setMinimumWidth(320)
         self.tick = QTimer(self)
@@ -46,28 +48,9 @@ class Wait(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         t = time.monotonic() - self.began
-        accent, ink = QColor(T["ac"]), QColor(T["fg"])
-        center = QPointF(20, 21)
-        # искры по трём орбитам вокруг маленькой сферы
-        p.setPen(Qt.NoPen)
-        for orbit in range(3):
-            turn = orbit * math.pi / 3 + t * .5
-            for tail in range(9):
-                a = t * (3.1 + orbit * .6) + orbit * 2.1 - tail * .17
-                x, y = math.cos(a) * 18, math.sin(a) * 7
-                dot = QColor(accent)
-                dot.setAlphaF(.85 * (1 - tail / 9))
-                p.setBrush(dot)
-                p.drawEllipse(center + QPointF(x * math.cos(turn) - y * math.sin(turn),
-                                               x * math.sin(turn) + y * math.cos(turn)),
-                              2.1 - tail * .18, 2.1 - tail * .18)
-        r = 7.5 + math.sin(t * 3.2) * .9
-        orb = QRadialGradient(center - QPointF(r * .35, r * .4), r * 1.7)
-        orb.setColorAt(0, QColor("#ffd9c9"))
-        orb.setColorAt(.45, accent)
-        orb.setColorAt(1, QColor("#8d2a52"))
-        p.setBrush(orb)
-        p.drawEllipse(center, r, r)
+        ink = QColor(T["fg"])
+        self.cloud.advance("think")
+        self.cloud.paint(p, QPointF(22, 21), 13.5, .55)
         # название этапа, по буквам пробегает свет
         font = QFont(self.font())
         font.setPixelSize(14)
