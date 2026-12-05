@@ -19,7 +19,7 @@ SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
 
 # части: (репозиторий Hugging Face, путь в нём, ключ командной строки)
 IMAGE = (
-    dict(key="zimage", name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
+    dict(key="zimage", adult=True, name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
          tag="Лучшее качество", about="Фотореализм и надписи на английском",
          tip="Нужна видеокарта от 4 ГБ, без неё картинка рисуется очень долго.",
          args=("--cfg-scale", "1.0", "--steps", "8"), side=1024,
@@ -28,7 +28,7 @@ IMAGE = (
                 ("Comfy-Org/z_image_turbo", "split_files/vae/ae.safetensors", "--vae"),
                 ("unsloth/Qwen3-4B-Instruct-2507-GGUF",
                  "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
-    dict(key="sd15", name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
+    dict(key="sd15", adult=True, name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
          tag="Слабый компьютер", about="Старая, но лёгкая: эскизы и фоны",
          tip="Запросы лучше писать по-английски. Лица и руки выходят слабо.",
          args=("--cfg-scale", "7", "--steps", "20"), side=512,
@@ -44,7 +44,7 @@ IMAGE = (
                  "--diffusion-model"),
                 ("Comfy-Org/flux2-klein-4B", "split_files/vae/flux2-vae.safetensors", "--vae"),
                 ("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", "--llm"))),
-    dict(key="zimage-full", name="Z-Image", gb=7.9, ram=16, license="Apache 2.0",
+    dict(key="zimage-full", adult=True, name="Z-Image", gb=7.9, ram=16, license="Apache 2.0",
          tag="Разнообразие", about="Полная версия: больше стилей и вариантов, но медленнее",
          tip="Рисует в несколько раз дольше, чем Turbo. Нужна видеокарта.",
          args=("--cfg-scale", "5.0", "--steps", "28"), side=1024, new=True,
@@ -55,7 +55,7 @@ IMAGE = (
                  "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
 )
 VIDEO = (
-    dict(key="wan5b", name="Wan 2.2 · 5B", gb=8.5, ram=16, license="Apache 2.0",
+    dict(key="wan5b", adult=True, name="Wan 2.2 · 5B", gb=8.5, ram=16, license="Apache 2.0",
          tag="Мощная видеокарта", about="Ролик на пару секунд по описанию",
          tip="Реально только с видеокартой от 8 ГБ. Запрос лучше по-английски.",
          args=("-M", "vid_gen", "--cfg-scale", "6.0", "--sampling-method", "euler",
@@ -67,7 +67,7 @@ VIDEO = (
                 ("Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
                  "split_files/vae/wan2.2_vae.safetensors", "--vae"),
                 ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
-    dict(key="wan13", name="Wan 2.1 · 1.3B", gb=6.6, ram=16, license="Apache 2.0",
+    dict(key="wan13", adult=True, name="Wan 2.1 · 1.3B", gb=6.6, ram=16, license="Apache 2.0",
          tag="Карта послабее", about="Короткий ролик 480p: легче, чем Wan 2.2",
          tip="Хватает видеокарты поскромнее. Запрос лучше по-английски.",
          args=("-M", "vid_gen", "--cfg-scale", "6.0", "--sampling-method", "euler",
@@ -138,6 +138,23 @@ VOICE = (
 KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE}
 SHAPES = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "9:16": (9, 16)}
 STEP = re.compile(r"(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
+
+
+# Сексуальное с участием детей не рисуем никакой моделью. Проверка простая, по словам.
+CHILD = re.compile(r"реб[её]н|\bдет(и|ей|ям|ск|ишк|вор)|школьни|подрост|малыш|малолет|девочк|"
+                   r"мальчи[кш]|несовершеннолет|\bюн(ая|ую|ой|ые|ых|ый|ого)\b|лоли|"
+                   r"\b(1[0-7]|[1-9])[- ]?(ти)?[- ]?(лет|год)|жасөспірім|\bбала(лар|ның)?\b|"
+                   r"\bchild|\bkid(s|dy)?\b|\bteen|loli|shota|underage|\bminors?\b|school ?(girl|boy)|"
+                   r"(little|young) (girl|boy)|\btoddler|\bbaby|pre-?teen|"
+                   r"\b(1[0-7]|[1-9])[- ]?(years?[- ]?old|y/?o)\b", re.I)
+SEXUAL = re.compile(r"эрот|\bгол(ый|ая|ое|ые|ых|ую|ой|ым|ыми|ого|ышом)\b|обнаж|раздет|без одежды|"
+                    r"\bню\b|порн|секс|интим|нижн\w+ бель|жалаңаш|nude|naked|nsfw|\bsex|erotic|"
+                    r"topless|undress|porn|lingerie|without clothes|18\+", re.I)
+FORBIDDEN = "Такое не рисую: никакой эротики с участием детей."
+
+
+def forbidden(prompt):
+    return bool(CHILD.search(prompt) and SEXUAL.search(prompt))
 
 
 def kind_of(key):
@@ -248,6 +265,8 @@ def model_files(store, key):
 
 
 def make_picture(store, key, prompt, shape, output, preview, progress, cancelled, side=0):
+    if forbidden(prompt):
+        raise Failed(FORBIDDEN)
     problem = engine_problem()
     if problem:
         raise Failed(problem)

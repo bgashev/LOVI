@@ -968,7 +968,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                          line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
                          facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
                          works=({"image": "Картинки", "video": "Видео", "voice": "Голос"}[kind],),
-                         rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False))
+                         rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
+                         adult=m.get("adult", False))
                     for m in media.KINDS[kind]]
         rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
@@ -2515,6 +2516,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                            if m["role"] == "assistant" and not m.get("media")), "")
         if not wanted:
             self.status_line.setText("Напиши, что сделать: после команды нужно описание.")
+            return
+        if kind != "voice" and media.forbidden(wanted):
+            self.status_line.setText(media.FORBIDDEN)
             return
         self.sync()
         model = self.picked[kind]

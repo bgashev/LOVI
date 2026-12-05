@@ -95,6 +95,21 @@ class Typing(unittest.TestCase):
         self.assertEqual(aloud.phrases("**Да.** Смотри [сайт](https://a.kz).\n```\nx=1\n```"),
                          ["Да.", "Смотри сайт."])
 
+class Adult(unittest.TestCase):
+    def test_marks_and_children_guard(self):
+        from lovi.llm import media
+        marked = {m["key"] for m in media.IMAGE + media.VIDEO if m.get("adult")}
+        self.assertEqual(marked, {"zimage", "zimage-full", "sd15", "wan5b", "wan13"})
+        for bad in ("голая девочка", "обнажённый подросток", "nude child", "эротика, 15 лет",
+                    "sexy teen", "naked 12 year old"):
+            self.assertTrue(media.forbidden(bad), bad)
+        for fine in ("ребёнок играет в мяч", "обнажённая женщина 30 лет", "nude woman",
+                     "детали интерьера в стиле ню", "15 лет компании, праздничный постер",
+                     "голубое небо над детской площадкой"):
+            self.assertFalse(media.forbidden(fine), fine)
+        with self.assertRaises(media.Failed):
+            media.make_picture(None, "sd15", "nude child", "1:1", "x.png", "", None, None)
+
 
 if __name__ == "__main__":
     unittest.main()

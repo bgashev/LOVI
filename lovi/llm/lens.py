@@ -462,6 +462,17 @@ class Chip(QAbstractButton):
         p.end()
 
 
+def mark_18(p, box, colour):
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(colour), 1.2))
+    p.setBrush(Qt.NoBrush)
+    p.drawRoundedRect(box.adjusted(.6, .6, -.6, -.6), 6, 6)
+    p.setFont(font(10))
+    p.drawText(box, Qt.AlignCenter, "18+")
+    p.restore()
+
+
 # --- шторка сравнения моделей -----------------------------------------------------------
 class Card(QAbstractButton):
     W = 214
@@ -474,7 +485,8 @@ class Card(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(row["name"])
-        self.setToolTip(row.get("tip", ""))
+        self.setToolTip(row.get("tip", "") +
+                        ("\n18+: может рисовать эротику." if row.get("adult") else ""))
         self.clicked.connect(lambda _=False: slot())
 
     def sizeHint(self):
@@ -514,6 +526,8 @@ class Card(QAbstractButton):
             p.drawRoundedRect(QRectF(16, 14, long, 18), 9, 9)
             p.setPen(QColor("#ffffff") if badge != "СКАЧАНА" else ink)
             p.drawText(QRectF(16, 14, long, 18), Qt.AlignCenter, badge)
+        if row.get("adult"):  # модель не отказывается от эротики: тонкая контурная метка
+            mark_18(p, QRectF(self.width() - 48, 14, 32, 18), soft)
         p.setFont(font(15))
         p.setPen(ink)
         p.drawText(QRectF(16, 40, wide, 40), left, row["name"])
