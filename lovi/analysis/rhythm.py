@@ -1,7 +1,7 @@
 """Темп (с изменениями), доли и метроритм."""
 import numpy as np
 
-from .dsp import LOW
+from .dsp import LOW, RATE, halve, onsets
 
 HOP = 256
 FPS = LOW / HOP
@@ -82,6 +82,36 @@ def beats(env, period, tightness=90.0):
     while back[path[-1]] >= 0:
         path.append(int(back[path[-1]]))
     return np.array(path[::-1])
+
+
+SHORTEST = 4.0  # секунд: из меньшего куска средний темп не посчитать
+
+
+def fragment(audio, start, end, near=None):
+    """Средний темп выделенного отрывка. audio — (2, N) при 44100 Гц, near — темп всей песни:
+    по нему выбираем счёт (обычный, а не вдвое быстрее или медленнее).
+
+    Возвращает {"bpm", "low", "high", "beats"} или None, если ровных ударов не нашлось."""
+    piece = audio[:, int(start * RATE):int(end * RATE)].mean(axis=0).astype(np.float32)
+    if len(piece) < SHORTEST * RATE or np.abs(piece).max() < 1e-3:
+        return None
+    env = onsets(halve(piece))[0]
+    found, _, period, clear = tempo(env)
+    if float(np.median(clear)) < .1:
+        return None
+    if near:
+        while found < near / 1.5:
+            found, period = found * 2, period / 2
+        while found > near * 1.5:
+            found, period = found / 2, period * 2
+    times = beats(env, period) / FPS
+    gaps = np.diff(times)
+    if len(gaps) < 4:
+        return None
+    gaps = gaps[np.abs(gaps / np.median(gaps) - 1) < .25]  # сбои и паузы не в счёт
+    smooth = np.array([np.median(gaps[max(0, i - 2):i + 3]) for i in range(len(gaps))])
+    return {"bpm": round(float(60 / gaps.mean()), 1), "low": round(float(60 / np.percentile(smooth, 95)), 1),
+            "high": round(float(60 / np.percentile(smooth, 5)), 1), "beats": len(gaps) + 1}
 
 
 def meter(accent, penalty=2.5, sizes=(4, 3)):

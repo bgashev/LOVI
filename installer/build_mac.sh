@@ -23,11 +23,12 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
   --add-data "lovi/touchpad/page.html:lovi/touchpad" \
+  --add-data "lovi/piano:lovi/piano" \
   --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
   main.py
 

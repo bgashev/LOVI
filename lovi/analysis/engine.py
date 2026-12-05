@@ -22,8 +22,10 @@ def mark(kind, start, end, val, st="sure", alt=None, why=""):
             "val": val, "st": st, "alt": alt or [], "why": why}
 
 
-def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None):
-    """audio — (2, N) при 44100 Гц. forced_bpm — темп, выбранный человеком вместо найденного."""
+def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None, backing=None):
+    """audio — (2, N) при 44100 Гц. forced_bpm — темп, выбранный человеком вместо найденного.
+    backing — тот же трек без вокала: по нему слушаем только гармонию (строй, аккорды,
+    тональности, разделы). Темп, доли, такты и размер всегда по оригиналу, чтобы сетка не ехала."""
     def step(share, text):
         if cancelled():
             raise Cancelled()
@@ -61,7 +63,13 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     edges = np.append(times, duration)
 
     step(.46, "Слушаем строй")
-    found = harmony.peaks(low)
+    heard_mix = harmony.peaks(low)
+    if backing is None:
+        harm, found = low, heard_mix
+    else:
+        harm = dsp.halve(backing[:, :audio.shape[1]].mean(axis=0).astype(np.float32))
+        harm = np.pad(harm, (0, max(0, len(low) - len(harm))))[:len(low)]
+        found = harmony.peaks(harm)
     a4, steady = harmony.tuning(found)
     result["a4"] = mark("a4", 0, duration, round(a4, 1), "sure" if steady > .45 else
                         "doubt" if steady > .2 else "none",
@@ -70,8 +78,16 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     full, bass = harmony.chroma(found, a4 if steady > .2 else 440)
     full, bass = harmony.sync(full, edges), harmony.sync(bass, edges)
     count = len(full)
-    flat = harmony.sync(harmony.noisiness(low)[:, None], edges)[:, 0]
+    flat = harmony.sync(harmony.noisiness(harm)[:, None], edges)[:, 0]
     tone = harmony.tonal(full) * np.clip((.3 - flat) / .15, 0, 1)
+    # для сетки тактов — всегда ноты и тональность звука целиком
+    if backing is None:
+        grid_full, grid_tone = full, tone
+    else:
+        a4_mix, steady_mix = harmony.tuning(heard_mix)
+        grid_full = harmony.sync(harmony.chroma(heard_mix, a4_mix if steady_mix > .2 else 440)[0], edges)
+        grid_flat = harmony.sync(harmony.noisiness(low)[:, None], edges)[:, 0]
+        grid_tone = harmony.tonal(grid_full) * np.clip((.3 - grid_flat) / .15, 0, 1)
     frame = np.clip((edges[:-1] * rhythm.FPS).astype(int), 0, len(env) - 1)
     pulse = clear[frame]
 
@@ -82,7 +98,7 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         return float(series[a:b].max(initial=0))
 
     hit = np.array([around(thump, f) + .35 * around(env, f) for f in frame])
-    unit = full / (np.linalg.norm(full, axis=1, keepdims=True) + 1e-9)
+    unit = grid_full / (np.linalg.norm(grid_full, axis=1, keepdims=True) + 1e-9)
     change = np.concatenate([[0], 1 - (unit[1:] * unit[:-1]).sum(axis=1)])
     accent = hit / (hit.std() + 1e-9) + 1.4 * change / (change.std() + 1e-9)
     size, size_margin = rhythm.song_meter(accent[pulse > .12] if (pulse > .12).sum() > 16 else accent)
@@ -166,7 +182,7 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
 
     step(.96, "Отмечаем сомнения")
     # размер один на песню; «свободно» только там, где пульса нет долго
-    alive = [bool(np.median(tone[a:b]) >= .12 or np.median(pulse[a:b]) > .35) for a, b in bars]
+    alive = [bool(np.median(grid_tone[a:b]) >= .12 or np.median(pulse[a:b]) > .35) for a, b in bars]
     alive = [x and float(np.median(pulse[a:b])) >= .1 for x, (a, b) in zip(alive, bars)]
     i = 0
     while i < len(alive):  # провалы короче четырёх тактов — это всё ещё тот же счёт

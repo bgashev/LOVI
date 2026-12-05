@@ -14,9 +14,13 @@ from .. import convert, engine as downloader, stats, toolwork, voice
 from ..store import data_dir
 from ..studio import FullPage, Invite, card, drop_menu, text
 from ..toolparts import painter
-from ..widgets import T, animate, button, label, restyle
-from . import dsp, engine, model
-from .lanes import Now, Stats, Timeline, warn
+from ..widgets import T, Segmented, button, label
+from . import backing, dsp, engine, model, rhythm
+from .cosmos import NoteBeam, StarDust
+from .icons import IconButton
+from .scoreview import ScoreView
+from .vocalcard import VocalCard
+from .lanes import LEFT, Now, Stats, Timeline, warn
 
 RATES = (1.0, .85, .7, .5)
 
@@ -136,12 +140,74 @@ class Inspector(QWidget):
         card(painter(self), self.rect(), 20, edge=T["ac"])
 
 
+class FragmentBar(QWidget):
+    """Плашка выделенного отрывка: средний темп, поправка счёта вдвое, прослушать, убрать."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.range, self.found = page, None, None
+        self.half_btn = button("½", "chip", lambda: self.scale(.5))
+        self.double_btn = button("×2", "chip", lambda: self.scale(2))
+        self.play_btn = button("▶ Отрывок", "chip", lambda: page.play(*self.range))
+        self.close_btn = button("✕", "chip", page.lanes.drop_fragment)
+        self.items = (self.half_btn, self.double_btn, self.play_btn, self.close_btn)
+        tips = ("Счёт вдвое медленнее", "Счёт вдвое быстрее", "Послушать отрывок", "Убрать выделение")
+        for item, tip in zip(self.items, tips):
+            item.setParent(self)
+            item.setToolTip(tip)
+            item.setAccessibleName(tip)
+            item.setStyleSheet("padding: 0 4px;")
+        self.hide()
+
+    def show_range(self, span, found):
+        self.range, self.found = span, found
+        for item in (self.half_btn, self.double_btn):
+            item.setEnabled(bool(found))
+        self.show()
+        self.raise_()
+        self.update()
+
+    def scale(self, factor):
+        self.found = {k: v if k == "beats" else round(v * factor, 1) for k, v in self.found.items()}
+        self.update()
+
+    def lines(self):
+        a, b = self.range
+        where = f"ОТРЫВОК {model.stamp(a)} – {model.stamp(b)} · {b - a:.1f} с"
+        f = self.found
+        if not f:
+            return where, ("Выдели хотя бы 4 секунды" if b - a < rhythm.SHORTEST
+                           else "Ровных ударов тут не слышно")
+        spread = "темп ровный" if f["high"] - f["low"] < 2 else f"гуляет {f['low']:.0f}–{f['high']:.0f}"
+        return where, f"{f['bpm']:.1f} BPM в среднем · {spread}"
+
+    def resizeEvent(self, _):
+        x, y = 16, self.height() - 56
+        for item, wide in zip(self.items, (56, 56, 130, 44)):
+            item.setGeometry(x, y, wide, 44)
+            x += wide + 8
+
+    def paintEvent(self, _):
+        if not self.range:
+            return
+        p = painter(self)
+        card(p, QRectF(self.rect()), 20)
+        where, value = self.lines()
+        room = self.width() - 32
+        align = Qt.AlignLeft | Qt.AlignVCenter
+        text(p, QRectF(16, 10, room, 16), where, 10, T["mu"], 800, align=align, elide=True)
+        text(p, QRectF(16, 30, room, max(24, self.height() - 94)), value, 22, None, 800, True,
+             align, elide=True)
+
+
 class AnalysisPage(FullPage):
     key, title, empty = "analysis", "Анализ звука", "Аудио или видео"
     want, least = (1180, 780), (900, 640)
     masks = "Звук и видео (%s);;Все файлы (*)" % " ".join(
         "*" + e for e in (*convert.AUDIO_TYPES, *convert.VIDEO_TYPES))
     slowed = Signal(int, float, str)
+    vocal_step = Signal(int, float, str)
+    vocal_done = Signal(int, object, str)
 
     def __init__(self, box):
         super().__init__(box)
@@ -170,22 +236,22 @@ class AnalysisPage(FullPage):
         self.lanes.sought.connect(self.play)
         self.lanes.edited.connect(self.changed)
         self.lanes.jumped.connect(self.play_move)
+        self.lanes.ranged.connect(self.show_fragment)
+        self.fragment_bar = FragmentBar(self)
         self.now = Now(self)
         self.now.picked.connect(self.select)
         self.now.jumped.connect(self.play_move)
         self.inspector = Inspector(self)
-        self.play_btn = button("▶", "go", self.toggle)
-        self.play_btn.setStyleSheet("min-height: 52px; max-height: 52px; min-width: 52px; "
-                                    "max-width: 52px; border-radius: 26px; padding: 0; font-size: 17px;")
+        self.play_btn = IconButton("play", "", self.toggle, "go")
         self.play_btn.setAccessibleName("Играть или пауза")
-        self.prev_btn = button("⏮", "chip", lambda: self.section_step(-1))
-        self.next_btn = button("⏭", "chip", lambda: self.section_step(1))
-        self.loop_btn = button("⟲ Петля", "chip", self.toggle_loop)
+        self.prev_btn = IconButton("prev", "", lambda: self.section_step(-1))
+        self.next_btn = IconButton("next", "", lambda: self.section_step(1))
+        self.loop_btn = IconButton("loop", "Петля", self.toggle_loop)
         self.rate_btn = button("×1", "chip", self.change_rate)
-        self.out_btn = button("−", "chip", lambda: self.lanes.zoom(1.6))
-        self.in_btn = button("+", "chip", lambda: self.lanes.zoom(.6))
-        self.fit_btn = button("⤢", "chip", self.lanes.fit)
-        self.move_btn = button("К модуляции ⤳", "chip", self.next_move)
+        self.out_btn = IconButton("out", "", lambda: self.lanes.zoom(1.6))
+        self.in_btn = IconButton("in", "", lambda: self.lanes.zoom(.6))
+        self.fit_btn = IconButton("fit", "", self.lanes.fit)
+        self.move_btn = IconButton("move", "", self.next_move)
         tips = ((self.prev_btn, "Предыдущий раздел"), (self.next_btn, "Следующий раздел"),
                 (self.loop_btn, "Крутить текущий раздел по кругу (L)"),
                 (self.rate_btn, "Замедлить без изменения высоты"), (self.out_btn, "Отдалить"),
@@ -202,10 +268,28 @@ class AnalysisPage(FullPage):
         self.clock_text.setParent(self)
         self.clock_text.setStyleSheet("font-family: 'LOVI Display', 'Unbounded'; font-size: 12px; "
                                       "font-weight: 800;")
+        self.notes_btn = IconButton("notes", "Ноты", self.open_notes, "go", self)
+        self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, parent=self)
+        self.actions += [self.notes_btn, self.voice_btn]
         self.another_btn = self.action_button("Другой файл", self.browse)
         self.export_btn = self.action_button("Экспорт ▾", self.export_menu)
         self.transport_box = QRect()
         self.found = []
+        self.listen_to = Segmented([("full", "Оригинал"), ("minus", "Без вокала")], "full", 96, 36, True)
+        self.listen_to.setParent(self)
+        self.listen_to.changed.connect(self.change_source)
+        self.minus_file = ""
+        self.source = "full"
+        self.versions, self.mode = {}, "voice"
+        self.vocal_token, self.vocal_busy, self.revision, self.written = 0, False, 0, -1
+        self.score = ScoreView(self)
+        self.score.built.connect(self.on_score)
+        self.score.stepped.connect(lambda share, line: self.beam.progress(share, line))
+        self.score.closed.connect(self.close_notes)
+        self.card = VocalCard(self)
+        self.vocal_step.connect(self.on_vocal_step)
+        self.vocal_done.connect(self.on_vocal_done)
+        self.dust, self.beam = StarDust(self), NoteBeam(self)
         self.show_state()
 
     # --- что видно -------------------------------------------------------------------
@@ -220,14 +304,18 @@ class AnalysisPage(FullPage):
 
     def show_state(self):
         ready = self.result is not None and not self.work.running
+        notes = ready and not self.score.isHidden()
         self.invite.setVisible(not ready)
-        for item in (self.stats, self.lanes, self.clock_text, *self.transport,
-                     self.another_btn, self.export_btn):
-            item.setVisible(ready)
-        self.now.setVisible(ready and not self.selected)
+        for item in (self.stats, self.lanes, self.clock_text, *self.transport):
+            item.setVisible(ready and not notes)
+        for item in (self.notes_btn, self.voice_btn, self.another_btn, self.export_btn):
+            item.setVisible(ready and not notes)
+        self.listen_to.setVisible(ready and not notes and bool(self.minus_file))
+        self.now.setVisible(ready and not notes and not self.selected)
         if not ready:
             self.inspector.hide()
-        self.move_btn.setEnabled(bool(ready and model.changes(self.result)))
+            self.fragment_bar.hide()
+        self.move_btn.setVisible(ready and not notes and bool(model.changes(self.result)))
         self.arrange()
         self.update()
 
@@ -245,26 +333,35 @@ class AnalysisPage(FullPage):
         self.now.setGeometry(x, under_y, w, under)
         self.inspector.setGeometry(x, under_y, w, under)
         self.lanes.setGeometry(x, y + 82, w, max(160, under_y - 8 - (y + 82)))
+        self.fragment_bar.setGeometry(x, under_y, w, under)
         mid = self.transport_box.y() + 10
         self.play_btn.setGeometry(x + 10, self.transport_box.y() + 6, 52, 52)
         self.clock_text.setGeometry(x + 72, mid, 148, 44)
-        tight = w < 880
-        self.loop_btn.setText("⟲" if tight else "⟲ Петля")
+        tight = w < 1040
+        self.loop_btn.setText("" if tight else "Петля")
         left = x + 224
         for item in (self.prev_btn, self.next_btn, self.loop_btn, self.rate_btn, self.out_btn,
                      self.in_btn, self.fit_btn):
-            wide = max(44, item.sizeHint().width() if item in (self.loop_btn, self.rate_btn) else 44)
-            if item in (self.prev_btn, self.next_btn, self.out_btn, self.in_btn, self.fit_btn):
-                item.setStyleSheet("padding: 0;")
+            wide = item.sizeHint().width() if item is self.loop_btn else \
+                max(52, item.sizeHint().width()) if item is self.rate_btn else 44
             item.setGeometry(left, mid, wide, 44)
             left += wide + (18 if item in (self.next_btn, self.rate_btn) else 6)
-        self.move_btn.setText("⤳" if tight else "К модуляции ⤳")
-        wide = max(44, self.move_btn.sizeHint().width())
-        self.move_btn.setGeometry(x + w - wide - 10, mid, wide, 44)
+        right = x + w - 10
+        if not self.move_btn.isHidden():
+            self.move_btn.setGeometry(right - 44, mid, 44, 44)
+            right -= 56
+        self.listen_to.set_cell(86 if tight else 104)
+        self.listen_to.move(right - self.listen_to.width(), mid + 4)
+        self.score.setGeometry(area)
+        for item in (self.dust, self.beam):
+            if not item.isHidden():
+                item.setGeometry(self.rect())
+        if not self.card.isHidden():
+            self.card.arrange()
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.result is not None and not self.work.running:
+        if self.result is not None and not self.work.running and self.score.isHidden():
             card(painter(self), self.transport_box, 20)
 
     def retheme(self):
@@ -280,6 +377,15 @@ class AnalysisPage(FullPage):
         if self.work.running:
             return
         self.halt()
+        self.drop_voice()
+        if not self.score.isHidden():
+            self.score.close_view()
+        self.written = -1
+        if forced_bpm:      # такты поедут: разбор без вокала пересчитаем заново
+            try:
+                os.remove(self.session_file("clean", path))
+            except OSError:
+                pass
         self.number += 1
         number = self.number
         self.path, self.result, self.selected, self.note = path, None, None, ""
@@ -304,12 +410,16 @@ class AnalysisPage(FullPage):
             return [audio, result]
 
         self.invite.busy(0.0, "Читаем файл")
+        self.fresh_run = saved is None
+        if self.fresh_run:      # новый разбор — со звёздной пылью; сохранённый открывается сразу
+            self.dust.start(os.path.basename(path), self.work.cancel)
         self.work.start(job)
         self.show_state()
         self.box.busy.emit()
 
     def on_progress(self, share, caption):
         self.invite.busy(share, caption)
+        self.dust.progress(share, caption)
 
     def on_finished(self, result, error, stopped):
         self.invite.busy(None)
@@ -318,10 +428,15 @@ class AnalysisPage(FullPage):
                 "Не получилось: " + (error or "неизвестная ошибка")
             if error:
                 stats.track("tool.fail")
+            self.dust.stop()
         else:
             self.show_result(*result)
             stats.track("tool.analysis")
         self.show_state()
+        if self.result and not self.dust.isHidden():
+            top, high = self.lanes.rows()["wave"]
+            self.dust.land(QRectF(self.lanes.pos().x() + LEFT, self.lanes.y() + top, self.lanes.track(), high),
+                           self.result["wave"])
         self.box.busy.emit()
 
     def show_result(self, audio, result):
@@ -329,21 +444,18 @@ class AnalysisPage(FullPage):
         self.rate = 1.0
         self.rate_btn.setText("×1")
         self.loop = False
-        restyle(self.loop_btn, "chip")
+        self.loop_btn.set_on(False)
+        self.versions, self.mode = {"voice": self.result}, "voice"
         self.player.setSource(QUrl.fromLocalFile(os.path.join(self.temp.name, f"{self.number}.wav")))
         self.stats.result = self.result
         self.lanes.show_result(self.result)
+        self.fragment_bar.hide()
         self.now.show_result(self.result)
-        self.lanes.reveal = 0.0
-        animate(self, 0.0, 1.0, 1100, self.revealing, QEasingCurve.InOutSine)
+        self.lanes.reveal = 1.0
         self.selected = None
         self.changed()
         self.show_time(0)
         self.setFocus()
-
-    def revealing(self, value):
-        self.lanes.reveal = float(value)
-        self.lanes.update()
 
     def clear(self):
         if self.work.running:
@@ -371,13 +483,13 @@ class AnalysisPage(FullPage):
             self.set_position(at)
             self.move_head(at)
         self.player.play()
-        self.play_btn.setText("❚❚")
+        self.play_btn.set_icon("pause")
         self.clock.start(33)
 
     def pause(self):
         self.player.pause()
         self.clock.stop()
-        self.play_btn.setText("▶")
+        self.play_btn.set_icon("play")
 
     def toggle(self):
         if not self.result:
@@ -441,7 +553,7 @@ class AnalysisPage(FullPage):
 
     def toggle_loop(self):
         self.loop = not self.loop
-        restyle(self.loop_btn, "chipon" if self.loop else "chip")
+        self.loop_btn.set_on(self.loop)
         if self.loop:
             found, index = self.section_at(self.lanes.position)
             self.lanes.loop = (found[index][0], found[index][1])
@@ -451,10 +563,10 @@ class AnalysisPage(FullPage):
 
     def change_rate(self):
         rate = RATES[(RATES.index(self.rate) + 1) % len(RATES)] if self.rate in RATES else 1.0
-        source = os.path.join(self.temp.name, f"{self.number}.wav")
+        source = self.source_file()
         if rate == 1.0:
             return self.slow_ready(self.number, rate, source)
-        target = os.path.join(self.temp.name, f"{self.number}-{int(rate * 100)}.wav")
+        target = f"{source[:-4]}-{int(rate * 100)}.wav"
         if os.path.exists(target):
             return self.slow_ready(self.number, rate, target)
         self.rate_btn.setEnabled(False)
@@ -487,6 +599,177 @@ class AnalysisPage(FullPage):
         self.pending = (at, resume)
         self.player.setSource(QUrl.fromLocalFile(target))
 
+    def source_file(self):
+        """Что играть на обычной скорости: оригинал или минус."""
+        if self.source == "minus" and self.minus_file:
+            return self.minus_file
+        return os.path.join(self.temp.name, f"{self.number}.wav")
+
+    def change_source(self, key):
+        if key == self.source or not self.result:
+            return
+        self.source = key
+        at, resume = self.lanes.position, self.playing()
+        self.pause()
+        self.rate = 1.0
+        self.rate_btn.setText("×1")
+        self.pending = (at, resume)
+        self.player.setSource(QUrl.fromLocalFile(self.source_file()))
+
+    # --- без вокала --------------------------------------------------------------------
+    def session_file(self, mode, path=None):
+        base = model.session(self.home, path or self.path)
+        return base if mode == "voice" else base[:-5] + "-clean.json"
+
+    def drop_voice(self):
+        """Забыть всё о минусе: открывается другой файл."""
+        self.vocal_token += 1
+        self.vocal_busy = False
+        self.card.hide()
+        self.minus_file, self.source, self.versions, self.mode = "", "full", {}, "voice"
+        self.listen_to.select("full")
+        self.lanes.fresh = []
+        self.voice_btn.set_on(False)
+        self.voice_btn.setText("Убрать вокал")
+
+    def toggle_voice(self):
+        if not self.result or self.vocal_busy:
+            return self.card.show() if self.vocal_busy else None
+        if "clean" in self.versions:
+            self.card.hide()
+            return self.switch("voice" if self.mode == "clean" else "clean")
+        extra = "" if voice.ready() else " Сначала скачается нейросеть, 64 МБ."
+        self.card.show_card(
+            "Убрать вокал из разбора?",
+            "Голос мешает слышать аккорды. Нейросеть отделит его на этом компьютере, и аккорды, "
+            "тональности, строй и разделы пересчитаются по минусу. Темп и такты останутся прежними, "
+            "проверенное тобой не изменится. Бэк-вокал тоже уйдёт. Первый раз это несколько минут, "
+            "дальше переключается сразу." + extra,
+            [("Убрать вокал", self.start_voice, "go"), ("Не надо", self.card.hide, "soft")])
+
+    def cancel_voice(self):
+        self.vocal_token += 1
+        self.vocal_busy = False
+        self.card.hide()
+
+    def start_voice(self):
+        self.vocal_busy = True
+        self.vocal_token += 1
+        token, path, audio, home = self.vocal_token, self.path, self.audio, self.home
+        saved_file = self.session_file("clean")
+        minus_cache = backing.cache(model.session(home, path))
+        playable = os.path.join(self.temp.name, f"{self.number}-minus.wav")
+        forced = float(self.result["bpm"]["val"]) if self.result["bpm"]["st"] == "ok" else None
+        self.card.show_card("Убираю вокал", "Начинаю… Разбор можно смотреть и слушать.",
+                            [("Остановить", self.cancel_voice, "soft")], 0.0)
+
+        def stopped():
+            return token != self.vocal_token
+
+        def work():
+            try:
+                minus = backing.make(audio, minus_cache,
+                                     lambda v, line: self.vocal_step.emit(token, v * .85, line), stopped)
+                part = backing.share(audio, minus)
+                made = None
+                if part <= backing.ONLY:
+                    made = model.load(saved_file)
+                    if not made:
+                        self.vocal_step.emit(token, .87, "Заново слушаю аккорды")
+                        made = engine.analyze(
+                            audio, lambda v, line: self.vocal_step.emit(token, .87 + v * .13, line),
+                            stopped, forced, backing=minus)
+                        made["sections"] = backing.name_by_voice(
+                            made["sections"], backing.sung_parts(audio, minus, made["sections"]))
+                    write_wav(minus, playable)
+                if not stopped():
+                    self.vocal_done.emit(token, (made, part, playable), "")
+            except (toolwork.Cancelled, engine.Cancelled):
+                pass
+            except Exception as problem:
+                if not stopped():
+                    self.vocal_done.emit(token, None, str(problem)[:160] or "неизвестная ошибка")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_vocal_step(self, token, share, line):
+        if token == self.vocal_token and self.vocal_busy:
+            self.card.progress(share, f"{line} · {share * 100:.0f}%. Разбор можно смотреть и слушать.")
+
+    def on_vocal_done(self, token, made, error):
+        if token != self.vocal_token or not self.result:
+            return
+        self.vocal_busy = False
+        ok = [("Понятно", self.card.hide, "go")]
+        if error:
+            return self.card.show_card("Не получилось", error + ". Разбор остался как был.", ok)
+        result, part, playable = made
+        if result is None:
+            return self.card.show_card("Оставил с вокалом", backing.verdict(part), ok)
+        self.versions["clean"] = model.prepare(result)
+        self.minus_file = playable
+        self.switch("clean")
+        count = len(self.lanes.fresh)
+        line = backing.verdict(part) or (
+            f"Изменилось мест: {count}, они отмечены оранжевой чертой под аккордами. Темп и такты "
+            "не менялись. Кнопка «Вокал убран» возвращает прежний разбор." if count else
+            "Аккорды совпали с прежними: голос им не мешал.")
+        self.card.show_card("Готово: без вокала", line, ok)
+        stats.track("tool.analysis.novocal")
+
+    def switch(self, mode):
+        """Показать другой разбор: с вокалом или без. Позиция и масштаб не меняются."""
+        if mode == self.mode or mode not in self.versions:
+            return
+        if self.selected:
+            self.close_inspector()
+        other = backing.carry(self.result, self.versions[mode])
+        self.mode, self.result = mode, other
+        self.stats.result = self.lanes.result = other
+        self.lanes.fresh = backing.differences(other, self.versions["voice"]) if mode == "clean" else []
+        self.now.show_result(other)
+        self.now.follow(self.lanes.position, force=True)
+        self.voice_btn.set_on(mode == "clean")
+        self.voice_btn.setText("Вокал убран" if mode == "clean" else "Убрать вокал")
+        self.changed()
+        self.show_state()
+
+    # --- ноты --------------------------------------------------------------------------
+    def open_notes(self):
+        if not self.result:
+            return
+        self.pause()
+        self.card.setVisible(False)
+        if self.written == self.revision and self.score.level in self.score.made:
+            self.score.show()
+            self.score.raise_()
+            return self.show_state()
+        names = []
+        for chord in self.result["chords"]:
+            if chord["val"] != "?" and chord["val"] not in names:
+                names.append(chord["val"])
+        self.beam.chords = names[:8] or ["C"]
+        self.beam.start(os.path.basename(self.path), self.score.close_view)
+        self.written = self.revision
+        self.score.open(self.result, self.path)
+
+    def on_score(self, token, *_):
+        if token != self.score.token or self.beam.isHidden():
+            return
+        self.score.show()
+        self.score.raise_()
+        self.show_state()
+        self.beam.raise_()
+        self.beam.finish()
+
+    def close_notes(self):
+        self.beam.stop()
+        self.score.hide()
+        if not self.score.made:
+            self.written = -1
+        self.show_state()
+        self.setFocus()
+
     def next_clip(self):
         places = self.result["clips"]
         if not places:
@@ -511,8 +794,21 @@ class AnalysisPage(FullPage):
         later = [c for c in found if c["at"] > self.lanes.position + 4]
         self.play_move(later[0] if later else found[0])
 
+    # --- отрывок -------------------------------------------------------------------------
+    def show_fragment(self, span):
+        if not span or not self.result:
+            self.fragment_bar.hide()
+            self.now.setVisible(bool(self.result) and not self.selected)
+            return
+        if self.selected:
+            self.close_inspector()
+        self.now.hide()
+        near = float(self.result["bpm"]["val"]) if self.result["bpm"]["st"] != "none" else None
+        self.fragment_bar.show_range(span, rhythm.fragment(self.audio, *span, near))
+
     # --- выбор и правка --------------------------------------------------------------
     def select(self, item, listen=True):
+        self.lanes.drop_fragment()
         self.selected = self.lanes.selected = item
         if item["kind"] != "bpm":
             self.lanes.reveal_marker(item)
@@ -540,15 +836,16 @@ class AnalysisPage(FullPage):
     def changed(self):
         """После любой правки: пересчитать вид и сохранить."""
         r = self.result
+        self.revision += 1
         self.found = model.issues(r)
         if self.selected:
             self.inspector.show_item(self.selected, r)
         self.stats.update()
         self.lanes.redraw()
         self.now.refresh()
-        self.move_btn.setEnabled(bool(model.changes(r)))
+        self.move_btn.setVisible(bool(model.changes(r)) and self.score.isHidden())
         try:
-            model.save(model.session(self.home, self.path), r)
+            model.save(self.session_file(self.mode), r)
         except OSError:
             self.toast("Правки не сохранились: проверь диск")
 
@@ -635,6 +932,8 @@ class AnalysisPage(FullPage):
     def keyPressEvent(self, event):
         if not self.result or self.work.running:
             return super().keyPressEvent(event)
+        if not self.score.isHidden():
+            return self.score.keyPressEvent(event)
         key, native = event.key(), event.nativeVirtualKey()
         if key == Qt.Key_Space:
             self.toggle()
@@ -649,6 +948,15 @@ class AnalysisPage(FullPage):
             super().keyPressEvent(event)
 
     def escape(self):
+        if not self.score.isHidden() or not self.beam.isHidden():
+            self.score.close_view()
+            return True
+        if not self.card.isHidden() and not self.vocal_busy:
+            self.card.hide()
+            return True
+        if self.lanes.fragment:
+            self.lanes.drop_fragment()
+            return True
         if self.inspector.isVisible():
             self.close_inspector()
             return True
@@ -666,5 +974,8 @@ class AnalysisPage(FullPage):
         self.player.setSource(QUrl())
 
     def shutdown(self):
+        self.vocal_token += 1
+        self.score.token += 1
+        self.score.stop()
         self.halt()
         self.temp.cleanup()

@@ -1,0 +1,140 @@
+"""Свои значки пульта: одинаковые на Windows и Mac, без эмодзи и шрифтовых символов."""
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QAbstractButton
+
+from ..studio import face
+from ..toolparts import painter
+from ..widgets import T
+
+
+def _poly(points, close=True):
+    path = QPainterPath(QPointF(*points[0]))
+    for point in points[1:]:
+        path.lineTo(*point)
+    if close:
+        path.closeSubpath()
+    return path
+
+
+def draw(p, kind, box, color):
+    """Значок kind в квадрате box (рисуется в сетке 24×24)."""
+    p.save()
+    p.translate(box.topLeft())
+    p.scale(box.width() / 24, box.height() / 24)
+    pen = QPen(QColor(color), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+
+    def line(*points):
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(_poly(points, False))
+
+    def fill(*points):
+        p.setPen(pen)
+        p.setBrush(QColor(color))
+        p.drawPath(_poly(points))
+
+    if kind == "play":
+        fill((8, 5), (19, 12), (8, 19))
+    elif kind == "pause":
+        fill((7, 6), (9, 6), (9, 18), (7, 18))
+        fill((15, 6), (17, 6), (17, 18), (15, 18))
+    elif kind in ("prev", "next"):
+        if kind == "prev":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        fill((6, 7), (14, 12), (6, 17))
+        line((18, 7), (18, 17))
+    elif kind == "loop":
+        line((6, 17), (4, 14), (4, 10), (7, 7), (18, 7))
+        line((15, 4), (18, 7), (15, 10))
+        line((18, 7), (20, 10), (20, 14), (17, 17), (6, 17))
+        line((9, 14), (6, 17), (9, 20))
+    elif kind in ("in", "out"):
+        line((7, 12), (17, 12))
+        if kind == "in":
+            line((12, 7), (12, 17))
+    elif kind == "fit":
+        line((4, 9), (4, 5), (8, 5))
+        line((16, 5), (20, 5), (20, 9))
+        line((20, 15), (20, 19), (16, 19))
+        line((8, 19), (4, 19), (4, 15))
+    elif kind == "move":
+        line((4, 17), (9, 17), (15, 7), (20, 7))
+        line((17, 4), (20, 7), (17, 10))
+    elif kind == "voice":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
+        p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
+        line((12, 18), (12, 21))
+        line((4, 4), (20, 20))
+    elif kind == "notes":
+        p.setPen(pen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(4, 15, 6, 4.5))
+        p.drawEllipse(QRectF(14, 13, 6, 4.5))
+        line((10, 17), (10, 6), (20, 4), (20, 15))
+    elif kind == "back":
+        line((19, 12), (5, 12))
+        line((11, 6), (5, 12), (11, 18))
+    elif kind == "pdf":
+        line((12, 4), (12, 15))
+        line((7, 11), (12, 16), (17, 11))
+        line((5, 20), (19, 20))
+    p.restore()
+
+
+class IconButton(QAbstractButton):
+    """Кнопка со своим значком и, если нужно, подписью. kind: soft, ghost или go."""
+
+    def __init__(self, icon, text="", slot=None, look="ghost", parent=None):
+        super().__init__(parent)
+        self.icon_name, self.look, self.on = icon, look, False
+        self.setText(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        if slot:
+            self.clicked.connect(lambda _=False: slot())
+
+    def set_icon(self, name):
+        if name != self.icon_name:
+            self.icon_name = name
+            self.update()
+
+    def set_on(self, on):
+        self.on = on
+        self.update()
+
+    def sizeHint(self):
+        if not self.text():
+            return QSize(52, 52) if self.look == "go" else QSize(44, 44)
+        wide = QFontMetricsF(face(13, 700)).horizontalAdvance(self.text())
+        return QSize(int(wide) + 54, 44)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        hot = self.underMouse() and self.isEnabled()
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.look == "go":
+            fill, ink = QColor(T["ac2" if hot else "ac"]), QColor(T["on"])
+        elif self.on:
+            fill, ink = QColor(T["ac"]), QColor(T["on"])
+        else:
+            fill, ink = QColor(T["soft"]), QColor(T["fg"] if self.isEnabled() else T["mu"])
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else
+                 QPen(QColor(T["ac"]), 1.2) if hot and self.look != "go" else Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        size = 22 if self.look == "go" else 20
+        if self.text():
+            draw(p, self.icon_name, QRectF(15, (self.height() - 18) / 2, 18, 18), ink)
+            p.setPen(ink)
+            p.setFont(face(13, 700))
+            p.drawText(QRectF(40, 0, self.width() - 44, self.height()),
+                       Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        else:
+            draw(p, self.icon_name, QRectF((self.width() - size) / 2, (self.height() - size) / 2,
+                                           size, size), ink)

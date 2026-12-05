@@ -13,7 +13,9 @@ from . import harmony, model
 
 LEFT, PAD = 106, 14
 SHORT = {"Вступление": "Вст.", "Куплет": "К", "Припев": "П", "Бридж": "Бр.", "Финал": "Ф",
-         "Часть": "Ч"}
+         "Часть": "Ч", "Предприпев": "Пр.", "Проигрыш": "Пг.", "Концовка": "Кц."}
+OVER = ("sections", "wave")    # эти дорожки всегда показывают весь трек
+BARS = 16                      # сколько тактов видно на подробных дорожках сразу
 FUNCTIONS = {"T": ("#3E7CB1", "#6FAEE0"), "S": ("#8A63B8", "#B795E0"), "D": ("#E0662F", "#FF9460")}
 HUES = ("#3E7CB1", "#2F9E6E", "#C2543A", "#8A63B8", "#B58A1B", "#2F8F9E",
         "#B0457A", "#5C7A2E", "#6A66C9", "#A35F2C", "#3F6FD1", "#96504F")
@@ -128,21 +130,29 @@ class Timeline(QWidget):
     sought = Signal(float)
     edited = Signal()
     jumped = Signal(object)   # модуляция: послушать переход
+    ranged = Signal(object)   # выделенный отрывок (от, до) или None
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.result, self.selected, self.position = None, None, 0.0
         self.start, self.span = 0.0, 60.0
-        self.loop = None
+        self.loop = self.fragment = self.anchor = None
         self.drag, self.reveal = None, 1.0
         self.base = self.hot = None
         self.pills, self.renders = [], 0
+        self.fresh = []       # где аккорды изменились после удаления вокала
+        self.anchor_row = "wave"
         self.setMouseTracking(True)
         self.setAccessibleName("Дорожки трека")
 
     def show_result(self, result):
         self.result, self.selected, self.position, self.loop = result, None, 0.0, None
-        self.start, self.span = 0.0, result["duration"]
+        self.fragment = self.anchor = None
+        self.fresh = []
+        # сразу крупно: столько тактов, чтобы аккорды читались; весь трек виден на волне
+        bars = result.get("bars") or []
+        near = bars[BARS] - bars[0] if len(bars) > BARS + 4 else result["duration"]
+        self.start, self.span = 0.0, min(result["duration"], max(8.0, near))
         self.redraw()
 
     def redraw(self):
@@ -162,17 +172,29 @@ class Timeline(QWidget):
     def t(self, x):
         return self.start + (x - LEFT) / self.track() * self.span
 
+    # всё о целом треке: разделы и волна
+    def whole_x(self, t):
+        return LEFT + t / self.result["duration"] * self.track()
+
+    def whole_t(self, x):
+        return (x - LEFT) / self.track() * self.result["duration"]
+
+    def time_at(self, x, row):
+        return self.whole_t(x) if row in OVER else self.t(x)
+
     def rows(self):
         h = self.height()
-        flex = max(48, h - 156)
+        moves = bool(self.result and model.changes(self.result))
+        flex = max(48, h - (156 if moves else 118))
         if flex < 96:  # низкое окно: темп уезжает в подпись, дорожкам достаётся место
             wave, func, tempo = flex * .5, flex * .5 + 4, 0
         else:
             wave, func = flex * .4, flex * .36
             tempo = flex - wave - func
         rows, y = {}, 10.0
-        for name, high, gap in (("sections", 30, 6), ("wave", wave, 6), ("mods", 34, 4),
-                                ("parts", 44, 8), ("chords", func, 6 if tempo else 0),
+        for name, high, gap in (("sections", 30, 6), ("wave", wave, 6),
+                                ("mods", 34 if moves else 0, 4 if moves else 0),
+                                ("parts", 34, 8), ("chords", func + (0 if moves else 0), 6 if tempo else 0),
                             ("tempo", tempo, 0)):
             rows[name] = (y, high)
             y += high + gap
@@ -205,9 +227,6 @@ class Timeline(QWidget):
             self.start = item["start"] - self.span * .3
             self.clamp()
 
-    def head_rect(self, t):
-        return QRect(int(self.x(t)) - 8, 0, 16, self.height())
-
     def follow(self, t):
         """Двинуть бегунок: перерисовывается только полоска между старым и новым местом."""
         before, self.position = self.position, t
@@ -217,8 +236,6 @@ class Timeline(QWidget):
                 and self.span < self.result["duration"] - .01:
             self.start = t - self.span * .05
             self.clamp()
-        elif abs(t - before) * self.track() / self.span < 40:
-            self.update(self.head_rect(before).united(self.head_rect(t)))
         else:
             self.update()
 
@@ -241,7 +258,7 @@ class Timeline(QWidget):
         name = self.row(point.y())
         if point.x() < LEFT or name is None:
             return None, None, False
-        t = self.t(point.x())
+        t = self.time_at(point.x(), name)
         if name == "mods":
             for box, change in self.pills:
                 if box.contains(point):
@@ -270,13 +287,23 @@ class Timeline(QWidget):
             self.picked.emit(item)
         elif kind == "mod":
             self.jumped.emit(item)
+        elif kind == "seek" and self.row(event.position().y()) != "sections":
+            self.anchor = (event.position().x(), item)  # клик перемотает, протяжка выделит
+            self.anchor_row = self.row(event.position().y())
         elif kind in ("seek", "section"):
             self.sought.emit(max(0.0, min(self.result["duration"] - .05, item)))
 
     def mouseMoveEvent(self, event):
         if not self.result:
             return
-        if self.drag:
+        if self.anchor:
+            x, t = self.anchor
+            if self.fragment or abs(event.position().x() - x) > 6:
+                other = max(0.0, min(self.result["duration"],
+                                     self.time_at(event.position().x(), self.anchor_row)))
+                self.fragment = (min(t, other), max(t, other))
+                self.update()
+        elif self.drag:
             if model.move(self.result, self.drag, self.t(event.position().x())):
                 self.drag["st"] = "ok"
                 self.redraw()
@@ -286,8 +313,16 @@ class Timeline(QWidget):
                            else Qt.ArrowCursor)
             self.setToolTip(f"{item['how']}\n{item['step']}" if kind == "mod" else "")
 
-    def mouseReleaseEvent(self, _):
-        if self.drag:
+    def mouseReleaseEvent(self, event):
+        if self.anchor:
+            x, t = self.anchor
+            self.anchor = None
+            if abs(event.position().x() - x) > 6 and self.fragment:
+                self.ranged.emit(self.fragment)
+            else:
+                self.drop_fragment()
+                self.sought.emit(max(0.0, min(self.result["duration"] - .05, t)))
+        elif self.drag:
             self.drag = None
             self.edited.emit()
 
@@ -298,6 +333,12 @@ class Timeline(QWidget):
         picture.setDevicePixelRatio(ratio)
         picture.fill(Qt.transparent)
         return picture
+
+    def drop_fragment(self):
+        if self.fragment:
+            self.fragment = None
+            self.update()
+            self.ranged.emit(None)
 
     def block(self, p, item, top, high, fill, label="", size=12, light=False):
         a, b = self.x(item["start"]), self.x(item["end"])
@@ -351,7 +392,7 @@ class Timeline(QWidget):
         p = QPainter(self.base)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         card(p, self.rect(), 20)
-        for name, label in (("sections", "РАЗДЕЛЫ"), ("wave", "ВОЛНА"), ("mods", "МОДУЛЯЦИИ"),
+        for name, label in (("sections", "РАЗДЕЛЫ"), ("wave", "ВЕСЬ ТРЕК"), ("mods", "МОДУЛЯЦИИ"),
                             ("parts", "ТОНАЛЬНОСТЬ"), ("chords", "АККОРДЫ\nT · S · D"),
                             ("tempo", "ТЕМП")):
             top, high = rows[name]
@@ -359,12 +400,14 @@ class Timeline(QWidget):
                 continue
             if high < 30:
                 label = label.split("\n")[0]
-            text(p, QRectF(15, top, LEFT - 20, high), label, 10, T["mu"], 800,
+            text(p, QRectF(15, top, LEFT - 20, high), label, 11, T["mu"], 800,
                  align=Qt.AlignLeft | Qt.AlignVCenter)
 
         top, high = rows["sections"]
+        keep = self.start, self.span
+        self.start, self.span = 0.0, total       # две верхние дорожки — весь трек
         for a, b, name, _ in r.get("sections", []):
-            self.block(p, {"start": a, "end": b, "st": "sure"}, top, high, QColor(T["soft"]), name, 11)
+            self.block(p, {"start": a, "end": b, "st": "sure"}, top, high, QColor(T["soft"]), name, 12)
 
         # волна: серая в основе, цветная отдельным слоем для сыгранной части
         top, high = rows["wave"]
@@ -385,8 +428,14 @@ class Timeline(QWidget):
         hot.end()
         p.setBrush(QColor(T["bad"]))
         for t in r["clips"]:
-            if self.start <= t <= self.start + self.span:
-                p.drawRect(QRectF(self.x(t), top, 2.5, 6))
+            p.drawRect(QRectF(self.whole_x(t), top, 2.5, 6))
+
+        self.start, self.span = keep
+        if self.span < total - .01:              # рамка: что показано крупно ниже
+            a, b = self.whole_x(self.start), self.whole_x(self.start + self.span)
+            p.setPen(QPen(tint(T["fg"], 130), 1.4))
+            p.setBrush(tint(T["fg"], 14))
+            p.drawRoundedRect(QRectF(a, top - 3, b - a, high + 6), 7, 7)
 
         top, high = rows["parts"]
         for part in r["parts"]:
@@ -399,7 +448,7 @@ class Timeline(QWidget):
         self.pills = []
         busy = LEFT - 4.0
         mid = top + high / 2
-        for change in model.changes(r):
+        for change in model.changes(r) if high else ():
             at = self.x(change["at"])
             if not LEFT - 1 <= at <= self.width() - PAD:
                 continue
@@ -421,11 +470,27 @@ class Timeline(QWidget):
             self.pills.append((box, change))
 
         top, high = rows["chords"]
+        size = 17 if self.track() / self.span * 60 / max(40.0, float(r["bpm"]["val"])) > 22 else 12
         for chord in r["chords"]:
             _, function = model.degree(r, chord)
             fill = function_color(function)
             fill.setAlpha(190 if function else 90)
-            self.block(p, chord, top, high, fill, chord_value(chord), 11, bool(function))
+            self.block(p, chord, top, high, fill, chord_value(chord), size, bool(function))
+        p.setPen(QPen(tint(T["fg"], 70), 1))     # тактовые черты с номерами
+        for number, at in enumerate(r.get("bars", []), 1):
+            if self.start <= at <= self.start + self.span:
+                p.drawLine(QPointF(self.x(at), top - 3), QPointF(self.x(at), top + high + 1))
+                if self.track() / self.span * 4 * 60 / max(40.0, float(r["bpm"]["val"])) > 40:
+                    p.setPen(QColor(T["mu"]))
+                    p.setFont(face(9, 600))
+                    p.drawText(QPointF(self.x(at) + 3, top - 1), str(number))
+                    p.setPen(QPen(tint(T["fg"], 70), 1))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        for a, b, *_ in self.fresh:              # что изменилось без вокала
+            left, right = max(self.x(a), LEFT), min(self.x(b), self.width() - PAD)
+            if right - left > 2:
+                p.drawRoundedRect(QRectF(left + 2, top + high - 4, right - left - 4, 4), 2, 2)
         for dev in r.get("devs", []):
             a, b = max(self.x(dev["start"]), LEFT), min(self.x(dev["end"]), self.width() - PAD)
             if b - a > 2:
@@ -468,23 +533,35 @@ class Timeline(QWidget):
         ratio = self.hot.devicePixelRatio()
         rows = self.rows()
         top, high = rows["wave"]
-        x = self.x(self.position)
+        x = self.whole_x(self.position)
         if x > LEFT:
             played = QRectF(LEFT, top, min(x, self.width() - PAD) - LEFT, high)
             source = QRectF(played.x() * ratio, played.y() * ratio,
                             played.width() * ratio, played.height() * ratio)
             p.drawPixmap(played, self.hot, source)
         if self.loop:
-            a, b = (max(LEFT, min(self.width() - PAD, self.x(t))) for t in self.loop)
+            a, b = (max(LEFT, min(self.width() - PAD, self.whole_x(t))) for t in self.loop)
             if b > a:
                 p.setPen(QPen(QColor(T["ac"]), 2))
                 p.setBrush(tint(T["ac"], 28))
                 p.drawRoundedRect(QRectF(a, top - 3, b - a, high + 6), 8, 8)
-        if LEFT <= x <= self.width() - PAD:
-            p.setPen(QPen(tint(T["ac"], 60), 7))
-            p.drawLine(QPointF(x, 8), QPointF(x, self.height() - 8))
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            p.drawLine(QPointF(x, 8), QPointF(x, self.height() - 8))
+        if self.fragment:
+            bands = [(self.whole_x, top - 3, top + high + 3)]
+            if rows["tempo"][1]:
+                bands.append((self.x, rows["tempo"][0] - 3, rows["tempo"][0] + rows["tempo"][1] + 3))
+            for place, y0, y1 in bands:
+                a, b = (max(LEFT, min(self.width() - PAD, place(t))) for t in self.fragment)
+                if b > a:
+                    p.setPen(QPen(tint(T["ac"], 180), 1, Qt.DashLine))
+                    p.setBrush(tint(T["ac"], 34))
+                    p.drawRoundedRect(QRectF(a, y0, b - a, y1 - y0), 8, 8)
+        below = rows["parts"][0] - 6
+        for at, y0, y1 in ((x, 8, top + high + 4), (self.x(self.position), below, self.height() - 8)):
+            if LEFT <= at <= self.width() - PAD:
+                p.setPen(QPen(tint(T["ac"], 60), 7))
+                p.drawLine(QPointF(at, y0), QPointF(at, y1))
+                p.setPen(QPen(QColor(T["ac"]), 2))
+                p.drawLine(QPointF(at, y0), QPointF(at, y1))
         if self.reveal < 1:  # световой луч после разбора
             x = LEFT + self.track() * min(1.0, self.reveal * 1.2)
             p.fillRect(QRectF(x, 8, self.width() - PAD - x, self.height() - 16), QColor(T["card"]))

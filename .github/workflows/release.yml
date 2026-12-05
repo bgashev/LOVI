@@ -48,9 +48,9 @@ jobs:
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
-            --collect-all py7zr --collect-all pyzipper --collect-all libtorrent `
+            --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/piano;lovi/piano" main.py
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -217,7 +217,8 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "- Windows: в «Открыть с помощью» вместо lovi.exe теперь «LOVI Плеер», «LOVI Фото», «LOVI PDF», «LOVI CDR», «LOVI Архив» и «LOVI Торрент»." \
-            "- Сама программа в системе подписана как «LOVI Studio»." "" \
+            "- Сама программа в системе подписана как «LOVI Studio»." \
+            "- Анализ звука: протяни мышью по волне, чтобы узнать средний BPM отрывка." "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md
           gh release create "v$VERSION" release/LOVI-Setup.exe release/LOVI-Setup.exe.sha256 \
