@@ -1655,8 +1655,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def hideEvent(self, event):
-        self.reader.stop()
-        self.slash.hide()
+        if hasattr(self, "reader"):  # прячут и во время сборки страницы
+            self.reader.stop()
+            self.slash.hide()
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
         call = getattr(self, "call", None)
         if not event.spontaneous() and call is not None and call.isVisible():
