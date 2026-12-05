@@ -1,0 +1,228 @@
+"""Гравировка: MusicXML → страницы A4 через Verovio, рисование любым QPainter (экран и PDF).
+
+QtSvg не понимает вложенные <svg> и <use> на группы, а тексты Verovio ставит по-своему,
+поэтому SVG перед рисованием разворачиваем, а тексты рисуем сами."""
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+
+from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath
+from PySide6.QtSvg import QSvgRenderer
+
+NS = "{http://www.w3.org/2000/svg}"
+HREF = "{http://www.w3.org/1999/xlink}href"
+SIZES = {"small": 80, "normal": 94, "large": 110}   # масштаб нот: 94 — стан около 7 мм
+WIDTH, HEIGHT = 2100, 2970                          # A4 в десятых долях миллиметра
+SIDE, TOP, FIRST, BOTTOM = 110, 120, 340, 130
+
+
+@dataclass
+class Options:
+    title: str = ""
+    subtitle: str = ""
+    size: str = "normal"
+    landscape: bool = False
+    chords: bool = True
+    sections: bool = True
+    numbers: bool = True
+
+
+@dataclass
+class Page:
+    svg: bytes
+    width: float             # пиксельная ширина листа в единицах SVG
+    height: float
+    top: float               # где начинаются ноты (сверху оставлено место заголовку)
+    inner: float             # во сколько раз крупнее внутренние координаты
+    texts: list              # (x, y, якорь, кегль, строка, вид)
+    measures: list           # [(номер такта по порядку, QRectF)]
+
+
+def _flatten(source):
+    root = ET.fromstring(source)
+    defs = {g.get("id"): g for d in root.findall(NS + "defs") for g in d}
+    inner = root.find(NS + "svg")
+    texts, measures = [], []
+
+    def collect(el, kind):
+        x, y = float(el.get("x", 0)), float(el.get("y", 0))
+        parts, size = [], 0.0
+        for node in el.iter():
+            own = float(str(node.get("font-size", "0")).rstrip("px") or 0)
+            if own and not size and node.get("font-family") != "Leipzig":
+                size = own
+            if node.text and node.text.strip("\n "):
+                parts.append(node.text)
+        line = "".join(parts).replace("\xa0", " ")
+        line = "".join("♩" if kind == "tempo" and 0xE000 <= ord(c) <= 0xF8FF else c for c in line)
+        # в шрифтах LOVI нет бемоля и диеза: пишем, как в самом разборе, буквой и решёткой
+        for sign, plain in ((0xE260, "b"), (0xE262, "#"), (0xED60, "b"), (0xED62, "#"), (0x266D, "b"),
+                            (0x266F, "#"), (0xE261, ""), (0xED61, ""), (0x266E, ""), (0xEA64, "b"),
+                            (0xEA66, "#"), (0xEA65, ""), (0xEA63, "bb"), (0xEA67, "##")):
+            line = line.replace(chr(sign), plain)
+        line = line.strip()
+        if line:
+            texts.append((x, y, el.get("text-anchor", "start"), size or 405, line, kind))
+
+    def walk(el, kind):
+        for i, child in reversed(list(enumerate(el))):
+            tag = child.tag.replace(NS, "")
+            name = child.get("class", "")
+            if tag in ("style", "desc", "title") or "Milestone" in name or "placeholder" in name or name.startswith("label"):
+                el.remove(child)
+                continue
+            if tag == "text":
+                collect(child, kind)
+                el.remove(child)
+                continue
+            if tag == "use":
+                group = ET.Element(NS + "g", {"transform": child.get("transform", "")})
+                for part in defs.get(child.get(HREF, "")[1:], []):
+                    group.append(part)
+                el[i] = group
+                continue
+            if tag in ("path", "polygon", "polyline", "rect", "ellipse") and child.get("stroke-width"):
+                child.set("stroke", "#000")
+            walk(child, name.split()[0] if name else kind)
+
+    def boxes(el):
+        for child in el.iter(NS + "g"):
+            if child.get("class", "").split()[:1] != ["measure"]:
+                continue
+            xs, ys = [], []
+            for staff in child.findall(NS + "g"):
+                if not staff.get("class", "").startswith("staff"):
+                    continue
+                for line in staff.findall(NS + "path"):
+                    values = line.get("d", "").replace("M", " ").replace("L", " ").split()
+                    xs += [float(v) for v in values[0::2]]
+                    ys += [float(v) for v in values[1::2]]
+            if xs:
+                measures.append((min(xs), min(ys), max(xs), max(ys)))
+
+    boxes(inner)
+    walk(inner, "")
+    width, height = (float(v) for v in root.get("viewBox").split()[2:])
+    scale = width / float(inner.get("viewBox").split()[2])
+    margin = inner.find(NS + "g")
+    dx = dy = 0.0
+    if margin is not None and margin.get("transform", "").startswith("translate"):
+        dx, dy = (float(v) for v in margin.get("transform").split("(")[1].split(")")[0].split(","))
+    group = ET.Element(NS + "g", {"transform": f"scale({scale})"})
+    group.extend(list(inner))
+    out = ET.Element(NS + "svg", {"viewBox": root.get("viewBox"), "width": str(width),
+                                  "height": str(height)})
+    out.append(group)
+    texts = [((x + dx) * scale, (y + dy) * scale, anchor, size * scale, line, kind)
+             for x, y, anchor, size, line, kind in texts]
+    rects = [QRectF((a + dx) * scale, (b + dy) * scale, (c - a) * scale, (d - b) * scale)
+             for a, b, c, d in measures]
+    return ET.tostring(out), width, height, texts, rects
+
+
+def layout(xml, options):
+    """Разложить MusicXML по листам A4."""
+    import verovio
+    verovio.enableLog(verovio.LOG_OFF)
+    kit = verovio.toolkit()
+    wide, tall = (HEIGHT, WIDTH) if options.landscape else (WIDTH, HEIGHT)
+    # verovio считает размеры листа до масштабирования: делим, чтобы вышли настоящие миллиметры
+    scale = SIZES[options.size] / 100
+    kit.setOptions({"pageWidth": int(wide / scale), "pageHeight": int((tall - FIRST - BOTTOM) / scale),
+                    "pageMarginLeft": int(SIDE / scale), "pageMarginRight": int(SIDE / scale),
+                    "pageMarginTop": 60, "pageMarginBottom": 20, "scale": SIZES[options.size],
+                    "footer": "none", "header": "none", "breaks": "line", "svgViewBox": True,
+                    "adjustPageHeight": False, "spacingStaff": 12, "spacingSystem": 14})
+    if not kit.loadData(xml):
+        raise RuntimeError("ноты не разложились по листам")
+    pages, count = [], 0
+    for number in range(1, kit.getPageCount() + 1):
+        svg, width, height, texts, rects = _flatten(kit.renderToSVG(number))
+        unit = width / wide                       # единиц SVG на десятую миллиметра
+        top = (FIRST if number == 1 else TOP) * unit
+        measures = [(count + i, rect.translated(0, top)) for i, rect in enumerate(rects)]
+        count += len(rects)
+        pages.append(Page(svg, width, tall * unit, top, unit, texts, measures))
+    return pages
+
+
+def _font(size, bold=False, italic=False, display=False):
+    font = QFont("LOVI Display" if display else "LOVI Text")
+    font.setPixelSize(max(1, int(round(size * 10))))   # крупно и уменьшаем: точные дроби кегля
+    font.setBold(bold)
+    font.setItalic(italic)
+    font.setHintingPreference(QFont.PreferNoHinting)
+    return font
+
+
+def _write(p, x, y, text, size, anchor="start", **style):
+    """Строка контурами: в PDF остаётся вектором и одинакова на любом компьютере."""
+    font = _font(size, **style)
+    path = QPainterPath()
+    path.addText(QPointF(0, 0), font, text)
+    wide = QFontMetricsF(font).horizontalAdvance(text) / 10
+    left = x - (wide / 2 if anchor == "middle" else wide if anchor == "end" else 0)
+    p.save()
+    p.translate(left, y)
+    p.scale(.1, .1)
+    p.fillPath(path, p.pen().color())
+    p.restore()
+    return wide
+
+
+def paint(p, page, number, total, options, target, ink="#16130f"):
+    """Нарисовать лист page в прямоугольник target."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.translate(target.topLeft())
+    p.scale(target.width() / page.width, target.height() / page.height)
+    p.setPen(QColor(ink))
+    unit = page.inner
+    if number == 0:
+        _write(p, page.width / 2, 175 * unit, options.title, 76 * unit, "middle", display=True, bold=True)
+        if options.subtitle:
+            _write(p, page.width / 2, 250 * unit, options.subtitle, 38 * unit, "middle")
+    else:
+        _write(p, SIDE * unit, 75 * unit, options.title, 30 * unit)
+    if options.numbers and total > 1:
+        _write(p, page.width / 2, page.height - 55 * unit, f"{number + 1} / {total}", 30 * unit, "middle")
+    p.translate(0, page.top)
+    renderer = QSvgRenderer(QByteArray(page.svg))
+    renderer.render(p, QRectF(0, 0, page.width, renderer.viewBoxF().height()))
+    p.setPen(QColor(ink))
+    for x, y, anchor, size, line, kind in page.texts:
+        if kind == "reh":
+            size = size * .88
+        style = {"bold": kind in ("harm", "tempo", "dir"), "italic": False,
+                 "display": kind == "harm"}
+        if kind == "dir" and (len(line) <= 3 or line.startswith("педаль")):
+            style.update(italic=True, bold=len(line) <= 3)
+        if kind == "mNum":
+            size, style = size * .8, {"italic": True}
+        if kind == "harm":
+            size = size * .92
+        _write(p, x, y, line, size, anchor, **style)
+    p.restore()
+
+
+def pdf(target, pages, options):
+    """Сохранить в PDF формата A4 (вектор)."""
+    from PySide6.QtCore import QMarginsF
+    from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter
+    writer = QPdfWriter(target)
+    writer.setResolution(600)
+    writer.setPageSize(QPageSize(QPageSize.A4))
+    writer.setPageOrientation(QPageLayout.Landscape if options.landscape else QPageLayout.Portrait)
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+    writer.setTitle(options.title)
+    writer.setCreator("LOVI Studio")
+    p = QPainter()
+    if not p.begin(writer):
+        raise OSError("файл занят или папка недоступна")
+    try:
+        for number, page in enumerate(pages):
+            if number:
+                writer.newPage()
+            paint(p, page, number, len(pages), options, QRectF(0, 0, writer.width(), writer.height()))
+    finally:
+        p.end()

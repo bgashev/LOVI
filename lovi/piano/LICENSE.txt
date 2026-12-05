@@ -1,0 +1,3 @@
+Звуки рояля: Salamander Grand Piano V2 (Yamaha C5), автор Alexander Holm.
+Лицензия Creative Commons Attribution 3.0 — https://creativecommons.org/licenses/by/3.0/
+Взяты из набора https://github.com/Tonejs/audio (по одной ноте на малую терцию).
