@@ -132,7 +132,7 @@ class LegalSheet(QWidget):
         box.setSpacing(10)
         self.head = label("", "title")
         box.addWidget(self.head, 0, Qt.AlignHCenter)
-        self.tabs = Segmented(list(DOCS), key, 142, 34, True)
+        self.tabs = Segmented(list(DOCS), key, 168, 34, True)
         self.tabs.changed.connect(self.show_doc)
         box.addWidget(self.tabs, 0, Qt.AlignHCenter)
         self.text = QTextBrowser()
