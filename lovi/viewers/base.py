@@ -66,13 +66,13 @@ class ViewerWindow(QWidget):
         row.setSpacing(4)
         mark = label(f"LOVI {TITLES[self.kind]}")
         mark.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 13px; font-weight: 800;")
-        alfa = label("ALFA", "accent")
+        mark = label("BETA", "accent")
         self.name = label("", "muted")
         self.name.setMinimumWidth(40)
-        for item in (mark, alfa, self.name):
+        for item in (mark, mark, self.name):
             item.setAttribute(Qt.WA_TransparentForMouseEvents)
         row.addWidget(mark)
-        row.addWidget(alfa)
+        row.addWidget(mark)
         row.addSpacing(10)
         row.addWidget(self.name, 1)
         self.actions_row = QHBoxLayout()
