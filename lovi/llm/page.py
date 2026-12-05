@@ -25,6 +25,7 @@ from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
+from . import voices
 from . import forms, qrwords, shelf
 from .edges import Edges
 from .erasecard import EraseCard
@@ -490,7 +491,10 @@ class LlmPage(FullPage):
         self.mode = "auto"
         self.offered = False
         self.shape = settings.get("media_shape", "1:1")
-        self.speech = 1.0
+        try:
+            self.speech = min(1.5, max(.5, float(settings.get("llm_speech", 1.0))))
+        except (TypeError, ValueError):
+            self.speech = 1.0
         self.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
         self.job = None  # что сейчас делается: dict для картинки, видео и голоса
         self.picked = {kind: settings.get("media_" + kind, "") for kind in media.KINDS}
@@ -825,13 +829,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def pick_speech(self):
         drop_menu(self.speech_btn, [(("✓ " if v == self.speech else "") + name,
                                      lambda v=v: self.set_speech(v))
-                                    for v, name in ((.85, "Медленнее"), (1.0, "Обычный темп"),
-                                                    (1.15, "Бодрее"), (1.3, "Быстро"))])
+                                    for v, name in ((.5, "Очень медленно"), (.7, "Медленно"),
+                                                    (.9, "Чуть медленнее"), (1.0, "Обычный темп"),
+                                                    (1.2, "Бодрее"), (1.3, "Быстро"),
+                                                    (1.5, "Очень быстро"))])
 
     def pick_voice(self):
         count = (media.find(self.picked["voice"]) or {}).get("voices", 1)
-        drop_menu(self.who_btn, [(("✓ " if i == self.voice_no else "") + f"Голос {i + 1}",
+        drop_menu(self.who_btn, [(("✓ " if i == self.voice_no else "") + self.voice_name(i),
                                   lambda i=i: self.set_voice(i)) for i in range(count)])
+
+    def voice_name(self, number):
+        return voices.name(number) if self.picked.get("voice") == "supertonic" \
+            else f"Голос {number + 1}"
 
     def set_voice(self, number):
         self.voice_no = number
@@ -863,6 +873,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def set_speech(self, value):
         self.speech = value
+        self.remember_setting("llm_speech", value)
         self.sync()
 
     # --- модели ----------------------------------------------------------------------
@@ -980,7 +991,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         count = voice.get("voices", 1)
         self.voice_no = min(self.voice_no, count - 1)
         self.who_btn.setVisible(self.mode == "voice" and count > 1)
-        self.who_btn.setText(f"Голос {self.voice_no + 1} ▾")
+        self.who_btn.setText(self.voice_name(self.voice_no) + " ▾")
         # у клона темп не настраивается: он берётся из образца
         self.speech_btn.setVisible(self.mode == "voice" and voice.get("engine") != "clone")
         self.speech_btn.setText(f"Темп ×{self.speech:g} ▾")

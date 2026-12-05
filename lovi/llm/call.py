@@ -14,8 +14,10 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
 from ..parts import font
+from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import ears, hear, media, skills
+from . import ears, hear, media, skills, voices
+from .voicedock import Dock
 from .voicer import Voicer
 
 HUSH = 1.3       # секунд тишины после слов — человек договорил
@@ -63,8 +65,10 @@ class CallView(QWidget):
         self.words = False
         self.mute_btn = button("Выключить микрофон", "soft", self.toggle_mute)
         self.end_btn = button("Закончить", "go", self.finish)
-        for item in (self.mute_btn, self.end_btn):
-            item.setParent(self)
+        self.dock = Dock(self, (self.mute_btn, self.end_btn))
+        self.dock.picked.connect(self.switch_voice)
+        self.dock.paced.connect(self.set_pace)
+        self.ball = None           # где сейчас рой: (высота центра, радиус)
         self.piece.connect(self.on_piece)
         self.spoken.connect(self.on_voice)
         self.thought.connect(self.on_thought)
@@ -97,6 +101,40 @@ class CallView(QWidget):
         picked = self.page.picked.get("voice")
         return picked if picked in others else others[0] if others else ""
 
+    def named(self):
+        """Имена есть только у десяти голосов Supertonic."""
+        return self.voice_key() == "supertonic"
+
+    def set_pace(self, value):
+        self.page.set_speech(value)
+        if self.voicer:
+            self.voicer.speed = value  # следующая фраза уже в новом темпе
+
+    def switch_voice(self, number):
+        self.page.set_voice(number)
+        if self.voicer:
+            self.voicer.sid = number
+        if self.phase not in ("listen", "talk", "stuck") or self.writing:
+            return  # идёт ответ: следующая фраза прозвучит уже новым голосом
+        self.ears.cancel()
+        self.turn += 1
+        turn = self.turn
+        self.waiting.clear()
+        if self.player:
+            self.player.stop()
+        self.phase, self.caption, self.line, self.volume = "think", "Знакомлюсь", "", 0.0
+        self.writing, self.voicing = False, True
+        text = voices.hello(number)
+
+        def work():
+            try:
+                self.spoken.emit(turn, self.speak(text))
+                self.spoken.emit(turn, "")
+            except Exception as error:
+                self.spoken.emit(turn, "!" + str(error))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def begin(self):
         problem = self.missing()
         if problem:
@@ -111,6 +149,8 @@ class CallView(QWidget):
         self.muted = False
         self.mute_btn.setText("Выключить микрофон")
         self.setGeometry(self.page.stack.rect())
+        self.ball = None
+        self.dock.show_voice(self.page.voice_no, self.named(), self.page.speech)
         self.show()
         self.raise_()
         self.setFocus()
@@ -197,7 +237,8 @@ class CallView(QWidget):
         if not page.chat["messages"]:
             page.chat["title"] = text[:60]
         page.chat["messages"].append({"role": "user", "content": text, "shown": text})
-        history = [{"role": "system", "content": page.system_prompt() + "\n\n" + RULE}] + turns(page.chat["messages"])
+        rule = RULE + (" " + voices.persona(page.voice_no) if self.named() else "")
+        history = [{"role": "system", "content": page.system_prompt() + "\n\n" + rule}] + turns(page.chat["messages"])
         self.buffer, self.answer = "", ""
         self.writing, self.voicing = True, False
         path, server, cancel = page.models.path(page.model), page.server, self.cancel
@@ -243,7 +284,7 @@ class CallView(QWidget):
             if self.voicer:
                 self.voicer.close()
             self.voicer = Voicer(folder, self.page.voice_no, self.page.speech)
-        return self.voicer.say(phrase)
+        return self.voicer.say(voices.pronounce(phrase) if key == "supertonic" else phrase)
 
     def on_piece(self, packed):
         turn, _, piece = packed.partition(":")
@@ -331,9 +372,7 @@ class CallView(QWidget):
         return False
 
     def resizeEvent(self, _):
-        y, middle = self.height() - 66, self.width() // 2
-        self.mute_btn.setGeometry(middle - 202, y, 196, 44)
-        self.end_btn.setGeometry(middle + 6, y, 140, 44)
+        self.dock.place()
 
     def mousePressEvent(self, event):
         if (event.position() - self.centre()).manhattanLength() < 260:
@@ -347,8 +386,14 @@ class CallView(QWidget):
         else:
             super().keyPressEvent(event)
 
+    def room(self):
+        """(центр по высоте, радиус) роя: между именем сверху и панелью снизу."""
+        top, bottom = 76, self.dock.y() - 62
+        radius = max(40.0, min(190.0, self.width() * .28, (bottom - top) / 2 * .92))
+        return (top + bottom) / 2, radius
+
     def centre(self):
-        return QPointF(self.width() / 2, self.height() * .4)
+        return QPointF(self.width() / 2, (self.ball or self.room())[0])
 
     def tick(self):
         if self.phase == "listen" and self.words and not self.muted \
@@ -362,6 +407,9 @@ class CallView(QWidget):
         elif self.phase != "listen":
             goal = .04
         self.shown += (goal - self.shown) * .18
+        high, radius = self.room()
+        at, size = self.ball or (high, radius)
+        self.ball = (at + (high - at) * .18, size + (radius - size) * .18)
         self.update()
 
     def paintEvent(self, _):
@@ -370,7 +418,7 @@ class CallView(QWidget):
         p.fillRect(self.rect(), QColor(T["bg"]))
         t = time.monotonic()
         centre = self.centre()
-        radius = min(190.0, self.width() * .28, self.height() * .27)
+        radius = (self.ball or self.room())[1]
         thinking = self.phase in ("think", "closing")
         tone = QColor(T["fg"] if self.phase == "listen" else T["ac"])
         p.setPen(Qt.NoPen)
@@ -389,11 +437,19 @@ class CallView(QWidget):
             p.setBrush(tone)
             size = (1.1 + 1.4 * (z + 1) / 2) * radius / 190
             p.drawEllipse(QPointF(dot[0], dot[1]), size, size)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(15, True))
-        p.drawText(QRectF(0, 18, self.width(), 24), Qt.AlignHCenter, self.caption)
+        top = 18
+        if self.dock.listed:  # кто сейчас на связи
+            title = font(18, True)
+            title.setFamily(DISPLAY)
+            p.setFont(title)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(0, 14, self.width(), 28), Qt.AlignHCenter, voices.name(self.page.voice_no))
+            top = 44
+        p.setPen(QColor(T["mu" if self.dock.listed else "fg"]))
+        p.setFont(font(13 if self.dock.listed else 15, True))
+        p.drawText(QRectF(0, top, self.width(), 24), Qt.AlignHCenter, self.caption)
         p.setPen(QColor(T["mu"]))
         p.setFont(font(13, False))
         wide = min(460.0, self.width() - 48)
-        p.drawText(QRectF((self.width() - wide) / 2, self.height() - 146, wide, 70),
+        p.drawText(QRectF((self.width() - wide) / 2, self.dock.y() - 62, wide, 54),
                    Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, self.line)
