@@ -164,13 +164,16 @@ class Picker(QWidget):
 
     picked = Signal(str)
 
-    def __init__(self, current):
+    def __init__(self, current, compact=False):
+        """compact — только ряд значков, без своей карточки и заголовка."""
         super().__init__()
-        self.setFixedWidth(430)
+        self.compact = compact
+        self.setFixedWidth(50 * len(NAMES) if compact else 430)
         box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
+        box.setContentsMargins(*((0, 0, 0, 0) if compact else (18, 14, 18, 12)))
         box.setSpacing(8)
-        box.addWidget(label("Значок в трее", "head"))
+        if not compact:
+            box.addWidget(label("Значок в трее", "head"))
         line = QHBoxLayout()
         line.setSpacing(0)
         box.addLayout(line)
@@ -183,6 +186,8 @@ class Picker(QWidget):
             line.addWidget(item)
 
     def paintEvent(self, _):
+        if self.compact:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)

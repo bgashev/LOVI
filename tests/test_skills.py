@@ -15,7 +15,7 @@ from PIL import Image  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from lovi import toolwork  # noqa: E402
-from lovi.llm import engine, skills  # noqa: E402
+from lovi.llm import engine, forms, skills  # noqa: E402
 
 
 class Understand(unittest.TestCase):
@@ -192,6 +192,75 @@ class Chat(unittest.TestCase):
                 # следующая просьба без файла берёт только что сделанный
                 self.assertEqual(chat.earlier_files(), made["files"])
                 chat.show_chat()
+
+
+class Settings(unittest.TestCase):
+    def test_words(self):
+        files = ["a.wav"]
+        self.assertEqual(skills.understand("выровняй громкость и убери тишину", files),
+                         [("sound", {"normalize": True, "silence": True})])
+        self.assertEqual(skills.understand("обработай звук", files), [("sound", {})])
+        self.assertEqual(skills.understand("переверни порядок страниц", ["d.pdf"]),
+                         [("pdf_pages", {"reverse": True})])
+        self.assertEqual(skills.understand("удали страницы 2 и 4", ["d.pdf"]),
+                         [("pdf_pages", {"delete": "2,4"})])
+        self.assertEqual([k for k, _ in skills.understand("сожми и отправь на телефон", ["p.jpg"])],
+                         ["compress", "to_phone"])
+
+    def test_card_only_when_unsaid(self):
+        self.assertIsNone(forms.form("sound", {"normalize": True}, ["a.wav"], ""))
+        self.assertIsNone(forms.form("compress", {"target_mb": 8}, ["p.jpg"], ""))
+        self.assertIsNotNone(forms.form("convert", {}, ["p.jpg"], "конвертируй"))
+        self.assertEqual(forms.apply("sound", {}, {"ops": ["mono", "fade_out"], "speed": "",
+                                                  "volume": "2", "format": ""}),
+                         {"mono": True, "fade_out": 3, "volume": "2"})
+
+
+class Wave2(unittest.TestCase):
+    def test_qr_words(self):
+        one = skills.understand("сделай qr с круглыми точками синий для https://lovi.voob.kz")[0][1]
+        self.assertEqual((one["text"], one["dots"], one["color"]),
+                         ("https://lovi.voob.kz", "dots", "#1d3f9e"))
+        net = skills.understand("qr для wifi Home пароль 12345678")[0][1]
+        self.assertEqual(net["text"], "WIFI:T:WPA;S:Home;P:12345678;;")
+        card = skills.understand("сделай qr визитка: Влад Бгашев, +7 700 000 00 00, a@b.kz")[0][1]
+        self.assertIn("TEL:+77000000000", card["text"])
+        many = skills.understand("сделай qr для https://a.kz и https://b.kz")[0][1]
+        self.assertEqual(len(many["items"]), 2)
+
+    def test_loader_words(self):
+        cut = skills.understand("https://youtu.be/a скачай фрагмент с 1:00 по 2:30")[0][1]
+        self.assertEqual(cut["cut"], [60, 150])
+        subs = skills.understand("https://youtu.be/a скачай субтитры на русском")[0][1]
+        self.assertEqual((subs["what"], subs["lang"], subs["sub_format"]), ("subs", "ru", "srt"))
+        some = skills.understand("https://youtube.com/playlist?list=x скачай первые 5 роликов")[0][1]
+        self.assertEqual(some["pick"], "first:5")
+        videos = [{"n": n} for n in range(1, 9)]
+        self.assertEqual([v["n"] for v in skills.picked("1-3,7", videos)], [1, 2, 3, 7])
+        self.assertEqual([v["n"] for v in skills.picked("last:2", videos)], [7, 8])
+
+    def test_find_by_words(self):
+        import numpy as np
+        from PIL import Image
+
+        from lovi.neural import findobject
+        self.assertEqual(skills.understand("сотри машину на фото", ["a.jpg"]),
+                         [("erase_object", {"what": "машину"})])
+        self.assertEqual((findobject.english("машину"), findobject.english("водяной знак"),
+                          findobject.english("абракадабру")), ("car", "watermark", ""))
+        bpe = findobject.Bpe({"<|startoftext|>": 1, "<|endoftext|>": 2, "car</w>": 7},
+                             "#v\nc a\nca r</w>\n")
+        self.assertEqual(bpe.encode("car"), [1, 7, 2])
+        picture = Image.new("RGB", (80, 40))
+        half = np.full((352, 352), -9.0)
+        half[:, :176] = 9
+        mask = findobject.find(picture, "car", run=lambda *_: half)
+        self.assertEqual((mask.size, mask.getpixel((5, 5)), mask.getpixel((70, 5))), ((80, 40), 255, 0))
+        self.assertIsNone(findobject.find(picture, "car", run=lambda *_: np.full((352, 352), -9.0)))
+
+    def test_erase_words(self):
+        self.assertEqual(skills.understand("убери прохожего", ["a.jpg"])[0][0], "erase_object")
+        self.assertEqual(skills.understand("убери фон", ["a.jpg"])[0][0], "remove_background")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 """Рисованные элементы «Капли»: темы, капля, переключатель, тост, шторка."""
 import math
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer,
                             QVariantAnimation, Signal)
@@ -47,6 +49,20 @@ def round_menu(menu):
     return menu
 
 
+def tick() -> str:
+    """Белая галочка для флажков: рисуется один раз в служебную папку."""
+    path = Path(tempfile.gettempdir()) / "lovi-tick.svg"
+    if not path.exists():
+        try:
+            path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">'
+                            '<path d="M4 8.5l2.700 2.700L12 5.500" fill="none" stroke="#fff" '
+                            'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+                            encoding="utf-8")
+        except OSError:
+            return ""
+    return path.as_posix()
+
+
 def style() -> str:
     return f"""
 * {{ font-family: {CSS_FAMILIES}; color: {T['fg']}; font-size: 14px; }}
@@ -65,6 +81,17 @@ QLabel#weight {{ font-size: 34px; font-weight: 300; }}
 QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}
 QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}
+QLabel#prefsHead {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
+QLabel#prefsBig {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
+QLabel#rowTitle {{ font-size: 14px; font-weight: 700; }}
+QLabel#rowSize {{ font-size: 12px; font-weight: 700; }}
+QLabel#mpath {{ font-size: 12px; font-weight: 600; }}
+QLabel#bigPath {{ font-size: 19px; font-weight: 800; }}
+QLabel#group {{ color: {T['mu']}; font-size: 10px; font-weight: 800; letter-spacing: 1px; }}
+QPushButton#link {{ background: transparent; border: none; color: {T['mu']}; font-size: 12px;
+    font-weight: 700; padding: 6px 4px; }}
+QPushButton#link:hover {{ color: {T['fg']}; }}
+QFrame#prefsCard {{ background: {T['bg']}; border-radius: 22px; }}
 QLabel#name {{ font-weight: 700; }}
 QLabel#muted {{ color: {T['mu']}; font-size: 12px; }}
 QLabel#accent {{ color: {T['ac']}; font-size: 13px; font-weight: 700; }}
@@ -76,6 +103,9 @@ QPushButton:pressed {{ padding-top: 6px; padding-bottom: 4px; }}
 QPushButton:focus {{ border: 1px solid {T['ac']}; }}
 QPushButton:disabled {{ color: {T['mu']}; }}
 QPushButton#main {{ color: {T['fg']}; font-weight: 700; }}
+QPushButton#seg {{ color: {T['mu']}; font-weight: 700; border-radius: 11px; }}
+QPushButton#seg:hover {{ color: {T['fg']}; }}
+QPushButton#segon {{ color: {T['fg']}; font-weight: 700; border-radius: 11px; }}
 QPushButton#soft {{ background: {T['soft']}; color: {T['fg']}; }}
 QPushButton#soft:hover {{ border: 1px solid {T['ac']}; }}
 QPushButton#unplug {{ background: {T['soft']}; color: {T['fg']}; }}
@@ -85,14 +115,18 @@ QPushButton#go:hover {{ background: {T['ac2']}; }}
 QPushButton#go:disabled {{ background: {T['soft']}; color: {T['mu']}; }}
 QPushButton#gook {{ background: {T['ok']}; color: #FFFFFF; font-weight: 800; font-size: 15px; border-radius: 21px; padding: 0 24px; min-height: 42px; }}
 QPushButton:disabled {{ color: {T['line']}; }}
-QPushButton#chip {{ border: 1px solid {T['line']}; color: {T['fg']}; font-size: 12px; font-weight: 600; padding: 4px 9px; }}
-QPushButton#chipon {{ background: {T['ac']}; color: {T['on']}; font-size: 12px; font-weight: 700; padding: 4px 9px; }}
-QPushButton#chip:hover {{ border: 1px solid {T['ac']}; }}
+QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; border-radius: 11px; color: {T['mu']}; font-size: 12px; font-weight: 700; padding: 4px 9px; }}
+QPushButton#chip:hover {{ color: {T['fg']}; border: 1px solid {T['line']}; }}
+QPushButton#chipon {{ background: {raised().name()}; border: 1px solid {T['mu']}; border-radius: 11px; color: {T['fg']}; font-size: 12px; font-weight: 700; padding: 4px 9px; }}
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator, QTreeWidget::indicator {{ width: 16px; height: 16px; border-radius: 6px; background: {T['soft']}; border: 1px solid {T['line']}; }}
+QCheckBox::indicator:checked, QTreeWidget::indicator:checked {{ background: {T['ac']}; border: 1px solid {T['ac']}; image: url("{tick()}"); }}
+QTreeWidget::indicator:indeterminate {{ background: {T['mu']}; border: 1px solid {T['mu']}; }}
 QPushButton#corner {{ font-size: 18px; padding: 0; border-radius: 17px; }}
 QLabel#day {{ color: {T['mu']}; font-size: 11px; font-weight: 800; letter-spacing: 2px; }}
 QLabel#toast {{ background: {T['fg']}; color: {T['bg']}; font-size: 13px; font-weight: 700; border-radius: 17px; padding: 8px 18px; min-height: 18px; }}
-QPushButton#tab {{ font-weight: 700; padding: 5px 13px; border: 1px solid transparent; }}
-QPushButton#tabon {{ background: {T['fg']}; color: {T['bg']}; font-weight: 700; padding: 5px 13px; border: 1px solid transparent; }}
+QPushButton#tab {{ background: {T['soft']}; font-weight: 700; padding: 5px 13px; border: 1px solid {T['soft']}; border-radius: 11px; }}
+QPushButton#tabon {{ background: {raised().name()}; color: {T['fg']}; font-weight: 700; padding: 5px 13px; border: 1px solid {T['mu']}; border-radius: 11px; }}
 QPushButton#tabon:focus, QPushButton#tab:focus {{ border: 1px solid {T['ac']}; }}
 QPushButton#acc {{ background: {T['ac']}; color: {T['on']}; font-weight: 800; padding: 5px 13px; }}
 QPushButton#acc:hover {{ background: {T['ac2']}; color: {T['on']}; }}
@@ -259,6 +293,29 @@ class Pill(QFrame):
             p.drawRoundedRect(rect, radius, radius)
 
 
+# Единый стиль выбора, как в плашке загрузки: мягкая дорожка и светлый бегунок.
+def raised():
+    """Цвет бегунка: в тёмной теме он светлее дорожки, а не темнее."""
+    card, soft = QColor(T["card"]), QColor(T["soft"])
+    return card if card.lightness() > 128 else soft.lighter(142)
+
+
+def groove(p, rect, radius=None):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(T["soft"]))
+    radius = min(14, rect.height() * .4) if radius is None else radius
+    p.drawRoundedRect(rect, radius, radius)
+
+
+def thumb(p, rect, radius=None):
+    radius = min(11, rect.height() * .38) if radius is None else radius
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(29, 27, 24, 22))
+    p.drawRoundedRect(rect.translated(0, 2), radius, radius)
+    p.setBrush(raised())
+    p.drawRoundedRect(rect, radius, radius)
+
+
 class Segmented(QWidget):
     """Переключатель с ползунком."""
     changed = Signal(str)
@@ -315,20 +372,13 @@ class Segmented(QWidget):
 
     def _mark(self):
         for i, item in enumerate(self.buttons):
-            restyle(item, "main" if i == self.index else "")
+            restyle(item, "segon" if i == self.index else "seg")
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        pad = 0
-        if self.track:
-            pad = 4
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(QRectF(self.rect()), self.high / 2, self.high / 2)
-        p.setBrush(QColor(T["card" if self.track else "soft"]))
-        thumb = QRectF(self.pos_ * self.cell + pad, pad, self.cell - 2 * pad, self.high - 2 * pad)
-        p.drawRoundedRect(thumb, thumb.height() / 2, thumb.height() / 2)
+        groove(p, QRectF(self.rect()))
+        thumb(p, QRectF(self.pos_ * self.cell + 3, 3, self.cell - 6, self.high - 6))
 
 
 class Toast(QFrame):

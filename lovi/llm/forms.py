@@ -1,0 +1,144 @@
+"""Что спросить плашкой, когда настройки не названы словами. Без Qt.
+
+form(...) отдаёт описание плашки или None: делать сразу. apply(...) превращает выбор в настройки."""
+import re
+
+from .. import convert
+
+AS_IS = ("", "Как есть")
+
+
+def row(key, label, options, pick=0, many=False):
+    return {"key": key, "label": label, "options": [list(o) for o in options],
+            "pick": [] if many else pick, "many": many}
+
+
+def _title(files):
+    name = re.split(r"[\\/]", files[0])[-1]
+    return name if len(files) == 1 else f"{len(files)} файла: {name} и другие" \
+        if len(files) < 5 else f"{len(files)} файлов: {name} и другие"
+
+
+def _convert(args, files):
+    kind = convert.kind_of(files[0])
+    pictures = all(convert.kind_of(p) == "img" for p in files)
+    fmt = str(args.get("format") or "").upper()
+    if fmt:  # формат назван: спрашиваем только про лист, когда картинок несколько
+        if fmt == "PDF" and pictures and len(files) > 1 \
+                and not (args.get("page") or args.get("margin")):
+            return {"button": "Собрать PDF", "rows": [
+                row("page", "Лист", (("", "По фото"), ("a4", "A4"), ("a3", "A3"))),
+                row("margin", "Поля", (("none", "Без"), ("thin", "Узкие"), ("normal", "Обычные")))]}
+        return None
+    quality = row("quality", "Качество",
+                  (("max", "Максимум"), ("great", "Отличное"), ("light", "Лёгкое")), 1)
+    if kind == "img":
+        names = ("JPG", "PNG", "WEBP", "PDF", "TIFF")
+        extra = [quality, row("size", "Размер",
+                              (AS_IS, ("2048", "2048"), ("1080", "1080"), ("half", "50 %")))]
+    elif kind == "vid":
+        names = ("MP4", "MOV", "MKV", "GIF", "MP3")
+        extra = [quality, row("size", "Размер",
+                              (AS_IS, ("1080", "1080p"), ("720", "720p"), ("480", "480p")))]
+    elif kind == "aud":
+        names = ("MP3", "WAV", "FLAC", "M4A", "OGG")
+        extra = [row("bitrate", "Битрейт", (("320", "320"), ("256", "256"), ("192", "192"),
+                                            ("128", "128")))]
+    else:
+        return None
+    return {"button": "Переделать",
+            "rows": [row("format", "Формат", [(n, n) for n in names]), *extra]}
+
+
+def _compress(args, files):
+    if args.get("strength") or args.get("target_mb"):
+        return None
+    return {"button": "Сжать", "rows": [
+        row("strength", "Сжатие", (("light", "Легче"), ("medium", "Обычное"), ("strong", "Жёстче")), 1),
+        row("target_mb", "Уложить в", (("", "Не важно"), ("8", "8 МБ"), ("25", "25 МБ"),
+                                       ("100", "100 МБ")))]}
+
+
+def _sound(args, files):
+    if any(key != "format" for key in args):
+        return None
+    return {"button": "Обработать", "rows": [
+        row("ops", "Что", (("normalize", "Выровнять"), ("silence", "Тишина"), ("fade_in", "Вход"),
+                           ("fade_out", "Выход"), ("mono", "Моно")), many=True),
+        row("speed", "Скорость", (("0.9", "0.9×"), ("", "1×"), ("1.1", "1.1×"), ("1.25", "1.25×")), 1),
+        row("volume", "Громкость", (("0.5", "−6 дБ"), ("", "0"), ("1.41", "+3 дБ"),
+                                      ("2", "+6 дБ")), 1),
+        row("format", "Формат", (AS_IS, ("mp3", "MP3"), ("wav", "WAV"), ("m4a", "M4A")))],
+        "note": "Тишина: убрать по краям. Вход, выход: плавные"}
+
+
+def _rotate(args, files):
+    if args.get("degrees"):
+        return None
+    rows = [row("degrees", "Поворот", (("90", "↻ 90°"), ("180", "180°"), ("270", "↺ 90°")))]
+    if not args.get("pages"):
+        rows.append(row("pages", "Листы", (("", "Все"), ("1", "Только первый"))))
+    return {"button": "Повернуть", "rows": rows}
+
+
+def _split(args, files, said):
+    if args.get("pages") or args.get("mode") or re.search(r"кажд|по лист|по страниц|пополам", said):
+        return None
+    return {"button": "Разделить", "rows": [
+        row("mode", "Как", (("", "Каждый лист"), ("half", "Пополам"), ("first", "Отделить первый")))]}
+
+
+def _pages(args, files):
+    if args.get("delete") or args.get("order") or args.get("reverse"):
+        return None
+    return {"button": "Сделать", "rows": [
+        row("what", "Что", (("reverse", "Обратный порядок"), ("first", "Убрать первую"),
+                            ("last", "Убрать последнюю"))),
+    ], "note": "или напиши: «удали страницы 2, 4»"}
+
+
+def form(key, args, files, said):
+    """{"rows", "button", "title", "sub"} или None."""
+    if not files:
+        return None
+    said = said.lower()
+    if key == "convert":
+        found = _convert(args, files)
+    elif key == "compress":
+        found = _compress(args, files)
+    elif key == "sound":
+        found = _sound(args, files)
+    elif key == "pdf_rotate":
+        found = _rotate(args, files)
+    elif key == "pdf_split":
+        if re.search(r"пополам", said):
+            args["mode"] = "half"
+        found = _split(args, files, said)
+    elif key == "pdf_pages":
+        found = _pages(args, files)
+    else:
+        found = None
+    if found:
+        found["title"] = _title(files)
+        found["sub"] = {"convert": "Конвертер", "compress": "Компрессор", "sound": "Обработка звука",
+                        "pdf_rotate": "Повернуть PDF", "pdf_split": "Разделить PDF",
+                        "pdf_pages": "Страницы PDF"}[key]
+    return found
+
+
+def apply(key, args, chosen):
+    """chosen: {ключ строки: значение или список}. Пустые значения — «как обычно»."""
+    args = dict(args)
+    for name, value in chosen.items():
+        if name == "ops":
+            for op in value:
+                args[op] = {"fade_in": 2, "fade_out": 3}.get(op, True)
+        elif name == "what":
+            args.update({"reverse": True} if value == "reverse" else {"drop": value})
+        elif value != "":
+            args[name] = value
+    if key == "compress" and not args.get("strength"):
+        args["strength"] = "medium"
+    if key == "pdf_rotate" and not args.get("degrees"):
+        args["degrees"] = 90
+    return args

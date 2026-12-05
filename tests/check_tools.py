@@ -44,7 +44,11 @@ def fits():
     assert items and all(c.isVisible() and c.geometry().bottom() <= w.height() - 70 for c in items)
 
 
-assert len(tools.tiles) == 5 and tools.shown() == [*tools.tiles, tools.spark]
+# на витрине сначала загрузчик, конвертер и компрессор: капсулы снизу больше нет
+root = tools.shown()
+assert len(tools.tiles) == 5 and root[3:] == [*tools.tiles, tools.spark], root
+assert [card.key for card in root[:3]] == ["loader", "convert", "compress"]
+assert not w.island.isVisible()
 fits()
 for tile in tools.tiles:
     tile.click()
@@ -53,7 +57,7 @@ for tile in tools.tiles:
     fits()
     w.escape()
     wait(700)
-    assert tools.group is None and tools.shown() == [*tools.tiles, tools.spark]
+    assert tools.group is None and tools.shown() == root
 inside = {c.key for c in tools.cards}
 from lovi.toolbox import CATEGORIES
 assert inside == {k for c in CATEGORIES for k in c[4]}, "инструмент без категории"

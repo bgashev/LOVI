@@ -39,6 +39,11 @@ def shot(name):
 
 
 isle = w.island
+# в приложении капсула спрятана и всплывает только под брошенный файл; здесь проверяем саму капсулу
+assert isle.retired and not isle.isVisible()
+isle.retired = False
+isle.place(*isle.area)
+wait(300)
 assert isle.isVisible() and isle.body() == island.REST
 shot("1-rest")
 

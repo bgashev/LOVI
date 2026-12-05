@@ -1,4 +1,4 @@
-"""Страница «Вход»: карточки, окошко про безопасность и «Выйти везде» с настоящим профилем."""
+"""Входы на площадки в «Загрузчике»: карточки, окошко про безопасность и «Выйти везде» с настоящим профилем."""
 import os
 import sqlite3
 import sys
@@ -41,10 +41,10 @@ w.resize(936, 640)
 w.show()
 wait(.3)
 w.skip_intro()
-w.open_settings()
-wait(1.2)
-w.sheet.show_page(2)
+assert w.login_pill.isVisible() and w.login_pill.text() == "0 из 8"
+w.login_pill.click()
 wait(.8)
+assert w.logins.shown and w.logins.isVisible()
 assert list(w.passes.items)[0] == "YouTube" and len(w.passes.items) == 8
 assert not w.login_foot.leave.isEnabled()
 shot("login-out")
@@ -67,6 +67,7 @@ browser.save()
 assert set(cookiejar.logged_in(cookiejar.load())) == {"YouTube", "VK", "Instagram"}
 w.refresh_login()
 wait(1.1)
+assert w.login_pill.text() == "3 из 8"
 assert w.login_foot.leave.isEnabled() and w.passes.items["VK"].flood > .99
 shot("login-in")
 w.passes.items["TikTok"].move_to("hover", 1, 10)
@@ -77,13 +78,13 @@ shot("login-hover")
 # окошко
 from lovi.passes import LoginHead  # noqa: E402
 
-QTest.mouseClick(w.sheet.findChild(LoginHead).button, Qt.LeftButton)
+QTest.mouseClick(w.logins.findChild(LoginHead).button, Qt.LeftButton)
 wait(.8)
 assert w.about.shown and w.about.isVisible() and w.about.ok.isVisible()
 shot("login-why")
 w.escape()
 wait(.5)
-assert not w.about.isVisible() and w.sheet.opened
+assert not w.about.isVisible() and w.logins.shown
 w.resize(720, 620)
 wait(.4)
 shot("login-small")

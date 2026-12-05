@@ -19,7 +19,7 @@ SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
 
 # части: (репозиторий Hugging Face, путь в нём, ключ командной строки)
 IMAGE = (
-    dict(key="zimage", name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
+    dict(key="zimage", adult=True, name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
          tag="Лучшее качество", about="Фотореализм и надписи на английском",
          tip="Нужна видеокарта от 4 ГБ, без неё картинка рисуется очень долго.",
          args=("--cfg-scale", "1.0", "--steps", "8"), side=1024,
@@ -28,7 +28,7 @@ IMAGE = (
                 ("Comfy-Org/z_image_turbo", "split_files/vae/ae.safetensors", "--vae"),
                 ("unsloth/Qwen3-4B-Instruct-2507-GGUF",
                  "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
-    dict(key="sd15", name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
+    dict(key="sd15", adult=True, name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
          tag="Слабый компьютер", about="Старая, но лёгкая: эскизы и фоны",
          tip="Запросы лучше писать по-английски. Лица и руки выходят слабо.",
          args=("--cfg-scale", "7", "--steps", "20"), side=512,
@@ -44,7 +44,7 @@ IMAGE = (
                  "--diffusion-model"),
                 ("Comfy-Org/flux2-klein-4B", "split_files/vae/flux2-vae.safetensors", "--vae"),
                 ("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", "--llm"))),
-    dict(key="zimage-full", name="Z-Image", gb=7.9, ram=16, license="Apache 2.0",
+    dict(key="zimage-full", adult=True, name="Z-Image", gb=7.9, ram=16, license="Apache 2.0",
          tag="Разнообразие", about="Полная версия: больше стилей и вариантов, но медленнее",
          tip="Рисует в несколько раз дольше, чем Turbo. Нужна видеокарта.",
          args=("--cfg-scale", "5.0", "--steps", "28"), side=1024, new=True,
@@ -55,7 +55,7 @@ IMAGE = (
                  "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
 )
 VIDEO = (
-    dict(key="wan5b", name="Wan 2.2 · 5B", gb=8.5, ram=16, license="Apache 2.0",
+    dict(key="wan5b", adult=True, name="Wan 2.2 · 5B", gb=8.5, ram=16, license="Apache 2.0",
          tag="Мощная видеокарта", about="Ролик на пару секунд по описанию",
          tip="Реально только с видеокартой от 8 ГБ. Запрос лучше по-английски.",
          args=("-M", "vid_gen", "--cfg-scale", "6.0", "--sampling-method", "euler",
@@ -67,7 +67,7 @@ VIDEO = (
                 ("Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
                  "split_files/vae/wan2.2_vae.safetensors", "--vae"),
                 ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
-    dict(key="wan13", name="Wan 2.1 · 1.3B", gb=6.6, ram=16, license="Apache 2.0",
+    dict(key="wan13", adult=True, name="Wan 2.1 · 1.3B", gb=6.6, ram=16, license="Apache 2.0",
          tag="Карта послабее", about="Короткий ролик 480p: легче, чем Wan 2.2",
          tip="Хватает видеокарты поскромнее. Запрос лучше по-английски.",
          args=("-M", "vid_gen", "--cfg-scale", "6.0", "--sampling-method", "euler",
@@ -80,6 +80,44 @@ VIDEO = (
                 ("Comfy-Org/Wan_2.1_ComfyUI_repackaged",
                  "split_files/vae/wan_2.1_vae.safetensors", "--vae"),
                 ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
+    # настройки автора модели: CFG 1, сдвиг 5; шагов он советует 50, берём 30 ради времени
+    dict(key="hunyuan15", name="HunyuanVideo 1.5", gb=12.7, ram=32,
+         license="Tencent Hunyuan Community",
+         tag="32 ГБ памяти", about="Ролик 480p на пару секунд: упор на плавное движение",
+         tip="Нужны видеокарта от 8 ГБ и 32 ГБ памяти. Запрос лучше по-английски. "
+             "Лицензия не действует в ЕС, Великобритании и Южной Корее.",
+         args=("-M", "vid_gen", "--cfg-scale", "1.0", "--sampling-method", "euler",
+               "--flow-shift", "5.0", "--steps", "30", "--video-frames", "49", "--fps", "24"),
+         side=832, new=True,
+         rate=(("Реализм", 4), ("Движение", 5), ("Скорость", 2), ("Слабый ПК", 1)),
+         parts=(("jayn7/HunyuanVideo-1.5_T2V_480p-GGUF",
+                 "480p_distilled/hunyuanvideo1.5_480p_t2v_cfg_distilled-Q4_K_M.gguf",
+                 "--diffusion-model"),
+                ("Comfy-Org/HunyuanVideo_1.5_repackaged",
+                 "split_files/vae/hunyuanvideo15_vae_fp16.safetensors", "--vae"),
+                ("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF",
+                 "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", "--llm"),
+                ("Comfy-Org/HunyuanVideo_1.5_repackaged",
+                 "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors", "--t5xxl"))),
+    # ускоренная (distilled) сборка: CFG 1 и 8 шагов; кадров должно быть 8k+1
+    dict(key="ltx23", name="LTX-2.3", gb=25.6, ram=32, license="LTX-2 Community License",
+         tag="Видео со звуком", about="Ролик на пару секунд сразу со звуком",
+         tip="Нужны видеокарта от 8 ГБ и 32 ГБ памяти, качать около 26 ГБ. Запрос лучше "
+             "по-английски, звуки тоже можно описать. Крупным компаниям нужна платная лицензия.",
+         args=("-M", "vid_gen", "--cfg-scale", "1.0", "--sampling-method", "euler",
+               "--steps", "8", "--video-frames", "49", "--fps", "24"),
+         side=832, new=True,
+         rate=(("Реализм", 5), ("Движение", 4), ("Скорость", 2), ("Слабый ПК", 1)),
+         parts=(("unsloth/LTX-2.3-GGUF", "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf",
+                 "--diffusion-model"),
+                ("unsloth/LTX-2.3-GGUF", "vae/ltx-2.3-22b-distilled_video_vae.safetensors",
+                 "--vae"),
+                ("unsloth/LTX-2.3-GGUF", "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+                 "--audio-vae"),
+                ("unsloth/gemma-3-12b-it-qat-GGUF", "gemma-3-12b-it-qat-Q4_K_M.gguf", "--llm"),
+                ("unsloth/LTX-2.3-GGUF",
+                 "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
+                 "--embeddings-connectors"))),
 )
 
 
@@ -116,9 +154,48 @@ VOICE = (
     _voice("amy", "Amy", "en_US-amy-medium", 67223746, "Английский, женский",
            "Для английских вставок", "см. карточку голоса"),
 )
-KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE}
+# музыка: движок audio.cpp (Apache 2.0), модели одним файлом GGUF. ACE-Step берём в bf16:
+# в q8_0 его планировщик сбивается и сочиняет не то (так написано в документации движка)
+GGUF = "audio-cpp/audio.cpp-gguf"
+MUSIC = (
+    dict(key="acestep", family="ace_step", name="ACE-Step 1.5", gb=10.1, ram=16, license="MIT",
+         tag="Песни и минусовки", about="Музыка по описанию: с вокалом по твоим словам или без",
+         tip="Опиши жанр, настроение и инструменты. Слова песни пиши после строки «Слова:». "
+             "Нужна хорошая видеокарта.",
+         parts=((GGUF, "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf", "--model"),),
+         rate=(("Качество", 4), ("Русский вокал", 3), ("Скорость", 4), ("Слабый ПК", 1)),
+         new=True),
+    dict(key="heartmula", family="heartmula", name="HeartMuLa 3B", gb=7.7, ram=16,
+         license="Apache 2.0", tag="Песня по словам",
+         about="Поёт твой текст: английский, китайский, японский, корейский, испанский",
+         tip="Русского и казахского нет. Нужны слова после «Слова:», а в описании метки "
+             "по-английски через запятую. Нужна хорошая видеокарта.",
+         parts=((GGUF, "HeartMuLa-GGUF/heartmula-q8_0.gguf", "--model"),),
+         rate=(("Вокал", 4), ("Русский вокал", 1), ("Скорость", 2), ("Слабый ПК", 1)),
+         new=True),
+)
+LENGTHS = (30, 60, 120, 180)
+LYRICS = re.compile(r"^[ \t]*(слова|текст(?: песни)?|lyrics)[ \t]*:[ \t]*", re.I | re.M)
+KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE, "music": MUSIC}
 SHAPES = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "9:16": (9, 16)}
 STEP = re.compile(r"(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
+
+
+# Сексуальное с участием детей не рисуем никакой моделью. Проверка простая, по словам.
+CHILD = re.compile(r"реб[её]н|\bдет(и|ей|ям|ск|ишк|вор)|школьни|подрост|малыш|малолет|девочк|"
+                   r"мальчи[кш]|несовершеннолет|\bюн(ая|ую|ой|ые|ых|ый|ого)\b|лоли|"
+                   r"\b(1[0-7]|[1-9])[- ]?(ти)?[- ]?(лет|год)|жасөспірім|\bбала(лар|ның)?\b|"
+                   r"\bchild|\bkid(s|dy)?\b|\bteen|loli|shota|underage|\bminors?\b|school ?(girl|boy)|"
+                   r"(little|young) (girl|boy)|\btoddler|\bbaby|pre-?teen|"
+                   r"\b(1[0-7]|[1-9])[- ]?(years?[- ]?old|y/?o)\b", re.I)
+SEXUAL = re.compile(r"эрот|\bгол(ый|ая|ое|ые|ых|ую|ой|ым|ыми|ого|ышом)\b|обнаж|раздет|без одежды|"
+                    r"\bню\b|порн|секс|интим|нижн\w+ бель|жалаңаш|nude|naked|nsfw|\bsex|erotic|"
+                    r"topless|undress|porn|lingerie|without clothes|18\+", re.I)
+FORBIDDEN = "Такое не рисую: никакой эротики с участием детей."
+
+
+def forbidden(prompt):
+    return bool(CHILD.search(prompt) and SEXUAL.search(prompt))
 
 
 def kind_of(key):
@@ -155,9 +232,9 @@ def engine_problem():
     return "" if engine_path() else "в этой сборке нет движка картинок"
 
 
-def command(binary, model, files, prompt, shape, output, preview="", seed=-1):
+def command(binary, model, files, prompt, shape, output, preview="", seed=-1, side=0):
     video = kind_of(model["key"]) == "video"
-    wide, high = size_for(shape, model["side"], 32 if video else 64)
+    wide, high = size_for(shape, side or model["side"], 32 if video else 64)
     line = [binary, *model["args"]]
     for (_, path, flag) in model["parts"]:
         line += [flag, files[path.rsplit("/", 1)[-1]]]
@@ -223,18 +300,97 @@ def run_engine(line, progress, cancelled, popen=subprocess.Popen):
                      ". Возможно, не хватило памяти"))
 
 
+def music_path():
+    exe = "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
+    if frozen():
+        here = Path(sys.executable).parent
+        base = here.parent / "Resources" if sys.platform == "darwin" else here
+        own = next((base / "audio").rglob(exe), None)
+        return str(own) if own else None
+    return os.environ.get("LOVI_AUDIO") or shutil.which("audiocpp_cli")
+
+
+def music_problem():
+    return "" if music_path() else "в этой сборке нет движка музыки"
+
+
+def split_lyrics(text):
+    """(описание, слова): слова — всё после строки «Слова:»."""
+    found = LYRICS.search(text)
+    if not found:
+        return text.strip(), ""
+    return text[:found.start()].strip(), text[found.end():].strip()
+
+
+def sung_language(lyrics):
+    if KAZAKH.search(lyrics):
+        return "kk"
+    return "ru" if re.search("[а-яё]", lyrics, re.I) else "en"
+
+
+def music_command(binary, model, files, prompt, seconds, output, backend="", seed=-1):
+    about, lyrics = split_lyrics(prompt)
+    (_, path, flag), = model["parts"]
+    line = [binary, "--task", "gen", "--family", model["family"],
+            flag, files[path.rsplit("/", 1)[-1]],
+            "--backend", backend or ("metal" if sys.platform == "darwin" else "vulkan"),
+            "--out", output]
+    if seed >= 0:
+        line += ["--seed", str(seed)]
+    if model["family"] == "ace_step":
+        if not about:
+            about = "song"
+        line += ["--task-route", "text2music", "--text", about,
+                 "--lyrics", lyrics or "[Instrumental]", "--duration-seconds", str(seconds),
+                 "--session-option", "ace_step.mem_saver=true"]
+        if lyrics:  # иначе планировщик переписывает описание и может убрать вокал
+            line += ["--language", sung_language(lyrics),
+                     "--request-option", "use_cot_caption=false"]
+        return line
+    if not lyrics:
+        raise Failed("HeartMuLa поёт только по словам: добавь их после строки «Слова:». "
+                     "Для музыки без вокала возьми ACE-Step")
+    if re.search("[а-яё" + "әғқңөұүһі]", lyrics, re.I):
+        raise Failed("HeartMuLa не поёт по-русски и по-казахски: возьми ACE-Step")
+    tags = ",".join(t.strip() for t in re.split(r"[,;\n]+", about) if t.strip()) or "pop"
+    return line + ["--lyrics", lyrics, "--request-option", f"tags={tags}",
+                   "--request-option", f"duration_sec={seconds}",
+                   "--session-option", "heartmula.mem_saver=true"]
+
+
+def make_music(store, key, prompt, seconds, output, progress, cancelled, popen=subprocess.Popen,
+               binary=None):
+    if forbidden(prompt):
+        raise Failed(FORBIDDEN)
+    binary = binary or music_path()
+    if not binary:
+        raise Failed(music_problem())
+    if len(prompt) > 6000:
+        raise Failed("слишком длинный текст: сократи слова песни")
+    model = find(key)
+    line = music_command(binary, model, model_files(store, key), prompt, seconds, output)
+    # хода по шагам движок не сообщает, поэтому только подпись
+    run_engine(line, lambda share, _: progress(share, "Сочиняю музыку"), cancelled, popen)
+    if not os.path.isfile(output):
+        raise Failed("движок закончил, но файла нет")
+    progress(1.0, "Готово")
+    return output
+
+
 def model_files(store, key):
     place = store.place(key)
     return {f.name: str(f) for f in place.rglob("*") if f.is_file()}
 
 
-def make_picture(store, key, prompt, shape, output, preview, progress, cancelled):
+def make_picture(store, key, prompt, shape, output, preview, progress, cancelled, side=0):
+    if forbidden(prompt):
+        raise Failed(FORBIDDEN)
     problem = engine_problem()
     if problem:
         raise Failed(problem)
     model = find(key)
     run_engine(command(engine_path(), model, model_files(store, key), prompt, shape, output,
-                       preview), progress, cancelled)
+                       preview, side=side), progress, cancelled)
     if not os.path.isfile(output):
         raise Failed("движок закончил, но файла нет")
     progress(1.0, "Готово")
@@ -352,8 +508,12 @@ def ascii_copy(folder):
 
 # --- озвучка отдельным процессом ------------------------------------------------------
 # у sherpa-onnx своя копия onnxruntime: в одном процессе с нашей она может не ужиться
+def frozen():
+    return bool(getattr(sys, "frozen", False))
+
+
 def child_command(job):
-    if getattr(sys, "frozen", False):
+    if frozen():
         return [sys.executable, "--speak", job]
     return [sys.executable, "-m", "lovi.llm.media", job]
 
@@ -370,12 +530,36 @@ def speak_child(job_path):
     def progress(share, caption):
         print(f"@{share:.3f} {caption}", flush=True)
 
+    if job.get("serve"):
+        return speak_serve(job["folder"])
     try:
         speak(Folder(), "", job["text"], job["speed"], job["output"], progress, lambda: False,
               sid=job.get("sid", 0))
     except Exception as error:
         print("!" + str(error).replace("\n", " ")[:250], flush=True)
         return 1
+    return 0
+
+
+def speak_serve(folder, source=None, load=_tts):
+    """Модель открыта один раз: задания приходят строками JSON, на каждое отвечаем ok или !причина."""
+    voice = None
+    for raw in source or sys.stdin.buffer:
+        try:
+            job = json.loads(raw.decode("utf-8"))
+            if voice is None:
+                voice = load(ascii_copy(folder))
+            loaded = voice
+
+            class Folder:
+                def place(self, _):
+                    return Path(folder)
+
+            speak(Folder(), "", job["text"], job["speed"], job["output"], lambda *_: None,
+                  lambda: False, load=lambda _: loaded, sid=job.get("sid", 0))
+            print("ok", flush=True)
+        except Exception as error:
+            print("!" + str(error).replace("\n", " ")[:250], flush=True)
     return 0
 
 

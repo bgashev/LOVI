@@ -17,7 +17,7 @@ from .parts import ActButton, font
 from .studio import face
 from .toolbox import SIDE, TOP, Page
 from .toolparts import beta, heading, painter, read_stamp, stamp
-from .widgets import T, Segmented
+from .widgets import T, Segmented, raised
 
 TINT, GREY, TOO_LOUD = "#FFE6DF", "#CFC8BC", "#C93A1B"
 GAP, PAD = 8, 14
@@ -47,20 +47,20 @@ def number(value, digits=1):
 
 
 class Chip(IconButton):
-    """Кнопка-переключатель пульта: включённая — тёмная."""
+    """Кнопка-переключатель пульта: включённая — на светлой плашке."""
 
     def paintEvent(self, event):
         if not self.on:
             return super().paintEvent(event)
         p = painter(self)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor(T["fg"]))
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        p.setPen(QPen(QColor(T["ac" if self.hasFocus() else "mu"]), 1.2))
+        p.setBrush(raised())
+        p.drawRoundedRect(rect, 11, 11)
         left = 15 if self.text() and not self.compact else (self.width() - 18) / 2
-        draw(p, self.icon_name, QRectF(left, (self.height() - 18) / 2, 18, 18), T["bg"])
+        draw(p, self.icon_name, QRectF(left, (self.height() - 18) / 2, 18, 18), T["fg"])
         if self.text() and not self.compact:
-            p.setPen(QColor(T["bg"]))
+            p.setPen(QColor(T["fg"]))
             p.setFont(face(13, 700))
             p.drawText(QRectF(40, 0, self.width() - 44, self.height()),
                        Qt.AlignLeft | Qt.AlignVCenter, self.text())

@@ -1,31 +1,37 @@
 """Плашка в разговоре: чем сейчас занят инструмент и какие файлы получились."""
 import os
+import time
 
-from PySide6.QtCore import QRectF, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from ..widgets import T, button
+from . import chips, dots, lens
 
-MARKS = {"run": "●", "done": "✓", "fail": "✕", "stop": "■"}
-
-
-class Line(QWidget):
-    """Тонкая полоска хода."""
+class Field(QWidget):
+    """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
 
     def __init__(self):
         super().__init__()
         self.value = 0.0
-        self.setFixedHeight(3)
+        self.born = time.monotonic()
+        self.setFixedHeight(104)
+        self.clock = QTimer(self)
+        self.clock.setInterval(33)
+        self.clock.timeout.connect(self.update)
+
+    def showEvent(self, event):
+        self.clock.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["line"]))
-        p.drawRoundedRect(QRectF(self.rect()), 1.5, 1.5)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(0, 0, self.width() * self.value, self.height()), 1.5, 1.5)
+        dots.paint(p, QRectF(self.rect()), self.value, time.monotonic() - self.born)
 
 
 class Plaque(QFrame):
@@ -37,7 +43,7 @@ class Plaque(QFrame):
         box.setSpacing(6)
         head = QHBoxLayout()
         head.setSpacing(8)
-        self.mark = QLabel()
+        self.mark = chips.State()
         self.title = QLabel()
         self.title.setStyleSheet("font-weight: 700;")
         self.state = QLabel()
@@ -47,10 +53,10 @@ class Plaque(QFrame):
         head.addStretch()
         head.addWidget(self.state)
         box.addLayout(head)
-        self.line = Line()
+        self.line = Field()
         box.addWidget(self.line)
         self.rows = QVBoxLayout()
-        self.rows.setSpacing(2)
+        self.rows.setSpacing(6)
         box.addLayout(self.rows)
         self.note = QLabel()
         self.note.setWordWrap(True)
@@ -66,9 +72,7 @@ class Plaque(QFrame):
 
     def show_made(self, made):
         state = made.get("state", "run")
-        colour = {"done": "ok", "fail": "bad"}.get(state, "ac")
-        self.mark.setText(MARKS.get(state, "●"))
-        self.mark.setStyleSheet(f"color: {T[colour]}; font-weight: 800;")
+        self.mark.set(state)
         self.title.setText(made.get("title", ""))
         self.line.setVisible(state == "run")
         if state != "run":
@@ -87,14 +91,16 @@ class Plaque(QFrame):
         widget = QWidget()
         row = QHBoxLayout(widget)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setSpacing(6)
+        row.addWidget(chips.Badge(path))
         name = QLabel()
-        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 220))
+        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 240))
         name.setToolTip(path)
         row.addWidget(name, 1)
         if there:
-            row.addWidget(button("Открыть", "soft", lambda: self.reveal(path)))
-            row.addWidget(button("Папка", "", lambda: self.reveal(os.path.dirname(path))))
+            row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
+            row.addWidget(lens.Round("folder", "Показать в папке",
+                                     lambda: self.reveal(os.path.dirname(path)), 30, "glass"))
         else:
             gone = QLabel("удалён")
             gone.setObjectName("muted")

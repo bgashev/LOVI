@@ -10,6 +10,7 @@ numpy
 mutagen
 cryptography
 vtracer>=1.0
+sentencepiece
 verovio>=6.0
 sherpa-onnx>=1.12
 onnxruntime; sys_platform != "win32"

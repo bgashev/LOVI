@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from .island import mark
 from .parts import font
 from .toolparts import heading, painter
-from .widgets import T, animate
+from .widgets import T, animate, thumb
 
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
@@ -36,10 +36,14 @@ class Tab(QAbstractButton):
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor(T["fg"]) if self.isChecked() else Qt.NoBrush)
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 16, 16)
-        p.setPen(QColor(T["bg" if self.isChecked() else "fg"]))
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -3)
+        if self.isChecked():
+            thumb(p, box, 11)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 11, 11)
+        p.setPen(QColor(T["fg" if self.isChecked() else "mu"]))
         p.setFont(font(13))
         p.drawText(self.rect(), Qt.AlignCenter, self.text())
 

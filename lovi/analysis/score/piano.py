@@ -5,7 +5,6 @@ from pathlib import Path
 import numpy as np
 
 from ... import engine, toolwork
-from .arrange import BEAT
 
 RATE = 44100
 FOLDER = Path(__file__).resolve().parents[2] / "piano"
@@ -62,11 +61,11 @@ def tone(midi, seconds, velocity, bank):
 
 def events(score):
     """[(секунда, длительность, midi, сила)] и начала тактов в секундах."""
-    tick = 60 / score.bpm / BEAT
+    tick = 60 / score.bpm / score.unit
     out, starts, at = [], [], 0.0
     for m in score.measures:
         starts.append(at)
-        changes = sorted(m.pedal) + [m.beats * BEAT]
+        changes = sorted(m.pedal) + [m.beats * score.unit]
         for hand in (m.left, m.right):
             for note in hand:
                 if not note.pitches or note.tie_from:
@@ -82,7 +81,7 @@ def events(score):
                 for n, (midi, _, _) in enumerate(sorted(note.pitches)):
                     late = n * .045 if note.roll else n * .004
                     out.append((at + note.start * tick + late, seconds, midi, note.velocity))
-        at += m.beats * BEAT * tick
+        at += m.beats * score.unit * tick
     return sorted(out), starts + [at]
 
 

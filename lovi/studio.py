@@ -9,7 +9,7 @@ from .island import KEYS
 from .parts import font
 from .toolparts import heading, painter
 from .typeface import DISPLAY
-from .widgets import T, button
+from .widgets import T, button, raised, round_menu
 
 TOP, SIDE, HEAD, EDGE = toolbox.TOP, 22, 58, 18
 SECTIONS = (("loader", "Загрузчик"), ("convert", "Конвертер"), ("compress", "Компрессор"),
@@ -22,10 +22,12 @@ def sheet():
         "QPushButton#soft, QPushButton#chip, QPushButton#chipon, QPushButton#go, "
         "QPushButton#gook { min-height: 44px; max-height: 44px; border-radius: 22px; "
         "padding: 0 17px; font-size: 13px; font-weight: 700; }"
-        f"QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; }}"
-        f"QPushButton#chip:hover {{ border: 1px solid {T['ac']}; }}"
-        f"QPushButton#chipon {{ background: {T['fg']}; color: {T['bg']}; "
-        f"border: 1px solid {T['fg']}; }}"
+        "QPushButton#chip, QPushButton#chipon { border-radius: 14px; }"
+        f"QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; "
+        f"color: {T['mu']}; }}"
+        f"QPushButton#chip:hover {{ color: {T['fg']}; border: 1px solid {T['line']}; }}"
+        f"QPushButton#chipon {{ background: {raised().name()}; color: {T['fg']}; "
+        f"border: 1px solid {T['mu']}; }}"
         f"QPushButton#round {{ min-width: 44px; max-width: 44px; min-height: 44px; "
         "max-height: 44px; border-radius: 22px; font-size: 18px; }"
         f"QPushButton:disabled {{ color: {T['mu']}; }}")
@@ -33,9 +35,7 @@ def sheet():
 
 def menu(parent, entries):
     """Выпадающий список в стиле программы: [(подпись, действие)]."""
-    box = QMenu(parent)
-    box.setWindowFlag(Qt.FramelessWindowHint)
-    box.setAttribute(Qt.WA_TranslucentBackground)
+    box = round_menu(QMenu(parent))  # без квадратной системной тени
     box.setStyleSheet(
         f"QMenu {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 16px; "
         "padding: 6px; }"
@@ -192,6 +192,13 @@ class FullPage(toolbox.Page):
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         p.drawText(QRectF(left, TOP + 4, wide, 26), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.heading_text(), Qt.ElideRight, int(wide)))
+        if self.key == "llm":  # фирменная точка после «AI», без анимации
+            metrics = p.fontMetrics()
+            base = TOP + 17 + (metrics.ascent() - metrics.descent()) / 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(QRectF(left + metrics.horizontalAdvance(self.heading_text()) + 3,
+                                 base - 5, 5, 5))
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         text(p, QRectF(left, TOP + 30, wide, 18), self.status(), 12, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)

@@ -13,6 +13,10 @@ KINDS = {"": ("major", ""), "m": ("minor", "m"), "7": ("dominant", "7"), "m7": (
          "6": ("major-sixth", "6"), "m6": ("minor-sixth", "m6"), "m7b5": ("half-diminished", "m7♭5"),
          "dim7": ("diminished-seventh", "dim7"), "add9": ("major", "add9"), "9": ("dominant-ninth", "9"),
          "5": ("power", "5")}
+# то же в двенадцатых долях удара; True — триольная
+FINE = {48: ("whole", 0), 36: ("half", 1), 24: ("half", 0), 18: ("quarter", 1), 12: ("quarter", 0),
+        9: ("eighth", 1), 6: ("eighth", 0), 3: ("16th", 0)}
+TRIPLET = {8: ("quarter", 0), 4: ("eighth", 0)}
 SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
 PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4}
 
@@ -58,7 +62,7 @@ def _words(measure_node, text, placement="above", staff=1, **style):
     sub(node, "staff", staff)
 
 
-def _beams(notes, group):
+def _beams(notes, group, unit=BEAT):
     """{номер ноты: begin/continue/end} для восьмых и мельче внутри одной группы долей."""
     out, run = {}, []
 
@@ -71,7 +75,7 @@ def _beams(notes, group):
         run.clear()
 
     for i, note in enumerate(notes):
-        short = note.pitches and note.length <= 3
+        short = note.pitches and note.length * BEAT <= 3 * unit and not (note.triplet and note.length == 8)
         if run and (not short or note.start // group != notes[run[0]].start // group):
             close()
         if short:
@@ -80,10 +84,26 @@ def _beams(notes, group):
     return out
 
 
-def _voice(measure_node, notes, staff, voice, signs, state, total, pickup):
-    beams = _beams(notes, BEAT * 2 if total == 16 else BEAT)
+def _tuplets(notes):
+    """{номер ноты: start/stop} — скобки триолей, по одной на удар."""
+    out = {}
     for i, note in enumerate(notes):
-        kind, dots = TYPES[note.length]
+        if not note.triplet:
+            continue
+        beat = note.start // 12
+        if not any(n.triplet and n.start // 12 == beat for n in notes[:i]):
+            out[i] = "start"
+        if not any(n.triplet and n.start // 12 == beat for n in notes[i + 1:]):
+            out[i] = "stop"
+    return out
+
+
+def _voice(measure_node, notes, staff, voice, signs, state, total, pickup, unit=BEAT):
+    four = total == 4 * unit
+    beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit)
+    tuplets = _tuplets(notes)
+    for i, note in enumerate(notes):
+        kind, dots = (TRIPLET if note.triplet else TYPES if unit == BEAT else FINE)[note.length]
         whole_rest = not note.pitches and note.start == 0 and note.length == total
         for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
             node = sub(measure_node, "note")
@@ -107,6 +127,10 @@ def _voice(measure_node, notes, staff, voice, signs, state, total, pickup):
                 sub(node, "type", kind)
                 for _ in range(dots):
                     sub(node, "dot")
+                if note.triplet:
+                    ratio = sub(node, "time-modification")
+                    sub(ratio, "actual-notes", 3)
+                    sub(ratio, "normal-notes", 2)
             if midi is not None:
                 spot = (step, spelling.octave(midi, step, alter))
                 current = state.get(spot, key_alter(signs, step))
@@ -125,6 +149,8 @@ def _voice(measure_node, notes, staff, voice, signs, state, total, pickup):
                 marks.append(("arpeggiate", {}))
             if note.fermata and n == 0:
                 marks.append(("fermata", {}))
+            if n == 0 and i in tuplets:
+                marks.append(("tuplet", {"type": tuplets[i]}))
             if marks:
                 box = sub(node, "notations")
                 for tag, attrs in marks:
@@ -143,7 +169,7 @@ def write(score, chords=True, sections=True, per_line=0):
     in_line = 0
     for index, m in enumerate(score.measures):
         node = sub(part, "measure", number=m.number, **({"implicit": "yes"} if m.pickup else {}))
-        total = m.beats * BEAT
+        total = m.beats * score.unit
         new_line = index and (in_line >= per_line or (m.section and sections and in_line >= 2))
         if new_line:
             sub(node, "print", new_system="yes")
@@ -153,7 +179,7 @@ def write(score, chords=True, sections=True, per_line=0):
         if index == 0 or m.signs != signs or time != beats:
             attributes = sub(node, "attributes")
             if index == 0:
-                sub(attributes, "divisions", BEAT)
+                sub(attributes, "divisions", score.unit)
             if m.signs != signs:
                 sub(sub(attributes, "key"), "fifths", m.signs)
             if time != beats:
@@ -181,9 +207,9 @@ def write(score, chords=True, sections=True, per_line=0):
         if index == 0 and score.level == 3:
             _words(node, "педаль менять на каждый аккорд", "below", 2, font_style="italic")
         state = {}
-        _voice(node, m.right, 1, 1, m.signs, state, total, m.pickup)
+        _voice(node, m.right, 1, 1, m.signs, state, total, m.pickup, score.unit)
         sub(sub(node, "backup"), "duration", total)
-        _voice(node, m.left, 2, 5, m.signs, {}, total, m.pickup)
+        _voice(node, m.left, 2, 5, m.signs, {}, total, m.pickup, score.unit)
         if index == len(score.measures) - 1:
             sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
