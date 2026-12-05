@@ -9,7 +9,7 @@ from .island import KEYS
 from .parts import font
 from .toolparts import heading, painter
 from .typeface import DISPLAY
-from .widgets import T, button
+from .widgets import T, button, round_menu
 
 TOP, SIDE, HEAD, EDGE = toolbox.TOP, 22, 58, 18
 SECTIONS = (("loader", "Загрузчик"), ("convert", "Конвертер"), ("compress", "Компрессор"),
@@ -33,9 +33,7 @@ def sheet():
 
 def menu(parent, entries):
     """Выпадающий список в стиле программы: [(подпись, действие)]."""
-    box = QMenu(parent)
-    box.setWindowFlag(Qt.FramelessWindowHint)
-    box.setAttribute(Qt.WA_TranslucentBackground)
+    box = round_menu(QMenu(parent))  # без квадратной системной тени
     box.setStyleSheet(
         f"QMenu {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 16px; "
         "padding: 6px; }"

@@ -483,6 +483,9 @@ class Card(QAbstractButton):
             slab(p, self.rect(), 22)
             if self.underMouse():
                 slab(p, self.rect(), 22)
+            p.setPen(QPen(tint("fg", .28 if self.underMouse() else .13), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 22, 22)
             ink, soft = QColor(T["fg"]), QColor(T["mu"])
         wide = self.width() - 32
         left = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
@@ -606,14 +609,6 @@ class ModelSheet(QWidget):
         self.hide()
 
     # --- показать и спрятать ---
-    def blur(self):
-        """Что было под шторкой — мягко и приглушённо."""
-        page = self.page
-        shot = page.grab(self.geometry())
-        small = shot.scaled(max(2, shot.width() // 14), max(2, shot.height() // 14),
-                            Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        return small.scaled(shot.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-
     def open_for(self, kind):
         rows = self.page.rows(kind)
         if kind != self.kind or not any(r["key"] == self.peek for r in rows):
@@ -621,14 +616,23 @@ class ModelSheet(QWidget):
         self.kind = kind
         fresh = not self.isVisible()
         if fresh:
-            self.snap = self.blur()
             self.shown_share = 0.0
         self.show()
         self.raise_()
+        self.behind(False)  # без подложки края рельсы и поля торчали бы из-за шторки
         self.tabs.select(kind, animate=not fresh)
         self.build()
         if fresh:
             self.rise.start()
+
+    def behind(self, visible):
+        for item in (self.page.rail, self.page.dock):
+            item.setVisible(visible)
+
+    def hideEvent(self, event):
+        if not event.spontaneous():  # свернули окно — не в счёт
+            self.behind(True)
+        super().hideEvent(event)
 
     def lift(self, share):
         self.shown_share = share
@@ -646,16 +650,11 @@ class ModelSheet(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setOpacity(self.shown_share)
-        p.setClipPath(outline(self))
-        p.drawPixmap(self.rect(), self.snap)
-        p.fillRect(self.rect(), QColor(0, 0, 0, 90 if dark() else 45))
-        p.setOpacity(1)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        solid = QColor(T["card"])
-        solid.setAlphaF(.94)
-        p.setBrush(solid)
-        p.drawRoundedRect(QRectF(self.body.geometry()), 30, 30)
+        # без подложки: только сама шторка с тонким краем
+        p.setPen(QPen(tint("fg", .12), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.body.geometry()).adjusted(.5, .5, -.5, -.5), 30, 30)
         p.end()
 
     def mousePressEvent(self, event):
