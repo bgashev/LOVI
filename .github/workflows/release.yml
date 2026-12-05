@@ -31,7 +31,7 @@ jobs:
       - name: Dependencies
         run: |
           python -m pip install -U pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt pyinstaller pypdf
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
@@ -158,7 +158,7 @@ jobs:
       - name: Dependencies
         run: |
           python -m pip install -U pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt pyinstaller pypdf
 
       - name: Unit tests
         run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
