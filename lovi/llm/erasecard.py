@@ -1,19 +1,61 @@
 """«Стереть объект» прямо в разговоре: фото в карточке, кисть по лишнему и кнопка."""
 import os
 import tempfile
+import threading
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import toolwork
 from ..eraser import SIZES, MaskView
-from ..neural import inpaint
+from ..neural import findobject, inpaint
 from ..widgets import T, button
 
 WIDE, HIGH = 430, 360
 
 
 class Brush(MaskView):
+    """Кисть поверх найденного нейросетью: её пятно лежит снизу и переживает отмену мазков."""
+    base = None
+
+    def put(self, found):
+        """found — PIL L (белое — найдено)."""
+        w, h = self.mask.width(), self.mask.height()
+        small = found.resize((w, h))
+        alpha = QImage(small.tobytes(), w, h, w, QImage.Format_Alpha8)
+        self.base = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+        self.base.fill(QColor(255, 40, 40))
+        p = QPainter(self.base)
+        p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        p.drawImage(0, 0, alpha)
+        p.end()
+        self.redraw()
+
+    def redraw(self):
+        self.mask.fill(0)
+        if self.base is not None:
+            p = QPainter(self.mask)
+            p.drawImage(0, 0, self.base)
+            p.end()
+        for stroke in self.strokes:
+            self.ink(*stroke)
+        self.painted.emit()
+        self.update()
+
+    def undo_stroke(self):
+        if self.strokes:
+            self.strokes.pop()
+        elif self.base is not None:
+            self.base = None
+        else:
+            return False
+        self.redraw()
+        return True
+
+    def selected(self):
+        return self.base is not None or super().selected()
+
     def wheelEvent(self, event):  # колесо листает разговор, а фото приближает только с Ctrl
         if event.modifiers() & Qt.ControlModifier:
             return super().wheelEvent(event)
@@ -23,8 +65,10 @@ class Brush(MaskView):
 class EraseCard(QWidget):
     """chosen отдаёт путь к маске (белое — стереть)."""
     chosen = Signal(str)
+    looked = Signal(object, str)   # (маска или None, что пошло не так)
+    saying = Signal(str)
 
-    def __init__(self, files):
+    def __init__(self, files, what=""):
         super().__init__()
         self.setObjectName("erasecard")
         self.setAttribute(Qt.WA_StyledBackground)
@@ -48,7 +92,10 @@ class EraseCard(QWidget):
         self.bigger.setToolTip("Кисть толще")
         self.undo.setToolTip("Убрать последний мазок")
         self.go = button("Стереть", "go", self.run)
-        for item in (self.smaller, self.bigger, self.undo):
+        self.wipe = button("Резинка", "chip", self.toggle_rubber)
+        self.wipe.setToolTip("Убрать лишнее из красного")
+        self.wipe.setCheckable(True)
+        for item in (self.smaller, self.bigger, self.undo, self.wipe):
             row.addWidget(item)
         row.addStretch()
         row.addWidget(self.go)
@@ -69,6 +116,47 @@ class EraseCard(QWidget):
         if not inpaint.ready():
             self.title.setText("Закрась лишнее. Разово скачаю 88 МБ")
         self.sync()
+        if what:
+            self.look(picture, what)
+
+    def look(self, picture, what):
+        words = findobject.english(what)
+        if not words:
+            self.title.setText(f"Не знаю, что такое «{what[:18]}»: закрась кистью")
+            return
+        self.looked.connect(self.found)
+        self.saying.connect(self.title.setText)
+        self.what = what[:18]
+        size = 0 if findobject.ready() else 140
+        size += 0 if inpaint.ready() else 88
+        self.title.setText(f"Ищу «{self.what}»" + (f". Разово скачаю {size} МБ" if size else "…"))
+        picture = picture.convert("RGB")
+
+        def work():
+            try:
+                findobject.prepare()
+                result, problem = findobject.find(picture, words), ""
+            except Exception as error:
+                result, problem = None, str(error) or "поиск не вышел"
+            try:
+                self.looked.emit(result, problem)
+            except RuntimeError:  # карточку уже убрали из разговора
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def found(self, mask, problem):
+        if problem:
+            self.title.setText("Поиск не вышел: закрась кистью")
+            self.title.setToolTip(problem)
+        elif mask is None:
+            self.title.setText(f"Не нашёл «{self.what}»: закрась кистью")
+        else:
+            self.view.put(mask)
+            self.title.setText(f"Нашёл «{self.what}»? Проверь красное")
+
+    def toggle_rubber(self):
+        self.view.rubber = self.wipe.isChecked()
 
     def sync(self):
         self.go.setEnabled(self.view.selected())

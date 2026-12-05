@@ -352,8 +352,12 @@ def ascii_copy(folder):
 
 # --- озвучка отдельным процессом ------------------------------------------------------
 # у sherpa-onnx своя копия onnxruntime: в одном процессе с нашей она может не ужиться
+def frozen():
+    return bool(getattr(sys, "frozen", False))
+
+
 def child_command(job):
-    if getattr(sys, "frozen", False):
+    if frozen():
         return [sys.executable, "--speak", job]
     return [sys.executable, "-m", "lovi.llm.media", job]
 
@@ -370,12 +374,36 @@ def speak_child(job_path):
     def progress(share, caption):
         print(f"@{share:.3f} {caption}", flush=True)
 
+    if job.get("serve"):
+        return speak_serve(job["folder"])
     try:
         speak(Folder(), "", job["text"], job["speed"], job["output"], progress, lambda: False,
               sid=job.get("sid", 0))
     except Exception as error:
         print("!" + str(error).replace("\n", " ")[:250], flush=True)
         return 1
+    return 0
+
+
+def speak_serve(folder, source=None, load=_tts):
+    """Модель открыта один раз: задания приходят строками JSON, на каждое отвечаем ok или !причина."""
+    voice = None
+    for raw in source or sys.stdin.buffer:
+        try:
+            job = json.loads(raw.decode("utf-8"))
+            if voice is None:
+                voice = load(ascii_copy(folder))
+            loaded = voice
+
+            class Folder:
+                def place(self, _):
+                    return Path(folder)
+
+            speak(Folder(), "", job["text"], job["speed"], job["output"], lambda *_: None,
+                  lambda: False, load=lambda _: loaded, sid=job.get("sid", 0))
+            print("ok", flush=True)
+        except Exception as error:
+            print("!" + str(error).replace("\n", " ")[:250], flush=True)
     return 0
 
 

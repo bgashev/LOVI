@@ -239,6 +239,25 @@ class Wave2(unittest.TestCase):
         self.assertEqual([v["n"] for v in skills.picked("1-3,7", videos)], [1, 2, 3, 7])
         self.assertEqual([v["n"] for v in skills.picked("last:2", videos)], [7, 8])
 
+    def test_find_by_words(self):
+        import numpy as np
+        from PIL import Image
+
+        from lovi.neural import findobject
+        self.assertEqual(skills.understand("сотри машину на фото", ["a.jpg"]),
+                         [("erase_object", {"what": "машину"})])
+        self.assertEqual((findobject.english("машину"), findobject.english("водяной знак"),
+                          findobject.english("абракадабру")), ("car", "watermark", ""))
+        bpe = findobject.Bpe({"<|startoftext|>": 1, "<|endoftext|>": 2, "car</w>": 7},
+                             "#v\nc a\nca r</w>\n")
+        self.assertEqual(bpe.encode("car"), [1, 7, 2])
+        picture = Image.new("RGB", (80, 40))
+        half = np.full((352, 352), -9.0)
+        half[:, :176] = 9
+        mask = findobject.find(picture, "car", run=lambda *_: half)
+        self.assertEqual((mask.size, mask.getpixel((5, 5)), mask.getpixel((70, 5))), ((80, 40), 255, 0))
+        self.assertIsNone(findobject.find(picture, "car", run=lambda *_: np.full((352, 352), -9.0)))
+
     def test_erase_words(self):
         self.assertEqual(skills.understand("убери прохожего", ["a.jpg"])[0][0], "erase_object")
         self.assertEqual(skills.understand("убери фон", ["a.jpg"])[0][0], "remove_background")

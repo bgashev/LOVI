@@ -1,0 +1,399 @@
+"""«Созвон»: говоришь — отвечает голосом. Слушаю → думаю → отвечаю, и снова слушаю.
+
+Всё на этом компьютере: распознавание речи, текстовая модель и голос."""
+import math
+import os
+import queue
+import random
+import re
+import threading
+import time
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QWidget
+
+from ..parts import font
+from ..widgets import T, button
+from . import ears, hear, media, skills
+from .voicer import Voicer
+
+HUSH = 1.3       # секунд тишины после слов — человек договорил
+DOTS = 420
+RULE = ("Сейчас это голосовой разговор: отвечай коротко, одним-тремя предложениями, живой речью, "
+        "без списков, разметки, ссылок и эмодзи.")
+ENDS = re.compile(r"(?<=[.!?…])\s+|\n+")
+
+
+def take(buffer):
+    """Из потока ответа забрать законченные предложения: (готовые, остаток)."""
+    parts = ENDS.split(buffer)
+    return [clean(p) for p in parts[:-1] if clean(p)], parts[-1]
+
+
+def clean(text):
+    """Разметку вслух не читаем."""
+    return re.sub(r"[*_#`>|]+", "", text).strip(" -•\t")
+
+
+class CallView(QWidget):
+    piece = Signal(str)
+    spoken = Signal(int, str)
+    thought = Signal(int, str)
+
+    def __init__(self, page):
+        super().__init__(page.stack)
+        self.page = page
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setFocusPolicy(Qt.StrongFocus)
+        page.stack.installEventFilter(self)
+        self.dots = [[random.random(), random.random(), random.random() * 6.28] for _ in range(DOTS)]
+        self.phase, self.caption, self.line = "off", "", ""
+        self.volume = self.shown = 0.0
+        self.muted = False
+        self.turn = 0              # номер реплики: опоздавшее от прошлой не звучит
+        self.cancel = threading.Event()
+        self.voicer = None
+        self.player = self.output = None
+        self.waiting = []          # готовые WAV по порядку
+        self.todo = queue.Queue()
+        self.buffer = ""
+        self.writing = self.voicing = False
+        self.heard_at = 0.0
+        self.words = False
+        self.mute_btn = button("Выключить микрофон", "soft", self.toggle_mute)
+        self.end_btn = button("Закончить", "go", self.finish)
+        for item in (self.mute_btn, self.end_btn):
+            item.setParent(self)
+        self.piece.connect(self.on_piece)
+        self.spoken.connect(self.on_voice)
+        self.thought.connect(self.on_thought)
+        self.ears = ears.Ears(self)
+        self.ears.level.connect(self.on_level)
+        self.ears.words.connect(self.on_words)
+        self.ears.finished.connect(self.on_heard)
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.timeout.connect(self.tick)
+        self.hide()
+
+    # --- начало и конец ----------------------------------------------------------------
+    def missing(self):
+        page = self.page
+        if not page.models.path(hear.KEY):
+            return "Сначала скачай распознавание речи: нажми микрофон рядом с полем."
+        if not page.model or not page.models.path(page.model):
+            return "Сначала скачай текстовую модель."
+        if not self.voice_key():
+            return "Сначала скачай голос в разделе «Голос» (клон для созвона не годится)."
+        return ""
+
+    def voice_key(self, text=""):
+        ready = [m["key"] for m in media.VOICE
+                 if m.get("engine") != "clone" and self.page.models.path(m["key"])]
+        if media.KAZAKH.search(text):
+            return "issai" if "issai" in ready else ""
+        others = [key for key in ready if key != "issai"] or ready
+        picked = self.page.picked.get("voice")
+        return picked if picked in others else others[0] if others else ""
+
+    def begin(self):
+        problem = self.missing()
+        if problem:
+            return self.page.status_line.setText(problem)
+        ears.allowed(self, self.start)
+
+    def start(self, granted):
+        if not granted:
+            return self.page.status_line.setText("Нет доступа к микрофону: разреши его в настройках.")
+        self.cancel = threading.Event()
+        self.todo = queue.Queue()
+        self.muted = False
+        self.mute_btn.setText("Выключить микрофон")
+        self.setGeometry(self.page.stack.rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+        self.clock.start()
+        self.page.forget_ears.stop()
+        self.listen()
+
+    def finish(self):
+        if not self.isVisible():
+            return
+        self.cancel.set()
+        self.turn += 1
+        self.phase = "off"
+        self.ears.cancel()
+        self.stop_voice()
+        self.clock.stop()
+        self.hide()
+        self.page.idle.start(180 * 1000)
+        self.page.show_chat()
+
+    def stop_voice(self):
+        self.waiting.clear()
+        if self.player:
+            self.player.stop()
+        if self.voicer:
+            self.voicer.close()
+            self.voicer = None
+
+    # --- слушаю ------------------------------------------------------------------------
+    def listen(self):
+        if not self.isVisible():
+            return
+        self.phase, self.line, self.words = "listen", "", False
+        self.caption = "Микрофон выключен" if self.muted else "Слушаю"
+        self.heard_at = time.monotonic()
+        if not self.muted:
+            if self.ears.busy:  # прошлое прослушивание ещё дочитывается
+                return QTimer.singleShot(100, self.listen)
+            self.ears.start(os.path.dirname(self.page.models.path(hear.KEY)))
+
+    def on_level(self, level):
+        self.volume = min(1.0, level * 9)
+        if level > hear.QUIET * 1.5:
+            self.heard_at = time.monotonic()
+
+    def on_words(self, firm, draft):
+        if self.phase == "listen":
+            self.words = bool(firm or draft)
+            self.line = " ".join([*firm, *draft])[-160:]
+
+    def toggle_mute(self):
+        self.muted = not self.muted
+        self.mute_btn.setText("Включить микрофон" if self.muted else "Выключить микрофон")
+        if self.phase == "listen":
+            if self.muted:
+                self.ears.cancel()
+                self.caption, self.line, self.volume = "Микрофон выключен", "", 0.0
+            else:
+                self.listen()
+
+    # --- думаю -------------------------------------------------------------------------
+    def on_heard(self, text, error):
+        self.ears.close_microphone()
+        if self.phase not in ("listen", "closing"):
+            return
+        if error:
+            self.caption, self.line, self.phase = "Не получилось", error, "stuck"
+            return
+        text = text.strip()
+        if not text:
+            return self.listen()
+        self.ask(text)
+
+    def ask(self, text):
+        page = self.page
+        steps = skills.understand(text, page.earlier_files())
+        if steps:  # дело для инструмента: там бывают плашки, их нажимают руками
+            self.finish()
+            return page.run_steps(text, steps)
+        self.phase, self.caption, self.line, self.volume = "think", "Думаю", f"«{text[-150:]}»", 0.0
+        self.turn += 1
+        turn = self.turn
+        if not page.chat["messages"]:
+            page.chat["title"] = text[:22]
+        page.chat["messages"].append({"role": "user", "content": text, "shown": text})
+        history = [{"role": "system", "content": page.system_prompt() + "\n\n" + RULE}] + [
+            {"role": m["role"], "content": m["content"]} for m in page.chat["messages"]]
+        self.buffer, self.answer = "", ""
+        self.writing, self.voicing = True, False
+        path, server, cancel = page.models.path(page.model), page.server, self.cancel
+        page.idle.stop()
+        todo = self.todo = queue.Queue()
+
+        def stale():
+            return cancel.is_set() or turn != self.turn
+
+        def write():
+            try:
+                server.await_warm(path, lambda *_: None, stale)
+                server.start(path, lambda *_: None, stale)
+                server.chat(history, False, lambda _, piece: piece and self.piece.emit(f"{turn}:{piece}"),
+                            stale)
+                self.thought.emit(turn, "")
+            except Exception as error:
+                self.thought.emit(turn, str(error) or "модель не ответила")
+
+        def voice():
+            while not stale():
+                try:
+                    phrase = todo.get(timeout=.2)
+                except queue.Empty:
+                    continue
+                if phrase is None:
+                    return self.spoken.emit(turn, "")
+                try:
+                    self.spoken.emit(turn, self.speak(phrase))
+                except Exception as error:
+                    return self.spoken.emit(turn, "!" + str(error))
+
+        self.voicing = True
+        for job in (write, voice):
+            threading.Thread(target=job, daemon=True).start()
+
+    def speak(self, phrase):
+        key = self.voice_key(phrase)
+        if not key:
+            raise RuntimeError("нет голоса с казахским: скачай «Қазақша»")
+        folder = self.page.models.place(key)
+        if not self.voicer or self.voicer.folder != str(folder):
+            if self.voicer:
+                self.voicer.close()
+            self.voicer = Voicer(folder, self.page.voice_no, self.page.speech)
+        return self.voicer.say(phrase)
+
+    def on_piece(self, packed):
+        turn, _, piece = packed.partition(":")
+        if int(turn) != self.turn:
+            return
+        self.answer += piece
+        ready, self.buffer = take(self.buffer + piece)
+        for phrase in ready:
+            self.todo.put(phrase)
+        self.line = clean(self.answer)[-200:]
+
+    def on_thought(self, turn, error):
+        """Модель дописала ответ."""
+        if turn != self.turn:
+            return
+        self.writing = False
+        if clean(self.buffer):
+            self.todo.put(clean(self.buffer))
+        self.todo.put(None)
+        self.buffer = ""
+        messages = self.page.chat["messages"]
+        if self.answer.strip():
+            messages.append({"role": "assistant", "content": self.answer.strip(), "thought": ""})
+        elif messages and messages[-1]["role"] == "user":
+            messages.pop()
+        self.page.save_chats()
+        if error:
+            self.caption, self.line, self.phase = "Не получилось", error, "stuck"
+
+    # --- отвечаю -----------------------------------------------------------------------
+    def on_voice(self, turn, path):
+        if turn != self.turn or self.phase == "stuck":
+            return
+        if path.startswith("!"):  # голос не вышел: ответ остаётся текстом на экране
+            self.voicing = False
+            self.caption, self.phase = "Голос не получился: " + path[1:90], "stuck"
+            return
+        if not path:
+            self.voicing = False
+            return self.next_phrase()
+        self.waiting.append(path)
+        if self.phase != "talk":
+            self.phase, self.caption = "talk", "Отвечаю · нажми на рой, чтобы перебить"
+            self.next_phrase()
+
+    def next_phrase(self):
+        if self.player and self.playing():
+            return
+        if self.waiting:
+            if not self.player:
+                from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+                self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
+                self.player.setAudioOutput(self.output)
+                self.player.mediaStatusChanged.connect(self.played)
+            self.phase = "talk"
+            self.player.setSource(QUrl.fromLocalFile(self.waiting.pop(0)))
+            self.player.play()
+        elif not self.voicing and not self.writing:
+            self.listen()
+
+    def playing(self):
+        return self.player.playbackState() == self.player.PlaybackState.PlayingState
+
+    def played(self, status):
+        if status in (self.player.MediaStatus.EndOfMedia, self.player.MediaStatus.InvalidMedia):
+            self.player.stop()
+            self.next_phrase()
+
+    def interrupt(self):
+        if self.phase in ("talk", "stuck"):
+            self.turn += 1
+            self.waiting.clear()
+            if self.player:
+                self.player.stop()
+            if self.writing and self.answer.strip():  # что успел сказать, остаётся в разговоре
+                self.page.chat["messages"].append({"role": "assistant", "content": self.answer.strip(),
+                                                   "thought": ""})
+            self.writing = self.voicing = False
+            self.listen()
+
+    # --- окно --------------------------------------------------------------------------
+    def eventFilter(self, watched, event):
+        if watched is self.page.stack and event.type() == QEvent.Resize:
+            self.setGeometry(watched.rect())
+        return False
+
+    def resizeEvent(self, _):
+        y, middle = self.height() - 66, self.width() // 2
+        self.mute_btn.setGeometry(middle - 202, y, 196, 44)
+        self.end_btn.setGeometry(middle + 6, y, 140, 44)
+
+    def mousePressEvent(self, event):
+        if (event.position() - self.centre()).manhattanLength() < 260:
+            self.interrupt()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.finish()
+        elif event.key() == Qt.Key_Space:
+            self.interrupt()
+        else:
+            super().keyPressEvent(event)
+
+    def centre(self):
+        return QPointF(self.width() / 2, self.height() * .4)
+
+    def tick(self):
+        if self.phase == "listen" and self.words and not self.muted \
+                and time.monotonic() - self.heard_at > HUSH and self.ears.listening:
+            self.phase, self.caption = "closing", "Думаю"
+            self.ears.stop()
+        goal = self.volume
+        if self.phase == "talk":
+            t = time.monotonic()
+            goal = max(0.0, .45 + .35 * math.sin(t * 7) * math.sin(t * 2.3) + .2 * math.sin(t * 13))
+        elif self.phase != "listen":
+            goal = .04
+        self.shown += (goal - self.shown) * .18
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        t = time.monotonic()
+        centre = self.centre()
+        radius = min(190.0, self.width() * .28, self.height() * .27)
+        thinking = self.phase in ("think", "closing")
+        tone = QColor(T["fg"] if self.phase == "listen" else T["ac"])
+        p.setPen(Qt.NoPen)
+        for i, dot in enumerate(self.dots):
+            k = (i + .5) / DOTS
+            phi, theta = math.acos(1 - 2 * k), 2.39996 * i + t * (1.7 if thinking else .35)
+            swell = 0 if thinking else self.shown * (.34 * math.sin(dot[2] * 3 + t * 5) + .12)
+            far = radius * (1 + swell)
+            x, y, z = math.sin(phi) * math.cos(theta), math.cos(phi), math.sin(phi) * math.sin(theta)
+            goal = (centre.x() + x * far, centre.y() + y * far)
+            if dot[0] <= 1 and dot[1] <= 1:  # первый кадр: слетаются с краёв
+                dot[0], dot[1] = dot[0] * self.width() + 2, dot[1] * self.height() + 2
+            dot[0] += (goal[0] - dot[0]) * .12
+            dot[1] += (goal[1] - dot[1]) * .12
+            tone.setAlphaF(.18 + .7 * (z + 1) / 2)
+            p.setBrush(tone)
+            size = (1.1 + 1.4 * (z + 1) / 2) * radius / 190
+            p.drawEllipse(QPointF(dot[0], dot[1]), size, size)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(15, True))
+        p.drawText(QRectF(0, 18, self.width(), 24), Qt.AlignHCenter, self.caption)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(13, False))
+        wide = min(460.0, self.width() - 48)
+        p.drawText(QRectF((self.width() - wide) / 2, self.height() - 146, wide, 70),
+                   Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, self.line)

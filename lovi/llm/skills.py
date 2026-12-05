@@ -564,7 +564,8 @@ SKILLS = {skill.key: skill for skill in (
     Skill("to_phone", "Мост с телефоном", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
     Skill("erase_object", "Стираю лишнее", PHOTO, erase_object,
-          "Стереть объект, надпись или человека с фото (человек закрашивает кистью)"),
+          "Стереть объект, надпись или человека с фото (найдётся по названию или закрашивается кистью)",
+          {"what": _text("что убрать, словами пользователя")}),
     Skill("vectorize", "Перевожу в вектор", PHOTO, vectorize_picture,
           "Перевести растровую картинку в вектор SVG или PDF",
           {"format": _text("формат", "svg", "pdf", "both")}),
@@ -705,6 +706,12 @@ def _trim_args(text):
     return None
 
 
+def _erase_args(text):
+    from ..neural import findobject
+    what = findobject.named(text)
+    return {"what": what} if what else {}
+
+
 def _upscale_args(text):
     factor = re.search(r"(?:[x×х]\s*([248])|\bв\s*([248])\s*раз|([248])\s*[x×х]\b)", text)
     return {"factor": int(next(g for g in factor.groups() if g))} if factor else {}
@@ -745,7 +752,7 @@ RULES = (
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
     ("erase_object", r"((сотри|стереть|замажь)\w*|(убери|удали|убрать)\w*[^.]{0,24}"
-                     r"(объект|предмет|надпис|водян\w+ знак|прохож|человек|лишне|провод))", lambda t: {}),
+                     r"(объект|предмет|надпис|водян\w+ знак|прохож|человек|лишне|провод))", _erase_args),
     ("remove_background", r"((убер|удал|убрать|вырежь|вырежи)\w*[^.]{0,20}фон|без фона)",
      lambda t: {"background": "white"} if "бел" in t else {}),
     ("upscale", r"(увелич|апскейл|upscale|повыс\w+ (качество|разрешение))", _upscale_args),

@@ -24,6 +24,7 @@ from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
+from .call import CallView
 from . import forms, qrwords, shelf
 from .edges import Edges
 from .erasecard import EraseCard
@@ -299,7 +300,7 @@ class Message(QFrame):
             elif made["kind"] == "erase":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
-                self.card = EraseCard(made["files"])
+                self.card = EraseCard(made["files"], made.get("what", ""))
                 box.addWidget(self.card)
                 page.listen_erase(self, made)
             elif made["kind"] == "bridge":
@@ -529,6 +530,7 @@ class LlmPage(FullPage):
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
         self.input.textChanged.connect(self.grow_input)
+        self.input.textChanged.connect(self.send_face)
         self.warm_timer = QTimer(self)
         self.warm_timer.setSingleShot(True)
         self.warm_timer.timeout.connect(self.warm_up)
@@ -606,6 +608,7 @@ class LlmPage(FullPage):
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
+        self.call = None
         self.ears.level.connect(self.sky.hear)
         self.ears.words.connect(self.sky.say)
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
@@ -961,11 +964,29 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]) + " ▾")
         self.think_btn.set(on=self.think)
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
-        self.send_btn.set("stop" if self.reply.running else "send")
-        self.send_btn.setToolTip("Стоп" if self.reply.running else "Отправить (Enter)")
+        self.send_face()
         self.show_files()
         self.place_parts()
         self.panel.sync()
+
+    def can_call(self):
+        """Поле пустое и ничего не приложено: на кнопке отправки «Созвон»."""
+        return not (self.reply.running or self.ears.listening or self.input.toPlainText().strip()
+                    or self.attached or self.loose or self.paths)
+
+    def send_face(self):
+        if not hasattr(self, "ears"):
+            return
+        icon = "stop" if self.reply.running else "call" if self.can_call() else "send"
+        tip = {"stop": "Стоп", "call": "Созвон: поговорить голосом", "send": "Отправить (Enter)"}[icon]
+        self.send_btn.set(icon)
+        self.send_btn.setToolTip(tip)
+        self.send_btn.setAccessibleName(tip)
+
+    def open_call(self):
+        if self.call is None:
+            self.call = CallView(self)
+        self.call.begin()
 
     def show_files(self):
         shown = getattr(self, "shown_files", None)
@@ -1366,6 +1387,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def hideEvent(self, event):
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
+        call = getattr(self, "call", None)
+        if not event.spontaneous() and call is not None and call.isVisible():
+            call.finish()
         if not event.spontaneous() and ears_ and ears_.listening:
             self.stop_hearing()
         super().hideEvent(event)
@@ -1375,6 +1399,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.listen()
         if self.reply.running:
             self.reply.cancel()
+        elif self.can_call():
+            self.open_call()
         else:
             self.send()
 
@@ -1505,7 +1531,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
             photos = skills.inputs("erase_object", (attached, earlier))
             if photos:
-                return self.erase_here(photos[0])
+                return self.erase_here(photos[0], str(steps[0][1].get("what") or ""))
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
@@ -1621,8 +1647,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
-    def erase_here(self, path):
-        made = {"kind": "erase", "files": [path]}
+    def erase_here(self, path, what=""):
+        made = {"kind": "erase", "files": [path], "what": what[:60]}
         self.chat["messages"].append({"role": "assistant", "media": made,
                                       "content": "(жду, пока закрасят лишнее кистью на фото)"})
         self.place(Message("assistant", made=made, page=self))
@@ -1952,6 +1978,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return bool(self.chat["messages"])
 
     def escape(self):
+        if self.call is not None and self.call.isVisible():
+            self.call.finish()
+            return True
         if self.ears.listening:
             self.stop_hearing()
             return True
@@ -1965,6 +1994,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return False
 
     def shutdown(self):
+        if self.call is not None:
+            self.call.finish()
         self.ears.cancel()
         self.fetching.cancel()
         self.work.cancel()
