@@ -3,6 +3,7 @@
 1 «Простой»    — правая держит трезвучия, левая одну басовую ноту.
 2 «Средний»    — аккорды с септимами и обращениями, ритм по разделам, в левой октавы.
 3 «Концертный» — арпеджио в правой, ломаные фигуры 1-5-8-10 в левой, педаль, динамика.
+4 «По записи»  — мелодия, бас и фактура, услышанные нейросетью (record.py).
 
 Время внутри такта — в шестнадцатых (доля = 4)."""
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ from dataclasses import dataclass, field
 from . import harmony, spelling
 
 BEAT = 4
-LEVELS = {1: "Простой", 2: "Средний", 3: "Концертный"}
+LEVELS = {1: "Простой", 2: "Средний", 3: "Концертный", 4: "По записи"}
 
 
 @dataclass
@@ -322,9 +323,12 @@ def arrange(result, level):
             _level1(measure, bar, hands, segments, last)
         elif level == 2:
             _level2(measure, bar, hands, segments, mood, bpm, last)
-        else:
+        elif level == 3:
             _level3(measure, bar, hands, segments, mood, bpm, last)
         out.append(measure)
+    if level == 4:
+        from . import record
+        record.write(out, bars, result.get("heard") or {})
     if out and out[0].pickup:
         for m in out:
             m.number -= 1

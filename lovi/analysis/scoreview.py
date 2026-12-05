@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLa
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import toolwork, voice
+from . import backing, model, transcribe
 from ..studio import face, sheet, text
 from ..widgets import T, Segmented, button, label, restyle
 from .icons import IconButton
@@ -154,7 +155,7 @@ class ScoreView(QWidget):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.back = IconButton("back", "К разбору", self.close_view, parent=self)
-        self.levels = Segmented([(str(k), v) for k, v in arrange.LEVELS.items()], "2", 112, 38, True)
+        self.levels = Segmented([(str(k), v) for k, v in arrange.LEVELS.items()], "2", 104, 38, True)
         self.levels.setParent(self)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
         self.play_btn = IconButton("play", "", self.toggle, "go", self)
@@ -208,9 +209,16 @@ class ScoreView(QWidget):
         token, result, options = self.token, self.result, self.options(level)
         target = os.path.join(self.page.temp.name, f"score-{self.page.number}-{token}.wav")
 
+        page = self.page
+
         def work():
             made, error = None, ""
             try:
+                if level == 4 and "heard" not in result:
+                    result["heard"] = transcribe.hear(
+                        page.audio, backing.cache(model.session(page.home, page.path)),
+                        lambda share, line: self.stepped.emit(share, line),
+                        lambda: token != self.token)
                 made = build(result, level, options, target,
                              lambda share, line: self.stepped.emit(share, line),
                              lambda: token != self.token)
@@ -442,6 +450,8 @@ class ExportDialog(QDialog):
     def layouts(self):
         parts = []
         for level in self.chosen():
+            if level == 4 and "heard" not in self.view.result:
+                raise toolwork.Failed("сначала открой уровень «По записи»")
             if level not in self.scores:
                 self.scores[level] = arrange.arrange(self.view.result, level)
             options = self.options(level)
