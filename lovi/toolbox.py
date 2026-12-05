@@ -18,6 +18,7 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .parts import ActButton, font
+from .pinsheet import FULL as PIN_FULL, Drop as PinDrop, PinSheet
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
@@ -2608,6 +2609,9 @@ class Toolbox(QWidget):
         self.spark = SparkCard(self)  # анонс будущего инструмента, шестая плитка
         self.spark.clicked.connect(lambda _=False: self.open_spark())
         self.spark_window = None
+        self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
+                                  self.pick_pin)
+        self.pin_drop = None
         self.offer = []    # что можно сделать с брошенным файлом
         self.up = button("←", "round", lambda: self.home())
         self.up.setAccessibleName("Назад к категориям")
@@ -2695,7 +2699,7 @@ class Toolbox(QWidget):
         if self.page:
             return []
         if self.picking is not None:
-            return list(self.cards)
+            return []  # вместо карточек — шторка над капсулой
         if self.query():
             return self.found()
         by_key = {card.key: card for card in self.cards}
@@ -2723,35 +2727,69 @@ class Toolbox(QWidget):
     def pin_mode(self, on):
         if on == (self.picking is not None):
             return
+        self.land()
         if on:
             self.waiting = []
             self.picking = list(self.host.pins())
-            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.pin_sheet.show_group(0)
         else:
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
             self.host.set_pins((self.picking + spare)[:3])
             self.picking, self.message = None, ""
+            self.host.island.set_slots(self.host.pins())
+            self.host.mark_island()
         self.host.island.set_editing(on)
         self.show_pins()
 
-    def pick_pin(self, key):
+    def pick_pin(self, key, row=None):
+        if self.picking is None:
+            return
+        self.land()
+        added = False
         if key in self.picking:
             self.picking.remove(key)
             self.message = "Место свободно: нажми на то, что поставить"
         elif len(self.picking) < 3:
             self.picking.append(key)
-            self.message = "Нажми на карточку, чтобы убрать её снизу или поставить"
+            added = True
+            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
         else:
-            self.message = "Все три места заняты: сначала убери одну"
+            self.message = PIN_FULL
+            return self.show_pins()
         if len(self.picking) == 3:
             self.host.set_pins(self.picking)
+        self.host.island.set_slots((self.picking + ["", "", ""])[:3])
         self.show_pins()
+        if added and row is not None and row.isVisible():
+            self.fly(key, row, len(self.picking) - 1)
+
+    def fly(self, key, row, place):
+        """Капля из списка в капсулу; место в капсуле заполнится, когда она долетит."""
+        island, host = self.host.island, self.host
+        start = QRectF(QRect(row.mapTo(host, row.rect().topLeft()), row.size()))
+        goal = island.item_rect(place).translated(QPointF(island.pos()))
+        island.waiting = place
+        island.update()
+
+        def landed():
+            self.pin_drop, island.waiting = None, -1
+            island.press.snap(1)
+            island.press.to = 0.0
+            island.run()
+
+        self.pin_drop = PinDrop(host, key, start, goal, landed)
+
+    def land(self):
+        """Прошлую каплю не ждём: сразу на место."""
+        if self.pin_drop:
+            self.pin_drop.finish()
 
     def show_pins(self):
-        for card in self.cards:
-            card.pin = (None if self.picking is None else
-                        self.picking.index(card.key) + 1 if card.key in self.picking else 0)
-            card.update()
+        if self.picking is None:
+            self.pin_sheet.hide()
+        else:
+            self.pin_sheet.set_state(self.picking, self.message)
         self.arrange()
         self.update()
 
@@ -2934,6 +2972,11 @@ class Toolbox(QWidget):
                            and self.picking is None)
         self.up.setGeometry(SIDE, TOP + 8, 30, 30)
         self.search.setVisible(not self.page and self.picking is None and not self.waiting)
+        if self.picking is not None and not self.page:
+            self.pin_sheet.open(self.rect())
+            self.pin_sheet.raise_()
+        else:
+            self.pin_sheet.hide()
         wide_search = 184 if self.width() >= 800 else 164
         self.search.setGeometry(self.width() - SIDE - wide_search, 76, wide_search, 32)
         self.search.setStyleSheet(
@@ -2950,15 +2993,8 @@ class Toolbox(QWidget):
         lines = -(-len(items) // across)
         wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
         gap, row_gap = 16, 14
-        if self.picking is not None:
-            # выбор нижних трёх показывает всё сразу: рядов столько, чтобы ничего
-            # не сплющилось и не ушло под капсулу
-            gap = row_gap = 12
-            across = max(3, min(5, int((self.width() - 2 * SIDE + gap) // (150 + gap))))
-            lines = -(-len(items) // across)
-            wide = min((self.width() - 2 * SIDE - gap * (across - 1)) / across, 200)
         room = self.height() - 150 - BOTTOM - row_gap * (lines - 1)
-        high = min(room / lines if self.picking is not None else max(room / lines, 108), 176)
+        high = min(max(room / lines, 108), 176)
         top = 150 + max((room - lines * high) / 2, 0)
         for i, card in enumerate(items):
             line = i // across
@@ -2969,6 +3005,7 @@ class Toolbox(QWidget):
             card.home = card.pos()
 
     def hideEvent(self, event):
+        self.land()
         if self.spark_window:
             self.spark_window.hide()
         self.pin_mode(False)
@@ -2991,10 +3028,19 @@ class Toolbox(QWidget):
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         if self.page:
             return
+        if self.picking is not None:  # за шторкой — только тени карточек
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["bg"], T["card"], .55))
+            wide = min((self.width() - 2 * SIDE - 32) / 3, 270)
+            left = (self.width() - 3 * wide - 32) / 2
+            for i in range(6):
+                p.drawRoundedRect(QRectF(left + (i % 3) * (wide + 16), 150 + (i // 3) * 134,
+                                         wide, 118), 28, 28)
+            return
         p.setFont(heading(27))
         p.setPen(QColor(T["fg"]))
         title = next((c[1] for c in CATEGORIES if c[0] == self.group), "Инструменты")
-        if self.waiting or self.picking is not None:
+        if self.waiting:
             title = "Инструменты"
         mark = 58 if title == "Инструменты" else 0
         wide = p.fontMetrics().horizontalAdvance(title)

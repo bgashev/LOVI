@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,7 +35,9 @@ class Corners(unittest.TestCase):
 
     def test_edge_is_antialiased(self):
         window = Filled()
-        frame.prepare_corners(window, 20)
+        # проверяется наш способ: на Windows 11 (и на сборочной машине) углы гладит сама система
+        with mock.patch.object(frame, "corner_way", return_value="smooth"):
+            frame.prepare_corners(window, 20)
         window.resize(200, 150)
         window.show()
         frame.round_corners(window, False)
