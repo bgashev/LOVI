@@ -80,6 +80,25 @@ VIDEO = (
                 ("Comfy-Org/Wan_2.1_ComfyUI_repackaged",
                  "split_files/vae/wan_2.1_vae.safetensors", "--vae"),
                 ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q4_K_M.gguf", "--t5xxl"))),
+    # настройки автора модели: CFG 1, сдвиг 5; шагов он советует 50, берём 30 ради времени
+    dict(key="hunyuan15", name="HunyuanVideo 1.5", gb=12.7, ram=32,
+         license="Tencent Hunyuan Community",
+         tag="32 ГБ памяти", about="Ролик 480p на пару секунд: упор на плавное движение",
+         tip="Нужны видеокарта от 8 ГБ и 32 ГБ памяти. Запрос лучше по-английски. "
+             "Лицензия не действует в ЕС, Великобритании и Южной Корее.",
+         args=("-M", "vid_gen", "--cfg-scale", "1.0", "--sampling-method", "euler",
+               "--flow-shift", "5.0", "--steps", "30", "--video-frames", "49", "--fps", "24"),
+         side=832, new=True,
+         rate=(("Реализм", 4), ("Движение", 5), ("Скорость", 2), ("Слабый ПК", 1)),
+         parts=(("jayn7/HunyuanVideo-1.5_T2V_480p-GGUF",
+                 "480p_distilled/hunyuanvideo1.5_480p_t2v_cfg_distilled-Q4_K_M.gguf",
+                 "--diffusion-model"),
+                ("Comfy-Org/HunyuanVideo_1.5_repackaged",
+                 "split_files/vae/hunyuanvideo15_vae_fp16.safetensors", "--vae"),
+                ("mradermacher/Qwen2.5-VL-7B-Instruct-GGUF",
+                 "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", "--llm"),
+                ("Comfy-Org/HunyuanVideo_1.5_repackaged",
+                 "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors", "--t5xxl"))),
 )
 
 
