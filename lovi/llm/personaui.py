@@ -702,6 +702,7 @@ class Wizard(Panel):
         self.top.addWidget(bar)
         (self.voice_step, self.avatar_step, self.goal_step, self.skills_step,
          self.meet_step)[self.step](column, item)
+        column.addStretch()  # лишнюю высоту забирает низ, а не промежутки между блоками
         if not self.new:
             self.foot.addWidget(button("Удалить персону", "mini",
                                        lambda: self.host.delete(self.key)))
