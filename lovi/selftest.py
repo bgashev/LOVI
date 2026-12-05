@@ -475,7 +475,20 @@ def run_selftest(report_path) -> int:
         return f"дисков: {len(scan.volumes())}"
 
     check("touchpad-disk", new_tools)
+    def voice_check():
+        from .llm import media
+        if media.engine_path() is None:
+            raise RuntimeError("в сборке нет движка картинок")
+        command = [sys.executable, "--voice-check"] if getattr(sys, "frozen", False) else \
+            [sys.executable, "-c", "import sherpa_onnx"]
+        flags = 0x08000000 if os.name == "nt" else 0
+        out = subprocess.run(command, capture_output=True, timeout=90, creationflags=flags)
+        if out.returncode:
+            raise RuntimeError(f"озвучка не загрузилась: {out.returncode}")
+        return "озвучка на месте"
+
     check("llm", llm_check)
+    check("media", voice_check)
     check("probe", probe_child)
     check("window", window)
     check("qr", qr)

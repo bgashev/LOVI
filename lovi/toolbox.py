@@ -21,6 +21,7 @@ from .parts import ActButton, font
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
+from .spark import SparkCard, SparkWindow
 from .toolparts import (beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .voiceparts import Track
@@ -2601,6 +2602,9 @@ class Toolbox(QWidget):
             tile.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.tiles.append(tile)
         self.group = None  # открытая категория
+        self.spark = SparkCard(self)  # анонс будущего инструмента, шестая плитка
+        self.spark.clicked.connect(lambda _=False: self.open_spark())
+        self.spark_window = None
         self.offer = []    # что можно сделать с брошенным файлом
         self.up = button("←", "round", lambda: self.home())
         self.up.setAccessibleName("Назад к категориям")
@@ -2697,7 +2701,12 @@ class Toolbox(QWidget):
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
-        return list(self.tiles)
+        return [*self.tiles, self.spark]
+
+    def open_spark(self):
+        if not self.spark_window:
+            self.spark_window = SparkWindow(self.host)
+        self.spark_window.open(QRect(self.mapTo(self.host, self.rect().topLeft()), self.size()))
 
     def press_card(self, key):
         if self.picking is not None:
@@ -2885,6 +2894,8 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
+        if self.spark_window and self.spark_window.isVisible():
+            return self.spark_window.leave()
         if not self.page and self.search.text():
             self.search.clear()
             return self.setFocus()
@@ -2914,7 +2925,7 @@ class Toolbox(QWidget):
     # --- вид ---
     def arrange(self):
         items = self.shown()
-        for card in (*self.cards, *self.tiles):
+        for card in (*self.cards, *self.tiles, self.spark):
             card.setVisible(card in items)
         self.up.setVisible(bool(self.group or self.waiting) and not self.page
                            and self.picking is None)
@@ -2955,6 +2966,8 @@ class Toolbox(QWidget):
             card.home = card.pos()
 
     def hideEvent(self, event):
+        if self.spark_window:
+            self.spark_window.hide()
         self.pin_mode(False)
         super().hideEvent(event)
 
