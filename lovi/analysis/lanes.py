@@ -2,8 +2,10 @@
 
 Дорожки рисуются один раз в картинку; пока играет музыка, поверх неё двигается только
 бегунок и перекрашивается кусок волны."""
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+import math
+
+from PySide6.QtCore import QElapsedTimer, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ..studio import card, face, rounded, text
@@ -53,25 +55,63 @@ def chord_value(item):
     return "?" if item["val"] == "?" else item["val"]
 
 
+def places(count):
+    """1 место, 4 места, 35 мест."""
+    if count % 10 == 1 and count % 100 != 11:
+        return "место"
+    return "места" if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14) else "мест"
+
+
 class Stats(QWidget):
-    """Пять плашек с общими данными; по каждой можно щёлкнуть."""
+    """«Живые приборы»: темп мигает долями, тональность на квинтовом круге, строй стрелкой,
+    громкость спектром, сомнения кольцом. По плашке можно щёлкнуть."""
     tempo = Signal()
     keys = Signal()
     sound = Signal()
     check = Signal()
+    HIGH = 118
+    SCALE = .72     # приборы рядом с числом, подпись под ними во всю ширину
+    WEIGHTS = (1.0, 1.15, 1.1, 1.15, 1.0)
+    FIFTHS = ("C", "G", "D", "A", "E", "B", "F#", "Db", "Ab", "Eb", "Bb", "F")
+    MINORS = ("A", "E", "B", "F#", "C#", "G#", "Eb", "Bb", "F", "C", "G", "D")
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.result = None
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Общие данные трека")
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.beat = 0
+        self.timer = QTimer(self)
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self.tick)
+
+    def showEvent(self, _):
+        self.timer.start()
+
+    def hideEvent(self, _):
+        self.timer.stop()
+
+    def pulse(self):
+        """Номер горящей доли по часам и темпу."""
+        try:
+            period = 60000 / float(self.result["bpm"]["val"])
+        except (TypeError, KeyError, ValueError, ZeroDivisionError):
+            return 0
+        return int(self.clock.elapsed() / period) % (self.result.get("size") or 4)
+
+    def tick(self):
+        now = self.pulse() if self.result else 0
+        if now != self.beat:    # перерисовываем только плашку темпа и только на новой доле
+            self.beat = now
+            self.update(self.boxes()[0].toAlignedRect())
 
     def boxes(self):
-        weights = (1.0, 1.25, .95, 1.5, 1.0)
-        gap, x = 8, 0.0
-        unit = (self.width() - gap * 4) / sum(weights)
+        gap, x = 10, 0.0
+        unit = (self.width() - gap * 4) / sum(self.WEIGHTS)
         out = []
-        for w in weights:
+        for w in self.WEIGHTS:
             out.append(QRectF(x, 0, unit * w, self.height()))
             x += unit * w + gap
         return out
@@ -82,46 +122,147 @@ class Stats(QWidget):
             if signal and box.contains(event.position()):
                 signal.emit()
 
-    def paintEvent(self, _):
-        p = painter(self)
+    def cents(self):
+        try:
+            return 1200 * math.log2(float(self.result["a4"]["val"]) / 440)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def tiles(self):
+        """[(подпись, число, единица, пояснение, тревожно)]."""
         r = self.result
-        if not r:
-            return
         bpm, a4 = r["bpm"], r["a4"]
         keys = [x["val"] for x in r["parts"] if x["val"] != "?"]
-        moves = len(model.changes(r))
+        moves, devs = len(model.changes(r)), len(r.get("devs", []))
         found = model.issues(r)
+        size = r.get("size") or 4
         alt = next((v for v in bpm["alt"] if v != bpm["val"]), "")
-        where = "?" if not keys else model.key_title(keys[0]) if not moves else f"{keys[0]} → {keys[-1]}"
-        note = (f"модуляций: {moves}" if moves else "без модуляций") + f" · отклонений: {len(r.get('devs', []))}"
-        peak = f"пик {r['peak']:+.1f} dB · клиппинг: {len(r['clips'])} · стерео {r['corr']:+.2f}"
-        tiles = (("ТЕМП", f"{bpm['val']} BPM",
-                  f"или {alt}? · {r.get('size', 4)}/4" if bpm["st"] == "doubt" else
-                  f"{r.get('size', 4)}/4 · {model.STATES[bpm['st']]}", bpm["st"] == "doubt"),
-                 ("ТОНАЛЬНОСТЬ", where, note, False),
-                 ("СТРОЙ A4", f"{a4['val']} Гц", model.STATES[a4["st"]], a4["st"] == "doubt"),
-                 ("ГРОМКОСТЬ", "—" if r["lufs"] is None else f"{r['lufs']} LUFS", peak,
-                  r["peak"] > -1 or bool(r["clips"])),
-                 ("ПРОВЕРИТЬ", f"{len(found)}" if found else "всё ✓",
-                  "нажми, чтобы пройти" if found else "сомнений нет", bool(found)))
+        if not keys:
+            key, mode = "?", ""
+        elif moves:
+            key, mode = f"{keys[0]} → {keys[-1]}", ""
+        else:
+            key, _, mode = model.key_title(keys[0]).partition(" ")
+        note = f"модуляций: {moves}" if moves else "без модуляций"
+        cents = round(self.cents())
+        tune = f"{cents:+d} ц · " if cents else ""
+        peak = f"пик {r['peak']:+.1f} dB" + (f" · клиппинг: {len(r['clips'])}" if r["clips"] else "")
+        return (("ТЕМП", str(bpm["val"]), "BPM",
+                 f"или {alt}? · {size}/4" if bpm["st"] == "doubt" else
+                 f"{size}/4 · {model.STATES[bpm['st']]}", bpm["st"] == "doubt"),
+                ("ТОНАЛЬНОСТЬ", key, mode, note + (f" · отклонений: {devs}" if devs else ""), False),
+                ("СТРОЙ A4", str(a4["val"]), "Гц", tune + model.STATES[a4["st"]],
+                 a4["st"] == "doubt"),
+                ("ГРОМКОСТЬ", "—" if r["lufs"] is None else str(r["lufs"]), "LUFS", peak,
+                 r["peak"] > -1 or bool(r["clips"])),
+                ("ПРОВЕРИТЬ", str(len(found)) if found else "всё ✓", places(len(found)) if found else "",
+                 "нажми, чтобы пройти" if found else "сомнений нет", False))
+
+    def draw_beats(self, p, area):
+        size = self.result.get("size") or 4
+        wide, gap = 9, 6
+        left = area.right() - size * (wide + gap) + gap
+        p.setPen(Qt.NoPen)
+        for i in range(size):
+            high = 38 if i == self.beat else 30
+            p.setBrush(QColor(T["ac" if i == self.beat else "soft"]))
+            p.drawRoundedRect(QRectF(left + i * (wide + gap), area.center().y() - high / 2,
+                                     wide, high), 4.5, 4.5)
+
+    def draw_fifths(self, p, area):
+        keys = [x["val"] for x in self.result["parts"] if x["val"] != "?"]
+        found = model.parse(keys[0]) if keys else None
+        low = bool(found) and model.minor(found[1])
+        spot = None if not found else ((found[0] + (3 if low else 0)) * 7) % 12
+        centre = QPointF(area.right() - 46, area.center().y())
+        for i, name in enumerate(self.MINORS if low else self.FIFTHS):
+            at = centre + QPointF(36 * math.sin(i * math.pi / 6), -36 * math.cos(i * math.pi / 6))
+            near = spot is not None and (i - spot) % 12 in (1, 11)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]) if i == spot else tint(T["ac"], 70) if near
+                       else QColor(T["soft"]))
+            p.drawEllipse(at, 9.5, 9.5)
+            text(p, QRectF(at.x() - 10, at.y() - 7, 20, 14), name, 10,
+                 T["on"] if i == spot else T["fg"] if near else T["mu"], 700)
+
+    def draw_needle(self, p, area):
+        centre = QPointF(area.right() - 46, area.center().y() + 18)
+        arc = QRectF(centre.x() - 40, centre.y() - 40, 80, 80)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["soft"]), 7, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(arc, 0, 180 * 16)
+        p.setPen(QPen(QColor(T["ok"]), 7, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(arc, 79 * 16, 22 * 16)
+        angle = math.radians(max(-50.0, min(50.0, self.cents())) * 1.8)
+        tip = centre + QPointF(36 * math.sin(angle), -36 * math.cos(angle))
+        p.setPen(QPen(QColor(T["fg"]), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(centre, tip)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawEllipse(centre, 4, 4)
+
+    def draw_spectrum(self, p, area):
+        bins = self.result["spectrum"]
+        wide, high = 86.0, 46.0
+        left, base = area.right() - wide, area.center().y() + high / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint(T["ac"], 210))
+        for k, level in enumerate(bins):
+            tall = 2 + level * (high - 2)
+            p.drawRoundedRect(QRectF(left + k * wide / len(bins), base - tall,
+                                     wide / len(bins) - 1, tall), 1, 1)
+
+    def draw_ring(self, p, area):
+        total = sum(len(self.result[name]) for name in model.LISTS)
+        found = len(model.issues(self.result))
+        ring = QRectF(area.right() - 56, area.center().y() - 26, 52, 52)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["soft"] if found else T["ok"]), 6))
+        p.drawEllipse(ring)
+        if found and total:
+            p.setPen(QPen(QColor(T["ac"]), 6, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring, 90 * 16, -int(360 * 16 * min(1.0, found / total)))
+
+    def paintEvent(self, _):
+        p = painter(self)
+        if not self.result:
+            return
+        self.beat = self.pulse()
         align = Qt.AlignLeft | Qt.AlignVCenter
-        for i, (box, (title, value, small, bad)) in enumerate(zip(self.boxes(), tiles)):
-            card(p, box, 18)
-            inside = box.adjusted(15, 0, -12, 0)
-            text(p, QRectF(inside.x(), 9, inside.width(), 15), title, 10, T["mu"], 800, align=align)
-            text(p, QRectF(inside.x(), 27, inside.width(), 24), value, 16,
-                 warn() if bad else None, 800, True, align, elide=True)
-            text(p, QRectF(inside.x(), 53, inside.width(), 15), small, 10, T["mu"], 500,
+        draws = (self.draw_beats, self.draw_fifths, self.draw_needle, self.draw_spectrum,
+                 self.draw_ring)
+        for i, (box, tile) in enumerate(zip(self.boxes(), self.tiles())):
+            title, value, unit, small, bad = tile
+            if i == 4 and unit:     # есть что проверить: плашка зовёт нажать
+                card(p, box, 20)
+                p.setPen(QPen(tint(T["ac"], 110), 1))
+                p.setBrush(tint(T["ac"], 28))
+                p.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5), 20, 20)
+            else:
+                card(p, box, 20)
+            roomy = box.width() >= 180      # на узком окне приборы прячутся, числа остаются
+            scale = .82 if i == 1 else self.SCALE    # в круге буквы, ему нельзя мельчить
+            gauge = (((self.result.get("size") or 4) * 15 - 6, 92, 90, 86, 56)[i] * scale
+                     if roomy else 0)
+            full = box.width() - 28
+            inner = full - gauge - (6 if roomy else 0)
+            x = box.x() + 14
+            text(p, QRectF(x, 15, full, 15), title, 10, T["mu"], 800, align=align)
+            size = 24
+            while size > 15 and QFontMetricsF(face(size, 800, True)).horizontalAdvance(value) > inner:
+                size -= 1
+            text(p, QRectF(x, 42, inner, 30), value, size, None, 800, True, align, elide=True)
+            after = QFontMetricsF(face(size, 800, True)).horizontalAdvance(value) + 5
+            if unit and after + QFontMetricsF(face(11, 700)).horizontalAdvance(unit) <= inner:
+                text(p, QRectF(x + after, 47, inner - after, 24), unit, 11, T["mu"], 700, align=align)
+            text(p, QRectF(x, 92, full, 16), small, 11, warn() if bad else T["mu"], 500,
                  align=align, elide=True)
-            if i == 3 and box.width() > 250:  # маленький спектр справа от громкости
-                bins = r["spectrum"]
-                left, wide = box.right() - 108, 96
-                p.setPen(Qt.NoPen)
-                p.setBrush(tint(T["ac"], 210))
-                for k, level in enumerate(bins):
-                    high = 2 + level * 38
-                    p.drawRoundedRect(QRectF(left + k * wide / len(bins), 48 - high,
-                                             wide / len(bins) - 1, high), 1, 1)
+            if roomy:
+                p.save()
+                p.translate(box.right() - 12, 55)
+                p.scale(scale, scale)
+                draws[i](p, QRectF(-100, -50, 100, 100))
+                p.restore()
 
 
 class Timeline(QWidget):

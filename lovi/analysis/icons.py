@@ -78,7 +78,9 @@ def draw(p, kind, box, color):
     elif kind == "back":
         line((19, 12), (5, 12))
         line((11, 6), (5, 12), (11, 18))
-    elif kind == "pdf":
+    elif kind == "file":
+        line((4, 19), (4, 5), (10, 5), (12, 8), (20, 8), (20, 19), (4, 19))
+    elif kind in ("pdf", "export"):
         line((12, 4), (12, 15))
         line((7, 11), (12, 16), (17, 11))
         line((5, 20), (19, 20))
@@ -91,6 +93,7 @@ class IconButton(QAbstractButton):
     def __init__(self, icon, text="", slot=None, look="ghost", parent=None):
         super().__init__(parent)
         self.icon_name, self.look, self.on = icon, look, False
+        self.compact = False   # только значок, хотя подпись есть
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -118,7 +121,10 @@ class IconButton(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing)
         hot = self.underMouse() and self.isEnabled()
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        if self.look == "go":
+        if self.look == "flat" and not self.on:   # кнопка внутри общей плашки
+            fill = QColor(T["card" if hot else "soft"])
+            ink = QColor(T["fg"] if self.isEnabled() else T["mu"])
+        elif self.look == "go":
             fill, ink = QColor(T["ac2" if hot else "ac"]), QColor(T["on"])
         elif self.on:
             fill, ink = QColor(T["ac"]), QColor(T["on"])
@@ -129,7 +135,7 @@ class IconButton(QAbstractButton):
         p.setBrush(fill)
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         size = 22 if self.look == "go" else 20
-        if self.text():
+        if self.text() and not self.compact:
             draw(p, self.icon_name, QRectF(15, (self.height() - 18) / 2, 18, 18), ink)
             p.setPen(ink)
             p.setFont(face(13, 700))

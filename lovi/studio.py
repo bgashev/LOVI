@@ -137,6 +137,9 @@ class FullPage(toolbox.Page):
         self.actions.append(item)
         return item
 
+    def heading_text(self):
+        return self.title
+
     def body(self):
         """Всё место под шапкой."""
         top = TOP + HEAD
@@ -186,8 +189,9 @@ class FullPage(toolbox.Page):
         p.setFont(heading(19))
         p.setPen(QColor(T["fg"]))
         left = SIDE + 58
-        p.drawText(QRectF(left, TOP + 4, self.width() - left, 26), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.title)
+        wide = max(60, getattr(self, "head_edge", self.width()) - left)
+        p.drawText(QRectF(left, TOP + 4, wide, 26), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.heading_text(), Qt.ElideRight, int(wide)))
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         text(p, QRectF(left, TOP + 30, wide, 18), self.status(), 12, T["mu"], 500,
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
