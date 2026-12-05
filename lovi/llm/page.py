@@ -22,6 +22,7 @@ from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .dropfx import DropField
 from .sky import Sky
+from .wait import LOADING, Wait
 
 ROLES = (
     ("plain", "Обычный", "Ты полезный помощник. Отвечай по делу и на языке собеседника."),
@@ -229,7 +230,7 @@ class Message(QFrame):
         box.addWidget(self.think_btn, 0, Qt.AlignLeft)
         box.addWidget(self.thought)
         box.addWidget(self.text)
-        self.canvas = self.plaque = None
+        self.canvas = self.plaque = self.wait = None
         self.tools = QWidget()
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
@@ -260,10 +261,30 @@ class Message(QFrame):
     def live(self):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
+        self.wait = Wait(self)
+        self.layout().insertWidget(self.layout().indexOf(self.text), self.wait)
+        self.text.hide()
+        self.setMaximumWidth(430)
+        self.setMinimumWidth(360)
+
+    def awake(self):
+        """Пошли первые слова: ожидание убираем, карточка снова во всю ширину."""
+        wait, self.wait = self.wait, None
+        wait.hide()
+        wait.deleteLater()
+        self.setMinimumWidth(0)
+        self.setMaximumWidth(16777215)
+        if self.parentWidget() and self.parentWidget().layout():
+            self.parentWidget().layout().setAlignment(self, Qt.Alignment())
 
     def show_parts(self, content, thought):
         changed = content != self.content
         self.content, self.reason = content, thought
+        if self.wait:
+            if not (content or thought):
+                self.text.hide()
+                return
+            self.awake()
         self.text.set(content or ("" if thought else "…"))
         self.text.setVisible(bool(content) or not thought)
         self.think_btn.setVisible(bool(thought))
@@ -437,6 +458,10 @@ class LlmPage(FullPage):
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
         self.input.textChanged.connect(self.grow_input)
+        self.warm_timer = QTimer(self)
+        self.warm_timer.setSingleShot(True)
+        self.warm_timer.timeout.connect(self.warm_up)
+        self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
@@ -902,6 +927,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.server.model and self.server.model.startswith(str(self.models.place(key))):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
+            self.server.cool()
             self.server.stop()
         if self.reply.running and self.job and self.job["model"] == key:
             return self.box.say("Модель сейчас работает")
@@ -971,6 +997,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def unload(self):
         if not self.reply.running:
+            self.server.cool()
             self.server.stop()
             self.sync()
 
@@ -1094,6 +1121,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         else:
             self.feed.addWidget(message)
         return message
+
+    def warm_up(self):
+        """Человек печатает вопрос: модель грузим сразу, чтобы потом не ждать."""
+        text = self.input.toPlainText().strip()
+        if (not text or not self.isVisible() or not self.model or self.reply.running
+                or self.work.running or self.mode not in ("auto", "text")
+                or intent(text, self.mode)[0] != "text"
+                or skills.understand(text, self.paths + self.loose)):
+            return
+        path = self.models.path(self.model)
+        if path:
+            self.server.warm(path)
+            self.idle.start(IDLE * 1000)
 
     def scrolled(self, value):
         self.stick = value >= self.scroll.verticalScrollBar().maximum() - 24
@@ -1232,6 +1272,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.attached, self.paths, self.loose = [], [], []
         self.answer = self.place(Message("assistant"))
         self.answer.live()
+        self.feed.setAlignment(self.answer, Qt.AlignLeft)
+        if not (self.server.alive and self.server.model == path):
+            self.answer.wait.say(LOADING)
         self.buffer = ["", ""]
         self.stick = True
         self.idle.stop()
@@ -1243,6 +1286,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
+            server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
             progress(1.0, "Читаю вопрос")
             if tools:
@@ -1449,6 +1493,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         who = self.voice_no
 
         def work(progress, cancelled):
+            if clone or kind != "voice":
+                server.cool()  # память нужна этой модели
             if clone:
                 server.stop()
                 media.speak_clone(models, model, wanted, sample, output, progress, cancelled)
@@ -1529,6 +1575,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     self.answer.canvas.progress(share)
             return
         if self.reply.running and not any(self.buffer):
+            if self.answer and self.answer.wait:
+                return self.answer.wait.say(caption)
             self.status_line.setText(caption + "…")
 
     def on_piece(self, thought, text):
@@ -1607,6 +1655,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.fetching.cancel()
         self.work.cancel()
         self.reply.cancel()
+        self.server.cool()
         self.server.stop()
         for work in (self.work, self.reply):
             if work.thread:
