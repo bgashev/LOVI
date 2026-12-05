@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..parts import font
 from ..widgets import T
+from . import lens
 
 GRID = 19          # шаг точек
 APPEAR = 0.35      # за столько поле проявляется
@@ -107,6 +108,7 @@ class DropField(QWidget):
         if live <= 0:
             return
         p = QPainter(self)
+        p.setClipPath(lens.outline(self))
         veil = QColor(T["bg"])
         veil.setAlphaF(.65 * live)
         p.fillRect(self.rect(), veil)

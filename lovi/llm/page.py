@@ -620,7 +620,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def paintEvent(self, event):
         p = QPainter(self)
         top = self.body().top() - 14
-        p.fillRect(self.rect(), QColor(T["bg"]))
+        p.setRenderHint(QPainter.Antialiasing)
+        shape = lens.outline(self)
+        p.fillPath(shape, QColor(T["bg"]))
+        p.setClipPath(shape)
         lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
         p.end()
         super().paintEvent(event)

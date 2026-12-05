@@ -5,7 +5,7 @@
 import math
 import random
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation,
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,
                             Signal)
 from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRadialGradient)
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from ..widgets import T, button
+from ..widgets import T, WINDOW, button, window_shape
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос"}
 
@@ -64,12 +64,19 @@ def grain():
     return _grain
 
 
+def outline(widget):
+    """Контур всего окна в координатах виджета: за скруглённые углы рисовать нельзя."""
+    window = widget.window()
+    radius = 0 if window.isMaximized() or window.isFullScreen() else WINDOW["radius"]
+    return window_shape(QRect(-widget.mapTo(window, QPoint(0, 0)), window.size()), radius)
+
+
 def backdrop(p, rect):
     """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном."""
     rect = QRectF(rect)
     p.fillRect(rect, QColor(T["bg"]))
     p.save()
-    p.setClipRect(rect)
+    p.setClipRect(rect, Qt.IntersectClip)
     p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)
     wide, high = rect.width() * .72, rect.height() * .52
     p.scale(wide / 100, high / 100)
@@ -361,7 +368,7 @@ class Orb(QWidget):
     def __init__(self, size=112):
         super().__init__()
         self.size_ = size
-        self.setFixedSize(size + 70, size + 50)
+        self.setFixedSize(size + 70, size + 86)  # с запасом, чтобы свечение не обрезалось
         self.t = 0.0
         self.clock = QTimer(self)
         self.clock.setInterval(40)
@@ -384,11 +391,12 @@ class Orb(QWidget):
         wave = math.sin(self.t * 1.25)
         centre = QPointF(self.width() / 2, self.height() / 2 - 6 + wave * 4)
         r = self.size_ / 2 * (1 + .015 * wave)
-        halo = QRadialGradient(centre + QPointF(0, 14), r * 1.65)
+        glow = r * 1.45
+        halo = QRadialGradient(centre + QPointF(0, 10), glow)
         halo.setColorAt(.4, tint("ac", .34))
         halo.setColorAt(1, tint("ac", 0))
         p.setBrush(halo)
-        p.drawEllipse(centre + QPointF(0, 14), r * 1.65, r * 1.65)
+        p.drawEllipse(centre + QPointF(0, 10), glow, glow)
         ball = QRadialGradient(centre, r, centre + QPointF(-r * .36, -r * .44))
         for at, colour in ((0, "#ffffff"), (.12, "#ffe3d6"), (.34, "#ffb49a"), (.68, "#ff5c39"),
                            (1, "#8d2a52")):
@@ -638,6 +646,7 @@ class ModelSheet(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setOpacity(self.shown_share)
+        p.setClipPath(outline(self))
         p.drawPixmap(self.rect(), self.snap)
         p.fillRect(self.rect(), QColor(0, 0, 0, 90 if dark() else 45))
         p.setOpacity(1)
