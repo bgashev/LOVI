@@ -20,7 +20,8 @@ from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
 from .scoreview import ScoreView, split_name
 from .vocalcard import VocalCard
-from .lanes import LEFT, Now, Stats, Timeline, warn
+from .deck import Now, Seek
+from .lanes import LEFT, Stats, Timeline, warn
 
 RATES = (1.0, .85, .7, .5)
 
@@ -242,6 +243,8 @@ class AnalysisPage(FullPage):
         self.now.picked.connect(self.select)
         self.now.jumped.connect(self.play_move)
         self.inspector = Inspector(self)
+        self.seek_bar = Seek(self)
+        self.seek_bar.sought.connect(self.play)
         self.play_btn = IconButton("play", "", self.toggle, "go")
         self.play_btn.setAccessibleName("Играть или пауза")
         self.prev_btn = IconButton("prev", "", lambda: self.section_step(-1))
@@ -344,7 +347,7 @@ class AnalysisPage(FullPage):
         ready = self.result is not None and not self.work.running
         notes = ready and not self.score.isHidden()
         self.invite.setVisible(not ready)
-        for item in (self.stats, self.lanes, self.clock_text, *self.transport):
+        for item in (self.stats, self.lanes, self.seek_bar, self.clock_text, *self.transport):
             item.setVisible(ready and not notes)
         for item in (self.notes_btn, self.voice_btn, self.another_btn, self.export_btn):
             item.setVisible(ready and not notes)
@@ -366,15 +369,17 @@ class AnalysisPage(FullPage):
         self.stats.setGeometry(x, y, w, Stats.HIGH)
         top = y + Stats.HIGH + 8
         bottom = y + h
-        self.transport_box = QRect(x, bottom - 64, w, 64)
-        under = max(126, min(196, int(h * .26)))
-        under_y = self.transport_box.y() - 8 - under
-        self.now.setGeometry(x, under_y, w, under)
-        self.inspector.setGeometry(x, under_y, w, under)
-        self.lanes.setGeometry(x, top, w, max(160, under_y - 8 - top))
-        self.fragment_bar.setGeometry(x, under_y, w, under)
-        mid = self.transport_box.y() + 10
-        self.play_btn.setGeometry(x + 10, self.transport_box.y() + 6, 52, 52)
+        # дека: лента аккордов, под ней перемотка и кнопки — всё на одной карточке
+        under = max(118, min(168, int(h * .23)))
+        self.transport_box = QRect(x, bottom - under - 88, w, under + 88)
+        under_y = self.transport_box.y() + 8
+        self.now.setGeometry(x + 14, under_y + 4, w - 28, under - 4)
+        self.inspector.setGeometry(x + 8, under_y, w - 16, under)
+        self.fragment_bar.setGeometry(x + 8, under_y, w - 16, under)
+        self.lanes.setGeometry(x, top, w, max(150, self.transport_box.y() - 8 - top))
+        self.seek_bar.setGeometry(x + 14, under_y + under + 2, w - 28, 22)
+        mid = bottom - 52
+        self.play_btn.setGeometry(x + 10, bottom - 56, 52, 52)
         self.clock_text.setGeometry(x + 72, mid, 148, 44)
         tight = w < 1040
         self.loop_btn.setText("" if tight else "Петля")
@@ -498,6 +503,7 @@ class AnalysisPage(FullPage):
         self.lanes.show_result(self.result)
         self.fragment_bar.hide()
         self.now.show_result(self.result)
+        self.seek_bar.show_result(self.result)
         self.lanes.reveal = 1.0
         self.selected = None
         self.changed()
@@ -548,6 +554,7 @@ class AnalysisPage(FullPage):
     def move_head(self, at):
         self.lanes.follow(at)
         self.now.follow(at)
+        self.seek_bar.follow(at)
         self.show_time(at)
 
     def seek(self, delta):
@@ -778,6 +785,7 @@ class AnalysisPage(FullPage):
         self.stats.result = self.lanes.result = other
         self.lanes.fresh = backing.differences(other, self.versions["voice"]) if mode == "clean" else []
         self.now.show_result(other)
+        self.seek_bar.show_result(other)
         self.now.follow(self.lanes.position, force=True)
         self.voice_btn.set_on(mode == "clean")
         self.voice_btn.setText("Вокал убран" if mode == "clean" else "Убрать вокал")
