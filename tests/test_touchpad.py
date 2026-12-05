@@ -104,6 +104,25 @@ class TouchPad(unittest.TestCase):
         self.assertEqual(phone.read()["t"], "no")
         self.assertIsNone(self.hub.active)
 
+class Smooth(unittest.TestCase):
+    def test_big_move_goes_in_small_steps_and_loses_nothing(self):
+        done = []
+        glide = server.Glide(lambda x, y: done.append((x, y)))
+        self.addCleanup(glide.close)
+        glide.push(60, -30)
+        self.assertTrue(done, "первый шаг — сразу, без ожидания")
+        self.assertTrue(wait(lambda: abs(sum(x for x, _ in done) - 60) < 1e-6))
+        self.assertAlmostEqual(sum(y for _, y in done), -30)
+        self.assertGreater(len(done), 3)
+
+    def test_click_waits_for_cursor(self):
+        done = []
+        glide = server.Glide(lambda x, y: done.append(x))
+        self.addCleanup(glide.close)
+        glide.push(100, 0)
+        glide.flush()
+        self.assertAlmostEqual(sum(done), 100)
+
 
 if __name__ == "__main__":
     unittest.main()

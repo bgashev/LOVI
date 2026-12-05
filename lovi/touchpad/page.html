@@ -89,7 +89,9 @@ $("#again").onclick=connect;
 // --- жесты ---
 const pad=$("#pad"), fingers=new Map();
 let g=null, lastTap=0, dragging=false, queue={m:[0,0],s:[0,0]}, momentum=null;
-function pump(){for(const k of ["m","s"]){const q=queue[k];if(q[0]||q[1]){send({t:k,x:+q[0].toFixed(2),y:+q[1].toFixed(2)});queue[k]=[0,0]}}requestAnimationFrame(pump)}
+// Движение уходит сразу, не дожидаясь кадра экрана. Если сеть не успевает, копим и шлём одним куском.
+function flush(){if(ws&&ws.bufferedAmount>0)return;for(const k of ["m","s"]){const q=queue[k];if(q[0]||q[1]){send({t:k,x:+q[0].toFixed(2),y:+q[1].toFixed(2)});queue[k]=[0,0]}}}
+function pump(){flush();requestAnimationFrame(pump)}
 requestAnimationFrame(pump);
 function centre(){let x=0,y=0;fingers.forEach(f=>{x+=f.x;y+=f.y});return [x/fingers.size,y/fingers.size]}
 function spread(){const [a,b]=[...fingers.values()];return Math.hypot(a.x-b.x,a.y-b.y)}
@@ -140,6 +142,7 @@ pad.addEventListener("pointermove",e=>{
       send({t:"a",a:a});g.done=true;buzz(18);
     }
   }
+  flush();
 },{passive:false});
 function lift(e){
   const f=fingers.get(e.pointerId);if(!f)return;
