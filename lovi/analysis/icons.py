@@ -80,6 +80,62 @@ def draw(p, kind, box, color):
         line((11, 6), (5, 12), (11, 18))
     elif kind == "file":
         line((4, 19), (4, 5), (10, 5), (12, 8), (20, 8), (20, 19), (4, 19))
+    elif kind in ("undo", "redo"):
+        if kind == "redo":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        line((8, 5), (4, 9), (8, 13))
+        path = QPainterPath(QPointF(4, 9))
+        path.lineTo(14, 9)
+        path.cubicTo(22, 9, 22, 19, 14, 19)
+        path.lineTo(10, 19)
+        p.drawPath(path)
+    elif kind == "stop":
+        fill((7, 7), (17, 7), (17, 17), (7, 17))
+    elif kind in ("keep", "cut"):
+        if kind == "keep":
+            line((8, 4), (4, 4), (4, 20), (8, 20))
+            line((16, 4), (20, 4), (20, 20), (16, 20))
+            for x, tall in ((9, 3), (12, 6), (15, 3)):
+                line((x, 12 - tall), (x, 12 + tall))
+        else:
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QRectF(3.5, 14, 6, 6))
+            p.drawEllipse(QRectF(14.5, 14, 6, 6))
+            line((8.5, 15), (17, 4))
+            line((15.5, 15), (7, 4))
+    elif kind == "silence":
+        line((3, 12), (3.5, 12))
+        for x, tall in ((9, 4), (12, 7), (15, 4)):
+            line((x, 12 - tall), (x, 12 + tall))
+        line((20.5, 12), (21, 12))
+        line((3, 5), (6, 5))
+        line((18, 19), (21, 19))
+    elif kind == "level":
+        for x, top in ((5, 9), (10, 9), (15, 9), (20, 9)):
+            line((x, top), (x, 19))
+        line((3, 5), (21, 5))
+    elif kind == "mono":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(4, 4, 16, 16))
+        p.drawEllipse(QRectF(10.5, 10.5, 3, 3))
+    elif kind == "wave":
+        for x, tall in ((4, 3), (8, 7), (12, 4), (16, 8), (20, 3)):
+            line((x, 12 - tall), (x, 12 + tall))
+    elif kind == "phone":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(7, 3, 10, 18), 3, 3)
+        line((11, 18), (13, 18))
+    elif kind == "near":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(9, 9, 11, 11), 2, 2)
+        line((15, 5), (5, 5), (4, 6), (4, 15))
+    elif kind == "check":
+        line((5, 13), (10, 18), (19, 7))
     elif kind in ("pdf", "export"):
         line((12, 4), (12, 15))
         line((7, 11), (12, 16), (17, 11))
