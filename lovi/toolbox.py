@@ -18,7 +18,7 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .parts import ActButton, font
-from .pinsheet import FULL as PIN_FULL, Drop as PinDrop, PinSheet
+from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
@@ -2734,7 +2734,7 @@ class Toolbox(QWidget):
         if on:
             self.waiting = []
             self.picking = list(self.host.pins())
-            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.message = PIN_HINT
             self.pin_sheet.show_group(0)
         else:
             spare = [k for k in (*KEYS, *(t[0] for t in TOOLS)) if k not in self.picking]
@@ -2756,7 +2756,7 @@ class Toolbox(QWidget):
         elif len(self.picking) < 3:
             self.picking.append(key)
             added = True
-            self.message = "Нажми на инструмент, чтобы убрать его снизу или поставить"
+            self.message = PIN_HINT
         else:
             self.message = PIN_FULL
             return self.show_pins()
@@ -2787,6 +2787,16 @@ class Toolbox(QWidget):
         """Прошлую каплю не ждём: сразу на место."""
         if self.pin_drop:
             self.pin_drop.finish()
+
+    def reorder_pins(self, keys):
+        """Свои три перетащили местами прямо в капсуле."""
+        if self.picking is None:
+            return
+        self.picking = [key for key in keys if key]
+        if len(self.picking) == 3:
+            self.host.set_pins(self.picking)
+        self.message = PIN_HINT
+        self.show_pins()
 
     def show_pins(self):
         if self.picking is None:

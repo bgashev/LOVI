@@ -436,6 +436,7 @@ class Window(QWidget):
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
         self.island.edit.connect(self.edit_pins)
+        self.island.reordered.connect(lambda keys: self.tools.reorder_pins(keys))
         self.tools.moved.connect(self.mark_island)
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
