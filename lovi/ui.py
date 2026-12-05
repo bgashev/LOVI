@@ -3426,7 +3426,7 @@ class Window(QWidget):
                               "С треем и автозапуском она стартует сразу в трее, без окна.")
         page.addWidget(self.clip_note)
 
-        page = self.sheet.add_page("refresh", "Свежесть")
+        page = self.sheet.add_page("refresh", "Система")
         self.update_btn = button("Обновить загрузчики", "go", self.start_update)
         page.setSpacing(10)  # раскрытой карточке версии нужно место
         self.update_label = note(versions())
