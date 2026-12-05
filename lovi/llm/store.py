@@ -173,10 +173,15 @@ class Store:
             raise Failed(f"на диске не хватит места: нужно {total / 1e9:.1f} ГБ")
         done = 0
         names = []
+        meta = self._meta(key) or {}
+        old, sums = meta.get("sha") or {}, {}
         for url, name, size, digest in files:
             target = place / name
             names.append((name, size))
-            if not (target.is_file() and target.stat().st_size == size):
+            if digest:
+                sums[name] = digest
+            stale = bool(digest and old.get(name) and old[name] != digest)  # вышла новая сборка
+            if stale or not (target.is_file() and target.stat().st_size == size):
                 self._fetch(url, target, size, digest, done, total, progress, cancelled)
             done += size
         if "archive" in model:
@@ -193,8 +198,13 @@ class Store:
                      for mask in ("*.onnx*", "tokens.txt", "tts.json", "*.bin")
                      for f in sorted(place.rglob(mask))]
         (place / "model.json").write_text(json.dumps(
-            {"repo": model.get("repo", ""), "files": names}, ensure_ascii=False),
+            {"repo": model.get("repo", ""), "files": names, "sha": sums}, ensure_ascii=False),
             encoding="utf-8")
+        if "archive" not in model:  # прошлая сборка под другим именем больше не нужна
+            kept = {name for name, _ in names}
+            for extra in place.iterdir():
+                if extra.suffix in (".gguf", ".safetensors") and extra.name not in kept:
+                    extra.unlink(missing_ok=True)
         return self.path(key)
 
     def _fetch_parallel(self, url, target, part, size, digest, done, total, progress,

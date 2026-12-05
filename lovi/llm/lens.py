@@ -446,7 +446,9 @@ class Card(QAbstractButton):
             ink, soft = QColor(T["fg"]), QColor(T["mu"])
         wide = self.width() - 32
         left = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
-        badge = "ВЫБРАНА" if self.state["have"] and self.state["chosen"] else \
+        mark = self.state.get("mark")
+        badge = "НЕ СКАЧАТЬ" if mark == "gone" else "ОБНОВЛЕНИЕ" if mark == "update" else \
+            "ВЫБРАНА" if self.state["have"] and self.state["chosen"] else \
             "СКАЧАНА" if self.state["have"] else "НОВАЯ" if row.get("new") else ""
         if badge:
             from PySide6.QtGui import QFontMetrics
@@ -651,6 +653,10 @@ class ModelSheet(QWidget):
         if self.kind == "voice" and hasattr(self.page, "pick_sample"):
             self.foot.addWidget(button(self.page.sample_title(), "", self.page.pick_sample))
         self.foot.addWidget(button("Папка моделей…", "", self.page.choose_folder))
+        self.foot.addWidget(button("Проверить сейчас", "", lambda: self.page.check_models(True)))
+        self.checked = QLabel(self.page.checked_line())
+        self.checked.setObjectName("muted")
+        self.foot.addWidget(self.checked)
         self.foot.addStretch()
         if not row:
             self.tip.setText("")
@@ -659,6 +665,9 @@ class ModelSheet(QWidget):
         if (state["have"] or state["partial"]) and not state["busy"]:
             self.foot.addWidget(button("Удалить", "soft",
                                        lambda key=row["key"]: self.page.remove_model(key)))
+        if state["mark"] == "update" and not state["busy"]:
+            self.foot.addWidget(button("Обновить", "soft",
+                                       lambda key=row["key"]: self.page.update_model(key)))
         self.main = button("", "go", lambda key=row["key"]: self.page.act(key))
         self.main.setMinimumWidth(220)
         self.foot.addWidget(self.main)
@@ -686,10 +695,13 @@ class ModelSheet(QWidget):
         self.bar.setVisible(state["busy"])
         self.bar.setValue(int(state["share"] * 1000))
         note = state["caption"] if state["busy"] else \
-            " ".join(t for t in (row.get("tip", ""), state["fit"]) if t)
+            state["news"] or " ".join(t for t in (row.get("tip", ""), state["fit"]) if t)
+        self.checked.setText(self.page.checked_line())
         self.tip.setText(note)
         self.tip.setToolTip(note + "\nОценки на карточках примерные.")
+        self.main.setEnabled(state["busy"] or state["have"] or state["mark"] != "gone")
         self.main.setText("Пауза" if state["busy"] else
+                          "Больше не скачать" if state["mark"] == "gone" and not state["have"] else
                           "✓ Выбрана" if state["have"] and state["chosen"] else
                           "Выбрать" if state["have"] else
                           "Продолжить" if state["partial"] else "Скачать и выбрать")

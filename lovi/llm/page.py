@@ -23,7 +23,7 @@ from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
 from .bridgecard import BridgeCard
-from . import forms
+from . import forms, shelf
 from .dropfx import DropField
 from .sky import Sky
 from .swarm import Swarm
@@ -419,6 +419,9 @@ class LlmPage(FullPage):
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
+        self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
+        catalog.overlay(self.shelf["list"])
+        self.updating, self.asked_check = "", False
         self.server = engine.Server()
         self.ram = store.memory_gb()
         self.loading = ""
@@ -587,6 +590,13 @@ class LlmPage(FullPage):
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
         self.ears.finished.connect(self.heard)
         self.fetching = Work(self)
+        self.watch = Work(self)  # проверка списка и серверов, четыре раза в сутки
+        self.watch.finished.connect(self.checked_models)
+        self.rounds = QTimer(self)
+        self.rounds.setInterval(20 * 60 * 1000)  # сама проверка — не чаще раза в 6 часов
+        self.rounds.timeout.connect(lambda: self.check_models())
+        self.rounds.start()
+        QTimer.singleShot(45000, self, lambda: self.check_models())
         self.fetching.progress.connect(lambda share, caption: self.status_line.setText(
             f"{caption} · {share:.0%} · микрофон — пауза"))
         self.fetching.finished.connect(self.fetched)
@@ -847,8 +857,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      facts=(f"Вес ≈ {size_text(m['gb'])}",
                             f"Память от {catalog.memory_for(m['gb'])} ГБ"),
                      works=("Текст", "Код"),
-                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES[m["key"]])),
-                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW)
+                     # у модели из свежего списка оценок нет: выдумывать их не будем
+                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
+                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
                 for m in catalog.models()]
         for key, name in self.ready_models():
             if key.startswith("file:"):
@@ -863,7 +874,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         own = key.startswith("file:")
         have = bool(self.models.path(key))
         busy = self.loading == key
-        return dict(have=have, busy=busy, partial=0 if own else self.models.partial(key),
+        retired = catalog.retired(key)
+        mark = shelf.GONE if retired else self.shelf["state"].get(key, "")
+        news = ""
+        if mark == shelf.GONE:
+            news = "Больше не скачать с сервера" + (": скачанная работает, не удаляй её." if have else ".")
+            other = catalog.find((retired or {}).get("successor", "")) \
+                or media.find((retired or {}).get("successor", ""))
+            if other:
+                news += f" Замена: {other['name']}."
+            news += " " + (retired or {}).get("note", "")
+        elif mark == shelf.UPDATE and have:
+            news = "Вышла новая сборка: старая работает, пока не обновишь."
+        else:
+            mark = ""
+        return dict(have=have, busy=busy, mark=mark, news=news.strip(),
+                    partial=0 if own else self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=self.chosen(media.kind_of(key) or "text") == key,
                     fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)])
@@ -937,10 +963,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def act(self, key):
         if self.loading == key:
             return self.work.cancel()
-        if self.models.path(key):
+        mark = self.state(key)["mark"]
+        if self.models.path(key) and not (mark == shelf.UPDATE and self.peeking_update(key)):
             self.choose(key)
             self.panel.hide()
             return self.input.setFocus()
+        if mark == shelf.GONE:
+            return self.box.say("Этой модели на сервере больше нет")
         if self.work.running:
             return self.box.say("Сначала дождись конца другой загрузки")
         model = catalog.find(key) or media.find(key)
@@ -955,6 +984,48 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.panel.build()
         self.sync()
 
+    def peeking_update(self, key):
+        return self.updating == key
+
+    def update_model(self, key):
+        """Скачать свежую сборку поверх; пока качается, файлы подменяются по одному."""
+        if self.reply.running:
+            return self.box.say("Модель сейчас может работать: дождись ответа")
+        if self.server.model and self.server.model.startswith(str(self.models.place(key))):
+            self.server.cool()
+            self.server.stop()
+        self.updating = key
+        self.act(key)
+        self.updating = ""
+
+    # --- вести с серверов -------------------------------------------------------------
+    def check_models(self, asked=False):
+        if self.watch.running or self.loading:
+            return
+        if not asked and not shelf.due(self.models.folder):
+            return
+        self.asked_check = asked
+        models = self.models
+        self.watch.start(lambda progress, cancelled: shelf.check(models, progress, cancelled))
+        self.panel.sync()
+
+    def checked_models(self, result, error, stopped):
+        if result:
+            self.shelf = result
+            if result["state"].get(self.loading) == shelf.UPDATE:
+                self.shelf["state"].pop(self.loading)
+        if self.asked_check and (error or not result or not result["reached"]):
+            self.box.say("Серверы не отвечают: проверь интернет")
+        elif self.asked_check:
+            marks = list(result["state"].values())
+            self.box.say("Модели проверены" + (", есть вести: смотри метки" if marks else
+                                               ", всё на месте"))
+        if self.panel.isVisible():
+            self.panel.build()
+
+    def checked_line(self):
+        return "Проверяю…" if self.watch.running else shelf.ago(self.shelf["checked"])
+
     def on_progress(self, share, caption):
         self.stage = caption
         self.panel.sync()
@@ -964,6 +1035,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.problem = "Не получилось: " + error if error else ""
         self.status_line.setText(self.problem)
         if result:
+            if self.shelf["state"].get(key) == shelf.UPDATE:  # только что обновили
+                self.shelf["state"].pop(key)
+                shelf.write(self.models.folder, {k: self.shelf[k] for k in ("checked", "list", "state")})
             self.choose(key)
             name = (catalog.find(key) or media.find(key))["name"]
             self.box.say(f"{name} скачана")
@@ -974,8 +1048,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def remove_model(self, key):
+        warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
+            if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
         answer = QMessageBox.question(self.window(), "LOVI AI",
-                                      "Удалить файлы этой модели с диска?")
+                                      "Удалить файлы этой модели с диска?" + warning)
         if answer != QMessageBox.Yes:
             return
         if self.server.model and self.server.model.startswith(str(self.models.place(key))):
