@@ -18,8 +18,68 @@ from ..bridge import device_of
 MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LIMIT = 64 * 1024  # самое большое сообщение телефона
 PAGE = Path(__file__).with_name("page.html")
-DEFAULTS = {"speed": 1.4, "accel": True, "scroll": 1.0, "natural": True, "tap": True,
-            "haptic": True, "buttons": True, "three": True, "pinch": True}
+DEFAULTS = {"speed": 1.4, "accel": True, "scroll": 1.0, "natural": True,
+            "haptic": True, "three": True, "pinch": True}
+
+
+class Glide:
+    """Телефон присылает движение порциями ~60 раз в секунду, да ещё неровно из-за Wi-Fi.
+    Раздаём каждую порцию мелкими шагами 250 раз в секунду: курсор идёт плавно.
+    Первый шаг — сразу, остаток расходится за несколько тактов (~12 мс)."""
+    STEP = .004
+
+    def __init__(self, move):
+        self.move = move
+        self.left = [0.0, 0.0]
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.closed = False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def push(self, dx, dy):
+        with self.lock:
+            self.left[0] += dx
+            self.left[1] += dy
+            self._step()
+        self.wake.set()
+
+    def _step(self):
+        x, y = self.left
+        if abs(x) > 4 or abs(y) > 4:  # мелкое делить незачем
+            x, y = x * .45, y * .45
+        if x or y:
+            self.left[0] -= x
+            self.left[1] -= y
+            self.move(x, y)
+
+    def flush(self):
+        """Перед нажатием: курсор должен уже стоять там, куда его вели."""
+        with self.lock:
+            x, y = self.left
+            self.left = [0.0, 0.0]
+            if x or y:
+                self.move(x, y)
+
+    def clear(self):
+        with self.lock:
+            self.left = [0.0, 0.0]
+
+    def close(self):
+        self.closed = True
+        self.wake.set()
+        self.thread.join(1)
+
+    def run(self):
+        while not self.closed:
+            self.wake.wait()
+            self.wake.clear()
+            while not self.closed:
+                time.sleep(self.STEP)
+                with self.lock:
+                    if not any(self.left):
+                        break
+                    self._step()
 
 
 def clean_settings(value, base=DEFAULTS):
@@ -106,6 +166,7 @@ class Hub:
         self.asking = None
         self.used = time.monotonic()
         self.changed = 0  # растёт, когда телефон поменял настройки
+        self.glide = Glide(lambda x, y: self.mouse.move(x, y))
         self.server = _Server((host, port), _Handler)
         self.server.hub = self
         self.port = self.server.server_address[1]
@@ -145,6 +206,7 @@ class Hub:
                     client.send({"t": "off"})
                     client.drop()
             self.active = self.asking = None
+        self.glide.close()
         self.mouse.release()
         self.server.shutdown()
         self.server.server_close()
@@ -152,6 +214,7 @@ class Hub:
     # --- из соединения ----------------------------------------------------------------
     def _take(self, client):
         if self.active and self.active is not client:
+            self.glide.clear()
             self.mouse.release()
             self.active.send({"t": "busy"})
             self.active.drop()
@@ -173,6 +236,7 @@ class Hub:
         with self.lock:
             if client is self.active:
                 self.active = None
+                self.glide.clear()
                 self.mouse.release()
             if client is self.asking:
                 self.asking = None
@@ -184,8 +248,10 @@ class Hub:
         self.used = time.monotonic()
         mouse = self.mouse
         if kind == "m":
-            mouse.move(number(message.get("x")), number(message.get("y")))
-        elif kind == "s":
+            self.glide.push(number(message.get("x")), number(message.get("y")))
+            return
+        self.glide.flush()
+        if kind == "s":
             mouse.scroll(number(message.get("x")), number(message.get("y")))
         elif kind == "c":
             if message.get("b") in ("left", "right", "middle"):

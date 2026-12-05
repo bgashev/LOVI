@@ -1,9 +1,10 @@
 """LOVI Торрент: добавить .torrent или magnet, следить за загрузкой, управлять."""
 import os
 import threading
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
                                QInputDialog, QLineEdit, QMenu, QMessageBox, QScrollArea,
@@ -22,6 +23,7 @@ ICONS.update({
     "speed": '<path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/>',
 })
 ROW = 66
+BUSY = ("search", "meta", "wait", "check", "load")  # стадии, где полоса живая
 
 
 def eta(seconds):
@@ -103,9 +105,26 @@ class Rows(QWidget):
         self.items, self.current, self.shown = [], "", {}
         self.note = ""
         self.setAccessibleName("Загрузки")
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.update)
+
+    def animate(self):
+        """Таймер крутится, только пока что-то происходит и список на экране."""
+        wanted = self.isVisible() and any(i.stage in BUSY for i in self.items)
+        if wanted and not self.clock.isActive():
+            self.clock.start(40)
+        elif not wanted:
+            self.clock.stop()
+
+    def showEvent(self, _):
+        self.animate()
+
+    def hideEvent(self, _):
+        self.clock.stop()
 
     def set(self, items):
         self.items = items
+        self.animate()
         self.setMinimumHeight(max(1, len(items) * ROW))
         self.update()
 
@@ -149,10 +168,12 @@ class Rows(QWidget):
                        p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, room))
             p.setFont(font(11, False))
             p.setPen(QColor(T["bad" if item.error else "mu"]))
-            parts = [item.error or item.state]
+            parts = [item.error or item.label]
+            if item.stage in ("search", "meta", "wait", "check"):
+                parts[0] += "." * (int(time.monotonic() * 2.5) % 4)
             if item.has_info:
                 parts.append(f"{weight(item.done)} из {weight(item.size)}")
-            if not (item.paused or item.queued):
+            if not (item.paused or item.queued or item.stage in ("search", "check")):
                 parts.append(f"пиры {item.peers}, сиды {item.seeds}")
             p.drawText(QRectF(box.left() + 16, box.top() + 28, room, 16),
                        Qt.AlignLeft | Qt.AlignVCenter, "  ·  ".join(parts))
@@ -165,8 +186,9 @@ class Rows(QWidget):
             p.drawRoundedRect(track, 2, 2)
             p.setBrush(QColor(T["mu" if item.paused or item.queued else
                                 "ok" if item.finished else "ac"]))
-            p.drawRoundedRect(QRectF(track.left(), track.top(), max(4, track.width() * shown), 4),
-                              2, 2)
+            filled = QRectF(track.left(), track.top(), max(4, track.width() * shown), 4)
+            p.drawRoundedRect(filled, 2, 2)
+            self.paint_stage(p, item.stage, track, filled)
             right = QRectF(box.right() - side - 16, box.top() + 8, side, 20)
             p.setPen(QColor(T["fg"]))
             p.setFont(font(13))
@@ -178,6 +200,41 @@ class Rows(QWidget):
                      f"↓ {weight(item.down)}/с  {eta(item.eta)}")
             p.drawText(right.translated(0, 20), Qt.AlignRight | Qt.AlignVCenter,
                        "" if item.paused or item.queued else speed)
+
+
+    def paint_stage(self, p, stage, track, filled):
+        """Ищу — бегунок ходит туда-сюда; жду — полоса дышит; качаю — по скачанному бежит блик;
+        проверяю — луч проходит всю дорожку слева направо."""
+        if stage not in BUSY:
+            return
+        now = time.monotonic()
+        glow = QColor(T["ac"])
+        p.save()
+        p.setPen(Qt.NoPen)
+        if stage in ("search", "meta", "check"):
+            share = (now * .6) % 1 if stage == "check" else 1 - abs((now * .8) % 2 - 1)
+            wide = track.width() * .16
+            left = track.left() + (track.width() - wide) * share
+            fade = QLinearGradient(left, 0, left + wide, 0)
+            for stop, alpha in ((0, 0), (.5, 255), (1, 0)):
+                glow.setAlpha(alpha)
+                fade.setColorAt(stop, glow)
+            p.setBrush(fade)
+            p.drawRoundedRect(QRectF(left, track.top(), wide, 4), 2, 2)
+        elif stage == "wait":
+            glow.setAlpha(int(30 + 90 * (1 - abs((now * .9) % 2 - 1))))
+            p.setBrush(glow)
+            p.drawRoundedRect(track, 2, 2)
+        else:
+            clip = QPainterPath()
+            clip.addRoundedRect(filled, 2, 2)
+            p.setClipPath(clip)
+            x = filled.left() - 70 + (now * 220) % (filled.width() + 140)
+            light = QLinearGradient(x, 0, x + 70, 0)
+            for stop, alpha in ((0, 0), (.5, 170), (1, 0)):
+                light.setColorAt(stop, QColor(255, 255, 255, alpha))
+            p.fillRect(QRectF(x, filled.top(), 70, 4), light)
+        p.restore()
 
 
 class AddDialog(QDialog):
