@@ -22,6 +22,8 @@ from ..widgets import T, button
 from . import catalog, engine, lens, media, parts, plaque, skills, store
 from . import ears, hear
 from .ask import Card
+from .bridgecard import BridgeCard
+from . import forms
 from .dropfx import DropField
 from .sky import Sky
 from .swarm import Swarm
@@ -280,6 +282,13 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "bridge":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
+                box.addWidget(BridgeCard(page.box.host, made.get("files", []),
+                                         made.pop("fresh", False)))
             elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made)
                 box.addWidget(self.plaque)
@@ -1364,7 +1373,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return found
         return []
 
-    def run_steps(self, question, steps, asked=True):
+    def run_steps(self, question, steps, asked=True, using=None):
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
@@ -1372,6 +1381,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             attached = self.paths + self.loose
         else:
             attached = self.chat["messages"][-1].get("paths", [])
+        if using is not None:  # файлы, для которых спрашивала плашка
+            attached = using
         earlier = self.earlier_files()
         if asked:
             if not self.chat["messages"]:
@@ -1389,9 +1400,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if key in skills.SKILLS or key == "open_tool"]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
+                 for key, args in steps]
+        steps = [step for step, mine in zip(steps, phone) if not mine]
+        if any(phone) and not steps:
+            return self.bridge_here(attached or earlier)
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
+        found = self.wants_form(steps, (attached, earlier))
+        if found:
+            return self.offer("form", steps[0][1], form=found[0], tool=steps[0][0], files=found[1],
+                              phone=any(phone))
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -1415,7 +1435,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.open_place(args, attached or earlier)
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
                    "notes": made["notes"]}
-        self.task = {"made": made, "began": time.monotonic()}
+        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone)}
         self.idle.stop()
 
         def job(progress, cancelled):
@@ -1467,8 +1487,33 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return "qr"
         return ""
 
-    def offer(self, ask, args):
-        made = {"kind": "ask", "ask": ask, "args": dict(args)}
+    def wants_form(self, steps, pools):
+        """(описание плашки, файлы), если настройки инструмента не названы."""
+        if len(steps) != 1 or steps[0][0] not in skills.SKILLS:
+            return None
+        key, args = steps[0]
+        if args.pop("chosen", False):
+            return None
+        files = skills.inputs(key, pools) if skills.SKILLS[key].need_files else []
+        said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                     if m["role"] == "user"), "")
+        found = forms.form(key, args, files, said)
+        return (found, files) if found else None
+
+    def bridge_here(self, files):
+        made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
+        names = ", ".join(map(os.path.basename, made["files"]))
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(открыт «Мост» с телефоном в чате. {names})"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def offer(self, ask, args, **extra):
+        made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
         self.chat["messages"].append({"role": "assistant", "media": made,
                                       "content": "(жду выбора настроек в плашке)"})
         self.place(Message("assistant", made=made, page=self))
@@ -1517,6 +1562,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         message.deleteLater()
         if made["ask"] == "qr":
             return self.run_steps("", [("make_qr", args)], asked=False)
+        if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
+            key = made["tool"]
+            filled = dict(forms.apply(key, made["args"], args), chosen=True)
+            steps = [(key, filled)] + ([("to_phone", {})] if made.get("phone") else [])
+            return self.run_steps("", steps, asked=False, using=made["files"])
         args.setdefault("quality", "best")  # разобрать не вышло — качаем как есть
         self.run_steps("", [("download", args)], asked=False)
 
@@ -1560,6 +1610,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not stopped and not error:
             stats.track("tool.llm")
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
+        if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
+            self.bridge_here(made["files"])
         self.idle.start(IDLE * 1000)
 
     # --- картинка, видео, голос --------------------------------------------------------

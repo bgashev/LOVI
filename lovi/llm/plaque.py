@@ -1,31 +1,41 @@
 """Плашка в разговоре: чем сейчас занят инструмент и какие файлы получились."""
 import os
+import time
 
-from PySide6.QtCore import QRectF, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainter
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..widgets import T, button
+from . import dots
 
 MARKS = {"run": "●", "done": "✓", "fail": "✕", "stop": "■"}
 
 
-class Line(QWidget):
-    """Тонкая полоска хода."""
+class Field(QWidget):
+    """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
 
     def __init__(self):
         super().__init__()
         self.value = 0.0
-        self.setFixedHeight(3)
+        self.born = time.monotonic()
+        self.setFixedHeight(104)
+        self.clock = QTimer(self)
+        self.clock.setInterval(33)
+        self.clock.timeout.connect(self.update)
+
+    def showEvent(self, event):
+        self.clock.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["line"]))
-        p.drawRoundedRect(QRectF(self.rect()), 1.5, 1.5)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(0, 0, self.width() * self.value, self.height()), 1.5, 1.5)
+        dots.paint(p, QRectF(self.rect()), self.value, time.monotonic() - self.born)
 
 
 class Plaque(QFrame):
@@ -47,7 +57,7 @@ class Plaque(QFrame):
         head.addStretch()
         head.addWidget(self.state)
         box.addLayout(head)
-        self.line = Line()
+        self.line = Field()
         box.addWidget(self.line)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(2)

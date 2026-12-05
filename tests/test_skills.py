@@ -15,7 +15,7 @@ from PIL import Image  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from lovi import toolwork  # noqa: E402
-from lovi.llm import engine, skills  # noqa: E402
+from lovi.llm import engine, forms, skills  # noqa: E402
 
 
 class Understand(unittest.TestCase):
@@ -192,6 +192,28 @@ class Chat(unittest.TestCase):
                 # следующая просьба без файла берёт только что сделанный
                 self.assertEqual(chat.earlier_files(), made["files"])
                 chat.show_chat()
+
+
+class Settings(unittest.TestCase):
+    def test_words(self):
+        files = ["a.wav"]
+        self.assertEqual(skills.understand("выровняй громкость и убери тишину", files),
+                         [("sound", {"normalize": True, "silence": True})])
+        self.assertEqual(skills.understand("обработай звук", files), [("sound", {})])
+        self.assertEqual(skills.understand("переверни порядок страниц", ["d.pdf"]),
+                         [("pdf_pages", {"reverse": True})])
+        self.assertEqual(skills.understand("удали страницы 2 и 4", ["d.pdf"]),
+                         [("pdf_pages", {"delete": "2,4"})])
+        self.assertEqual([k for k, _ in skills.understand("сожми и отправь на телефон", ["p.jpg"])],
+                         ["compress", "to_phone"])
+
+    def test_card_only_when_unsaid(self):
+        self.assertIsNone(forms.form("sound", {"normalize": True}, ["a.wav"], ""))
+        self.assertIsNone(forms.form("compress", {"target_mb": 8}, ["p.jpg"], ""))
+        self.assertIsNotNone(forms.form("convert", {}, ["p.jpg"], "конвертируй"))
+        self.assertEqual(forms.apply("sound", {}, {"ops": ["mono", "fade_out"], "speed": "",
+                                                  "volume": "2", "format": ""}),
+                         {"mono": True, "fade_out": 3, "volume": "2"})
 
 
 if __name__ == "__main__":

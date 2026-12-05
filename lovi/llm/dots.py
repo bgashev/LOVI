@@ -26,7 +26,8 @@ def paint(p, rect, share, t, caption=""):
     p.setPen(QPen(QColor(T["line"]), 1))
     p.setBrush(card)
     p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 16, 16)
-    wide, high = rect.width(), rect.height() - FOOT
+    foot = FOOT if caption else 0
+    wide, high = rect.width(), rect.height() - foot
     columns, rows = int((wide - 14) // STEP), int((high - 10) // STEP)
     left = rect.left() + (wide - (columns - 1) * STEP) / 2
     top = rect.top() + (high - (rows - 1) * STEP) / 2 + 2

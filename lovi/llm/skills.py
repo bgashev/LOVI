@@ -143,12 +143,26 @@ def convert_files(files, args, say, cancelled, ctx):
             raise toolwork.Failed(outcome.error)
         return list(outcome.outputs)
 
+    def options(kind):
+        """Настройки, названные словами или выбранные в плашке."""
+        if fmt == "PDF":
+            found = {name: args.get(name) for name in ("page", "margin")}
+        elif kind == "aud" or fmt in ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS"):
+            found = {"bitrate": str(args.get("bitrate") or "")}
+        else:
+            found = {name: str(args.get(name) or "") for name in ("quality", "size")}
+            if found["quality"] not in ("max", "great", "light"):
+                found.pop("quality")
+        return {name: value for name, value in found.items() if value}
+
     kinds = [check(path) for path in files]
     if fmt == "PDF":  # все картинки в один документ
-        job = convert.Job(list(files), kinds[0], fmt, ctx["folder"], toolwork._stem(files[0]))
+        job = convert.Job(list(files), kinds[0], fmt, ctx["folder"], toolwork._stem(files[0]),
+                          options(kinds[0]))
         return finish(convert.convert(job, lambda v: say(v, "Собираю PDF"), cancelled))
     return _each(files, say, lambda path, part: finish(convert.convert(
-        convert.Job([path], convert.kind_of(path), fmt, ctx["folder"], toolwork._stem(path)),
+        convert.Job([path], convert.kind_of(path), fmt, ctx["folder"], toolwork._stem(path),
+                    options(convert.kind_of(path))),
         lambda v: part(v, f"Конвертирую в {fmt}"), cancelled)))
 
 
@@ -181,6 +195,62 @@ def trim(files, args, say, cancelled, ctx):
                              cancelled=cancelled)
 
     return _each(files, say, one)
+
+
+def process_audio(files, args, say, cancelled, ctx):
+    """Всё, что умеет «Обрезать звук»: громкость, тишина, плавные края, скорость, моно."""
+    def one(path, part):
+        part(0.0, "Читаю звук")
+        info = toolwork.media_info(path)
+        length = info["duration"]
+        a, b = 0.0, length
+        if args.get("silence"):
+            peaks = toolwork.waveform(path, length, 600, cancelled, absolute=True)
+            a, b = toolwork.quiet_edges(peaks, length, a, b)
+        number = lambda name, usual, low, high: max(low, min(high, float(args.get(name) or usual)))
+        edit = {"a": a, "b": b, "cut": False, "norm": bool(args.get("normalize")),
+                "mono": bool(args.get("mono")), "fi": number("fade_in", 0, 0, 10),
+                "fo": number("fade_out", 0, 0, 10), "vol": number("volume", 1, .1, 4),
+                "speed": number("speed", 1, .5, 2)}
+        own = os.path.splitext(path)[1].lower().lstrip(".")
+        form = str(args.get("format") or own).lower()
+        if form not in ("mp3", "wav", "m4a", "flac", "ogg", "opus"):
+            form = "mp3"
+        return toolwork.export_edit(path, edit, form, ctx["folder"],
+                                    lambda v: part(v, "Обрабатываю звук"), cancelled)
+
+    return _each(files, say, one)
+
+
+def pdf_pages(files, args, say, cancelled, ctx):
+    """Убрать листы или переставить их."""
+    def one(path, part):
+        total = toolwork.page_count(path)
+
+        def numbers(text):
+            return [n for group in toolwork.parse_ranges(str(text), total) for n in group]
+
+        edge = args.get("drop")
+        delete = {0} if edge == "first" else {total - 1} if edge == "last" else \
+            set(numbers(args["delete"])) if args.get("delete") else set()
+        if args.get("order"):
+            order = numbers(args["order"])
+            order += [n for n in range(total) if n not in order]
+        else:
+            order = list(range(total))[::-1 if args.get("reverse") else 1]
+        pages = [(path, n, 0) for n in order if n not in delete]
+        if not pages:
+            raise toolwork.Failed("так не останется ни одной страницы")
+        if pages == [(path, n, 0) for n in range(total)]:
+            raise toolwork.Failed("не понял, что поменять в страницах")
+        return toolwork.build_pdf(pages, ctx["folder"], toolwork._stem(path) + " — страницы",
+                                  lambda v: part(v, "Переставляю"), cancelled)
+
+    return _each(files, say, one)
+
+
+def to_phone(files, args, say, cancelled, ctx):
+    raise toolwork.Failed("мост открывается плашкой в чате")  # page.py перехватывает раньше
 
 
 def vectorize_picture(files, args, say, cancelled, ctx):
@@ -224,7 +294,13 @@ def pdf_split(files, args, say, cancelled, ctx):
     path = files[0]
     total = toolwork.page_count(path)
     wanted = str(args.get("pages") or "").strip()
-    groups = toolwork.parse_ranges(wanted, total) if wanted else [[n] for n in range(total)]
+    if args.get("mode") == "half" and total > 1:
+        middle = (total + 1) // 2
+        groups = [list(range(middle)), list(range(middle, total))]
+    elif args.get("mode") == "first" and total > 1:
+        groups = [[0], list(range(1, total))]
+    else:
+        groups = toolwork.parse_ranges(wanted, total) if wanted else [[n] for n in range(total)]
     return toolwork.split_pdf(path, groups, ctx["folder"], lambda v: say(v, "Разделяю"), cancelled)
 
 
@@ -401,6 +477,17 @@ SKILLS = {skill.key: skill for skill in (
            "target_mb": _number("уложиться в столько мегабайт")}),
     Skill("trim", "Обрезаю", AUDIO + VIDEO, trim, "Вырезать кусок звука или видео",
           {"start": _number("начало, секунды"), "end": _number("конец, секунды")}),
+    Skill("sound", "Обрабатываю звук", AUDIO, process_audio,
+          "Обработать звук: выровнять громкость, убрать тишину по краям, плавные края, скорость, моно",
+          {"normalize": {"type": "boolean"}, "silence": {"type": "boolean"},
+           "mono": {"type": "boolean"}, "fade_in": _number("секунды"),
+           "fade_out": _number("секунды"), "volume": _number("во сколько раз громче, 1 — как было"),
+           "speed": _number("от 0.5 до 2"), "format": _text("формат", "mp3", "wav", "m4a", "flac")}),
+    Skill("pdf_pages", "Меняю страницы", PDF, pdf_pages, "Удалить или переставить страницы PDF",
+          {"delete": _text("какие убрать, например 2, 4-6"), "order": _text("новый порядок: 3,1,2"),
+           "reverse": {"type": "boolean"}}),
+    Skill("to_phone", "Мост с телефоном", ANY, to_phone,
+          "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
     Skill("vectorize", "Перевожу в вектор", PHOTO, vectorize_picture,
           "Перевести растровую картинку в вектор SVG или PDF",
           {"format": _text("формат", "svg", "pdf", "both")}),
@@ -473,7 +560,45 @@ def _convert_args(text):
         name = russian.get(word, word.upper())
         if name in names:
             return {"format": name}
-    return None
+    # формат не назван, но просят явно переделать: спросит плашка
+    return {} if re.search(r"(конверт|переделай|преобразуй)", text) else None
+
+
+def _sound_args(text):
+    found = {}
+    if re.search(r"нормализ|выровня\w*[^.]{0,12}(громк|звук|уров)", text):
+        found["normalize"] = True
+    if re.search(r"(убер|убрать|обреж|срежь|вырежь)\w*[^.]{0,16}тишин|без тишины", text):
+        found["silence"] = True
+    if re.search(r"\bмоно\b", text):
+        found["mono"] = True
+    if re.search(r"плавн\w+[^.]{0,16}(вход|начал|старт|кра[яй])|fade ?in", text):
+        found["fade_in"] = 2
+    if re.search(r"плавн\w+[^.]{0,24}(выход|конец|конц|кра[яй])|затухани|fade ?out", text):
+        found["fade_out"] = 3
+    times = re.search(r"в\s*(\d(?:[.,]\d+)?)\s*раз", text)
+    if re.search(r"ускор|быстрее", text):
+        found["speed"] = float(times[1].replace(",", ".")) if times else 1.15
+    elif re.search(r"замедл|медленнее", text):
+        found["speed"] = 1 / float(times[1].replace(",", ".")) if times else .9
+    if re.search(r"громче", text):
+        found["volume"] = 1.41
+    elif re.search(r"\bтише\b", text):
+        found["volume"] = .71
+    return found
+
+
+def _pages_args(text):
+    if re.search(r"\bоткрой", text):
+        return None  # просят сам инструмент
+    if re.search(r"обратн|(перевер|развер)\w*[^.]{0,12}порядок", text):
+        return {"reverse": True}
+    numbers = re.search(r"(?:страниц\w*|лист\w*|порядке)\s*((?:\d+(?:\s*[-–]\s*\d+)?(?:\s*(?:,|и)\s*|\s+)?)+)",
+                        text)
+    if not numbers:
+        return {}
+    listed = re.sub(r"\s*(?:и|,)\s*|\s+(?=\d)", ",", numbers[1].strip(" ,"))
+    return {"delete": listed} if re.search(r"(удали|убери|выкинь)", text) else {"order": listed}
 
 
 def _compress_args(text):
@@ -514,6 +639,12 @@ RULES = (
                   r"(раздели|разрежь|разбей)\w*(?=\s*$)|(достань|вытащи)\w*[^.]{0,12}(лист|страниц))",
      lambda t: {"pages": m[1].strip(" ,")} if (m := re.search(r"(?:лист\w*|страниц\w*|стр\.?)\s*"
                                                          r"([\d\s,\-–]+)", t)) else {}),
+    ("pdf_pages", r"((удали|убери|выкинь)\w*[^.]{0,12}(страниц|лист(?!в))\w*|"
+                  r"(перевер|развер)\w*[^.]{0,12}порядок|в обратном порядке|"
+                  r"(поставь|переставь|расставь)\w*[^.]{0,20}(страниц|лист|порядк)\w*|порядок страниц)",
+     _pages_args),
+    ("sound", r"(нормализ|выровня\w*[^.]{0,12}(громк|звук|уров)|тишин|\bмоно\b|плавн\w+[^.]{0,16}(вход|выход|начал|конец|конц|кра)|"
+              r"затухани|громче|\bтише\b|ускор|замедл|(обработай|улучши|почисти)\w*[^.]{0,12}звук)", _sound_args),
     ("pdf_rotate", r"(поверн|переверн)\w*",
      lambda t: {"degrees": int(m[1])} if (m := re.search(r"\b(90|180|270)\b", t)) else {}),
     ("analyze_audio", r"(тональност|аккорд|темп\b|bpm|бпм|проанализируй|разбери (трек|песню))",
@@ -524,6 +655,8 @@ RULES = (
      lambda t: {"password": m[1]} if (m := re.search(r"пароль\s+(\S+)", t)) else {}),
     ("pack", r"(запакуй|заархивируй|в архив|в zip|в зип)", lambda t: {"format": "7z"} if "7z" in t else {}),
     ("convert", r"(конверт|переделай|переведи в|сделай из|сохрани как|преобразуй|формат)", _convert_args),
+    ("to_phone", r"((отправ|скинь|перекинь|передай|кинь)\w*[^.]{0,20}на телефон|на телефон\w* (отправ|скинь|перекинь)\w*)",
+     lambda t: {}),
 )
 OPENERS = (
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),

@@ -1,4 +1,4 @@
-"""Плашка выбора в разговоре: качество и формат загрузки или один из трёх стилей QR-кода."""
+"""Плашка выбора в разговоре: загрузка, стили QR-кода и настройки любого инструмента."""
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -39,6 +39,9 @@ class Card(QWidget):
         self.thumbs = {}     # где сейчас бегунок каждой группы
         self.hover = None
         self.choices = []    # [(ключ качества, надпись, вес)]
+        self.form = made.get("form") or {}
+        for number, line in enumerate(self.form.get("rows", [])):
+            self.picks[f"row{number}"] = set(line["pick"]) if line["many"] else line["pick"]
         self.setMouseTracking(True)
         self.setCursor(Qt.ArrowCursor)
         self.setAccessibleName("Выбор настроек")
@@ -49,7 +52,8 @@ class Card(QWidget):
                 self.codes = [qrstyle.render(text, key, 360) for key, _, _ in qrstyle.STYLES]
             except ValueError:  # столько в один код не помещается
                 self.codes, self.problem = [], "Текст слишком длинный для QR-кода"
-        self.tall = 268 if self.kind == "qr" else 214
+        self.tall = 268 if self.kind == "qr" else \
+            124 + 46 * len(self.form["rows"]) if self.kind == "form" else 214
         self.setFixedSize(WIDE + SHADOW * 2, self.tall + SHADOW * 2)
         self.clock = QTimer(self)
         self.clock.setInterval(16)
@@ -71,6 +75,13 @@ class Card(QWidget):
 
     def result(self):
         args = dict(self.args)
+        if self.kind == "form":  # только сам выбор, в настройки его переводит forms.apply
+            chosen = {}
+            for number, line in enumerate(self.form["rows"]):
+                pick = self.picks[f"row{number}"]
+                chosen[line["key"]] = [line["options"][i][0] for i in sorted(pick)] \
+                    if line["many"] else line["options"][pick][0]
+            return chosen
         if self.kind == "qr":
             args["style"] = qrstyle.STYLES[self.picks["style"]][0]
             return args
@@ -136,6 +147,13 @@ class Card(QWidget):
             return {"style": [QRectF(box.left() + 14 + i * (wide + 8), box.top() + 14, wide, 188)
                               for i in range(3)]}
         found = {}
+        if self.kind == "form":
+            for number, line in enumerate(self.form["rows"]):
+                area = QRectF(box.left() + 92, box.top() + 66 + 46 * number, WIDE - 106, 36)
+                wide = (area.width() - 6) / len(line["options"])
+                found[f"row{number}"] = [QRectF(area.left() + 3 + i * wide, area.top() + 3, wide, 30)
+                                         for i in range(len(line["options"]))]
+            return found
         for group, count, top in (("quality", len(self.choices), 66), ("format", len(FORMATS), 112)):
             if group == "quality" and (not count or self.picks["format"] > 1):
                 continue
@@ -154,7 +172,19 @@ class Card(QWidget):
     def ready(self):
         if self.kind == "qr":
             return not self.problem
+        if self.kind == "form":  # из нескольких галочек нужна хотя бы одна настройка
+            return any(not line["many"] for line in self.form["rows"]) and self.chose_something()
         return bool(self.info or self.problem)
+
+    def chose_something(self):
+        rows = self.form["rows"]
+        if not any(line["many"] for line in rows):
+            return True
+        for number, line in enumerate(rows):
+            pick = self.picks[f"row{number}"]
+            if pick if line["many"] else line["options"][pick][0]:
+                return True
+        return False
 
     def under(self, point):
         if self.ready() and self.button().contains(point):
@@ -166,6 +196,9 @@ class Card(QWidget):
         return None
 
     def pick(self, group, index):
+        if isinstance(self.picks.get(group), set):  # можно отметить несколько
+            self.picks[group] ^= {index}
+            return self.wake()
         self.picks[group] = index
         if group in self.thumbs:
             self.thumbs[group] = (self.thumbs[group][0], float(index))
@@ -198,11 +231,12 @@ class Card(QWidget):
             self.pick(*found)
 
     def keyPressEvent(self, event):
-        group = "style" if self.kind == "qr" else "quality" if "quality" in self.groups() else "format"
+        group = "row0" if self.kind == "form" else "style" if self.kind == "qr" else "quality" if "quality" in self.groups() else "format"
         rects = self.groups().get(group)
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.go()
-        elif rects and event.key() in (Qt.Key_Left, Qt.Key_Right):
+        elif rects and event.key() in (Qt.Key_Left, Qt.Key_Right) \
+                and not isinstance(self.picks.get(group), set):
             step = 1 if event.key() == Qt.Key_Right else -1
             self.pick(group, (self.picks[group] + step) % len(rects))
         else:
@@ -243,7 +277,7 @@ class Card(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(shown, 26, 26)
         p.setClipPath(clip)
-        (self.paint_qr if self.kind == "qr" else self.paint_download)(p, box)
+        {"qr": self.paint_qr, "form": self.paint_form}.get(self.kind, self.paint_download)(p, box)
         p.end()
 
     def paint_segment(self, p, group, rects, labels):
@@ -275,6 +309,37 @@ class Card(QWidget):
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(rect, 15, 15)
         self.write(p, rect, label, 13, T["on"], True, Qt.AlignHCenter)
+
+    def paint_chips(self, p, group, rects, labels):
+        for i, (rect, label) in enumerate(zip(rects, labels)):
+            on = i in self.picks[group]
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"] if on else T["soft"]))
+            p.drawRoundedRect(rect.adjusted(2, 0, -2, 0), 11, 11)
+            self.write(p, rect, label, 11, T["on"] if on else
+                       T["fg"] if self.hover == (group, i) else T["mu"], True, Qt.AlignHCenter)
+
+    def paint_form(self, p, box):
+        x, y = box.left() + 14, box.top() + 14
+        if self.row(p, 0):
+            self.write(p, QRectF(x + 2, y, WIDE - 32, 20), self.form["title"], 15, T["fg"])
+            self.write(p, QRectF(x + 2, y + 21, WIDE - 32, 18), self.form["sub"], 12, T["mu"], False)
+        groups = self.groups()
+        for number, line in enumerate(self.form["rows"]):
+            if not self.row(p, 1 + number):
+                continue
+            group = f"row{number}"
+            self.write(p, QRectF(x, box.top() + 66 + 46 * number, 76, 36), line["label"], 12,
+                       T["mu"], False)
+            labels = [label for _, label in line["options"]]
+            (self.paint_chips if line["many"] else self.paint_segment)(p, group, groups[group], labels)
+        if self.row(p, 1 + len(self.form["rows"])):
+            self.write(p, QRectF(x, self.button().top(), WIDE - 160, 40),
+                       self.form.get("note", ""), 11, T["mu"], False)
+            if self.ready():
+                self.paint_button(p, self.form["button"])
+            else:
+                self.write(p, self.button(), "Отметь нужное", 12, T["mu"], False, Qt.AlignHCenter)
 
     def paint_download(self, p, box):
         x, y = box.left() + 14, box.top() + 14
