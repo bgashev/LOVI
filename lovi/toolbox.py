@@ -8,8 +8,8 @@ import time
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                            QPixmap, QShortcut)
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
@@ -40,7 +40,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
-         ("upscale", "Увеличить фото", "Без мыла, нейросетью", "tool.upscale"),
+         ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI AI", "Свой чат · ALFA", "tool.llm"),
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · ALFA", "tool.touchpad"),
@@ -2878,7 +2878,7 @@ class Toolbox(QWidget):
             fit = paths if self.page.key in ("llm", "disk") else \
                 [p for p in paths if suits(self.page.key, p)]  # ИИ сам скажет, что не текст
             if fit:
-                if not self.page.work.running:
+                if not self.page.work.running or self.page.key == "llm":
                     self.page.add(fit)
                 else:
                     self.say("Дождись, пока закончу")
@@ -2924,9 +2924,33 @@ class Toolbox(QWidget):
         if text:
             if self.page:
                 self.host.notice(text)
+                self.toast(text)
             else:
                 self.quiet.start(5000)
         self.update()
+
+    def toast(self, text):
+        """Сообщение поверх открытого инструмента: строка главного окна под ним не видна."""
+        page = self.page
+        note = getattr(page, "toast_label", None)
+        if note is None:
+            note = page.toast_label = QLabel(page)
+            note.setWordWrap(True)
+            note.setAlignment(Qt.AlignCenter)
+            note.setAttribute(Qt.WA_TransparentForMouseEvents)
+            note.timer = QTimer(note)
+            note.timer.setSingleShot(True)
+            note.timer.timeout.connect(note.hide)
+        note.setStyleSheet(f"background: {T['fg']}; color: {T['bg']}; border-radius: 16px; "
+                           "padding: 9px 18px; font-size: 13px; font-weight: 700;")
+        note.setText(text)
+        wide = min(520, page.width() - 80)
+        note.setFixedWidth(wide)
+        note.adjustSize()
+        note.move((page.width() - wide) // 2, 112)
+        note.show()
+        note.raise_()
+        note.timer.start(5000)
 
     # --- работа ---
     def working(self):

@@ -1,4 +1,4 @@
-"""«Искра» — анонс будущего инструмента: цветная плитка на витрине и окошко «что будет»."""
+"""«Создай» — анонс будущего инструмента: цветная плитка на витрине и окошко «что будет»."""
 import math
 import random
 import time
@@ -12,8 +12,7 @@ from .toolparts import heading, painter
 from .widgets import T, WINDOW, animate, button, window_shape
 
 HUES = ("#ff5c39", "#ffb02e", "#3ddc97", "#35a7ff", "#a45cff", "#ff5cae")
-INK, LIGHT = "#1d1b18", "#f4f0e9"
-NAME, NOTE = "Искра", "Свой инструмент через AI"
+NAME, NOTE = "Создай", "Свой инструмент через AI"
 POINTS = (
     ("Опиши словами, что нужно", "«Переименуй фото по дате и сожми до 500 КБ»"),
     ("Инструмент соберёт локальная модель", "Из LOVI AI: всё на твоём компьютере"),
@@ -128,7 +127,7 @@ class SparkCard(Ticking, QAbstractButton):
         p.setBrush(rainbow(box.center(), -now * 70))
         p.drawRoundedRect(box, 24, 24)
         inner = box.adjusted(2.5, 2.5, -2.5, -2.5)
-        p.setBrush(QColor(INK))
+        p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(inner, 22, 22)
         clip = QPainterPath()
         clip.addRoundedRect(inner, 22, 22)
@@ -145,23 +144,23 @@ class SparkCard(Ticking, QAbstractButton):
         p.setPen(Qt.NoPen)
         p.setBrush(rainbow(QPointF(), now * 90))
         p.drawPath(sparkle(QPointF(), radius * 1.25))
-        p.setBrush(QColor(LIGHT))
+        p.setBrush(QColor(T["card"]))
         p.drawPath(sparkle(QPointF(), radius * .55))
         p.restore()
         down = box.top() + box.height() * (.66 if small else .61)
-        p.setPen(QColor(LIGHT))
+        p.setPen(QColor(T["fg"]))
         p.setFont(heading(13 if small else 16))
         p.drawText(QRectF(box.left(), down - 1, box.width(), 22), Qt.AlignCenter, NAME)
         if not small:
             p.setFont(font(12, False))
-            p.setPen(QColor(244, 240, 233, 170))
+            p.setPen(QColor(T["mu"]))
             p.drawText(QRectF(box.left(), down + 23, box.width(), 18), Qt.AlignCenter, NOTE)
         chip = QRectF(box.right() - 66, box.top() + 11, 54, 20)
-        p.setPen(QPen(QColor(255, 255, 255, 80), 1))
-        p.setBrush(QColor(255, 255, 255, 30))
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["soft"]))
         p.drawRoundedRect(chip, 10, 10)
         p.setFont(font(9))
-        p.setPen(QColor(LIGHT))
+        p.setPen(QColor(T["fg"]))
         p.drawText(chip, Qt.AlignCenter, "СКОРО")
         if self.hasFocus():
             p.setPen(QPen(QColor(T["ac"]), 2))
@@ -249,25 +248,25 @@ class SparkWindow(Ticking, QWidget):
         head = QRectF(card.left(), card.top(), card.width(), self.HEAD * card.height() / self.HIGH)
         p.save()
         p.setClipPath(shape)
-        p.fillRect(head, QColor(INK))
+        p.fillRect(head, QColor(T["soft"]))
         self.dust.paint(p, head, now)
         line = QLinearGradient(head.bottomLeft(), head.bottomRight())
         for i, hue in enumerate(HUES):
             line.setColorAt(i / (len(HUES) - 1), QColor(hue))
         p.fillRect(QRectF(head.left(), head.bottom() - 4, head.width(), 4), line)
         p.restore()
-        p.setPen(QColor(LIGHT))
+        p.setPen(QColor(T["fg"]))
         p.setFont(heading(30))
         p.drawText(QRectF(card.left() + 28, head.bottom() - 84, 300, 40),
                    Qt.AlignLeft | Qt.AlignVCenter, NAME)
         p.setFont(font(13, False))
-        p.setPen(QColor(244, 240, 233, 190))
+        p.setPen(QColor(T["mu"]))
         p.drawText(QRectF(card.left() + 28, head.bottom() - 42, card.width() - 56, 22),
                    Qt.AlignLeft | Qt.AlignVCenter, "Создай свой инструмент через AI. Скоро.")
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 36))
+        p.setBrush(QColor(T["card"]))
         p.drawEllipse(self.cross())
-        p.setPen(QColor(LIGHT))
+        p.setPen(QColor(T["fg"]))
         p.drawText(self.cross(), Qt.AlignCenter, "✕")
         footer = 72
         row = (card.bottom() - footer - head.bottom() - 14) / len(POINTS)

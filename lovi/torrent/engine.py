@@ -4,6 +4,8 @@
 после перезапуска всё продолжается с того же места. Чужие файлы никогда не запускаются."""
 import json
 import os
+import shutil
+import tempfile
 import time
 
 import libtorrent as lt
@@ -66,6 +68,9 @@ class Item:
         self.sequential = bool(status.flags & lt.torrent_flags.sequential_download)
         self.error = status.errc.message() if status.errc.value() else ""
         self.has_info = status.has_metadata
+        # встала в список без выбора файлов и ждёт его: ничего не качает
+        self.held = bool(status.flags & lt.torrent_flags.upload_mode
+                         and not status.flags & lt.torrent_flags.auto_managed)
         self.folder = status.save_path
         state = str(status.state).rsplit(".", 1)[-1]
         self.state = ("Ошибка" if self.error else "Пауза" if self.paused else
@@ -75,6 +80,10 @@ class Item:
         self.stage = stage_of(state, self.peers, self.down, bool(self.error), self.paused,
                               self.queued, self.finished)
         self.label = stage_text(self.stage, self.progress, self.state)
+        if self.held:
+            self.label = "Выбери, что скачать (двойной клик)" if self.has_info \
+                else "Жду список файлов"
+            self.paused = False
         self.ratio = self.sent / max(1, self.received or self.done)
         left = self.size - self.done
         self.eta = left / self.down if self.down > 512 and left > 0 else None
@@ -152,8 +161,48 @@ class Engine:
         self.session.apply_settings({"download_rate_limit": self.config["down_limit"] * 1024,
                                      "upload_rate_limit": self.config["up_limit"] * 1024})
 
+    # --- заглянуть внутрь magnet до добавления ---
+    def peek(self, link):
+        """Только узнать список файлов: ни одного куска не качаем, в загрузках не показываем."""
+        params = parse(link)
+        params.save_path = tempfile.mkdtemp(prefix="lovi-peek-")
+        params.flags = (params.flags | lt.torrent_flags.upload_mode) \
+            & ~(lt.torrent_flags.auto_managed | lt.torrent_flags.paused)
+        return self.session.add_torrent(params), params.save_path
+
+    @staticmethod
+    def peeked(handle):
+        """(описание раздачи или None, имя, [(путь, размер)], участники)"""
+        status = handle.status()
+        ti = handle.torrent_file()
+        if ti is None:
+            return None, status.name, [], status.num_peers
+        layout = ti.layout()
+        return ti, ti.name(), [(layout.file_path(i), layout.file_size(i))
+                               for i in range(layout.num_files())], status.num_peers
+
+    def unpeek(self, handle, folder):
+        self.session.remove_torrent(handle, lt.session.delete_files)
+        shutil.rmtree(folder, ignore_errors=True)
+
+    def known(self, params):
+        key = _key(params.ti.info_hashes() if params.ti else params.info_hashes)
+        return key if key in self.handles else ""
+
+    def release(self, key, priorities, save_path, paused=False, sequential=False):
+        """Загрузка ждала выбора файлов — выбор сделан."""
+        handle = self.handles[key]
+        handle.prioritize_files(list(priorities))
+        if save_path and os.path.abspath(save_path) != os.path.abspath(handle.status().save_path):
+            os.makedirs(save_path, exist_ok=True)
+            handle.move_storage(save_path)
+        if sequential:
+            handle.set_flags(lt.torrent_flags.sequential_download)
+        handle.unset_flags(lt.torrent_flags.upload_mode)
+        self.pause(key) if paused else self.resume(key)
+
     # --- загрузки ---
-    def add(self, params, save_path, priorities=None, paused=False, sequential=False):
+    def add(self, params, save_path, priorities=None, paused=False, sequential=False, hold=False):
         """Возвращает ключ. Уже добавленный торрент не дублируется."""
         key = _key(params.ti.info_hashes() if params.ti else params.info_hashes)
         if key in self.handles:
@@ -169,6 +218,9 @@ class Engine:
             flags = (flags | lt.torrent_flags.auto_managed) & ~lt.torrent_flags.paused
         if sequential:
             flags |= lt.torrent_flags.sequential_download
+        if hold:  # встаёт в список, но ничего не качает, пока не выберут файлы
+            flags = (flags | lt.torrent_flags.upload_mode) \
+                & ~(lt.torrent_flags.auto_managed | lt.torrent_flags.paused)
         params.flags = flags
         handle = self.session.add_torrent(params)
         self.handles[key] = handle

@@ -533,6 +533,11 @@ class After(QObject):
                     return self.beside(button) if button.isVisible() else None
             page = window.tools.page
             if window.tools.isVisible() and page is not None and page.work.running:
+                if getattr(page, "full", False):  # в шапке большого инструмента, левее кнопок
+                    nav = page.nav_btn
+                    edge = getattr(page, "head_edge", nav.x())
+                    row = nav.y() + nav.height() // 2  # в один ряд с «Разделами»
+                    return page.mapTo(window, QPoint(int(edge), row)), "right"
                 # на месте кнопки «Другой файл»: пока идёт работа, она спрятана
                 return QPoint(window.width() - 28, 75), "right"
             if window.peek:

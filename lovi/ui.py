@@ -3807,6 +3807,11 @@ class Window(QWidget):
                 self.phone_page.drag_enter(len(carried), event.position())
             return
         self.close_peek(back=False)
+        chat, carried = self.chat_page(), local_files(data)
+        if chat and carried:  # в чате LOVI AI свой приём файлов
+            event.acceptProposedAction()
+            chat.drop_fx.enter(carried, chat.mapFrom(self, event.position().toPoint()))
+            return
         if local_files(data):
             if self.state not in ("home", "smart") or self.intro:
                 return
@@ -3822,7 +3827,15 @@ class Window(QWidget):
             event.acceptProposedAction()
             self.hot = True
 
+    def chat_page(self):
+        """Открытый на экране чат LOVI AI или None."""
+        page = self.tools.page
+        return page if page and page.key == "llm" and page.isVisible() else None
+
     def dragMoveEvent(self, event):
+        chat = self.chat_page()
+        if chat:
+            chat.drop_fx.move_to(chat.mapFrom(self, event.position().toPoint()))
         if not self.phone_page.isHidden():
             self.phone_page.drag_move(event.position())
         if self.island.hunting:
@@ -3831,6 +3844,8 @@ class Window(QWidget):
 
     def dragLeaveEvent(self, _):
         self.hot = False
+        if self.chat_page():
+            self.chat_page().drop_fx.leave()
         self.phone_page.drag_leave()
         self.portal.close_()
         self.island.set_hunt(False)
@@ -3842,6 +3857,14 @@ class Window(QWidget):
         if not self.phone_page.isHidden():
             self.phone_page.dropped(event.position())
             self.phone_page.add(files)
+            return event.acceptProposedAction()
+        chat = self.chat_page()
+        if chat and files:
+            stats.track("app.drop")
+            before = len(chat.attached)
+            self.tools.take(files)
+            chat.drop_fx.drop(chat.mapFrom(self, event.position().toPoint()),
+                              len(chat.attached) > before)
             return event.acceptProposedAction()
         if files:
             target = self.island.zone_at(event.position())

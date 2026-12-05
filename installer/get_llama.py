@@ -1,4 +1,5 @@
-"""Положить в сборку движок нейросетей: llama-server из официального выпуска llama.cpp.
+"""Положить в сборку движок нейросетей: llama-server и llama-tts из официального выпуска
+llama.cpp.
 
 Версия закреплена. Запуск: python installer/get_llama.py <папка>"""
 import hashlib
@@ -34,12 +35,15 @@ def main(target):
         root = next((folder for folder, _, files in os.walk(unpacked) if server in files), None)
         if not root:
             raise SystemExit("llama-server not found in the release archive")
+        voice = server.replace("server", "tts")  # клонирование голоса
+        if voice not in os.listdir(root):
+            raise SystemExit(f"{voice} not found in the release archive")
         os.makedirs(target, exist_ok=True)
         for item in sorted(os.listdir(root)):
             path = os.path.join(root, item)
             low = item.lower()
             library = low.endswith((".dll", ".dylib", ".metal")) or low.startswith("license")
-            if item != server and not library:  # остальные программы проекта не нужны
+            if item not in (server, voice) and not library:  # остальные программы проекта не нужны
                 continue
             shutil.copy2(path, os.path.join(target, item), follow_symlinks=False)
         if sys.platform == "win32":  # на чистой Windows этих библиотек может не быть
@@ -47,7 +51,8 @@ def main(target):
             for item in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
                 shutil.copy2(os.path.join(system, item), os.path.join(target, item))
         else:
-            os.chmod(os.path.join(target, server), 0o755)
+            for item in (server, voice):
+                os.chmod(os.path.join(target, item), 0o755)
         print("engine:", ", ".join(sorted(os.listdir(target))).encode("ascii", "replace").decode())
 
 

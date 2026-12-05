@@ -1,5 +1,4 @@
-"""«Увеличение без мыла»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
-import math
+"""«Увеличить изображение»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
 import os
 import time
 
@@ -33,6 +32,12 @@ def tile_count(size, tile):
     return len(upscaler.tiles(wide, min(tile, wide))) * len(upscaler.tiles(high, min(tile, high)))
 
 
+def passes(size, factor, model):
+    """Сколько плиток всего: у ×8 два прохода."""
+    return sum(tile_count(step, upscaler.MODELS[model]["tile"])
+               for step in upscaler.plan(size, factor))
+
+
 def save(picture, path, quality=95):
     ext = os.path.splitext(path)[1].lower()
     part = path + ".part"
@@ -51,14 +56,16 @@ def save(picture, path, quality=95):
 
 
 class UpscalePage(PicturePage):
-    key, title, empty = "upscale", "Увеличить без мыла", "Картинки"
-    invite_text = ("Увеличим без мыла", "Перетащи сюда фото, рисунки или логотипы",
+    key, title, empty = "upscale", "Увеличить изображение", "Картинки"
+    invite_text = ("Увеличим изображение", "Перетащи сюда фото, рисунки или логотипы",
                    "×2 или ×4 нейросетью, прямо на этом компьютере")
 
     def __init__(self, box):
         super().__init__(box)
         self.model = self.setting("model", "photo")
         self.factor = self.setting("factor", 2)
+        if self.factor not in upscaler.FACTORS:
+            self.factor = 2
         self.format = self.setting("format", "same")
         self.probing = False
         self.cards = [Choice(self, key, m["title"], m["note"], self.set_model)
@@ -67,7 +74,8 @@ class UpscalePage(PicturePage):
             self.model = "photo"
         self.group = upscaler.MODELS[self.model].get("group", "base")
         self.groups = [Tile("seg", name, lambda k=k: self.set_group(k)) for k, name in GROUPS]
-        self.factors = [Tile("seg", f"×{n}", lambda n=n: self.set_factor(n)) for n in (2, 4)]
+        self.factors = [Tile("seg", f"×{n}", lambda n=n: self.set_factor(n))
+                        for n in upscaler.FACTORS]
         self.formats = [Tile("seg", name, lambda k=k: self.set_format(k)) for k, name in FORMATS]
         self.probe_btn = Tile("act", "Проба на кусочке", self.probe, "probe")
         self.tracks = []
@@ -122,7 +130,7 @@ class UpscalePage(PicturePage):
             card.update()
         for item, (k, _) in zip(self.groups, GROUPS):
             item.set_on(k == self.group)
-        for item, n in zip(self.factors, (2, 4)):
+        for item, n in zip(self.factors, upscaler.FACTORS):
             item.set_on(n == self.factor)
         for item, (k, _) in zip(self.formats, FORMATS):
             item.set_on(k == self.format)
@@ -130,7 +138,8 @@ class UpscalePage(PicturePage):
         if not self.items:
             self.run_btn.setText("Увеличить")
         elif len(self.items) == 1:
-            self.run_btn.setText(f"Увеличить в {self.factor} раза")
+            times = "раз" if self.factor > 4 else "раза"
+            self.run_btn.setText(f"Увеличить в {self.factor} {times}")
         else:
             self.run_btn.setText(f"Увеличить все ({waiting})" if waiting
                                  else f"Увеличить заново ({len(self.items)})")
@@ -180,7 +189,11 @@ class UpscalePage(PicturePage):
     def layout_panel(self, area):
         x, y, w = area.x(), area.y(), area.width()
         tight = area.height() < 490
-        high, gap = (36, 3) if tight else (54, 6)
+        gap = 3 if tight else 6
+        shown = sum(m.get("group", "base") == self.group for m in upscaler.MODELS.values())
+        # карточки ужимаются так, чтобы всё влезло над кнопками при любом их числе
+        high = max(30, min(36 if tight else 54, (area.height() - (232 if tight else 262)) // shown
+                           - gap))
         self.tracks = []
 
         def segments(items):
@@ -235,7 +248,7 @@ class UpscalePage(PicturePage):
         lines = [f"{wide}×{high}  →  {wide * self.factor}×{high * self.factor}"]
         rate = self.setting("rate_" + self.model, 0)
         if rate:
-            count = tile_count(item["size"], upscaler.MODELS[self.model]["tile"])
+            count = passes(item["size"], self.factor, self.model)
             lines.append(f"примерно {duration(rate * count)}")
         else:
             lines.append("время подскажу после пробы")
@@ -250,7 +263,7 @@ class UpscalePage(PicturePage):
     def timed(self, picture, model, factor, progress, cancelled):
         """Увеличить и заодно узнать, сколько на этом компьютере занимает одна плитка."""
         upscaler.session(model)
-        count = tile_count(picture.size, upscaler.MODELS[model]["tile"])
+        count = passes(picture.size, factor, model)
         started = time.monotonic()
         made = upscaler.upscale(picture, model, factor, progress, cancelled)
         spent = time.monotonic() - started

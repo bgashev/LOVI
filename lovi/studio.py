@@ -1,7 +1,7 @@
 """Основа «больших» инструментов: живут внутри главного окна, без нижней капсулы,
 с кнопкой «Разделы» в шапке и крупными кнопками."""
-from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
 
 from . import toolbox
@@ -101,10 +101,26 @@ class FullPage(toolbox.Page):
         self.dest.hide()
         self.another.hide()
         self.back_btn.setFixedSize(44, 44)
-        self.nav_btn = button("▦  Разделы", "soft", self.sections)
+        self.nav_btn = button("Разделы", "soft", self.sections)
         self.nav_btn.setParent(self)
+        self.nav_icon()
         self.actions = []  # кнопки в шапке справа, левее «Разделов»
         self.setStyleSheet(sheet())
+
+    def nav_icon(self):
+        """Значок «Разделов» в цвет темы."""
+        mark = QPixmap(36, 36)
+        mark.fill(Qt.transparent)
+        p = painter(mark)
+        p.setPen(QPen(QColor(T["fg"]), 3.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        for x, y in ((4, 4), (21, 4), (4, 21)):  # три плитки и плюс: «Разделы»
+            p.drawRoundedRect(QRectF(x, y, 11, 11), 3, 3)
+        for a, b in (((21, 26.5), (32, 26.5)), ((26.5, 21), (26.5, 32))):
+            p.drawLine(QPointF(*a), QPointF(*b))
+        p.end()
+        self.nav_btn.setIcon(QIcon(mark))
+        self.nav_btn.setIconSize(QSize(18, 18))
 
     def sections(self):
         def go(key):
@@ -161,6 +177,7 @@ class FullPage(toolbox.Page):
         self.consent.setGeometry(self.rect())
 
     def retheme(self):
+        self.nav_icon()
         self.setStyleSheet(sheet())
         self.update()
 

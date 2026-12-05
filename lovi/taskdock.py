@@ -5,17 +5,17 @@
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QConicalGradient, QLinearGradient, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
+from .island import COMPRESSOR, CONVERTER, LOADER, REST, TOOLS
 from .parts import font
 from .toolparts import draw_icon, heading, painter
 
 INK, LIGHT, DIM = "#1d1b18", "#f4f0e9", "#9b9388"
 ACCENT, OK = "#ff5c39", "#3ddc97"
-SMALL, WIDE = (196, 52), 372
+SMALL, WIDE = (196, REST[1]), 372  # в покое вровень с капсулой разделов
 HEAD, ROW, MARGIN, PAD = 52, 58, 18, 8
 PATIENCE = .8    # короткие дела не мелькают
 LINGER = 12.0    # столько держится строка «Готово»
@@ -230,7 +230,7 @@ class TaskDock(QWidget):
         self.come += ((1.0 if self.wanted else 0.0) - self.come) * pull
         self.grow += ((1.0 if self.opened else 0.0) - self.grow) * pull
         for row in self.rows.values():
-            row.shown += (row.job.share - row.shown) * (1 - math.exp(-passed * 7))
+            row.shown += (row.job.share - row.shown) * (1 - math.exp(-passed * 3.5))
         if not self.wanted and self.come < .02:
             self.frames.stop()
             self.hide()
@@ -249,7 +249,14 @@ class TaskDock(QWidget):
         toast = 46 if time.monotonic() - self.toast_at < TOAST else 0
         outer = max(wide, 360 if toast else 0)
         total_w, total_h = int(outer + 2 * PAD), int(high + toast + 2 * PAD)
-        x = self.host.width() - MARGIN - int(outer) - PAD
+        right_edge = self.host.width() - MARGIN
+        tools = getattr(self.host, "tools", None)
+        page = getattr(tools, "page", None) if getattr(self.host, "section", None) == TOOLS else None
+        panel = getattr(page, "panel", None)
+        if isinstance(panel, QRect) and panel.width() and getattr(page, "full", False):
+            # справа у инструмента панель с кнопками: островок встаёт левее неё
+            right_edge = page.mapTo(self.host, panel.topLeft()).x() - 8
+        x = right_edge - int(outer) - PAD
         bottom = self.host.height() - MARGIN + PAD
         capsule = getattr(self.host, "island", None)
         if capsule is not None and capsule.isVisible():
@@ -317,15 +324,17 @@ class TaskDock(QWidget):
         self.hits = []
         running = [r for r in rows if r.state == "run"]
         head = QRectF(body.left(), body.top(), body.width(), HEAD)
-        ring = QRectF(head.right() - 44, head.top() + 9, 34, 34)
+        # пилюля ниже шапки списка: в покое всё сидит плотнее и по центру
+        lift = (HEAD - SMALL[1]) / 2 * (1 - max(0.0, min(1.0, self.grow)))
+        ring = QRectF(head.right() - 44, head.top() + 9 - lift, 34, 34)
         self.ring(p, ring, self.total(rows), bool(running))
         p.setPen(QColor(LIGHT))
         p.setFont(heading(13))
-        p.drawText(QRectF(head.left() + 20, head.top() + 8, 160, 20),
+        p.drawText(QRectF(head.left() + 20, head.top() + 8 - lift, 160, 20),
                    Qt.AlignLeft | Qt.AlignVCenter, "Задачи")
         p.setPen(QColor(DIM))
         p.setFont(font(11, False))
-        p.drawText(QRectF(head.left() + 20, head.top() + 27, 160, 16),
+        p.drawText(QRectF(head.left() + 20, head.top() + 27 - lift, 160, 16),
                    Qt.AlignLeft | Qt.AlignVCenter,
                    f"Идёт: {len(running)}" if running else "Всё готово")
         if self.grow > .05:
@@ -354,10 +363,7 @@ class TaskDock(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 34), 4))
         p.drawEllipse(box.adjusted(2, 2, -2, -2))
-        colors = QConicalGradient(box.center(), 90)
-        colors.setColorAt(0, QColor(ACCENT if busy else OK))
-        colors.setColorAt(1, QColor("#ffb02e" if busy else OK))
-        p.setPen(QPen(colors, 4, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(ACCENT if busy else OK), 4, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(box.adjusted(2, 2, -2, -2), 90 * 16, -int(360 * 16 * max(.01, share)))
         p.setPen(QColor(LIGHT))
         p.setFont(font(9))
@@ -393,7 +399,8 @@ class TaskDock(QWidget):
             fill = QRectF(track.left(), track.top(), max(5.0, track.width() * row.shown), 5)
             p.setBrush(QColor(ACCENT))
             p.drawRoundedRect(fill, 2.5, 2.5)
-            x = fill.left() - 60 + (now * 120) % (fill.width() + 120)
+            # блик идёт по кругу за одно и то же время: при росте полоски он не прыгает
+            x = fill.left() - 60 + (now / 1.7 % 1) * (fill.width() + 60)
             shine = QLinearGradient(x, 0, x + 60, 0)
             for at, alpha in ((0, 0), (.5, 140), (1, 0)):
                 shine.setColorAt(at, QColor(255, 255, 255, alpha))
