@@ -3,7 +3,8 @@
 1 «Простой»    — правая держит трезвучия, левая одну басовую ноту.
 2 «Средний»    — аккорды с септимами и обращениями, ритм по разделам, в левой октавы.
 3 «Концертный» — арпеджио в правой, ломаные фигуры 1-5-8-10 в левой, педаль, динамика.
-4 «По записи»  — мелодия, бас и фактура, услышанные нейросетью (record.py).
+4 «По записи»  — мелодия, бас и фактура, услышанные нейросетью (record.py);
+                 «подробно» — все услышанные ноты (detail.py).
 5 «Аккорды»    — левая берёт октаву, правая аккорд; можно повторять по долям и «нажать педаль».
 
 Время внутри такта — в шестнадцатых (доля = 4)."""
@@ -25,6 +26,7 @@ class Note:
     roll: bool = False        # арпеджиато (волнистая черта)
     fermata: bool = False
     velocity: float = .7
+    triplet: bool = False
 
 
 @dataclass
@@ -50,6 +52,7 @@ class Score:
     measures: list
     fixed: int = 0
     hall: bool = False        # «педаль»: звук тянется в большом зале
+    unit: int = BEAT          # во скольких долях времени записана четверть
 
 
 def role(bar_section):
@@ -315,7 +318,7 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=True, pedal=True):
+def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
     """Разбор песни → Score выбранного уровня."""
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
@@ -356,10 +359,16 @@ def arrange(result, level, repeat=True, pedal=True):
         elif level == 5:
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
+    unit = BEAT
     if level == 4:
-        from . import record
-        record.write(out, bars, result.get("heard") or {})
+        from . import detail, record
+        heard = result.get("heard_piano" if net == "piano" else "heard") or {}
+        if full:
+            detail.write(out, bars, heard, result["beats"])
+            unit = detail.TICKS
+        else:
+            record.write(out, bars, heard)
     if out and out[0].pickup:
         for m in out:
             m.number -= 1
-    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal)
+    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit)
