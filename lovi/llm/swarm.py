@@ -91,11 +91,12 @@ class Swarm(QWidget):
 
     kind() — какую фигуру выбрала персона (orbs.KINDS)."""
 
-    def __init__(self, mood=None, kind=None):
+    def __init__(self, mood=None, kind=None, zoom=1.0):
         super().__init__()
+        self.zoom = zoom
         self.mood = mood or (lambda: "idle")
         self.kind = kind or (lambda: "swarm")
-        self.setFixedSize(240, 210)
+        self.setFixedSize(round(240 * zoom), round(210 * zoom))
         self.cloud = Cloud(600)
         self.clock = QTimer(self)
         self.clock.setInterval(33)
@@ -115,7 +116,8 @@ class Swarm(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        centre = QPointF(self.width() / 2, self.height() / 2)
+        p.scale(self.zoom, self.zoom)
+        centre = QPointF(120, 105)
         radius = 72.0
         halo = QRadialGradient(centre, 104)
         near, far = QColor(T["ac"]), QColor(T["ac"])

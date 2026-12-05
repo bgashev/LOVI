@@ -17,7 +17,7 @@ from ..studio import drop_menu
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import hear, lens, media, orbs, persona, voicedock, voices
+from . import hear, lens, media, orbs, parts, persona, voicedock, voices
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -35,22 +35,28 @@ def picture(path):
     return _pictures[path]
 
 
-def face(p, box, item):
-    """Нарисованная аватарка или силуэт по голосу."""
+def face(p, box, item, radius=0):
+    """Нарисованная аватарка или силуэт по голосу: в круге или, с radius, в кадре."""
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
     round_ = QPainterPath()
-    round_.addEllipse(box)
+    if radius:
+        round_.addRoundedRect(box, radius, radius)
+    else:
+        round_.addEllipse(box)
     p.setClipPath(round_, Qt.IntersectClip)
     image = picture(item["avatar"]) if item.get("avatar") else None
     if image is not None and not image.isNull():
-        side = min(image.width(), image.height())
-        top = 0 if image.height() > image.width() else (image.height() - side) / 2
-        p.drawImage(box, image, QRectF((image.width() - side) / 2, top, side, side))
+        ratio = box.width() / box.height()
+        wide = min(image.width(), image.height() * ratio)
+        high = wide / ratio
+        top = 0 if image.height() > image.width() else (image.height() - high) / 2
+        p.drawImage(box, image, QRectF((image.width() - wide) / 2, top, wide, high))
     else:
         p.fillRect(box, QColor("#e9e4db" if not lens.dark() else "#3a3733"))
-        p.translate(box.topLeft())
-        p.scale(box.width() / 100, box.height() / 100)
+        side = max(box.width(), box.height()) if not radius else box.width()
+        p.translate(box.x(), box.bottom() - side)  # силуэт стоит на нижнем краю кадра
+        p.scale(side / 100, side / 100)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#2a2724" if not lens.dark() else "#d8d3ca"))
         if voices.female(item["voice"]):
@@ -73,15 +79,17 @@ def face(p, box, item):
     p.restore()
 
 
-class Face(QWidget):
-    def __init__(self, item, side):
+class Portrait(QWidget):
+    """Кадр аватарки в настройке."""
+
+    def __init__(self, item, wide, high):
         super().__init__()
         self.item = item
-        self.setFixedSize(side, side)
+        self.setFixedSize(wide, high)
 
     def paintEvent(self, _):
         p = QPainter(self)
-        face(p, QRectF(self.rect()), self.item)
+        face(p, QRectF(self.rect()), self.item, 16)
         p.end()
 
 
@@ -462,7 +470,7 @@ class Panel(QWidget):
         outer.setContentsMargins(12, 4, 12, 10)
         outer.addStretch()
         column = QWidget()
-        column.setMaximumWidth(580)
+        column.setMaximumWidth(520)
         outer.addWidget(column, 100)
         outer.addStretch()
         box = QVBoxLayout(column)
@@ -502,6 +510,8 @@ QPushButton#pick {{ background: {T['card']}; color: {T['fg']}; border: 1px solid
   border-radius: 17px; min-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 800; }}
 QPushButton#pick:hover {{ border-color: {T['fg']}; }}
 QPushButton#pick:checked {{ background: {T['fg']}; color: {T['bg']}; border-color: {T['fg']}; }}
+QPushButton#go, QPushButton#soft {{ min-height: 34px; border-radius: 17px; font-size: 13px;
+  font-weight: 800; padding: 0 18px; }}
 QPushButton#drop {{ background: transparent; color: {T['mu']}; border: 1px dashed {T['mu']};
   border-radius: 16px; min-height: 58px; font-size: 12px; font-weight: 700; }}
 QPushButton#drop:hover {{ color: {T['fg']}; border-color: {T['fg']}; }}
@@ -647,7 +657,8 @@ class Wizard(Panel):
     def __init__(self, host):
         super().__init__(host)
         self.key, self.step, self.new, self.reached = "", 0, False, 4
-        self.note = None
+        self.note = self.canvas = None
+        self.reveal = ""  # только что нарисованная: проявить её в кадре
         self.setAcceptDrops(True)
 
     @property
@@ -684,7 +695,7 @@ class Wizard(Panel):
         if item is None:
             return self.hide()
         column = self.fresh()
-        self.note = None
+        self.note = self.canvas = None
         self.title.setText(item["name"])
         bar = StepBar(self.step, self.reached)
         bar.picked.connect(self.go)
@@ -746,47 +757,59 @@ class Wizard(Panel):
 
     # 2. аватарка
     def avatar_step(self, column, item):
-        column.addWidget(Face(item, 128), 0, Qt.AlignHCenter)
-        column.addWidget(label("СТИЛЬ"))
-        column.addLayout(row_of(pick("Чернила", item["look"] == "ink", lambda: self.look("ink")),
-                                pick("Реализм", item["look"] == "photo",
-                                     lambda: self.look("photo"))))
-        column.addWidget(label("Векторный рисунок тушью с коралловым акцентом." if item["look"] == "ink"
-                               else "Реалистичный взрослый, как фото на документы 3×4.",
-                               "muted", True))
-        column.addWidget(label("КОГО НАРИСОВАТЬ"))
+        wide, high = 144, 180
+        drawing = self.host.art.running and self.host.art_for[0] == item["id"]
+        reveal, self.reveal = self.reveal, ""
+        frame = QWidget()
+        frame.setFixedHeight(high)  # ровно по кадру: без дыры под подписями
+        top = QHBoxLayout(frame)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(18)
+        if drawing or reveal:  # та же «проявка», что у картинок в чате
+            self.canvas = parts.Develop(wide, high)
+            if drawing:
+                self.canvas.progress(self.host.art.share)
+                self.canvas.start()
+            else:
+                self.canvas.finish(QImage(reveal))
+            top.addWidget(self.canvas, 0, Qt.AlignTop)
+        else:
+            top.addWidget(Portrait(item, wide, high), 0, Qt.AlignTop)
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.addWidget(label("КОГО НАРИСОВАТЬ"))
         wish = QLineEdit(item["prompt"])
         wish.setObjectName("field")
-        wish.setPlaceholderText("Например: пианистка в очках, тёмные волосы")
+        wish.setPlaceholderText("Пианистка в очках, тёмные волосы")
         wish.setMaxLength(200)
         wish.textChanged.connect(lambda text: self.put("prompt", text))
         wish.returnPressed.connect(self.draw)
-        column.addWidget(wish)
-        drawing = self.host.art.running
-        draw = button("Остановить" if drawing else "Нарисовать", "go",
-                      self.host.art.cancel if drawing else self.draw)
-        row = row_of(draw)
+        side.addWidget(wish)
+        side.addWidget(label("Реалистичный портрет, как фото на документы 3×4.", "muted", True))
+        row = row_of(button("Остановить" if drawing else "Нарисовать", "go",
+                            self.host.art.cancel if drawing else self.draw))
         if item["avatar"] and not drawing:
-            row.insertWidget(1, button("Вернуть силуэт", "mini", lambda: self.silhouette()))
-        column.addLayout(row)
-        self.note = label("Рисую…" if drawing else
-                          "Шаг можно пропустить: останется силуэт по голосу.", "muted", True)
-        column.addWidget(self.note)
+            row.insertWidget(1, button("Вернуть силуэт", "mini", self.silhouette))
+        side.addLayout(row)
+        self.note = label("Рисую…" if drawing else "Можно пропустить: останется силуэт по голосу.",
+                          "muted", True)
+        side.addWidget(self.note)
+        side.addStretch()
+        top.addLayout(side, 1)
+        column.addWidget(frame)
+        column.addSpacing(6)
         column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
         chips = {key: pick(title, key == item["orb"], lambda key=key: self.orb(key))
                  for key, title in orbs.KINDS}
         self.orb_chips = chips
         column.addLayout(row_of(*chips.values()))
-        column.addWidget(Swarm(kind=lambda: item["orb"]), 0, Qt.AlignHCenter)
+        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=.6), 0, Qt.AlignHCenter)
 
     def orb(self, key):
         for other, chip in self.orb_chips.items():
             chip.setChecked(other == key)
         self.put("orb", key)
-
-    def look(self, name):
-        self.put("look", name)
-        self.build()
 
     def silhouette(self):
         self.host.forget_avatar(self.item)
@@ -891,13 +914,20 @@ class Wizard(Panel):
                                "итог и допишет его в свои правила. Можно сказать «пропусти», "
                                "«назад» или «хватит».", "plain", True))
         for way, title, note in (
-                ("call", "Созвоном — проще всего", "Вопросы голосом, отвечаешь вслух, без кнопок."),
+                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
                 ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
                 ("text", "Текстом", "Обычная переписка.")):
-            column.addSpacing(4)
-            column.addWidget(button(title, "go" if way == "call" else "soft",
-                                    lambda way=way: self.meet(way)))
-            column.addWidget(label(note, "muted", True))
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            words_ = QVBoxLayout()
+            words_.setSpacing(1)
+            words_.addWidget(label(title, "plain"))
+            words_.addWidget(label(note, "muted", True))
+            row.addLayout(words_, 1)
+            row.addWidget(button("Начать", "go" if way == "call" else "soft",
+                                 lambda way=way: self.meet(way)))
+            column.addSpacing(6)
+            column.addLayout(row)
 
     def meet(self, way):
         self.new = False
@@ -1318,7 +1348,7 @@ class Host(QObject):
         place.mkdir(parents=True, exist_ok=True)
         output = str(place / f"avatar-{int(time.time())}.png")
         preview = str(place / "preview.png")
-        shape = "4:5" if item["look"] == "photo" else "1:1"
+        shape = "4:5"
         models, server = page.models, page.server
         self.art_for = (item["id"], output)
 
@@ -1332,8 +1362,15 @@ class Host(QObject):
         return ""
 
     def drawing(self, share, _caption):
-        if self.art.running and self.wizard and self.wizard.step == 1 and self.wizard.note:
-            self.wizard.note.setText(f"Рисую… {share:.0%}")
+        wizard = self.wizard
+        if not (self.art.running and wizard and wizard.step == 1 and wizard.canvas):
+            return
+        wizard.canvas.progress(share)
+        draft = os.path.join(os.path.dirname(self.art_for[1]), "preview.png")
+        if os.path.isfile(draft):
+            wizard.canvas.preview(QImage(draft))
+        if wizard.note:
+            wizard.note.setText(f"Рисую… {share:.0%}")
 
     def drawn(self, path, error, stopped):
         key, output = self.art_for
@@ -1347,6 +1384,8 @@ class Host(QObject):
             item["avatar"] = path
             self.book.save()
         if self.wizard and self.wizard.isVisible() and self.wizard.step == 1:
+            if path and self.wizard.key == key:
+                self.wizard.reveal = path
             self.wizard.build()
             if error and not stopped:
                 self.wizard.note.setText("Не получилось: " + error)

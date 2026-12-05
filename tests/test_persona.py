@@ -103,8 +103,7 @@ class PersonaTest(unittest.TestCase):
 
     def test_avatar_prompt(self):
         item = persona.fresh(7)
-        item["look"] = "photo"
-        self.assertIn("adult man", persona.avatar_prompt(item, "очки, свитер"))
+        self.assertIn("realistic ID photo of an adult man", persona.avatar_prompt(item, "очки, свитер"))
         for bad in ("голая женщина", "ребёнок", "nude", ""):
             with self.assertRaises(ValueError):
                 persona.avatar_prompt(item, bad)

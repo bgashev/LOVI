@@ -33,7 +33,7 @@ def today():
 def fresh(number=FEMALE_VOICE):
     return {"id": uuid.uuid4().hex[:12], "name": "Новая персона", "goal": "", "rules": "",
             "voice": number, "mood": voices.MOOD, "speed": 1.0, "facts": [], "skills": [],
-            "avatar": "", "look": "ink", "prompt": "", "met": False, "orb": "swarm"}
+            "avatar": "", "prompt": "", "met": False, "orb": "swarm"}
 
 
 class Book:
@@ -324,13 +324,10 @@ class Interview:
 BANNED = re.compile(r"эрот|голы[йхме]|голая|голое|обнаж|\bню\b|порн|секс|нижн\w+ бель|купальник|"
                     r"реб[её]н|\bдет(и|ей|ск)|школьн|подрост|малыш|девочк|мальчик|nude|naked|"
                     r"nsfw|sex|erotic|child|kid|teen|lolita|underage|bikini|lingerie", re.I)
-STYLES = {
-    "ink": "minimalist vector ink drawing of {what}, thick black brush line on warm off-white "
-           "background, one small coral accent, centered, flat, no text",
-    "photo": "realistic ID photo of an adult {who}, {what}, head and shoulders portrait, 3:4, "
-             "facing the camera, fully clothed in modest everyday clothes, plain light grey "
-             "background, soft studio light, no text",
-}
+# Всегда реализм; приписка зашита, чтобы у всех персон аватарки были в одном стиле.
+STYLE = ("realistic ID photo of an adult {who}, {what}, head and shoulders portrait, 3:4, "
+         "facing the camera, fully clothed in modest everyday clothes, plain light grey "
+         "background, soft studio light, no text")
 
 
 def avatar_prompt(item, wish):
@@ -341,4 +338,4 @@ def avatar_prompt(item, wish):
     if BANNED.search(wish):
         raise ValueError("Такое не нарисую: только взрослые в обычной одежде")
     who = "woman" if voices.female(item["voice"]) else "man"
-    return STYLES[item.get("look", "ink")].format(what=wish, who=who)
+    return STYLE.format(what=wish, who=who)
