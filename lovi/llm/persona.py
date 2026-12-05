@@ -1,0 +1,334 @@
+"""PERSONA и «Память» LOVI AI: данные и правила. Всё лежит на этом компьютере, без окон и сети."""
+import os
+import re
+import shutil
+import time
+import uuid
+
+from .. import store as appstore
+from . import voices
+
+MOST = 5                      # персон можно сохранить
+SKILL_TYPES = (".md", ".txt")
+SKILL_LIMIT, SKILLS_LIMIT = 3000, 6000   # знаков из файла и из всех навыков в указания модели
+MEMORY_LIMIT = 2200
+CATEGORIES = ("Основное", "Личное", "Интересы", "Сфера деятельности", "Предпочтения: любит",
+              "Предпочтения: не терпит", "Окружение", "Имущество")
+FEMALE_VOICE, MALE_VOICE = voices.PAIR
+
+
+def folder():
+    path = appstore.data_dir() / "persona"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def today():
+    return time.strftime("%d.%m.%Y")
+
+
+# --- персоны ------------------------------------------------------------------------
+def fresh(number=FEMALE_VOICE):
+    return {"id": uuid.uuid4().hex[:12], "name": "Новая персона", "goal": "", "rules": "",
+            "voice": number, "mood": voices.MOOD, "speed": 1.0, "facts": [], "skills": [],
+            "avatar": "", "look": "ink", "prompt": "", "met": False}
+
+
+class Book:
+    """Персоны и выбранная из них."""
+
+    def __init__(self):
+        data = appstore._read("llm_personas.json", {})
+        self.items = []
+        for raw in data.get("list", [])[:MOST]:
+            if isinstance(raw, dict) and raw.get("id"):
+                self.items.append({**fresh(), **raw})
+        self.active_id = data.get("active", "")
+
+    def save(self):
+        appstore._write("llm_personas.json", {"active": self.active_id, "list": self.items})
+
+    def find(self, key):
+        return next((p for p in self.items if p["id"] == key), None)
+
+    @property
+    def active(self):
+        return self.find(self.active_id)
+
+    def select(self, key):
+        self.active_id = key if self.find(key) else ""
+        self.save()
+
+    def add(self):
+        if len(self.items) >= MOST:
+            return None
+        item = fresh()
+        self.items.append(item)
+        self.save()
+        return item
+
+    def remove(self, key):
+        self.items = [p for p in self.items if p["id"] != key]
+        shutil.rmtree(folder() / key, ignore_errors=True)
+        if self.active_id == key:
+            self.active_id = ""
+        self.save()
+
+    # навыки: копия файла лежит рядом с персоной, модель читает её только как текст
+    def attach(self, item, path):
+        if not path.lower().endswith(SKILL_TYPES):
+            raise ValueError("навык — это файл .md или .txt")
+        if os.path.getsize(path) > 200_000:
+            raise ValueError("файл навыка слишком большой")
+        with open(path, "rb") as source:
+            data = source.read()
+        if b"\0" in data:
+            raise ValueError("это не текстовый файл")
+        place = folder() / item["id"]
+        place.mkdir(parents=True, exist_ok=True)
+        name = os.path.basename(path)
+        (place / name).write_bytes(data)
+        item["skills"] = [s for s in item["skills"] if s["name"] != name]
+        item["skills"].append({"name": name, "on": True, "size": len(data)})
+        self.save()
+
+    def detach(self, item, name):
+        item["skills"] = [s for s in item["skills"] if s["name"] != name]
+        try:
+            (folder() / item["id"] / os.path.basename(name)).unlink()
+        except OSError:
+            pass
+        self.save()
+
+    def skill_text(self, item, name):
+        try:
+            raw = (folder() / item["id"] / os.path.basename(name)).read_bytes()
+        except OSError:
+            return ""
+        return raw.decode("utf-8-sig", "replace")[:SKILL_LIMIT]
+
+
+# --- память о человеке ------------------------------------------------------------------
+class Memory:
+    def __init__(self):
+        data = appstore._read("llm_memory.json", {})
+        self.auto = bool(data.get("auto", True))
+        self.items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("text")]
+
+    def save(self):
+        appstore._write("llm_memory.json", {"auto": self.auto, "items": self.items})
+
+    def add(self, category, text, key=""):
+        """key — для того, что бывает только одно (имя, город): новое заменяет старое."""
+        text = text.strip().rstrip(".")[:200]
+        if not text or secret(text):
+            return None
+        same = text.lower().replace("ё", "е")
+        for item in self.items:
+            if item["text"].lower().replace("ё", "е") == same:
+                return None
+        if key:
+            self.items = [i for i in self.items if i.get("key") != key]
+        item = {"id": uuid.uuid4().hex[:10], "cat": category, "text": text, "date": today(),
+                "new": True, "key": key}
+        self.items.append(item)
+        del self.items[:-300]
+        self.save()
+        return item
+
+    def edit(self, key, text):
+        for item in self.items:
+            if item["id"] == key:
+                item["text"], item["new"] = text.strip()[:200], False
+        self.items = [i for i in self.items if i["text"]]
+        self.save()
+
+    def forget(self, key=None):
+        self.items = [] if key is None else [i for i in self.items if i["id"] != key]
+        self.save()
+
+    def grouped(self):
+        return [(cat, [i for i in self.items if i["cat"] == cat]) for cat in CATEGORIES]
+
+
+def secret(text):
+    """Пароли, номера карт и документов не запоминаем."""
+    return bool(re.search(r"парол|пин-?код|cvv|\bиин\b|паспорт|удостоверени", text, re.I)
+                or re.search(r"(\d[ -]?){12,}", text))
+
+
+THINGS = (r"айфон|iphone|телефон|смартфон|ноутбук|компьютер|макбук|планшет|наушник|колонк|"
+          r"светильник|ламп|чайник|телевизор|камер|фотоаппарат|пианино|синтезатор|гитар|машин|"
+          r"автомобил|велосипед|часы|принтер|плоттер|монитор|микрофон|квартир|дом\b|приставк")
+PEOPLE = (r"друг|подруг|жена|муж\b|мама|папа|родител|брат|сестр|сын|дочь|ребен|коллег|начальник|"
+          r"босс|сосед|знаком|бабушк|дедушк|девушка|парень")
+SORT = (("Предпочтения: не терпит", r"не люблю|не нрав|ненавижу|терпеть не могу|бесит|раздража"),
+        ("Предпочтения: любит", r"люблю|нравит|нравят|обожаю|предпочитаю|в восторге"),
+        ("Окружение", rf"\b(мой|моя|мои|моего|моей)\s+({PEOPLE})|адрес|\bулиц|кафе|часто бываю"),
+        ("Имущество", rf"у меня (есть |)\S*\s*.*({THINGS})|\bмой ({THINGS})|\bмоя ({THINGS})|"
+                      rf"купил[а]? .*({THINGS})"),
+        ("Сфера деятельности", r"работаю|работа в|должност|профессия|фирм|компани|клиент|учусь"),
+        ("Интересы", r"хобби|увлекаюсь|занимаюсь|играю|коллекциониру|хожу на|смотрю|читаю"),
+        ("Личное", r"меня зовут|мое имя|мне \d|я живу|я из|родил|день рождения"))
+
+
+def sort_into(text):
+    said = text.lower().replace("ё", "е")
+    return next((cat for cat, pattern in SORT if re.search(pattern, said)), "Основное")
+
+
+# Фразы, из которых память пополняется сама. Только то, что человек сказал о себе прямо.
+SINGLE = (("name", "Личное", r"\bменя зовут\s+([A-ZА-ЯЁӘҒҚҢӨҰҮҺІ][\w-]{1,30})", "Зовут {0}"),
+          ("age", "Личное", r"\bмне\s+(\d{2})\s+(?:лет|год)", "Возраст: {0}"),
+          ("city", "Личное", r"\bя\s+живу\s+в\s+([^.,!?\n]{2,40})", "Живёт в {0}"),
+          ("job", "Сфера деятельности", r"\bя\s+работаю\s+([^.!?\n]{3,90})", "Работает {0}"))
+MANY = (r"\b(?:я\s+(?:очень\s+|тоже\s+)?(?:люблю|обожаю|ненавижу|не люблю|увлекаюсь|занимаюсь|"
+        r"играю на|коллекционирую)|мне\s+(?:очень\s+)?(?:не\s+)?нрав\w+|терпеть не могу|"
+        r"у меня есть|мо[йяи]\s+(?:" + PEOPLE + r"))\b[^.!?\n]{2,90}")
+
+
+def learn(memory, said):
+    """Что нового о человеке в его сообщении. Возвращает добавленные записи."""
+    if not memory.auto or len(said) > 1500 or "?" in said and len(said) < 60:
+        return []
+    found = []
+    for key, category, pattern, form in SINGLE:
+        match = re.search(pattern, said, re.I)
+        if match:
+            found.append(memory.add(category, form.format(match.group(1).strip()), key))
+    for match in re.finditer(MANY, said, re.I):
+        phrase = match.group(0).strip()
+        found.append(memory.add(sort_into(phrase), phrase[0].upper() + phrase[1:]))
+    return [item for item in found if item]
+
+
+REMEMBER = re.compile(r"^\s*(?:пожалуйста,?\s+)?(?:запомни|запиши (?:себе|в память)|"
+                      r"сохрани в память)(?:\s+себе)?[\s:,—-]+(?:что\s+)?(.{3,})$", re.I | re.S)
+
+
+def asked_to_remember(said):
+    match = REMEMBER.match(said)
+    if not match or re.match(r"(это|его|ее|её)\s*$", match.group(1).strip(), re.I):
+        return ""
+    return match.group(1).strip()
+
+
+# --- что получает модель --------------------------------------------------------------
+def instructions(book, memory):
+    """Добавка к указаниям модели: выбранная персона и то, что известно о человеке."""
+    out = []
+    item = book.active
+    if item:
+        out.append(f"Сейчас ты — персона по имени «{item['name']}».")
+        if item["goal"]:
+            out.append("Твоя цель: " + item["goal"])
+        if item["rules"]:
+            out.append("Правила общения:\n" + item["rules"][:3000])
+        if item["facts"]:
+            out.append("Тебя просили запомнить:\n" +
+                       "\n".join("- " + f["text"] for f in item["facts"][-40:]))
+        room = SKILLS_LIMIT
+        for skill in item["skills"]:
+            if not skill["on"] or room <= 0:
+                continue
+            text = book.skill_text(item, skill["name"])[:room]
+            if text:
+                out.append(f"Навык «{skill['name']}»:\n{text}")
+                room -= len(text)
+    lines, size = [], 0
+    for category, items in memory.grouped():
+        for entry in reversed(items):
+            line = f"- {category}: {entry['text']}"
+            if size + len(line) <= MEMORY_LIMIT:
+                lines.append(line)
+                size += len(line)
+    if lines:
+        out.append("Что известно о собеседнике (учитывай молча, не пересказывай без повода):\n"
+                   + "\n".join(lines))
+    return "\n\n".join(out)
+
+
+# --- «Быстрое знакомство» ----------------------------------------------------------------
+QUESTIONS = tuple((part, q) for part, qs in (
+    ("Цель", ("Зачем ты меня создаёшь?", "В какой сфере помогать: работа, музыка, учёба, здоровье "
+              "или личное?", "Какой результат через месяц будет успехом?",
+              "Что тебе нужнее: готовый результат, объяснения, идеи или контроль?",
+              "Какие задачи будешь давать чаще всего?", "Как часто будем общаться?")),
+    ("О пользователе", ("Какой у тебя уровень в этой теме?", "Что уже пробовал и что не сработало?",
+                        "Сколько времени готов тратить за раз?", "Что тебя в этой теме раздражает?",
+                        "Какими инструментами пользуешься?", "Ты работаешь один или с людьми?")),
+    ("Характер", ("Кем мне быть: коллегой, наставником, другом или строгим критиком?",
+                  "Обращаться на «ты» или на «вы»?", "Какой нужен тон разговора?",
+                  "Как говорить о твоих ошибках?", "Мне с тобой спорить?",
+                  "Чьей манере общения мне подражать?")),
+    ("Ответы", ("Какой длины делать ответы?", "Что удобнее: сплошной текст, списки или таблицы?",
+                "Сколько вариантов предлагать?", "На каком языке отвечать?",
+                "Задавать ли уточняющие вопросы?", "Приведи пример идеального ответа.")),
+    ("Границы", ("Чего мне не делать никогда?", "О чём не заговаривать первым?",
+                 "Напоминать ли о твоих целях?", "Что мне обязательно помнить о тебе?",
+                 "Как поймёшь, что я полезен?", "Что ещё важно, о чём я не спросил?")),
+) for q in qs)
+SKIP = re.compile(r"^\s*(пропусти\w*|дальше|не знаю|пропуск)\W*$", re.I)
+BACK = re.compile(r"^\s*(назад|вернись)\W*$", re.I)
+STOP = re.compile(r"^\s*(хватит|стоп|закончи\w*|достаточно|подведи итог)\W*$", re.I)
+SUMMARY = ("Ниже вопросы и ответы знакомства. Составь из них правила для ассистента: короткие "
+           "пункты от второго лица («Отвечай…», «Не…»), потом абзац «О пользователе». Только то, "
+           "что есть в ответах, без домыслов и без вступления.")
+
+
+class Interview:
+    def __init__(self, key, way):
+        self.key, self.way = key, way          # way: text | voice | call
+        self.step, self.answers = 0, {}
+
+    @property
+    def done(self):
+        return self.step >= len(QUESTIONS)
+
+    def question(self):
+        return QUESTIONS[self.step][1]
+
+    def hear(self, said):
+        """Принять ответ. Дальше смотри done и question()."""
+        if STOP.match(said):
+            self.step = len(QUESTIONS)
+        elif BACK.match(said):
+            self.step = max(0, self.step - 1)
+        else:
+            if not SKIP.match(said):
+                self.answers[self.step] = said.strip()[:600]
+            self.step += 1
+
+    def talk(self):
+        return "\n".join(f"{QUESTIONS[i][1]}\n— {a}" for i, a in sorted(self.answers.items()))
+
+    def plain_summary(self):
+        """Без языковой модели: ответы по разделам как есть."""
+        parts = {}
+        for i, answer in sorted(self.answers.items()):
+            parts.setdefault(QUESTIONS[i][0], []).append(f"- {QUESTIONS[i][1]} {answer}")
+        return "\n".join(f"{name}:\n" + "\n".join(lines) for name, lines in parts.items())
+
+
+# --- аватарка ---------------------------------------------------------------------------
+BANNED = re.compile(r"эрот|голы[йхме]|голая|голое|обнаж|\bню\b|порн|секс|нижн\w+ бель|купальник|"
+                    r"реб[её]н|\bдет(и|ей|ск)|школьн|подрост|малыш|девочк|мальчик|nude|naked|"
+                    r"nsfw|sex|erotic|child|kid|teen|lolita|underage|bikini|lingerie", re.I)
+STYLES = {
+    "ink": "minimalist vector ink drawing of {what}, thick black brush line on warm off-white "
+           "background, one small coral accent, centered, flat, no text",
+    "photo": "realistic ID photo of an adult {who}, {what}, head and shoulders portrait, 3:4, "
+             "facing the camera, fully clothed in modest everyday clothes, plain light grey "
+             "background, soft studio light, no text",
+}
+
+
+def avatar_prompt(item, wish):
+    """Зашитая приписка стиля + то, что написал человек. ValueError — такое не рисуем."""
+    wish = " ".join(wish.split())[:200]
+    if not wish:
+        raise ValueError("Сначала напиши, что нарисовать")
+    if BANNED.search(wish):
+        raise ValueError("Такое не нарисую: только взрослые в обычной одежде")
+    who = "woman" if voices.female(item["voice"]) else "man"
+    return STYLES[item.get("look", "ink")].format(what=wish, who=who)

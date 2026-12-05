@@ -38,16 +38,17 @@ def name(number):
     return VOICES[number][0] if 0 <= number < len(VOICES) else f"Голос {number + 1}"
 
 
-def persona(number, mood=MOOD):
+def persona(number, mood=MOOD, named=True):
     """Кем модель себя считает в созвоне и в каком настроении говорит."""
     kind = "женщина: говори о себе в женском роде" if female(number) \
         else "мужчина: говори о себе в мужском роде"
-    return f"Тебя зовут {name(number)}, ты {kind}. {MOODS[mood][1]}"
+    who = f"Тебя зовут {name(number)}, ты" if named else "Ты"  # у персоны своё имя
+    return f"{who} {kind}. {MOODS[mood][1]}"
 
 
-def hello(number, mood=MOOD):
+def hello(number, mood=MOOD, who=None):
     glad = "Рада" if female(number) else "Рад"
-    return MOODS[mood][2].format(name=VOICES[number][1], glad=glad, glad_low=glad.lower())
+    return MOODS[mood][2].format(name=who or VOICES[number][1], glad=glad, glad_low=glad.lower())
 
 
 def pronounce(text):

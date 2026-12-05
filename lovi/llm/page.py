@@ -33,7 +33,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import docs, history, modelhint
+from . import docs, history, modelhint, personaui
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -463,6 +463,8 @@ def spoken(messages):
     требует строгого чередования)."""
     out = []
     for message in messages:
+        if message.get("meet"):  # вопросы знакомства: их итог уже в правилах персоны
+            continue
         if out and out[-1]["role"] == message["role"]:
             out[-1]["content"] += "\n\n" + message["content"]
         else:
@@ -528,7 +530,9 @@ class LlmPage(FullPage):
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
+        self.persona = personaui.Host(self)
         self.build()
+        self.persona.build()
         self.show_chat()
         self.quiet = False  # открыт как стартовый экран
         if not self.ready_models():
@@ -596,7 +600,7 @@ class LlmPage(FullPage):
         under = QHBoxLayout()
         under.setSpacing(4)
         under.addStretch()
-        self.modes = lens.Pills(MODES, self.mode)
+        self.modes = lens.Pills(MODES, self.mode, ink=True)
         self.modes.picked.connect(self.set_mode)
         under.addWidget(self.modes)
         under.addStretch()
@@ -684,7 +688,12 @@ class LlmPage(FullPage):
         x = left + (room - column) // 2
         if self.toast.isVisible():
             self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
-        self.chip.move(x + (column - self.chip.width()) // 2, 0)
+        badge = self.persona.badge if getattr(self, "persona", None) else None
+        extra = badge.width() + 8 if badge and not badge.isHidden() else 0
+        start = x + (column - self.chip.width() - extra) // 2
+        if extra:
+            badge.move(start, 0)
+        self.chip.move(start + extra, 0)
         self.center.setGeometry(x, 46, column, high - 46)
 
     def drawer_step(self, share):
@@ -859,7 +868,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def set_voice(self, number):
         self.voice_no = number
-        self.remember_setting("llm_voice_no", number)
+        if not self.persona.keep("voice", number):
+            self.remember_setting("llm_voice_no", number)
         self.sync()
 
     def sample(self):
@@ -887,11 +897,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def set_emotion(self, number):
         self.emotion = number
-        self.remember_setting("llm_emotion", number)
+        if not self.persona.keep("mood", number):
+            self.remember_setting("llm_emotion", number)
 
     def set_speech(self, value):
         self.speech = value
-        self.remember_setting("llm_speech", value)
+        if not self.persona.keep("speed", value):
+            self.remember_setting("llm_speech", value)
         self.sync()
 
     # --- модели ----------------------------------------------------------------------
@@ -1007,7 +1019,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.shape_btn.setText(f"Формат {self.shape} ▾")
         voice = media.find(self.picked["voice"]) or {}
         count = voice.get("voices", 1)
-        self.voice_no = min(self.voice_no, count - 1)
+        item = self.persona.book.active
+        self.voice_no = min(item["voice"] if item else self.voice_no, count - 1)
         self.who_btn.setVisible(self.mode == "voice" and count > 1)
         self.who_btn.setText(self.voice_name(self.voice_no) + " ▾")
         # у клона темп не настраивается: он берётся из образца
@@ -1020,6 +1033,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
         self.show_files()
+        self.persona.refresh()
         self.place_parts()
         self.panel.sync()
 
@@ -1216,9 +1230,28 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.set_role("own")
 
     def system_prompt(self):
+        """Роль, а поверх неё выбранная персона и память о человеке."""
         if self.role == "own":
-            return self.box.host.settings.get("llm_role_text", "") or ROLES[0][2]
-        return next((r[2] for r in ROLES if r[0] == self.role), ROLES[0][2])
+            role = self.box.host.settings.get("llm_role_text", "") or ROLES[0][2]
+        else:
+            role = next((r[2] for r in ROLES if r[0] == self.role), ROLES[0][2])
+        return "\n\n".join(t for t in (role, self.persona.instructions()) if t)
+
+    def echo(self, said, reply, meet=False):
+        """Реплика и ответ без модели: «запомни…» и вопросы знакомства."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = "Знакомство" if meet else (said or reply).splitlines()[0][:60]
+        extra = {"meet": True} if meet else {}
+        if said:
+            self.chat["messages"].append({"role": "user", "content": said, "shown": said, **extra})
+            self.place(Message("user", said))
+        self.chat["messages"].append({"role": "assistant", "content": reply, "thought": "", **extra})
+        self.place(Message("assistant", reply))
+        self.stick = True
+        self.save_chats()
+        self.show_history()
 
     def set_role(self, key):
         self.role = key
@@ -1434,6 +1467,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.mic_btn.set(on=on)
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
         self.chip.setVisible(not on)
+        self.persona.refresh()
         if on:
             self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
                                  self.center.y() + self.dock.y() - 4)
@@ -1443,6 +1477,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.hearing(False)
         self.sky.end()
         self.status_line.setText(error or ("" if text else "Ничего не расслышал, попробуй ещё раз"))
+        meeting = self.persona.meeting
+        if text and meeting and meeting.way == "voice" \
+                and self.persona.meeting_chat == self.chat["id"]:
+            self.forget_ears.start()
+            return self.persona.answer(text)  # голосовое уходит сразу
         if text:
             before = self.input.toPlainText().rstrip()
             self.use_idea(self.mode, f"{before} {text}".strip())
@@ -1481,6 +1520,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        if not files and self.persona.take(question):
+            return
         if self.mode in ("auto", "text") and self.wants_words(question, files):
             return
         if not question and not self.attached:
@@ -2515,6 +2556,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.call is not None and self.call.isVisible():
             self.call.finish()
             return True
+        if self.persona.escape():
+            return True
         if self.ears.listening:
             self.stop_hearing()
             return True
@@ -2528,6 +2571,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return False
 
     def shutdown(self):
+        self.persona.shutdown()
         if self.call is not None:
             self.call.finish()
         self.ears.cancel()

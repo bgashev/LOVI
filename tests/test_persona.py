@@ -1,0 +1,81 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lovi import store as appstore
+from lovi.llm import persona
+
+
+class PersonaTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        patch = mock.patch.object(appstore, "data_dir", lambda: Path(self.temp.name))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self.temp.cleanup)
+
+    def test_five_personas_and_skills(self):
+        book = persona.Book()
+        made = [book.add() for _ in range(6)]
+        self.assertIsNone(made[-1])
+        first = made[0]
+        skill = os.path.join(self.temp.name, "гармония.md")
+        Path(skill).write_text("Предлагай два варианта", encoding="utf-8")
+        book.attach(first, skill)
+        with self.assertRaises(ValueError):
+            book.attach(first, __file__)
+        first.update(name="Маэстро", rules="Базу не объясняй")
+        book.select(first["id"])
+        text = persona.instructions(persona.Book(), persona.Memory())
+        self.assertIn("Маэстро", text)
+        self.assertIn("Предлагай два варианта", text)
+        book.remove(first["id"])
+        self.assertEqual((len(book.items), book.active), (4, None))
+
+    def test_memory_learns_and_replaces(self):
+        memory = persona.Memory()
+        got = persona.learn(memory, "Меня зовут Влад, я живу в Павлодаре. У меня есть айфон 16 Pro.")
+        self.assertEqual({i["cat"] for i in got}, {"Личное", "Имущество"})
+        persona.learn(memory, "я живу в Астане")
+        self.assertEqual([i["text"] for i in memory.items if i["key"] == "city"], ["Живёт в Астане"])
+        self.assertEqual(persona.sort_into("терпеть не могу воду в ответах"), "Предпочтения: не терпит")
+        self.assertEqual(persona.sort_into("мой друг Арман"), "Окружение")
+        self.assertEqual(persona.sort_into("я работаю дизайнером"), "Сфера деятельности")
+        self.assertIsNone(memory.add("Основное", "мой пароль qwerty"))
+        self.assertIsNone(memory.add("Основное", "карта 4400 4301 1234 5678"))
+        self.assertEqual(persona.learn(memory, "какая погода?"), [])
+        memory.auto = False
+        self.assertEqual(persona.learn(memory, "я люблю джаз"), [])
+
+    def test_remember_command(self):
+        self.assertEqual(persona.asked_to_remember("Запомни: я пью кофе без сахара"),
+                         "я пью кофе без сахара")
+        self.assertEqual(persona.asked_to_remember("запомни, что мой брат — Ерлан"),
+                         "мой брат — Ерлан")
+        self.assertEqual(persona.asked_to_remember("запомни это"), "")
+        self.assertEqual(persona.asked_to_remember("ты запомнил меня?"), "")
+
+    def test_interview(self):
+        self.assertEqual(len(persona.QUESTIONS), 30)
+        talk = persona.Interview("x", "text")
+        talk.hear("помогать с музыкой")
+        talk.hear("пропусти")
+        talk.hear("назад")
+        self.assertEqual(talk.step, 1)
+        talk.hear("хватит")
+        self.assertTrue(talk.done)
+        self.assertIn("помогать с музыкой", talk.plain_summary())
+
+    def test_avatar_prompt(self):
+        item = persona.fresh(7)
+        item["look"] = "photo"
+        self.assertIn("adult man", persona.avatar_prompt(item, "очки, свитер"))
+        for bad in ("голая женщина", "ребёнок", "nude", ""):
+            with self.assertRaises(ValueError):
+                persona.avatar_prompt(item, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

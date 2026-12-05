@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QWidget
 from ..parts import font
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import ears, hear, media, skills, voices
+from . import ears, hear, media, persona, skills, voices
 from .voicedock import Dock
 from .voicer import Voicer
 
@@ -118,14 +118,24 @@ class CallView(QWidget):
         if self.phase not in ("listen", "talk", "stuck") or self.writing:
             return  # идёт ответ: следующая фраза прозвучит уже новым голосом
         self.ears.cancel()
-        self.turn += 1
-        turn = self.turn
         self.waiting.clear()
         if self.player:
             self.player.stop()
-        self.phase, self.caption, self.line, self.volume = "think", "Знакомлюсь", "", 0.0
+        if self.page.persona.calling():
+            return self.say(self.page.persona.meeting.question())  # тот же вопрос новым голосом
+        item = self.page.persona.book.active
+        text = voices.hello(number, self.page.emotion, item and item["name"])
+        self.say(text, "Знакомлюсь")
+
+    def say(self, text, caption=""):
+        """Произнести готовую фразу и снова слушать."""
+        self.turn += 1
+        turn = self.turn
+        self.waiting.clear()
+        self.phase, self.volume = "think", 0.0
+        self.caption = caption or ("Спрашиваю" if self.page.persona.calling() else "Отвечаю")
+        self.line = text[-200:] if self.page.persona.calling() else ""
         self.writing, self.voicing = False, True
-        text = voices.hello(number, self.page.emotion)
 
         def work():
             try:
@@ -158,6 +168,8 @@ class CallView(QWidget):
         self.setFocus()
         self.clock.start()
         self.page.forget_ears.stop()
+        if self.page.persona.calling():  # знакомство: первым спрашиваю я
+            return self.say(self.page.persona.meeting.question())
         self.listen()
 
     def finish(self):
@@ -171,6 +183,8 @@ class CallView(QWidget):
         self.clock.stop()
         self.hide()
         self.page.idle.start(180 * 1000)
+        if self.page.persona.calling():
+            self.page.persona.meeting.way = "text"  # положил трубку: дальше в чате
         self.page.show_chat()
 
     def stop_voice(self):
@@ -229,6 +243,13 @@ class CallView(QWidget):
     def ask(self, text):
         from .page import spoken as turns
         page = self.page
+        host = page.persona
+        if host.calling():
+            host.answer(text)
+            if host.calling():
+                self.say(host.meeting.question())
+            return
+        host.learn(text)
         steps = skills.understand(text, page.earlier_files())
         if steps:  # дело для инструмента: там бывают плашки, их нажимают руками
             self.finish()
@@ -239,7 +260,8 @@ class CallView(QWidget):
         if not page.chat["messages"]:
             page.chat["title"] = text[:60]
         page.chat["messages"].append({"role": "user", "content": text, "shown": text})
-        rule = RULE + (" " + voices.persona(page.voice_no, page.emotion) if self.named() else "")
+        rule = RULE + (" " + voices.persona(page.voice_no, page.emotion, not host.book.active)
+                       if self.named() else "")
         history = [{"role": "system", "content": page.system_prompt() + "\n\n" + rule}] + turns(page.chat["messages"])
         self.buffer, self.answer = "", ""
         self.writing, self.voicing = True, False
@@ -331,7 +353,9 @@ class CallView(QWidget):
             return self.next_phrase()
         self.waiting.append(path)
         if self.phase != "talk":
-            self.phase, self.caption = "talk", "Отвечаю · нажми на рой, чтобы перебить"
+            self.phase = "talk"
+            self.caption = "Спрашиваю · нажми на рой, чтобы ответить" \
+                if self.page.persona.calling() else "Отвечаю · нажми на рой, чтобы перебить"
             self.next_phrase()
 
     def next_phrase(self):
@@ -447,13 +471,34 @@ class CallView(QWidget):
             title.setFamily(DISPLAY)
             p.setFont(title)
             p.setPen(QColor(T["fg"]))
-            p.drawText(QRectF(0, 14, self.width(), 28), Qt.AlignHCenter, voices.name(self.page.voice_no))
+            item = self.page.persona.book.active
+            p.drawText(QRectF(0, 14, self.width(), 28), Qt.AlignHCenter,
+                       item["name"] if item else voices.name(self.page.voice_no))
             top = 44
         p.setPen(QColor(T["mu" if self.dock.listed else "fg"]))
         p.setFont(font(13 if self.dock.listed else 15, True))
         p.drawText(QRectF(0, top, self.width(), 24), Qt.AlignHCenter, self.caption)
+        wide = min(460.0, self.width() - 48)
+        if self.page.persona.calling():  # знакомство: сколько вопросов позади
+            self.paint_meet(p, QRectF((self.width() - wide * .7) / 2, self.dock.y() - 82,
+                                      wide * .7, 6))
         p.setPen(QColor(T["mu"]))
         p.setFont(font(13, False))
-        wide = min(460.0, self.width() - 48)
         p.drawText(QRectF((self.width() - wide) / 2, self.dock.y() - 62, wide, 54),
                    Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, self.line)
+
+    def paint_meet(self, p, track):
+        step, total = self.page.persona.meeting.step, len(persona.QUESTIONS)
+        p.setFont(font(11))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(track.translated(0, -18).adjusted(0, 0, 0, 10), Qt.AlignHCenter,
+                   f"Знакомство · {step} из {total}")
+        p.setPen(Qt.NoPen)
+        track_tone = QColor(T["fg"])
+        track_tone.setAlphaF(.12)
+        p.setBrush(track_tone)
+        p.drawRoundedRect(track, 3, 3)
+        if step:
+            p.setBrush(QColor(T["ac"]))
+            p.drawRoundedRect(QRectF(track.x(), track.y(), max(6.0, track.width() * step / total),
+                                     track.height()), 3, 3)

@@ -232,10 +232,11 @@ class Pills(QWidget):
     picked = Signal(str)
     ROOM = 14  # поле по бокам: подсветка с разгона заезжает за крайнюю кнопку
 
-    def __init__(self, items, current, icons=True):
-        """items — [(ключ, подпись)]; значок берётся по ключу."""
+    def __init__(self, items, current, icons=True, ink=False):
+        """items — [(ключ, подпись)]; значок берётся по ключу.
+        ink — без дорожки: выбранный лежит в чернильной капсуле."""
         super().__init__()
-        self.items, self.current, self.icons = list(items), current, icons
+        self.items, self.current, self.icons, self.ink = list(items), current, icons, ink
         self.spot = None      # где сейчас подсветка
         self.hover = -1
         self.setMouseTracking(True)
@@ -312,9 +313,18 @@ class Pills(QWidget):
         spot = self.spot if self.spot is not None else self.rect_of(self.current)
         # дорожка под всеми кнопками, поверх неё бегунок
         whole = self.rect_of(self.items[0][0]).united(self.rect_of(self.items[-1][0]))
-        groove(p, whole.adjusted(-3, 0, 3, 0))
         # дальний прыжок: у края подсветка чуть сжимается, а не обрезается
-        thumb(p, spot.intersected(QRectF(self.rect())).adjusted(0, 3, 0, -4))
+        runner = spot.intersected(QRectF(self.rect()))
+        if self.ink:
+            runner = runner.adjusted(0, 0, 0, -2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(29, 27, 24, 34))  # мягкая тень
+            p.drawRoundedRect(runner.translated(0, 2), runner.height() / 2, runner.height() / 2)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(runner, runner.height() / 2, runner.height() / 2)
+        else:
+            groove(p, whole.adjusted(-3, 0, 3, 0))
+            thumb(p, runner.adjusted(0, 3, 0, -4))
         p.setFont(font(13))
         for index, (key, name) in enumerate(self.items):
             box = self.rect_of(key)
@@ -322,7 +332,7 @@ class Pills(QWidget):
             cover = max(0.0, min(box.right(), spot.right()) - max(box.left(), spot.left()))
             share = min(1.0, cover / max(1.0, box.width()))
             idle = QColor(T["fg"] if index == self.hover else T["mu"])
-            over = QColor(T["fg"])
+            over = QColor(T["bg" if self.ink else "fg"])
             ink = QColor.fromRgbF(*(a + (b - a) * share for a, b in
                                     zip(idle.getRgbF()[:3], over.getRgbF()[:3])))
             p.setPen(ink)
