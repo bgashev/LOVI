@@ -7,6 +7,7 @@ import uuid
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer,
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
+                           QPainterPath, QPen,
                            QTextCharFormat, QTextCursor, QTextDocument,
                            QTextLength, QTextTable)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
@@ -206,6 +207,7 @@ class Markdown(QTextBrowser):
         super().__init__()
         self.source = ""
         self.color = color
+        self.tables = []
         self.setOpenLinks(False)
         self.setFrameShape(QFrame.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -229,8 +231,12 @@ class Markdown(QTextBrowser):
             self.lighten_links()
         self.fit()
 
+    PAD = 8  # поле внутри ячейки
+
     def dress_tables(self):
-        """Таблица в стиле чата: «чернильная» шапка, тонкие линии строк, без решётки."""
+        """Таблица в стиле чата: «чернильная» шапка, полосы строк, без решётки.
+        Фон рисуем сами (paintEvent): Qt не умеет скруглять углы таблицы."""
+        self.tables = []
         frames = [self.document().rootFrame()]
         while frames:
             frame = frames.pop()
@@ -240,29 +246,62 @@ class Markdown(QTextBrowser):
             look = frame.format()
             look.setBorder(0)
             look.setCellSpacing(0)
-            look.setCellPadding(7)
+            look.setCellPadding(self.PAD)
             look.setTopMargin(6)
             look.setBottomMargin(8)
             look.setWidth(QTextLength(QTextLength.PercentageLength, 100))
             frame.setFormat(look)
-            stripe = QColor(T["fg"])
-            stripe.setAlphaF(.055)
-            for row in range(frame.rows()):
-                for column in range(frame.columns()):
-                    cell = frame.cellAt(row, column)
-                    paint = cell.format()
-                    if row == 0:
-                        paint.setBackground(QColor(T["fg"]))
-                    else:
-                        paint.setBackground(stripe if row % 2 == 0 else QColor(0, 0, 0, 0))
-                    cell.setFormat(paint)
-                    if row == 0:
-                        cursor = cell.firstCursorPosition()
-                        cursor.setPosition(cell.lastCursorPosition().position(),
-                                           QTextCursor.KeepAnchor)
-                        ink = QTextCharFormat()
-                        ink.setForeground(QColor(T["bg"]))
-                        cursor.mergeCharFormat(ink)
+            self.tables.append(frame)
+            for column in range(frame.columns()):
+                cell = frame.cellAt(0, column)
+                cursor = cell.firstCursorPosition()
+                cursor.setPosition(cell.lastCursorPosition().position(), QTextCursor.KeepAnchor)
+                ink = QTextCharFormat()
+                ink.setForeground(QColor(T["bg"]))
+                cursor.mergeCharFormat(ink)
+
+    def table_rows(self, table):
+        """Прямоугольники строк таблицы в координатах поля."""
+        layout = self.document().documentLayout()
+
+        def block(cursor):
+            return layout.blockBoundingRect(cursor.block())
+
+        tops, bottom = [], 0
+        left, right = None, 0
+        for row in range(table.rows()):
+            cells = [table.cellAt(row, column) for column in range(table.columns())]
+            tops.append(min(block(c.firstCursorPosition()).top() for c in cells) - self.PAD)
+            bottom = max(block(c.lastCursorPosition()).bottom() for c in cells) + self.PAD
+            first = block(cells[0].firstCursorPosition()).left() - self.PAD
+            left = first if left is None else min(left, first)
+            right = max(right, block(cells[-1].firstCursorPosition()).right() + self.PAD)
+        edges = [*tops, bottom]
+        return [QRectF(left, edges[i], right - left, edges[i + 1] - edges[i])
+                for i in range(len(tops))]
+
+    def paintEvent(self, event):
+        if self.tables:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.Antialiasing)
+            for table in self.tables:
+                rows = self.table_rows(table)
+                whole = rows[0].united(rows[-1])
+                round_ = QPainterPath()
+                round_.addRoundedRect(whole, 14, 14)
+                p.save()
+                p.setClipPath(round_)
+                ink = QColor(T[self.color])
+                p.fillRect(rows[0], ink)
+                ink.setAlphaF(.06)
+                for row in rows[2::2]:
+                    p.fillRect(row, ink)
+                p.restore()
+                ink.setAlphaF(.14)
+                p.setPen(QPen(ink, 1))
+                p.drawRoundedRect(whole.adjusted(.5, .5, -.5, -.5), 14, 14)
+            p.end()
+        super().paintEvent(event)
 
     def lighten_links(self):
         block = self.document().begin()
