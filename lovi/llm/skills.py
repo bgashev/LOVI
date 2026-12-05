@@ -245,14 +245,15 @@ def pdf_rotate(files, args, say, cancelled, ctx):
 
 def analyze_audio(files, args, say, cancelled, ctx):
     from .. import voice
-    from ..analysis import beatnet, dsp, engine, model
+    from ..analysis import beatnet, chordnet, dsp, engine, model
 
     def one(path, part):
         part(0.0, "Читаю файл")
         audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
         try:
             result = model.prepare(engine.analyze(
-                audio, part, cancelled, grid=beatnet.maker(part, cancelled)))
+                audio, part, cancelled, grid=beatnet.maker(part, cancelled),
+                chords=chordnet.maker(part, cancelled)))
         except engine.Cancelled:
             raise toolwork.Cancelled()
         except engine.TooShort:

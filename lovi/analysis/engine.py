@@ -4,7 +4,7 @@
 none — определить нельзя (с причиной), ok — проверено человеком."""
 import numpy as np
 
-from . import dsp, harmony, model, rhythm, structure
+from . import chordnet, dsp, harmony, model, rhythm, structure
 
 LONGEST = 15 * 60
 
@@ -22,12 +22,14 @@ def mark(kind, start, end, val, st="sure", alt=None, why=""):
             "val": val, "st": st, "alt": alt or [], "why": why}
 
 
-def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None, backing=None, grid=None):
+def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm=None, backing=None,
+            grid=None, chords=None):
     """audio — (2, N) при 44100 Гц. forced_bpm — темп, выбранный человеком вместо найденного.
     backing — тот же трек без вокала: по нему слушаем только гармонию (строй, аккорды,
     тональности, разделы). Темп, доли, такты и размер всегда по оригиналу, чтобы сетка не ехала.
     grid(low) — сетка от нейросети (beatnet): (доли, номера сильных, долей в такте) или None.
-    Темп, названный человеком, важнее неё."""
+    Темп, названный человеком, важнее неё.
+    chords(low) — вероятности аккордов от нейросети (chordnet) или None."""
     def step(share, text):
         if cancelled():
             raise Cancelled()
@@ -123,22 +125,38 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         downs.insert(0, 0)
 
     step(.82, "Подбираем аккорды")
-    score = harmony.chord_scores(full, bass)
-    silent = np.where(tone < .12, 2.0, .45)  # состояние «нет аккорда»
-    emit = np.column_stack([score, silent])
-    strong = set(downs)
-    cost = np.array([.1 if i in strong else .3 for i in range(count)])
-    path = harmony.viterbi(emit, cost)
-    chords, i = [], 0
     none_id = len(harmony.CHORDS)
+    heard_chords = None if chords is None else chords(harm)
+    if heard_chords is None:
+        score = harmony.chord_scores(full, bass)
+        silent = np.where(tone < .12, 2.0, .45)  # состояние «нет аккорда»
+        emit = np.column_stack([score, silent])
+        strong = set(downs)
+        cost = np.array([.1 if i in strong else .3 for i in range(count)])
+    else:
+        odds = chordnet.per_beat(*heard_chords, edges)
+        odds[flat > .3] = np.eye(none_id + 1)[none_id]  # сплошной шум аккордом не называем
+        score = odds[:, :none_id]
+        emit = np.log(odds + 1e-3)
+        # смена на сильной доле дешева, в середине такта дороже, на слабой — совсем редкость
+        place, at = np.zeros(count, int), 0
+        for i in range(count):
+            at = 0 if i in set(downs) else at + 1
+            place[i] = at
+        cost = np.where(place == 0, .8, np.where(place * 2 == size, 1.8, 3.5))
+    path = harmony.viterbi(emit, cost)
+    found_chords, i = [], 0
     while i < count:
         j = i + 1
         while j < count and path[j] == path[i]:
             j += 1
-        item = _chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j])
+        if heard_chords is None:
+            item = _chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j])
+        else:
+            item = _net_chord(path[i], none_id, score[i:j], edges[i], edges[j])
         if path[i] != none_id:
             _inversion(item, int(path[i]), bass[i:j])
-        chords.append(item)
+        found_chords.append(item)
         i = j
 
     step(.9, "Определяем тональности")
@@ -254,7 +272,7 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
                              why="Темп меняется по ходу: смотри график." if spread > .05 else "")
     result.update(beats=[round(float(t), 3) for t in edges[:-1]],
                   bars=[round(float(edges[a]), 3) for a, _ in bars],
-                  parts=parts, chords=chords, meters=meters, devs=devs,
+                  parts=parts, chords=found_chords, meters=meters, devs=devs,
                   sections=[list(x) for x in form], size=size)
     progress(1.0, "Готово")
     return result
@@ -282,6 +300,24 @@ def _chord(state, none_id, score, tone, start, end):
     else:
         why = "Аккорд звучит неотчётливо: мешают мелодия, ударные или плотный микс."
     return mark("chord", start, end, name, "doubt", [name, alt], why)
+
+
+def _net_chord(state, none_id, score, start, end):
+    """Метка по уверенности нейросети: сумма видов с тем же корнем и той же терцией."""
+    if state == none_id:
+        return mark("chord", start, end, "?", "none",
+                    why="Нейросеть не слышит здесь аккорда: тишина, шум или одни ударные.")
+    mean = score.mean(axis=0)
+    root, _, tones = harmony.CHORDS[state]
+    family = [i for i, (r, _, t) in enumerate(harmony.CHORDS) if r == root and t[1] == tones[1]]
+    name = harmony.chord_name(state)
+    if mean[family].sum() >= .55:
+        return mark("chord", start, end, name)
+    mean = mean.copy()
+    mean[state] = -1
+    alt = harmony.chord_name(int(mean.argmax()))
+    return mark("chord", start, end, name, "doubt", [name, alt],
+                "Нейросеть колеблется между этими аккордами.")
 
 
 def _inversion(item, state, bass):

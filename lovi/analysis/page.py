@@ -15,7 +15,7 @@ from ..store import data_dir
 from ..studio import FullPage, Invite, card, drop_menu, text
 from ..toolparts import painter
 from ..widgets import T, Segmented, button, label
-from . import backing, beatnet, dsp, engine, model, rhythm
+from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
 from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
 from .scoreview import ScoreView
@@ -403,7 +403,8 @@ class AnalysisPage(FullPage):
                 audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
                 result = saved or engine.analyze(
                     audio, progress, cancelled, forced_bpm,
-                    grid=None if forced_bpm else beatnet.maker(progress, cancelled))
+                    grid=None if forced_bpm else beatnet.maker(progress, cancelled),
+                    chords=chordnet.maker(progress, cancelled))
             except engine.Cancelled:
                 raise toolwork.Cancelled()
             except engine.TooShort as problem:
@@ -681,7 +682,8 @@ class AnalysisPage(FullPage):
                         made = engine.analyze(
                             audio, lambda v, line: self.vocal_step.emit(token, .87 + v * .13, line),
                             stopped, forced, backing=minus,
-                            grid=None if forced else beatnet.maker(cancelled=stopped))
+                            grid=None if forced else beatnet.maker(cancelled=stopped),
+                            chords=chordnet.maker(cancelled=stopped))
                         made["sections"] = backing.name_by_voice(
                             made["sections"], backing.sung_parts(audio, minus, made["sections"]))
                     write_wav(minus, playable)
