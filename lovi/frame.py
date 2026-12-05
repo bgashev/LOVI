@@ -30,13 +30,16 @@ class Corners(QWidget):
 
 
 def corner_way(native, platform=sys.platform, build=None):
-    """Чем скруглять окно. native — внутри видео или веб-страница: прозрачное окно с ними
-    на Windows капризно, поэтому там углы отдаём системе (Windows 11), на старой — маска."""
-    if platform != "win32" or not native:
+    """Чем скруглять окно. Windows 11 скругляет сам: гладко и без потери скорости (прозрачное
+    окно перерисовывается медленнее, а с видео и сайтом ещё и капризничает). На Windows 10 —
+    прозрачное окно, а для видео и сайта маска. На Mac и прочих — прозрачное окно."""
+    if platform != "win32":
         return "smooth"
     if build is None:
         build = sys.getwindowsversion().build
-    return "system" if build >= 22000 else "mask"
+    if build >= 22000:
+        return "system"
+    return "mask" if native else "smooth"
 
 
 def prepare_corners(window, radius, native=False):
