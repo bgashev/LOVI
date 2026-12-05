@@ -159,18 +159,21 @@ class Work(QObject):
         super().__init__(parent)
         self.stop = threading.Event()
         self.running, self.share, self.thread = False, 0.0, None
+        self.caption, self.outcome = "", ""  # для островка задач
         self.progress.connect(self._note)
         self.finished.connect(self._end)  # первым: к этому мигу итог у экрана уже будет
 
-    def _note(self, share, _):
-        self.share = share
+    def _note(self, share, caption):
+        self.share, self.caption = share, caption
 
-    def _end(self, *_):
+    def _end(self, _, error, stopped):
         self.running = False
+        self.outcome = "stopped" if stopped else "error" if error else "done"
 
     def start(self, job):
         self.stop = threading.Event()
         self.running, self.share = True, 0.0
+        self.caption, self.outcome = "", ""
         stop = self.stop
 
         def work():

@@ -959,14 +959,17 @@ class EditorWindow(QWidget):
                 self.work.finished.emit("", reason)
 
         self.exporting = threading.Thread(target=run, daemon=True)
+        self.share_out = 0.0
         self.exporting.start()
         self.export_progress(0.0)
 
     def export_progress(self, share):
         if self.exporting:
+            self.share_out = share
             self.export_button.setText(f"{round(share * 100)}% · стоп")
 
     def export_finished(self, path, error):
+        self.outcome = "error" if error else "done" if path else "stopped"
         self.exporting = None
         self.export_button.setText("Экспорт")
         if error:
