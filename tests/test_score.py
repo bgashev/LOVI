@@ -160,9 +160,39 @@ class Engraving(unittest.TestCase):
                 self.assertTrue(0 <= box.top() < box.bottom() <= page.height)
         with tempfile.TemporaryDirectory() as folder:
             target = os.path.join(folder, "a.pdf")
-            engrave.pdf(target, pages, options)
+            engrave.pdf(target, [(pages, options)])
             with open(target, "rb") as file:
                 self.assertEqual(file.read(4), b"%PDF")
+
+    def test_layout_in_both_threads(self):
+        """Партитура раскладывается в фоне, а PDF — в главном потоке: работать должны оба."""
+        import threading
+        from PySide6.QtWidgets import QApplication
+        from lovi.analysis.score import engrave
+        QApplication.instance() or QApplication([])
+        xml = musicxml.write(arrange.arrange(result(), 1))
+        got = [len(engrave.layout(xml, engrave.Options()))]
+        worker = threading.Thread(target=lambda: got.append(len(engrave.layout(xml, engrave.Options()))))
+        worker.start()
+        worker.join()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[0], got[1])
+
+    def test_fonts_from_cyrillic_folder(self):
+        """Русское имя пользователя на Windows не должно ломать ноты."""
+        import shutil
+        import tempfile
+        import verovio
+        from lovi.analysis.score import engrave
+        folder = tempfile.mkdtemp(prefix="lovi-test-")
+        data = os.path.join(folder, "Пользователь Влад", "data")
+        shutil.copytree(os.path.join(os.path.dirname(verovio.__file__), "data"), data)
+        try:
+            kit = engrave._toolkit(data)
+            self.assertTrue(kit.loadData(musicxml.write(arrange.arrange(result(), 1))))
+            self.assertIn("<svg", kit.renderToSVG(1))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

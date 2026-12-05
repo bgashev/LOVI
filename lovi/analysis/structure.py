@@ -177,6 +177,10 @@ def sections(bars, features, loud, tonics=None):
             name = "Финал"
         elif chorus is not None and verse is not None and count[letter] == 1:
             name = "Бридж"
+        elif chorus is not None and letter != verse and count[letter] > 1 and all(
+                i + 1 < len(runs) and runs[i + 1][2] == chorus
+                for i, run in enumerate(runs) if run[2] == letter):
+            name = "Предприпев"
         else:
             name = "Часть " + order[letter]
         used[name] = used.get(name, 0) + 1

@@ -323,6 +323,32 @@ def run_selftest(report_path) -> int:
         main.hide()
         return f"{result['bpm']['val']} BPM, {len(model.midi(result))} байт MIDI"
 
+    def notes():  # партитура: раскладка в двух потоках, PDF и звук рояля из собранной программы
+        import threading
+        from PySide6.QtWidgets import QApplication
+        from .analysis.score import arrange, engrave, musicxml, piano
+        QApplication.instance() or QApplication([])
+        chords = [{"start": 2.0 * i, "end": 2.0 * i + 2, "val": value, "st": "sure", "alt": []}
+                  for i, value in enumerate(("Am", "F", "C", "G"))]
+        song = {"duration": 8.0, "beats": [.5 * i for i in range(16)], "bars": [0.0, 2.0, 4.0, 6.0],
+                "chords": chords, "sections": [[0.0, 8.0, "Куплет", "A"]], "size": 4,
+                "bpm": {"val": "120"}, "parts": [{"start": 0, "end": 8.0, "val": "C"}]}
+        score = arrange.arrange(song, 3)
+        xml, options = musicxml.write(score), engrave.Options(title="Проверка")
+        done = []
+        worker = threading.Thread(target=lambda: done.append(engrave.layout(xml, options)))
+        worker.start()
+        worker.join()
+        pages = engrave.layout(xml, options)
+        if not done or not pages:
+            raise RuntimeError("ноты не разложились")
+        target = os.path.join(tempfile.mkdtemp(prefix="lovi-test-"), "notes.pdf")
+        engrave.pdf(target, [(pages, options)])
+        audio, _ = piano.render(score)
+        if float(abs(audio).max()) < .05:
+            raise RuntimeError("рояль молчит")
+        return f"листов: {len(pages)}, PDF {os.path.getsize(target)} байт"
+
     def viewing():  # просмотрщики открываются в собранной программе, PDF правится
         import importlib
         import zipfile
@@ -455,6 +481,7 @@ def run_selftest(report_path) -> int:
     check("qr", qr)
     check("editor", editor)
     check("analysis", analysis)
+    check("notes", notes)
     check("newtools", newtools)
     check("viewers", viewing)
     check("fonts", fonts)

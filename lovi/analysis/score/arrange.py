@@ -56,7 +56,7 @@ def role(bar_section):
         return "calm"
     if low.startswith("припев"):
         return "big"
-    if low.startswith(("бридж", "проигрыш")):
+    if low.startswith(("бридж", "проигрыш", "предприпев")):
         return "turn"
     return "flow"
 

@@ -2,6 +2,11 @@
 
 QtSvg не понимает вложенные <svg> и <use> на группы, а тексты Verovio ставит по-своему,
 поэтому SVG перед рисованием разворачиваем, а тексты рисуем сами."""
+import os
+import shutil
+import sys
+import tempfile
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
@@ -13,6 +18,7 @@ NS = "{http://www.w3.org/2000/svg}"
 HREF = "{http://www.w3.org/1999/xlink}href"
 SIZES = {"small": 80, "normal": 94, "large": 110}   # масштаб нот: 94 — стан около 7 мм
 WIDTH, HEIGHT = 2100, 2970                          # A4 в десятых долях миллиметра
+LOCK = threading.Lock()                             # verovio зовём по одному
 SIDE, TOP, FIRST, BOTTOM = 110, 120, 340, 130
 
 
@@ -122,9 +128,59 @@ def _flatten(source):
 
 def layout(xml, options):
     """Разложить MusicXML по листам A4."""
+    with LOCK:
+        return _layout(xml, options)
+
+
+def _short(path):
+    """Короткое имя Windows (8.3): в нём нет кириллицы."""
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(600)
+    return buffer.value if ctypes.windll.kernel32.GetShortPathNameW(path, buffer, 600) else ""
+
+
+def _places(data):
+    """Где verovio сможет прочитать свои файлы. На Windows он не открывает путь с кириллицей
+    (русское имя пользователя), поэтому есть запасные: короткое имя и копия в общей папке."""
+    yield data
+    if sys.platform != "win32":
+        return
+    short = _short(data)
+    if short and short.isascii():
+        yield short
+    import verovio
+    for root in (os.environ.get("ProgramData"), os.environ.get("PUBLIC"), tempfile.gettempdir()):
+        if not root or not root.isascii():
+            continue
+        copy = os.path.join(root, "LOVI", "verovio-" + verovio.toolkit(False).getVersion().split("-")[0])
+        try:
+            shutil.copytree(data, copy, dirs_exist_ok=True)
+        except OSError:
+            continue
+        yield copy
+
+
+found = []  # проверенный путь к файлам verovio
+
+
+def _toolkit(data=None):
+    """Путь к своим шрифтам verovio помнит только в потоке, где его впервые подключили,
+    а раскладываем мы и в фоне (партитура), и в главном (PDF): задаём каждый раз."""
     import verovio
     verovio.enableLog(verovio.LOG_OFF)
-    kit = verovio.toolkit()
+    kit = verovio.toolkit(False)
+    if data is None and found and kit.setResourcePath(found[0]):
+        return kit
+    for place in _places(data or os.path.join(os.path.dirname(verovio.__file__), "data")):
+        if kit.setResourcePath(place):
+            if data is None:
+                found[:] = [place]
+            return kit
+    raise RuntimeError("не нашлись шрифты нотного движка")
+
+
+def _layout(xml, options):
+    kit = _toolkit()
     wide, tall = (HEIGHT, WIDTH) if options.landscape else (WIDTH, HEIGHT)
     # verovio считает размеры листа до масштабирования: делим, чтобы вышли настоящие миллиметры
     scale = SIZES[options.size] / 100
@@ -205,10 +261,11 @@ def paint(p, page, number, total, options, target, ink="#16130f"):
     p.restore()
 
 
-def pdf(target, pages, options):
-    """Сохранить в PDF формата A4 (вектор)."""
+def pdf(target, parts):
+    """Сохранить в PDF формата A4 (вектор). parts — [(листы, Options)] подряд."""
     from PySide6.QtCore import QMarginsF
     from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter
+    options = parts[0][1]
     writer = QPdfWriter(target)
     writer.setResolution(600)
     writer.setPageSize(QPageSize(QPageSize.A4))
@@ -220,9 +277,12 @@ def pdf(target, pages, options):
     if not p.begin(writer):
         raise OSError("файл занят или папка недоступна")
     try:
-        for number, page in enumerate(pages):
-            if number:
-                writer.newPage()
-            paint(p, page, number, len(pages), options, QRectF(0, 0, writer.width(), writer.height()))
+        first = True
+        for pages, own in parts:
+            for number, page in enumerate(pages):
+                if not first:
+                    writer.newPage()
+                first = False
+                paint(p, page, number, len(pages), own, QRectF(0, 0, writer.width(), writer.height()))
     finally:
         p.end()

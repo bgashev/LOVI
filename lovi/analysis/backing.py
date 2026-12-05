@@ -141,3 +141,42 @@ def differences(one, two):
         else:
             out.append((a, b, x, y))
     return out
+
+
+def sung_parts(mix, minus, sections):
+    """Какая доля каждого раздела — голос: [0…1 по разделам]."""
+    out = []
+    for start, end, *_ in sections:
+        a, b = int(start * voice.RATE), int(end * voice.RATE)
+        out.append(share(mix[:, a:b], minus[:, a:b]) if b > a else 0.0)
+    return out
+
+
+def name_by_voice(sections, shares):
+    """Названия с учётом голоса: где не поют — вступление, проигрыш или концовка;
+    где поют — это уже не они."""
+    if not shares or max(shares) < .08:      # инструментальная запись: голос ничего не подскажет
+        return sections
+    quiet = [part < max(.03, max(shares) * .12) for part in shares]
+    out = []
+    for i, (start, end, name, letter) in enumerate(sections):
+        base = name.rstrip(" 0123456789")
+        if quiet[i]:
+            before = all(quiet[:i])
+            after = all(quiet[i:])
+            base = "Вступление" if before else "Концовка" if after else "Проигрыш"
+        elif base in ("Вступление", "Финал", "Проигрыш", "Концовка"):
+            base = "Куплет" if i < len(sections) / 2 else "Часть " + letter
+        out.append([start, end, base, letter])
+    return number(out)
+
+
+def number(sections):
+    """«Куплет 1», «Куплет 2»: номера только там, где названий несколько."""
+    bases = [s[2].rstrip(" 0123456789") if not s[2].startswith("Часть") else s[2] for s in sections]
+    seen, out = {}, []
+    for (start, end, _, letter), base in zip(sections, bases):
+        seen[base] = seen.get(base, 0) + 1
+        numbered = bases.count(base) > 1 and not base.startswith("Часть")
+        out.append([start, end, f"{base} {seen[base]}" if numbered else base, letter])
+    return out
