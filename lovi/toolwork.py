@@ -150,8 +150,8 @@ def frame_at(path, second, width=320):
     return run.stdout
 
 
-def waveform(path, duration, count=240, cancelled=_never):
-    """Высоты столбиков 0..1 для дорожки звука."""
+def waveform(path, duration, count=240, cancelled=_never, absolute=False):
+    """Высоты столбиков 0..1 для дорожки звука: от самого громкого или от предела записи."""
     rate = max(200, min(8000, int(4_000_000 / max(duration, 1))))
     process = subprocess.Popen(
         [convert.tool(), "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-ac", "1",
@@ -170,8 +170,8 @@ def waveform(path, duration, count=240, cancelled=_never):
         process.kill()
         process.wait()
         process.stdout.close()
-    top = max(peaks, default=0) or 1
-    return [p / top for p in peaks]
+    top = 32767 if absolute else max(peaks, default=0) or 1
+    return [min(p / top, 1.0) for p in peaks]
 
 
 AUDIO_CODECS = {"mp3": ["libmp3lame", "-b:a", "320k"], "m4a": ["aac", "-b:a", "256k"],
@@ -250,6 +250,139 @@ def trim(path, start, end, folder, exact=False, fade=False, progress=_never, can
     finally:
         if os.path.exists(part):
             os.remove(part)
+
+
+# --- правка звука ----------------------------------------------------------
+# a, b — выделение; cut — вырезать его (иначе оставить); fi, fo — плавные края, с;
+# vol — громкость (1 — как есть); speed — скорость без изменения высоты голоса
+EDIT = {"cut": False, "fi": 0.0, "fo": 0.0, "vol": 1.0, "speed": 1.0, "norm": False,
+        "mono": False}
+FADE_MOST = 10.0
+SOUND_OUT = ("mp3", "wav", "m4a")
+
+
+def edit_pieces(duration, edit):
+    """Какие куски исходника идут в итог."""
+    a = min(max(float(edit["a"]), 0.0), duration)
+    b = min(max(float(edit["b"]), a), duration)
+    pieces = ((0.0, a), (b, duration)) if edit["cut"] else ((a, b),)
+    return [(p, q) for p, q in pieces if q - p > .05]
+
+
+def edit_length(duration, edit):
+    return sum(q - p for p, q in edit_pieces(duration, edit)) / edit["speed"]
+
+
+def edit_fades(length, edit):
+    """Края не длиннее 10 секунд и вместе не длиннее самого куска."""
+    soft_in = min(max(edit["fi"], 0.0), FADE_MOST, length)
+    return soft_in, min(max(edit["fo"], 0.0), FADE_MOST, max(length - soft_in, 0.0))
+
+
+def edit_changes(edit):
+    """Меняется ли сам звук, а не только границы."""
+    return bool(edit["cut"] or edit["norm"] or edit["mono"] or edit["fi"] > 0 or edit["fo"] > 0
+                or abs(edit["vol"] - 1) > .001 or abs(edit["speed"] - 1) > .001)
+
+
+def quiet_edges(peaks, duration, a, b):
+    """Сдвинуть границы внутрь мимо тишины. peaks — абсолютные высоты 0..1."""
+    if not peaks or not any(peaks):
+        return a, b
+    floor = max(.012, max(peaks) * .03)
+    step = duration / len(peaks)
+    loud = [i for i, level in enumerate(peaks)
+            if level > floor and (i + 1) * step > a and i * step < b]
+    if not loud:
+        return a, b
+    start, end = max(a, loud[0] * step - .05), min(b, (loud[-1] + 1) * step + .05)
+    return (start, end) if end - start >= .2 else (a, b)
+
+
+def edit_plan(info, edit):
+    """(параметры до -i, граф фильтров, длительность итога)."""
+    if not info["audio"]:
+        raise Failed("в файле нет звука")
+    pieces = edit_pieces(info["duration"], edit)
+    if not pieces:
+        raise Failed("вырезано всё: сохранять нечего")
+    length = edit_length(info["duration"], edit)
+    if length < .2:
+        raise Failed("кусок слишком короткий")
+    before, head = [], "[0:a:0]"
+    if len(pieces) == 2:
+        (_, a), (b, _) = pieces
+        head = (f"[0:a:0]asplit=2[x][y];[x]atrim=end={a:.3f},asetpts=PTS-STARTPTS[p0];"
+                f"[y]atrim=start={b:.3f},asetpts=PTS-STARTPTS[p1];[p0][p1]concat=n=2:v=0:a=1,")
+    else:
+        (p, q), = pieces
+        before = ["-ss", f"{p:.3f}", "-t", f"{q - p:.3f}"]
+    rate = re.search(r"(\d+) Hz", info["audio"][0])
+    chain = []
+    if abs(edit["speed"] - 1) > .001:
+        chain.append(f"atempo={edit['speed']:.3f}")
+    if edit["norm"]:  # выравнивание поднимает частоту до 192 кГц, возвращаем свою
+        chain += ["loudnorm=I=-14:TP=-1.5:LRA=11", f"aresample={rate[1] if rate else 44100}"]
+    if abs(edit["vol"] - 1) > .001:
+        chain.append(f"volume={edit['vol']:.3f}")
+    soft_in, soft_out = edit_fades(length, edit)
+    if soft_in > .01:
+        chain.append(f"afade=t=in:st=0:d={soft_in:.2f}")
+    if soft_out > .01:
+        chain.append(f"afade=t=out:st={max(length - soft_out, 0):.3f}:d={soft_out:.2f}")
+    return before, head + ",".join(chain or ["anull"]) + "[out]", length
+
+
+def edit_command(path, info, edit, out_ext, target):
+    """Команда сохранения; без обработки и в том же формате звук не пережимается."""
+    before, graph, length = edit_plan(info, edit)
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    head = [convert.tool(), "-y", "-v", "error", "-nostdin", *before, "-i", path]
+    if not edit_changes(edit) and ext == out_ext and "." + ext in convert.AUDIO_TYPES:
+        return [*head, "-map", "0:a:0", "-vn", "-c:a", "copy", target], length
+    codec = list(AUDIO_CODECS[out_ext])
+    if out_ext == "wav" and re.search(r"\b(s24|s32|flt|dbl)|24 bit", info["audio"][0]):
+        codec = ["pcm_s24le"]
+    after = ["-filter_complex", graph, "-map", "[out]", "-vn", "-c:a", *codec]
+    if edit["mono"]:
+        after += ["-ac", "1"]
+    if out_ext == "mp3" and re.search(r"\b(88200|96000|176400|192000) Hz", info["audio"][0]):
+        after += ["-ar", "48000"]
+    if out_ext == "m4a":
+        after += ["-movflags", "+faststart"]
+    return [*head, *after, target], length
+
+
+def export_edit(path, edit, out_ext, folder, progress=_never, cancelled=_never):
+    info = media_info(path)
+    part = draft(folder, out_ext)
+    try:
+        command, length = edit_command(path, info, edit, out_ext, part)
+        command[-1:] = ["-progress", "pipe:1", part]
+        convert.run_ffmpeg(command, length, progress, cancelled)
+        if not os.path.getsize(part):
+            raise Failed("получился пустой файл")
+        whole = not edit["cut"] and edit["a"] < .05 and edit["b"] > info["duration"] - .05
+        target = free_path(folder, _stem(path) + (" — правка" if whole else " — фрагмент"),
+                           out_ext)
+        os.replace(part, target)
+        return target
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def preview_edit(path, info, edit, target):
+    """Итог в WAV для прослушивания — со всеми настройками."""
+    before, graph, _ = edit_plan(info, edit)
+    command = [convert.tool(), "-y", "-v", "error", "-nostdin", *before, "-i", path,
+               "-filter_complex", graph, "-map", "[out]", "-vn", "-ac",
+               "1" if edit["mono"] else "2", "-ar", "44100", "-c:a", "pcm_s16le", target]
+    run = subprocess.run(command, capture_output=True, timeout=180,
+                         creationflags=convert.NO_WINDOW)
+    if run.returncode or not os.path.exists(target):
+        raise Failed("не получается прочитать звук")
+    return target
 
 
 # --- удаление фона -----------------------------------------------------------

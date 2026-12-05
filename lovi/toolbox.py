@@ -1058,130 +1058,6 @@ class VideoTrim(Trimmer):
             p.drawText(badge, Qt.AlignCenter, word)
 
 
-class AudioTrim(Trimmer):
-    key, title, empty = "audio", "Обрезать звук", "Брось сюда песню или запись"
-
-    def __init__(self, box):
-        super().__init__(box)
-        self.mode = Segmented((("copy", "Как есть"), ("fade", "Плавные края")), "copy",
-                              124, 32, True)
-        self.mode.setParent(self)
-        self.mode.changed.connect(lambda _: (self.hush(), self.fresh()))
-        self.player = Player()
-        self.listen = button("▶  Прослушать", "soft", self.toggle_play)
-        self.listen.setParent(self)
-        self.listen.setFixedSize(150, 32)
-        self.listen.setToolTip("Проиграть выбранный кусок (пробел)")
-        self.token, self.started, self.span_played = 0, 0.0, (0.0, 0.0)
-        self.temp = None
-        self.ticker = QTimer(self)
-        self.ticker.timeout.connect(self.tick_play)
-        self.loader.sound.connect(self.on_sound)
-        self.refresh()
-
-    def controls(self):
-        return [self.mode, self.listen]
-
-    # --- прослушивание ---
-    def playing(self):
-        return self.listen.text() != "▶  Прослушать"
-
-    def toggle_play(self):
-        if self.playing():
-            self.hush()
-            return
-        if not self.loaded() or self.work.running:
-            return
-        if not self.player.available():
-            self.box.say("На этом компьютере нечем проиграть звук")
-            return
-        self.token += 1
-        token, loader = self.token, self.loader
-        path, a, b, fade = self.path, self.line.a, self.line.b, self.mode.key() == "fade"
-        if not self.temp:
-            self.temp = tempfile.TemporaryDirectory(prefix="lovi-listen-")
-        target = os.path.join(self.temp.name, f"{token}.wav")
-        self.span_played = (a, b)
-        self.listen.setText("■  Готовлю…")
-
-        def load():
-            try:
-                toolwork.preview(path, a, b, target, fade)
-                loader.sound.emit(token, target, "")
-            except Exception as problem:
-                loader.sound.emit(token, "", str(problem))
-
-        threading.Thread(target=load, daemon=True).start()
-
-    def on_sound(self, token, path, error):
-        if token != self.token or not self.playing():
-            return
-        if error:
-            self.hush()
-            self.box.say(error[:1].upper() + error[1:])
-            return
-        self.player.play(path)
-        self.started = time.monotonic()
-        self.listen.setText("■  Стоп")
-        self.ticker.start(30)
-
-    def tick_play(self):
-        a, b = self.span_played
-        now = a + time.monotonic() - self.started
-        if now >= b:
-            self.hush()
-            return
-        self.line.head = now
-        self.line.update()
-
-    def hush(self):
-        if not self.playing():
-            return
-        self.token += 1
-        self.ticker.stop()
-        self.player.stop()
-        self.listen.setText("▶  Прослушать")
-        self.line.head = None
-        self.line.update()
-
-    def moved(self, end):
-        self.hush()
-        super().moved(end)
-
-    def forget(self):
-        self.hush()
-        super().forget()
-
-    def lock(self, on):
-        if on:
-            self.hush()
-        super().lock(on)
-
-    def hideEvent(self, event):
-        self.hush()
-        super().hideEvent(event)
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Space and self.loaded():
-            self.toggle_play()
-            return
-        super().keyPressEvent(event)
-
-    def options(self):
-        return False, self.mode.key() == "fade"
-
-    def status(self):
-        if not self.loaded():
-            return "Рингтон, припев, кусок интервью"
-        return f"{os.path.basename(self.path)} · стрелки двигают границу по 0,1 с"
-
-    def layout_body(self, area):
-        tall = min(area.height() - 56, 230)
-        top = area.top() + max((area.height() - tall - 48) // 2, 0)
-        self.line.setGeometry(area.left(), top, area.width(), tall)
-        self.place_row(top + tall + 14, area)
-
-
 # --- удаление фона ----------------------------------------------------------------
 class Studio(Page):
     """«Студия»: фото слева, колонка настроек справа, сверху вниз."""
@@ -2524,7 +2400,7 @@ class VoiceSplit(Page):
         super().hideEvent(event)
 
 
-PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim, "audio": AudioTrim,
+PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
@@ -2568,7 +2444,8 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "analysis": ("analysis.page", "AnalysisPage"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"),
+        "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
