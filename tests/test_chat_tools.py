@@ -141,6 +141,30 @@ class Tables(unittest.TestCase):
         self.assertTrue(all(a.bottom() <= b.top() + 1 for a, b in zip(rows, rows[1:])))
         self.assertGreater(rows[0].width(), view.viewport().width() - 20)
         view.grab()
+        self.assertEqual(view.strips, [])
+
+    def test_wide_table_scrolls_under_a_slider(self):
+        head = "| " + " | ".join(f"Колонка номер {i}" for i in range(7)) + " |"
+        wide = f"До.\n\n{head}\n|{'---|' * 7}\n|{' значение |' * 7}\n\nПосле."
+        view = page.Markdown()
+        view.resize(420, 300)
+        view.show()
+        APP.processEvents()
+        view.set(wide)
+        APP.processEvents()
+        self.assertEqual(len(view.strips), 1)
+        strip = view.strips[0][1]
+        self.assertGreater(strip.horizontalScrollBar().maximum(), 0)
+        self.assertIn("После.", view.toPlainText())
+        self.assertLess(strip.geometry().bottom(), view.height())
+        # слайдер не налезает на текст под таблицей
+        below = view.document().find("После.").block()
+        top = view.document().documentLayout().blockBoundingRect(below).top()
+        self.assertGreaterEqual(top, strip.geometry().bottom() - 1)
+        view.resize(1400, 300)
+        APP.processEvents()
+        self.assertEqual(view.strips, [])
+        view.close()
         said = " ".join(aloud.phrases(self.TEXT))
         self.assertIn("Кот, 5.", said)
         self.assertNotIn("---", said)

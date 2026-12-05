@@ -8,7 +8,8 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPath
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
-                           QTextCharFormat, QTextCursor, QTextDocument,
+                           QTextBlockFormat, QTextCharFormat, QTextCursor,
+                           QTextDocument,
                            QTextLength, QTextTable)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
@@ -35,7 +36,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web
+from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -203,11 +204,14 @@ TABLE_ROLES = ("plain", "ads", "code", "own")
 class Markdown(QTextBrowser):
     """Ответ модели. Разметка без HTML, ничего не подгружает и никуда не переходит."""
 
-    def __init__(self, color="fg"):
+    def __init__(self, color="fg", inner=False):
         super().__init__()
         self.source = ""
         self.color = color
+        self.inner = inner       # сам лежит в прокрутке широкой таблицы
         self.tables = []
+        self.strips = []         # [(номер блока-места, прокрутка с таблицей)]
+        self.laid = 0            # при какой ширине решали, какие таблицы широкие
         self.setOpenLinks(False)
         self.setFrameShape(QFrame.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -224,12 +228,52 @@ class Markdown(QTextBrowser):
 
     def set(self, text):
         self.source = text
-        self.document().setMarkdown(text, QTextDocument.MarkdownNoHTML
+        self.laid = self.viewport().width()
+        was = [strip.horizontalScrollBar().value() for _, strip in self.strips]
+        for _, strip in self.strips:
+            strip.hide()
+            strip.deleteLater()
+        self.strips = []
+        wide, pieces = [], []
+        for table, piece in [(False, text)] if self.inner else widetable.split(text):
+            if table:
+                tight, roomy = widetable.widths(piece, self.PAD)
+                if tight > max(80, self.laid):
+                    pieces.append(f"\n{widetable.MARK}{len(wide)}\n")
+                    wide.append((piece, roomy))
+                    continue
+            pieces.append(piece)
+        self.document().setMarkdown("\n".join(pieces), QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
         self.dress_tables()
         if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
             self.lighten_links()
+        self.make_strips(wide)
+        for (_, strip), value in zip(self.strips, was):
+            strip.horizontalScrollBar().setValue(value)
         self.fit()
+
+    def make_strips(self, wide):
+        """Вместо метки оставляем пустое место по высоте таблицы и кладём туда прокрутку."""
+        for number, (piece, roomy) in enumerate(wide):
+            found = self.document().find(f"{widetable.MARK}{number}")
+            if found.isNull():
+                continue
+            view = Markdown(self.color, inner=True)
+            view.setFixedWidth(roomy)
+            view.ensurePolished()  # шрифт из стиля нужен до того, как мерить высоту
+            view.set(piece)
+            strip = widetable.Strip(view, self.viewport())
+            block = found.blockNumber()
+            found.select(QTextCursor.BlockUnderCursor)
+            found = QTextCursor(self.document().findBlockByNumber(block))
+            found.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            found.insertText(" ")
+            room = found.blockFormat()
+            room.setLineHeight(strip.height_needed(), QTextBlockFormat.FixedHeight.value)
+            found.setBlockFormat(room)
+            strip.show()
+            self.strips.append((block, strip))
 
     PAD = 8  # поле внутри ячейки
 
@@ -323,13 +367,25 @@ class Markdown(QTextBrowser):
             block = block.next()
 
     def fit(self):
-        self.document().setTextWidth(max(80, self.viewport().width()))
+        # ширина внутренней таблицы задана заранее: поле её ещё не получило
+        wide = self.minimumWidth() if self.inner else self.viewport().width()
+        self.document().setTextWidth(max(80, wide))
         self.setFixedHeight(int(self.document().size().height()) + 4)
+        layout = self.document().documentLayout()
+        for number, strip in self.strips:
+            place = layout.blockBoundingRect(self.document().findBlockByNumber(number))
+            strip.setGeometry(0, int(place.top()), self.viewport().width(),
+                              strip.height_needed())
         self.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fit()
+        # ширина сменилась: таблица могла стать широкой или снова помещаться
+        if not self.inner and self.viewport().width() != self.laid \
+                and "|" in self.source:
+            self.set(self.source)
+        else:
+            self.fit()
 
     def wheelEvent(self, event):
         event.ignore()  # крутится вся переписка, а не отдельный ответ
