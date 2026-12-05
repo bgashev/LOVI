@@ -80,6 +80,7 @@ class Develop(QWidget):
         super().__init__()
         self.setFixedSize(wide, high)
         self.caption = caption
+        self.corner = 16  # половина стороны — кадр круглый
         self.share = self.aim = 0.0
         self.picture = QImage()    # черновик от движка или готовая картинка
         self.done_at = None
@@ -129,12 +130,12 @@ class Develop(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()), 16, 16)
+        clip.addRoundedRect(QRectF(self.rect()), self.corner, self.corner)
         p.setClipPath(clip)
         since = None if self.done_at is None else time.monotonic() - self.done_at
         if since is None or since < .9:
             dots.paint(p, QRectF(self.rect()), self.share, time.monotonic() - self.born,
-                         self.caption)
+                         self.caption, self.corner)
             if since is None and not self.picture.isNull():  # черновик едва проступает
                 p.setOpacity(.38 * smooth((self.share - .45) / .45))
                 p.drawImage(0, 0, self.source())

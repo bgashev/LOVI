@@ -18,14 +18,14 @@ def clouds(wide, high, t):
              radius * (.92 + .14 * math.sin(t * 1.1 + 2)))]
 
 
-def paint(p, rect, share, t, caption=""):
+def paint(p, rect, share, t, caption="", corner=16):
     """Цвета берутся из темы: на светлой сетка светлая, на тёмной — тёмная."""
     card = QColor(T["card"])
     dark = card.lightness() < 128
     p.save()
     p.setPen(QPen(QColor(T["line"]), 1))
     p.setBrush(card)
-    p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 16, 16)
+    p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), corner, corner)
     foot = FOOT if caption else 0
     wide, high = rect.width(), rect.height() - foot
     columns, rows = int((wide - 14) // STEP), int((high - 10) // STEP)

@@ -35,15 +35,12 @@ def picture(path):
     return _pictures[path]
 
 
-def face(p, box, item, radius=0):
-    """Нарисованная аватарка или силуэт по голосу: в круге или, с radius, в кадре."""
+def face(p, box, item):
+    """Нарисованная аватарка или силуэт по голосу — всегда в кружке."""
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
     round_ = QPainterPath()
-    if radius:
-        round_.addRoundedRect(box, radius, radius)
-    else:
-        round_.addEllipse(box)
+    round_.addEllipse(box)
     p.setClipPath(round_, Qt.IntersectClip)
     image = picture(item["avatar"]) if item.get("avatar") else None
     if image is not None and not image.isNull():
@@ -54,9 +51,8 @@ def face(p, box, item, radius=0):
         p.drawImage(box, image, QRectF((image.width() - wide) / 2, top, wide, high))
     else:
         p.fillRect(box, QColor("#e9e4db" if not lens.dark() else "#3a3733"))
-        side = max(box.width(), box.height()) if not radius else box.width()
-        p.translate(box.x(), box.bottom() - side)  # силуэт стоит на нижнем краю кадра
-        p.scale(side / 100, side / 100)
+        p.translate(box.topLeft())
+        p.scale(box.width() / 100, box.height() / 100)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#2a2724" if not lens.dark() else "#d8d3ca"))
         if voices.female(item["voice"]):
@@ -82,14 +78,14 @@ def face(p, box, item, radius=0):
 class Portrait(QWidget):
     """Кадр аватарки в настройке."""
 
-    def __init__(self, item, wide, high):
+    def __init__(self, item, side):
         super().__init__()
         self.item = item
-        self.setFixedSize(wide, high)
+        self.setFixedSize(side, side)
 
     def paintEvent(self, _):
         p = QPainter(self)
-        face(p, QRectF(self.rect()), self.item, 16)
+        face(p, QRectF(self.rect()), self.item)
         p.end()
 
 
@@ -758,16 +754,17 @@ class Wizard(Panel):
 
     # 2. аватарка
     def avatar_step(self, column, item):
-        wide, high = 144, 180
+        side_ = 168  # аватарка всегда в кружке
         drawing = self.host.art.running and self.host.art_for[0] == item["id"]
         reveal, self.reveal = self.reveal, ""
         frame = QWidget()
-        frame.setFixedHeight(high)  # ровно по кадру: без дыры под подписями
+        frame.setFixedHeight(side_)  # ровно по кадру: без дыры под подписями
         top = QHBoxLayout(frame)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(18)
         if drawing or reveal:  # та же «проявка», что у картинок в чате
-            self.canvas = parts.Develop(wide, high)
+            self.canvas = parts.Develop(side_, side_, "")  # ход виден строкой рядом
+            self.canvas.corner = side_ // 2
             if drawing:
                 self.canvas.progress(self.host.art.share)
                 self.canvas.start()
@@ -775,7 +772,7 @@ class Wizard(Panel):
                 self.canvas.finish(QImage(reveal))
             top.addWidget(self.canvas, 0, Qt.AlignTop)
         else:
-            top.addWidget(Portrait(item, wide, high), 0, Qt.AlignTop)
+            top.addWidget(Portrait(item, side_), 0, Qt.AlignTop)
         side = QVBoxLayout()
         side.setSpacing(8)
         side.setContentsMargins(0, 0, 0, 0)
