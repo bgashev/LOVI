@@ -257,7 +257,7 @@ class Rows(QWidget):
             clip = QPainterPath()
             clip.addRoundedRect(filled, 2, 2)
             p.setClipPath(clip)
-            x = filled.left() - 70 + (now * 220) % (filled.width() + 140)
+            x = filled.left() - 70 + (now / 1.6 % 1) * (filled.width() + 70)
             light = QLinearGradient(x, 0, x + 70, 0)
             for stop, alpha in ((0, 0), (.5, 170), (1, 0)):
                 light.setColorAt(stop, QColor(255, 255, 255, alpha))

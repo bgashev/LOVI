@@ -4,18 +4,20 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QTextDocument
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-                               QPlainTextEdit, QScrollArea, QSizePolicy, QTextBrowser,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
+                           QTextDocument)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+                               QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 
 from .. import stats, store as appstore
 from ..studio import FullPage, drop_menu
 from ..toolbox import Work
 from ..toolwork import Cancelled
-from ..widgets import T, button, restyle
-from . import catalog, engine, media, parts, store
+from ..widgets import T, button
+from . import catalog, engine, lens, media, parts, store
 from .dropfx import DropField
 
 ROLES = (
@@ -27,9 +29,21 @@ ROLES = (
     ("ads", "Реклама и сценарии", "Ты копирайтер. Пиши рекламные тексты, радиоролики и сценарии "
                                   "коротких видео: конкретно, без штампов, на языке собеседника."),
     ("code", "Код", "Ты программист. Давай рабочий код и короткое объяснение."),
+    ("kazakh", "Рус ↔ Қаз", "Ты переводчик. Русский переводи на казахский, казахский — на "
+                            "русский. Отвечай только переводом."),
+    ("own", "Своя роль", ""),
 )
+ROLE_NOTES = {"plain": "Отвечает по делу на твоём языке",
+              "editor": "Правит ошибки, сохраняя твой голос",
+              "translate": "Русский ↔ английский, только перевод",
+              "ads": "Реклама, радиоролики, сценарии",
+              "code": "Рабочий код и короткое объяснение",
+              "kazakh": "Только перевод на казахский и обратно",
+              "own": "Опиши сам, кем быть модели"}
 TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", ".html", ".css",
          ".xml", ".yml", ".yaml", ".ini", ".pdf")
+BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".tiff", ".psd",
+         ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm")
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
 IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
@@ -47,9 +61,29 @@ ASKS = (
 )
 
 
+def read_word(path):
+    """Текст из .docx без лишних библиотек."""
+    import html
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as box, box.open("word/document.xml") as part:
+            xml = part.read(8_000_000).decode("utf-8", "replace")
+    except (OSError, KeyError, zipfile.BadZipFile) as error:
+        raise ValueError("документ Word не открылся") from error
+    xml = re.sub(r"</w:p>|<w:br[^>]*/>", "\n", xml)
+    xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
+    return html.unescape(re.sub(r"<[^>]+>", "", xml))
+
+
 def read_document(path):
     """Текст из файла, который прикладывают к вопросу."""
-    if path.lower().endswith(".pdf"):
+    low = path.lower()
+    if low.endswith(BLIND):
+        raise ValueError("картинки, звук и видео модель пока не читает. "
+                         "Приложи текст, PDF или Word")
+    if low.endswith(".docx"):
+        content = read_word(path)
+    elif low.endswith(".pdf"):
         from PySide6.QtPdf import QPdfDocument
         document = QPdfDocument(None)
         if document.load(path) != QPdfDocument.Error.None_:
@@ -66,7 +100,7 @@ def read_document(path):
         with open(path, "rb") as file:
             raw = file.read(ATTACH_LIMIT * 4 + 4)
         if b"\0" in raw[:4000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            raise ValueError("это не текстовый файл")
+            raise ValueError("этот файл модель прочитать не может: нужен текст, PDF или Word")
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             content = raw.decode("utf-16", "replace")
         else:
@@ -289,7 +323,7 @@ class Generation(QObject):
 
 class LlmPage(FullPage):
     key, title, empty = "llm", "LOVI AI · ALFA", "Документ"
-    masks = "Текст и PDF (%s)" % " ".join("*" + e for e in TEXTS)
+    masks = "Текст, PDF и Word (%s)" % " ".join("*" + e for e in (*TEXTS, ".docx"))
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):
@@ -309,6 +343,7 @@ class LlmPage(FullPage):
         self.offered = False
         self.shape = settings.get("media_shape", "1:1")
         self.speech = 1.0
+        self.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
         self.job = None  # что сейчас делается: dict для картинки, видео и голоса
         self.picked = {kind: settings.get("media_" + kind, "") for kind in media.KINDS}
         self.model = settings.get("llm_model", "")
@@ -335,11 +370,10 @@ class LlmPage(FullPage):
     # --- сборка экрана ----------------------------------------------------------------
     def build(self):
         self.stack = QWidget(self)
-        pair = QHBoxLayout(self.stack)
-        pair.setContentsMargins(0, 0, 0, 0)
-        pair.setSpacing(14)
 
-        main = QVBoxLayout()
+        self.center = QWidget(self.stack)
+        main = QVBoxLayout(self.center)
+        main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(8)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -358,72 +392,75 @@ class LlmPage(FullPage):
         self.status_line = QLabel()
         self.status_line.setObjectName("muted")
         self.status_line.setWordWrap(True)
+        self.status_line.setAlignment(Qt.AlignHCenter)
         main.addWidget(self.status_line)
-        self.files_btn = button("", "chip", self.detach)
-        main.addWidget(self.files_btn, 0, Qt.AlignLeft)
-        modes = QHBoxLayout()
-        modes.setSpacing(4)
-        self.mode_btns = {}
-        for key, name in MODES:
-            item = button(name, "mini", lambda key=key: self.set_mode(key))
-            self.mode_btns[key] = item
-            modes.addWidget(item)
-        modes.addStretch()
-        self.shape_btn = button("", "mini", self.pick_shape)
-        self.speech_btn = button("", "mini", self.pick_speech)
-        modes.addWidget(self.shape_btn)
-        modes.addWidget(self.speech_btn)
-        main.addLayout(modes)
-        bottom = QHBoxLayout()
-        self.attach_btn = button("＋", "soft", self.browse)
-        self.attach_btn.setToolTip("Приложить текст или PDF к вопросу")
-        self.attach_btn.setAccessibleName("Приложить файл")
+
+        self.dock = lens.Glass(32)
+        dock = QVBoxLayout(self.dock)
+        dock.setContentsMargins(10, 10, 10, 10)
+        dock.setSpacing(6)
+        self.files_btn = QWidget()  # лоток приложенных файлов
+        self.tray = QHBoxLayout(self.files_btn)
+        self.tray.setContentsMargins(2, 0, 2, 0)
+        self.tray.setSpacing(8)
+        self.tray.setAlignment(Qt.AlignLeft)
+        dock.addWidget(self.files_btn)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.attach_btn = lens.Round("plus", "Приложить текст, PDF или Word", self.browse)
         self.input = QPlainTextEdit()
         self.input.setObjectName("ask")
-        self.input.setFixedHeight(66)
+        self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
-        self.send_btn = button("Отправить", "go", self.press_send)
-        bottom.addWidget(self.attach_btn, 0, Qt.AlignBottom)
-        bottom.addWidget(self.input, 1)
-        bottom.addWidget(self.send_btn, 0, Qt.AlignBottom)
-        main.addLayout(bottom)
-        pair.addLayout(main, 1)
+        self.input.textChanged.connect(self.grow_input)
+        self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
+        top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
+        top.addWidget(self.input, 1)
+        top.addWidget(self.send_btn, 0, Qt.AlignBottom)
+        dock.addLayout(top)
+        under = QHBoxLayout()
+        under.setSpacing(4)
+        under.addStretch()
+        self.modes = lens.Pills(MODES, self.mode)
+        self.modes.picked.connect(self.set_mode)
+        under.addWidget(self.modes)
+        under.addStretch()
+        self.shape_btn = button("", "mini", self.pick_shape)
+        self.speech_btn = button("", "mini", self.pick_speech)
+        self.role_btn = button("", "mini", self.pick_role)
+        self.who_btn = button("", "mini", self.pick_voice)
+        for item in (self.shape_btn, self.who_btn, self.speech_btn, self.role_btn):
+            under.addWidget(item)
+        dock.addLayout(under)
+        main.addWidget(self.dock)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
-        self.drop_fx = DropField(self, self.input, self.files_btn)
+        self.drop_fx = DropField(self, self.dock, self.files_btn)
 
-        side = QWidget()
-        side.setFixedWidth(240)
-        column = QVBoxLayout(side)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(10)
-        top = QFrame()
-        top.setObjectName("set")
-        box = QVBoxLayout(top)
-        box.setContentsMargins(12, 10, 12, 12)
-        box.setSpacing(3)
-        self.model_btns = {}
-        for kind, title in parts.KIND_TITLES.items():
-            label = QLabel(title.upper())
-            label.setObjectName("cap")
-            box.addWidget(label)
-            item = button("", "model", lambda kind=kind: self.toggle_models(kind))
-            self.model_btns[kind] = item
-            box.addWidget(item)
-        self.model_btn = self.model_btns["text"]
-        extra = QHBoxLayout()
-        extra.setSpacing(4)
-        self.role_btn = button("", "mini", self.pick_role)
-        self.think_btn = button("", "mini", self.toggle_think)
-        self.think_btn.setToolTip("Модели с рассуждением отвечают умнее, но дольше")
-        extra.addWidget(self.role_btn, 1)
-        extra.addWidget(self.think_btn)
-        box.addSpacing(6)
-        box.addLayout(extra)
-        self.unload_btn = button("Выгрузить из памяти", "mini", self.unload)
-        box.addWidget(self.unload_btn)
-        column.addWidget(top)
-        column.addWidget(button("＋ Новый разговор", "soft", self.new_chat))
+        self.chip = lens.Chip(lambda: self.open_models("text"))
+        self.chip.setParent(self.stack)
+
+        self.rail = lens.Glass(27, self.stack)
+        rail = QVBoxLayout(self.rail)
+        rail.setContentsMargins(8, 8, 8, 8)
+        rail.setSpacing(8)
+        rail.addWidget(lens.Round("plus", "Новый разговор", self.new_chat))
+        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
+        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
+                                    self.toggle_think)
+        self.models_btn = lens.Round("models", "Модели",
+                                     lambda: self.open_models(self.mode_kind()))
+        for item in (self.history_btn, self.think_btn, self.models_btn):
+            rail.addWidget(item)
+        self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
+
+        self.drawer = lens.Glass(26, self.stack)
+        side = QVBoxLayout(self.drawer)
+        side.setContentsMargins(10, 12, 10, 12)
+        side.setSpacing(6)
+        title = QLabel("РАЗГОВОРЫ")
+        title.setObjectName("cap")
+        side.addWidget(title)
         history = QScrollArea()
         history.setWidgetResizable(True)
         history.setFrameShape(QFrame.NoFrame)
@@ -434,42 +471,136 @@ class LlmPage(FullPage):
         self.history.setSpacing(2)
         self.history.setAlignment(Qt.AlignTop)
         history.setWidget(holder)
-        column.addWidget(history, 1)
-        pair.addWidget(side)
+        side.addWidget(history, 1)
+        self.unload_btn = button("Выгрузить из памяти", "mini", self.unload)
+        side.addWidget(self.unload_btn)
+        self.drawer.hide()
+        self.drawer_share = 0.0
+        self.drawer_move = QVariantAnimation(self)
+        self.drawer_move.setDuration(380)
+        self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
+        self.drawer_move.valueChanged.connect(self.drawer_step)
 
-        self.panel = parts.ModelPanel(self)
+        self.panel = lens.ModelSheet(self)
         self.paint_style()
 
+    def place_parts(self):
+        """Расставить всё внутри рабочего поля; панель разговоров сдвигает середину."""
+        wide, high = self.stack.width(), self.stack.height()
+        share = self.drawer_share
+        self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
+        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, 224, high - 12)
+        self.drawer.solid = wide - 302 < 640
+        # в узком окне панель ложится поверх разговора, а не сжимает поле ввода
+        push = 232 if wide - 302 >= 640 else 0
+        left = int(70 + push * share)
+        room = wide - left - (int(70 * (1 - share)) if push else 70)
+        column = min(760, room)
+        x = left + (room - column) // 2
+        self.chip.move(x + (column - self.chip.width()) // 2, 0)
+        self.center.setGeometry(x, 46, column, high - 46)
+
+    def drawer_step(self, share):
+        self.drawer_share = share
+        self.drawer.setVisible(share > .01)
+        self.place_parts()
+
+    def toggle_history(self):
+        opening = not self.history_btn.on
+        self.history_btn.set(on=opening)
+        self.drawer_move.stop()
+        self.drawer_move.setStartValue(float(self.drawer_share))
+        self.drawer_move.setEndValue(1.0 if opening else 0.0)
+        self.drawer_move.start()
+        if opening:
+            self.drawer.show()
+            self.drawer.raise_()
+
+    def grow_input(self):
+        lines = self.input.document().size().height()  # строк, не пикселей
+        self.input.setFixedHeight(int(min(5, max(1, lines)) * self.input.fontMetrics()
+                                      .lineSpacing()) + 22)
+
+    def mode_kind(self):
+        return self.mode if self.mode in media.KINDS else "text"
+
+    def use_idea(self, mode, words):
+        self.set_mode(mode)
+        self.input.setPlainText(words)
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+
+    def hello(self):
+        """Пустой экран: сфера, приглашение и три подсказки."""
+        card = QWidget()
+        column = QVBoxLayout(card)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
+        column.addStretch()
+        column.addWidget(lens.Orb(), 0, Qt.AlignHCenter)
+        title = QLabel("Что придумаем сегодня?")
+        title.setObjectName("hello")
+        title.setAlignment(Qt.AlignHCenter)
+        column.addWidget(title)
+        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — "
+                      "проверяй важное.")
+        note.setObjectName("muted")
+        note.setAlignment(Qt.AlignHCenter)
+        note.setWordWrap(True)
+        column.addWidget(note)
+        ideas = QHBoxLayout()
+        ideas.setSpacing(8)
+        ideas.addStretch()
+        for name, mode, words in (("Придумай слоган", "text", "Придумай три слогана для "),
+                                  ("Нарисуй афишу", "image", "Афиша в стиле 90-х: "),
+                                  ("Озвучь ролик", "voice", "")):
+            ideas.addWidget(button(name, "idea",
+                                   lambda mode=mode, words=words: self.use_idea(mode, words)))
+        ideas.addStretch()
+        column.addSpacing(8)
+        column.addLayout(ideas)
+        column.addStretch()
+        return card
+
     def paint_style(self):
-        base = f"""
-QFrame#mine {{ background: {T['fg']}; border-radius: 18px; }}
-QFrame#mine QLabel#note {{ color: {T['bg']}; }}
-QFrame#theirs {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 18px; }}
-QFrame#set {{ background: {T['card']}; border-radius: 18px; }}
-QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding-top: 4px; }}
-QPushButton#model {{ background: {T['soft']}; border: none; border-radius: 15px; min-height: 30px;
-  padding: 0 12px; text-align: left; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
-QPushButton#mini, QPushButton#minion {{ border: none; border-radius: 14px; min-height: 28px;
-  padding: 0 11px; font-size: 12px; font-weight: 700; background: {T['soft']}; color: {T['fg']}; }}
-QPushButton#minion {{ background: {T['fg']}; color: {T['bg']}; }}
-QPlainTextEdit#ask {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 20px;
-  padding: 8px 12px; font-size: 14px; }}
-QPlainTextEdit#ask:focus {{ border: 1px solid {T['ac']}; }}
-"""
-        self.stack.setStyleSheet(base)
-        self.panel.setStyleSheet(f"""
-QFrame#panel {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; }}
+        base, edge = (lens.css(c) for c in lens.glass())
+        style = f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QPushButton#row, QPushButton#rowon {{ border: none; border-radius: 13px; padding: 7px 11px;
-  text-align: left; font-size: 12px; font-weight: 700; background: transparent; color: {T['fg']}; }}
-QPushButton#row:hover, QPushButton#rowon {{ background: {T['soft']}; }}
-QLabel#fact {{ background: {T['soft']}; border-radius: 10px; padding: 3px 9px; font-size: 11px;
-  font-weight: 700; }}
-QLabel#factoff {{ border: 1px dashed {T['line']}; border-radius: 10px; padding: 2px 8px;
-  font-size: 11px; color: {T['mu']}; }}
-QProgressBar {{ background: {T['soft']}; border: none; border-radius: 3px; }}
-QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
+QFrame#mine {{ background: {T['fg']}; border-radius: 20px; }}
+QFrame#mine QLabel#note {{ color: {T['bg']}; }}
+QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
+QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
+QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
+QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
+  min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
+QPushButton#idea:hover {{ border-color: {T['ac']}; }}
+QPushButton#mini {{ border: none; border-radius: 14px; min-height: 28px; padding: 0 10px;
+  font-size: 12px; font-weight: 700; background: transparent; color: {T['mu']}; }}
+QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; }}
+QPlainTextEdit#ask {{ background: transparent; border: none; padding: 6px 4px;
+  font-size: 15px; color: {T['fg']}; }}
+"""
+        self.stack.setStyleSheet(style)
+        self.panel.setStyleSheet(f"""
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
+QScrollBar:horizontal {{ height: 6px; background: transparent; margin: 0; border: none; }}
+QScrollBar::handle:horizontal {{ background: {lens.rgba('fg', .18)}; border-radius: 3px;
+  min-width: 40px; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; border: none; }}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
+QLabel#head {{ font-size: 17px; font-weight: 800; color: {T['fg']}; }}
+QProgressBar {{ background: {T['soft']}; border: none; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 """)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        top = self.body().top() - 14
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
+        p.end()
+        super().paintEvent(event)
 
     def retheme(self):
         super().retheme()
@@ -479,14 +610,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
             if view.source:
                 view.set(view.source)
         self.panel.hide()
+        self.dock.update()
         self.sync()
 
     def layout_page(self, area):
         self.head_edge = self.nav_btn.x() - 8
         self.stack.setGeometry(area)
-        right = area.right() - 250  # левее колонки: кнопки моделей остаются под рукой
-        wide = min(580, right - area.x())
-        self.panel.setGeometry(right - wide, area.y(), wide, area.height())
+        self.place_parts()
+        self.panel.setGeometry(area)
 
     def refresh(self):
         super().refresh()
@@ -497,6 +628,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
 
     def set_mode(self, mode):
         self.mode = mode
+        self.modes.select(mode)
         self.sync()
         self.input.setFocus()
 
@@ -514,6 +646,39 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
                                      lambda v=v: self.set_speech(v))
                                     for v, name in ((.85, "Медленнее"), (1.0, "Обычный темп"),
                                                     (1.15, "Бодрее"), (1.3, "Быстро"))])
+
+    def pick_voice(self):
+        count = (media.find(self.picked["voice"]) or {}).get("voices", 1)
+        drop_menu(self.who_btn, [(("✓ " if i == self.voice_no else "") + f"Голос {i + 1}",
+                                  lambda i=i: self.set_voice(i)) for i in range(count)])
+
+    def set_voice(self, number):
+        self.voice_no = number
+        self.remember_setting("llm_voice_no", number)
+        self.sync()
+
+    def sample(self):
+        path = self.box.host.settings.get("llm_sample", "")
+        return path if path and os.path.isfile(path) else ""
+
+    def sample_title(self):
+        path = self.sample()
+        if not path:
+            return "Образец голоса…"
+        name = os.path.basename(path)
+        return "Образец: " + (name if len(name) <= 22 else name[:10] + "…" + name[-10:])
+
+    def pick_sample(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self.window(), "Образец голоса (свой или с согласия человека)", "",
+            "Запись (*.wav *.mp3 *.m4a *.ogg *.flac *.aac *.mp4 *.mov);;Все файлы (*)")
+        if not path:
+            return
+        self.remember_setting("llm_sample", path)
+        if self.panel.isVisible():
+            self.panel.build()
+        self.sync()
+        self.box.say("Образец принят. Клонируй голос только с согласия человека")
 
     def set_speech(self, value):
         self.speech = value
@@ -551,7 +716,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
                          line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
                          facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
                          works=({"image": "Картинки", "video": "Видео", "voice": "Голос"}[kind],),
-                         rate=m["rate"]) for m in media.KINDS[kind]]
+                         rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False))
+                    for m in media.KINDS[kind]]
         rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
                      tip="Умеет рассуждать перед ответом." if m["thinks"]
@@ -559,14 +725,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
                      facts=(f"Вес ≈ {size_text(m['gb'])}",
                             f"Память от {catalog.memory_for(m['gb'])} ГБ"),
                      works=("Текст", "Код"),
-                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES[m["key"]])))
+                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES[m["key"]])),
+                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW)
                 for m in catalog.models()]
         for key, name in self.ready_models():
             if key.startswith("file:"):
                 rows.append(dict(key=key, name=name, tag="Своя модель", license="лицензия неизвестна",
                                  line="свой файл", about="Файл с этого компьютера.",
                                  tip="Что умеет, зависит от самой модели.", facts=(),
-                                 works=("Текст",), rate=()))
+                                 works=("Текст",), rate=(), weight="свой"))
         return rows
 
     def state(self, key):
@@ -596,7 +763,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         self.sync()
 
     def sync(self):
-        for kind in parts.KIND_TITLES:
+        names = {}
+        for kind in lens.KIND_TITLES:
             ready = dict(self.ready(kind))
             if self.chosen(kind) not in ready:
                 first = next(iter(ready), "")
@@ -604,23 +772,42 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
                     self.model = first
                 else:
                     self.picked[kind] = first
-            name = ready.get(self.chosen(kind), "Скачать модель")
-            self.model_btns[kind].setText(f"{name}  ▾")
-        for key, item in self.mode_btns.items():
-            restyle(item, "minion" if key == self.mode else "mini")
+            names[kind] = ready.get(self.chosen(kind), "")
+        kind = self.mode_kind()
+        self.chip.set(names[kind] or f"{lens.KIND_TITLES[kind]}: скачать модель")
         self.shape_btn.setVisible(self.mode in ("image", "video"))
         self.shape_btn.setText(f"Формат {self.shape} ▾")
-        self.speech_btn.setVisible(self.mode == "voice")
+        voice = media.find(self.picked["voice"]) or {}
+        count = voice.get("voices", 1)
+        self.voice_no = min(self.voice_no, count - 1)
+        self.who_btn.setVisible(self.mode == "voice" and count > 1)
+        self.who_btn.setText(f"Голос {self.voice_no + 1} ▾")
+        # у клона темп не настраивается: он берётся из образца
+        self.speech_btn.setVisible(self.mode == "voice" and voice.get("engine") != "clone")
         self.speech_btn.setText(f"Темп ×{self.speech:g} ▾")
-        self.input.setPlaceholderText(HINTS[self.mode] + ". Enter — отправить")
-        self.role_btn.setText(next(r[1] for r in ROLES if r[0] == self.role) + " ▾")
-        self.think_btn.setText(("✓ " if self.think else "") + "Думать")
-        restyle(self.think_btn, "minion" if self.think else "mini")
+        self.input.setPlaceholderText(HINTS[self.mode])
+        self.role_btn.setVisible(self.mode in ("auto", "text"))
+        self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]) + " ▾")
+        self.think_btn.set(on=self.think)
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
-        self.send_btn.setText("Стоп" if self.reply.running else "Отправить")
-        self.files_btn.setVisible(bool(self.attached))
-        self.files_btn.setText("  ".join(name for name, _ in self.attached) + "  ✕")
+        self.send_btn.set("stop" if self.reply.running else "send")
+        self.send_btn.setToolTip("Стоп" if self.reply.running else "Отправить (Enter)")
+        self.show_files()
+        self.place_parts()
         self.panel.sync()
+
+    def show_files(self):
+        shown = getattr(self, "shown_files", None)
+        names = [(name, len(text)) for name, text in self.attached]
+        self.files_btn.setVisible(bool(names))
+        self.dock.accent = bool(names)
+        self.dock.update()
+        if names == shown:
+            return
+        self.shown_files = names
+        self.clean(self.tray)
+        for index, (name, size) in enumerate(names):
+            self.tray.addWidget(lens.FileChip(name, size, lambda i=index: self.detach(i)))
 
     def act(self, key):
         if self.loading == key:
@@ -705,8 +892,26 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         appstore.save_settings(self.box.host.settings)
 
     def pick_role(self):
-        drop_menu(self.role_btn, [(("✓ " if k == self.role else "") + name,
-                                   lambda k=k: self.set_role(k)) for k, name, _ in ROLES])
+        own = self.box.host.settings.get("llm_role_text", "")
+        rows = [(name, own.replace("\n", " ") if k == "own" and own else ROLE_NOTES[k],
+                 k == self.role, self.write_role if k == "own" else
+                 lambda k=k: self.set_role(k)) for k, name, _ in ROLES]
+        self.role_pop = lens.RolePop(self, rows)
+        self.role_pop.over(self.role_btn)
+
+    def write_role(self):
+        text, ok = QInputDialog.getMultiLineText(
+            self.window(), "Своя роль", "Кем быть модели и как отвечать:",
+            self.box.host.settings.get("llm_role_text", ""))
+        if not ok or not text.strip():
+            return
+        self.remember_setting("llm_role_text", text.strip()[:2000])
+        self.set_role("own")
+
+    def system_prompt(self):
+        if self.role == "own":
+            return self.box.host.settings.get("llm_role_text", "") or ROLES[0][2]
+        return next((r[2] for r in ROLES if r[0] == self.role), ROLES[0][2])
 
     def set_role(self, key):
         self.role = key
@@ -743,8 +948,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         self.panel.hide()
         self.sync()
 
-    def detach(self):
-        self.attached = []
+    def detach(self, index=None):
+        if index is None:
+            self.attached = []
+        else:
+            del self.attached[index:index + 1]
         self.sync()
 
     # --- разговор --------------------------------------------------------------------
@@ -801,7 +1009,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
             item = button(chat["title"], "tabon" if chat is self.chat else "tab",
                           lambda chat=chat: self.open_chat(chat))
             item.setStyleSheet("text-align: left;")
-            item.setFixedWidth(190)
+            item.setFixedWidth(196)
             item.setToolTip("Правая кнопка — удалить")
             item.setContextMenuPolicy(Qt.CustomContextMenu)
             item.customContextMenuRequested.connect(
@@ -814,13 +1022,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
             self.place(Message(message["role"], message.get("shown", message["content"]),
                                message.get("thought", ""), message.get("files", ""),
                                message.get("media"), self))
+        self.feed.setAlignment(Qt.AlignTop if self.chat["messages"] else Qt.Alignment())
         if not self.chat["messages"]:
-            hello = QLabel("Модель работает прямо на твоём компьютере: без подписок, ключей и "
-                           "отправки текста в сеть.\n\nОна может ошибаться и выдумывать факты — "
-                           "проверяй важное.")
-            hello.setObjectName("muted")
-            hello.setWordWrap(True)
-            self.feed.addWidget(hello)
+            self.feed.addWidget(self.hello())
         self.status_line.setText("")
         self.stick = True
         self.show_history()
@@ -880,6 +1084,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
                 + "\n\n" + (question or "Кратко перескажи это.")
         if not self.chat["messages"]:
             self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
             self.chat["title"] = (question or self.attached[0][0]).splitlines()[0][:22]
         message = {"role": "user", "content": content, "shown": question, "files": files}
         self.chat["messages"].append(message)
@@ -891,7 +1096,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         self.buffer = ["", ""]
         self.stick = True
         self.idle.stop()
-        system = next(r[2] for r in ROLES if r[0] == self.role)
+        system = self.system_prompt()
         history = [{"role": "system", "content": system}] + [
             {"role": m["role"], "content": m["content"]} for m in self.chat["messages"]]
         think, server, emit = self.think, self.server, self.stream.piece.emit
@@ -944,11 +1149,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         except OSError:
             self.status_line.setText("Не получилось создать папку для результата.")
             return
+        clone = kind == "voice" and media.find(model).get("engine") == "clone"
+        sample = self.sample() if clone else ""
+        if clone and not sample:
+            self.status_line.setText("Сначала выбери образец голоса (кнопка в списке моделей).")
+            return self.open_models(kind)
         output = os.path.join(folder, name + suffix)
         preview = os.path.join(folder, f".{name}-preview.png") if kind != "voice" else ""
         made = {"kind": kind, "model": model, "prompt": wanted, "shape": self.shape, "path": ""}
         if not self.chat["messages"]:
             self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
             self.chat["title"] = wanted.splitlines()[0][:22]
         self.chat["messages"].append({"role": "user", "content": question, "shown": question})
         self.place(Message("user", question))
@@ -960,9 +1171,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         self.idle.stop()
         models, server, speed, shape = self.models, self.server, self.speech, self.shape
 
+        who = self.voice_no
+
         def work(progress, cancelled):
+            if clone:
+                server.stop()
+                media.speak_clone(models, model, wanted, sample, output, progress, cancelled)
+                return {"path": output}
             if kind == "voice":
-                media.speak_apart(models, model, wanted, speed, output, progress, cancelled)
+                media.speak_apart(models, model, wanted, speed, output, progress, cancelled,
+                                  sid=who)
                 return {"path": output}
             server.stop()  # языковая модель освобождает память
             run = media.make_picture if kind == "image" else media.make_video

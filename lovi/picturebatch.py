@@ -186,6 +186,7 @@ class PicturePage(FullPage):
             item.setVisible(full)
             item.raise_()
         self.stop_btn.setVisible(full and self.work.running)
+        self.folder_btn.setVisible(full and not self.work.running)  # на его месте ход работы
         self.run_btn.setVisible(full and not self.work.running)
         self.open_btn.setVisible(full and any(i["out"] for i in self.items)
                                  and not self.work.running)

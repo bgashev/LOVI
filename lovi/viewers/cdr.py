@@ -138,6 +138,6 @@ class Viewer(ViewerWindow):
         if not self.images:
             return []
         return [("Превью в «Растр в вектор»", lambda: self.send("vector")),
-                ("Превью увеличить без мыла", lambda: self.send("upscale")),
+                ("Увеличить превью", lambda: self.send("upscale")),
                 ("Превью в фоторедактор", lambda: self.send("photo")),
                 ("Скопировать картинку", self.copy), ("Сохранить PNG…", self.export)]

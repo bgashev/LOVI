@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from lovi.llm import catalog, engine, store  # noqa: E402
+from lovi.llm import catalog, engine, fetch, store  # noqa: E402
 from lovi.toolwork import Cancelled, Failed  # noqa: E402
 
 BODY = os.urandom(3_000_000)
@@ -94,6 +94,44 @@ class Llm(unittest.TestCase):
         with self.assertRaises(Failed):
             models.download("qwen35-2b", lambda *_: None, lambda: False)
         self.assertEqual(models.partial("qwen35-2b"), 0)
+
+    def test_parallel_download_resumes(self):
+        class Ranged(Repo):
+            def do_GET(self):
+                first, _, last = (self.headers.get("Range") or "bytes=0-")[6:].partition("-")
+                data = BODY[int(first):int(last) + 1 if last else len(BODY)]
+                self.send_response(206)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ranged)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/f"
+        old, fetch.PIECE = fetch.PIECE, 100_000
+        self.addCleanup(setattr, fetch, "PIECE", old)
+        part = Path(self.root, "f.part")
+        part.write_bytes(BODY[:123_456])  # остаток прошлой однопоточной закачки
+
+        def open_range(a, b):
+            return store._open(url, a, end=b)
+
+        calls = []
+
+        def stop_soon():
+            calls.append(1)
+            return len(calls) > 1
+
+        try:
+            fetch.parallel(open_range, part, len(BODY), lambda *_: None, stop_soon)
+        except Cancelled:
+            pass
+        self.assertGreaterEqual(fetch.kept(part), 123_456)
+        self.assertTrue(fetch.parallel(open_range, part, len(BODY), lambda *_: None,
+                                       lambda: False))
+        self.assertEqual(part.read_bytes(), BODY)
 
     def test_trim_and_fit(self):
         messages = [{"role": "system", "content": "s"}] + [
