@@ -16,6 +16,7 @@ from ..toolbox import Work
 from ..toolwork import Cancelled
 from ..widgets import T, button, restyle
 from . import catalog, engine, media, parts, store
+from .dropfx import DropField
 
 ROLES = (
     ("plain", "Обычный", "Ты полезный помощник. Отвечай по делу и на языке собеседника."),
@@ -387,6 +388,9 @@ class LlmPage(FullPage):
         bottom.addWidget(self.send_btn, 0, Qt.AlignBottom)
         main.addLayout(bottom)
         pair.addLayout(main, 1)
+        self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
+        self.input.viewport().setAcceptDrops(False)
+        self.drop_fx = DropField(self, self.input, self.files_btn)
 
         side = QWidget()
         side.setFixedWidth(240)
