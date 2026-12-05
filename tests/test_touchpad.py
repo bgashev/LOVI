@@ -84,13 +84,13 @@ class TouchPad(unittest.TestCase):
                         {"t": "c", "b": "right", "n": 1}, {"t": "b", "b": "left", "d": True},
                         {"t": "s", "x": 0, "y": 5}, {"t": "text", "v": "привет"},
                         {"t": "m", "x": "NaN"}, {"t": "a", "a": "rm -rf"},
-                        {"t": "set", "settings": {"speed": 99, "tap": False, "evil": 1}}):
+                        {"t": "set", "settings": {"speed": 99, "pinch": False, "evil": 1}}):
             phone.send(message)
         self.assertTrue(wait(lambda: self.hub.changed))
         self.assertEqual(self.mouse.done, [
             ("move", 3, -2), ("move", 1, 0), ("button", "right", True), ("button", "right", False),
             ("button", "left", True), ("scroll", 0, 5), ("text", "привет")])
-        self.assertEqual((self.hub.settings["speed"], self.hub.settings["tap"]), (4.0, False))
+        self.assertEqual((self.hub.settings["speed"], self.hub.settings["pinch"]), (4.0, False))
         self.assertNotIn("evil", self.hub.settings)
         phone.close()  # пропал с зажатой кнопкой — отпускаем
         self.assertTrue(wait(lambda: ("button", "left", False) in self.mouse.done))

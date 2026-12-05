@@ -18,8 +18,8 @@ from ..bridge import device_of
 MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LIMIT = 64 * 1024  # самое большое сообщение телефона
 PAGE = Path(__file__).with_name("page.html")
-DEFAULTS = {"speed": 1.4, "accel": True, "scroll": 1.0, "natural": True, "tap": True,
-            "haptic": True, "buttons": True, "three": True, "pinch": True}
+DEFAULTS = {"speed": 1.4, "accel": True, "scroll": 1.0, "natural": True,
+            "haptic": True, "three": True, "pinch": True}
 
 
 class Glide:

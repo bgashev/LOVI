@@ -19,8 +19,7 @@ button:active,button.on{background:var(--ac);color:#1c0e0a}
 #pad{flex:1;position:relative;border-radius:26px;background:var(--card);border:1px solid var(--soft);overflow:hidden;touch-action:none}
 #hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:var(--mu);font-size:13px;line-height:1.8;pointer-events:none;transition:opacity .4s}
 .finger{position:absolute;width:74px;height:74px;margin:-37px;border-radius:50%;background:radial-gradient(circle,rgba(255,107,74,.45),transparent 70%);pointer-events:none}
-#keys{display:flex;gap:8px;padding:10px 0}
-#keys button{flex:1;height:58px}
+#pad{margin-bottom:10px}
 .sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:24px 24px 0 0;border-top:1px solid var(--soft);padding:16px 16px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .3s cubic-bezier(.2,.8,.2,1);max-height:82%;overflow:auto;touch-action:pan-y;z-index:3}
 .sheet.open{transform:none}
 .sheet h3{font-size:16px;margin-bottom:12px}
@@ -36,7 +35,6 @@ textarea{width:100%;height:90px;background:var(--bg);color:var(--fg);border:1px 
 <header><i id="dot"></i><b>LOVI</b><span id="state">TouchPad</span>
 <button data-open="type">⌨︎</button><button data-open="media">♫</button><button data-open="setup">⚙︎</button></header>
 <div id="pad"><div id="hint">1 палец — курсор, касание — клик<br>коснись и сразу веди — перетаскивание<br>2 пальца — прокрутка, касание — правый клик, щипок — масштаб<br>3 пальца ↑ обзор окон · ↓ рабочий стол · ←→ программы<br>4 пальца ←→ рабочие столы</div></div>
-<div id="keys"><button id="left">Левая</button><button id="right">Правая</button></div>
 <div class="sheet" id="type"><h3>Печатать на компьютере</h3><textarea id="text" placeholder="Напиши или надиктуй и отправь"></textarea>
 <div class="grid" style="margin-top:10px"><button id="send">Отправить</button><button data-k="enter">Enter</button><button data-k="back">⌫</button><button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="space">Пробел</button>
 <button data-k="left">←</button><button data-k="up">↑</button><button data-k="right">→</button><button data-k="pageup">PgUp</button><button data-k="down">↓</button><button data-k="pagedown">PgDn</button></div><button data-close>Закрыть</button></div>
@@ -49,17 +47,15 @@ textarea{width:100%;height:90px;background:var(--bg);color:var(--fg);border:1px 
 <div class="row"><span>Скорость прокрутки</span><input type="range" min=".3" max="3" step=".1" data-s="scroll"></div>
 <label class="row">Ускорение при резком движении<input type="checkbox" data-s="accel"></label>
 <label class="row">Естественная прокрутка<input type="checkbox" data-s="natural"></label>
-<label class="row">Клик касанием<input type="checkbox" data-s="tap"></label>
 <label class="row">Масштаб щипком<input type="checkbox" data-s="pinch"></label>
 <label class="row">Жесты тремя и четырьмя пальцами<input type="checkbox" data-s="three"></label>
-<label class="row">Кнопки мыши внизу<input type="checkbox" data-s="buttons"></label>
 <label class="row">Вибрация (Android)<input type="checkbox" data-s="haptic"></label>
 <button data-close>Готово</button></div>
 <div id="cover"><b style="letter-spacing:4px">LOVI</b><p id="why">Подключаюсь…</p><button id="again" style="display:none">Подключиться снова</button></div>
 <script>
 "use strict";
 const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s);
-let S={speed:1.4,accel:true,scroll:1,natural:true,tap:true,haptic:true,buttons:true,three:true,pinch:true};
+let S={speed:1.4,accel:true,scroll:1,natural:true,haptic:true,three:true,pinch:true};
 let ws=null, ready=false, stopped=false, retry=0;
 let id="";
 try{id=localStorage.getItem("lovi-pad")||""}catch(e){}
@@ -68,7 +64,7 @@ const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
 const buzz=n=>{if(S.haptic&&navigator.vibrate)navigator.vibrate(n||8)};
 function cover(text,again){$("#why").textContent=text;$("#cover").classList.toggle("off",!text);$("#again").style.display=again?"":"none"}
 function link(on,text){ready=on;$("#dot").classList.toggle("on",on);$("#state").textContent=text}
-function show(){all("[data-s]").forEach(el=>{el.type==="checkbox"?el.checked=S[el.dataset.s]:el.value=S[el.dataset.s]});$("#keys").style.display=S.buttons?"":"none"}
+function show(){all("[data-s]").forEach(el=>{el.type==="checkbox"?el.checked=S[el.dataset.s]:el.value=S[el.dataset.s]})}
 function connect(){
   stopped=false;clearTimeout(retry);
   ws=new WebSocket("ws://"+location.host+location.pathname+"ws");
@@ -103,7 +99,7 @@ pad.addEventListener("pointerdown",e=>{
   fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,t:e.timeStamp,dot});
   place(e);$("#hint").style.opacity=0;
   if(!g){g={start:e.timeStamp,max:1,moved:0,done:false,mode:null,zoom:0,vx:0,vy:0,swipe:[0,0]};
-    if(S.tap&&e.timeStamp-lastTap<260){dragging="armed"}}
+    if(e.timeStamp-lastTap<260){dragging="armed"}}
   g.max=Math.max(g.max,fingers.size);
   if(fingers.size>1){dragging=dragging===true?true:false;g.mode=null}
   if(fingers.size===2){g.gap=spread();g.c=centre()}
@@ -150,7 +146,7 @@ function lift(e){
   if(fingers.size||!g)return;
   const quick=e.timeStamp-g.start<280&&g.moved<12&&e.type==="pointerup";
   if(dragging===true){send({t:"b",b:"left",d:false});dragging=false;lastTap=0}
-  else if(quick&&S.tap){
+  else if(quick){
     if(g.max===1){send({t:"c",b:"left",n:1});lastTap=dragging==="armed"?0:e.timeStamp;buzz()}
     else if(g.max===2){send({t:"c",b:"right",n:1});buzz();lastTap=0}
     else if(g.max===3&&S.three){send({t:"c",b:"middle",n:1});buzz();lastTap=0}
@@ -164,12 +160,6 @@ function lift(e){
   g=null;
 }
 pad.addEventListener("pointerup",lift);pad.addEventListener("pointercancel",lift);
-for(const [name] of [["left"],["right"]]){
-  const b=$("#"+name);
-  b.addEventListener("pointerdown",e=>{e.preventDefault();b.setPointerCapture(e.pointerId);b.classList.add("on");send({t:"b",b:name,d:true});buzz()});
-  const up=()=>{b.classList.remove("on");send({t:"b",b:name,d:false})};
-  b.addEventListener("pointerup",up);b.addEventListener("pointercancel",up);
-}
 document.addEventListener("touchmove",e=>{if(!e.target.closest(".sheet"))e.preventDefault()},{passive:false});
 document.addEventListener("gesturestart",e=>e.preventDefault());
 // --- шторки ---
