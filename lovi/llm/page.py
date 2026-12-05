@@ -776,6 +776,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 3px; }}
         if chat is self.chat:
             self.chat = self.fresh_chat()
         self.save_chats()
+        if self.reply.running:  # ответ ещё пишется: ленту не пересобираем
+            return self.show_history()
         self.show_chat()
 
     def chat_menu(self, anchor, chat):
