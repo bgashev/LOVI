@@ -61,6 +61,34 @@ def icon(p, name, c, colour, size=22.0):
         line((8, 5), (19, 12), (8, 19), (8, 5))
     elif name == "folder":
         line((3, 18.5), (3, 6), (9, 6), (11, 8.5), (21, 8.5), (21, 18.5), (3, 18.5))
+    elif name == "minus":
+        line((6, 12), (18, 12))
+    elif name == "plus":
+        line((6, 12), (18, 12))
+        line((12, 6), (12, 18))
+    elif name == "fit":
+        for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1), (4, 20, 1, -1), (20, 20, -1, -1)):
+            line((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
+    elif name == "photo":
+        box(3, 4.5, 18, 15, 3, 3)
+        path.addEllipse(QPointF(8.5, 9.5), 1.7, 1.7)
+        line((4, 18), (10, 12.5), (13.5, 15.5), (16.5, 13), (21, 17))
+    elif name == "bolt":
+        line((13, 2.5), (5, 13.5), (11, 13.5), (10, 21.5), (19, 10), (12.5, 10), (13, 2.5))
+    elif name == "brush":
+        line((20.5, 3.5), (11, 13))
+        path.moveTo(9.5, 14.5)
+        path.cubicTo(5, 13.5, 6, 19, 3, 20.5)
+        path.cubicTo(8, 22, 13, 20, 12, 16)
+        path.lineTo(9.5, 14.5)
+    elif name == "spark":
+        for cx, cy, r in ((10, 13, 7.5), (18, 6, 3.5)):
+            path.moveTo(cx, cy - r)
+            for dx, dy in ((r, 0), (0, r), (-r, 0), (0, -r)):
+                path.quadTo(cx, cy, cx + dx, cy + dy)
+    elif name == "probe":
+        path.addEllipse(QPointF(10.5, 10.5), 6.5, 6.5)
+        line((15.5, 15.5), (20.5, 20.5))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
     p.drawPath(path)
@@ -110,6 +138,11 @@ class Tile(QAbstractButton):
         radius = 18 if look in ("tile", "row") else box.height() / 2
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["soft"] if over else T["bg"]))
+        if look == "round":
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["soft"] if over else T["card"]))
+            p.drawRoundedRect(box, radius, radius)
+            return icon(p, self.mark, box.center(), T["fg"], 19)
         if look != "seg":
             p.drawRoundedRect(box, radius, radius)
         if look in ("tile", "seg") and share > 0:
@@ -158,12 +191,12 @@ class Tile(QAbstractButton):
             icon(p, "down", QPointF(box.right() - 18 if self.text() else box.center().x(),
                                     box.center().y()), T["mu"], 18)
         else:  # act
-            wide = words.horizontalAdvance(self.text())
+            name = words.elidedText(self.text(), Qt.ElideRight, round(box.width() - 40))
+            wide = words.horizontalAdvance(name)
             left = box.center().x() - (wide + 24) / 2
             icon(p, self.mark, QPointF(left + 8, box.center().y()), T["fg"], 17)
             p.setPen(QColor(T["fg"]))
-            p.drawText(QRectF(left + 24, box.top(), wide + 4, box.height()), Qt.AlignVCenter,
-                       self.text())
+            p.drawText(QRectF(left + 24, box.top(), wide + 4, box.height()), Qt.AlignVCenter, name)
         if self.hasFocus():
             p.setPen(QPen(QColor(T["ac"]), 1.5))
             p.setBrush(Qt.NoBrush)

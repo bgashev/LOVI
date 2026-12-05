@@ -11,6 +11,7 @@ from .studio import FullPage, Invite, card, text
 from .toolbox import PHOTO
 from .toolparts import painter
 from .widgets import T, button
+from .screenrec.tiles import Tile
 
 PANEL = 316
 
@@ -42,21 +43,20 @@ class PicturePage(FullPage):
         self.strip.more.connect(self.browse)
         self.run_btn = button("", "go", self.run)
         self.stop_btn = button("Остановить", "soft", self.work.cancel)
-        self.folder_btn = button("", "chip", self.choose_folder)
-        self.open_btn = button("Показать", "chip", self.show_done)
+        self.folder_btn = Tile("act", "", self.choose_folder, "folder")
+        self.open_btn = Tile("act", "Показать", self.show_done, "probe")
         self.clear_btn = self.action_button("Очистить", self.clear)
         for item in (self.run_btn, self.stop_btn, self.folder_btn, self.open_btn):
             item.setParent(self)
         self.panel = QRect()
         self.zoom_btns = []
-        for label, tip, slot in (("−", "Отдалить", lambda: self.view.zoom(1 / 1.5)),
-                                 ("+", "Приблизить", lambda: self.view.zoom(1.5)),
-                                 ("⤢", "Вся картинка", self.view.fit)):
-            item = button(label, "soft", slot)
+        for mark, tip, slot in (("minus", "Отдалить", lambda: self.view.zoom(1 / 1.5)),
+                                ("plus", "Приблизить", lambda: self.view.zoom(1.5)),
+                                ("fit", "Вся картинка", lambda: self.view.fit())):
+            item = Tile("round", "", slot, mark)
             item.setParent(self)
             item.setToolTip(tip)
             item.setAccessibleName(tip)
-            item.setStyleSheet("padding: 0;")
             self.zoom_btns.append(item)
         self.controls_list = []  # виджеты панели настроек
 
