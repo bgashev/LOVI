@@ -33,7 +33,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import docs, history
+from . import docs, history, modelhint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -297,7 +297,14 @@ class Message(QFrame):
             self.thought.hide()
             self.text.hide()
             self.tools.hide()
-            if made["kind"] == "ask":
+            if made["kind"] == "ask" and made.get("ask") == "model":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = modelhint.Hint(made)
+                box.addWidget(self.card)
+                page.listen_hint(self, made)
+            elif made["kind"] == "ask":
                 self.setObjectName("bare")  # у плашки своя карточка и тень
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = None
@@ -480,6 +487,8 @@ class LlmPage(FullPage):
         self.server = engine.Server()
         self.ram = store.memory_gb()
         self.loading = ""
+        self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
+        self.hinted = set()         # про эти просьбы уже советовали
         self.problem = ""
         self.stage = ""
         self.attached = []  # [(имя, текст)]
@@ -1114,6 +1123,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return "Проверяю…" if self.watch.running else shelf.ago(self.shelf["checked"])
 
     def on_progress(self, share, caption):
+        waiting = self.after_download
+        if waiting and waiting[0] == self.loading and isValid(waiting[1].card):
+            waiting[1].card.downloading(share, caption)
         self.stage = caption
         self.panel.sync()
 
@@ -1128,6 +1140,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.choose(key)
             name = (catalog.find(key) or media.find(key))["name"]
             self.box.say(f"{name} скачана")
+        waiting, self.after_download = self.after_download, None
+        if waiting and waiting[0] == key and isValid(waiting[1].card):
+            if result:
+                self.hint_ready(waiting[1], waiting[2], key)
+            else:
+                waiting[1].card.stopped()
         if self.panel.isVisible():
             self.panel.build()
         if error:
@@ -1496,6 +1514,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
             return self.open_models("text")
+        if not files and not document and self.role in HANDS and question not in self.hinted \
+                and re.search(modelhint.CODE, question, re.I) \
+                and not any(m.get("media", {}).get("ask") == "model" for m in self.chat["messages"]):
+            advice = modelhint.code(self.model, lambda key: bool(self.models.path(key)), self.ram)
+            if advice:
+                return self.suggest(advice, question)
         names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
         files = "  ".join("📎 " + name for name in names)
         content = question
@@ -2130,6 +2154,53 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
+    # --- подсказка, какую нейросеть взять ------------------------------------------
+    def suggest(self, hint, question):
+        """Просьба остаётся в разговоре, под ней плашка; выбрали — выполняем просьбу."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.offer("model", {}, hint=hint, question=question)
+
+    def listen_hint(self, message, made):
+        message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
+
+    def hint_picked(self, message, made, key):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if self.models.path(key):
+            return self.hint_ready(message, made, key)
+        self.after_download = (key, message, made)
+        self.act(key)  # та же загрузка, что в списке моделей
+        if self.loading != key:
+            self.after_download = None
+
+    def hint_ready(self, message, made, key):
+        self.choose(key)
+        question = made["question"]
+        self.hinted.add(question)
+        messages = self.chat["messages"]
+        for i, item in enumerate(messages):
+            if item.get("media") is made and i and messages[i - 1].get("shown") == question:
+                asked = messages.pop(i - 1)  # просьбу сейчас отправим заново
+                for n in range(self.feed.count()):
+                    widget = self.feed.itemAt(n).widget()
+                    if widget is message and n:
+                        before = self.feed.itemAt(n - 1).widget()
+                        self.feed.removeWidget(before)
+                        before.hide()
+                        before.deleteLater()
+                        break
+                del asked
+                break
+        self.drop(message, made)
+        self.input.setPlainText(question)
+        self.send()
+
     def listen_card(self, message, made):
         card = message.card
         card.chosen.connect(lambda args: self.picked_choice(message, made, args))
@@ -2249,9 +2320,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if problem:
             self.status_line.setText("Не получится: " + problem)
             return
+        installed = lambda key: bool(self.models.path(key))
+        if kind == "voice" and media.KAZAKH.search(wanted) and model != "issai" \
+                and question not in self.hinted:
+            if installed("issai"):
+                model = "issai"  # казахский текст читаем казахским голосом
+            else:
+                return self.suggest(modelhint.kazakh(installed), question)
         if not model or not self.models.path(model):
-            self.status_line.setText("Сначала скачай модель.")
-            return self.open_models(kind)
+            if kind == "voice":
+                self.status_line.setText("Сначала скачай модель.")
+                return self.open_models(kind)
+            return self.suggest(modelhint.pictures(kind, installed, self.ram), question)
         suffix = {"image": ".png", "video": ".mp4", "voice": ".wav"}[kind]
         name = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
         try:

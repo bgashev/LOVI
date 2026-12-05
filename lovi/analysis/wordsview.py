@@ -2,8 +2,8 @@
 import hashlib
 import os
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QMessageBox, QScrollArea,
                                QTextEdit, QVBoxLayout, QWidget)
@@ -14,6 +14,19 @@ from ..store import data_dir
 from ..studio import Invite, drop_menu
 from ..widgets import T, Segmented, button, label
 from . import words
+
+
+def play_icon():
+    """Треугольник «играть», нарисованный, а не символом из шрифта."""
+    mark = QPixmap(24, 24)
+    mark.fill(Qt.transparent)
+    p = QPainter(mark)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(T["fg"]))
+    p.setPen(QPen(QColor(T["fg"]), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPolygon(QPolygonF([QPointF(8, 6), QPointF(18, 12), QPointF(8, 18)]))
+    p.end()
+    return QIcon(mark)
 
 
 class Line(QTextEdit):
@@ -141,9 +154,11 @@ class WordsView(QWidget):
             column.addWidget(card)
         for number, item in enumerate(self.result["paragraphs"]):
             row = QHBoxLayout()
-            play = button(f"▶ {words.clock(item['start'])}", "chip",
+            play = button(words.clock(item["start"]), "chip",
                           lambda n=number: self.listen(n))
             play.setAccessibleName(f"Слушать абзац {number + 1}")
+            play.setIcon(play_icon())
+            play.setIconSize(QSize(11, 11))
             play.setFixedWidth(86)
             row.addWidget(play, 0, Qt.AlignTop)
             line = Line(item["text"])
