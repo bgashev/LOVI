@@ -339,7 +339,7 @@ class Generation(QObject):
 
 
 class LlmPage(FullPage):
-    key, title, empty = "llm", "LOVI AI · ALFA", "Документ"
+    key, title, empty = "llm", "LOVI AI · BETA", "Документ"
     masks = "Все файлы (*)"
     want, least = (1100, 760), (900, 640)
 

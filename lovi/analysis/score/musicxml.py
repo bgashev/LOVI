@@ -14,7 +14,7 @@ KINDS = {"": ("major", ""), "m": ("minor", "m"), "7": ("dominant", "7"), "m7": (
          "dim7": ("diminished-seventh", "dim7"), "add9": ("major", "add9"), "9": ("dominant-ninth", "9"),
          "5": ("power", "5")}
 SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
-PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2}
+PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4}
 
 
 def sub(parent, tag, value=None, **attrs):
