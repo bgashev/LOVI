@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QWidget
 from ..parts import font
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import ears, hear, media, persona, skills, voices
+from . import ears, hear, media, orbs, persona, skills, voices
 from .voicedock import Dock
 from .voicer import Voicer
 
@@ -51,6 +51,7 @@ class CallView(QWidget):
         page.stack.installEventFilter(self)
         self.dots = [[random.random(), random.random(), random.random() * 6.28] for _ in range(DOTS)]
         self.phase, self.caption, self.line = "off", "", ""
+        self.pondering = self.spin = 0.0  # для фигур персон: доля раздумья и поворот
         self.volume = self.shown = 0.0
         self.muted = False
         self.turn = 0              # номер реплики: опоздавшее от прошлой не звучит
@@ -435,6 +436,9 @@ class CallView(QWidget):
         elif self.phase != "listen":
             goal = .04
         self.shown += (goal - self.shown) * .18
+        thinking = self.phase in ("think", "closing")
+        self.pondering += (float(thinking) - self.pondering) * .08
+        self.spin += .016 * (.45 + 1.05 * self.pondering + .4 * self.shown)
         high, radius = self.room()
         at, size = self.ball or (high, radius)
         self.ball = (at + (high - at) * .18, size + (radius - size) * .18)
@@ -449,8 +453,12 @@ class CallView(QWidget):
         radius = (self.ball or self.room())[1]
         thinking = self.phase in ("think", "closing")
         tone = QColor(T["fg"] if self.phase == "listen" else T["ac"])
+        kind = self.page.persona.orb()
+        if kind in orbs.DRAW:
+            orbs.paint(kind, p, centre, radius * .92, t, self.spin, self.pondering,
+                       0.0 if thinking else self.shown)
         p.setPen(Qt.NoPen)
-        for i, dot in enumerate(self.dots):
+        for i, dot in enumerate([] if kind in orbs.DRAW else self.dots):
             k = (i + .5) / DOTS
             phi, theta = math.acos(1 - 2 * k), 2.39996 * i + t * (1.7 if thinking else .35)
             swell = 0 if thinking else self.shown * (.34 * math.sin(dot[2] * 3 + t * 5) + .12)

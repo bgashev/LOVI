@@ -742,7 +742,7 @@ class LlmPage(FullPage):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
         column.addStretch()
-        column.addWidget(Swarm(self.mood), 0, Qt.AlignHCenter)
+        column.addWidget(Swarm(self.mood, self.persona.orb), 0, Qt.AlignHCenter)
         title = QLabel("Что придумаем сегодня?")
         title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)

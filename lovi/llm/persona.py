@@ -31,7 +31,7 @@ def today():
 def fresh(number=FEMALE_VOICE):
     return {"id": uuid.uuid4().hex[:12], "name": "Новая персона", "goal": "", "rules": "",
             "voice": number, "mood": voices.MOOD, "speed": 1.0, "facts": [], "skills": [],
-            "avatar": "", "look": "ink", "prompt": "", "met": False}
+            "avatar": "", "look": "ink", "prompt": "", "met": False, "orb": "swarm"}
 
 
 class Book:

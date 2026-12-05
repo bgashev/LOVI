@@ -17,7 +17,8 @@ from ..studio import drop_menu
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import hear, lens, media, persona, voicedock, voices
+from . import hear, lens, media, orbs, persona, voicedock, voices
+from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
 STEPS = ("Голос", "Аватар", "Цель", "Навыки", "Знакомство")
@@ -256,7 +257,7 @@ class Hero(QWidget):
 
     def __init__(self, host):
         super().__init__()
-        self.host, self.phase, self.name = host, 0.0, ""
+        self.host, self.phase = host, 0.0
         self.setFixedHeight(122)
         box = QVBoxLayout(self)
         box.setContentsMargins(84, 74, 14, 10)
@@ -311,7 +312,7 @@ class Hero(QWidget):
         p.setPen(QColor("#ffffff"))
         p.drawText(QRectF(84, 14, self.width() - 96, 30), Qt.AlignVCenter, "Познакомимся?")
         p.setFont(font(12, False))
-        line = f"30 вопросов — и «{self.name}» поймёт, зачем она тебе"
+        line = "Персона задаст 30 вопросов и настроится под тебя"
         p.drawText(QRectF(84, 44, self.width() - 96, 20), Qt.AlignVCenter,
                    QFontMetrics(p.font()).elidedText(line, Qt.ElideRight, self.width() - 96))
         p.end()
@@ -711,7 +712,7 @@ class Wizard(Panel):
         item = self.item
         blank = persona.fresh()
         if self.new and item and all(item[k] == blank[k] for k in
-                                     ("name", "goal", "rules", "voice", "skills", "avatar")):
+                                     ("name", "goal", "rules", "voice", "skills", "avatar", "orb")):
             self.host.book.remove(item["id"])  # открыл и передумал: пустую не оставляем
         super().closed()
 
@@ -771,6 +772,17 @@ class Wizard(Panel):
         self.note = label("Рисую…" if drawing else
                           "Шаг можно пропустить: останется силуэт по голосу.", "muted", True)
         column.addWidget(self.note)
+        column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
+        chips = {key: pick(title, key == item["orb"], lambda key=key: self.orb(key))
+                 for key, title in orbs.KINDS}
+        self.orb_chips = chips
+        column.addLayout(row_of(*chips.values()))
+        column.addWidget(Swarm(kind=lambda: item["orb"]), 0, Qt.AlignHCenter)
+
+    def orb(self, key):
+        for other, chip in self.orb_chips.items():
+            chip.setChecked(other == key)
+        self.put("orb", key)
 
     def look(self, name):
         self.put("look", name)
@@ -1107,15 +1119,16 @@ class Host(QObject):
         self.roster.fill()
         self.badge.setVisible(item is not None and not listening)
         self.badge.fit()
-        if item:
-            self.hero.name = item["name"]
-            self.hero.update()
         self.hero.setVisible(bool(item and not item["met"] and not meeting and not listening))
         if meeting:
             self.bar.show_step(self.meeting.step)
         self.bar.setVisible(meeting)
 
     # --- что получает модель ---
+    def orb(self):
+        item = self.book.active
+        return item["orb"] if item else "swarm"
+
     def instructions(self):
         return persona.instructions(self.book, self.memory)
 

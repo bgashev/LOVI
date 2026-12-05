@@ -87,11 +87,14 @@ class Cloud:
 
 
 class Swarm(QWidget):
-    """Крупный рой на пустом экране. mood() подсказывает, что сейчас происходит."""
+    """Крупный рой на пустом экране. mood() подсказывает, что сейчас происходит.
 
-    def __init__(self, mood=None):
+    kind() — какую фигуру выбрала персона (orbs.KINDS)."""
+
+    def __init__(self, mood=None, kind=None):
         super().__init__()
         self.mood = mood or (lambda: "idle")
+        self.kind = kind or (lambda: "swarm")
         self.setFixedSize(240, 210)
         self.cloud = Cloud(600)
         self.clock = QTimer(self)
@@ -123,5 +126,12 @@ class Swarm(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(halo)
         p.drawEllipse(centre, 104, 104)
-        self.cloud.paint(p, centre, radius)
+        from . import orbs
+        kind = self.kind()
+        if kind in orbs.DRAW:
+            t, w = time.monotonic(), self.cloud.weight
+            orbs.paint(kind, p, centre, radius, t, self.cloud.spin, w["think"],
+                       orbs.voice_of(w["hear"], t))
+        else:
+            self.cloud.paint(p, centre, radius)
         p.end()

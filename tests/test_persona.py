@@ -68,6 +68,23 @@ class PersonaTest(unittest.TestCase):
         self.assertTrue(talk.done)
         self.assertIn("помогать с музыкой", talk.plain_summary())
 
+    def test_orbs(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QApplication
+
+        from lovi.llm import orbs
+        app = QApplication.instance() or QApplication([])
+        self.assertEqual(persona.fresh()["orb"], "swarm")
+        self.assertEqual(set(orbs.DRAW), {key for key, _ in orbs.KINDS} - {"swarm"})
+        for kind in orbs.DRAW:
+            image = QImage(240, 210, QImage.Format_ARGB32)
+            image.fill(0)
+            painter = QPainter(image)
+            orbs.paint(kind, painter, QPointF(120, 105), 72, 2.0, 1.0, .5, .5)
+            painter.end()
+            self.assertTrue(any(image.pixelColor(x, 105).alpha() for x in range(240)), kind)
+
     def test_avatar_prompt(self):
         item = persona.fresh(7)
         item["look"] = "photo"
