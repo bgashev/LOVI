@@ -59,6 +59,11 @@ from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
+from . import account
+from .account import later as account_later, session as account_session
+from .account.api import online as account_online
+from .account.gate import PassGate
+from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
 from .rail import GearButton, RailSettings, Sun
 from .themedrop import ThemeDrop
@@ -3193,6 +3198,7 @@ class Window(QWidget):
         self.close_drawer()
         self.logins.dismiss()
         self.sun.night = float(self.dark_now())
+        self.id_page.refresh()
         self.sheet.set_open(True)
         self.raise_chrome()
 
@@ -3264,14 +3270,82 @@ class Window(QWidget):
     def accept_terms(self):
         self.set_option("terms", terms.VERSION)
         stats.held = False
+        self.drop_gate()
+        if not self.require_account():
+            self.gates_passed()
+
+    def drop_gate(self):
         gate, self.gate = self.gate, None
         gate.hide()
         gate.deleteLater()
+
+    def gates_passed(self):
         self.focus_main()
         waiting, self.pending_view = self.pending_view, []
         for section, paths in waiting:
             self.view(paths, section)
+        self.resume_torrents()
         stats.flush_soon()
+
+    # --- LOVI STUDIO ID ----------------------------------------------------
+    def mark_account(self):
+        """Один раз помечает, обновился человек или поставил впервые: от этого отсрочка."""
+        if "id_grace" not in self.settings:
+            self.set_option("id_grace", time.time() if "terms" in self.settings else 0)
+
+    def require_account(self):
+        """Окно входа, если без него нельзя; True, если пришлось показать."""
+        if not account.enforced() or self.gate:
+            return False
+        if account_session.signed_in():
+            account_later.run(self, account_session.sync, self.account_synced)
+            return False
+        self.show_gate("login" if self.settings.get("id_seen") else "reg")
+        return True
+
+    def show_gate(self, mode):
+        if self.gate:
+            return
+        self.sheet.set_open(False)
+        self.logins.dismiss()
+        since = 0 if self.settings.get("id_seen") else self.settings.get("id_grace", 0)
+        self.gate = PassGate(self, mode, bool(self.settings.get("id_grace")) and mode == "reg",
+                             account.grace_left(since))
+        self.gate.setGeometry(self.rect())
+        self.gate.entered.connect(self.account_entered)
+        self.gate.skipped.connect(self.account_skipped)
+        self.gate.refused.connect(self.really_quit)
+        self.gate.show()
+        self.raise_chrome()
+        self.gate.setFocus()
+
+    def account_entered(self):
+        self.set_option("id_seen", True)
+        self.drop_gate()
+        self.gates_passed()
+
+    def account_skipped(self):
+        """Нет сети: пускаем, а когда она вернётся, спросим снова."""
+        self.drop_gate()
+        self.gates_passed()
+        QTimer.singleShot(600_000, self.account_recheck)
+
+    def account_recheck(self):
+        def done(online, error):
+            if online and not account_session.signed_in():
+                self.require_account()
+            elif not account_session.signed_in():
+                QTimer.singleShot(600_000, self.account_recheck)
+
+        account_later.run(self, account_online, done)
+
+    def account_synced(self, _, error):
+        if error and error.code == "signed_out":
+            self.require_account()
+
+    def account_left(self):
+        if account.enforced():
+            self.show_gate("login")
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
@@ -3388,6 +3462,12 @@ class Window(QWidget):
             self.icon_pick.changed.connect(self.set_file_icons)
             page.addLayout(row(self.icon_pick))
             page.addWidget(note("«Программа» и «Система»: значки меняются вместе с темой."))
+
+        page = self.sheet.add_page("badge", "LOVI ID")
+        self.id_page = AccountPage()
+        self.id_page.sign_in.connect(lambda: self.show_gate("login"))
+        self.id_page.left.connect(self.account_left)
+        page.addWidget(self.id_page)
 
         page = self.sheet.add_page("folder", "Папка")
         self.folder_label = Elided(self.settings["folder"], "path")
@@ -4183,7 +4263,8 @@ def run():
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
-    asking = window.require_terms()
+    window.mark_account()
+    asking = window.require_terms() or window.require_account()
     if not wanted:  # открыли файл из системы — стартовый экран не навязываем
         window.open_start()
     if wanted:

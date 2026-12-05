@@ -75,6 +75,14 @@ def draw(p, kind, area, shown=1.0):
         p.setBrush(_tone("ac", 30))
         p.drawPath(spark)
         ring(0, 0, 90, pen=QPen(_tone("fg", 18), 1.4, Qt.DotLine))
+    elif kind == "badge":  # пропуск на ленте
+        path([(-34, -88), (0, -52), (34, -88)], warm)
+        box(-52, -52, 104, 132, 16, soft)
+        box(-12, -46, 24, 7, 3.5)
+        ring(0, -8, 22, _tone("ac", 40), warm)
+        path([(-30, 36), (30, 36)])
+        path([(-20, 54), (20, 54)])
+        ring(0, 0, 92, pen=QPen(_tone("fg", 18), 1.4, Qt.DotLine))
     else:  # тема: солнце и луна пополам, вокруг образцы цвета
         ring(0, 0, 50)
         half = QPainterPath(QPointF(0, -50))
