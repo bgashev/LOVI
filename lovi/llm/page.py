@@ -31,7 +31,7 @@ from .edges import Edges
 from .erasecard import EraseCard
 from . import notescard, notesjob
 from .. import convert
-from ..analysis import model as analysis_model, scoreview
+from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
 from . import docs, history
 from .smooth import SmoothInput
@@ -1463,6 +1463,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        if self.mode in ("auto", "text") and self.wants_words(question, files):
+            return
         if not question and not self.attached:
             if self.loose:
                 self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
@@ -1768,6 +1770,102 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("")
         self.save_chats()
         self.show_history()
+        self.sync()
+
+    # --- расшифровка записи в текст ------------------------------------------------
+    def wants_words(self, question, attached):
+        """Приложили запись и ждут текст (или просят расшифровать прошлую)."""
+        pick = words.wanted(question)
+        if not pick or not (attached or question and words.ASKED.search(question)):
+            return False
+        sound = self.notes_files(attached or self.earlier_files())
+        if not sound or not self.role in HANDS:
+            return False
+        self.words_here(question, pick, sound[0])
+        return True
+
+    def words_here(self, question, pick, path):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        absent = words.missing(self.models, pick["language"])
+        if absent and QMessageBox.question(
+                self.window(), "LOVI AI",
+                "Чтобы расшифровать запись, нужно один раз скачать модели распознавания речи: "
+                f"{' и '.join(words.SIZES[key] for key in absent)}. Скачать?") != QMessageBox.Yes:
+            return
+        model = self.models.path(self.model) if self.model else None
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = (question or os.path.basename(path)).splitlines()[0][:60]
+        attached = self.paths + self.loose
+        names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+        self.chat["messages"].append({"role": "user", "content": question or "Расшифруй запись",
+                                      "shown": question, "files": names, "paths": attached})
+        self.place(Message("user", question, "", names))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        tool = {"kind": "tool", "state": "run", "files": [], "notes": [], "title": "Расшифровка"}
+        self.answer = self.place(Message("assistant", made=tool, page=self))
+        self.stick = True
+        self.idle.stop()
+        self.task = {"made": tool, "began": time.monotonic(), "phone": False, "words": path}
+        store, server = self.models, self.server
+
+        def job(progress, cancelled):
+            for key in absent:
+                store.download(key, lambda share, line: progress(share, f"Скачиваю модель · {line}"),
+                               cancelled)
+            result = words.transcribe(path, store, pick["language"], progress, cancelled)
+            short, notes = "", []
+            if pick["proof"] or pick["brief"]:
+                if not model:
+                    notes.append("Корректуру и пересказ делает языковая модель, её пока нет.")
+                else:
+                    progress(.0, "Бужу модель")
+                    server.await_warm(model, progress, cancelled)
+                    server.start(model, progress, cancelled)
+
+                    def ask(rule, value):
+                        return server.chat([{"role": "system", "content": rule},
+                                            {"role": "user", "content": value}],
+                                           False, lambda *_: None, cancelled, temperature=.1)[0]
+
+                    if pick["proof"]:
+                        result = words.proofread(result, ask, progress, cancelled)
+                    if pick["brief"]:
+                        short = words.brief(result, ask, progress, cancelled)
+            return result, short, notes
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def words_done(self, task, data, error, stopped):
+        tool, path = task["made"], task["words"]
+        self.status_line.setText("")
+        if not error and not stopped:
+            result, short, notes = data
+            text = words.plain(result)
+            try:
+                stem = os.path.splitext(os.path.basename(path))[0]
+                target = str(convert.free_path(str(self.out_folder()), f"{stem} — текст", "txt"))
+                with open(target, "w", encoding="utf-8-sig") as file:
+                    file.write(text)
+                tool["files"], tool["notes"] = [target], notes
+            except OSError as problem:
+                error = f"Файл не записался: {problem}"
+        seconds = time.monotonic() - task["began"]
+        tool["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
+        self.task_end(tool, "stop" if stopped else "fail" if error else "done", error)
+        if error or stopped:
+            return
+        stats.track("tool.llm")
+        said = f"**Кратко**\n\n{short}\n\n**Полный текст**\n\n{text}" if short else text
+        self.chat["messages"].append({"role": "assistant", "content": said})
+        self.place(Message("assistant", said))
+        self.save_chats()
         self.sync()
 
     # --- ноты и разбор: плашки по шагам ------------------------------------------------
@@ -2113,6 +2211,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def task_done(self, error, stopped, result=None):
         task, self.task = self.task, None
         made = task["made"]
+        if task.get("words"):
+            self.words_done(task, result, error, stopped)
+            return self.idle.start(IDLE * 1000)
         if task.get("notes"):
             self.notes_done(task, result, error, stopped)
             return self.idle.start(IDLE * 1000)

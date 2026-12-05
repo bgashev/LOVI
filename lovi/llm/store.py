@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from ..analysis import words
 from ..store import data_dir
 from ..toolwork import Cancelled, Failed
 from . import catalog, fetch, media, hear
@@ -98,7 +99,10 @@ def downloads(model):
     """Что качать: [(адрес, имя файла, размер, sha256)]."""
     if "archive" in model:
         url, size = model["archive"]
-        return [(url, url.rsplit("/", 1)[-1], size, "")]
+        return [(url, url.rsplit("/", 1)[-1], size, "")] + [(*extra, "") for extra in
+                                                            model.get("extra", ())]
+    if "files" in model:
+        return [(*item, "") for item in model["files"]]
     if "parts" in model:
         return [(f"{HOST}/{repo}/resolve/main/{urllib.parse.quote(path)}",
                  path.rsplit("/", 1)[-1], *remote_part(repo, path))
@@ -162,7 +166,7 @@ class Store:
 
     def download(self, key, progress, cancelled):
         """Скачать модель (или продолжить), проверить контрольную сумму."""
-        model = catalog.find(key) or media.find(key) or hear.find(key)
+        model = catalog.find(key) or media.find(key) or hear.find(key) or words.find(key)
         progress(0.0, "Узнаю размер")
         files = downloads(model)
         place = self.place(key)
