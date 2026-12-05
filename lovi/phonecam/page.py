@@ -14,7 +14,7 @@ from ..screenrec.tiles import Tile
 from ..studio import FullPage, drop_menu
 from ..touchpad.page import Code, Phone, Switch
 from ..widgets import T, button
-from . import audio, cert, server
+from . import audio, cert, guide, server
 
 LOCAL = {"mirror": False, "turn": 0, "gain": 10, "buffer": "low", "device": None}
 CABLE_URL = ("https://existential.audio/blackhole/" if sys.platform == "darwin"
@@ -213,6 +213,8 @@ class PhoneCamPage(FullPage):
         self.hint.setAlignment(Qt.AlignCenter)
         column.addWidget(self.state)
         column.addWidget(self.hint)
+        self.help_btn = button("Телефон ругается на сайт? Покажу, что нажать", "chip", self.open_guide)
+        column.addWidget(self.help_btn, 0, Qt.AlignHCenter)
         self.ask_row = QWidget()
         row = QHBoxLayout(self.ask_row)
         row.setContentsMargins(0, 0, 0, 0)
@@ -303,15 +305,14 @@ class PhoneCamPage(FullPage):
                                 lambda: QDesktopServices.openUrl(QUrl(CABLE_URL))))
         column.addWidget(self.label(
             "Как веб-камера: «Окно камеры» → в OBS «Захват окна» → «Запустить виртуальную камеру»."))
-        column.addWidget(self.label(
-            "Телефон один раз предупредит о сертификате: «Подробнее → всё равно открыть». "
-            "Это самодельный сертификат твоего же компьютера."))
+        column.addWidget(button("Предупреждение на телефоне", "chip", self.open_guide))
         self.firewall_btn = button("Открыть доступ в брандмауэре", "chip", self.firewall)
         self.firewall_btn.setVisible(sys.platform == "win32")
         column.addWidget(self.firewall_btn)
         column.addStretch()
         scroll.setWidget(right)
         pair.addWidget(scroll)
+        self.guide = guide.Guide(self, self.guide_seen)
         self.paint_style()
 
     def paint_style(self):
@@ -323,10 +324,12 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
     def retheme(self):
         super().retheme()
         self.paint_style()
+        self.guide.paint_style()
         self.sync()
 
     def layout_page(self, area):
         self.body_widget.setGeometry(area)
+        self.guide.place(area)
 
     def status(self):
         return "Телефон вместо веб-камеры и микрофона"
@@ -336,6 +339,18 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         if self.hub is None and not self.problem:
             self.start()
         self.sync()
+        # в первый раз плашка открывается сама, дальше только по кнопке
+        if self.hub and not self.hub.active and not self.box.host.settings.get("phonecam_guide"):
+            QTimer.singleShot(250, self.open_guide)
+
+    def open_guide(self):
+        if not self.guide.isVisible():
+            self.guide.place(self.body_widget.geometry())
+            self.guide.open(self.ip)
+
+    def guide_seen(self):
+        self.box.host.settings["phonecam_guide"] = True
+        store.save_settings(self.box.host.settings)
 
     # --- сервер -----------------------------------------------------------------------
     def start(self):
@@ -423,6 +438,9 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.phone.show_mode("off" if not hub else "ask" if asking else "on" if active else "wait")
         self.code.setVisible(bool(hub) and not active)
         self.ask_row.setVisible(bool(asking))
+        self.help_btn.setVisible(bool(hub) and not active and not asking)
+        if (asking or active) and self.guide.isVisible():  # телефон дошёл: плашка не нужна
+            self.guide.dismiss()
         for item in (self.window_btn, self.shot_btn, self.kick_btn):
             item.setVisible(bool(active))
         self.address_btn.setVisible(bool(hub) and not active)
