@@ -99,6 +99,25 @@ VIDEO = (
                  "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf", "--llm"),
                 ("Comfy-Org/HunyuanVideo_1.5_repackaged",
                  "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors", "--t5xxl"))),
+    # ускоренная (distilled) сборка: CFG 1 и 8 шагов; кадров должно быть 8k+1
+    dict(key="ltx23", name="LTX-2.3", gb=25.6, ram=32, license="LTX-2 Community License",
+         tag="Видео со звуком", about="Ролик на пару секунд сразу со звуком",
+         tip="Нужны видеокарта от 8 ГБ и 32 ГБ памяти, качать около 26 ГБ. Запрос лучше "
+             "по-английски, звуки тоже можно описать. Крупным компаниям нужна платная лицензия.",
+         args=("-M", "vid_gen", "--cfg-scale", "1.0", "--sampling-method", "euler",
+               "--steps", "8", "--video-frames", "49", "--fps", "24"),
+         side=832, new=True,
+         rate=(("Реализм", 5), ("Движение", 4), ("Скорость", 2), ("Слабый ПК", 1)),
+         parts=(("unsloth/LTX-2.3-GGUF", "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf",
+                 "--diffusion-model"),
+                ("unsloth/LTX-2.3-GGUF", "vae/ltx-2.3-22b-distilled_video_vae.safetensors",
+                 "--vae"),
+                ("unsloth/LTX-2.3-GGUF", "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+                 "--audio-vae"),
+                ("unsloth/gemma-3-12b-it-qat-GGUF", "gemma-3-12b-it-qat-Q4_K_M.gguf", "--llm"),
+                ("unsloth/LTX-2.3-GGUF",
+                 "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
+                 "--embeddings-connectors"))),
 )
 
 
