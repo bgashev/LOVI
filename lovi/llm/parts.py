@@ -9,7 +9,7 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QImage, QLinearGrad
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from ..widgets import T, button
-from . import nebula
+from . import dots
 
 FOG = .75  # с: за столько слово выходит из дымки
 
@@ -74,7 +74,7 @@ class Fog:
 
 
 class Develop(QWidget):
-    """Пока картинка, видео или звук готовятся — «Туманность»; готовое проступает сквозь неё."""
+    """Пока картинка, видео или звук готовятся — сетка точек; готовое проступает сквозь неё."""
 
     def __init__(self, wide, high, caption="Собираю свет"):
         super().__init__()
@@ -113,7 +113,7 @@ class Develop(QWidget):
     def step(self):
         now = time.monotonic()
         passed, self.stamp = min(.1, now - (self.stamp or now)), now
-        if self.done_at is None:  # между шагами движка туманность всё равно живёт
+        if self.done_at is None:  # между шагами движка облака всё равно плывут
             self.aim = min(.9, self.aim + passed * .004)
         self.share += (self.aim - self.share) * min(1.0, passed * 2.5)
         if self.done_at is not None and now - self.done_at > 1.6:
@@ -133,7 +133,7 @@ class Develop(QWidget):
         p.setClipPath(clip)
         since = None if self.done_at is None else time.monotonic() - self.done_at
         if since is None or since < .9:
-            nebula.paint(p, QRectF(self.rect()), self.share, time.monotonic() - self.born,
+            dots.paint(p, QRectF(self.rect()), self.share, time.monotonic() - self.born,
                          self.caption)
             if since is None and not self.picture.isNull():  # черновик едва проступает
                 p.setOpacity(.38 * smooth((self.share - .45) / .45))
