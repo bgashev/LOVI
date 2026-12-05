@@ -6,7 +6,8 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from lovi import frame
@@ -38,7 +39,10 @@ class Corners(unittest.TestCase):
         window.show()
         frame.round_corners(window, False)
         QApplication.processEvents()
-        image = window.grab().toImage()
+        # свой холст с прозрачностью: grab() на Windows отдаёт картинку без альфа-канала
+        image = QImage(window.size(), QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        window.render(image, QPoint(), QRegion(), QWidget.DrawChildren)
         alpha = [image.pixelColor(x, y).alpha() for x in range(20) for y in range(20)]
         window.close()
         self.assertEqual(alpha[0], 0)

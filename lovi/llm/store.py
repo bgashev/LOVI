@@ -6,6 +6,7 @@ import re
 import shutil
 import ssl
 import sys
+import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from ..store import data_dir
 from ..toolwork import Cancelled, Failed
-from . import catalog
+from . import catalog, media
 
 HOST = "https://huggingface.co"
 FALLBACK = ("Q4_K_M", "Q4_0", "MXFP4", "Q8_0")
@@ -72,15 +73,42 @@ def pick(tree, quant):
     return []
 
 
-def remote_files(model):
-    url = f"{HOST}/api/models/{model['repo']}/tree/main?recursive=true"
+def remote_tree(repo):
+    url = f"{HOST}/api/models/{repo}/tree/main?recursive=true"
     try:
         with _open(url) as answer:
-            tree = json.load(answer)
+            return json.load(answer)
     except urllib.error.HTTPError as error:
         raise Failed(f"хранилище моделей ответило {error.code}") from error
     except (OSError, ValueError) as error:
         raise Failed("нет связи с хранилищем моделей, проверь интернет") from error
+
+
+def remote_part(repo, path):
+    """Один конкретный файл репозитория: (размер, sha256)."""
+    for item in remote_tree(repo):
+        if item.get("path") == path:
+            lfs = item.get("lfs") or {}
+            return int(lfs.get("size") or item.get("size") or 0), lfs.get("oid", "")
+    raise Failed(f"в хранилище нет файла {path.rsplit('/', 1)[-1]}")
+
+
+def downloads(model):
+    """Что качать: [(адрес, имя файла, размер, sha256)]."""
+    if "archive" in model:
+        url, size = model["archive"]
+        return [(url, url.rsplit("/", 1)[-1], size, "")]
+    if "parts" in model:
+        return [(f"{HOST}/{repo}/resolve/main/{urllib.parse.quote(path)}",
+                 path.rsplit("/", 1)[-1], *remote_part(repo, path))
+                for repo, path, _ in model["parts"]]
+    return [(f"{HOST}/{model['repo']}/resolve/main/{urllib.parse.quote(path)}",
+             path.rsplit("/", 1)[-1], size, digest)
+            for path, size, digest in remote_files(model)]
+
+
+def remote_files(model):
+    tree = remote_tree(model["repo"])
     files = pick(tree, model["quant"])
     if not files:
         raise Failed("в хранилище не нашлось нужного файла модели")
@@ -121,38 +149,49 @@ class Store:
         if not place.is_dir():
             return 0
         return sum(f.stat().st_size for f in place.iterdir()
-                   if f.suffix in (".part", ".gguf"))
+                   if f.suffix in (".part", ".gguf", ".safetensors"))
 
     def size(self, key) -> int:
         place = self.place(key)
-        return sum(f.stat().st_size for f in place.iterdir()) if place.is_dir() else 0
+        return sum(f.stat().st_size for f in place.rglob("*") if f.is_file()) if place.is_dir() else 0
 
     def remove(self, key):
         shutil.rmtree(self.place(key), ignore_errors=True)
 
     def download(self, key, progress, cancelled):
         """Скачать модель (или продолжить), проверить контрольную сумму."""
-        model = catalog.find(key)
+        model = catalog.find(key) or media.find(key)
         progress(0.0, "Узнаю размер")
-        files = remote_files(model)
+        files = downloads(model)
         place = self.place(key)
         place.mkdir(parents=True, exist_ok=True)
-        total = sum(size for _, size, _ in files)
+        total = sum(size for _, _, size, _ in files)
         have = self.partial(key)
         if total - have > shutil.disk_usage(place).free - 500_000_000:
             raise Failed(f"на диске не хватит места: нужно {total / 1e9:.1f} ГБ")
         done = 0
         names = []
-        for path, size, digest in files:
-            name = path.rsplit("/", 1)[-1]
+        for url, name, size, digest in files:
             target = place / name
             names.append((name, size))
             if not (target.is_file() and target.stat().st_size == size):
-                url = f"{HOST}/{model['repo']}/resolve/main/{urllib.parse.quote(path)}"
                 self._fetch(url, target, size, digest, done, total, progress, cancelled)
             done += size
+        if "archive" in model:
+            progress(1.0, "Распаковываю")
+            archive = place / names[0][0]
+            try:
+                with tarfile.open(archive) as box:
+                    box.extractall(place, filter="data")
+            except (OSError, tarfile.TarError) as error:
+                archive.unlink(missing_ok=True)
+                raise Failed("архив повреждён, скачай ещё раз") from error
+            archive.unlink()
+            names = [(f.relative_to(place).as_posix(), f.stat().st_size)
+                     for f in sorted(place.rglob("*.onnx*")) + sorted(place.rglob("tokens.txt"))]
         (place / "model.json").write_text(json.dumps(
-            {"repo": model["repo"], "files": names}, ensure_ascii=False), encoding="utf-8")
+            {"repo": model.get("repo", ""), "files": names}, ensure_ascii=False),
+            encoding="utf-8")
         return self.path(key)
 
     def _fetch(self, url, target, size, digest, done, total, progress, cancelled):

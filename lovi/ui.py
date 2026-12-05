@@ -50,6 +50,7 @@ from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
+from .taskdock import TaskDock
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
@@ -419,6 +420,7 @@ class Window(QWidget):
         self.tools.moved.connect(self.mark_island)
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
+        self.taskdock = TaskDock(self)
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
