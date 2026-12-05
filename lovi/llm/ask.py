@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from .. import engine
 from ..parts import font
-from ..widgets import T
+from ..widgets import T, groove, thumb
 from . import qrstyle
 
 WIDE, SHADOW = 430, 18
@@ -360,15 +360,9 @@ class Card(QWidget):
     def paint_segment(self, p, group, rects, labels):
         area = QRectF(rects[0].left() - 3, rects[0].top() - 3,
                       rects[-1].right() - rects[0].left() + 6, 36)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(area, 14, 14)
+        groove(p, area, 14)
         place = self.thumbs.setdefault(group, (float(self.picks[group]),) * 2)[0]
-        thumb = rects[0].translated(place * rects[0].width(), 0)
-        p.setBrush(QColor(29, 27, 24, 22))
-        p.drawRoundedRect(thumb.translated(0, 2), 11, 11)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(thumb, 11, 11)
+        thumb(p, rects[0].translated(place * rects[0].width(), 0), 11)
         for i, (rect, label) in enumerate(zip(rects, labels)):
             lit = i == self.picks[group] or self.hover == (group, i)
             self.write(p, rect, label, 13, T["fg"] if lit else T["mu"], True, Qt.AlignHCenter)

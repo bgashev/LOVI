@@ -9,7 +9,7 @@ from .island import KEYS
 from .parts import font
 from .toolparts import heading, painter
 from .typeface import DISPLAY
-from .widgets import T, button, round_menu
+from .widgets import T, button, raised, round_menu
 
 TOP, SIDE, HEAD, EDGE = toolbox.TOP, 22, 58, 18
 SECTIONS = (("loader", "Загрузчик"), ("convert", "Конвертер"), ("compress", "Компрессор"),
@@ -22,10 +22,12 @@ def sheet():
         "QPushButton#soft, QPushButton#chip, QPushButton#chipon, QPushButton#go, "
         "QPushButton#gook { min-height: 44px; max-height: 44px; border-radius: 22px; "
         "padding: 0 17px; font-size: 13px; font-weight: 700; }"
-        f"QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; }}"
-        f"QPushButton#chip:hover {{ border: 1px solid {T['ac']}; }}"
-        f"QPushButton#chipon {{ background: {T['fg']}; color: {T['bg']}; "
-        f"border: 1px solid {T['fg']}; }}"
+        "QPushButton#chip, QPushButton#chipon { border-radius: 14px; }"
+        f"QPushButton#chip {{ background: {T['soft']}; border: 1px solid {T['soft']}; "
+        f"color: {T['mu']}; }}"
+        f"QPushButton#chip:hover {{ color: {T['fg']}; border: 1px solid {T['line']}; }}"
+        f"QPushButton#chipon {{ background: {raised().name()}; color: {T['fg']}; "
+        f"border: 1px solid {T['mu']}; }}"
         f"QPushButton#round {{ min-width: 44px; max-width: 44px; min-height: 44px; "
         "max-height: 44px; border-radius: 22px; font-size: 18px; }"
         f"QPushButton:disabled {{ color: {T['mu']}; }}")

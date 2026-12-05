@@ -19,7 +19,7 @@ from .lighttable import Table, Weigh, Weigher
 from .parts import font
 from .sand import COLORS, KIND_NAMES, Stage, Unit
 from .smart import halt
-from .widgets import T, WINDOW, Segmented, animate, button, label, window_shape
+from .widgets import T, groove, thumb, WINDOW, Segmented, animate, button, label, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ROW, GAP = 54, 6
@@ -564,17 +564,15 @@ class Tabs(Slider):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
-        p.setBrush(QColor(T["fg"]))
+        groove(p, QRectF(self.rect()))
         lens = self.current()
-        p.drawRoundedRect(lens, lens.height() / 2, lens.height() / 2)
+        if not lens.isEmpty():
+            thumb(p, lens)
         p.setFont(font(12))
         for i, key in enumerate(self.keys):
             rect = self.rect_of(i)
             inside = lens.contains(rect.center())
-            p.setPen(QColor(T["bg" if inside else "fg" if i == self.over else "mu"]))
+            p.setPen(QColor(T["fg" if inside or i == self.over else "mu"]))
             p.drawText(rect, Qt.AlignCenter, self.titles.get(key, key))
 
 
@@ -596,18 +594,23 @@ class Tiles(Slider):
         lens, radius = self.current(), min(self.tile / 2.4, 17)
         p.setPen(Qt.NoPen)
         for i in range(len(self.keys)):
-            p.setBrush(QColor(T["soft" if i == self.over else "bg"]))
+            p.setBrush(QColor(T["soft"]))
+            p.setOpacity(1.0 if i == self.over else .6)
             p.drawRoundedRect(self.rect_of(i), radius, radius)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(lens, radius, radius)
+        p.setOpacity(1.0)
+        if not lens.isEmpty():
+            thumb(p, lens, radius)
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(lens, radius, radius)
         for i, key in enumerate(self.keys):
             rect = self.rect_of(i)
             inside = lens.contains(rect.center())
             p.setFont(font(14))
-            p.setPen(QColor(T["on" if inside else "fg"]))
+            p.setPen(QColor(T["fg"]))
             p.drawText(rect.adjusted(14, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, key)
             p.setFont(font(11, False))
-            ink = QColor(T["on" if inside else "mu"])
+            ink = QColor(T["ac" if inside else "mu"])
             p.setPen(ink)
             room = rect.adjusted(68, 0, -8, 0)
             note = QFontMetricsF(p.font()).elidedText(self.notes.get(key, ""), Qt.ElideRight, room.width())

@@ -367,7 +367,7 @@ class Sheet(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
         box.addStretch()
-        self.languages = Chips("fg", "bg")
+        self.languages = Chips()
         self.languages.picked.connect(self.chosen)
         box.addWidget(self.languages, 0, Qt.AlignHCenter)
         self.paper = Paper()

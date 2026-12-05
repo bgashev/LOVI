@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..widgets import T
+from ..widgets import T, groove, thumb
 from . import lens, notesjob
 from .ask import SHADOW, WIDE, Card
 
@@ -134,16 +134,10 @@ class StepCard(Card):
                 continue
             area = QRectF(rects[0].left() - 3, rects[0].top() - 3,
                           rects[-1].right() - rects[0].left() + 6, 36)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(area, 14, 14)
+            groove(p, area, 14)
             for (key, label), rect in zip(line, rects):
                 if key == self.current:
-                    p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(29, 27, 24, 22))
-                    p.drawRoundedRect(rect.translated(0, 2), 11, 11)
-                    p.setBrush(QColor(T["card"]))
-                    p.drawRoundedRect(rect, 11, 11)
+                    thumb(p, rect, 11)
                 lit = key == self.current or self.hover == (f"row{number}", line.index((key, label)))
                 self.write(p, rect, label, 12, T["fg"] if lit else T["mu"], True, Qt.AlignHCenter)
 

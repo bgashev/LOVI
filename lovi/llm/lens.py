@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from ..widgets import T, WINDOW, button, window_shape
+from ..widgets import T, groove, thumb, WINDOW, button, window_shape
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос"}
 
@@ -310,10 +310,11 @@ class Pills(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         spot = self.spot if self.spot is not None else self.rect_of(self.current)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["fg"]))
+        # дорожка под всеми кнопками, поверх неё бегунок
+        whole = self.rect_of(self.items[0][0]).united(self.rect_of(self.items[-1][0]))
+        groove(p, whole.adjusted(-3, 0, 3, 0))
         # дальний прыжок: у края подсветка чуть сжимается, а не обрезается
-        p.drawRoundedRect(spot.intersected(QRectF(self.rect())), 17, 17)
+        thumb(p, spot.intersected(QRectF(self.rect())).adjusted(0, 3, 0, -4))
         p.setFont(font(13))
         for index, (key, name) in enumerate(self.items):
             box = self.rect_of(key)
@@ -321,7 +322,7 @@ class Pills(QWidget):
             cover = max(0.0, min(box.right(), spot.right()) - max(box.left(), spot.left()))
             share = min(1.0, cover / max(1.0, box.width()))
             idle = QColor(T["fg"] if index == self.hover else T["mu"])
-            over = QColor(T["bg"])
+            over = QColor(T["fg"])
             ink = QColor.fromRgbF(*(a + (b - a) * share for a, b in
                                     zip(idle.getRgbF()[:3], over.getRgbF()[:3])))
             p.setPen(ink)

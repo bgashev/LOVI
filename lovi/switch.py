@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
 from .parts import font
-from .widgets import T
+from .widgets import T, groove, thumb
 
 ITEMS = (("chat", "Чат"), ("tools", "Инструменты"))
 WIDTHS = (62, 108)
@@ -54,18 +54,15 @@ class Switch(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
+        groove(p, QRectF(self.rect()), 11)
         spots = (QRectF(3, 3, WIDTHS[0], 22), QRectF(3 + WIDTHS[0], 3, WIDTHS[1], 22))
         k = self.share
         spot = QRectF(3 + WIDTHS[0] * k, 3, WIDTHS[0] + (WIDTHS[1] - WIDTHS[0]) * k, 22)
-        p.setBrush(QColor(T["fg"]))
-        p.drawRoundedRect(spot, 11, 11)
+        thumb(p, spot, 8)
         p.setFont(font(11))
         for index, ((_, name), box) in enumerate(zip(ITEMS, spots)):
             share = k if index else 1 - k
-            p.setPen(QColor(T["bg"] if share > .5 else T["mu"]))
+            p.setPen(QColor(T["fg"] if share > .5 else T["mu"]))
             p.drawText(box, Qt.AlignCenter, name)
         p.end()
 
