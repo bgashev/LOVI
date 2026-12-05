@@ -6,9 +6,10 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation)
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QScrollArea, QSlider, QToolTip, QVBoxLayout, QWidget)
+                               QScrollArea, QToolTip, QVBoxLayout, QWidget)
 
 from .. import bridge, stats, store
+from ..editor.controls import Ticks
 from ..parts import font
 from ..studio import FullPage, drop_menu
 from ..widgets import T, button
@@ -294,25 +295,15 @@ class TouchPadPage(FullPage):
             stack.addWidget(frame)
             return inner
 
-        self.sliders, self.switches, self.numbers = {}, {}, []
+        self.sliders, self.switches = {}, {}
         column = card()
-        for name, title, low, high in SLIDERS:
-            row = QHBoxLayout()
-            word = QLabel(title)
-            word.setFixedWidth(150)
-            slider = QSlider(Qt.Horizontal)
-            slider.setRange(low, high)
-            slider.setValue(round(self.settings[name] * 10))
-            value = self.label(f"{slider.value() / 10:g}×")
-            value.setFixedWidth(34)
-            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            slider.valueChanged.connect(lambda v, name=name: self.set(name, v / 10))
-            slider.valueChanged.connect(lambda v, value=value: value.setText(f"{v / 10:g}×"))
-            self.numbers.append((slider, value))
-            row.addWidget(word)
-            row.addWidget(slider, 1)
-            row.addWidget(value)
-            column.addLayout(row)
+        column.setSpacing(14)
+        usual = server.clean_settings({})
+        for name, title, low, high in SLIDERS:  # те же «деления», что в видеоредакторе
+            slider = Ticks(title, low, high, round(self.settings[name] * 10),
+                           round(usual[name] * 10), lambda v: f"{round(v) / 10:g}×")
+            slider.changed.connect(lambda v, name=name: self.set(name, round(v) / 10))
+            column.addWidget(slider)
             self.sliders[name] = slider
 
         column = card()
@@ -359,10 +350,6 @@ class TouchPadPage(FullPage):
         self.body_widget.setStyleSheet(f"""
 QFrame#panel {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; }}
 QFrame#panel QLabel {{ border: none; background: transparent; }}
-QSlider {{ background: transparent; }}
-QSlider::groove:horizontal {{ height: 3px; background: {T['soft']}; border-radius: 1px; }}
-QSlider::sub-page:horizontal {{ background: {T['fg']}; border-radius: 1px; }}
-QSlider::handle:horizontal {{ width: 16px; margin: -7px 0; border-radius: 8px; background: {T['fg']}; }}
 """)
 
     def retheme(self):
@@ -470,15 +457,14 @@ QSlider::handle:horizontal {{ width: 16px; margin: -7px 0; border-radius: 8px; b
             self.save()
             for name, slider in self.sliders.items():
                 slider.blockSignals(True)
-                slider.setValue(round(self.settings[name] * 10))
+                slider.set(round(self.settings[name] * 10))
                 slider.blockSignals(False)
+                slider.update()
             for name, box in self.switches.items():
                 box.blockSignals(True)
                 box.setChecked(self.settings[name])
                 box.blockSignals(False)
                 box.update()
-            for slider, value in self.numbers:
-                value.setText(f"{slider.value() / 10:g}×")
         if time.monotonic() - hub.used > IDLE:
             self.stop()
             self.problem = "Выключился: долго не пользовались"
