@@ -386,7 +386,7 @@ class RailSettings(QWidget):
         if not self.pieces:
             p.fillPath(shape, QColor(T["bg"]))
             area = self.art_area()
-            if area and self.pages and self.kinds[self.index] != "user":  # «Вход» занят площадками
+            if area and self.pages:
                 railart.draw(p, self.kinds[self.index], area, self.art_shown)
             return
         t = self.progress

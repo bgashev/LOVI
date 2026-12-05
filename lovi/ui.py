@@ -58,8 +58,8 @@ from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, 
 from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
-from .passes import About, LoginFoot, LoginHead, PassGrid
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
+from .loginsheet import LoginPill, LoginSheet
 from .rail import GearButton, RailSettings, Sun
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
@@ -465,6 +465,7 @@ class Window(QWidget):
         self.build_drawer()
         self.sheet = RailSettings(self, self.settings_closed)
         self.build_settings()
+        self.build_logins()
         self.edge = Edge(self)
         self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
         self.grips = make_grips(self)
@@ -669,7 +670,8 @@ class Window(QWidget):
             self.shape_panel()
         self.drawer.setGeometry(self.rect())
         self.sheet.setGeometry(self.rect())
-        self.about.setGeometry(self.sheet.rect())
+        self.logins.setGeometry(self.rect())
+        self.about.setGeometry(self.logins.rect())
         if self.logout_veil:
             self.logout_veil.radius = WINDOW["radius"]
             self.logout_veil.setGeometry(self.rect())
@@ -945,6 +947,7 @@ class Window(QWidget):
         full = self.drops.height() >= 44
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
+        self.sync_logins()
 
     def sync_switch(self):
         """Переключатель виден на «домашних» экранах и в чате, внутри инструментов — нет."""
@@ -954,6 +957,7 @@ class Window(QWidget):
         self.switch.move((self.width() - self.switch.width()) // 2, 14)
         self.switch.select("chat" if page else "tools")
         self.switch.setVisible(shown)
+        self.sync_logins()
         if shown:
             self.switch.raise_()
             if self.intro:
@@ -1309,6 +1313,7 @@ class Window(QWidget):
         self.gear_btn.setVisible(visible)
         self.caption.setVisible(visible)
         self.phone_btn.setVisible(visible)
+        self.sync_logins()
         self.sync_catcher()
 
     def build_panel(self):
@@ -2553,8 +2558,11 @@ class Window(QWidget):
                 self.logout_veil.dismiss()
         elif self.about.shown:
             self.about.dismiss()
+        elif self.logins.shown:
+            self.logins.dismiss()
         elif self.sheet.opened:
             self.sheet.set_open(False)
+            self.logins.dismiss()
         elif self.drawer.opened:
             self.close_drawer()
         elif self.peek:
@@ -2745,6 +2753,7 @@ class Window(QWidget):
         self.wake()
         self.skip_intro()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.close_drawer()
         self.go_home()
         self.take_files(COMPRESSOR, [path])
@@ -2781,6 +2790,7 @@ class Window(QWidget):
             return
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.phone_page.tuck()
         if self.state != "home":
             self.go_home()
@@ -2846,6 +2856,7 @@ class Window(QWidget):
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         phone = batches.pop(shellmenu.PHONE, None)
         if batches:
             self.phone_page.tuck()
@@ -2968,6 +2979,7 @@ class Window(QWidget):
         """Из капли в программу: та же ссылка в обычном окне действий."""
         self.wake()
         self.skip_intro()
+        self.logins.dismiss()
         if self.sheet.opened:
             self.sheet.set_open(False)
         if self.drawer.opened:
@@ -3016,6 +3028,7 @@ class Window(QWidget):
             return self.close_drawer()
         self.skip_intro()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.drawer.open()
         self.raise_chrome()
 
@@ -3149,6 +3162,7 @@ class Window(QWidget):
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         folder = os.path.join(self.settings["folder"], "С телефона")
         self.phone_page.setGeometry(self.rect())
         self.phone_page.start(folder, [str(p) for p in paths])
@@ -3177,12 +3191,12 @@ class Window(QWidget):
     # --- настройки ------------------------------------------------------
     def open_settings(self):
         self.close_drawer()
+        self.logins.dismiss()
         self.sun.night = float(self.dark_now())
         self.sheet.set_open(True)
         self.raise_chrome()
 
     def settings_closed(self):
-        self.about.dismiss()
         if self.state == "home":
             self.input.setFocus()
 
@@ -3190,6 +3204,7 @@ class Window(QWidget):
         self.skip_intro()
         if self.sheet.opened:
             self.sheet.set_open(False)
+            self.logins.dismiss()
         else:
             self.open_settings()
 
@@ -3260,7 +3275,8 @@ class Window(QWidget):
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
-        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher,
+        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.login_pill,
+                       self.catcher,
                        self.switch, self.update_line):
             widget.raise_()
         if self.peek:
@@ -3381,18 +3397,6 @@ class Window(QWidget):
         self.folder_note = note("Сюда складываются загрузки.")
         page.addWidget(self.folder_note)
 
-        page = self.sheet.add_page("user", "Вход", bare=True)
-        page.setSpacing(10)
-        head = LoginHead()
-        head.why.connect(self.explain_login)
-        page.addWidget(head)
-        self.passes = PassGrid(cookiejar.SITES, self.open_browser)
-        page.addWidget(self.passes)
-        self.login_foot = LoginFoot(self.ask_logout)
-        self.sheet.dock(self.login_foot)
-        self.about = About(self.sheet)
-        self.refresh_login()
-
         page = self.sheet.add_page("link", "Трей")
         self.tray_switch = clip.Toggle("Отображать в трее",
                                        "Скопировал ссылку: LOVI предложит скачать",
@@ -3454,6 +3458,30 @@ class Window(QWidget):
         page.addWidget(self.stats_switch, 0, Qt.AlignLeft)
         self.sheet.resize(self.size())
 
+    def build_logins(self):
+        """Входы на площадки живут в «Загрузчике»: капсула в шапке и панель под ней."""
+        self.logins = LoginSheet(self, cookiejar.SITES, self.open_browser, self.ask_logout)
+        self.passes, self.login_foot = self.logins.passes, self.logins.foot
+        self.about = self.logins.about
+        self.login_pill = LoginPill(self)
+        self.login_pill.clicked.connect(lambda _=False: self.open_logins())
+        self.refresh_login()
+
+    def open_logins(self):
+        self.skip_intro()
+        self.close_drawer()
+        self.logins.open()
+        self.caption.raise_()
+        self.drops.raise_()
+
+    def sync_logins(self):
+        """Капсула видна только на самом «Загрузчике»."""
+        if not hasattr(self, "login_pill"):
+            return
+        shown = self.state == "home" and self.section == LOADER and not self.gear_btn.isHidden()
+        self.login_pill.setVisible(shown)
+        self.login_pill.move(self.phone_btn.x() - self.login_pill.width() - 8, 12)
+
     def set_gpu(self, on):
         self.set_option("gpu", bool(on))
         self.gpu_switch.set_note(gpu_note(on))
@@ -3477,6 +3505,8 @@ class Window(QWidget):
         done = cookiejar.logged_in(cookiejar.load())
         self.passes.set_logged(done)
         self.login_foot.set_logged(done, len(cookiejar.SITES))
+        self.login_pill.set_logged(done, len(cookiejar.SITES))
+        self.sync_logins()
 
     def explain_login(self, source):
         self.about.open(source)
@@ -3870,6 +3900,7 @@ class Window(QWidget):
                 return
             self.close_drawer()
             self.sheet.set_open(False)
+            self.logins.dismiss()
             event.acceptProposedAction()
             if self.section in (CONVERTER, COMPRESSOR):
                 self.portal.open(self.section)
@@ -3941,6 +3972,7 @@ class Window(QWidget):
             return
         urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())
         self.sheet.set_open(False)
+        self.logins.dismiss()
         if urls:
             self.set_section(LOADER)
             self.go_home()
