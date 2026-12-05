@@ -42,6 +42,18 @@ class VoicesTest(unittest.TestCase):
             QTest.mouseClick(dock, Qt.LeftButton, Qt.NoModifier,
                              QPoint(int(x), int(track.center().y())))
         self.assertEqual((picked, paced), ([7], [.5, 1.5]))
+        felt, track = [], dock.mood_track()
+        dock.felt.connect(felt.append)
+        for x in (track.left() + 1, track.right() - 1):
+            QTest.mouseClick(dock, Qt.LeftButton, Qt.NoModifier,
+                             QPoint(int(x), int(track.center().y())))
+        self.assertEqual(felt, [0, len(voices.MOODS) - 1])
+
+    def test_mood_changes_words_not_the_voice(self):
+        self.assertEqual(voices.tone("Ура!! Готово!", 0), "Ура. Готово.")
+        self.assertEqual(voices.tone("Ура!", 2), "Ура!")
+        self.assertIn("Ловиэр", voices.hello(7, 3))
+        self.assertIn(voices.MOODS[3][1], voices.persona(0, 3))
 
 
 if __name__ == "__main__":

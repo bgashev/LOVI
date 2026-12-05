@@ -68,6 +68,7 @@ class CallView(QWidget):
         self.dock = Dock(self, (self.mute_btn, self.end_btn))
         self.dock.picked.connect(self.switch_voice)
         self.dock.paced.connect(self.set_pace)
+        self.dock.felt.connect(self.page.set_emotion)
         self.ball = None           # где сейчас рой: (высота центра, радиус)
         self.piece.connect(self.on_piece)
         self.spoken.connect(self.on_voice)
@@ -124,7 +125,7 @@ class CallView(QWidget):
             self.player.stop()
         self.phase, self.caption, self.line, self.volume = "think", "Знакомлюсь", "", 0.0
         self.writing, self.voicing = False, True
-        text = voices.hello(number)
+        text = voices.hello(number, self.page.emotion)
 
         def work():
             try:
@@ -150,7 +151,8 @@ class CallView(QWidget):
         self.mute_btn.setText("Выключить микрофон")
         self.setGeometry(self.page.stack.rect())
         self.ball = None
-        self.dock.show_voice(self.page.voice_no, self.named(), self.page.speech)
+        self.dock.show_voice(self.page.voice_no, self.named(), self.page.speech,
+                             self.page.emotion)
         self.show()
         self.raise_()
         self.setFocus()
@@ -237,7 +239,7 @@ class CallView(QWidget):
         if not page.chat["messages"]:
             page.chat["title"] = text[:60]
         page.chat["messages"].append({"role": "user", "content": text, "shown": text})
-        rule = RULE + (" " + voices.persona(page.voice_no) if self.named() else "")
+        rule = RULE + (" " + voices.persona(page.voice_no, page.emotion) if self.named() else "")
         history = [{"role": "system", "content": page.system_prompt() + "\n\n" + rule}] + turns(page.chat["messages"])
         self.buffer, self.answer = "", ""
         self.writing, self.voicing = True, False
@@ -284,7 +286,9 @@ class CallView(QWidget):
             if self.voicer:
                 self.voicer.close()
             self.voicer = Voicer(folder, self.page.voice_no, self.page.speech)
-        return self.voicer.say(voices.pronounce(phrase) if key == "supertonic" else phrase)
+        if key == "supertonic":
+            phrase = voices.tone(voices.pronounce(phrase), self.page.emotion)
+        return self.voicer.say(phrase)
 
     def on_piece(self, packed):
         turn, _, piece = packed.partition(":")

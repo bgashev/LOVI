@@ -492,6 +492,11 @@ class LlmPage(FullPage):
         self.offered = False
         self.shape = settings.get("media_shape", "1:1")
         try:
+            self.emotion = min(len(voices.MOODS) - 1,
+                            max(0, int(settings.get("llm_emotion", voices.MOOD))))
+        except (TypeError, ValueError):
+            self.emotion = voices.MOOD
+        try:
             self.speech = min(1.5, max(.5, float(settings.get("llm_speech", 1.0))))
         except (TypeError, ValueError):
             self.speech = 1.0
@@ -870,6 +875,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.panel.build()
         self.sync()
         self.box.say("Образец принят. Клонируй голос только с согласия человека")
+
+    def set_emotion(self, number):
+        self.emotion = number
+        self.remember_setting("llm_emotion", number)
 
     def set_speech(self, value):
         self.speech = value

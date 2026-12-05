@@ -7,11 +7,11 @@ from PySide6.QtWidgets import QWidget
 
 from ..parts import font
 from ..typeface import DISPLAY
-from ..widgets import T, groove, raised, thumb
+from ..widgets import T
 from . import lens, voices
 
 WIDE, PAD, PAIR_HIGH, MORE, ROW, ACT = 430, 10, 54, 34, 40, 54
-PACE, SLOW, FAST, KNOB = 44, .5, 1.5, 58
+PACE, SLOW, FAST, KNOB, MOOD_KNOB = 44, .5, 1.5, 58, 74
 
 
 def mix(a, b, t):
@@ -22,6 +22,7 @@ def mix(a, b, t):
 class Dock(QWidget):
     picked = Signal(int)
     paced = Signal(float)  # скорость речи, 0.5–1.5
+    felt = Signal(int)     # эмоциональность, номер из voices.MOODS
     moved = Signal()  # высота изменилась: пора переставить панель
 
     def __init__(self, parent, buttons):
@@ -31,7 +32,8 @@ class Dock(QWidget):
             item.setParent(self)
         self.current, self.listed, self.open, self.hover = 0, True, False, None
         self.share = 0.0            # насколько раскрыт список
-        self.speed, self.dragging = 1.0, False
+        self.speed, self.dragging = 1.0, ""  # какой ползунок тянут
+        self.mood = voices.MOOD
         self.start, self.t = None, 1.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
@@ -57,14 +59,24 @@ class Dock(QWidget):
         self.update()
 
     # --- состояние ---------------------------------------------------------------------
-    def show_voice(self, number, listed=True, speed=1.0):
+    def show_voice(self, number, listed=True, speed=1.0, mood=voices.MOOD):
         """Без анимации: созвон только открылся."""
         self.current, self.listed, self.start, self.t = number, listed, None, 1.0
-        self.speed, self.dragging = min(FAST, max(SLOW, speed)), False
+        self.speed, self.dragging = min(FAST, max(SLOW, speed)), ""
+        self.mood = min(len(voices.MOODS) - 1, max(0, mood))
         self.open = listed and number not in voices.PAIR
         self.share = float(self.open)
+        self.dress()
         self.place()
         self.update()
+
+    def dress(self):
+        """Вторая кнопка без серой заливки: только тонкий контур."""
+        c = QColor(T["fg"])
+        self.buttons[0].setStyleSheet(
+            f"QPushButton {{ background: transparent; border: 1px solid rgba({c.red()},{c.green()},"
+            f"{c.blue()},40); border-radius: 21px; color: {T['fg']}; font-weight: 700; }}"
+            f"QPushButton:hover {{ border: 1px solid {T['fg']}; }}")
 
     def choose(self, number):
         if number == self.current:
@@ -85,9 +97,28 @@ class Dock(QWidget):
             self.paced.emit(value)
             self.update()
 
+    def set_mood(self, number):
+        number = min(len(voices.MOODS) - 1, max(0, number))
+        if number != self.mood:
+            self.mood = number
+            self.felt.emit(number)
+            self.update()
+
     def drag(self, x):
-        track = self.track().adjusted(3 + KNOB / 2, 0, -3 - KNOB / 2, 0)
-        self.set_speed(SLOW + (x - track.left()) / track.width() * (FAST - SLOW))
+        speed = self.dragging == "speed"
+        knob = KNOB if speed else MOOD_KNOB
+        track = (self.track() if speed else self.mood_track()).adjusted(3 + knob / 2, 0,
+                                                                        -3 - knob / 2, 0)
+        share = (x - track.left()) / track.width()
+        if speed:
+            return self.set_speed(SLOW + share * (FAST - SLOW))
+        self.set_mood(round(share * (len(voices.MOODS) - 1)))
+
+    def slider_at(self, point):
+        # «Эмоции» есть только у голосов с именами: там мы управляем тем, что они говорят
+        if self.track().contains(point):
+            return "speed"
+        return "mood" if self.listed and self.mood_track().contains(point) else ""
 
     def toggle(self):
         self.open = not self.open
@@ -101,7 +132,7 @@ class Dock(QWidget):
         return PAIR_HIGH + 6 + MORE + round(self.share * (ROW * 2 + 6))
 
     def high(self):
-        return PAD * 2 + ACT - 10 + PACE + (self.plate_high() + 10 if self.listed else 0)
+        return PAD * 2 + ACT - 10 + PACE + (self.plate_high() + 10 + PACE if self.listed else 0)
 
     def place(self):
         parent = self.parentWidget()
@@ -117,6 +148,9 @@ class Dock(QWidget):
 
     def plate(self):
         return QRectF(PAD, PAD, self.width() - PAD * 2, self.plate_high())
+
+    def mood_track(self):
+        return self.track().translated(0, -PACE)
 
     def track(self):
         """Дорожка скорости: прямо над кнопками."""
@@ -162,7 +196,7 @@ class Dock(QWidget):
     def mouseMoveEvent(self, event):
         if self.dragging:
             return self.drag(event.position().x())
-        if self.track().contains(event.position()):
+        if self.slider_at(event.position()):
             self.hover = None
             self.setCursor(Qt.PointingHandCursor)
             return self.update()
@@ -178,8 +212,8 @@ class Dock(QWidget):
 
     def mousePressEvent(self, event):
         event.accept()  # нажатие по панели не должно перебивать ответ
-        if self.track().contains(event.position()):
-            self.dragging = True
+        self.dragging = self.slider_at(event.position())
+        if self.dragging:
             return self.drag(event.position().x())
         found = self.under(event.position())
         if found == "more":
@@ -188,13 +222,18 @@ class Dock(QWidget):
             self.choose(found)
 
     def mouseReleaseEvent(self, event):
-        self.dragging = False
+        self.dragging = ""
         event.accept()
 
     def wheelEvent(self, event):
-        if not self.track().contains(event.position()):
+        slider = self.slider_at(event.position())
+        if not slider:
             return event.ignore()
-        self.set_speed(self.speed + (.1 if event.angleDelta().y() > 0 else -.1))
+        step = 1 if event.angleDelta().y() > 0 else -1
+        if slider == "speed":
+            self.set_speed(self.speed + step / 10)
+        else:
+            self.set_mood(self.mood + step)
         event.accept()
 
     def keyPressEvent(self, event):
@@ -209,32 +248,48 @@ class Dock(QWidget):
         self.choose(order[(at + step) % len(order)])
 
     # --- рисование ---------------------------------------------------------------------
-    def paint_speed(self, p):
-        track = self.track()
+    def paint_slider(self, p, title, track, share, knob_wide, text):
+        """Тонкая линия и чернильная капсула на ней."""
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(PAD + 8, track.top(), 70, track.height()), Qt.AlignVCenter, "Скорость")
-        groove(p, track, 13)
-        room = track.width() - 6 - KNOB
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["mu"]))
-        p.setOpacity(.35)
-        for step in range(11):  # деления по 0,1
-            x = track.left() + 3 + KNOB / 2 + room * step / 10
-            p.drawEllipse(QPointF(x, track.center().y()), 1.4, 1.4)
-        p.setOpacity(1.0)
-        left = track.left() + 3 + room * (self.speed - SLOW) / (FAST - SLOW)
-        knob = QRectF(left, track.top() + 3, KNOB, track.height() - 6)
-        thumb(p, knob, 11)
+        p.drawText(QRectF(PAD + 8, track.top(), 70, track.height()), Qt.AlignVCenter, title)
+        room = track.width() - 6 - knob_wide
+        left, mid = track.left() + 3 + knob_wide / 2, track.center().y()
+        rail = QColor(T["fg"])
+        rail.setAlphaF(.14)
+        p.setPen(QPen(rail, 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(left, mid), QPointF(left + room, mid))
+        if share > 0:
+            p.setPen(QPen(QColor(T["fg"]), 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(left, mid), QPointF(left + room * share, mid))
+        knob = QRectF(left - knob_wide / 2 + room * share, track.top() + 3, knob_wide,
+                      track.height() - 6)
+        self.ink(p, knob, knob.height() / 2)
         p.setFont(font(12, True))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(knob, Qt.AlignCenter, f"{self.speed:.1f}×".replace(".", ","))
+        p.setPen(QColor(T["bg"]))
+        p.drawText(knob, Qt.AlignCenter, text)
+
+    def ink(self, p, rect, radius):
+        """Чернильная плашка с мягкой тенью."""
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(29, 27, 24, 34))
+        p.drawRoundedRect(rect.translated(0, 3), radius, radius)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(rect, radius, radius)
+
+    def paint_sliders(self, p):
+        self.paint_slider(p, "Скорость", self.track(), (self.speed - SLOW) / (FAST - SLOW),
+                          KNOB, f"{self.speed:.1f}×".replace(".", ","))
+        if self.listed:
+            self.paint_slider(p, "Эмоции", self.mood_track(),
+                              self.mood / (len(voices.MOODS) - 1), MOOD_KNOB,
+                              voices.MOODS[self.mood][0])
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         lens.slab(p, self.rect(), 22)
-        self.paint_speed(p)
+        self.paint_sliders(p)
         if not self.listed:
             return p.end()
         white = QColor("#FFFFFF") if not lens.dark() else QColor(T["card"])
@@ -243,33 +298,33 @@ class Dock(QWidget):
         p.setBrush(white)
         p.drawRoundedRect(plate, 16, 16)
         spot = self.thumb_rect()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(29, 27, 24, 14))
-        p.drawRoundedRect(spot.translated(0, 2), 12, 12)
-        p.setBrush(QColor(T["soft"]) if not lens.dark() else raised())
-        p.drawRoundedRect(spot, 12, 12)
+        self.ink(p, spot, 12)
         cells = self.cells()
         for number, rect in cells.items():
-            lit = number == self.current or number == self.hover
-            p.setPen(QColor(T["fg" if lit else "mu"]))
+            under = spot.contains(rect.center())  # подпись светлеет, когда плашка под ней
+            lit = under or number == self.hover
+            p.setPen(QColor(T["bg" if under else "fg" if lit else "mu"]))
             if number in voices.PAIR:
                 title = font(12, True)
                 title.setFamily(DISPLAY)
                 p.setFont(title)
                 p.drawText(rect.adjusted(0, 6, 0, -20), Qt.AlignCenter, voices.name(number))
                 p.setFont(font(11, False))
-                p.setPen(QColor(T["mu"]))
+                note = QColor(T["bg" if under else "mu"])
+                note.setAlphaF(.7 if under else 1.0)
+                p.setPen(note)
                 p.drawText(rect.adjusted(0, 24, 0, -3), Qt.AlignCenter,
                            "женский" if voices.female(number) else "мужской")
         more = self.more()
         p.setFont(font(12, True))
-        p.setPen(QColor(T["fg" if self.hover == "more" else "mu"]))
         hidden = self.current not in voices.PAIR and self.share <= .5
+        parked = spot.contains(more.center())
+        p.setPen(QColor(T["bg" if parked else "fg" if self.hover == "more" else "mu"]))
         p.drawText(more.adjusted(14, 0, -14, 0), Qt.AlignVCenter | Qt.AlignLeft,
                    f"Сейчас: {voices.name(self.current)}" if hidden else "Ещё 8 голосов")
         tip = QPointF(more.right() - 20, more.center().y())
         way = 1 - 2 * self.share
-        p.setPen(QPen(QColor(T["mu"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor(T["bg" if parked else "mu"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPolyline([tip + QPointF(-4, -2 * way), tip + QPointF(0, 2 * way),
                         tip + QPointF(4, -2 * way)])
         if self.share > .02:
@@ -284,8 +339,9 @@ class Dock(QWidget):
                 wide = (plate.width() - 6 - 68) / 4
                 for i, number in enumerate(numbers):
                     p.setFont(font(13, True))
-                    p.setPen(QColor(T["fg" if number in (self.current, self.hover) else "mu"]))
-                    p.drawText(QRectF(plate.left() + 3 + 68 + i * wide, top, wide, ROW - 4),
-                               Qt.AlignCenter, voices.name(number))
+                    box = QRectF(plate.left() + 3 + 68 + i * wide, top, wide, ROW - 4)
+                    p.setPen(QColor(T["bg" if spot.contains(box.center())
+                                      else "fg" if number == self.hover else "mu"]))
+                    p.drawText(box, Qt.AlignCenter, voices.name(number))
             p.restore()
         p.end()
