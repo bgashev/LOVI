@@ -201,6 +201,7 @@ class Round(QAbstractButton):
 class Pills(QWidget):
     """Ряд кнопок, где подсветка плавно переезжает на выбранную."""
     picked = Signal(str)
+    ROOM = 14  # поле по бокам: подсветка с разгона заезжает за крайнюю кнопку
 
     def __init__(self, items, current, icons=True):
         """items — [(ключ, подпись)]; значок берётся по ключу."""
@@ -218,7 +219,7 @@ class Pills(QWidget):
         curve.setOvershoot(1.15)
         self.slide.setEasingCurve(curve)
         self.slide.valueChanged.connect(self.moved)
-        self.setFixedWidth(sum(self.widths()) + 4 * (len(self.items) - 1))
+        self.setFixedWidth(sum(self.widths()) + 4 * (len(self.items) - 1) + 2 * self.ROOM)
 
     def widths(self):
         from PySide6.QtGui import QFontMetrics
@@ -227,7 +228,7 @@ class Pills(QWidget):
         return [metrics.horizontalAdvance(name) + extra for _, name in self.items]
 
     def rect_of(self, key):
-        x = 0
+        x = self.ROOM
         for (item, _), wide in zip(self.items, self.widths()):
             if item == key:
                 return QRectF(x, 0, wide, self.height())
@@ -282,7 +283,8 @@ class Pills(QWidget):
         spot = self.spot if self.spot is not None else self.rect_of(self.current)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["fg"]))
-        p.drawRoundedRect(spot, 17, 17)
+        # дальний прыжок: у края подсветка чуть сжимается, а не обрезается
+        p.drawRoundedRect(spot.intersected(QRectF(self.rect())), 17, 17)
         p.setFont(font(13))
         for index, (key, name) in enumerate(self.items):
             box = self.rect_of(key)

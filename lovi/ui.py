@@ -52,6 +52,7 @@ from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
 from .taskdock import TaskDock
+from .switch import Slide, Switch
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
@@ -432,6 +433,10 @@ class Window(QWidget):
         self.compressor.busy.connect(self.show_sections)
         self.tools = Toolbox(self)
         self.island = Island(self)
+        self.island.retired = True  # вместо капсулы снизу — переключатель в шапке
+        self.switch = Switch(self)
+        self.switch.picked.connect(self.switch_to)
+        self.switch.hide()
         self.portal = Portal(self, round_path)
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
@@ -941,11 +946,48 @@ class Window(QWidget):
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
 
+    def sync_switch(self):
+        """Переключатель виден на «домашних» экранах и в чате, внутри инструментов — нет."""
+        page = self.tools.page if self.section == TOOLS else None
+        shown = self.state == "home" and (page is None or page.key == "llm") \
+            and self.home_shown > .01
+        self.switch.move((self.width() - self.switch.width()) // 2, 14)
+        self.switch.select("chat" if page else "tools")
+        self.switch.setVisible(shown)
+        if shown:
+            self.switch.raise_()
+            if self.intro:
+                self.intro.raise_()
+            if self.gate:
+                self.gate.raise_()
+
+    def switch_to(self, key):
+        self.skip_intro()
+        chat = self.chat_page() is not None and self.section == TOOLS
+        if self.state != "home" or (key == "chat") == chat:
+            if key == "tools" and self.section == TOOLS and self.tools.deep():
+                self.tools.home()  # повторное нажатие — на верх витрины
+            return
+        self.close_drawer()
+        top = 48
+        picture = self.grab(QRect(0, top, self.width(), self.height() - top))
+        if key == "chat":
+            self.set_section(TOOLS)
+            self.tools.open("llm", start=True)
+        else:
+            self.set_section(TOOLS)
+            if self.tools.deep():
+                self.tools.home()
+        Slide(self, picture, top, 1 if key == "chat" else -1)
+        self.sync_switch()
+        self.switch.raise_()
+
     def sync_page(self):
         """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
         page = self.tools.page if self.section == TOOLS and self.state == "home" else None
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
+        self.sync_switch()
         self.drops.big(full)
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)
@@ -966,7 +1008,7 @@ class Window(QWidget):
                 box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
                 box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
                 self.setGeometry(box)
-        elif self.grown is not None:
+        elif self.grown is not None and not (self.section == TOOLS and self.state == "home"):
             before, self.grown = self.grown, None
             self.setMinimumSize(720, 620)
             self.setGeometry(QRect(self.geometry().topLeft(), before.size()))
@@ -3219,7 +3261,7 @@ class Window(QWidget):
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
         for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher,
-                       self.update_line):
+                       self.switch, self.update_line):
             widget.raise_()
         if self.peek:
             self.peek.raise_()

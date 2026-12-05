@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..store import data_dir
 from ..toolwork import Cancelled, Failed
-from . import catalog, fetch, media
+from . import catalog, fetch, media, hear
 
 HOST = "https://huggingface.co"
 BIG = 48 << 20  # крупнее этого качаем несколькими соединениями
@@ -162,7 +162,7 @@ class Store:
 
     def download(self, key, progress, cancelled):
         """Скачать модель (или продолжить), проверить контрольную сумму."""
-        model = catalog.find(key) or media.find(key)
+        model = catalog.find(key) or media.find(key) or hear.find(key)
         progress(0.0, "Узнаю размер")
         files = downloads(model)
         place = self.place(key)

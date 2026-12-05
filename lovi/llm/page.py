@@ -19,7 +19,9 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import catalog, engine, lens, media, parts, plaque, skills, store
+from . import ears, hear
 from .dropfx import DropField
+from .sky import Sky
 
 ROLES = (
     ("plain", "Обычный", "Ты полезный помощник. Отвечай по делу и на языке собеседника."),
@@ -339,7 +341,8 @@ class Generation(QObject):
 
 
 class LlmPage(FullPage):
-    key, title, empty = "llm", "LOVI AI · BETA", "Документ"
+    key, title, empty = "llm", "LOVI AI", "Документ"
+    badge = False
     masks = "Все файлы (*)"
     want, least = (1100, 760), (900, 640)
 
@@ -505,6 +508,20 @@ class LlmPage(FullPage):
         self.drawer_move.valueChanged.connect(self.drawer_step)
 
         self.panel = lens.ModelSheet(self)
+        self.sky = Sky(self.stack)
+        self.ears = ears.Ears(self)
+        self.ears.level.connect(self.sky.hear)
+        self.ears.words.connect(self.sky.say)
+        self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
+        self.ears.finished.connect(self.heard)
+        self.fetching = Work(self)
+        self.fetching.progress.connect(lambda share, caption: self.status_line.setText(
+            f"{caption} · {share:.0%} · микрофон — пауза"))
+        self.fetching.finished.connect(self.fetched)
+        self.forget_ears = QTimer(self)  # модель речи держим в памяти ещё три минуты
+        self.forget_ears.setSingleShot(True)
+        self.forget_ears.setInterval(180_000)
+        self.forget_ears.timeout.connect(self.ears.forget)
         self.paint_style()
 
     def place_parts(self):
@@ -1089,16 +1106,82 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if watched is self.input and event.type() == QEvent.KeyPress \
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter) \
                 and not event.modifiers() & Qt.ShiftModifier:
-            if not self.reply.running:
+            if self.ears.listening:
+                self.listen()
+            elif not self.reply.running:
                 self.send()
             return True
         return super().eventFilter(watched, event)
 
+    # --- диктовка ---------------------------------------------------------------------
     def listen(self):
-        """Микрофон: сюда подключится модель распознавания речи."""
-        self.status_line.setText("Распознавание речи ещё не подключено — модель добавим позже.")
+        """Кнопка микрофона: начать, а повторно — закончить (или прервать скачивание модели)."""
+        if self.ears.listening:
+            self.status_line.setText("Дочитываю…")
+            return self.ears.stop()
+        if self.fetching.running:
+            return self.fetching.cancel()
+        if self.ears.busy:
+            return
+        if not self.models.path(hear.KEY):
+            answer = QMessageBox.question(
+                self.window(), "LOVI AI",
+                f"Для диктовки нужна модель распознавания речи: русский, казахский, английский.\n"
+                f"Скачать один раз, около {hear.SIZE}? Дальше всё работает без интернета.")
+            if answer != QMessageBox.Yes:
+                return
+            return self.fetching.start(
+                lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
+        ears.allowed(self, self.start_listening)
+
+    def start_listening(self, granted):
+        if not granted:
+            return self.status_line.setText("Нет доступа к микрофону: разреши его в настройках.")
+        self.panel.hide()
+        self.forget_ears.stop()
+        self.status_line.setText("Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена")
+        self.hearing(True)
+        self.sky.begin("" if self.ears.recognizer else "Слушаю, модель просыпается…")
+        self.ears.start(os.path.dirname(self.models.path(hear.KEY)))
+
+    def hearing(self, on):
+        self.mic_btn.set(on=on)
+        self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
+        self.chip.setVisible(not on)
+        if on:
+            self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
+                                 self.center.y() + self.dock.y() - 4)
+
+    def heard(self, text, error):
+        self.ears.close_microphone()
+        self.hearing(False)
+        self.sky.end()
+        self.status_line.setText(error or ("" if text else "Ничего не расслышал, попробуй ещё раз"))
+        if text:
+            before = self.input.toPlainText().rstrip()
+            self.use_idea(self.mode, f"{before} {text}".strip())
+            self.input.setFocus()
+        self.forget_ears.start()
+
+    def stop_hearing(self):
+        self.ears.cancel()
+        self.hearing(False)
+        self.sky.end()
+        self.status_line.setText("")
+        self.forget_ears.start()
+
+    def fetched(self, _result, error, stopped):
+        self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
+
+    def hideEvent(self, event):
+        ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
+        if not event.spontaneous() and ears_ and ears_.listening:
+            self.stop_hearing()
+        super().hideEvent(event)
 
     def press_send(self):
+        if self.ears.listening:
+            return self.listen()
         if self.reply.running:
             self.reply.cancel()
         else:
@@ -1507,6 +1590,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return bool(self.chat["messages"])
 
     def escape(self):
+        if self.ears.listening:
+            self.stop_hearing()
+            return True
         if self.panel.isVisible():
             self.panel.hide()
             if not self.offered:
@@ -1517,6 +1603,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return False
 
     def shutdown(self):
+        self.ears.cancel()
+        self.fetching.cancel()
         self.work.cancel()
         self.reply.cancel()
         self.server.stop()

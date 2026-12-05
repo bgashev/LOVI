@@ -23,7 +23,7 @@ DENO=$(python -c "import deno; print(deno.find_deno_bin())")
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
-  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx \
+  --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece \
   --exclude-module imageio_ffmpeg --exclude-module deno \
   --add-binary "$DENO:." \
   --add-data "lovi/fonts:lovi/fonts" \
@@ -39,7 +39,7 @@ setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/
 setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
-setkey NSMicrophoneUsageDescription "LOVI пишет голос, только когда в записи экрана включён микрофон."
+setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только для диктовки в LOVI AI и записи экрана с голосом."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \
   "Add :CFBundleDocumentTypes:0:CFBundleTypeName string File" \

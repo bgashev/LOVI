@@ -1,0 +1,138 @@
+"""Микрофон для диктовки: захват через Qt, распознавание в фоновом потоке."""
+import threading
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import QApplication
+
+from . import hear
+
+KINDS = {"UInt8": (np.uint8, 128, 128.0), "Int16": (np.int16, 0, 32768.0),
+         "Int32": (np.int32, 0, 2147483648.0), "Float": (np.float32, 0, 1.0)}
+
+
+def mono16k(raw, kind, channels, rate):
+    """Сырые байты микрофона → моно float 16 кГц."""
+    dtype, zero, scale = KINDS[kind]
+    data = np.frombuffer(raw, dtype=dtype).astype(np.float32)
+    data = (data - zero) / scale
+    data = data[:data.size // channels * channels].reshape(-1, channels).mean(axis=1)
+    if rate != hear.RATE and data.size:
+        count = int(round(data.size * hear.RATE / rate))
+        data = np.interp(np.arange(count) * rate / hear.RATE, np.arange(data.size), data)
+    return data.astype(np.float32)
+
+
+def allowed(parent, then):
+    """На Mac сначала разрешение на микрофон; then(True/False)."""
+    try:
+        from PySide6.QtCore import QMicrophonePermission
+        app, permission = QApplication.instance(), QMicrophonePermission()
+        state = app.checkPermission(permission)
+        if state == Qt.PermissionStatus.Undetermined:
+            return app.requestPermission(permission, parent, lambda answer: then(
+                app.checkPermission(permission) == Qt.PermissionStatus.Granted))
+        return then(state == Qt.PermissionStatus.Granted)
+    except (ImportError, AttributeError, TypeError):
+        return then(True)
+
+
+class Ears(QObject):
+    level = Signal(float)
+    words = Signal(list, list)
+    ready = Signal()
+    finished = Signal(str, str)  # текст, ошибка
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.recognizer = None
+        self.source = self.dictation = self.thread = None
+        self.stopping, self.cancelled = threading.Event(), threading.Event()
+        self.tail = b""
+
+    @property
+    def listening(self):
+        return self.source is not None
+
+    @property
+    def busy(self):
+        return bool(self.thread and self.thread.is_alive())
+
+    def start(self, folder):
+        """Пишем сразу, модель подгружается в фоне: первые слова не теряются."""
+        from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+        device = QMediaDevices.defaultAudioInput()
+        if device.isNull():
+            return self.finished.emit("", "Микрофон не найден")
+        form = QAudioFormat()
+        form.setSampleRate(hear.RATE)
+        form.setChannelCount(1)
+        form.setSampleFormat(QAudioFormat.Int16)
+        if not device.isFormatSupported(form):
+            form = device.preferredFormat()
+        self.form = (form.sampleFormat().name, form.channelCount(), form.sampleRate())
+        self.step_bytes = form.bytesPerFrame()
+        self.dictation = hear.Dictation(lambda audio: self.recognizer(audio))
+        self.stopping.clear()
+        self.cancelled = threading.Event()
+        self.tail = b""
+        self.source = QAudioSource(device, form, self)
+        self.pipe = self.source.start()
+        if self.pipe is None:
+            self.source = None
+            return self.finished.emit("", "Не получилось открыть микрофон")
+        self.pipe.readyRead.connect(self.read)
+        self.thread = threading.Thread(target=self.work,
+                                       args=(folder, self.dictation, self.cancelled), daemon=True)
+        self.thread.start()
+
+    def read(self):
+        if not self.source:
+            return
+        raw = self.tail + bytes(self.pipe.readAll())
+        whole = len(raw) // self.step_bytes * self.step_bytes
+        self.tail = raw[whole:]
+        chunk = mono16k(raw[:whole], *self.form)
+        if chunk.size:
+            self.dictation.feed(chunk)
+            self.level.emit(float(np.sqrt(np.mean(chunk ** 2))))
+
+    def close_microphone(self):
+        if self.source:
+            self.read()
+            self.source.stop()
+            self.source.deleteLater()
+            self.source = None
+
+    def stop(self):
+        """Дочитать последнюю фразу и отдать текст."""
+        self.close_microphone()
+        self.stopping.set()
+
+    def cancel(self):
+        self.cancelled.set()
+        self.close_microphone()
+        self.stopping.set()
+
+    def work(self, folder, dictation, cancelled):
+        try:
+            if self.recognizer is None:
+                self.recognizer = hear.Recognizer(folder)
+            self.ready.emit()
+            while not self.stopping.wait(.45):
+                firm, draft = dictation.step()
+                if not cancelled.is_set():
+                    self.words.emit(firm, draft)
+            if cancelled.is_set():
+                return
+            firm, draft = dictation.step(final=True)
+            self.words.emit(firm, draft)
+            self.finished.emit(" ".join(firm), "")
+        except Exception as error:  # поток не должен умирать молча
+            if not cancelled.is_set():
+                self.finished.emit("", str(error) or "Распознавание не получилось")
+
+    def forget(self):
+        """Освободить память модели."""
+        if not self.busy:
+            self.recognizer = None

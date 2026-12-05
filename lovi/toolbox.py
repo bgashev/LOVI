@@ -42,7 +42,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
-         ("llm", "LOVI AI", "Свой чат · BETA", "tool.llm"),
+         ("llm", "LOVI AI", "Свой чат", "tool.llm"),
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · BETA", "tool.touchpad"),
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · BETA", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск · BETA", "tool.disk"),
@@ -206,6 +206,8 @@ class Page(QWidget):
     kinds = ""      # что просить в окне выбора
     empty = ""      # заголовок зоны броска
     verb = "Готово"
+
+    badge = True  # метка BETA у названия
 
     def __init__(self, box):
         super().__init__(box)
@@ -452,7 +454,8 @@ class Page(QWidget):
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28),
                    Qt.AlignLeft | Qt.AlignVCenter, self.title)
-        beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(self.title) + 10, TOP + 19)
+        if self.badge:
+            beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(self.title) + 10, TOP + 19)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()
@@ -2588,7 +2591,8 @@ class Toolbox(QWidget):
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
-        return [*self.tiles, self.spark]
+        by_key = {card.key: card for card in self.cards}  # три раздела, что жили в капсуле снизу
+        return [*(by_key[k] for k in KEYS), *self.tiles, self.spark]
 
     def open_spark(self):
         if not self.spark_window:
@@ -2901,7 +2905,7 @@ class Toolbox(QWidget):
             f"QLineEdit:focus {{ border-color: {T['ac']}; }}")
         if not items:
             return
-        tiles = items[0] in self.tiles
+        tiles = any(item in self.tiles for item in items)
         wide_window = self.width() >= 690
         across = 3 if tiles else min(4 if wide_window else 3, len(items))
         if len(items) == 4 and not wide_window:

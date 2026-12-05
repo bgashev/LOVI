@@ -132,6 +132,9 @@ class Island(QWidget):
     waiting = -1  # место, куда ещё летит капля: пока пустое
     muted = False  # открыт большой инструмент: капсула не должна ему мешать
 
+    retired = False  # капсула нужна только как мишень для брошенных файлов
+    area = None
+
     def __init__(self, parent):
         super().__init__(parent)
         self.setMouseTracking(True)
@@ -246,6 +249,8 @@ class Island(QWidget):
         if value:
             self.set_open(False)
         self.hunting = value
+        if self.retired and self.area:  # капсулы не видно, пока не несут файл
+            self.place(*self.area)
         self.hover(-1)
         self.hunter.to = float(value)
         self.run()
@@ -288,7 +293,8 @@ class Island(QWidget):
 
     def place(self, width, height, shown):
         self.area = (width, height, shown)
-        self.setVisible(shown > .01 and not self.blocked and not self.muted)
+        self.setVisible(shown > .01 and not self.blocked and not self.muted
+                        and (not self.retired or self.hunting))
         if shown <= .01:
             self.opener.stop()
             self.closer.stop()
