@@ -5,13 +5,15 @@ from PySide6.QtCore import QByteArray, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPen
 from PySide6.QtSvg import QSvgRenderer
 
+from .editor.controls import Ticks
+from .screenrec.tiles import Tile
 from . import stats, toolwork, vectorize
 from .compare import qimage
 from .neural import upscaler
 from .picturebatch import PicturePage
 from .studio import text
 from .toolbox import Work
-from .widgets import T, button, restyle
+from .widgets import T, button
 
 SMOOTHING = ("Углы", "Чуть", "Ровно", "Плавно")
 BACKS = (("keep", "Оставить"), ("flat", "Однотонный"), ("neural", "Нейросетью"))
@@ -82,26 +84,25 @@ class VectorPage(PicturePage):
         self.wait = QTimer(self)
         self.wait.setSingleShot(True)
         self.wait.timeout.connect(self.preview)
-        self.presets = [button(SHORT[k], "chip", lambda k=k: self.set("preset", k))
+        marks = dict(zip(vectorize.PRESETS, ("spark", "half", "brush")))
+        self.presets = [Tile("tile", SHORT[k], lambda k=k: self.set("preset", k), marks.get(k, "spark"))
                         for k in vectorize.PRESETS]
         for item, k in zip(self.presets, vectorize.PRESETS):
             item.setToolTip(vectorize.PRESETS[k]["note"])
-        self.less = button("−", "chip", lambda: self.step(-1))
-        self.more_btn = button("+", "chip", lambda: self.step(1))
-        self.smooths = [button(name, "chip", lambda i=i: self.set("smooth", i))
+        self.amount = Ticks("Цветов", 0, 1, 0, 0, str)
+        self.amount.changed.connect(self.slid)
+        self.smooths = [Tile("seg", name, lambda i=i: self.set("smooth", i))
                         for i, name in enumerate(SMOOTHING)]
-        self.backs = [button(name, "chip", lambda k=k: self.set("back", k)) for k, name in BACKS]
-        self.clean_btn = button("", "chip", lambda: self.set("clean", not self.clean))
-        self.formats = [button(name, "chip", lambda k=k: self.set("format", k, False))
+        self.backs = [Tile("seg", name, lambda k=k: self.set("back", k)) for k, name in BACKS]
+        self.clean_btn = Tile("row", "", lambda: self.set("clean", not self.clean), "spark")
+        self.formats = [Tile("seg", name, lambda k=k: self.set("format", k, False))
                         for k, name in FORMATS]
+        self.tracks = []
         self.copy_btn = button("Копировать SVG", "soft", self.copy_svg)
-        self.controls_list = [*self.presets, self.less, self.more_btn, *self.smooths, *self.backs,
+        self.controls_list = [*self.presets, self.amount, *self.smooths, *self.backs,
                               self.clean_btn, *self.formats]
         for item in (*self.controls_list, self.copy_btn):
             item.setParent(self)
-        for item in (*self.presets, *self.smooths, *self.backs, *self.formats, self.less,
-                     self.more_btn):
-            item.setProperty("tight", True)
         self.sync()
         self.show_state()
 
@@ -128,6 +129,12 @@ class VectorPage(PicturePage):
             i = COLORS.index(self.colors) + direction
             self.set("colors", COLORS[max(0, min(len(COLORS) - 1, i))])
 
+    def slid(self, value):
+        choices = THRESHOLDS if self.preset == "bw" else COLORS
+        picked = choices[max(0, min(len(choices) - 1, round(value)))]
+        if picked != (self.threshold if self.preset == "bw" else self.colors):
+            self.set("threshold" if self.preset == "bw" else "colors", picked)
+
     def sync(self):
         groups = ((self.presets, list(vectorize.PRESETS).index(self.preset)),
                   (self.smooths, self.smooth),
@@ -135,13 +142,21 @@ class VectorPage(PicturePage):
                   (self.formats, [k for k, _ in FORMATS].index(self.format)))
         for items, on in groups:
             for i, item in enumerate(items):
-                restyle(item, "chipon" if i == on else "chip")
-                item.setStyleSheet("padding: 0 4px;")
-        for item in (self.less, self.more_btn):
-            item.setStyleSheet("padding: 0;")
-        restyle(self.clean_btn, "chipon" if self.clean else "chip")
+                item.set_on(i == on)
+        bw = self.preset == "bw"
+        choices = THRESHOLDS if bw else COLORS
+        self.amount.name = "Порог чёрного" if bw else "Цветов"
+        self.amount.high = len(choices) - 1
+        self.amount.default = choices.index(0)
+        self.amount.show_value = (lambda v: "сам" if not choices[round(v)] else
+                                  f"{choices[round(v)]:+d}") if bw else \
+            (lambda v: str(choices[round(v)] or "Авто"))
+        if self.amount.grab is None:
+            self.amount.value = choices.index(self.threshold if bw else self.colors)
+        self.amount.update()
+        self.clean_btn.set_on(bool(self.clean))
         note = "" if upscaler.ready(CLEANER) else " · 18 МБ"
-        self.clean_btn.setText(("✓ " if self.clean else "") + "Чистить нейросетью" + note)
+        self.clean_btn.setText("Чистить нейросетью" + note)
         count = len(self.items)
         self.run_btn.setText("Сохранить вектор" if count < 2 else f"Сохранить все ({count})")
 
@@ -236,30 +251,40 @@ class VectorPage(PicturePage):
     # --- расстановка -----------------------------------------------------------------
     def layout_panel(self, area):
         x, y, w = area.x(), area.y(), area.width()
-        gap = 4 if area.height() < 430 else 12
-        self.titles = []
+        tight = area.height() < 560
+        gap = 3 if tight else 12
+        self.titles, self.tracks = [], []
 
-        def row(title, items):
+        def head(title):
             nonlocal y
             self.titles.append((y, title))
-            y += 18
-            wide = (w - 4 * (len(items) - 1)) // len(items)
-            for i, item in enumerate(items):
-                item.setGeometry(x + i * (wide + 4), y, wide, 44)
-            y += 44 + gap
+            y += 17 if tight else 20
 
-        row("ЧТО НА КАРТИНКЕ", self.presets)
-        self.titles.append((y, "ПОРОГ ЧЁРНОГО" if self.preset == "bw" else "ЦВЕТОВ"))
-        y += 18
-        self.less.setGeometry(x, y, 56, 44)
-        self.more_btn.setGeometry(x + w - 56, y, 56, 44)
-        self.value_box = QRect(x + 60, y, w - 120, 44)
-        y += 44 + gap
-        row("КРАЯ", self.smooths)
-        row("ФОН", self.backs)
-        self.clean_btn.setGeometry(x, y, w, 44)
-        y += 44 + gap
-        row("ФАЙЛ", self.formats)
+        def segments(title, items):
+            nonlocal y
+            head(title)
+            self.tracks.append(QRect(x, y, w, 36))
+            total = sum(len(i.text()) + 4 for i in items)
+            at = x + 3
+            for item in items:  # длинным подписям — место пошире
+                wide = (w - 6) * (len(item.text()) + 4) // total
+                item.setGeometry(at, y + 3, wide, 30)
+                at += wide
+            y += 36 + gap
+
+        head("ЧТО НА КАРТИНКЕ")
+        wide = (w - 12) // 3
+        high = 48 if tight else 64
+        for i, item in enumerate(self.presets):
+            item.setGeometry(x + i * (wide + 6), y, wide, high)
+        y += high + gap
+        self.amount.setGeometry(x, y, w, 48)
+        y += 48 + gap
+        segments("КРАЯ", self.smooths)
+        segments("ФОН", self.backs)
+        self.clean_btn.setGeometry(x, y, w, 36 if tight else 44)
+        y += (36 if tight else 44) + gap
+        segments("ФАЙЛ", self.formats)
         self.info_box = QRect(x, y - gap + 4, w, max(0, area.bottom() - y + gap - 4))
         self.copy_btn.adjustSize()
         self.copy_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 56,
@@ -268,11 +293,10 @@ class VectorPage(PicturePage):
     def paint_panel(self, p):
         for y, title in self.titles:
             self.heading_line(p, y, title)
-        if self.preset == "bw":
-            value = "сам" if not self.threshold else f"{self.threshold:+d}"
-        else:
-            value = "Авто" if not self.colors else str(self.colors)
-        text(p, QRectF(self.value_box), value, 16, None, 900, True)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        for track in self.tracks:
+            p.drawRoundedRect(track, 18, 18)
         found = self.current_svg()
         box = self.info_box
         if self.work.running or box.height() < 16:

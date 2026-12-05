@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QLinearGradient, QColor, QDesktopServices, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QMenu, QMessageBox, QProgressBar, QScrollArea,
                                QStackedWidget, QStyledItemDelegate, QToolTip, QTreeWidget,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayo
 from .. import convert, stats
 from ..studio import FullPage
 from ..toolwork import Cancelled
+from ..screenrec.tiles import Tile
 from ..widgets import T, Segmented, button, round_menu
 from . import scan
 
@@ -72,12 +73,12 @@ class Treemap(QWidget):
 
     def color(self, node):
         if not node.folder:
-            return QColor(scan.COLORS[scan.kind_of(node.name)] if node.real else "#B9B1A6")
+            return QColor(scan.COLORS[scan.kind_of(node.name)] if node.real else "#8D99BA")
         # папка красится по самому тяжёлому, что в ней лежит
         item = node
         while item.folder and item.children:
             item = item.children[0]
-        return self.color(item) if not item.folder else QColor("#9A938A")
+        return self.color(item) if not item.folder else QColor(scan.COLORS["other"])
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -87,20 +88,28 @@ class Treemap(QWidget):
             inner = cell.adjusted(1.5, 1.5, -1.5, -1.5)
             color = self.color(node)
             nested = depth == 0 and node.folder
-            fill = QColor(color)
-            fill.setAlpha(55 if nested else 200 if node is not self.hover else 255)
+            round_ = 12 if depth == 0 else 8
+            if nested:  # папка — лёгкая подложка своего цвета
+                fill = QColor(color)
+                fill.setAlpha(46)
+                p.setBrush(fill)
+            else:
+                light = QLinearGradient(inner.topLeft(), inner.bottomRight())
+                light.setColorAt(0, color.lighter(126 if node is self.hover else 112))
+                light.setColorAt(1, color.darker(96 if node is self.hover else 112))
+                p.setBrush(light)
             p.setPen(QPen(QColor(T["fg"]), 1.5) if node is self.hover else Qt.NoPen)
-            p.setBrush(fill)
-            p.drawRoundedRect(inner, 8 if depth == 0 else 5, 8 if depth == 0 else 5)
+            p.drawRoundedRect(inner, round_, round_)
             if inner.width() > 46 and inner.height() > 18:
-                p.setPen(QColor(T["fg"] if nested else "#161412"))
-                box = inner.adjusted(7, 3, -5, -3)
+                p.setPen(QColor(T["fg"] if nested else "#FFFFFF"))
+                box = inner.adjusted(9, 4, -6, -3)
                 name = os.path.basename(node.name) or node.name
                 text = metrics.elidedText(f"{name} · {scan.human(node.size)}" if nested else name,
                                           Qt.ElideMiddle, int(box.width()))
                 p.drawText(box, Qt.AlignLeft | Qt.AlignTop, text)
                 if not nested and inner.height() > 38:
-                    p.drawText(box.adjusted(0, 17, 0, 0), Qt.AlignLeft | Qt.AlignTop,
+                    p.setPen(QColor(255, 255, 255, 190))
+                    p.drawText(box.adjusted(0, 18, 0, 0), Qt.AlignLeft | Qt.AlignTop,
                                scan.human(node.size))
         if not self.cells:
             p.setPen(QColor(T["mu"]))
@@ -230,16 +239,23 @@ class DiskPage(FullPage):
         self.tabs.changed.connect(lambda _: self.fill())
         row.addWidget(self.tabs)
         row.addStretch()
-        row.addWidget(button("Пересканировать", "soft", lambda: self.run(self.target)))
-        row.addWidget(button("Другой диск", "soft", self.home))
+        for name, slot, mark, wide in (
+                ("Пересканировать", lambda: self.run(self.target), "refresh", 160),
+                ("Другой диск", self.home, "disk", 136)):
+            item = Tile("act", name, slot, mark)
+            item.setFixedSize(wide, 40)
+            row.addWidget(item)
         column.addLayout(row)
         row = QHBoxLayout()
-        self.up_btn = button("↑ Выше", "chip", self.up)
+        self.up_btn = Tile("act", "Выше", self.up, "up")
+        self.up_btn.setFixedSize(100, 34)
         self.crumb = QLabel()
         self.crumb.setObjectName("muted")
         row.addWidget(self.up_btn)
         row.addWidget(self.crumb, 1)
-        row.addWidget(button("Отчёт CSV", "", self.export))
+        report = Tile("act", "Отчёт CSV", self.export, "file")
+        report.setFixedSize(132, 34)
+        row.addWidget(report)
         column.addLayout(row)
         self.views = QStackedWidget()
         self.map = Treemap()
@@ -489,7 +505,7 @@ QHeaderView {{ background: transparent; }}
         self.trash_btn.setVisible(tab != "map" and not (tab == "kinds" and self.kind is None))
         self.crumb.setText(f"{node.path}  ·  {scan.human(node.size)}")
         self.legend.setText("   ".join(
-            f"<span style='color:{color}'>■</span> {name}" for _, name, color, _ in scan.KINDS)
+            f"<span style='color:{color}; font-size:17px'>●</span>&nbsp;{name}" for _, name, color, _ in scan.KINDS)
             if tab == "map" else "Правая кнопка — что можно сделать с файлом")
         if tab == "map":
             self.map.show_node(node)

@@ -1,6 +1,6 @@
 """Кнопки «Записи экрана»: плитки, строки с переключателем и сегменты, со своими значками."""
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton
 
 from ..parts import font
@@ -89,10 +89,61 @@ def icon(p, name, c, colour, size=22.0):
     elif name == "probe":
         path.addEllipse(QPointF(10.5, 10.5), 6.5, 6.5)
         line((15.5, 15.5), (20.5, 20.5))
+    elif name == "half":
+        path.addEllipse(QPointF(12, 12), 8.5, 8.5)
+        for x in (12, 14.5, 17):
+            line((x, 4.5 + (x - 12) * .5), (x, 19.5 - (x - 12) * .5))
+    elif name == "box":
+        line((3.5, 7.5), (12, 3), (20.5, 7.5), (20.5, 16.5), (12, 21), (3.5, 16.5), (3.5, 7.5), (12, 12), (20.5, 7.5))
+        line((12, 12), (12, 21))
+        line((7.8, 5.2), (16.3, 9.8))
+    elif name == "file":
+        line((6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3))
+        line((14, 3), (14, 8), (19, 8))
+    elif name == "trash":
+        line((4, 7), (20, 7))
+        line((9, 7), (9, 4), (15, 4), (15, 7))
+        line((6, 7), (7, 20), (17, 20), (18, 7))
+    elif name == "refresh":
+        path.arcMoveTo(QRectF(4.5, 4.5, 15, 15), 40)
+        path.arcTo(QRectF(4.5, 4.5, 15, 15), 40, 285)
+        line((18.5, 3.5), (18, 7.8), (13.8, 7.3))
+    elif name == "disk":
+        box(3, 13, 18, 7, 2.5, 2.5)
+        line((3.5, 14), (6.5, 4.5), (17.5, 4.5), (20.5, 14))
+        line((7, 16.5), (7.1, 16.5))
+    elif name == "up":
+        line((12, 19), (12, 5))
+        line((6, 11), (12, 5), (18, 11))
+    elif name == "arrow_down":
+        line((12, 5), (12, 19))
+        line((6, 13), (12, 19), (18, 13))
+    elif name == "check":
+        line((5, 12.5), (10, 17.5), (19, 7))
+    elif name == "pause":
+        line((9, 6), (9, 18))
+        line((15, 6), (15, 18))
+    elif name == "order":
+        for y in (6, 12, 18):
+            line((10, y), (20, y))
+        line((4, 5), (6, 4), (6, 9))
+        line((4, 15), (7, 15), (4, 20), (7, 20))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
     p.drawPath(path)
     p.restore()
+
+
+def pixmap_icon(name, colour, size=18):
+    """Значок как QIcon — для списков и таблиц."""
+    image = QPixmap(size * 2, size * 2)
+    image.fill(Qt.transparent)
+    image.setDevicePixelRatio(2)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.Antialiasing)
+    icon(p, name, QPointF(size / 2, size / 2), colour, size)
+    p.end()
+    return QIcon(image)
 
 
 class Tile(QAbstractButton):

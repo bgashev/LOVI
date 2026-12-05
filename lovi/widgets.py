@@ -50,6 +50,12 @@ def round_menu(menu):
 def style() -> str:
     return f"""
 * {{ font-family: {CSS_FAMILIES}; color: {T['fg']}; font-size: 14px; }}
+QDialog {{ background: {T['bg']}; }}
+QMessageBox QLabel, QInputDialog QLabel {{ color: {T['fg']}; }}
+QMessageBox QPushButton, QInputDialog QPushButton {{ background: {T['soft']}; color: {T['fg']}; border: none; border-radius: 15px; min-width: 76px; min-height: 30px; padding: 0 12px; }}
+QMessageBox QPushButton:default, QInputDialog QPushButton:default {{ background: {T['ac']}; color: {T['on']}; }}
+QInputDialog QLineEdit, QInputDialog QSpinBox, QInputDialog QPlainTextEdit {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']}; border-radius: 12px; padding: 7px 10px; min-width: 300px; }}
+QInputDialog QLineEdit:focus, QInputDialog QPlainTextEdit:focus {{ border: 1px solid {T['ac']}; }}
 QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-family: '{DISPLAY}'; font-size: 22px; font-weight: 800; }}
