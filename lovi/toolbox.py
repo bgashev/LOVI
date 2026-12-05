@@ -2683,7 +2683,7 @@ class Toolbox(QWidget):
         self.arrange()
         self.update()
 
-    def open(self, key):
+    def open(self, key, start=False):
         self.pin_mode(False)
         self.search.clear()
         if key in VIEWERS:  # просмотрщики — отдельные лёгкие окна
@@ -2697,6 +2697,8 @@ class Toolbox(QWidget):
                 self.back(False)
             return self.host.open_editor(files)
         page = self.screen(key)
+        if start:  # стартовый экран: список моделей сам не выскакивает
+            page.quiet = True
         if self.page is page and not self.waiting:
             return
         if self.page and self.page is not page:

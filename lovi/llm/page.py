@@ -55,7 +55,7 @@ FIT = {"ok": "На этом компьютере пойдёт легко", "tigh
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
          ("voice", "Голос"))
-HINTS = {"auto": "Спроси, или начни с «Нарисуй…», «Сними видео…», «Озвучь…»",
+HINTS = {"auto": "Спроси или напиши: «Нарисуй…», «Озвучь…»",
          "text": "Спроси что-нибудь", "image": "Опиши картинку", "video": "Опиши ролик на пару секунд",
          "voice": "Текст для озвучки"}
 ASKS = (
@@ -384,6 +384,7 @@ class LlmPage(FullPage):
         self.idle.timeout.connect(self.unload)
         self.build()
         self.show_chat()
+        self.quiet = False  # открыт как стартовый экран
         if not self.ready_models():
             QTimer.singleShot(0, self.offer_models)
 
@@ -436,6 +437,8 @@ class LlmPage(FullPage):
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
+        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
+        top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
         dock.addLayout(top)
         under = QHBoxLayout()
@@ -774,6 +777,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def offer_models(self):
         """Первый заход без моделей: список открывается сам, а Esc уводит из инструмента."""
+        if self.quiet:
+            return
         self.open_models("text")
         self.offered = True
 
@@ -1085,6 +1090,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.send()
             return True
         return super().eventFilter(watched, event)
+
+    def listen(self):
+        """Микрофон: сюда подключится модель распознавания речи."""
+        self.status_line.setText("Распознавание речи ещё не подключено — модель добавим позже.")
 
     def press_send(self):
         if self.reply.running:

@@ -2828,7 +2828,7 @@ class Window(QWidget):
         self.raise_()
         self.activateWindow()
         if self.state == "home":
-            self.input.setFocus()
+            self.focus_main()
         # открыли окно: заодно смотрим обновление, но не чаще раза в минуту
         if appupdate.enabled() and time.monotonic() - self.release_checked >= 60:
             self.check_release()
@@ -3156,6 +3156,11 @@ class Window(QWidget):
         if self.isVisible() and not self.missing and not self.updating():
             prober.warm()
 
+    def open_start(self):
+        """Стартовый экран программы — чат LOVI AI; под заставкой он уже на месте."""
+        self.set_section(TOOLS)
+        self.tools.open("llm", start=True)
+
     def play_intro(self):
         self.home_shown = 0.0
         self.home.hide()
@@ -3178,7 +3183,12 @@ class Window(QWidget):
         self.home_to(1)
         self.phrase.show_text(PHRASES[self.phrase_index])
         if not self.gate:
-            self.input.setFocus()
+            self.focus_main()
+
+    def focus_main(self):
+        """Курсор в поле того, что на экране: чата или ссылки."""
+        chat = self.chat_page()
+        (chat.input if chat else self.input).setFocus()
 
     # --- условия при первом запуске ---------------------------------------
     def require_terms(self):
@@ -3200,7 +3210,7 @@ class Window(QWidget):
         gate, self.gate = self.gate, None
         gate.hide()
         gate.deleteLater()
-        self.input.setFocus()
+        self.focus_main()
         waiting, self.pending_view = self.pending_view, []
         for section, paths in waiting:
             self.view(paths, section)
@@ -4100,6 +4110,8 @@ def run():
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
     asking = window.require_terms()
+    if not wanted:  # открыли файл из системы — стартовый экран не навязываем
+        window.open_start()
     if wanted:
         window.message(message)
 
