@@ -88,6 +88,61 @@ code{font:12px ui-monospace,Consolas,monospace;color:var(--mute)}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:600;font-size:13px;transition:.35s var(--ease);z-index:20}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media(max-width:860px){.c6,.c4,.c8{grid-column:span 12}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi{padding:16px}.kpi b{font-size:23px}}
+/* --- панель на широкий экран --- */
+#app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh;min-height:100dvh}
+aside{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:22px;padding:22px 14px;border-right:1px solid var(--line);background:#0E0E11}
+aside .logo{padding:0 12px}
+#tabs{display:grid;gap:4px}
+#tabs button{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:14px;color:var(--mute);font-weight:600;text-align:left;white-space:nowrap;position:relative;transition:background .2s,color .2s}
+#tabs button:hover{color:var(--fg);background:var(--tile)}
+#tabs button[aria-pressed=true]{background:var(--tile2);color:var(--fg)}
+#tabs button[aria-pressed=true]::before{content:"";position:absolute;left:-14px;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--a)}
+#tabs button[aria-pressed=true] svg{color:var(--a)}
+aside .foot{margin-top:auto;display:grid;gap:8px}
+aside .foot .btn{display:flex;align-items:center;gap:10px;width:100%;border-radius:14px}
+aside .note{text-align:left;padding:0 12px;letter-spacing:.08em}
+.ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+main{width:100%;max-width:2200px;margin:0 auto;align-content:start;padding:18px clamp(14px,2vw,36px) 48px}
+.hero{position:relative;overflow:hidden;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;min-height:132px;padding:22px 26px;border-radius:26px;border:1px solid var(--line);background:linear-gradient(110deg,#17171A 40%,#1E1512)}
+.hero h1{font:700 26px/1.25 Unbounded,sans-serif}.hero p{color:var(--mute);margin-top:4px}
+.hero>div{position:relative;z-index:1}
+.art{position:absolute;right:0;top:0;height:100%;width:min(560px,70%);pointer-events:none;opacity:.9}
+#range{background:rgba(11,11,13,.7)}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+.kpi{position:relative;overflow:hidden;padding-bottom:18px}
+.kpi .top{display:flex;align-items:center;gap:10px}
+.badge{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:rgba(255,92,57,.12);color:var(--a);flex:none}
+.badge.blue{background:rgba(110,160,255,.12);color:var(--blue)}.badge.green{background:rgba(52,211,153,.12);color:var(--green)}
+.kpi b{margin-top:12px;font-size:32px}
+.spark{position:absolute;right:16px;bottom:18px;width:38%;height:40px;opacity:.9}
+.kpi small{position:relative;display:block;max-width:60%}
+.area{position:relative}.area svg{display:block;width:100%;height:290px;overflow:visible}
+.area .hit{fill:transparent}.area .hit:hover{fill:rgba(255,255,255,.07)}
+.c3{grid-column:span 3}.c5{grid-column:span 5}.c7{grid-column:span 7}
+.chart.hours{height:190px}
+.donut{display:flex;flex-wrap:wrap;gap:22px;align-items:center;padding-top:8px}
+.donut svg{width:150px;height:150px;flex:none}
+.legend{display:grid;gap:8px;font-size:13px;flex:1;min-width:130px}
+.legend div{display:flex;align-items:center;gap:9px}.legend i{width:10px;height:10px;border-radius:3px;flex:none}.legend b{margin-left:auto}
+.cards{grid-column:span 12;display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:12px}
+.card2{background:var(--tile);border:1px solid var(--line);border-radius:20px;padding:16px;animation:in .5s var(--ease) both;transition:border-color .2s,transform .25s var(--ease)}
+.card2:hover{border-color:var(--line2);transform:translateY(-3px)}
+.card2 .top{display:flex;align-items:center;gap:11px;font-weight:600}
+.card2 .n{font:700 24px/1.3 Unbounded,sans-serif;margin-top:12px}.card2 small{color:var(--dim);font-size:12px}
+.card2 .line{height:5px;border-radius:3px;background:var(--tile3);margin-top:10px;overflow:hidden}.card2 .line s{display:block;height:100%;background:var(--a);border-radius:3px}
+.card2.off{opacity:.55}.card2.off .badge{background:var(--tile3);color:var(--dim)}
+.empty{display:flex;align-items:center;gap:14px}.empty svg{width:56px;height:56px;flex:none}
+h3{display:flex;align-items:center;gap:9px}
+.art{right:300px}.view>.tile{align-self:stretch}
+.kpi small.up{color:var(--green)}.kpi small.dn{color:var(--bad)}.spark{width:32%}.kpi small{max-width:62%}
+@media(min-width:1500px){.view>.kpis:first-child{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:860px){.art{right:0}.spark{display:none}.kpi small{max-width:none}}
+@media(max-width:1500px){.c3{grid-column:span 6}.c5,.c7{grid-column:span 12}}
+@media(max-width:980px){#app{grid-template-columns:minmax(0,1fr)}
+ aside{position:sticky;z-index:10;height:auto;flex-direction:row;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 14px;border-right:0;border-bottom:1px solid var(--line)}
+ #tabs{order:3;width:100%;display:flex;overflow-x:auto;scrollbar-width:none}#tabs button[aria-pressed=true]::before{display:none}
+ aside .foot{margin:0;display:flex}aside .foot .btn{width:auto}aside .foot .btn span{display:none}aside .note{display:none}}
+@media(max-width:860px){.c3{grid-column:span 12}.spark{display:none}.kpi small{max-width:none}.art{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 
@@ -109,19 +164,19 @@ code{font:12px ui-monospace,Consolas,monospace;color:var(--mute)}
 </section>
 
 <div id="app" hidden>
- <header>
+ <aside>
   <div class="logo">LOVI <span>CORE</span></div>
-  <div class="tools">
-   <div class="seg" id="range" aria-label="Период"></div>
-   <button class="btn" id="reload">Обновить</button>
-   <button class="btn" id="csv">CSV</button>
-   <button class="btn" id="out">Выйти</button>
+  <nav id="tabs" aria-label="Разделы"></nav>
+  <div class="foot">
+   <button class="btn" id="reload" title="Обновить"></button>
+   <button class="btn" id="csv" title="Скачать CSV"></button>
+   <button class="btn" id="out" title="Выйти"></button>
+   <div class="note" id="when"></div>
   </div>
- </header>
+ </aside>
  <main>
-  <nav class="seg" id="tabs" aria-label="Разделы"></nav>
+  <div class="hero" id="hero"></div>
   <div class="view" id="view"></div>
-  <div class="note" id="when"></div>
  </main>
 </div>
 <div id="toast" role="status"></div>
@@ -203,7 +258,7 @@ var VIEWS_IN={
 };
 
 /* ---------- панель ---------- */
-var RANGES=[[7,'7 дней'],[30,'30 дней'],[90,'90 дней'],[365,'Год']],TABS=[['main','Обзор'],['fn','Функции'],['sys','Системы и версии'],['users','Установки'],['rel','Скачивания релизов']];
+var RANGES=[[7,'7 дней'],[30,'30 дней'],[90,'90 дней'],[365,'Год']],TABS=[['main','Обзор'],['fn','Функции'],['sys','Системы и версии'],['users','Установки'],['rel','Релизы']];
 var days=+store('localStorage','lovicore.days')||30,tab='main',metric='active',S=null,REL=null,seq=0;
 var METRICS=[['active','Активные'],['new','Новые'],['launches','Запуски'],['downloads','Скачивания'],['converts','Конвертации'],['compresses','Сжатия'],['tools','Инструменты']];
 var GROUPS=[['download','Загрузчик'],['convert','Конвертер'],['compress','Компрессор'],['tool','Инструменты'],['phone','Мост с телефоном'],['after','Что сделать после'],['clip','Ссылка из буфера'],['shot','Скриншот из буфера'],['section','Открытые разделы'],['source','Площадки'],['app','Программа']];
@@ -213,15 +268,54 @@ var NAMES={'launch':'Запуски программы','download.done':'Усп�
 'after.sleep':'Сон','after.off':'Выключить','after.screen':'Погасить экран','after.tune':'Мелодия','after.folder':'Открыть папку','clip.offer':'Предложено скачать','clip.accept':'Согласились','shot.offer':'Предложено сохранить','shot.png':'Сохранено PNG','shot.jpg':'Сохранено JPG','shot.webp':'Сохранено WebP','shot.pdf':'Сохранено PDF',
 'section.loader':'Загрузчик','section.converter':'Конвертер','section.compressor':'Компрессор','section.tools':'Инструменты','source.youtube':'YouTube','source.instagram':'Instagram','source.tiktok':'TikTok','source.vk':'VK','source.other':'Другие сайты',
 'app.drop':'Перетаскивание файлов','app.explorer':'Из меню Проводника','app.update':'Запуск обновления','app.dark':'Запуски с тёмной темой','app.light':'Запуски со светлой темой','app.stop_all':'«Отменить всё» в трее','app.crash':'Сбои'};
+/* значки: только свои постоянные строки, ничего с сервера */
+var P={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',chip:'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+ users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.5 2.7-6 6-6s6 2.500 6 6M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500c1.800.800 3 2.800 3 5.500',down:'M12 4v11M7 11l5 5 5-5M5 20h14',
+ reload:'M20 12a8 8 0 1 1-2.500-5.800M20 4v4h-4',file:'M7 3h7l4 4v14H7zM14 3v4h4M10 13h5M10 17h5',exit:'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
+ plus:'M12 5v14M5 12h14',pulse:'M3 12h4l3-7 4 14 3-7h4',play:'M8 5v14l11-7z',back:'M9 8 5 12l4 4M5 12h9a5 5 0 0 1 5 5v2',tool:'M14.500 6.500a4 4 0 0 0 5 5L11 20l-3.500-3.500zM15 6l3-3M4 4l5 5',
+ swap:'M5 8h13M14 4l4 4-4 4M19 16H6M10 12l-4 4 4 4',phone:'M8 3h8v18H8zM11 18h2',camera:'M4 8h4l1.500-3h5L16 8h4v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7z',
+ image:'M4 5h16v14H4zM8 11a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM5 18l5-5 4 4 2-2 4 4',film:'M4 5h16v14H4zM8 5v14M16 5v14M4 10h4M4 14h4M16 10h4M16 14h4',wave:'M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4',
+ pdf:'M7 3h7l4 4v14H7zM14 3v4h4M9.500 17c2-1 4-5 3.500-7-.800 1 0 5 3 5.500',spark:'M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z',disk:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 3v9l7 5',box:'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10',
+ magnet:'M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4',qr:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h1',cut:'M6 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 20a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM8 8l12 10M8 16 20 6'};
+function ico(name){var s=sv('svg',{viewBox:'0 0 24 24','class':'ic','aria-hidden':'true'});s.append(sv('path',{d:P[name]||P.spark}));return s}
+function sv(tag,attrs){var n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs||{})n.setAttribute(k,attrs[k]);return n}
+var TOOL_ICONS={qr:'qr',bg:'cut',photo:'image',editor:'film',trim_video:'film',trim_audio:'wave',analysis:'wave',voice:'wave',voice_studio:'wave',record:'camera',upscale:'spark',vector:'spark',eraser:'cut',llm:'spark',touchpad:'phone',webcam:'camera',disk:'disk',pdf_split:'pdf',pdf_merge:'pdf',pdf_pages:'pdf',view_photo:'image',view_player:'play',view_pdf:'pdf',view_cdr:'file',view_archive:'box',view_torrent:'magnet'};
+/* свои иллюстрации разделов: поле точек и крупная фигура */
+function art(kind){var s=sv('svg',{viewBox:'0 0 560 140',preserveAspectRatio:'xMaxYMid slice','class':'art','aria-hidden':'true'});
+ for(var x=0;x<30;x++)for(var y=0;y<8;y++){var d=Math.hypot(x*19-430,y*19-60);s.append(sv('circle',{cx:x*19+6,cy:y*19+6,r:Math.max(.8,2.6-d/110),fill:d<90?'#FF5C39':'#5A5A63',opacity:Math.max(.08,.7-d/500)}))}
+ var c='#FF8A6C',g=sv('g',{transform:'translate(430 70)',fill:'none',stroke:c,'stroke-width':'3','stroke-linecap':'round','stroke-linejoin':'round'});
+ var shapes={main:['M-62 34V6M-34 34V-18M-6 34V-2M22 34V-34M50 34V-46','M-70 44H62'],fn:['M-52-42h44v44h-44zM8-42h44v44H8zM-52 10h44v34h-44z','M30 10v34M13 27h34'],sys:['M-60-42H60v66H-60zM-22 44h44M0 24v20','M-38-18h30M-38 0h60'],
+  users:['M-18-8a20 20 0 1 0 0-40 20 20 0 0 0 0 40zM-52 46c0-24 15-38 34-38s34 14 34 38','M24-40a18 18 0 0 1 0 34M34 12c14 4 22 16 22 34'],rel:['M0-50V14M-24-8 0 16 24-8','M-52 24v20H52V24']}[kind]||[];
+ shapes.forEach(function(d,i){g.append(sv('path',{d:d,opacity:i?'.5':'1'}))});s.append(g);return s}
 var nf=new Intl.NumberFormat('ru-RU');function num(v){return nf.format(v||0)}
 function pct(a,b){return b?Math.round(a*100/b):0}
 function when(s){var d=new Date(s);return isNaN(d)?'—':d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
 function shortDay(s){var p=String(s).split('-');return p[2]+'.'+p[1]}
 function seg(box,items,cur,pick){box.replaceChildren.apply(box,items.map(function(i){return el('button',{'aria-pressed':String(i[0]===cur),text:i[1],onclick:function(){pick(i[0])}})}))}
 function tile(cls,title){var t=el('div',{class:'tile '+(cls||'')},title?el('h3',{text:title}):null);for(var i=2;i<arguments.length;i++){var c=arguments[i];if(Array.isArray(c))c.forEach(function(x){x&&t.append(x)});else if(c)t.append(c)}return t}
-function kpi(label,value,sub){return el('div',{class:'tile kpi'},el('span',{text:label}),el('b',{text:value}),sub||el('small',{text:' '}))}
+function spark(values,color){var n=values.length;if(n<2)return null;var max=Math.max.apply(null,values)||1;
+ var pts=values.map(function(v,i){return(i*100/(n-1)).toFixed(1)+' '+(38-v*34/max).toFixed(1)});
+ var s=sv('svg',{viewBox:'0 0 100 40',preserveAspectRatio:'none','class':'spark','aria-hidden':'true'});
+ s.append(sv('path',{d:'M'+pts.join('L')+'L100 40L0 40Z',fill:color,opacity:'.13'}),sv('path',{d:'M'+pts.join('L'),fill:'none',stroke:color,'stroke-width':'1.6','vector-effect':'non-scaling-stroke'}));return s}
+function kpi(label,value,sub,icon,tone,line){var color=tone==='blue'?'#6EA0FF':tone==='green'?'#34D399':'#FF5C39';
+ return el('div',{class:'tile kpi'},el('div',{class:'top'},el('span',{class:'badge '+(tone||'')},ico(icon||'pulse')),el('span',{text:label})),el('b',{text:value}),sub||el('small',{text:' '}),line?spark(line,color):null)}
+function series(key){return S.series.map(function(r){return r[key]||0})}
+function area(values,labels){var n=values.length,W=1000,H=290,max=Math.max.apply(null,values)||1,step=n>1?W/(n-1):W;
+ var s=sv('svg',{viewBox:'0 0 '+W+' '+H,preserveAspectRatio:'none'});
+ var defs=sv('defs'),g=sv('linearGradient',{id:'fill',x1:0,y1:0,x2:0,y2:1});g.append(sv('stop',{offset:0,'stop-color':'#FF5C39','stop-opacity':'.38'}),sv('stop',{offset:1,'stop-color':'#FF5C39','stop-opacity':0}));defs.append(g);s.append(defs);
+ for(var i=0;i<=4;i++)s.append(sv('path',{d:'M0 '+(14+i*(H-14)/4)+'H'+W,stroke:'#232328','vector-effect':'non-scaling-stroke'}));
+ var pts=values.map(function(v,i){return(i*step).toFixed(1)+' '+(H-v*(H-14)/max).toFixed(1)});
+ if(n>1){s.append(sv('path',{d:'M'+pts.join('L')+'L'+W+' '+H+'L0 '+H+'Z',fill:'url(#fill)'}),sv('path',{d:'M'+pts.join('L'),fill:'none',stroke:'#FF8A6C','stroke-width':'2.2','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}))}
+ values.forEach(function(v,i){var r=sv('rect',{x:i*step-step/2,y:0,width:step,height:H,'class':'hit'}),t=sv('title');t.textContent=labels[i]+': '+num(v);r.append(t);s.append(r)});
+ return el('div',{class:'area'},s,el('div',{class:'peak',text:'макс. '+num(max)}))}
+function donut(rows){var sum=rows.reduce(function(a,r){return a+r[1]},0);if(!sum)return empty();var colors=['#FF5C39','#6EA0FF','#34D399','#B79CFF','#F2A93B'],C=2*Math.PI*48,at=0;
+ var s=sv('svg',{viewBox:'0 0 120 120'});s.append(sv('circle',{cx:60,cy:60,r:48,fill:'none',stroke:'#26262B','stroke-width':14}));
+ rows.forEach(function(r,i){var len=r[1]*C/sum;s.append(sv('circle',{cx:60,cy:60,r:48,fill:'none',stroke:colors[i%5],'stroke-width':14,'stroke-dasharray':len+' '+(C-len),'stroke-dashoffset':-at,transform:'rotate(-90 60 60)'}));at+=len});
+ var t=sv('text',{x:60,y:66,'text-anchor':'middle',fill:'#F4F4F5','font-size':18,'font-weight':700});t.textContent=num(sum);s.append(t);
+ return el('div',{class:'donut'},s,el('div',{class:'legend'},rows.map(function(r,i){var m=el('i');m.style.background=colors[i%5];return el('div',{},m,el('span',{text:r[0]}),el('b',{text:pct(r[1],sum)+'%'}))})))}
 function delta(now,prev){if(!prev)return el('small',{text:now?'раньше данных не было':' '});var d=Math.round((now-prev)*100/prev);return el('small',{class:d>0?'up':d<0?'dn':'',text:(d>0?'▲ +':d<0?'▼ ':'')+d+'% к прошлому периоду'})}
-function empty(t){return el('div',{class:'empty',text:t||'Пока пусто'})}
+function empty(t){var s=sv('svg',{viewBox:'0 0 56 56',fill:'none',stroke:'#6B6B74','stroke-width':'1.6','aria-hidden':'true'});s.append(sv('circle',{cx:28,cy:28,r:24,'stroke-dasharray':'3 6'}),sv('path',{d:'M28 15c6 8 10 12 10 17a10 10 0 0 1-20 0c0-5 4-9 10-17z',stroke:'#FF8A6C'}));
+ return el('div',{class:'empty'},s,el('span',{text:t||'Пока пусто'}))}
 /* язык системы: три основных; программа присылает Russian_Russ, ru_RU, ru-KZ и т.п. Пустые не считаем, редкие идут в «Другой» */
 var LANGS=[['Русский','russian','ru'],['Казахский','kazakh','kk'],['Английский','english','en']];
 function langRows(list){var n=[0,0,0],other=0;list.forEach(function(r){var k=String(r.name||'').trim().split(/[_ .(-]/)[0].toLowerCase(),c=+r.n||0;
@@ -238,24 +332,35 @@ function table(head,rows){if(!rows.length)return empty();return el('div',{class:
 var VIEWS={
  main:function(){var t=S.totals,out=[];
   if(!t.installs)out.push(el('div',{class:'banner',text:'Статистика начнёт приходить, когда программы обновятся до LOVI 2.33 или новее. Прошлые запуски не записывались. Скачивания релизов уже есть в соседней вкладке.'}));
-  out.push(el('div',{class:'kpis'},kpi('Всего установок',num(t.installs),el('small',{text:'молчат 30+ дней: '+num(t.silent30)})),kpi('Новые за период',num(t.new),delta(t.new,t.new_prev)),
-   kpi('Активные сегодня',num(t.dau),el('small',{text:'за 7 дней '+num(t.wau)+' · за 30 дней '+num(t.mau)})),kpi('Активные за период',num(t.active),delta(t.active,t.active_prev)),
-   kpi('Запуски за период',num(t.launches),delta(t.launches,t.launches_prev)),kpi('Запусков на активного',t.active?(t.launches/t.active).toFixed(1).replace('.',','):'0',el('small',{text:'за всё время '+num(t.launches_all)})),
-   kpi('Вернулись хоть раз',pct(t.returned,t.installs)+'%',el('small',{text:num(t.returned)+' из '+num(t.installs)})),
-   kpi('Инструментами за период',num(S.series.reduce(function(s,r){return s+(r.tools||0)},0)),el('small',{text:'файлов через «Мост»: '+num(S.events.filter(function(e){return/^phone\./.test(e.event)}).reduce(function(s,e){return s+e.n},0))})),
-   kpi('Скачано файлов за период',num(S.series.reduce(function(s,r){return s+r.downloads},0)),el('small',{text:'конвертаций '+num(S.series.reduce(function(s,r){return s+r.converts},0))+' · сжатий '+num(S.series.reduce(function(s,r){return s+r.compresses},0))}))));
+  var dl=series('downloads'),sum=function(a){return a.reduce(function(x,y){return x+y},0)};
+  out.push(el('div',{class:'kpis'},
+   kpi('Всего установок',num(t.installs),el('small',{text:'молчат 30+ дней: '+num(t.silent30)}),'users'),
+   kpi('Новые за период',num(t.new),delta(t.new,t.new_prev),'plus','green',series('new')),
+   kpi('Активные за период',num(t.active),delta(t.active,t.active_prev),'pulse','blue',series('active')),
+   kpi('Активные сегодня',num(t.dau),el('small',{text:'за 7 дней '+num(t.wau)+' · за 30 дней '+num(t.mau)}),'pulse','blue'),
+   kpi('Запуски за период',num(t.launches),delta(t.launches,t.launches_prev),'play','',series('launches')),
+   kpi('Запусков на активного',t.active?(t.launches/t.active).toFixed(1).replace('.',','):'0',el('small',{text:'за всё время '+num(t.launches_all)}),'play'),
+   kpi('Вернулись хоть раз',pct(t.returned,t.installs)+'%',el('small',{text:num(t.returned)+' из '+num(t.installs)}),'back','green'),
+   kpi('Инструментами за период',num(sum(series('tools'))),el('small',{text:'файлов через «Мост»: '+num(sum(S.events.filter(function(e){return/^phone\./.test(e.event)}).map(function(e){return e.n})))}),'tool','',series('tools')),
+   kpi('Скачано файлов',num(sum(dl)),el('small',{text:'за выбранный период'}),'down','blue',dl),
+   kpi('Конвертации и сжатия',num(sum(series('converts'))+sum(series('compresses'))),el('small',{text:'конвертаций '+num(sum(series('converts')))+' · сжатий '+num(sum(series('compresses')))}),'swap','green',series('converts'))));
   var head=el('div',{class:'seg'});seg(head,METRICS,metric,function(m){metric=m;draw()});
-  var v=S.series.map(function(r){return r[metric]||0}),l=S.series.map(function(r){return shortDay(r.day)});
-  out.push(el('div',{class:'tile'},el('div',{class:'head'},el('h3',{text:'По дням'}),head),chart(v,l),el('div',{class:'axis'},el('span',{text:l[0]}),el('span',{text:l[l.length>>1]}),el('span',{text:l[l.length-1]}))));
+  var v=series(metric),l=S.series.map(function(r){return shortDay(r.day)});
+  out.push(el('div',{class:'tile c8'},el('div',{class:'head'},el('h3',{text:'По дням'}),head),area(v,l),el('div',{class:'axis'},el('span',{text:l[0]}),el('span',{text:l[l.length>>1]}),el('span',{text:l[l.length-1]}))));
+  out.push(tile('c4','Операционные системы',donut(S.os.map(function(r){return[r.name,r.n]}))));
   var hl=S.hours.map(function(_,h){return h+':00'});
-  out.push(tile('c8','Когда пользуются (часы, UTC+5)',chart(S.hours,hl,'hours'),el('div',{class:'axis'},['0:00','6:00','12:00','18:00','23:00'].map(function(x){return el('span',{text:x})}))));
-  out.push(tile('c4','Операционные системы',bars(S.os.map(function(r){return[r.name,r.n]}),t.installs)));
+  out.push(tile('c7','Когда пользуются (часы, UTC+5)',chart(S.hours,hl,'hours'),el('div',{class:'axis'},['0:00','6:00','12:00','18:00','23:00'].map(function(x){return el('span',{text:x})}))));
+  out.push(tile('c5','Откуда качают',bars(S.events.filter(function(e){return/^source\./.test(e.event)}).map(function(e){return[NAMES[e.event]||e.event,e.n]}))));
   return out},
- fn:function(){var by={};S.events.forEach(function(e){if(e.event==='launch')return;(by[e.event.split('.')[0]]=by[e.event.split('.')[0]]||[]).push(e)});
-  var a=S.totals.active,out=[el('div',{class:'banner',text:'Число справа — сколько раз, проценты — доля активных за период, кто пользовался хотя бы раз.'})];
-  var top=S.events.filter(function(e){return!/^(launch|section|app|source)(\.|$)|\.(fail|done|offer)$/.test(e.event)}).slice(0,10);
-  out.push(tile('','Топ функций',bars(top.map(function(e){var g=GROUPS.filter(function(x){return x[0]===e.event.split('.')[0]})[0];return[(g?g[1]+': ':'')+(NAMES[e.event]||e.event),e.n,pct(e.users,a)+'%']}))));
-  GROUPS.forEach(function(g){var list=by[g[0]]||[];out.push(tile('c4',g[1],bars(list.map(function(e){return[NAMES[e.event]||e.event,e.n,pct(e.users,a)+'%']}))))});
+ fn:function(){var by={},seen={};S.events.forEach(function(e){seen[e.event]=e;if(e.event==='launch')return;(by[e.event.split('.')[0]]=by[e.event.split('.')[0]]||[]).push(e)});
+  var a=S.totals.active,out=[el('div',{class:'banner',text:'Крупное число — сколько раз открывали, проценты — доля активных за период. Серые карточки за период не открывал никто.'})];
+  var tools=Object.keys(TOOL_ICONS).map(function(k){var e=seen['tool.'+k]||{n:0,users:0};return{k:k,n:e.n,u:e.users||0,name:NAMES['tool.'+k]||k}}).sort(function(x,y){return y.n-x.n});
+  var max=tools[0].n||1;
+  out.push(el('div',{class:'cards'},tools.map(function(t,i){var s=el('s');s.style.width=(t.n*100/max)+'%';var c=el('div',{class:'card2'+(t.n?'':' off')},el('div',{class:'top'},el('span',{class:'badge'},ico(TOOL_ICONS[t.k])),el('span',{text:t.name})),
+   el('div',{class:'n',text:num(t.n)}),el('small',{text:t.n?'пользовались '+pct(t.u,a)+'% активных':'пока не открывали'}),el('div',{class:'line'},s));c.style.animationDelay=Math.min(i*25,500)+'ms';return c})));
+  GROUPS.forEach(function(g){if(g[0]==='tool')return;var list=by[g[0]]||[];out.push(tile('c3',g[1],bars(list.map(function(e){return[NAMES[e.event]||e.event,e.n,pct(e.users,a)+'%']}))))});
+  var fails=(by.tool||[]).filter(function(e){return e.event==='tool.fail'});
+  if(fails.length)out.push(tile('c3','Ошибки инструментов',bars(fails.map(function(e){return['Всего',e.n,pct(e.users,a)+'%']}))));
   return out},
  sys:function(){var t=S.totals;return[
   tile('c4','ОС',bars(S.os.map(function(r){return[r.name,r.n]}),t.installs)),
@@ -279,8 +384,13 @@ function relRow(r){var n={};(r.assets||[]).forEach(function(a){n[a.name]=a.downl
  return{v:r.tag_name,d:r.published_at,w:w,m:m,u:u}}
 function loadReleases(){if(loadReleases.on)return;loadReleases.on=true;
  fetch('https://api.github.com/repos/bgashev/LOVI/releases?per_page=100').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){REL=j}).catch(function(){REL={error:'GitHub не ответил (возможно, лимит запросов). Нажми «Обновить» позже'}}).then(function(){loadReleases.on=false;if(tab==='rel')draw()})}
-function draw(){seg($('range'),RANGES,days,function(d){days=d;store('localStorage','lovicore.days',String(d));load()});seg($('tabs'),TABS,tab,function(t){tab=t;draw()});
- if(!S)return;$('view').replaceChildren.apply($('view'),VIEWS[tab]())}
+var HEADS={main:['Обзор','Как живёт LOVI Studio','home'],fn:['Функции','Что открывают и чем пользуются','grid'],sys:['Системы и версии','На чём стоит программа','chip'],users:['Установки','Последние сто копий','users'],rel:['Релизы','Сколько скачали с GitHub','down']};
+var rangeBox=el('div',{class:'seg',id:'range','aria-label':'Период'}),heroTab='';
+function head(){seg(rangeBox,RANGES,days,function(d){days=d;store('localStorage','lovicore.days',String(d));load()});
+ $('tabs').replaceChildren.apply($('tabs'),TABS.map(function(t){return el('button',{'aria-pressed':String(t[0]===tab),onclick:function(){tab=t[0];draw()}},ico(HEADS[t[0]][2]),el('span',{text:t[1]}))}));
+ if(heroTab!==tab){heroTab=tab;$('hero').replaceChildren(art(tab),el('div',{},el('h1',{text:HEADS[tab][0]}),el('p',{text:HEADS[tab][1]})),el('div',{},rangeBox))}}
+function draw(){head();if(!S)return;$('view').replaceChildren.apply($('view'),VIEWS[tab]())}
+[['reload','reload','Обновить'],['csv','file','CSV'],['out','exit','Выйти']].forEach(function(b){$(b[0]).replaceChildren(ico(b[1]),el('span',{text:b[2]}))});
 function drop(msg){store('sessionStorage','lovicore.t',null);S=null;$('view').replaceChildren();start();if(msg)setTimeout(function(){fail(msg)},50)}
 function load(quiet){var mine=++seq;draw();api({action:'stats',token:store('sessionStorage','lovicore.t'),days:days}).then(function(j){if(mine!==seq)return;
   if(j.http===401)return drop(j.error);if(!j.stats)return toast(j.error||'Не удалось получить данные');
