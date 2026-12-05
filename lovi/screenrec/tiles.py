@@ -1,0 +1,206 @@
+"""Кнопки «Записи экрана»: плитки, строки с переключателем и сегменты, со своими значками."""
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtWidgets import QAbstractButton
+
+from ..parts import font
+from ..toolparts import painter
+from ..widgets import T
+
+
+def icon(p, name, c, colour, size=22.0):
+    """Значок в квадрате 24×24 с центром c."""
+    p.save()
+    p.translate(c.x() - size / 2, c.y() - size / 2)
+    p.scale(size / 24, size / 24)
+    p.setPen(QPen(QColor(colour), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    path = QPainterPath()
+    line = lambda *pts: (path.moveTo(*pts[0]), [path.lineTo(*q) for q in pts[1:]])  # noqa: E731
+    box = path.addRoundedRect
+    if name == "screen":
+        box(2.5, 4, 19, 13, 2.5, 2.5)
+        line((8.5, 20.5), (15.5, 20.5))
+        line((12, 17), (12, 20.5))
+    elif name == "window":
+        box(3, 4.5, 18, 15, 3, 3)
+        line((3, 9), (21, 9))
+        line((6, 6.8), (6.1, 6.8))
+        line((8.8, 6.8), (8.9, 6.8))
+    elif name == "area":
+        for x, y, dx, dy in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
+            line((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
+        line((12, 9), (12, 15))
+        line((9, 12), (15, 12))
+    elif name == "speaker":
+        line((4, 9), (7.5, 9), (12.5, 5), (12.5, 19), (7.5, 15), (4, 15), (4, 9))
+        path.arcMoveTo(QRectF(9, 7.5, 9, 9), 55)
+        path.arcTo(QRectF(9, 7.5, 9, 9), 55, -110)
+        path.arcMoveTo(QRectF(8, 4, 14, 16), 55)
+        path.arcTo(QRectF(8, 4, 14, 16), 55, -110)
+    elif name == "mic":
+        box(9, 3, 6, 11, 3, 3)
+        path.moveTo(5.5, 11)
+        path.cubicTo(5.5, 19.5, 18.5, 19.5, 18.5, 11)
+        line((12, 17.5), (12, 21))
+        line((8.5, 21), (15.5, 21))
+    elif name == "cursor":
+        line((6, 3.5), (18.5, 12.5), (12.5, 13.5), (15.5, 19.5), (12.8, 20.8), (10, 14.8), (6, 19), (6, 3.5))
+    elif name == "hide":
+        path.moveTo(3, 12)
+        path.cubicTo(7, 5, 17, 5, 21, 12)
+        path.cubicTo(17, 19, 7, 19, 3, 12)
+        path.addEllipse(QPointF(12, 12), 2.8, 2.8)
+        line((4.5, 20), (19.5, 4))
+    elif name == "trim":
+        path.addEllipse(QPointF(6, 7), 2.8, 2.8)
+        path.addEllipse(QPointF(6, 17), 2.8, 2.8)
+        line((8.3, 8.5), (20, 17))
+        line((8.3, 15.5), (20, 7))
+    elif name == "play":
+        line((8, 5), (19, 12), (8, 19), (8, 5))
+    elif name == "folder":
+        line((3, 18.5), (3, 6), (9, 6), (11, 8.5), (21, 8.5), (21, 18.5), (3, 18.5))
+    elif name == "down":
+        line((7, 10), (12, 15), (17, 10))
+    p.drawPath(path)
+    p.restore()
+
+
+class Tile(QAbstractButton):
+    """look: tile — значок над подписью; row — значок, подпись и переключатель;
+    seg — сегмент; pick — выбор из списка; act — значок и подпись в ряд."""
+
+    def __init__(self, look, name="", slot=None, mark=""):
+        super().__init__()
+        self.look, self.mark, self.on, self.share = look, mark, False, 0.0
+        self.setText(name)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.move_to = QVariantAnimation(self)
+        self.move_to.setDuration(240)
+        self.move_to.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_to.valueChanged.connect(self.step)
+        if slot:
+            self.clicked.connect(lambda _=False: slot())
+
+    def step(self, value):
+        self.share = value
+        self.update()
+
+    def set_on(self, on):
+        if on == self.on:
+            return
+        self.on = on
+        self.move_to.stop()
+        if not self.isVisible():
+            self.share = float(on)
+            return self.update()
+        self.move_to.setStartValue(float(self.share))
+        self.move_to.setEndValue(1.0 if on else 0.0)
+        self.move_to.start()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setOpacity(1.0 if self.isEnabled() else .45)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        over = self.underMouse() and self.isEnabled()
+        look, share = self.look, self.share
+        radius = 18 if look in ("tile", "row") else box.height() / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"] if over else T["bg"]))
+        if look != "seg":
+            p.drawRoundedRect(box, radius, radius)
+        if look in ("tile", "seg") and share > 0:
+            fill = QColor(T["fg"])
+            fill.setAlphaF(share)
+            p.setBrush(fill)
+            p.drawRoundedRect(box, radius, radius)
+        ink = QColor(T["bg"] if look in ("tile", "seg") and self.on else T["fg"])
+        words = self.fontMetrics()
+        p.setFont(font(11))
+        words = p.fontMetrics()
+        if look == "tile":
+            icon(p, self.mark, QPointF(box.center().x(), box.top() + box.height() * .38), ink, 24)
+            p.setPen(ink)
+            p.drawText(box.adjusted(2, box.height() * .6, -2, -4), Qt.AlignCenter, self.text())
+        elif look == "seg":
+            p.setPen(ink if self.on else QColor(T["mu"]))
+            p.drawText(box, Qt.AlignCenter, self.text())
+        elif look == "row":
+            spot = QPointF(box.left() + 24, box.center().y())
+            p.setPen(Qt.NoPen)
+            if share > 0:
+                halo = QColor(T["ac"])
+                halo.setAlphaF(.16 * share)
+                p.setBrush(halo)
+                p.drawEllipse(spot, 16, 16)
+            icon(p, self.mark, spot, T["ac"] if self.on else T["mu"], 19)
+            p.setPen(QColor(T["fg"]))
+            room = box.width() - 48 - (52 if look == "row" else 8)
+            p.drawText(QRectF(box.left() + 48, box.top(), room, box.height()), Qt.AlignVCenter,
+                       words.elidedText(self.text(), Qt.ElideRight, round(room)))
+            pill = QRectF(box.right() - 44, box.center().y() - 10, 34, 20)
+            off, on = QColor(T["line"]), QColor(T["ac"])
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(*(round(a + (b - a) * share)
+                                for a, b in zip(off.getRgb()[:3], on.getRgb()[:3]))))
+            p.drawRoundedRect(pill, 10, 10)
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(QPointF(pill.left() + 10 + 14 * share, pill.center().y()), 7, 7)
+        elif look == "pick":
+            room = round(box.width() - 40)
+            p.setPen(QColor(T["fg"]))
+            if self.text():
+                p.drawText(box.adjusted(16, 0, -30, 0), Qt.AlignVCenter,
+                           words.elidedText(self.text(), Qt.ElideRight, room - 6))
+            icon(p, "down", QPointF(box.right() - 18 if self.text() else box.center().x(),
+                                    box.center().y()), T["mu"], 18)
+        else:  # act
+            wide = words.horizontalAdvance(self.text())
+            left = box.center().x() - (wide + 24) / 2
+            icon(p, self.mark, QPointF(left + 8, box.center().y()), T["fg"], 17)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(left + 24, box.top(), wide + 4, box.height()), Qt.AlignVCenter,
+                       self.text())
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), radius, radius)
+
+
+class StartButton(QAbstractButton):
+    """Большая красная кнопка: кружок записи с кольцом, при записи — квадрат «стоп»."""
+
+    def __init__(self, slot):
+        super().__init__()
+        self.mode = "idle"
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.clicked.connect(lambda _=False: slot())
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac2"] if self.underMouse() else T["ac"]))
+        if not self.isEnabled():
+            p.setOpacity(.55)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        p.setFont(font(14))
+        wide = p.fontMetrics().horizontalAdvance(self.text())
+        left = box.center().x() - (wide + 36) / 2
+        c = QPointF(left + 11, box.center().y())
+        p.setBrush(QColor("#FFFFFF"))
+        if self.mode == "rec":
+            p.drawRoundedRect(QRectF(c.x() - 7, c.y() - 7, 14, 14), 3, 3)
+        else:
+            p.drawEllipse(c, 6, 6)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1.6))
+            p.drawEllipse(c, 11, 11)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QRectF(left + 36, box.top(), wide + 6, box.height()), Qt.AlignVCenter,
+                   self.text())
