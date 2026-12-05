@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout,
-                               QInputDialog, QLineEdit, QMenu, QMessageBox, QScrollArea,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
+                               QInputDialog, QMenu, QMessageBox, QScrollArea,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..editor.controls import ICONS, IconButton
@@ -15,11 +15,12 @@ from ..parts import font
 from ..screenrec.tiles import icon as draw
 from ..touchpad.page import Switch
 from ..toolparts import painter
-from ..widgets import T, Segmented, button, label, round_menu
+from ..widgets import T, Segmented, label, round_menu
 from . import kind_of, open_viewer
 from .archive import weight
 from .base import ViewerWindow
 from .dust import Dust
+from .torrent_add import BARE, DROP, AddDialog
 
 ICONS.update({
     "magnet": '<path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4"/>',
@@ -264,70 +265,6 @@ class Rows(QWidget):
         p.restore()
 
 
-class AddDialog(QDialog):
-    def __init__(self, parent, name, files, folder):
-        super().__init__(parent)
-        self.setWindowTitle("Добавить загрузку")
-        self.resize(520, 460 if files else 220)
-        self.setStyleSheet(f"QDialog {{ background: {T['bg']}; }} QCheckBox, QTreeWidget "
-                           f"{{ color: {T['fg']}; }} QTreeWidget, QLineEdit {{ background: "
-                           f"{T['card']}; color: {T['fg']}; border: 1px solid {T['line']}; "
-                           f"border-radius: 10px; padding: 4px; }}")
-        box = QVBoxLayout(self)
-        title = label(name or "magnet-ссылка")
-        title.setWordWrap(True)
-        title.setStyleSheet("font-size: 15px; font-weight: 700;")
-        box.addWidget(title)
-        self.tree = None
-        if files:
-            total = sum(size for path, size in files if ".pad" not in path)
-            box.addWidget(label(f"Всего {weight(total)}. Сними галочки с лишнего.", "muted"))
-            self.tree = QTreeWidget()
-            self.tree.setHeaderHidden(True)
-            self.tree.setColumnCount(2)
-            self.tree.setRootIsDecorated(False)
-            for index, (path, size) in enumerate(files):
-                item = QTreeWidgetItem([path.replace("\\", "/"), weight(size)])
-                item.setCheckState(0, Qt.Checked)
-                item.setData(0, Qt.UserRole, index)
-                self.tree.addTopLevelItem(item)
-                if "/.pad/" in "/" + path.replace("\\", "/"):
-                    item.setHidden(True)
-            self.tree.setColumnWidth(0, 380)
-            box.addWidget(self.tree, 1)
-        else:
-            note = label("Список файлов появится, когда ответят другие участники раздачи.", "muted")
-            note.setWordWrap(True)
-            box.addWidget(note)
-        row = QHBoxLayout()
-        self.folder = QLineEdit(folder)
-        self.folder.setAccessibleName("Куда сохранить")
-        row.addWidget(self.folder, 1)
-        row.addWidget(button("Папка…", "soft", self.choose))
-        box.addLayout(row)
-        self.sequential = QCheckBox("Качать по порядку (можно смотреть, пока грузится)")
-        self.start = QCheckBox("Начать сразу")
-        self.start.setChecked(True)
-        box.addWidget(self.sequential)
-        box.addWidget(self.start)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(button("Отмена", "soft", self.reject))
-        row.addWidget(button("Добавить", "acc", self.accept))
-        box.addLayout(row)
-
-    def choose(self):
-        path = QFileDialog.getExistingDirectory(self, "Куда сохранить", self.folder.text())
-        if path:
-            self.folder.setText(path)
-
-    def priorities(self):
-        if not self.tree:
-            return None
-        return [4 if self.tree.topLevelItem(i).checkState(0) == Qt.Checked else 0
-                for i in range(self.tree.topLevelItemCount())]
-
-
 class Viewer(ViewerWindow):
     kind = "torrent"
     made = Signal(str, str)
@@ -338,6 +275,7 @@ class Viewer(ViewerWindow):
         super().__init__(host)
         self.service, self.problem, self.details_for = None, "", ""
         self.dust = None
+        self.asking, self.asked = False, set()  # окно выбора файлов открыто; кого уже спросили
         try:
             self.service = self.make_service()
         except ImportError:
@@ -450,6 +388,11 @@ class Viewer(ViewerWindow):
         self.rows.note = ("Брось сюда .torrent, вставь magnet-ссылку (Ctrl+V) или нажми «Открыть»"
                           if mode == "all" else "Здесь пока пусто")
         self.rows.set(items)
+        ready = next((i.key for i in self.service.items
+                      if i.held and i.has_info and i.key not in self.asked), "")
+        if ready and not self.asking and self.dust is None:
+            self.asked.add(ready)  # список пришёл — спросить один раз самим
+            QTimer.singleShot(0, lambda: self.ask_files(ready))
         self.pulse.update()
         count = len(self.service.items)
         self.name.setText(f"загрузок: {count}" if count else "")
@@ -538,6 +481,8 @@ class Viewer(ViewerWindow):
         item = self.item(key)
         if not item:
             return
+        if item.held:
+            return self.ask_files(key)
         files = self.service.engine.files(key)
         wanted = [f for f in files if f[3]]
         self.open_path(os.path.join(item.folder, wanted[0][0] if len(files) == 1 and wanted
@@ -550,9 +495,14 @@ class Viewer(ViewerWindow):
             self.refresh()
 
     def pause(self):
-        self.act(lambda e, k: e.pause(k))
+        item = self.item()
+        if item and not item.held:  # ждущая выбора и так ничего не качает
+            self.act(lambda e, k: e.pause(k))
 
     def resume(self):
+        item = self.item()
+        if item and item.held:
+            return self.ask_files(item.key)
         self.act(lambda e, k: e.resume(k))
 
     def toggle(self):
@@ -636,17 +586,24 @@ class Viewer(ViewerWindow):
             name, files = engine.contents(params)
         except ValueError as error:
             return self.say(str(error).capitalize())
-        dialog = AddDialog(self, name, files, self.service.save_folder())
-        if dialog.exec() != QDialog.Accepted:
+        core = self.service.engine
+        known = core.known(params)
+        if known:
+            self.say("Эта загрузка уже в списке")
+            self.rows.current = known
+            self.refresh()
+            return self.pick(known)
+        choice, dialog, found = self.ask_new(source, name, files)
+        if choice not in (QDialog.Accepted, BARE):
             return
-        priorities = dialog.priorities()
-        if priorities is not None and not any(priorities):
-            return self.say("Не выбрано ни одного файла")
+        hold = choice == BARE
+        if found is not None:
+            params.ti = found  # список уже получен — второй раз не спрашиваем
         try:
-            key = self.service.engine.add(params, dialog.folder.text().strip()
-                                          or self.service.save_folder(), priorities,
-                                          not dialog.start.isChecked(),
-                                          dialog.sequential.isChecked())
+            key = core.add(params, dialog.folder.text().strip() or self.service.save_folder(),
+                           None if hold else dialog.priorities(),
+                           not hold and not dialog.start.isChecked(),
+                           dialog.sequential.isChecked(), hold=hold)
         except (OSError, RuntimeError):
             return self.say("Не получилось добавить: проверь папку")
         self.refresh()
@@ -656,6 +613,58 @@ class Viewer(ViewerWindow):
             self.rows.coming = key  # строка появится из пылинок
             self.rows.update()
             QTimer.singleShot(60, lambda: self.sprinkle(source, key))  # ждём раскладку
+
+    def ask_new(self, source, name, files):
+        """Окно добавления. → (чем закрыли, окно, описание раздачи, если пришло по magnet)."""
+        core = self.service.engine
+        folder = self.service.save_folder()
+        if files or not source.startswith("magnet:"):
+            dialog = AddDialog(self, name, files, folder)
+            return dialog.exec(), dialog, None
+        try:
+            handle, spare = core.peek(source)
+        except (OSError, RuntimeError):
+            dialog = AddDialog(self, name, [], folder)
+            return dialog.exec(), dialog, None
+        found = []
+
+        def look():
+            ti, title, listed, peers = core.peeked(handle)
+            if ti is not None:
+                found[:] = [ti]
+            return title, listed, peers
+
+        try:
+            dialog = AddDialog(self, name, [], folder, peek=look)
+            choice = dialog.exec()
+            dialog.clock.stop()
+        finally:
+            core.unpeek(handle, spare)
+        return choice, dialog, found[0] if found else None
+
+    def ask_files(self, key):
+        """Выбор файлов у загрузки, которую добавили без списка."""
+        core, item = self.service.engine, self.item(key)
+        if self.asking or not item or not item.held:
+            return
+        ti, name, files, _ = core.peeked(core.handles[key])
+        if ti is None:
+            return self.say("Список файлов ещё не пришёл")
+        self.asking = True
+        dialog = AddDialog(self, name, files, item.folder, held=True)
+        choice = dialog.exec()
+        self.asking = False
+        if key not in core.handles:
+            return
+        if choice == DROP:
+            core.remove(key)
+        elif choice == QDialog.Accepted:
+            try:
+                core.release(key, dialog.priorities(), dialog.folder.text().strip(),
+                             not dialog.start.isChecked(), dialog.sequential.isChecked())
+            except (OSError, RuntimeError):
+                self.say("Не получилось начать: проверь папку")
+        self.refresh()
 
     def sprinkle(self, link, key):
         number = next((n for n, i in enumerate(self.rows.items) if i.key == key), None)
