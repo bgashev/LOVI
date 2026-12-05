@@ -28,7 +28,7 @@ class Corners(unittest.TestCase):
 
     def test_way_by_system(self):
         self.assertEqual(frame.corner_way(False, "win32", 19045), "smooth")
-        self.assertEqual(frame.corner_way(False, "win32", 22631), "system")
+        self.assertEqual(frame.corner_way(False, "win32", 22631), "smooth")
         self.assertEqual(frame.corner_way(True, "win32", 22631), "system")
         self.assertEqual(frame.corner_way(True, "win32", 19045), "mask")
         self.assertEqual(frame.corner_way(True, "darwin"), "smooth")

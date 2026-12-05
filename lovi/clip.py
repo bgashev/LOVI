@@ -266,6 +266,12 @@ def wake_running(message=b"show", wait=300):
     socket.connectToServer(server_name())
     if not socket.waitForConnected(wait):
         return False
+    if os.name == "nt":  # иначе Windows не даст той копии выйти вперёд: окно откроется позади
+        try:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+        except (OSError, AttributeError):
+            pass
     socket.write(message)
     socket.waitForBytesWritten(1000)
     socket.disconnectFromServer()
