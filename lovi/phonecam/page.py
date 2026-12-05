@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QUrl, QVariantAnimation
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
@@ -12,9 +12,9 @@ from ..editor.controls import Ticks
 from ..parts import font
 from ..screenrec.tiles import Tile
 from ..studio import FullPage, drop_menu
-from ..touchpad.page import Code, Phone, Switch
+from ..touchpad.page import Code, Switch
 from ..widgets import T, button
-from . import audio, cert, guide, server
+from . import audio, cert, guide, server, stage
 
 LOCAL = {"mirror": False, "turn": 0, "gain": 10, "buffer": "low", "device": None}
 CABLE_URL = ("https://existential.audio/blackhole/" if sys.platform == "darwin"
@@ -69,7 +69,7 @@ class Screen(QWidget):
         self.phone, self.image, self.chip, self.level, self.sound_only = phone, None, "", 0.0, False
         self.live = False
         phone.setParent(self)
-        self.setMinimumSize(360, 360)
+        self.setMinimumSize(300, 200)
 
     def resizeEvent(self, _):
         self.phone.setGeometry(self.rect().adjusted(8, 8, -8, -8))
@@ -131,7 +131,7 @@ class CameraWindow(QWidget):
 
 
 class Seg(QWidget):
-    """Сегменты на общей дорожке."""
+    """Сегменты на общей дорожке; тёмный ползунок переезжает к выбранному."""
 
     def __init__(self, options, current, pick):
         super().__init__()
@@ -139,17 +139,53 @@ class Seg(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(0)
-        self.tiles = {}
+        self.tiles, self.chosen = {}, None
+        self.thumb, self.start = QRectF(), QRectF()
+        self.move_to = QVariantAnimation(self)
+        self.move_to.setDuration(300)
+        self.move_to.setStartValue(0.0)
+        self.move_to.setEndValue(1.0)
+        self.move_to.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_to.valueChanged.connect(self.slide)
         for key, name in options:
-            tile = Tile("seg", name, lambda key=key: pick(key))
+            tile = Tile("slide", name, lambda key=key: pick(key))
             tile.setFixedHeight(30)
             row.addWidget(tile, len(name) + 4)
             self.tiles[key] = tile
         self.show_value(current)
 
+    def target(self):
+        tile = self.tiles.get(self.chosen)
+        return QRectF(tile.geometry()) if tile else QRectF()
+
+    def slide(self, share):
+        to, was = self.target(), self.start
+        self.thumb = QRectF(was.x() + (to.x() - was.x()) * share, to.y(),
+                            was.width() + (to.width() - was.width()) * share, to.height())
+        self.update()
+
     def show_value(self, current):
+        if current == self.chosen:
+            return
+        self.chosen = current
         for key, tile in self.tiles.items():
             tile.set_on(key == current)
+        self.move_to.stop()
+        if self.isVisible() and not self.thumb.isEmpty():
+            self.start = QRectF(self.thumb)
+            self.move_to.start()
+        else:
+            self.thumb = self.target()
+            self.update()
+
+    def resizeEvent(self, _):
+        self.move_to.stop()
+        self.layout().activate()
+        self.thumb = self.target()
+
+    def showEvent(self, _):
+        self.layout().activate()
+        self.thumb = self.target()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -157,6 +193,9 @@ class Seg(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["bg"]))
         p.drawRoundedRect(QRectF(self.rect()), 18, 18)
+        if not self.thumb.isEmpty():
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(self.thumb, 15, 15)
 
 
 class PhoneCamPage(FullPage):
@@ -203,8 +242,10 @@ class PhoneCamPage(FullPage):
         column = QVBoxLayout(left)
         column.setContentsMargins(14, 14, 14, 14)
         column.setSpacing(6)
+        self.steps = stage.Steps()
+        column.addWidget(self.steps)
         self.code = Code()
-        self.phone = Phone(self.code)
+        self.phone = stage.BigPhone(self.code)
         self.screen_ = Screen(self.phone)
         column.addWidget(self.screen_, 1)
         self.state = self.label("", "head")
@@ -436,9 +477,13 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.screen_.sound_only = self.settings["mode"] == "audio"
         self.phone.setVisible(not active)
         self.phone.show_mode("off" if not hub else "ask" if asking else "on" if active else "wait")
-        self.code.setVisible(bool(hub) and not active)
+        self.code.setVisible(bool(hub) and not active and not asking)
+        self.steps.setVisible(bool(hub) and not active)
+        self.steps.show_mode(self.phone.mode)
         self.ask_row.setVisible(bool(asking))
-        self.help_btn.setVisible(bool(hub) and not active and not asking)
+        compact = self.height() < 700      # невысокое окно: место нужнее телефону
+        self.help_btn.setVisible(bool(hub) and not active and not asking and not compact)
+        self.hint.setVisible(bool(self.hint.text()) and not compact)
         if (asking or active) and self.guide.isVisible():  # телефон дошёл: плашка не нужна
             self.guide.dismiss()
         for item in (self.window_btn, self.shot_btn, self.kick_btn):

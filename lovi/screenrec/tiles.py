@@ -148,7 +148,7 @@ def pixmap_icon(name, colour, size=18):
 
 class Tile(QAbstractButton):
     """look: tile — значок над подписью; row — значок, подпись и переключатель;
-    seg — сегмент; pick — выбор из списка; act — значок и подпись в ряд."""
+    seg — сегмент; slide — сегмент под общим ползунком; pick — выбор из списка; act — значок и подпись в ряд."""
 
     def __init__(self, look, name="", slot=None, mark=""):
         super().__init__()
@@ -194,6 +194,17 @@ class Tile(QAbstractButton):
             p.setBrush(QColor(T["soft"] if over else T["card"]))
             p.drawRoundedRect(box, radius, radius)
             return icon(p, self.mark, box.center(), T["fg"], 19)
+        if look == "slide":     # фон и ползунок рисует дорожка
+            ink = QColor(T["mu"])
+            to = QColor(T["bg"])
+            ink = QColor(*(round(a + (b - a) * share) for a, b in
+                           zip((ink.red(), ink.green(), ink.blue()),
+                               (to.red(), to.green(), to.blue()))))
+            if over and not self.on:
+                ink = QColor(T["fg"])
+            p.setPen(ink)
+            p.setFont(font(11))
+            return p.drawText(box, Qt.AlignCenter, self.text())
         if look != "seg":
             p.drawRoundedRect(box, radius, radius)
         if look in ("tile", "seg") and share > 0:
