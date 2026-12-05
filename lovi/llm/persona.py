@@ -325,7 +325,8 @@ BANNED = re.compile(r"эрот|голы[йхме]|голая|голое|обна
                     r"реб[её]н|\bдет(и|ей|ск)|школьн|подрост|малыш|девочк|мальчик|nude|naked|"
                     r"nsfw|sex|erotic|child|kid|teen|lolita|underage|bikini|lingerie", re.I)
 # Всегда реализм; приписка зашита, чтобы у всех персон аватарки были в одном стиле.
-STYLE = ("realistic ID photo of an adult {who}, {what}, head and shoulders portrait, 3:4, "
+AVATAR, RENDER = 300, 320  # размер файла и кадра, который просим у движка
+STYLE = ("realistic ID photo of an adult {who}, {what}, head and shoulders portrait, square frame, "
          "facing the camera, fully clothed in modest everyday clothes, plain light grey "
          "background, soft studio light, no text")
 

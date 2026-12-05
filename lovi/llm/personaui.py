@@ -35,6 +35,14 @@ def picture(path):
     return _pictures[path]
 
 
+def shrink(path):
+    """Готовую аватарку ужать до persona.AVATAR: движок берёт только кратное 64."""
+    image = QImage(path)
+    if not image.isNull() and image.width() > persona.AVATAR:
+        image.scaled(persona.AVATAR, persona.AVATAR, Qt.IgnoreAspectRatio,
+                     Qt.SmoothTransformation).save(path, "PNG")
+
+
 def face(p, box, item):
     """Нарисованная аватарка или силуэт по голосу — всегда в кружке."""
     p.save()
@@ -754,11 +762,10 @@ class Wizard(Panel):
 
     # 2. аватарка
     def avatar_step(self, column, item):
-        side_ = 168  # аватарка всегда в кружке
+        side_ = 120  # аватарка всегда в кружке, небольшая
         drawing = self.host.art.running and self.host.art_for[0] == item["id"]
         reveal, self.reveal = self.reveal, ""
         frame = QWidget()
-        frame.setFixedHeight(side_)  # ровно по кадру: без дыры под подписями
         top = QHBoxLayout(frame)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(18)
@@ -784,7 +791,6 @@ class Wizard(Panel):
         wish.textChanged.connect(lambda text: self.put("prompt", text))
         wish.returnPressed.connect(self.draw)
         side.addWidget(wish)
-        side.addWidget(label("Реалистичный портрет, как фото на документы 3×4.", "muted", True))
         row = row_of(button("Остановить" if drawing else "Нарисовать", "go",
                             self.host.art.cancel if drawing else self.draw))
         if item["avatar"] and not drawing:
@@ -795,6 +801,7 @@ class Wizard(Panel):
         side.addWidget(self.note)
         side.addStretch()
         top.addLayout(side, 1)
+        frame.setFixedHeight(max(side_, side.sizeHint().height()))  # без дыры под подписями
         column.addWidget(frame)
         column.addSpacing(6)
         column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
@@ -1346,14 +1353,16 @@ class Host(QObject):
         place.mkdir(parents=True, exist_ok=True)
         output = str(place / f"avatar-{int(time.time())}.png")
         preview = str(place / "preview.png")
-        shape = "4:5"
+        shape, side = "1:1", persona.RENDER  # лицу в кружке большой кадр не нужен
         models, server = page.models, page.server
         self.art_for = (item["id"], output)
 
         def job(progress, cancelled):
             server.cool()
             server.stop()  # память нужна картинке
-            media.make_picture(models, model, prompt, shape, output, preview, progress, cancelled)
+            media.make_picture(models, model, prompt, shape, output, preview, progress, cancelled,
+                               side)
+            shrink(output)
             return output
 
         self.art.start(job)

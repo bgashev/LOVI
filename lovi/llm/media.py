@@ -155,9 +155,9 @@ def engine_problem():
     return "" if engine_path() else "в этой сборке нет движка картинок"
 
 
-def command(binary, model, files, prompt, shape, output, preview="", seed=-1):
+def command(binary, model, files, prompt, shape, output, preview="", seed=-1, side=0):
     video = kind_of(model["key"]) == "video"
-    wide, high = size_for(shape, model["side"], 32 if video else 64)
+    wide, high = size_for(shape, side or model["side"], 32 if video else 64)
     line = [binary, *model["args"]]
     for (_, path, flag) in model["parts"]:
         line += [flag, files[path.rsplit("/", 1)[-1]]]
@@ -228,13 +228,13 @@ def model_files(store, key):
     return {f.name: str(f) for f in place.rglob("*") if f.is_file()}
 
 
-def make_picture(store, key, prompt, shape, output, preview, progress, cancelled):
+def make_picture(store, key, prompt, shape, output, preview, progress, cancelled, side=0):
     problem = engine_problem()
     if problem:
         raise Failed(problem)
     model = find(key)
     run_engine(command(engine_path(), model, model_files(store, key), prompt, shape, output,
-                       preview), progress, cancelled)
+                       preview, side=side), progress, cancelled)
     if not os.path.isfile(output):
         raise Failed("движок закончил, но файла нет")
     progress(1.0, "Готово")

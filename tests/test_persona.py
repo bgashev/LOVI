@@ -108,6 +108,23 @@ class PersonaTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 persona.avatar_prompt(item, bad)
 
+    def test_avatar_is_small(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication
+        from lovi.llm import media, personaui
+        QApplication.instance() or QApplication([])
+        model = media.IMAGE[0]
+        files = {path.rsplit("/", 1)[-1]: path for _, path, _ in model["parts"]}
+        line = media.command("sd", model, files, "x", "1:1", "o.png", side=persona.RENDER)
+        self.assertEqual((line[line.index("-W") + 1], line[line.index("-H") + 1]), ("320", "320"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.png")
+            image = QImage(320, 320, QImage.Format_RGB32)
+            image.fill(0)
+            image.save(path)
+            personaui.shrink(path)
+            self.assertEqual(QImage(path).width(), 300)
+
 
 if __name__ == "__main__":
     unittest.main()
