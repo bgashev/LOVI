@@ -48,7 +48,7 @@ jobs:
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl `
             --collect-all curl_cffi --collect-all certifi --collect-all pi_heif --collect-all pikepdf `
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
-            --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx `
+            --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
             --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" main.py
           if ($LASTEXITCODE) { exit 1 }
@@ -73,6 +73,8 @@ jobs:
           python installer/get_llama.py dist/LOVI/llm
           if ($LASTEXITCODE) { exit 1 }
           python installer/get_sd.py dist/LOVI/sd
+          if ($LASTEXITCODE) { exit 1 }
+          python installer/get_audio.py dist/LOVI/audio
           if ($LASTEXITCODE) { exit 1 }
 
       # Только на проверочной ветке: настоящие нейросети, запись экрана и снимки окон
@@ -219,17 +221,16 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Обрезать звук: новый пульт. Большая волна, плавные края до 10 секунд, громкость, скорость без изменения голоса, вырезание середины, уборка тишины, выравнивание, моно, отмена; MP3, WAV, M4A." \
-            "- Анализ звука: доли, такты и аккорды определяют новые нейросети." \
-            "- Ноты: уровень «По записи» и режим «Аккорды» (октава слева, аккорд справа)." \
-            "- LOVI AI выполняет действия инструментами прямо из разговора: фон, голос, увеличение, сжатие, конвертация, обрезка, PDF и другое." \
-            "- Нижние три кнопки можно перетаскивать местами." \
+            "- LOVI STUDIO ID: один аккаунт для программы. Имя, почта и пароль, код приходит на почту; профиль и аватарка в настройках." \
+            "- LOVI AI открывается при запуске: чат, персоны, «Память», «Созвон» голосом, диктовка, команды «/»." \
+            "- LOVI AI: картинки, видео (в том числе LTX-2.3 со звуком), озвучка и музыка на твоём компьютере. Модели скачиваются по желанию." \
+            "- LOVI AI делает дела из разговора: инструменты, документы PDF/Word/Excel, пересказ статьи по ссылке, ноты и расшифровка." \
+            "- «Живая кромка»: по краю панели видно, какая модель работает и когда идёт обращение в интернет." \
             "" \
             "Дизайн и удобство:" \
-            "- Анализ звука: новая шапка с живыми плашками и нижняя лента с аккордом «сейчас»." \
-            "- LOVI Камера: крупный телефон, этапы подключения картинками, подсказка при предупреждении браузера." \
-            "- LOVI CDR: скруглённые окна, чёткий вид через CorelDRAW, окно выходит вперёд; на Windows PDF больше не остаётся занятым." \
-            "- Инструменты в стадии доводки помечены BETA, видеоредактор остаётся ALFA." \
+            "- Новые настройки: боковое меню, шесть разделов и управление AI-моделями." \
+            "- Оферта, конфиденциальность и правила открываются прямо в программе." \
+            "- Единый стиль переключателей и списков во всей программе." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

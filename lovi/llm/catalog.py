@@ -56,8 +56,25 @@ def memory_for(gb):
 KEYS = ("key", "name", "repo", "quant", "gb", "license", "tag", "about", "thinks")
 
 
+_overlay = {"add": [], "moved": {}, "retired": {}}
+
+
+def overlay(data):
+    """Свежий список с сервера (уже проверенный shelf.clean)."""
+    _overlay.update(data)
+
+
+def retired(key):
+    """{"successor", "note"}, если модель больше не раздаём, иначе None."""
+    return _overlay["retired"].get(key)
+
+
 def models():
-    return [dict(zip(KEYS, row)) for row in MODELS]
+    found = [dict(zip(KEYS, row)) for row in MODELS]
+    found += [dict(item, new=True) for item in _overlay["add"]]
+    for model in found:
+        model.update(_overlay["moved"].get(model["key"], {}))
+    return found
 
 
 def find(key):

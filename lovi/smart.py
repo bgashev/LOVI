@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QVBoxLayout,
 
 from .nod import Nod
 from .parts import font
-from .widgets import T, Pill, animate
+from .widgets import T, thumb, Pill, animate
 
 KINDS = [("video", "Видео"), ("audio", "Звук"), ("thumb", "Обложка")]
 CHOICES = {
@@ -113,9 +113,8 @@ class Chips(QWidget):
     picked = Signal(str)
     LIMIT = 480
 
-    def __init__(self, thumb="ac", ink="on"):
+    def __init__(self):
         super().__init__()
-        self.thumb, self.ink = thumb, ink
         self.options, self.index = [], 0
         self.x_ = self.w_ = 0.0
         self.anim = None
@@ -175,15 +174,13 @@ class Chips(QWidget):
         p.setOpacity(self.alpha)
         p.setPen(QPen(QColor(T["ac"]), 1.2) if self.hasFocus() else Qt.NoPen)
         p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 19.5, 19.5)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
         if not self.options:
             return
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T[self.thumb]))
-        p.drawRoundedRect(QRectF(self.x_, 4, self.w_, 32), 16, 16)
+        thumb(p, QRectF(self.x_, 4, self.w_, 32))
         p.setFont(font(13))
         for i, ((_, text), (left, wide)) in enumerate(zip(self.options, self.cells)):
-            p.setPen(QColor(T[self.ink if i == self.index else "mu"]))
+            p.setPen(QColor(T["fg" if i == self.index else "mu"]))
             p.drawText(QRectF(left, 4, wide, 32), Qt.AlignCenter, text)
 
 

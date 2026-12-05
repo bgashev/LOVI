@@ -1,0 +1,397 @@
+"""Окно настроек: матовая колонка разделов, крупный заголовок с рисунком и прокрутка."""
+import math
+
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation)
+from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+                           QRegion)
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
+                               QLabel, QScrollArea, QVBoxLayout, QWidget)
+
+from ..depth import IconButton
+from ..parts import font
+from ..signature import Signature
+from ..widgets import T, animate, button, window_shape
+from . import art, kit
+
+NAV, LEFT, TOP = 212, 264, 150
+OPEN_MS, CLOSE_MS = 520, 360
+# название раздела: значок, заголовок, подзаголовок
+PAGES = {
+    "Тема": ("theme", "Внешний вид", "Тема, цвет программы и значки файлов."),
+    "Папка": ("folder", "Куда складывать", "Всё скачанное и сделанное ложится сюда."),
+    "LOVI ID": ("user", "LOVI ID", "Один аккаунт на все программы LOVI."),
+    "Трей": ("tray", "Всегда под рукой", "LOVI живёт у часов и замечает ссылки и скриншоты."),
+    "AI Модели": ("box", "AI Модели", "Что скачано на этот компьютер и сколько весит."),
+    "Система": ("system", "Система", "Версия программы, загрузчики и то, как она работает."),
+}
+
+
+class NavItem(QAbstractButton):
+    def __init__(self, icon, name, parent):
+        super().__init__(parent)
+        self.icon_key, self.status = icon, lambda: ""
+        self.setText(name)
+        self.setAccessibleName(name)
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+            event.ignore()  # стрелки листают разделы
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        if self.isChecked() or self.underMouse() or self.hasFocus():
+            p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+            p.setBrush(kit.ink("ac", .14) if self.isChecked() else kit.ink("fg", .06))
+            p.drawRoundedRect(box, 12, 12)
+        kit.draw_icon(p, self.icon_key, 10, (self.height() - 18) / 2,
+                      colour="ac" if self.isChecked() else "mu")
+        status = self.status()
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QPointF(39, 21 if status else 29), self.text())
+        if status:
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(11, False))
+            p.drawText(QPointF(39, 37), status)
+
+
+class PrefsWindow(QWidget):
+    """Настройки на всё окно программы, раскрываются кругом из шестерёнки."""
+
+    def __init__(self, parent, on_close=None):
+        super().__init__(parent)
+        self.opened, self.progress, self.index = False, 0.0, 0
+        self.anim = self.page_anim = self.glow_anim = None
+        self.source = QPointF(105, 27)    # центр шестерёнки
+        self.on_close = on_close
+        self.pages, self.items, self.keys = [], [], []
+        self.drawn, self.glow_at, self.ticks = 1.0, 0.0, 0
+        self.snap = None
+        self.heading = QLabel(self)
+        self.heading.setObjectName("prefsHead")
+        self.under = QLabel(self)
+        self.under.setObjectName("muted")
+        self.under.setWordWrap(True)
+        self.under.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.close_btn = IconButton("close", "Закрыть настройки", 32, True)
+        self.close_btn.setParent(self)
+        self.close_btn.clicked.connect(lambda: self.set_open(False))
+        self.version = Signature(self)  # внизу колонки
+        self.clock = QTimer(self)
+        self.clock.setInterval(50)
+        self.clock.timeout.connect(self.tick)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.hide()
+
+    # --- разделы ---
+    def add_page(self, name):
+        """Новый раздел; возвращает колонку, куда складывать содержимое."""
+        icon = PAGES[name][0]
+        area = QScrollArea(self)
+        area.setObjectName("prefsArea")
+        area.setFrameShape(QFrame.NoFrame)
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setStyleSheet("QScrollArea#prefsArea, QWidget#prefsPage {background: transparent;}")
+        area.viewport().setAutoFillBackground(False)
+        page = QWidget()
+        page.setObjectName("prefsPage")
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 6, 0)
+        column.setSpacing(0)
+        content = QVBoxLayout()
+        content.setSpacing(0)
+        column.addLayout(content)
+        column.addStretch()
+        area.setWidget(page)
+        area.hide()
+        item = NavItem(icon, name, self)
+        item.clicked.connect(lambda _=False, i=len(self.pages): self.show_page(i))
+        self.pages.append(area)
+        self.items.append(item)
+        self.keys.append(name)
+        self.close_btn.raise_()
+        return content
+
+    def set_status(self, name, status):
+        self.items[self.keys.index(name)].status = status
+
+    def refresh(self):
+        for item in self.items:
+            item.update()
+
+    def head(self):
+        _, heading, under = PAGES[self.keys[self.index]]
+        self.heading.setText(heading)
+        self.under.setText(under)
+
+    def settle(self):
+        if self.page_anim:
+            try:
+                self.page_anim.stop()
+            except RuntimeError:  # уже отыграла и удалена
+                pass
+            self.page_anim = None
+        for i, (page, item) in enumerate(zip(self.pages, self.items)):
+            page.setVisible(i == self.index)
+            page.setGraphicsEffect(None)
+            item.setChecked(i == self.index)
+        self.head()
+        self.pages[self.index].setGeometry(self.stage())
+        self.drawn = 1.0
+        self.update()
+
+    def show_page(self, index):
+        if self.snap is not None:  # настройки ещё раскрываются
+            return
+        was = self.index
+        self.index = index
+        self.settle()
+        self.drawn = 0.0
+        page = self.pages[index]
+        page.verticalScrollBar().setValue(0)
+        effect = QGraphicsOpacityEffect(page)
+        effect.setOpacity(0)
+        page.setGraphicsEffect(effect)
+
+        def step(v):
+            effect.setOpacity(v)
+            page.setGeometry(self.stage().translated(0, int(12 * (1 - v))))
+            self.glow_at = was + (index - was) * v
+
+        def done():
+            page.setGraphicsEffect(None)
+            page.setGeometry(self.stage())
+
+        step(0.0)
+        self.page_anim = animate(self, 0.0, 1.0, 420, step, QEasingCurve.OutCubic, done)
+        self.refresh()
+        self.close_btn.raise_()
+
+    def tick(self):
+        self.ticks += 1
+        self.drawn = min(1.0, self.drawn + .045)
+        self.update()
+        if self.ticks % 20 == 0:
+            self.refresh()
+
+    # --- открыть и закрыть ---
+    def chrome(self):
+        return [*self.items, self.heading, self.under, self.close_btn, self.version,
+                self.pages[self.index]]
+
+    def set_open(self, opened):
+        if opened == self.opened:
+            return
+        self.opened = opened
+        if self.anim:
+            self.anim.stop()
+        if opened and self.snap is None:
+            self.setGeometry(self.parentWidget().rect())
+            self.version.setChecked(False)
+            self.version.anim.stop()
+            self.version._step(0.0)
+            self.index, self.glow_at = 0, 0.0
+        if self.snap is None:
+            self.settle()
+            for widget in self.chrome():
+                widget.show()
+            self.show()
+            self.raise_()
+            self.layout_all()
+            ratio = self.devicePixelRatioF()
+            pix = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
+            pix.setDevicePixelRatio(ratio)
+            pix.fill(Qt.transparent)
+            self.render(pix, QPoint(), QRegion(), QWidget.DrawWindowBackground
+                        | QWidget.DrawChildren)
+            self.snap = pix
+            for widget in self.chrome():
+                widget.hide()
+        self.clock.stop()
+        if opened:
+            self.setFocus()
+        goal = 1.0 if opened else 0.0
+        self.anim = QVariantAnimation(self)
+        self.anim.setStartValue(float(self.progress))
+        self.anim.setEndValue(goal)
+        self.anim.setDuration(max(1, int((OPEN_MS if opened else CLOSE_MS)
+                                         * abs(goal - self.progress))))
+        self.anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self._finished)
+        self.anim.start()
+        if not opened and self.on_close:
+            self.on_close()
+
+    def _step(self, value):
+        self.progress = value
+        self.update()
+
+    def _finished(self):
+        self.snap = None
+        if self.opened:
+            self.progress = 1.0
+            for widget in self.chrome():
+                widget.show()
+            self.settle()
+            self.drawn = 0.0
+            self.clock.start()
+            self.close_btn.raise_()
+        else:
+            self.progress = 0.0
+            self.hide()
+        self.update()
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        if self.opened and self.snap is None:
+            self.clock.start()
+        super().showEvent(event)
+
+    # --- раскладка ---
+    def right(self):
+        return 44 if self.width() >= 820 else 22
+
+    def stage(self):
+        return self.rect().adjusted(LEFT, TOP, -self.right() + 6, -20)
+
+    def layout_all(self):
+        high = self.height()
+        for i, item in enumerate(self.items):
+            item.setGeometry(22, 66 + i * 50, NAV - 20, 48)
+        self.version.move(28, high - 22 - self.version.height())
+        room = self.width() - LEFT - self.right()
+        self.heading.setGeometry(LEFT, 54, room, 34)
+        self.under.setGeometry(LEFT, 94, max(200, room - art.WIDE - 12), 40)
+        self.close_btn.move(self.width() - 46, 44)
+        for page in self.pages:
+            page.setGeometry(self.stage())
+
+    def resizeEvent(self, _):
+        self.layout_all()
+        if self.snap is not None:  # окно изменили на ходу: доводим анимацию сразу
+            self.anim.stop()
+            self._finished()
+
+    def keyPressEvent(self, event):
+        # клавиши не должны доходить до главного экрана (иначе Ctrl+V начнёт загрузку)
+        if event.key() == Qt.Key_Escape:
+            self.set_open(False)
+        elif event.key() in (Qt.Key_Up, Qt.Key_Down):
+            step = -1 if event.key() == Qt.Key_Up else 1
+            self.show_page((self.index + step) % len(self.pages))
+
+    # --- краски ---
+    def paint_back(self, p):
+        dark = QColor(T["bg"]).lightness() < 128
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        # два мягких пятна акцента: живут медленно, от раздела к разделу чуть смещаются
+        drift = self.ticks / 20
+        for x, y, strength, speed in ((-40, 460, .26, .45), (self.width() - 76, -70, .15, .33)):
+            sign = 1 if x < 0 else -1
+            spot = QPointF(x + sign * self.glow_at * 14 + 16 * math.sin(drift * speed),
+                           y + sign * self.glow_at * 15 + 12 * math.cos(drift * speed))
+            glow = QRadialGradient(spot, 260)
+            for at, share in ((0, 1.0), (.45, .45), (1, 0.0)):
+                colour = QColor(T["ac"])
+                colour.setAlphaF(strength * share)
+                glow.setColorAt(at, colour)
+            p.fillRect(self.rect(), glow)
+        frost = QColor("#ffffff")
+        frost.setAlphaF(.045 if dark else .55)
+        edge = QColor("#ffffff")
+        edge.setAlphaF(.09 if dark else .9)
+        p.setPen(QPen(edge, 1))
+        p.setBrush(frost)
+        p.drawRoundedRect(QRectF(12.5, 12.5, NAV - 1, self.height() - 25), 20, 20)
+        p.setPen(QColor(T["fg"]))
+        brand = font(16)
+        brand.setFamilies(["Unbounded", *brand.families()])
+        p.setFont(brand)
+        p.drawText(QPointF(32, 48), "LOVI")
+        wide = p.fontMetrics().horizontalAdvance("LOVI")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(QRectF(39 + wide, 34, 52, 17), 8, 8)
+        p.setPen(QColor("#ffffff"))
+        p.setFont(font(10))
+        p.drawText(QRectF(39 + wide, 34, 52, 17), Qt.AlignCenter, "Studio")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        shape = window_shape(self.rect())
+        if self.snap is not None:  # круг растёт из шестерёнки
+            far = math.hypot(self.width(), self.height())
+            circle = QPainterPath()
+            circle.addEllipse(self.source, far * self.progress, far * self.progress)
+            p.setClipPath(shape.intersected(circle))
+            p.drawPixmap(0, 0, self.snap)
+            return
+        p.setClipPath(shape)
+        self.paint_back(p)
+        if self.pages:
+            p.save()
+            p.translate(self.width() - self.right() - art.WIDE, 36)
+            art.paint(p, PAGES[self.keys[self.index]][0], self.drawn, self.ticks / 20)
+            p.restore()
+
+
+class Confirm(QWidget):
+    """«Удалить X?»: карточка поверх приглушённых настроек, со списком последствий."""
+
+    def __init__(self, parent, heading, lines, yes):
+        super().__init__(parent)
+        self.setGeometry(parent.rect())
+        self.card = QFrame(self)
+        self.card.setObjectName("prefsCard")
+        box = QVBoxLayout(self.card)
+        box.setContentsMargins(24, 22, 24, 20)
+        box.setSpacing(8)
+        head = QLabel(heading)
+        head.setObjectName("head")
+        head.setWordWrap(True)
+        box.addWidget(head)
+        for text in lines:
+            item = kit.note("−  " + text)
+            box.addWidget(item)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 10, 0, 0)
+        row.addStretch()
+        row.addWidget(button("Оставить", "soft", self.close_me))
+        row.addWidget(button("Да, удалить", "go", lambda: (self.close_me(), yes())))
+        box.addLayout(row)
+        self.card.setFixedWidth(400)
+        self.card.adjustSize()
+        self.card.move((self.width() - 400) // 2, (self.height() - self.card.height()) // 2)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def close_me(self):
+        self.hide()
+        self.deleteLater()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close_me()
+
+    def mousePressEvent(self, event):
+        if not self.card.geometry().contains(event.position().toPoint()):
+            self.close_me()
+
+    def paintEvent(self, _):
+        QPainter(self).fillPath(window_shape(self.rect()), QColor(20, 16, 12, 110))

@@ -12,9 +12,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from ..analysis import words
 from ..store import data_dir
 from ..toolwork import Cancelled, Failed
-from . import catalog, fetch, media
+from . import catalog, fetch, media, hear
 
 HOST = "https://huggingface.co"
 BIG = 48 << 20  # крупнее этого качаем несколькими соединениями
@@ -98,7 +99,10 @@ def downloads(model):
     """Что качать: [(адрес, имя файла, размер, sha256)]."""
     if "archive" in model:
         url, size = model["archive"]
-        return [(url, url.rsplit("/", 1)[-1], size, "")]
+        return [(url, url.rsplit("/", 1)[-1], size, "")] + [(*extra, "") for extra in
+                                                            model.get("extra", ())]
+    if "files" in model:
+        return [(*item, "") for item in model["files"]]
     if "parts" in model:
         return [(f"{HOST}/{repo}/resolve/main/{urllib.parse.quote(path)}",
                  path.rsplit("/", 1)[-1], *remote_part(repo, path))
@@ -162,7 +166,7 @@ class Store:
 
     def download(self, key, progress, cancelled):
         """Скачать модель (или продолжить), проверить контрольную сумму."""
-        model = catalog.find(key) or media.find(key)
+        model = catalog.find(key) or media.find(key) or hear.find(key) or words.find(key)
         progress(0.0, "Узнаю размер")
         files = downloads(model)
         place = self.place(key)
@@ -173,10 +177,15 @@ class Store:
             raise Failed(f"на диске не хватит места: нужно {total / 1e9:.1f} ГБ")
         done = 0
         names = []
+        meta = self._meta(key) or {}
+        old, sums = meta.get("sha") or {}, {}
         for url, name, size, digest in files:
             target = place / name
             names.append((name, size))
-            if not (target.is_file() and target.stat().st_size == size):
+            if digest:
+                sums[name] = digest
+            stale = bool(digest and old.get(name) and old[name] != digest)  # вышла новая сборка
+            if stale or not (target.is_file() and target.stat().st_size == size):
                 self._fetch(url, target, size, digest, done, total, progress, cancelled)
             done += size
         if "archive" in model:
@@ -193,8 +202,13 @@ class Store:
                      for mask in ("*.onnx*", "tokens.txt", "tts.json", "*.bin")
                      for f in sorted(place.rglob(mask))]
         (place / "model.json").write_text(json.dumps(
-            {"repo": model.get("repo", ""), "files": names}, ensure_ascii=False),
+            {"repo": model.get("repo", ""), "files": names, "sha": sums}, ensure_ascii=False),
             encoding="utf-8")
+        if "archive" not in model:  # прошлая сборка под другим именем больше не нужна
+            kept = {name for name, _ in names}
+            for extra in place.iterdir():
+                if extra.suffix in (".gguf", ".safetensors") and extra.name not in kept:
+                    extra.unlink(missing_ok=True)
         return self.path(key)
 
     def _fetch_parallel(self, url, target, part, size, digest, done, total, progress,

@@ -1,0 +1,72 @@
+"""Шесть клеток для кода из письма: набирать и вставлять можно как в обычное поле."""
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QFont, QColor, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QWidget
+
+from .. import typeface
+from ..widgets import T
+from . import CODE
+
+CELL, GAP, HIGH = 46, 8, 58
+
+
+class CodeBoxes(QWidget):
+    filled = Signal(str)
+    changed = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.code = ""
+        self.setFixedSize(CODE * (CELL + GAP) - GAP + 8, HIGH + 12)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.IBeamCursor)
+        self.setAccessibleName("Код из письма")
+
+    def set(self, text):
+        code = "".join(c for c in text if c in "0123456789")[:CODE]
+        if code == self.code:
+            return
+        self.code = code
+        self.update()
+        self.changed.emit(code)
+        if len(code) == CODE:
+            self.filled.emit(code)
+
+    def keyPressEvent(self, event):
+        if event.matches(event.StandardKey.Paste):
+            self.set(QApplication.clipboard().text())
+        elif event.key() == Qt.Key_Backspace:
+            self.set(self.code[:-1])
+        elif event.text() and event.text() in "0123456789":
+            self.set(self.code + event.text())
+        else:
+            super().keyPressEvent(event)
+
+    def focusInEvent(self, event):
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setFont(typeface.display(22, QFont.Black))
+        for i in range(CODE):
+            full = i < len(self.code)
+            rect = QRectF(4 + i * (CELL + GAP), 4 if full else 8, CELL, HIGH)
+            now = i == len(self.code) and self.hasFocus()
+            if now:
+                halo = QColor(T["ac"])
+                halo.setAlpha(45)
+                p.setPen(Qt.NoPen)
+                p.setBrush(halo)
+                p.drawRoundedRect(rect.adjusted(-4, -4, 4, 4), 19, 19)
+            p.setPen(QPen(QColor(T["fg" if full else "ac" if now else "line"]), 1))
+            p.setBrush(QColor(T["fg" if full else "card"]))
+            p.drawRoundedRect(rect, 16, 16)
+            if full:
+                p.setPen(QColor(T["bg"]))
+                p.drawText(rect, Qt.AlignCenter, self.code[i])

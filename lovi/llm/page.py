@@ -4,22 +4,46 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl,
-                            QVariantAnimation, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer,
+                            QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
-                           QTextDocument)
+                           QPainterPath, QPen,
+                           QTextBlockFormat, QTextCharFormat, QTextCursor,
+                           QTextDocument,
+                           QTextLength, QTextTable)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-                               QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QTextBrowser,
+                               QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
+from shiboken6 import isValid
 
-from .. import stats, store as appstore
+from .. import healer, stats, store as appstore
+from .. import engine as loader
 from .. import viewers
-from ..studio import FullPage, drop_menu
+from ..studio import FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import catalog, engine, lens, media, parts, plaque, skills, store
+from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
+from . import ears, hear
+from .ask import Card
+from .bridgecard import BridgeCard
+from .call import CallView
+from . import voices
+from . import forms, qrwords, shelf
+from .edges import Edges
+from .erasecard import EraseCard
+from . import notescard, notesjob
+from .. import convert
+from ..analysis import model as analysis_model, scoreview, words
+from ..analysis.score import engrave, musicxml
+from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
+from .smooth import SmoothInput
 from .dropfx import DropField
+from .sky import Sky
+from .underrow import UnderRow
+from .livingedge import LivingEdge
+from .swarm import Swarm
+from .wait import LOADING, Wait
 
 ROLES = (
     ("plain", "Обычный", "Ты полезный помощник. Отвечай по делу и на языке собеседника."),
@@ -42,7 +66,7 @@ ROLE_NOTES = {"plain": "Отвечает по делу на твоём язык�
               "kazakh": "Только перевод на казахский и обратно",
               "own": "Опиши сам, кем быть модели"}
 TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", ".html", ".css",
-         ".xml", ".yml", ".yaml", ".ini", ".pdf")
+         ".xml", ".yml", ".yaml", ".ini", ".pdf", ".xlsx", ".xlsm", ".pptx")
 BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".tiff", ".psd",
          ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm")
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
@@ -54,11 +78,15 @@ ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|ко�
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
-         ("voice", "Голос"))
-HINTS = {"auto": "Спроси, или начни с «Нарисуй…», «Сними видео…», «Озвучь…»",
+         ("voice", "Голос"), ("music", "Музыка"))
+HINTS = {"auto": "Спроси или напиши: «Нарисуй…», «Озвучь…»",
          "text": "Спроси что-нибудь", "image": "Опиши картинку", "video": "Опиши ролик на пару секунд",
-         "voice": "Текст для озвучки"}
+         "voice": "Текст для озвучки",
+         "music": "Жанр, настроение, инструменты. Слова песни — после строки «Слова:»"}
 ASKS = (
+    # «напиши песню» — это про текст, поэтому сюда не входит
+    ("music", r"((сгенерируй|создай|сделай) (песню|трек|музыку|мелодию|бит|джингл|минус(овку)?)|"
+              r"сочини (музыку|мелодию|трек|бит|джингл)|спой)"),
     ("video", r"((сними|сгенерируй|сделай|создай)( (короткое |короткий )?(видео|ролик|анимацию))|сними)"),
     ("image", r"(нарисуй|изобрази|(сгенерируй|сделай|создай) (картинку|изображение|фото|обложку|"
               r"постер|логотип|иллюстрацию))"),
@@ -93,8 +121,12 @@ def read_document(path):
     low = path.lower()
     if low.endswith(BLIND):
         raise ValueError("картинки, звук и видео модель пока не читает. "
-                         "Приложи текст, PDF или Word")
-    if low.endswith(".docx"):
+                         "Приложи текст, PDF, Word, Excel или PowerPoint")
+    if low.endswith((".xls", ".ppt")):
+        raise ValueError("старый формат Office: сохрани как .xlsx или .pptx")
+    if low.endswith(tuple(office.KINDS)):
+        content = office.read(path, ATTACH_LIMIT)
+    elif low.endswith(".docx"):
         content = read_word(path)
     elif low.endswith(".pdf"):
         from PySide6.QtPdf import QPdfDocument
@@ -113,7 +145,7 @@ def read_document(path):
         with open(path, "rb") as file:
             raw = file.read(ATTACH_LIMIT * 4 + 4)
         if b"\0" in raw[:4000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            raise ValueError("этот файл модель прочитать не может: нужен текст, PDF или Word")
+            raise ValueError("этот файл модель прочитать не может: нужен текст, PDF, Word, Excel или PowerPoint")
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             content = raw.decode("utf-16", "replace")
         else:
@@ -151,6 +183,10 @@ def intent(question, mode="auto"):
     return kind, text
 
 
+def length_text(seconds):
+    return f"{seconds} с" if seconds < 60 else f"{seconds // 60} мин"
+
+
 def size_text(gb):
     return f"{gb * 1000:.0f} МБ" if gb < 1 else f"{gb:g}".replace(".", ",") + " ГБ" \
         if gb == round(gb, 1) else f"{gb:.1f} ГБ".replace(".", ",")
@@ -168,13 +204,24 @@ def poster(video):
     return target if os.path.isfile(target) else ""
 
 
+# просьбу сравнить или разложить по полочкам модель оформляет таблицей
+TABLES = ("Если просят сравнить, свести данные или дать структурированный ответ, оформляй это "
+          "таблицей Markdown (| Признак | Первое | Второе |) с короткими ячейками, а вывод — "
+          "одной-двумя фразами под ней. Обычный разговор пиши без таблиц.")
+TABLE_ROLES = ("plain", "ads", "code", "own")
+
+
 class Markdown(QTextBrowser):
     """Ответ модели. Разметка без HTML, ничего не подгружает и никуда не переходит."""
 
-    def __init__(self, color="fg"):
+    def __init__(self, color="fg", inner=False):
         super().__init__()
         self.source = ""
         self.color = color
+        self.inner = inner       # сам лежит в прокрутке широкой таблицы
+        self.tables = []
+        self.strips = []         # [(номер блока-места, прокрутка с таблицей)]
+        self.laid = 0            # при какой ширине решали, какие таблицы широкие
         self.setOpenLinks(False)
         self.setFrameShape(QFrame.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -191,21 +238,178 @@ class Markdown(QTextBrowser):
 
     def set(self, text):
         self.source = text
-        self.document().setMarkdown(text, QTextDocument.MarkdownNoHTML
+        self.laid = self.viewport().width()
+        was = [strip.horizontalScrollBar().value() for _, strip in self.strips]
+        for _, strip in self.strips:
+            strip.hide()
+            strip.deleteLater()
+        self.strips = []
+        wide, pieces = [], []
+        for table, piece in [(False, text)] if self.inner else widetable.split(text):
+            if table:
+                tight, roomy = widetable.widths(piece, self.PAD)
+                if tight > max(80, self.laid):
+                    pieces.append(f"\n{widetable.MARK}{len(wide)}\n")
+                    wide.append((piece, roomy))
+                    continue
+            pieces.append(piece)
+        self.document().setMarkdown("\n".join(pieces), QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
+        self.dress_tables()
+        if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
+            self.lighten_links()
+        self.make_strips(wide)
+        for (_, strip), value in zip(self.strips, was):
+            strip.horizontalScrollBar().setValue(value)
         self.fit()
 
+    def make_strips(self, wide):
+        """Вместо метки оставляем пустое место по высоте таблицы и кладём туда прокрутку."""
+        for number, (piece, roomy) in enumerate(wide):
+            found = self.document().find(f"{widetable.MARK}{number}")
+            if found.isNull():
+                continue
+            view = Markdown(self.color, inner=True)
+            view.setFixedWidth(roomy)
+            view.ensurePolished()  # шрифт из стиля нужен до того, как мерить высоту
+            view.set(piece)
+            strip = widetable.Strip(view, self.viewport())
+            block = found.blockNumber()
+            found.select(QTextCursor.BlockUnderCursor)
+            found = QTextCursor(self.document().findBlockByNumber(block))
+            found.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            found.insertText(" ")
+            room = found.blockFormat()
+            room.setLineHeight(strip.height_needed(), QTextBlockFormat.FixedHeight.value)
+            found.setBlockFormat(room)
+            strip.show()
+            self.strips.append((block, strip))
+
+    PAD = 8  # поле внутри ячейки
+
+    def dress_tables(self):
+        """Таблица в стиле чата: «чернильная» шапка, полосы строк, без решётки.
+        Фон рисуем сами (paintEvent): Qt не умеет скруглять углы таблицы."""
+        self.tables = []
+        frames = [self.document().rootFrame()]
+        while frames:
+            frame = frames.pop()
+            frames += frame.childFrames()
+            if not isinstance(frame, QTextTable):
+                continue
+            look = frame.format()
+            look.setBorder(0)
+            look.setCellSpacing(0)
+            look.setCellPadding(self.PAD)
+            look.setTopMargin(6)
+            look.setBottomMargin(8)
+            look.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+            frame.setFormat(look)
+            self.tables.append(frame)
+            for column in range(frame.columns()):
+                cell = frame.cellAt(0, column)
+                cursor = cell.firstCursorPosition()
+                cursor.setPosition(cell.lastCursorPosition().position(), QTextCursor.KeepAnchor)
+                ink = QTextCharFormat()
+                ink.setForeground(QColor(T["bg"]))
+                cursor.mergeCharFormat(ink)
+
+    def table_rows(self, table):
+        """Прямоугольники строк таблицы в координатах поля."""
+        layout = self.document().documentLayout()
+
+        def block(cursor):
+            return layout.blockBoundingRect(cursor.block())
+
+        tops, bottom = [], 0
+        left, right = None, 0
+        for row in range(table.rows()):
+            cells = [table.cellAt(row, column) for column in range(table.columns())]
+            tops.append(min(block(c.firstCursorPosition()).top() for c in cells) - self.PAD)
+            bottom = max(block(c.lastCursorPosition()).bottom() for c in cells) + self.PAD
+            first = block(cells[0].firstCursorPosition()).left() - self.PAD
+            left = first if left is None else min(left, first)
+            right = max(right, block(cells[-1].firstCursorPosition()).right() + self.PAD)
+        edges = [*tops, bottom]
+        return [QRectF(left, edges[i], right - left, edges[i + 1] - edges[i])
+                for i in range(len(tops))]
+
+    def paintEvent(self, event):
+        if self.tables:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.Antialiasing)
+            for table in self.tables:
+                rows = self.table_rows(table)
+                whole = rows[0].united(rows[-1])
+                round_ = QPainterPath()
+                round_.addRoundedRect(whole, 14, 14)
+                p.save()
+                p.setClipPath(round_)
+                ink = QColor(T[self.color])
+                p.fillRect(rows[0], ink)
+                ink.setAlphaF(.06)
+                for row in rows[2::2]:
+                    p.fillRect(row, ink)
+                p.restore()
+                ink.setAlphaF(.14)
+                p.setPen(QPen(ink, 1))
+                p.drawRoundedRect(whole.adjusted(.5, .5, -.5, -.5), 14, 14)
+            p.end()
+        super().paintEvent(event)
+
+    def lighten_links(self):
+        block = self.document().begin()
+        while block.isValid():
+            spans = []
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                if part.charFormat().isAnchor():
+                    spans.append((part.position(), part.length()))
+                it += 1
+            for start, length in spans:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(start)
+                cursor.setPosition(start + length, QTextCursor.KeepAnchor)
+                look = QTextCharFormat()
+                look.setForeground(QColor("#ffb7a3"))
+                cursor.mergeCharFormat(look)
+            block = block.next()
+
     def fit(self):
-        self.document().setTextWidth(max(80, self.viewport().width()))
+        # ширина внутренней таблицы задана заранее: поле её ещё не получило
+        wide = self.minimumWidth() if self.inner else self.viewport().width()
+        self.document().setTextWidth(max(80, wide))
         self.setFixedHeight(int(self.document().size().height()) + 4)
+        layout = self.document().documentLayout()
+        for number, strip in self.strips:
+            place = layout.blockBoundingRect(self.document().findBlockByNumber(number))
+            strip.setGeometry(0, int(place.top()), self.viewport().width(),
+                              strip.height_needed())
         self.updateGeometry()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fit()
+        # ширина сменилась: таблица могла стать широкой или снова помещаться
+        if not self.inner and self.viewport().width() != self.laid \
+                and "|" in self.source:
+            self.set(self.source)
+        else:
+            self.fit()
 
     def wheelEvent(self, event):
         event.ignore()  # крутится вся переписка, а не отдельный ответ
+
+
+def slim(info):
+    """Из найденного по ссылке в разговоре храним только то, что показывает плашка."""
+    if info.get("kind") == "playlist":
+        return {"kind": "playlist", "title": info.get("title"),
+                "items": [{"n": i["n"], "title": i["title"][:90], "duration": i.get("duration", 0)}
+                          for i in info.get("items", []) if not i.get("dead")]}
+    return {**{name: info.get(name) for name in ("title", "duration", "qualities", "audio_size")},
+            "subs": [{"code": t["code"], "name": t["name"], "kind": t["kind"]}
+                     for t in info.get("subs") or []]}
 
 
 class Message(QFrame):
@@ -220,19 +424,27 @@ class Message(QFrame):
         self.think_btn = button("", "chip", self.toggle)
         self.thought = Markdown("mu")
         self.text = Markdown("bg" if role == "user" else "fg")
-        self.note = QLabel(attached)
-        self.note.setObjectName("note")
-        self.note.setVisible(bool(attached))
-        box.addWidget(self.note)
+        found = chips.parse(attached) if role == "user" else []
+        for row in found:
+            box.addWidget(chips.Chip(*row))
+        if found:
+            box.addSpacing(2)
+        else:  # не вложения, а обычная подпись
+            note = QLabel(attached)
+            note.setObjectName("note")
+            note.setVisible(bool(attached))
+            box.addWidget(note)
+        self.bar = None
         box.addWidget(self.think_btn, 0, Qt.AlignLeft)
         box.addWidget(self.thought)
         box.addWidget(self.text)
-        self.canvas = self.plaque = None
+        self.canvas = self.plaque = self.wait = None
         self.tools = QWidget()
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
-        self.copy_btn = button("Копировать", "", self.copy)
+        self.copy_btn = lens.Round("copy", "Копировать", self.copy, 28)
         row.addWidget(self.copy_btn)
+        self.say_btn = None
         self.speed = QLabel()
         self.speed.setObjectName("muted")
         row.addWidget(self.speed)
@@ -246,7 +458,41 @@ class Message(QFrame):
             self.thought.hide()
             self.text.hide()
             self.tools.hide()
-            if made["kind"] == "tool":
+            if made["kind"] == "ask" and made.get("ask") == "model":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = modelhint.Hint(made)
+                box.addWidget(self.card)
+                page.listen_hint(self, made)
+            elif made["kind"] == "ask":
+                self.setObjectName("bare")  # у плашки своя карточка и тень
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = Card(made)
+                box.addWidget(self.card)
+                page.listen_card(self, made)
+            elif made["kind"] == "erase":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.card = EraseCard(made["files"], made.get("what", ""))
+                box.addWidget(self.card)
+                page.listen_erase(self, made)
+            elif made["kind"] == "notes":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.card = notescard.ResultCard(made, page.notes_cache()) \
+                    if made["step"] == "result" else notescard.StepCard(made)
+                box.addWidget(self.card)
+                page.listen_notes(self, made)
+            elif made["kind"] == "bridge":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
+                box.addWidget(BridgeCard(page.box.host, made.get("files", []),
+                                         made.pop("fresh", False)))
+            elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made)
                 box.addWidget(self.plaque)
             else:
@@ -255,18 +501,78 @@ class Message(QFrame):
             self.show_parts(content, thought)
             self.tools.setVisible(role != "user" and bool(content))
 
+    def equip(self, page):
+        """Значки: у ответа — «вслух», у своего сообщения — изменить и переспросить."""
+        if self.made or self.say_btn:
+            return
+        if self.role != "user":
+            self.say_btn = lens.Round("speaker", "Прочитать вслух", size=28)
+            self.say_btn.clicked.connect(
+                lambda _=False: page.reader.toggle(self.content, self.say_btn))
+            self.tools.layout().insertWidget(1, self.say_btn)
+            return
+        # значки стоят под тёмной плашкой, а не внутри: плашка остаётся по размеру слов
+        self.bar = QWidget()
+        row = QHBoxLayout(self.bar)
+        row.setContentsMargins(0, 0, 4, 0)
+        row.setSpacing(2)
+        row.addStretch()
+        self.say_btn = lens.Round("pencil", "Изменить сообщение", lambda: page.edit(self), 26)
+        row.addWidget(self.say_btn)
+        row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26))
+        self.layout().setContentsMargins(16, 11, 16, 0)
+        self.layout().addSpacing(2)
+        self.layout().addWidget(self.bar)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.objectName() == "mine":
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect())
+            if self.bar:
+                box.setBottom(self.bar.y() - 2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(box, 20, 20)
+            p.end()
+        if self.objectName() == "theirs":
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            lens.matte(p, self.rect(), 20)
+            p.end()
+
     def live(self):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
+        self.wait = Wait(self)
+        self.layout().insertWidget(self.layout().indexOf(self.text), self.wait)
+        self.text.hide()
+        self.setMaximumWidth(430)
+        self.setMinimumWidth(360)
+
+    def awake(self):
+        """Пошли первые слова: ожидание убираем, карточка снова во всю ширину."""
+        wait, self.wait = self.wait, None
+        wait.hide()
+        wait.deleteLater()
+        self.setMinimumWidth(0)
+        self.setMaximumWidth(16777215)
+        if self.parentWidget() and self.parentWidget().layout():
+            self.parentWidget().layout().setAlignment(self, Qt.Alignment())
 
     def show_parts(self, content, thought):
         changed = content != self.content
         self.content, self.reason = content, thought
+        if self.wait:
+            if not (content or thought):
+                self.text.hide()
+                return
+            self.awake()
         self.text.set(content or ("" if thought else "…"))
         self.text.setVisible(bool(content) or not thought)
         self.think_btn.setVisible(bool(thought))
-        self.think_btn.setText(("▾ " if self.open else "▸ ")
-                               + ("Рассуждение" if content else "Думаю…"))
+        self.think_btn.setText("Рассуждение" if content else "Думаю…")
         self.thought.setVisible(bool(thought) and self.open)
         if self.thought.isVisibleTo(self):
             self.thought.set(thought)
@@ -281,21 +587,26 @@ class Message(QFrame):
         made = self.made
         path = made.get("path", "")
         there = bool(path) and os.path.isfile(path)
-        if made["kind"] == "voice":
+        if made["kind"] in ("voice", "music"):
             if there:
                 box.addWidget(parts.Voice(path))
+            elif not path:  # ещё готовится
+                self.canvas = parts.Develop(340, 120, "Подбираю голос" if made["kind"] == "voice"
+                                            else "Сочиняю музыку")
+                box.addWidget(self.canvas)
         else:
             wide, high = media.size_for(made.get("shape", "1:1"), 340, 4)
-            self.canvas = parts.Develop(wide, high)
+            self.canvas = parts.Develop(wide, high, "Снимаю кадры" if made["kind"] == "video"
+                                        else "Собираю свет")
             box.addWidget(self.canvas)
             if there:
                 self.picture(animate=False)
         self.after = QWidget()
         row = QHBoxLayout(self.after)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(button("Открыть", "soft", lambda: self.reveal(False)))
-        row.addWidget(button("Папка", "", lambda: self.reveal(True)))
-        row.addWidget(button("Ещё вариант", "", lambda: self.page.again(self.made)))
+        row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(False), "ink", "open"))
+        row.addWidget(lens.Capsule("Папка", lambda: self.reveal(True), "", "folder"))
+        row.addWidget(lens.Capsule("Ещё вариант", lambda: self.page.again(self.made), "", "retry"))
         row.addStretch()
         box.addWidget(self.after)
         self.after.setVisible(there)
@@ -312,7 +623,10 @@ class Message(QFrame):
 
     def finished(self, made):
         self.made = made
-        if made["kind"] == "voice":
+        if made["kind"] in ("voice", "music"):
+            if self.canvas:
+                self.canvas.clock.stop()
+                self.canvas.hide()
             self.layout().insertWidget(self.layout().indexOf(self.after), parts.Voice(made["path"]))
         else:
             self.picture()
@@ -329,8 +643,14 @@ class Message(QFrame):
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.content)
-        self.copy_btn.setText("Скопировано")
-        QTimer.singleShot(1400, lambda: self.copy_btn.setText("Копировать"))
+        self.copy_btn.set("check")
+        self.copy_btn.setToolTip("Скопировано")
+
+        def back():
+            self.copy_btn.set("copy")
+            self.copy_btn.setToolTip("Копировать")
+
+        QTimer.singleShot(1400, self.copy_btn, back)
 
 
 class Generation(QObject):
@@ -338,8 +658,23 @@ class Generation(QObject):
     piece = Signal(str, str)
 
 
+def spoken(messages):
+    """Разговор для модели: подряд идущие реплики одной стороны склеены (часть моделей
+    требует строгого чередования)."""
+    out = []
+    for message in messages:
+        if message.get("meet"):  # вопросы знакомства: их итог уже в правилах персоны
+            continue
+        if out and out[-1]["role"] == message["role"]:
+            out[-1]["content"] += "\n\n" + message["content"]
+        else:
+            out.append({"role": message["role"], "content": message["content"]})
+    return out
+
+
 class LlmPage(FullPage):
-    key, title, empty = "llm", "LOVI AI · BETA", "Документ"
+    key, title, empty = "llm", "LOVI AI", "Документ"
+    badge = False
     masks = "Все файлы (*)"
     want, least = (1100, 760), (900, 640)
 
@@ -348,9 +683,14 @@ class LlmPage(FullPage):
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
+        self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
+        catalog.overlay(self.shelf["list"])
+        self.updating, self.asked_check = "", False
         self.server = engine.Server()
         self.ram = store.memory_gb()
         self.loading = ""
+        self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
+        self.hinted = set()         # про эти просьбы уже советовали
         self.problem = ""
         self.stage = ""
         self.attached = []  # [(имя, текст)]
@@ -362,10 +702,22 @@ class LlmPage(FullPage):
         self.mode = "auto"
         self.offered = False
         self.shape = settings.get("media_shape", "1:1")
-        self.speech = 1.0
+        try:
+            self.emotion = min(len(voices.MOODS) - 1,
+                            max(0, int(settings.get("llm_emotion", voices.MOOD))))
+        except (TypeError, ValueError):
+            self.emotion = voices.MOOD
+        try:
+            self.speech = min(1.5, max(.5, float(settings.get("llm_speech", 1.0))))
+        except (TypeError, ValueError):
+            self.speech = 1.0
         self.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
         self.job = None  # что сейчас делается: dict для картинки, видео и голоса
+        self.online = False  # сейчас читаем страницу из интернета
         self.picked = {kind: settings.get("media_" + kind, "") for kind in media.KINDS}
+        self.seconds = settings.get("llm_music_len", 60)
+        if self.seconds not in media.LENGTHS:
+            self.seconds = 60
         self.model = settings.get("llm_model", "")
         self.role = settings.get("llm_role", "plain")
         self.think = bool(settings.get("llm_think", False))
@@ -382,8 +734,13 @@ class LlmPage(FullPage):
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
+        self.persona = personaui.Host(self)
+        self.editing = None  # (разговор, номер сообщения), которое правят
+        self.reader = aloud.Reader(self)
         self.build()
+        self.persona.build()
         self.show_chat()
+        self.quiet = False  # открыт как стартовый экран
         if not self.ready_models():
             QTimer.singleShot(0, self.offer_models)
 
@@ -408,6 +765,7 @@ class LlmPage(FullPage):
         self.scroll.verticalScrollBar().rangeChanged.connect(self.follow)
         self.stick = True
         self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
+        self.scroll.viewport().setGraphicsEffect(Edges(self.scroll))
         main.addWidget(self.scroll, 1)
         self.status_line = QLabel()
         self.status_line.setObjectName("muted")
@@ -428,30 +786,34 @@ class LlmPage(FullPage):
         top = QHBoxLayout()
         top.setSpacing(8)
         self.attach_btn = lens.Round("plus", "Приложить файл: текст читаю, с остальными работаю инструментами", self.browse)
-        self.input = QPlainTextEdit()
+        self.input = SmoothInput()
         self.input.setObjectName("ask")
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
+        self.input.take = self.pasted
         self.input.textChanged.connect(self.grow_input)
+        self.input.textChanged.connect(self.slash_show)
+        self.input.textChanged.connect(self.send_face)
+        self.warm_timer = QTimer(self)
+        self.warm_timer.setSingleShot(True)
+        self.warm_timer.timeout.connect(self.warm_up)
+        self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
+        self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
+        top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
         dock.addLayout(top)
-        under = QHBoxLayout()
-        under.setSpacing(4)
-        under.addStretch()
-        self.modes = lens.Pills(MODES, self.mode)
+        self.modes = lens.Pills(MODES, self.mode, ink=True, bare=True)
         self.modes.picked.connect(self.set_mode)
-        under.addWidget(self.modes)
-        under.addStretch()
-        self.shape_btn = button("", "mini", self.pick_shape)
-        self.speech_btn = button("", "mini", self.pick_speech)
-        self.role_btn = button("", "mini", self.pick_role)
-        self.who_btn = button("", "mini", self.pick_voice)
-        for item in (self.shape_btn, self.who_btn, self.speech_btn, self.role_btn):
-            under.addWidget(item)
-        dock.addLayout(under)
+        self.shape_btn = lens.Capsule("", self.pick_shape, "bare", trail="down")
+        self.speech_btn = lens.Capsule("", self.pick_speech, "bare", trail="down")
+        self.length_btn = lens.Capsule("", self.pick_length, "bare", trail="down")
+        self.role_btn = lens.Capsule("", self.pick_role, "bare", trail="down")
+        self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
+        dock.addWidget(UnderRow(self.modes, (self.shape_btn, self.who_btn, self.speech_btn,
+                                             self.length_btn, self.role_btn)))
         main.addWidget(self.dock)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
@@ -474,26 +836,10 @@ class LlmPage(FullPage):
             rail.addWidget(item)
         self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
 
-        self.drawer = lens.Glass(26, self.stack)
-        side = QVBoxLayout(self.drawer)
-        side.setContentsMargins(10, 12, 10, 12)
-        side.setSpacing(6)
-        title = QLabel("РАЗГОВОРЫ")
-        title.setObjectName("cap")
-        side.addWidget(title)
-        history = QScrollArea()
-        history.setWidgetResizable(True)
-        history.setFrameShape(QFrame.NoFrame)
-        history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        holder = QWidget()
-        self.history = QVBoxLayout(holder)
-        self.history.setContentsMargins(0, 0, 0, 0)
-        self.history.setSpacing(2)
-        self.history.setAlignment(Qt.AlignTop)
-        history.setWidget(holder)
-        side.addWidget(history, 1)
-        self.unload_btn = button("Выгрузить из памяти", "mini", self.unload)
-        side.addWidget(self.unload_btn)
+        self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
+        self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
+                                    self.rename_chat, self.pin_chat, self.unload_btn)
+        self.toast = history.Toast(self.stack)
         self.drawer.hide()
         self.drawer_share = 0.0
         self.drawer_move = QVariantAnimation(self)
@@ -501,7 +847,33 @@ class LlmPage(FullPage):
         self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
         self.drawer_move.valueChanged.connect(self.drawer_step)
 
+        self.slash = slash.Menu(self.stack)
+        self.slash.chosen.connect(self.slash_chosen)
+        self.edge_line = LivingEdge(self.dock, self.edge_state)
         self.panel = lens.ModelSheet(self)
+        self.sky = Sky(self.stack)
+        self.ears = ears.Ears(self)
+        self.call = None
+        self.document = None  # (формат, просьба): ответ сохранить в файл
+        self.ears.level.connect(self.sky.hear)
+        self.ears.words.connect(self.sky.say)
+        self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
+        self.ears.finished.connect(self.heard)
+        self.fetching = Work(self)
+        self.watch = Work(self)  # проверка списка и серверов, четыре раза в сутки
+        self.watch.finished.connect(self.checked_models)
+        self.rounds = QTimer(self)
+        self.rounds.setInterval(20 * 60 * 1000)  # сама проверка — не чаще раза в 6 часов
+        self.rounds.timeout.connect(lambda: self.check_models())
+        self.rounds.start()
+        QTimer.singleShot(45000, self, lambda: self.check_models())
+        self.fetching.progress.connect(lambda share, caption: self.status_line.setText(
+            f"{caption} · {share:.0%} · микрофон — пауза"))
+        self.fetching.finished.connect(self.fetched)
+        self.forget_ears = QTimer(self)  # модель речи держим в памяти ещё три минуты
+        self.forget_ears.setSingleShot(True)
+        self.forget_ears.setInterval(180_000)
+        self.forget_ears.timeout.connect(self.ears.forget)
         self.paint_style()
 
     def place_parts(self):
@@ -509,15 +881,25 @@ class LlmPage(FullPage):
         wide, high = self.stack.width(), self.stack.height()
         share = self.drawer_share
         self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
-        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, 224, high - 12)
-        self.drawer.solid = wide - 302 < 640
-        # в узком окне панель ложится поверх разговора, а не сжимает поле ввода
-        push = 232 if wide - 302 >= 640 else 0
+        side = history.WIDE
+        # в узком окне панель ложится поверх разговора: иначе поле ввода налезло бы на неё
+        beside = wide - 66 - side - 12 - 8 >= max(460, self.center.minimumSizeHint().width())
+        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, side, high - 12)
+        self.drawer.solid = not beside
+        self.drawer.over = not beside
+        push = side + 8 if beside else 0
         left = int(70 + push * share)
-        room = wide - left - (int(70 * (1 - share)) if push else 70)
+        room = wide - left - (int(70 - 62 * share) if push else 70)
         column = min(760, room)
         x = left + (room - column) // 2
-        self.chip.move(x + (column - self.chip.width()) // 2, 0)
+        if self.toast.isVisible():
+            self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
+        badge = self.persona.badge if getattr(self, "persona", None) else None
+        extra = badge.width() + 8 if badge and not badge.isHidden() else 0
+        start = x + (column - self.chip.width() - extra) // 2
+        if extra:
+            badge.move(start, 0)
+        self.chip.move(start + extra, 0)
         self.center.setGeometry(x, 46, column, high - 46)
 
     def drawer_step(self, share):
@@ -533,6 +915,7 @@ class LlmPage(FullPage):
         self.drawer_move.setEndValue(1.0 if opening else 0.0)
         self.drawer_move.start()
         if opening:
+            self.show_history()
             self.drawer.show()
             self.drawer.raise_()
 
@@ -540,6 +923,34 @@ class LlmPage(FullPage):
         lines = self.input.document().size().height()  # строк, не пикселей
         self.input.setFixedHeight(int(min(5, max(1, lines)) * self.input.fontMetrics()
                                       .lineSpacing()) + 22)
+
+    def model_name(self, key):
+        found = (media.find(key) or catalog.find(key)) if key else None
+        if found:
+            return found["name"]
+        return os.path.splitext(os.path.basename(key[5:]))[0] if key.startswith("file:") else ""
+
+    def edge_state(self):
+        """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
+        if self.job:
+            kind = self.job["kind"]
+            verb = {"image": "рисует", "video": "снимает", "voice": "озвучивает",
+                    "music": "сочиняет"}[kind]
+            return self.model_name(self.job["model"]), verb, kind, True, False
+        if self.reply.running and not self.task:
+            verb = "читает сайт" if self.online else "пишет"
+            return self.model_name(self.model), verb, "text", True, self.online
+        if self.task:
+            web = bool(self.task.get("web"))
+            return "Инструменты", "скачивают" if web else "работают", "text", True, web
+        if self.loading:
+            kind = media.kind_of(self.loading) or "text"
+            return self.model_name(self.loading), "скачивается", kind, True, True
+        kind = self.mode_kind()
+        name = self.model_name(self.chosen(kind))
+        if not name or not self.models.path(self.chosen(kind)):
+            return "Модель не скачана", "", kind, False, False
+        return name, "", kind, False, False
 
     def mode_kind(self):
         return self.mode if self.mode in media.KINDS else "text"
@@ -551,14 +962,21 @@ class LlmPage(FullPage):
         cursor.movePosition(cursor.MoveOperation.End)
         self.input.setTextCursor(cursor)
 
+    def mood(self):
+        """Что происходит, пока разговор пуст: это показывает рой в центре."""
+        heat = self.server.heat if hasattr(self.server, "heat") else None
+        if heat and heat[1].is_alive():
+            return "think"
+        return "hear" if self.input.toPlainText().strip() else "idle"
+
     def hello(self):
-        """Пустой экран: сфера, приглашение и три подсказки."""
+        """Пустой экран: рой искр, приглашение и три подсказки."""
         card = QWidget()
         column = QVBoxLayout(card)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
         column.addStretch()
-        column.addWidget(lens.Orb(), 0, Qt.AlignHCenter)
+        column.addWidget(Swarm(self.mood, self.persona.orb), 0, Qt.AlignHCenter)
         title = QLabel("Что придумаем сегодня?")
         title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)
@@ -587,7 +1005,7 @@ class LlmPage(FullPage):
         base, edge = (lens.css(c) for c in lens.glass())
         style = f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QFrame#mine {{ background: {T['fg']}; border-radius: 20px; }}
+QFrame#mine {{ background: transparent; border: none; }}
 QFrame#mine QLabel#note {{ color: {T['bg']}; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
@@ -602,6 +1020,7 @@ QPlainTextEdit#ask {{ background: transparent; border: none; padding: 6px 4px;
   font-size: 15px; color: {T['fg']}; }}
 """
         self.stack.setStyleSheet(style)
+        self.drawer.restyle_shelf()
         self.panel.setStyleSheet(f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:horizontal {{ height: 6px; background: transparent; margin: 0; border: none; }}
@@ -617,7 +1036,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def paintEvent(self, event):
         p = QPainter(self)
         top = self.body().top() - 14
-        p.fillRect(self.rect(), QColor(T["bg"]))
+        p.setRenderHint(QPainter.Antialiasing)
+        shape = lens.outline(self)
+        p.fillPath(shape, QColor(T["bg"]))
+        p.setClipPath(shape)
         lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
         p.end()
         super().paintEvent(event)
@@ -653,28 +1075,43 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.input.setFocus()
 
     def pick_shape(self):
-        drop_menu(self.shape_btn, [(("✓ " if s == self.shape else "") + s,
-                                    lambda s=s: self.set_shape(s)) for s in media.SHAPES])
+        lens.drop(self.shape_btn, [(s, lambda s=s: self.set_shape(s), s == self.shape)
+                                   for s in media.SHAPES])
 
     def set_shape(self, shape):
         self.shape = shape
         self.remember_setting("media_shape", shape)
         self.sync()
 
+    def pick_length(self):
+        lens.drop(self.length_btn, [(length_text(v), lambda v=v: self.set_length(v),
+                                     v == self.seconds) for v in media.LENGTHS])
+
+    def set_length(self, seconds):
+        self.seconds = seconds
+        self.remember_setting("llm_music_len", seconds)
+        self.sync()
+
     def pick_speech(self):
-        drop_menu(self.speech_btn, [(("✓ " if v == self.speech else "") + name,
-                                     lambda v=v: self.set_speech(v))
-                                    for v, name in ((.85, "Медленнее"), (1.0, "Обычный темп"),
-                                                    (1.15, "Бодрее"), (1.3, "Быстро"))])
+        lens.drop(self.speech_btn, [(name, lambda v=v: self.set_speech(v), v == self.speech)
+                                    for v, name in ((.5, "Очень медленно"), (.7, "Медленно"),
+                                                    (.9, "Чуть медленнее"), (1.0, "Обычный темп"),
+                                                    (1.2, "Бодрее"), (1.3, "Быстро"),
+                                                    (1.5, "Очень быстро"))])
 
     def pick_voice(self):
         count = (media.find(self.picked["voice"]) or {}).get("voices", 1)
-        drop_menu(self.who_btn, [(("✓ " if i == self.voice_no else "") + f"Голос {i + 1}",
-                                  lambda i=i: self.set_voice(i)) for i in range(count)])
+        lens.drop(self.who_btn, [(self.voice_name(i), lambda i=i: self.set_voice(i),
+                                  i == self.voice_no) for i in range(count)])
+
+    def voice_name(self, number):
+        return voices.name(number) if self.picked.get("voice") == "supertonic" \
+            else f"Голос {number + 1}"
 
     def set_voice(self, number):
         self.voice_no = number
-        self.remember_setting("llm_voice_no", number)
+        if not self.persona.keep("voice", number):
+            self.remember_setting("llm_voice_no", number)
         self.sync()
 
     def sample(self):
@@ -700,8 +1137,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
         self.box.say("Образец принят. Клонируй голос только с согласия человека")
 
+    def set_emotion(self, number):
+        self.emotion = number
+        if not self.persona.keep("mood", number):
+            self.remember_setting("llm_emotion", number)
+
     def set_speech(self, value):
         self.speech = value
+        if not self.persona.keep("speed", value):
+            self.remember_setting("llm_speech", value)
         self.sync()
 
     # --- модели ----------------------------------------------------------------------
@@ -735,8 +1179,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                          line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
                          facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
-                         works=({"image": "Картинки", "video": "Видео", "voice": "Голос"}[kind],),
-                         rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False))
+                         works=({"image": "Картинки", "video": "Видео", "voice": "Голос",
+                                "music": "Музыка"}[kind],),
+                         rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
+                         adult=m.get("adult", False))
                     for m in media.KINDS[kind]]
         rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
@@ -745,8 +1191,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      facts=(f"Вес ≈ {size_text(m['gb'])}",
                             f"Память от {catalog.memory_for(m['gb'])} ГБ"),
                      works=("Текст", "Код"),
-                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES[m["key"]])),
-                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW)
+                     # у модели из свежего списка оценок нет: выдумывать их не будем
+                     rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
+                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
                 for m in catalog.models()]
         for key, name in self.ready_models():
             if key.startswith("file:"):
@@ -761,7 +1208,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         own = key.startswith("file:")
         have = bool(self.models.path(key))
         busy = self.loading == key
-        return dict(have=have, busy=busy, partial=0 if own else self.models.partial(key),
+        retired = catalog.retired(key)
+        mark = shelf.GONE if retired else self.shelf["state"].get(key, "")
+        news = ""
+        if mark == shelf.GONE:
+            news = "Больше не скачать с сервера" + (": скачанная работает, не удаляй её." if have else ".")
+            other = catalog.find((retired or {}).get("successor", "")) \
+                or media.find((retired or {}).get("successor", ""))
+            if other:
+                news += f" Замена: {other['name']}."
+            news += " " + (retired or {}).get("note", "")
+        elif mark == shelf.UPDATE and have:
+            news = "Вышла новая сборка: старая работает, пока не обновишь."
+        else:
+            mark = ""
+        return dict(have=have, busy=busy, mark=mark, news=news.strip(),
+                    partial=0 if own else self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=self.chosen(media.kind_of(key) or "text") == key,
                     fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)])
@@ -774,6 +1236,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def offer_models(self):
         """Первый заход без моделей: список открывается сам, а Esc уводит из инструмента."""
+        if self.quiet:
+            return
         self.open_models("text")
         self.offered = True
 
@@ -796,25 +1260,48 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         kind = self.mode_kind()
         self.chip.set(names[kind] or f"{lens.KIND_TITLES[kind]}: скачать модель")
         self.shape_btn.setVisible(self.mode in ("image", "video"))
-        self.shape_btn.setText(f"Формат {self.shape} ▾")
+        self.shape_btn.setText(f"Формат {self.shape}")
         voice = media.find(self.picked["voice"]) or {}
         count = voice.get("voices", 1)
-        self.voice_no = min(self.voice_no, count - 1)
+        item = self.persona.book.active
+        self.voice_no = min(item["voice"] if item else self.voice_no, count - 1)
         self.who_btn.setVisible(self.mode == "voice" and count > 1)
-        self.who_btn.setText(f"Голос {self.voice_no + 1} ▾")
+        self.who_btn.setText(self.voice_name(self.voice_no))
         # у клона темп не настраивается: он берётся из образца
         self.speech_btn.setVisible(self.mode == "voice" and voice.get("engine") != "clone")
-        self.speech_btn.setText(f"Темп ×{self.speech:g} ▾")
+        self.speech_btn.setText(f"Темп ×{self.speech:g}")
+        self.length_btn.setVisible(self.mode == "music")
+        self.length_btn.setText(f"Длина {length_text(self.seconds)}")
         self.input.setPlaceholderText(HINTS[self.mode])
         self.role_btn.setVisible(self.mode in ("auto", "text"))
-        self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]) + " ▾")
+        self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]))
         self.think_btn.set(on=self.think)
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
-        self.send_btn.set("stop" if self.reply.running else "send")
-        self.send_btn.setToolTip("Стоп" if self.reply.running else "Отправить (Enter)")
+        self.send_face()
         self.show_files()
+        self.persona.refresh()
         self.place_parts()
         self.panel.sync()
+
+    def can_call(self):
+        """Поле пустое и ничего не приложено: на кнопке отправки «Созвон»."""
+        return not (self.reply.running or self.ears.listening or self.input.toPlainText().strip()
+                    or self.attached or self.loose or self.paths)
+
+    def send_face(self):
+        if not hasattr(self, "ears"):
+            return
+        icon = "stop" if self.reply.running else "call" if self.can_call() else "send"
+        tip = {"stop": "Стоп", "call": "Созвон: поговорить голосом", "send": "Отправить (Enter)"}[icon]
+        self.send_btn.set(icon)
+        self.send_btn.setToolTip(tip)
+        self.send_btn.setAccessibleName(tip)
+
+    def open_call(self):
+        self.reader.stop()
+        if self.call is None:
+            self.call = CallView(self)
+        self.call.begin()
 
     def show_files(self):
         shown = getattr(self, "shown_files", None)
@@ -833,10 +1320,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def act(self, key):
         if self.loading == key:
             return self.work.cancel()
-        if self.models.path(key):
+        mark = self.state(key)["mark"]
+        if self.models.path(key) and not (mark == shelf.UPDATE and self.peeking_update(key)):
             self.choose(key)
             self.panel.hide()
             return self.input.setFocus()
+        if mark == shelf.GONE:
+            return self.box.say("Этой модели на сервере больше нет")
         if self.work.running:
             return self.box.say("Сначала дождись конца другой загрузки")
         model = catalog.find(key) or media.find(key)
@@ -851,7 +1341,52 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.panel.build()
         self.sync()
 
+    def peeking_update(self, key):
+        return self.updating == key
+
+    def update_model(self, key):
+        """Скачать свежую сборку поверх; пока качается, файлы подменяются по одному."""
+        if self.reply.running:
+            return self.box.say("Модель сейчас может работать: дождись ответа")
+        if self.server.model and self.server.model.startswith(str(self.models.place(key))):
+            self.server.cool()
+            self.server.stop()
+        self.updating = key
+        self.act(key)
+        self.updating = ""
+
+    # --- вести с серверов -------------------------------------------------------------
+    def check_models(self, asked=False):
+        if self.watch.running or self.loading:
+            return
+        if not asked and not shelf.due(self.models.folder):
+            return
+        self.asked_check = asked
+        models = self.models
+        self.watch.start(lambda progress, cancelled: shelf.check(models, progress, cancelled))
+        self.panel.sync()
+
+    def checked_models(self, result, error, stopped):
+        if result:
+            self.shelf = result
+            if result["state"].get(self.loading) == shelf.UPDATE:
+                self.shelf["state"].pop(self.loading)
+        if self.asked_check and (error or not result or not result["reached"]):
+            self.box.say("Серверы не отвечают: проверь интернет")
+        elif self.asked_check:
+            marks = list(result["state"].values())
+            self.box.say("Модели проверены" + (", есть вести: смотри метки" if marks else
+                                               ", всё на месте"))
+        if self.panel.isVisible():
+            self.panel.build()
+
+    def checked_line(self):
+        return "Проверяю…" if self.watch.running else shelf.ago(self.shelf["checked"])
+
     def on_progress(self, share, caption):
+        waiting = self.after_download
+        if waiting and waiting[0] == self.loading and isValid(waiting[1].card):
+            waiting[1].card.downloading(share, caption)
         self.stage = caption
         self.panel.sync()
 
@@ -860,9 +1395,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.problem = "Не получилось: " + error if error else ""
         self.status_line.setText(self.problem)
         if result:
+            if self.shelf["state"].get(key) == shelf.UPDATE:  # только что обновили
+                self.shelf["state"].pop(key)
+                shelf.write(self.models.folder, {k: self.shelf[k] for k in ("checked", "list", "state")})
             self.choose(key)
             name = (catalog.find(key) or media.find(key))["name"]
             self.box.say(f"{name} скачана")
+        waiting, self.after_download = self.after_download, None
+        if waiting and waiting[0] == key and isValid(waiting[1].card):
+            if result:
+                self.hint_ready(waiting[1], waiting[2], key)
+            else:
+                waiting[1].card.stopped()
         if self.panel.isVisible():
             self.panel.build()
         if error:
@@ -870,13 +1414,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def remove_model(self, key):
+        warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
+            if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
         answer = QMessageBox.question(self.window(), "LOVI AI",
-                                      "Удалить файлы этой модели с диска?")
+                                      "Удалить файлы этой модели с диска?" + warning)
         if answer != QMessageBox.Yes:
             return
         if self.server.model and self.server.model.startswith(str(self.models.place(key))):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
+            self.server.cool()
             self.server.stop()
         if self.reply.running and self.job and self.job["model"] == key:
             return self.box.say("Модель сейчас работает")
@@ -930,9 +1477,28 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.set_role("own")
 
     def system_prompt(self):
+        """Роль, а поверх неё выбранная персона и память о человеке."""
         if self.role == "own":
-            return self.box.host.settings.get("llm_role_text", "") or ROLES[0][2]
-        return next((r[2] for r in ROLES if r[0] == self.role), ROLES[0][2])
+            role = self.box.host.settings.get("llm_role_text", "") or ROLES[0][2]
+        else:
+            role = next((r[2] for r in ROLES if r[0] == self.role), ROLES[0][2])
+        return "\n\n".join(t for t in (role, self.persona.instructions()) if t)
+
+    def echo(self, said, reply, meet=False):
+        """Реплика и ответ без модели: «запомни…» и вопросы знакомства."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = "Знакомство" if meet else (said or reply).splitlines()[0][:60]
+        extra = {"meet": True} if meet else {}
+        if said:
+            self.chat["messages"].append({"role": "user", "content": said, "shown": said, **extra})
+            self.place(Message("user", said))
+        self.chat["messages"].append({"role": "assistant", "content": reply, "thought": "", **extra})
+        self.place(Message("assistant", reply))
+        self.stick = True
+        self.save_chats()
+        self.show_history()
 
     def set_role(self, key):
         self.role = key
@@ -946,6 +1512,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def unload(self):
         if not self.reply.running:
+            self.server.cool()
             self.server.stop()
             self.sync()
 
@@ -988,9 +1555,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return {"id": uuid.uuid4().hex, "title": "Новый разговор", "messages": []}
 
     def save_chats(self):
+        history.stamp(self.chat)
         if self.chat["messages"] and self.chat not in self.chats:
             self.chats.insert(0, self.chat)
-        del self.chats[40:]
+        history.trim(self.chats)
         try:
             appstore._write("llm_chats.json", self.chats)
         except OSError:
@@ -1008,21 +1576,41 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.box.say("Дождись ответа или нажми «Стоп»")
         self.chat = chat
         self.show_chat()
+        if getattr(self.drawer, "over", False) and self.history_btn.on:
+            self.toggle_history()  # панель лежит поверх разговора: выбрал — убираем
 
     def delete_chat(self, chat):
         if self.reply.running and chat is self.chat:
-            return
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        at, was = self.chats.index(chat), chat is self.chat
         self.chats.remove(chat)
-        if chat is self.chat:
+        self.toast.show_for(chat["title"], lambda: self.restore_chat(chat, at, was))
+        if was:
             self.chat = self.fresh_chat()
         self.save_chats()
         if self.reply.running:  # ответ ещё пишется: ленту не пересобираем
             return self.show_history()
         self.show_chat()
 
-    def chat_menu(self, anchor, chat):
-        drop_menu(anchor, [("Открыть", lambda: self.open_chat(chat)),
-                           ("Удалить разговор", lambda: self.delete_chat(chat))])
+    def restore_chat(self, chat, at, was):
+        self.chats.insert(at, chat)
+        if was and not self.chat["messages"] and not self.reply.running:
+            self.chat = chat
+        self.save_chats()
+        if self.reply.running:
+            return self.show_history()
+        self.show_chat()
+
+    def rename_chat(self, chat, name):
+        if name:
+            chat["title"] = name
+            self.save_chats()
+        QTimer.singleShot(0, self, self.show_history)
+
+    def pin_chat(self, chat):
+        chat["pin"] = not chat.get("pin")
+        self.save_chats()
+        self.show_history()
 
     def clean(self, layout):
         while layout.count():
@@ -1032,19 +1620,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 widget.deleteLater()
 
     def show_history(self):
-        self.clean(self.history)
-        for chat in self.chats:
-            item = button(chat["title"], "tabon" if chat is self.chat else "tab",
-                          lambda chat=chat: self.open_chat(chat))
-            item.setStyleSheet("text-align: left;")
-            item.setFixedWidth(196)
-            item.setToolTip("Правая кнопка — удалить")
-            item.setContextMenuPolicy(Qt.CustomContextMenu)
-            item.customContextMenuRequested.connect(
-                lambda _, item=item, chat=chat: self.chat_menu(item, chat))
-            self.history.addWidget(item)
+        self.drawer.fill(self.chats, self.chat)
 
     def show_chat(self):
+        self.reader.stop()
+        if self.editing and self.editing[0] != self.chat["id"]:
+            self.cancel_edit()
         self.clean(self.feed)
         for message in self.chat["messages"]:
             self.place(Message(message["role"], message.get("shown", message["content"]),
@@ -1060,6 +1641,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def place(self, message):
         """Свои реплики справа, ответы слева."""
+        message.equip(self)
         if message.role == "user":
             message.setMaximumWidth(430)
             message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
@@ -1070,6 +1652,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.feed.addWidget(message)
         return message
 
+    def warm_up(self):
+        """Человек печатает вопрос: модель грузим сразу, чтобы потом не ждать."""
+        text = self.input.toPlainText().strip()
+        if (not text or not self.isVisible() or not self.model or self.reply.running
+                or self.work.running or self.mode not in ("auto", "text")
+                or intent(text, self.mode)[0] != "text"
+                or skills.understand(text, self.paths + self.loose)):
+            return
+        path = self.models.path(self.model)
+        if path:
+            self.server.warm(path)
+            self.idle.start(IDLE * 1000)
+
     def scrolled(self, value):
         self.stick = value >= self.scroll.verticalScrollBar().maximum() - 24
 
@@ -1077,35 +1672,268 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.stick:
             self.scroll.verticalScrollBar().setValue(high)
 
+    # --- заготовки «/», вставка, правка своих сообщений --------------------------------
+    def slash_show(self):
+        self.slash.show_for(self.input.toPlainText())
+        if not self.slash.isHidden():
+            at = self.dock.mapTo(self.stack, self.dock.rect().topLeft())
+            self.slash.setFixedWidth(min(520, self.dock.width()))
+            self.slash.move(at.x(), max(0, at.y() - self.slash.height() - 8))
+            self.slash.raise_()
+
+    def slash_chosen(self, name, text):
+        if name in (slash.ADD, slash.DROP):
+            self.input.clear()
+            return self.slash_add() if name == slash.ADD else self.slash_drop()
+        self.type_in(text)
+
+    def slash_add(self):
+        name, ok = QInputDialog.getText(self.window(), "Своя заготовка", "Имя без «/»:")
+        if not ok or not name.strip():
+            return
+        text, ok = QInputDialog.getMultiLineText(self.window(), "Своя заготовка",
+                                                 "Что подставлять в поле:")
+        if ok:
+            try:
+                self.box.say("Готово: набери /" + slash.save(name, text))
+            except (OSError, ValueError) as error:
+                self.box.say(f"Не сохранил: {error}")
+
+    def slash_drop(self):
+        names = [name for name, _ in slash.mine()]
+        name, ok = QInputDialog.getItem(self.window(), "Убрать заготовку", "Какую:", names, 0,
+                                        False)
+        if ok and name:
+            slash.remove(name)
+
+    def type_in(self, text):
+        self.input.setPlainText(text)
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    def pasted(self, mime):
+        """Ctrl+V: файлы и картинка из буфера становятся вложением. True — забрали."""
+        paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
+        paths = [p for p in paths if os.path.isfile(p)]
+        if not paths and mime.hasImage() and not mime.hasText():
+            image = QImage(mime.imageData())
+            if image.isNull():
+                return False
+            try:
+                folder = os.path.join(self.out_folder(), "Вставленное")
+                os.makedirs(folder, exist_ok=True)
+            except OSError:
+                self.box.say("Не получилось сохранить картинку из буфера")
+                return True
+            path = os.path.join(folder, f"вставка-{time.strftime('%Y%m%d-%H%M%S')}-"
+                                        f"{uuid.uuid4().hex[:4]}.png")
+            if not image.save(path, "PNG"):
+                self.box.say("Не получилось сохранить картинку из буфера")
+                return True
+            paths = [path]
+            self.status_line.setText("Картинку модель не видит, но инструменты с ней работают.")
+        if not paths:
+            return False
+        self.add(paths)
+        return True
+
+    def own_index(self, widget):
+        """Номер сообщения в разговоре по его пузырю."""
+        shown = (self.feed.itemAt(i).widget() for i in range(self.feed.count()))
+        mine = [w for w in shown if isinstance(w, Message) and w.role == "user"]
+        said = [i for i, m in enumerate(self.chat["messages"]) if m["role"] == "user"]
+        if widget not in mine or len(mine) != len(said):
+            return None
+        return said[mine.index(widget)]
+
+    def edit(self, widget):
+        """Вернуть своё сообщение в поле. Разговор режется только при отправке."""
+        if self.reply.running:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return False
+        at = self.own_index(widget)
+        if at is None or self.chat["messages"][at].get("meet"):
+            self.box.say("Это сообщение изменить нельзя")
+            return False
+        message = self.chat["messages"][at]
+        paths = message.get("paths", [])
+        if not all(map(os.path.isfile, paths)):
+            self.box.say("Файл из этого сообщения удалён или перемещён")
+            return False
+        self.detach()
+        if paths:
+            self.add(paths)
+        self.editing = (self.chat["id"], at)
+        self.type_in(message.get("shown", message["content"]))
+        self.status_line.setText("Правишь сообщение: оно и всё после него заменятся. "
+                                 "Esc — отменить.")
+        return True
+
+    def ask_again(self, widget):
+        if self.edit(widget):
+            self.send()
+
+    def cancel_edit(self):
+        self.editing = None
+        self.input.clear()
+        self.detach()
+        self.status_line.setText("")
+
+    def rewind(self, question):
+        """Отправка исправленного: убрать старое сообщение и всё после него."""
+        editing, self.editing = self.editing, None
+        if not editing or editing[0] != self.chat["id"] or not (question or self.attached):
+            return
+        del self.chat["messages"][editing[1]:]
+        recap.forget(self.chat, editing[1])
+        self.show_chat()
+
     def eventFilter(self, watched, event):
+        if watched is self.input and event.type() == QEvent.KeyPress \
+                and not event.modifiers() & Qt.ShiftModifier and self.slash.key(event.key()):
+            return True
         if watched is self.input and event.type() == QEvent.KeyPress \
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter) \
                 and not event.modifiers() & Qt.ShiftModifier:
-            if not self.reply.running:
+            if self.ears.listening:
+                self.listen()
+            elif not self.reply.running:
                 self.send()
             return True
         return super().eventFilter(watched, event)
 
+    # --- диктовка ---------------------------------------------------------------------
+    def listen(self):
+        """Кнопка микрофона: начать, а повторно — закончить (или прервать скачивание модели)."""
+        if self.ears.listening:
+            self.status_line.setText("Дочитываю…")
+            return self.ears.stop()
+        if self.fetching.running:
+            return self.fetching.cancel()
+        if self.ears.busy:
+            return
+        if not self.models.path(hear.KEY):
+            answer = QMessageBox.question(
+                self.window(), "LOVI AI",
+                f"Для диктовки нужна модель распознавания речи: русский, казахский, английский.\n"
+                f"Скачать один раз, около {hear.SIZE}? Дальше всё работает без интернета.")
+            if answer != QMessageBox.Yes:
+                return
+            return self.fetching.start(
+                lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
+        ears.allowed(self, self.start_listening)
+
+    def start_listening(self, granted):
+        self.reader.stop()
+        if not granted:
+            return self.status_line.setText("Нет доступа к микрофону: разреши его в настройках.")
+        self.panel.hide()
+        self.forget_ears.stop()
+        self.status_line.setText("Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена")
+        self.hearing(True)
+        self.sky.begin("" if self.ears.recognizer else "Слушаю, модель просыпается…")
+        self.ears.start(os.path.dirname(self.models.path(hear.KEY)))
+
+    def hearing(self, on):
+        self.mic_btn.set(on=on)
+        self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
+        self.chip.setVisible(not on)
+        self.persona.refresh()
+        if on:
+            self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
+                                 self.center.y() + self.dock.y() - 4)
+
+    def heard(self, text, error):
+        self.ears.close_microphone()
+        self.hearing(False)
+        self.sky.end()
+        self.status_line.setText(error or ("" if text else "Ничего не расслышал, попробуй ещё раз"))
+        meeting = self.persona.meeting
+        if text and meeting and meeting.way == "voice" \
+                and self.persona.meeting_chat == self.chat["id"]:
+            self.forget_ears.start()
+            return self.persona.answer(text)  # голосовое уходит сразу
+        if text:
+            before = self.input.toPlainText().rstrip()
+            self.use_idea(self.mode, f"{before} {text}".strip())
+            self.input.setFocus()
+        self.forget_ears.start()
+
+    def stop_hearing(self):
+        self.ears.cancel()
+        self.hearing(False)
+        self.sky.end()
+        self.status_line.setText("")
+        self.forget_ears.start()
+
+    def fetched(self, _result, error, stopped):
+        self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
+
+    def hideEvent(self, event):
+        if hasattr(self, "reader"):  # прячут и во время сборки страницы
+            self.reader.stop()
+            self.slash.hide()
+        ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
+        call = getattr(self, "call", None)
+        if not event.spontaneous() and call is not None and call.isVisible():
+            call.finish()
+        if not event.spontaneous() and ears_ and ears_.listening:
+            self.stop_hearing()
+        super().hideEvent(event)
+
     def press_send(self):
+        if self.ears.listening:
+            return self.listen()
         if self.reply.running:
             self.reply.cancel()
+        elif self.can_call():
+            self.open_call()
         else:
             self.send()
 
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        self.reader.stop()
+        self.persona.noting.cancel()  # новое сообщение важнее разбора старого
+        self.rewind(question)
+        if not files and self.persona.take(question):
+            return
+        if self.mode in ("auto", "text") and self.wants_words(question, files):
+            return
         if not question and not self.attached:
             if self.loose:
                 self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
                                          "«сожми», «конвертируй в mp3»…")
             return
         self.panel.hide()
-        if question and self.mode in ("auto", "text") and self.role in HANDS:
-            steps = skills.understand(question, files or self.earlier_files())
+        document = docs.wanted(question, bool(files)) \
+            if question and self.mode in ("auto", "text") else None
+        if document and document[1]:
+            if self.last_answer():
+                return self.save_answer(question, document[0])
+            if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
+                document = None
+        link = web.wanted(question) if not files and not document \
+            and self.mode in ("auto", "text") else ""
+        if link and web.is_video(link):
+            self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
+                                     "«расшифруй кратко».")
+            return
+        if question and not document and not link and self.mode in ("auto", "text") \
+                and self.role in HANDS:
+            # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
+            # загрузки или QR следующая ссылка переставала пониматься
+            known = files or ([] if skills.URL.search(question) else self.earlier_files())
+            steps = skills.understand(question, known)
+            wish = self.wants_notes(question, files, known, steps)
+            if wish:
+                return self.notes_here(question, *wish)
             if steps:
                 return self.run_steps(question, steps)
-        if not files:
+        if not files and not document and not link:
             kind, wanted = intent(question, self.mode)
             if kind != "text":
                 return self.create(kind, wanted, question)
@@ -1113,8 +1941,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
             return self.open_models("text")
+        if not files and not document and self.role in HANDS and question not in self.hinted \
+                and re.search(modelhint.CODE, question, re.I) \
+                and not any(m.get("media", {}).get("ask") == "model" for m in self.chat["messages"]):
+            advice = modelhint.code(self.model, lambda key: bool(self.models.path(key)), self.ram)
+            if advice:
+                return self.suggest(advice, question)
         names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
         files = "  ".join("📎 " + name for name in names)
+        if link:
+            files = "🔗 " + link.split("//", 1)[-1].split("/", 1)[0]
         content = question
         if self.attached:
             content = "\n\n".join(f"Файл «{name}»:\n{text}" for name, text in self.attached) \
@@ -1124,12 +1960,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = (question or names[0]).splitlines()[0][:22]
+            self.chat["title"] = (question or names[0]).splitlines()[0][:60]
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
+        if link:
+            message["web"] = True
         tools = None
-        if self.role in HANDS and (self.loose or skills.URL.search(question)
-                                   or ACTIONISH.search(question)):
+        # прочитана чужая страница — инструменты модели в этом разговоре не даём
+        read_web = link or any(m.get("web") for m in self.chat["messages"])
+        if not document and not read_web and self.role in HANDS \
+                and (self.loose or skills.URL.search(question) or ACTIONISH.search(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
@@ -1137,19 +1977,51 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.attached, self.paths, self.loose = [], [], []
         self.answer = self.place(Message("assistant"))
         self.answer.live()
+        self.feed.setAlignment(self.answer, Qt.AlignLeft)
+        if not (self.server.alive and self.server.model == path):
+            self.answer.wait.say(LOADING)
         self.buffer = ["", ""]
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
+        memo = guides.context(question, lambda key: bool(self.models.path(key)))
+        if memo:
+            system += "\n\n" + memo
         if self.role in HANDS:
             system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
-        history = [{"role": "system", "content": system}] + [
-            {"role": m["role"], "content": m["content"]} for m in self.chat["messages"]]
+        if document:
+            system += docs.instruction(document[0])
+        elif self.role in TABLE_ROLES:
+            system += "\n\n" + TABLES
+        self.document = (document[0], question) if document else None
+        chat = self.chat
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
+            server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
+            if link:
+                progress(.9, "Читаю страницу")
+                self.online = True
+                try:
+                    title, page_text = web.read(link)
+                finally:
+                    self.online = False
+                message["content"] = web.message(link, title, page_text,
+                                                 question.replace(link, "").strip() or "Перескажи.")
+                if cancelled():
+                    raise Cancelled()
+            upto = recap.cut(chat)
+            if upto:
+                progress(.9, "Сжимаю начало разговора в конспект")
+                recap.keep(chat, upto, server.chat(recap.request(chat, upto), False,
+                                                   lambda *_: None, cancelled, temperature=.2)[0])
+                if cancelled():
+                    raise Cancelled()
             progress(1.0, "Читаю вопрос")
+            note = recap.note(chat)
+            history = [{"role": "system", "content": system + ("\n\n" + note if note else "")}] \
+                + spoken(chat["messages"][recap.start(chat):])
             if tools:
                 result = server.chat(history, think, emit, cancelled, tools=tools)
             else:
@@ -1165,6 +2037,42 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("")
         self.sync()
 
+    # --- документы из разговора -------------------------------------------------------
+    def last_answer(self):
+        """Прошлый ответ словами. Пусто, если последним делом был файл или плашка."""
+        for message in reversed(self.chat["messages"]):
+            if message["role"] == "assistant":
+                made = message.get("media")
+                if not made:
+                    return message["content"]
+                if made.get("title") not in docs.TITLES.values():  # свой документ пропускаем
+                    return ""
+        return ""
+
+    def save_answer(self, question, fmt):
+        """«Сохрани это в Word»: берём прошлый ответ, модель не нужна."""
+        text = self.last_answer()
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.make_document(text, fmt, question)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def make_document(self, text, fmt, question):
+        made = {"kind": "tool", "title": docs.TITLES[fmt], "state": "done", "files": [], "notes": []}
+        try:
+            made["files"] = [docs.write(text, fmt, str(self.out_folder()), question)]
+            note = "(сделал файл " + os.path.basename(made["files"][0]) + ")"
+            stats.track("tool.llm")
+        except (OSError, ValueError) as error:
+            made.update(state="fail", error=f"Файл не получился: {error}")
+            note = "(файл не получился)"
+        self.chat["messages"].append({"role": "assistant", "media": made, "content": note})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+
     # --- инструменты LOVI из разговора -------------------------------------------------
     def earlier_files(self):
         """Последнее, с чем работали в этом разговоре: «а теперь сожми его»."""
@@ -1177,7 +2085,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return found
         return []
 
-    def run_steps(self, question, steps, asked=True):
+    def run_steps(self, question, steps, asked=True, using=None):
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
@@ -1185,12 +2093,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             attached = self.paths + self.loose
         else:
             attached = self.chat["messages"][-1].get("paths", [])
+        if using is not None:  # файлы, для которых спрашивала плашка
+            attached = using
         earlier = self.earlier_files()
         if asked:
             if not self.chat["messages"]:
                 self.clean(self.feed)
                 self.feed.setAlignment(Qt.AlignTop)
-                self.chat["title"] = question.splitlines()[0][:22]
+                self.chat["title"] = question.splitlines()[0][:60]
             names = "  ".join("📎 " + os.path.basename(p) for p in attached)
             self.chat["messages"].append({"role": "user", "content": question, "shown": question,
                                           "files": names, "paths": attached})
@@ -1202,6 +2112,30 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if key in skills.SKILLS or key == "open_tool"]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
+                 for key, args in steps]
+        steps = [step for step, mine in zip(steps, phone) if not mine]
+        if any(phone) and not steps:
+            return self.bridge_here(attached or earlier)
+        if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
+            photos = skills.inputs("erase_object", (attached, earlier))
+            if photos:
+                return self.erase_here(photos[0], str(steps[0][1].get("what") or ""))
+        if len(steps) == 1 and steps[0][0] == "analyze_audio" \
+                and not steps[0][1].get("chosen"):
+            sound = self.notes_files(skills.inputs("analyze_audio", (attached, earlier)))
+            if sound:
+                said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                             if m["role"] == "user"), "")
+                pick = notesjob.asked(said) or notesjob.asked("разбор трека")
+                return self.add_note_step("task", pick, sound[0])
+        ask = self.wants_choice(steps)
+        if ask:
+            return self.offer(ask, steps[0][1])
+        found = self.wants_form(steps, (attached, earlier))
+        if found:
+            return self.offer("form", steps[0][1], form=found[0], tool=steps[0][0], files=found[1],
+                              phone=any(phone))
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -1225,7 +2159,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.open_place(args, attached or earlier)
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
                    "notes": made["notes"]}
-        self.task = {"made": made, "began": time.monotonic()}
+        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone),
+                     "web": any(key == "download" for key, _ in steps)}
         self.idle.stop()
 
         def job(progress, cancelled):
@@ -1253,6 +2188,547 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.save_chats()
         self.show_history()
         self.sync()
+
+    # --- плашка выбора ----------------------------------------------------------------
+    def wants_choice(self, steps):
+        """Что спросить плашкой: "download", "qr" или "" — настройки уже сказаны словами."""
+        if len(steps) != 1:
+            return ""
+        key, args = steps[0]
+        said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                     if m["role"] == "user"), "").lower()
+        if key == "download":
+            url = str(args.get("url", ""))
+            if loader.playlist_of(url) or loader.channel_of(url):
+                return "" if args.get("pick") else "list"
+            if args.get("what") == "subs" and not args.get("lang"):
+                return "subs"
+        if (key == "download" and args.get("what", "video") == "video" and not args.get("height")
+                and not args.get("quality")
+                and not re.search(r"\b(mp4|mkv|webm|mov)\b|лучш|максимальн", said)):
+            return "download"
+        if key == "make_qr" and not args.get("style") \
+                and not any(args.get(name) for name in qrwords.OPTION) \
+                and str(args.get("text") or (args.get("items") or [""])[0]).strip():
+            # адрес из поиска вырезаем: слово внутри ссылки — это не просьба о стиле
+            words = re.sub(r"https?://\S+", " ", said)
+            for pattern, style in ((r"строг", "strict"), (r"фирменн", "brand"),
+                                   (r"креатив", "creative")):
+                if re.search(pattern, words):
+                    args["style"] = style
+                    return ""
+            return "qr"
+        return ""
+
+    def wants_form(self, steps, pools):
+        """(описание плашки, файлы), если настройки инструмента не названы."""
+        if len(steps) != 1 or steps[0][0] not in skills.SKILLS:
+            return None
+        key, args = steps[0]
+        if args.pop("chosen", False):
+            return None
+        files = skills.inputs(key, pools) if skills.SKILLS[key].need_files else []
+        said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
+                     if m["role"] == "user"), "")
+        found = forms.form(key, args, files, said)
+        return (found, files) if found else None
+
+    def bridge_here(self, files):
+        made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
+        names = ", ".join(map(os.path.basename, made["files"]))
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(открыт «Мост» с телефоном в чате. {names})"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def erase_here(self, path, what=""):
+        made = {"kind": "erase", "files": [path], "what": what[:60]}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": "(жду, пока закрасят лишнее кистью на фото)"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    # --- расшифровка записи в текст ------------------------------------------------
+    def wants_words(self, question, attached):
+        """Приложили запись и ждут текст (или просят расшифровать прошлую)."""
+        pick = words.wanted(question)
+        if not pick or skills.URL.search(question):
+            return False
+        asked = words.ASKED.search(question) or words.SUBS.search(question) \
+            and words.ORDER.search(question)
+        if not (attached or question and asked):
+            return False
+        sound = self.notes_files(attached or self.earlier_files())
+        if not sound or not self.role in HANDS:
+            return False
+        self.words_here(question, pick, sound[0])
+        return True
+
+    def words_here(self, question, pick, path):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        absent = words.missing(self.models, pick["language"])
+        if absent and QMessageBox.question(
+                self.window(), "LOVI AI",
+                "Чтобы расшифровать запись, нужно один раз скачать модели распознавания речи: "
+                f"{' и '.join(words.SIZES[key] for key in absent)}. Скачать?") != QMessageBox.Yes:
+            return
+        model = self.models.path(self.model) if self.model else None
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = (question or os.path.basename(path)).splitlines()[0][:60]
+        attached = self.paths + self.loose
+        names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+        self.chat["messages"].append({"role": "user", "content": question or "Расшифруй запись",
+                                      "shown": question, "files": names, "paths": attached})
+        self.place(Message("user", question, "", names))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        tool = {"kind": "tool", "state": "run", "files": [], "notes": [], "title": "Расшифровка"}
+        self.answer = self.place(Message("assistant", made=tool, page=self))
+        self.stick = True
+        self.idle.stop()
+        if pick.get("subs"):
+            tool["title"] = "Субтитры"
+        self.task = {"made": tool, "began": time.monotonic(), "phone": False, "words": path,
+                     "pick": pick}
+        store, server = self.models, self.server
+        out = str(self.out_folder()) if pick.get("mux") else ""
+
+        def job(progress, cancelled):
+            for key in absent:
+                store.download(key, lambda share, line: progress(share, f"Скачиваю модель · {line}"),
+                               cancelled)
+            result = words.transcribe(path, store, pick["language"], progress, cancelled)
+            short, notes = "", []
+            if pick["proof"] or pick["brief"]:
+                if not model:
+                    notes.append("Корректуру и пересказ делает языковая модель, её пока нет.")
+                else:
+                    progress(.0, "Бужу модель")
+                    server.await_warm(model, progress, cancelled)
+                    server.start(model, progress, cancelled)
+
+                    def ask(rule, value):
+                        return server.chat([{"role": "system", "content": rule},
+                                            {"role": "user", "content": value}],
+                                           False, lambda *_: None, cancelled, temperature=.1)[0]
+
+                    if pick["proof"]:
+                        result = words.proofread(result, ask, progress, cancelled)
+                    if pick["brief"]:
+                        short = words.brief(result, ask, progress, cancelled)
+            if pick.get("mux"):
+                if path.lower().endswith(convert.VIDEO_TYPES):
+                    progress(.95, "Вшиваю субтитры в видео")
+                    result["video"] = words.mux(path, words.subtitles(result), out)
+                else:
+                    notes.append("Это звук без картинки: вшивать некуда, сделал только файл.")
+            return result, short, notes
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def words_done(self, task, data, error, stopped):
+        tool, path = task["made"], task["words"]
+        self.status_line.setText("")
+        subs = task.get("pick", {}).get("subs")
+        if not error and not stopped:
+            result, short, notes = data
+            text = words.subtitles(result) if subs else words.plain(result)
+            try:
+                stem = os.path.splitext(os.path.basename(path))[0]
+                target = str(convert.free_path(str(self.out_folder()),
+                                               stem if subs else f"{stem} — текст",
+                                               "srt" if subs else "txt"))
+                with open(target, "w", encoding="utf-8-sig") as file:
+                    file.write(text)
+                tool["files"], tool["notes"] = [target], notes
+                if result.get("video"):
+                    tool["files"].append(result["video"])
+            except OSError as problem:
+                error = f"Файл не записался: {problem}"
+        seconds = time.monotonic() - task["began"]
+        tool["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
+        self.task_end(tool, "stop" if stopped else "fail" if error else "done", error)
+        if error or stopped:
+            return
+        stats.track("tool.llm")
+        said = f"**Кратко**\n\n{short}\n\n**Полный текст**\n\n{text}" if short else text
+        if subs:
+            blocks = text.strip().split("\n\n")
+            said = f"Субтитры готовы, реплик: {len(blocks)}. Начало:\n\n" \
+                + "\n".join("- " + " ".join(b.split("\n")[2:]) for b in blocks[:4])
+        self.chat["messages"].append({"role": "assistant", "content": said})
+        self.place(Message("assistant", said))
+        self.save_chats()
+        self.sync()
+
+    # --- ноты и разбор: плашки по шагам ------------------------------------------------
+    def notes_home(self):
+        """Те же сохранённые разборы, что у «Анализа звука»."""
+        return os.path.join(str(appstore.data_dir()), "analysis")
+
+    def notes_cache(self):
+        return os.path.join(self.notes_home(), "chat")
+
+    def notes_files(self, files):
+        return [p for p in files if p.lower().endswith(notesjob.MEDIA) and os.path.isfile(p)]
+
+    def wants_notes(self, question, attached, known, steps):
+        """(выбор, файлы), если просят ноты или разбор записи. Иначе None."""
+        if any(key != "analyze_audio" for key, _ in steps):
+            return None
+        pick, sound = notesjob.asked(question), self.notes_files(known)
+        if not pick or not sound:
+            return None
+        if not attached and not re.search(
+                r"(сдела|напиши|дай|покажи|разбери|проанализируй|определи|сними|собери|выпиши)",
+                question, re.I):
+            return None  # вопрос о прошлом результате: пусть отвечает модель
+        return pick, sound
+
+    def notes_here(self, question, pick, files):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        attached = self.paths + self.loose
+        names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      "files": names, "paths": attached})
+        self.place(Message("user", question, "", names))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        self.add_note_step("task", pick, files[0])
+
+    def add_note(self, made, content):
+        self.chat["messages"].append({"role": "assistant", "media": made, "content": content})
+        message = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+        return message
+
+    def add_note_step(self, step, pick, path):
+        made = {"kind": "notes", "step": step, "pick": dict(pick), "src": path, "files": [path],
+                "chosen": ""}
+        return self.add_note(made, "(жду выбора в плашке про ноты и разбор)")
+
+    def hear_start(self, path):
+        """Прослушать начало в фоне: рояль это или нет. Подсказка, а не приговор."""
+        work = Work(self)
+        chat = self.chat
+
+        def done(piano, error, stopped):
+            work.deleteLater()
+            if error or stopped:
+                piano = False
+            for message in chat["messages"]:
+                made = message.get("media") or {}
+                if made.get("kind") == "notes" and made.get("src") == path \
+                        and made.get("step") != "result" and made["pick"].get("piano") is None:
+                    made["pick"]["piano"] = bool(piano)
+                    if made["step"] != "full":  # там нейросеть уже выбрана человеком
+                        made["pick"]["net"] = "piano" if piano else "fast"
+            self.save_chats()
+            if chat is not self.chat:
+                return
+            for index in range(self.feed.count()):
+                card = getattr(self.feed.itemAt(index).widget(), "card", None)
+                if isinstance(card, notescard.StepCard) and card.made.get("src") == path:
+                    card.say()
+
+        work.finished.connect(done)
+        work.start(lambda progress, cancelled: notesjob.listen_start(path))
+
+    def listen_notes(self, message, made):
+        card = message.card
+        if made["step"] == "result":
+            card.followed.connect(lambda key: self.notes_follow(made, key))
+            card.opened.connect(lambda what: self.notes_open(made, what))
+            return
+        card.chosen.connect(lambda args: self.notes_picked(message, made, args["key"]))
+        if made["step"] == "task" and made["pick"].get("piano") is None \
+                and os.path.isfile(made["src"]):
+            self.hear_start(made["src"])
+
+    def notes_picked(self, message, made, key):
+        """Выбрали: плашка уходит, на её место встаёт следующая (как у загрузки)."""
+        if self.reply.running:
+            message.card.unlock()
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.drop(message, made)
+        step, pick = made["step"], dict(made["pick"])
+        if step == "level":
+            pick["level"] = int(key)
+        elif step == "full":
+            pick["full"] = key == "full"
+        else:
+            pick[step] = key
+        if step == "task" and key == "minus":
+            return self.notes_minus(made["src"])
+        after = notesjob.next_step(step, pick)
+        if after:
+            return self.add_note_step(after, pick, made["src"])
+        self.notes_run(pick, made["src"])
+
+    def notes_minus(self, path):
+        self.run_steps("", [("remove_voice", {"chosen": True})], asked=False, using=[path])
+
+    def notes_follow(self, made, key):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        pick, path = dict(made["pick"]), made["src"]
+        said = dict(notescard.follow_ups(pick)).get(key, "")
+        self.chat["messages"].append({"role": "user", "content": said, "shown": said})
+        self.place(Message("user", said))
+        if key == "minus":
+            return self.notes_minus(path)
+        if key == "write":
+            pick["task"] = "notes"
+            return self.add_note_step("level", pick, path)
+        if key == "simpler":
+            pick["level"] = 1
+        elif key == "down":
+            pick["shift"] -= 2
+        elif key == "chords":
+            pick["task"] = "chords"
+        elif key == "relisten":
+            pick["net"] = "fast" if pick["net"] == "piano" else "piano"
+        self.notes_run(pick, path)
+
+    def notes_open(self, made, what):
+        if what == "analysis":
+            return self.open_place({"tool": "analysis"}, [made["src"]])
+        if os.path.isfile(what):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(what))
+
+    def notes_run(self, pick, path):
+        """Долгая часть идёт обычной плашкой работы, потом на её месте карточка результата."""
+        tool = {"kind": "tool", "state": "run", "files": [], "notes": [],
+                "title": {"notes": "Пишу ноты", "midi": "Собираю MIDI",
+                          "chords": "Слушаю аккорды"}.get(pick["task"], "Разбираю трек")}
+        self.answer = self.place(Message("assistant", made=tool, page=self))
+        self.stick = True
+        self.status_line.setText(notesjob.ready(pick))
+        if not os.path.isfile(path):
+            return self.task_end(tool, "fail", error="Файл переместили или удалили.")
+        if notesjob.needs_ears(pick) and pick["net"] == "piano" and self.server.alive:
+            self.server.stop()  # нейросети рояля нужна память
+        self.task = {"made": tool, "began": time.monotonic(), "phone": False,
+                     "notes": (dict(pick), path)}
+        self.idle.stop()
+        home, cache = self.notes_home(), self.notes_cache()
+        title, artist = scoreview.split_name(path)
+
+        def job(progress, cancelled):
+            data = notesjob.work(path, home, pick, progress, cancelled)
+            score = data["score"]
+            if score is not None:
+                data["midi"] = notesjob.midi(score)
+                if pick["task"] != "midi":
+                    progress(.93, "Раскладываю ноты по листам")
+                    level = dict(notesjob.LEVELS)[pick["level"]]
+                    data["options"] = engrave.Options(
+                        title=title, subtitle=" · ".join(x for x in (artist, level) if x))
+                    data["pages"] = engrave.layout(musicxml.write(score), data["options"])
+                    data["wav"] = notesjob.sound(
+                        score, cache, lambda v: progress(.94 + .05 * v, "Настраиваю рояль"),
+                        cancelled)
+            return data
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def notes_files_out(self, pick, path, data):
+        """Сложить PDF, MIDI и тексты в «LOVI AI», первый лист — картинкой для карточки."""
+        folder, cache = str(self.out_folder()), self.notes_cache()
+        stem, name = os.path.splitext(os.path.basename(path))[0], os.path.basename(path)
+        task, result, out = pick["task"], data["result"], {}
+        if pick["shift"]:
+            stem += f" ({pick['shift']:+d})"
+
+        def write(key, label, ext, content):
+            target = convert.free_path(folder, f"{stem} — {label}", ext)
+            with open(target, "wb") as file:
+                file.write(content if isinstance(content, bytes) else content.encode("utf-8"))
+            out[key] = str(target)
+
+        if data.get("pages"):
+            pages, options = data["pages"], data["options"]
+            target = str(convert.free_path(folder, f"{stem} — ноты", "pdf"))
+            engrave.pdf(target, [(pages, options)])
+            out["pdf"], out["wav"] = target, data["wav"]
+            os.makedirs(cache, exist_ok=True)
+            png = os.path.splitext(data["wav"])[0] + ".png"
+            scoreview.picture(pages[0], 0, len(pages), options, 940, 1.0).save(png, "PNG")
+            out["png"] = png
+        if data.get("midi"):
+            write("midi", "ноты", "mid", data["midi"])
+        if task == "chords":
+            write("txt", "аккорды", "txt", analysis_model.sheet(result, name))
+        elif task in ("info", "all"):
+            write("txt", "разбор", "txt", analysis_model.report(result, name))
+        return out
+
+    def notes_done(self, task, data, error, stopped):
+        tool, (pick, path) = task["made"], task["notes"]
+        self.status_line.setText("")
+        if not error and not stopped:
+            try:
+                out = self.notes_files_out(pick, path, data)
+                info = notesjob.summary(data["result"])
+            except (OSError, ValueError) as problem:
+                error = f"Файлы не записались: {problem}"
+        if error or stopped:
+            return self.task_end(tool, "stop" if stopped else "fail", error)
+        stats.track("tool.llm")
+        if self.answer:
+            self.feed.removeWidget(self.answer)
+            self.answer.hide()
+            self.answer.deleteLater()
+            self.answer = None
+        made = {"kind": "notes", "step": "result", "pick": pick, "src": path, "files": [path],
+                "info": info, "out": out}
+        self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
+
+    def listen_erase(self, message, made):
+        message.card.chosen.connect(lambda mask: self.erased(message, made, mask))
+
+    def erased(self, message, made, mask):
+        if self.reply.running:
+            message.card.setEnabled(True)
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.drop(message, made)
+        self.run_steps("", [("erase_object", {"mask": mask})], asked=False, using=made["files"])
+
+    def drop(self, message, made):
+        self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
+        self.feed.removeWidget(message)
+        message.hide()
+        message.deleteLater()
+
+    def offer(self, ask, args, **extra):
+        made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": "(жду выбора настроек в плашке)"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    # --- подсказка, какую нейросеть взять ------------------------------------------
+    def suggest(self, hint, question):
+        """Просьба остаётся в разговоре, под ней плашка; выбрали — выполняем просьбу."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.offer("model", {}, hint=hint, question=question)
+
+    def listen_hint(self, message, made):
+        message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
+
+    def hint_picked(self, message, made, key):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if self.models.path(key):
+            return self.hint_ready(message, made, key)
+        self.after_download = (key, message, made)
+        self.act(key)  # та же загрузка, что в списке моделей
+        if self.loading != key:
+            self.after_download = None
+
+    def hint_ready(self, message, made, key):
+        self.choose(key)
+        question = made["question"]
+        self.hinted.add(question)
+        messages = self.chat["messages"]
+        for i, item in enumerate(messages):
+            if item.get("media") is made and i and messages[i - 1].get("shown") == question:
+                asked = messages.pop(i - 1)  # просьбу сейчас отправим заново
+                for n in range(self.feed.count()):
+                    widget = self.feed.itemAt(n).widget()
+                    if widget is message and n:
+                        before = self.feed.itemAt(n - 1).widget()
+                        self.feed.removeWidget(before)
+                        before.hide()
+                        before.deleteLater()
+                        break
+                del asked
+                break
+        self.drop(message, made)
+        self.input.setPlainText(question)
+        self.send()
+
+    def listen_card(self, message, made):
+        card = message.card
+        card.chosen.connect(lambda args: self.picked_choice(message, made, args))
+        if made["ask"] not in ("download", "list", "subs"):
+            return
+        if made.get("info"):  # уже смотрели: второй раз по сети не ходим
+            return card.describe(made["info"])
+        url, settings = str(made["args"].get("url", "")), dict(self.box.host.settings)
+        work = Work(self)  # владелец — страница: плашку могут убрать раньше, чем придёт ответ
+
+        def done(info, error, stopped):
+            work.deleteLater()
+            wanted = "playlist" if made["ask"] == "list" else "video"
+            if info and info.get("kind") == wanted:
+                made["info"] = slim(info)
+                self.save_chats()
+            if not isValid(card):
+                return
+            if error or not info:
+                card.fail(error)
+            elif info.get("kind") != wanted:
+                card.fail("Это не одно видео: скачаю всё, что есть по ссылке" if wanted == "video"
+                          else "Не вижу здесь списка роликов")
+            else:
+                card.describe(made["info"])
+
+        work.finished.connect(done)
+        work.start(lambda progress, cancelled: healer.probe(url, settings))
+
+    def picked_choice(self, message, made, args):
+        """Выбрали: плашка уходит, на её месте обычная работа инструмента."""
+        if self.reply.running:
+            message.card.setEnabled(True)
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.drop(message, made)
+        if made["ask"] == "qr":
+            return self.run_steps("", [("make_qr", args)], asked=False)
+        if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
+            key = made["tool"]
+            filled = dict(forms.apply(key, made["args"], args), chosen=True)
+            steps = [(key, filled)] + ([("to_phone", {})] if made.get("phone") else [])
+            return self.run_steps("", steps, asked=False, using=made["files"])
+        if args.get("what") != "subs":
+            args.setdefault("quality", "best")  # разобрать не вышло — качаем как есть
+        self.run_steps("", [("download", args)], asked=False)
 
     def open_place(self, args, files):
         key, host = args.get("tool"), self.box.host
@@ -1286,14 +2762,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
-    def task_done(self, error, stopped):
+    def task_done(self, error, stopped, result=None):
         task, self.task = self.task, None
         made = task["made"]
+        if task.get("words"):
+            self.words_done(task, result, error, stopped)
+            return self.idle.start(IDLE * 1000)
+        if task.get("notes"):
+            self.notes_done(task, result, error, stopped)
+            return self.idle.start(IDLE * 1000)
         seconds = time.monotonic() - task["began"]
         made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
         if not stopped and not error:
             stats.track("tool.llm")
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
+        if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
+            self.bridge_here(made["files"])
         self.idle.start(IDLE * 1000)
 
     # --- картинка, видео, голос --------------------------------------------------------
@@ -1313,16 +2797,29 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not wanted:
             self.status_line.setText("Напиши, что сделать: после команды нужно описание.")
             return
+        if kind != "voice" and media.forbidden(wanted):
+            self.status_line.setText(media.FORBIDDEN)
+            return
         self.sync()
         model = self.picked[kind]
-        problem = "" if kind == "voice" else media.engine_problem()
+        problem = "" if kind == "voice" else \
+            media.music_problem() if kind == "music" else media.engine_problem()
         if problem:
             self.status_line.setText("Не получится: " + problem)
             return
+        installed = lambda key: bool(self.models.path(key))
+        if kind == "voice" and media.KAZAKH.search(wanted) and model != "issai" \
+                and question not in self.hinted:
+            if installed("issai"):
+                model = "issai"  # казахский текст читаем казахским голосом
+            else:
+                return self.suggest(modelhint.kazakh(installed), question)
         if not model or not self.models.path(model):
-            self.status_line.setText("Сначала скачай модель.")
-            return self.open_models(kind)
-        suffix = {"image": ".png", "video": ".mp4", "voice": ".wav"}[kind]
+            if kind in ("voice", "music"):
+                self.status_line.setText("Сначала скачай модель.")
+                return self.open_models(kind)
+            return self.suggest(modelhint.pictures(kind, installed, self.ram), question)
+        suffix = {"image": ".png", "video": ".mp4", "voice": ".wav", "music": ".wav"}[kind]
         name = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
         try:
             folder = self.out_folder()
@@ -1335,12 +2832,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("Сначала выбери образец голоса (кнопка в списке моделей).")
             return self.open_models(kind)
         output = os.path.join(folder, name + suffix)
-        preview = os.path.join(folder, f".{name}-preview.png") if kind != "voice" else ""
+        preview = os.path.join(folder, f".{name}-preview.png") if kind in ("image", "video") else ""
         made = {"kind": kind, "model": model, "prompt": wanted, "shape": self.shape, "path": ""}
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = wanted.splitlines()[0][:22]
+            self.chat["title"] = wanted.splitlines()[0][:60]
         self.chat["messages"].append({"role": "user", "content": question, "shown": question})
         self.place(Message("user", question))
         self.input.clear()
@@ -1351,9 +2848,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.idle.stop()
         models, server, speed, shape = self.models, self.server, self.speech, self.shape
 
-        who = self.voice_no
+        who, seconds = self.voice_no, self.seconds
 
         def work(progress, cancelled):
+            if clone or kind != "voice":
+                server.cool()  # память нужна этой модели
             if clone:
                 server.stop()
                 media.speak_clone(models, model, wanted, sample, output, progress, cancelled)
@@ -1363,6 +2862,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                   sid=who)
                 return {"path": output}
             server.stop()  # языковая модель освобождает память
+            if kind == "music":
+                media.make_music(models, model, wanted, seconds, output, progress, cancelled)
+                return {"path": output}
             run = media.make_picture if kind == "image" else media.make_video
             path = run(models, model, wanted, shape, output, preview, progress, cancelled)
             return {"path": path, "poster": poster(path) if kind == "video" else ""}
@@ -1406,7 +2908,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if result:
             made = {key: job[key] for key in ("kind", "model", "prompt", "shape")}
             made.update(result)
-            word = {"image": "картинку", "video": "видео", "voice": "озвучку"}[made["kind"]]
+            word = {"image": "картинку", "video": "видео", "voice": "озвучку",
+                    "music": "музыку"}[made["kind"]]
             self.chat["messages"].append({"role": "assistant", "media": made,
                                           "content": f"(сделал {word}: {made['prompt'][:300]})"})
             self.answer.finished(made)
@@ -1434,6 +2937,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     self.answer.canvas.progress(share)
             return
         if self.reply.running and not any(self.buffer):
+            if self.answer and self.answer.wait:
+                return self.answer.wait.say(caption)
             self.status_line.setText(caption + "…")
 
     def on_piece(self, thought, text):
@@ -1454,7 +2959,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def reply_done(self, result, error, stopped):
         self.flush.stop()
         if self.task:
-            return self.task_done(error, stopped)
+            return self.task_done(error, stopped, result)
         if self.job:
             return self.made_done(result, error, stopped)
         text, thought = self.buffer
@@ -1480,6 +2985,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.input.setPlainText(question.get("shown", ""))
             self.show_chat()
         self.answer = None
+        if text and not error and not stopped:
+            asked = next((m for m in reversed(self.chat["messages"]) if m["role"] == "user"), None)
+            if asked and not asked.get("files") and not asked.get("meet"):
+                self.persona.reflect(asked.get("shown", ""))
+        document, self.document = self.document, None
+        if document and text.strip() and not error and not stopped:
+            self.make_document(text, *document)
         self.status_line.setText("Не получилось: " + error if error else
                                  "Остановил" if stopped else "")
         self.save_chats()
@@ -1495,6 +3007,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return bool(self.chat["messages"])
 
     def escape(self):
+        if self.call is not None and self.call.isVisible():
+            self.call.finish()
+            return True
+        if not self.slash.isHidden():
+            self.slash.hide()
+            return True
+        if self.persona.escape():
+            return True
+        if self.editing:
+            self.cancel_edit()
+            return True
+        if self.ears.listening:
+            self.stop_hearing()
+            return True
         if self.panel.isVisible():
             self.panel.hide()
             if not self.offered:
@@ -1505,8 +3031,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return False
 
     def shutdown(self):
+        self.reader.stop()
+        self.persona.shutdown()
+        if self.call is not None:
+            self.call.finish()
+        self.ears.cancel()
+        self.fetching.cancel()
         self.work.cancel()
         self.reply.cancel()
+        self.server.cool()
         self.server.stop()
         for work in (self.work, self.reply):
             if work.thread:

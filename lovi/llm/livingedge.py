@@ -1,0 +1,207 @@
+"""«Живая кромка»: по краю панели бежит луч цвета модели, а в верхнюю кромку вписано,
+кто сейчас работает и ходит ли он в интернет. Смена названия — через размытие."""
+import math
+import time
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontMetricsF, QPainter, QPen,
+                           QPixmap)
+from PySide6.QtWidgets import QWidget
+
+from ..parts import font
+from ..widgets import T
+
+SIDE, TOP = 10, 14       # поля вокруг панели под свечение и подпись
+IDLE, BUSY = 7.0, 1.8    # секунд на круг луча
+MORPH = .55              # секунд на смену названия
+COLOURS = {"image": "#8B5CF6", "video": "#2F8CFF", "voice": "#11A37F", "music": "#E8458B"}
+NET = "#2F8CFF"
+
+
+def tinted(colour, alpha=1.0):
+    tone = QColor(colour or T["ac"])
+    tone.setAlphaF(alpha)
+    return tone
+
+
+class LivingEdge(QWidget):
+    """state() → (название, что делает, вид модели, занята, в интернете)."""
+
+    def __init__(self, dock, state):
+        super().__init__(dock.parentWidget())
+        self.dock, self.state = dock, state
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.now, self.was = None, None
+        self.changed = 0.0
+        self.angle, self.last, self.net = 0.0, time.monotonic(), 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(40)
+        self.clock.timeout.connect(self.tick)
+        dock.installEventFilter(self)
+        self.place()
+        self.refresh()
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide):
+            self.place()
+        return False
+
+    def place(self):
+        self.setGeometry(self.dock.geometry().adjusted(-SIDE, -TOP, SIDE, SIDE))
+        self.setVisible(not self.dock.isHidden())
+        self.raise_()
+
+    def showEvent(self, event):
+        self.last = time.monotonic()
+        self.clock.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
+
+    def refresh(self):
+        fresh = self.state()
+        if fresh != self.now:
+            if self.now is None or fresh[:2] != self.now[:2]:
+                self.was, self.changed = self.now, time.monotonic()
+            self.now = fresh
+            self.setAccessibleName(" ".join(filter(None, (
+                fresh[0], fresh[1], "в интернете" if fresh[4] else ""))))
+
+    def tick(self):
+        stamp = time.monotonic()
+        gap, self.last = min(.2, stamp - self.last), stamp
+        self.refresh()
+        busy, web = self.now[3], self.now[4]
+        self.angle = (self.angle - 360 * gap / (BUSY if busy else IDLE)) % 360
+        self.net += ((1.0 if web else 0.0) - self.net) * min(1.0, gap * 7)
+        self.update()
+
+    # --- краски ---------------------------------------------------------------
+    def colour(self, kind):
+        return COLOURS.get(kind) or T["ac"]
+
+    def beam(self, p, rect, radius):
+        _, _, kind, busy, _ = self.now
+        main = self.colour(kind)
+        sweep = QConicalGradient(rect.center(), self.angle)
+        clear = tinted(main, 0)
+        sweep.setColorAt(0, clear)
+        sweep.setColorAt(.30, tinted(main, 1.0 if busy else .7))
+        sweep.setColorAt(.52, clear)
+        if self.net > .02:  # второй, синий луч: пошёл в интернет
+            sweep.setColorAt(.66, tinted(NET, 0))
+            sweep.setColorAt(.80, tinted(NET, self.net))
+            sweep.setColorAt(.94, tinted(NET, 0))
+        sweep.setColorAt(1, clear)
+        p.setBrush(Qt.NoBrush)
+        breathe = .8 + .2 * math.sin(time.monotonic() * (5 if busy else 1.6))
+        for width, alpha in ((12, .05), (7, .10), (4, .18)):
+            p.setOpacity(alpha * breathe * (1.6 if busy else 1.0))
+            p.setPen(QPen(QBrush(sweep), width))
+            p.drawRoundedRect(rect, radius, radius)
+        p.setOpacity(1.0)
+        p.setPen(QPen(QBrush(sweep), 1.8))
+        p.drawRoundedRect(rect, radius, radius)
+
+    def words(self, state) -> QPixmap:
+        name, verb = state[0], state[1]
+        bold, thin = font(11), font(11, False)
+        first = QFontMetricsF(bold).horizontalAdvance(name)
+        second = QFontMetricsF(thin).horizontalAdvance(verb) + 6 if verb else 0
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap(math.ceil((first + second + 2) * ratio), math.ceil(20 * ratio))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setFont(bold)
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(0, 0, first + 2, 20), Qt.AlignLeft | Qt.AlignVCenter, name)
+        if verb:
+            p.setFont(thin)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(first + 6, 0, second, 20), Qt.AlignLeft | Qt.AlignVCenter, verb)
+        p.end()
+        return pix
+
+    @staticmethod
+    def blurred(p, pix, x, y, blur, opacity):
+        """Размытие как у Apple: уменьшить и растянуть обратно."""
+        if opacity <= 0:
+            return
+        wide = pix.width() / pix.devicePixelRatio()
+        high = pix.height() / pix.devicePixelRatio()
+        if blur > .02:
+            share = 1 + 7 * blur
+            pix = pix.scaled(max(1, round(pix.width() / share)), max(1, round(pix.height() / share)),
+                             Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        p.setOpacity(opacity)
+        p.drawPixmap(QRectF(x, y, wide, high), pix, QRectF(pix.rect()))
+        p.setOpacity(1.0)
+
+    def plate(self, p, rect):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+
+    def label(self, p):
+        t = min(1.0, (time.monotonic() - self.changed) / MORPH)
+        ease = 1 - (1 - t) ** 3
+        new = self.words(self.now)
+        wide = new.width() / new.devicePixelRatio()
+        old = self.words(self.was) if self.was and t < 1 else None
+        if old is not None:
+            before = old.width() / old.devicePixelRatio()
+            wide = before + (wide - before) * ease
+        main = self.colour(self.now[2])
+        plate = QRectF(SIDE + 24, TOP - 11, wide + 31, 22)
+        self.plate(p, plate)
+        centre = QPointF(plate.x() + 12, plate.center().y())
+        p.setPen(Qt.NoPen)
+        p.setBrush(tinted(main))
+        p.drawEllipse(centre, 4.5, 4.5)
+        if self.now[3]:  # занята: вокруг точки бежит дуга
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(tinted(main), 1.5, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(QRectF(centre.x() - 8, centre.y() - 8, 16, 16),
+                      round(self.angle * 2 * 16), 110 * 16)
+        p.save()
+        p.setClipRect(plate)
+        x, y = plate.x() + 22, plate.y() + 1
+        if old is not None:
+            self.blurred(p, old, x, y - 10 * ease, ease, 1 - ease)
+        self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease)
+        p.restore()
+        if self.net > .02:
+            self.online(p, plate.right() + 6)
+
+    def online(self, p, left):
+        text = "В интернете"
+        bold = font(11)
+        wide = QFontMetricsF(bold).horizontalAdvance(text) + 32
+        plate = QRectF(left - 8 * (1 - self.net), TOP - 11, wide, 22)
+        p.setOpacity(self.net)
+        self.plate(p, plate)
+        centre = QPointF(plate.x() + 12, plate.center().y())
+        p.setPen(QPen(QColor(NET), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(centre, 5.5, 5.5)
+        spin = abs(math.cos(time.monotonic() * 2.2))  # глобус вращается
+        p.drawEllipse(centre, 5.5 * spin, 5.5)
+        p.drawLine(centre - QPointF(5.5, 0), centre + QPointF(5.5, 0))
+        p.setFont(bold)
+        p.setPen(QColor(NET))
+        p.drawText(plate.adjusted(22, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, text)
+        p.setOpacity(1.0)
+
+    def paintEvent(self, _):
+        if self.now is None:
+            return
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        rect = QRectF(SIDE, TOP, self.dock.width(), self.dock.height())
+        self.beam(p, rect.adjusted(.5, .5, -.5, -.5), self.dock.radius)
+        self.label(p)

@@ -3,6 +3,7 @@ import html
 import math
 import os
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -22,7 +23,7 @@ from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
 from . import caught
-from . import terms
+from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
 from .catcher import SIZE, Catcher
@@ -47,19 +48,27 @@ from .toolbox import Toolbox
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
+from . import prefs
+from .llm import store as llm_store
 from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
 from .taskdock import TaskDock
+from .switch import Slide, Switch
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
-from .passes import About, LoginFoot, LoginHead, PassGrid
 from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
-from .rail import GearButton, RailSettings, Sun
+from . import account
+from .account import later as account_later, session as account_session
+from .account.api import online as account_online
+from .account.gate import PassGate
+from .account.page import AccountPage
+from .loginsheet import LoginPill, LoginSheet
+from .rail import GearButton
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
@@ -344,10 +353,6 @@ class CatchCover:
             self.window.fill_drawer()
 
 
-def catch_note(on):
-    return "Ловлю" if on else "Не ловлю"
-
-
 def gpu_note(on):
     """Подпись под переключателем ускорения."""
     if not on:
@@ -432,6 +437,10 @@ class Window(QWidget):
         self.compressor.busy.connect(self.show_sections)
         self.tools = Toolbox(self)
         self.island = Island(self)
+        self.island.retired = True  # вместо капсулы снизу — переключатель в шапке
+        self.switch = Switch(self)
+        self.switch.picked.connect(self.switch_to)
+        self.switch.hide()
         self.portal = Portal(self, round_path)
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
@@ -458,8 +467,9 @@ class Window(QWidget):
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
         self.reveal = Reveal(self)
         self.build_drawer()
-        self.sheet = RailSettings(self, self.settings_closed)
+        self.sheet = prefs.PrefsWindow(self, self.settings_closed)
         self.build_settings()
+        self.build_logins()
         self.edge = Edge(self)
         self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
         self.grips = make_grips(self)
@@ -664,7 +674,8 @@ class Window(QWidget):
             self.shape_panel()
         self.drawer.setGeometry(self.rect())
         self.sheet.setGeometry(self.rect())
-        self.about.setGeometry(self.sheet.rect())
+        self.logins.setGeometry(self.rect())
+        self.about.setGeometry(self.logins.rect())
         if self.logout_veil:
             self.logout_veil.radius = WINDOW["radius"]
             self.logout_veil.setGeometry(self.rect())
@@ -940,12 +951,51 @@ class Window(QWidget):
         full = self.drops.height() >= 44
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
+        self.sync_logins()
+
+    def sync_switch(self):
+        """Переключатель виден на «домашних» экранах и в чате, внутри инструментов — нет."""
+        page = self.tools.page if self.section == TOOLS else None
+        shown = self.state == "home" and (page is None or page.key == "llm") \
+            and self.home_shown > .01
+        self.switch.move((self.width() - self.switch.width()) // 2, 14)
+        self.switch.select("chat" if page else "tools")
+        self.switch.setVisible(shown)
+        self.sync_logins()
+        if shown:
+            self.switch.raise_()
+            if self.intro:
+                self.intro.raise_()
+            if self.gate:
+                self.gate.raise_()
+
+    def switch_to(self, key):
+        self.skip_intro()
+        chat = self.chat_page() is not None and self.section == TOOLS
+        if self.state != "home" or (key == "chat") == chat:
+            if key == "tools" and self.section == TOOLS and self.tools.deep():
+                self.tools.home()  # повторное нажатие — на верх витрины
+            return
+        self.close_drawer()
+        top = 48
+        picture = self.grab(QRect(0, top, self.width(), self.height() - top))
+        if key == "chat":
+            self.set_section(TOOLS)
+            self.tools.open("llm", start=True)
+        else:
+            self.set_section(TOOLS)
+            if self.tools.deep():
+                self.tools.home()
+        Slide(self, picture, top, 1 if key == "chat" else -1)
+        self.sync_switch()
+        self.switch.raise_()
 
     def sync_page(self):
         """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
         page = self.tools.page if self.section == TOOLS and self.state == "home" else None
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
+        self.sync_switch()
         self.drops.big(full)
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)
@@ -966,7 +1016,7 @@ class Window(QWidget):
                 box.moveLeft(max(room.left(), min(box.left(), room.right() - box.width() + 1)))
                 box.moveTop(max(room.top(), min(box.top(), room.bottom() - box.height() + 1)))
                 self.setGeometry(box)
-        elif self.grown is not None:
+        elif self.grown is not None and not (self.section == TOOLS and self.state == "home"):
             before, self.grown = self.grown, None
             self.setMinimumSize(720, 620)
             self.setGeometry(QRect(self.geometry().topLeft(), before.size()))
@@ -1267,6 +1317,7 @@ class Window(QWidget):
         self.gear_btn.setVisible(visible)
         self.caption.setVisible(visible)
         self.phone_btn.setVisible(visible)
+        self.sync_logins()
         self.sync_catcher()
 
     def build_panel(self):
@@ -2511,8 +2562,11 @@ class Window(QWidget):
                 self.logout_veil.dismiss()
         elif self.about.shown:
             self.about.dismiss()
+        elif self.logins.shown:
+            self.logins.dismiss()
         elif self.sheet.opened:
             self.sheet.set_open(False)
+            self.logins.dismiss()
         elif self.drawer.opened:
             self.close_drawer()
         elif self.peek:
@@ -2660,7 +2714,6 @@ class Window(QWidget):
     # --- скриншот из буфера -----------------------------------------------
     def show_catch(self, switch, on):
         """Тумблер в настройках повторяет то, что выбрано в меню значка."""
-        switch.set_note(catch_note(on))
         if switch.isChecked() != on:
             switch.blockSignals(True)
             switch.setChecked(on)
@@ -2703,6 +2756,7 @@ class Window(QWidget):
         self.wake()
         self.skip_intro()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.close_drawer()
         self.go_home()
         self.take_files(COMPRESSOR, [path])
@@ -2739,6 +2793,7 @@ class Window(QWidget):
             return
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.phone_page.tuck()
         if self.state != "home":
             self.go_home()
@@ -2804,6 +2859,7 @@ class Window(QWidget):
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         phone = batches.pop(shellmenu.PHONE, None)
         if batches:
             self.phone_page.tuck()
@@ -2828,7 +2884,7 @@ class Window(QWidget):
         self.raise_()
         self.activateWindow()
         if self.state == "home":
-            self.input.setFocus()
+            self.focus_main()
         # открыли окно: заодно смотрим обновление, но не чаще раза в минуту
         if appupdate.enabled() and time.monotonic() - self.release_checked >= 60:
             self.check_release()
@@ -2926,6 +2982,7 @@ class Window(QWidget):
         """Из капли в программу: та же ссылка в обычном окне действий."""
         self.wake()
         self.skip_intro()
+        self.logins.dismiss()
         if self.sheet.opened:
             self.sheet.set_open(False)
         if self.drawer.opened:
@@ -2974,6 +3031,7 @@ class Window(QWidget):
             return self.close_drawer()
         self.skip_intro()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         self.drawer.open()
         self.raise_chrome()
 
@@ -3107,6 +3165,7 @@ class Window(QWidget):
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
+        self.logins.dismiss()
         folder = os.path.join(self.settings["folder"], "С телефона")
         self.phone_page.setGeometry(self.rect())
         self.phone_page.start(folder, [str(p) for p in paths])
@@ -3135,12 +3194,12 @@ class Window(QWidget):
     # --- настройки ------------------------------------------------------
     def open_settings(self):
         self.close_drawer()
-        self.sun.night = float(self.dark_now())
+        self.logins.dismiss()
+        self.refresh_settings()
         self.sheet.set_open(True)
         self.raise_chrome()
 
     def settings_closed(self):
-        self.about.dismiss()
         if self.state == "home":
             self.input.setFocus()
 
@@ -3148,6 +3207,7 @@ class Window(QWidget):
         self.skip_intro()
         if self.sheet.opened:
             self.sheet.set_open(False)
+            self.logins.dismiss()
         else:
             self.open_settings()
 
@@ -3155,6 +3215,11 @@ class Window(QWidget):
     def warm_probe(self):
         if self.isVisible() and not self.missing and not self.updating():
             prober.warm()
+
+    def open_start(self):
+        """Стартовый экран программы — чат LOVI AI; под заставкой он уже на месте."""
+        self.set_section(TOOLS)
+        self.tools.open("llm", start=True)
 
     def play_intro(self):
         self.home_shown = 0.0
@@ -3178,7 +3243,12 @@ class Window(QWidget):
         self.home_to(1)
         self.phrase.show_text(PHRASES[self.phrase_index])
         if not self.gate:
-            self.input.setFocus()
+            self.focus_main()
+
+    def focus_main(self):
+        """Курсор в поле того, что на экране: чата или ссылки."""
+        chat = self.chat_page()
+        (chat.input if chat else self.input).setFocus()
 
     # --- условия при первом запуске ---------------------------------------
     def require_terms(self):
@@ -3186,6 +3256,8 @@ class Window(QWidget):
         if terms.accepted(self.settings):
             return False
         stats.held = True
+        if account.enforced() and not account_session.signed_in():
+            return False  # согласие спросит окно входа в LOVI ID
         self.gate = terms.TermsGate(self)
         self.gate.setGeometry(self.rect())
         self.gate.agreed.connect(self.accept_terms)
@@ -3197,19 +3269,95 @@ class Window(QWidget):
     def accept_terms(self):
         self.set_option("terms", terms.VERSION)
         stats.held = False
+        self.drop_gate()
+        if not self.require_account():
+            self.gates_passed()
+
+    def drop_gate(self):
         gate, self.gate = self.gate, None
         gate.hide()
         gate.deleteLater()
-        self.input.setFocus()
+
+    def gates_passed(self):
+        self.focus_main()
         waiting, self.pending_view = self.pending_view, []
         for section, paths in waiting:
             self.view(paths, section)
+        self.resume_torrents()
         stats.flush_soon()
+
+    # --- LOVI STUDIO ID ----------------------------------------------------
+    def mark_account(self):
+        """Один раз помечает, обновился человек или поставил впервые: от этого отсрочка."""
+        if "id_grace" not in self.settings:
+            self.set_option("id_grace", time.time() if "terms" in self.settings else 0)
+
+    def require_account(self):
+        """Окно входа, если без него нельзя; True, если пришлось показать."""
+        if not account.enforced() or self.gate:
+            return False
+        if account_session.signed_in():
+            account_later.run(self, account_session.sync, self.account_synced)
+            return False
+        self.show_gate("login" if self.settings.get("id_seen") else "reg")
+        return True
+
+    def show_gate(self, mode):
+        if self.gate:
+            return
+        self.sheet.set_open(False)
+        self.logins.dismiss()
+        since = 0 if self.settings.get("id_seen") else self.settings.get("id_grace", 0)
+        self.gate = PassGate(self, mode, bool(self.settings.get("id_grace")) and mode == "reg",
+                             account.grace_left(since), not terms.accepted(self.settings))
+        self.gate.setGeometry(self.rect())
+        self.gate.entered.connect(self.account_entered)
+        self.gate.skipped.connect(self.account_skipped)
+        self.gate.refused.connect(self.really_quit)
+        self.gate.show()
+        self.raise_chrome()
+        self.gate.setFocus()
+
+    def agreed_at_gate(self):
+        if not terms.accepted(self.settings):
+            self.set_option("terms", terms.VERSION)
+        stats.held = False
+
+    def account_entered(self):
+        self.agreed_at_gate()
+        self.set_option("id_seen", True)
+        self.drop_gate()
+        self.gates_passed()
+
+    def account_skipped(self):
+        """Нет сети: пускаем, а когда она вернётся, спросим снова."""
+        self.agreed_at_gate()
+        self.drop_gate()
+        self.gates_passed()
+        QTimer.singleShot(600_000, self.account_recheck)
+
+    def account_recheck(self):
+        def done(online, error):
+            if online and not account_session.signed_in():
+                self.require_account()
+            elif not account_session.signed_in():
+                QTimer.singleShot(600_000, self.account_recheck)
+
+        account_later.run(self, account_online, done)
+
+    def account_synced(self, _, error):
+        if error and error.code == "signed_out":
+            self.require_account()
+
+    def account_left(self):
+        if account.enforced():
+            self.show_gate("login")
 
     # --- рамка окна -------------------------------------------------------
     def raise_chrome(self):
-        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.catcher,
-                       self.update_line):
+        for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.login_pill,
+                       self.catcher,
+                       self.switch, self.update_line):
             widget.raise_()
         if self.peek:
             self.peek.raise_()
@@ -3218,6 +3366,12 @@ class Window(QWidget):
         if not self.phone_page.isHidden():
             self.phone_page.raise_()
             self.caption.raise_()
+        sheet = getattr(self, "sheet", None)
+        if sheet is not None and sheet.opened:  # у настроек своя шапка: сверху только окно
+            sheet.raise_()
+            self.edge.raise_()
+            if hasattr(self, "drops"):
+                self.drops.raise_()
         if self.gate:
             self.gate.raise_()
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
@@ -3262,145 +3416,236 @@ class Window(QWidget):
             self.toggle_max()
 
     def build_settings(self):
-        def row(*items):
+        def row(*items, spacing=8):
             line = QHBoxLayout()
-            line.setSpacing(6)
+            line.setSpacing(spacing)
             for item in items:
                 line.addWidget(item)
             line.addStretch()
             return line
 
-        def note(text):
-            item = label(text, "muted")
-            item.setWordWrap(True)
-            item.setMinimumHeight(18 * (text.count("\n") + 1))
-            return item
+        def pair(*items):
+            holder = QWidget()
+            holder.setLayout(row(*items))
+            holder.layout().setContentsMargins(0, 0, 0, 0)
+            return holder
 
-        page = self.sheet.add_page("palette", "Тема")
-        self.sun = Sun()
-        page.insertWidget(0, self.sun)
-        page.insertSpacing(1, 6)
-        self.theme_pick = Segmented([("light", "Светлая"), ("dark", "Тёмная"), ("system", "Авто")],
-                                    self.settings["theme"], 112, 40, True)
+        sheet = self.sheet
+        page = sheet.add_page("Тема")
+        self.theme_pick = prefs.ThemeTiles(self.settings["theme"])
         self.theme_pick.changed.connect(self.set_theme)
-        page.addLayout(row(self.theme_pick))
-        page.addWidget(note(f"«Авто» повторяет тему {'macOS' if MAC else 'Windows'}."))
+        page.addWidget(self.theme_pick)
+        page.addSpacing(14)
         hue = accent.clean(self.settings.get("hue"))
         self.hue_name = label(accent.name(hue), "accent")
-        title = row(label("Цвет", "head"))
-        title.addWidget(self.hue_name)
-        holder = QWidget()
-        holder.setFixedWidth(336)
-        box = QVBoxLayout(holder)
-        box.setContentsMargins(0, 8, 0, 0)
-        box.setSpacing(6)
-        title.setContentsMargins(4, 0, 4, 0)
-        box.addLayout(title)
-        self.hue_slider = accent.HueSlider(hue)
+        self.hue_slider = accent.HueSlider(hue, 250)
         self.hue_slider.picked.connect(self.hue_picked)
-        box.addWidget(self.hue_slider)
-        page.addWidget(holder)
+        page.addWidget(prefs.Row("drop", "Цвет", self.hue_name, self.hue_slider))
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
         self.hue_timer.setInterval(30)
         self.hue_timer.timeout.connect(self.apply_hue)
-
         if not MAC:
-            head = label("Значки файлов", "head")
-            head.setFixedWidth(336)
-            head.setContentsMargins(4, 0, 4, 0)
-            page.addSpacing(8)
-            page.addLayout(row(head))
             self.icon_row = IconRow(self.icon_tone)
-            page.addLayout(row(self.icon_row))
+            page.addWidget(prefs.Row("file", "Значки файлов",
+                                     "«Программа» и «Система» меняются вместе с темой"))
+            page.addWidget(self.icon_row)
+            page.addSpacing(8)
             self.icon_pick = Segmented([("dark", "Тёмные"), ("light", "Светлые"),
                                         ("app", "Программа"), ("system", "Система")],
-                                       self.settings["file_icons"], 84, 36, True)
+                                       self.settings["file_icons"], 92, 34, True)
             self.icon_pick.changed.connect(self.set_file_icons)
             page.addLayout(row(self.icon_pick))
-            page.addWidget(note("«Программа» и «Система»: значки меняются вместе с темой."))
 
-        page = self.sheet.add_page("folder", "Папка")
-        self.folder_label = Elided(self.settings["folder"], "path")
+        page = sheet.add_page("Папка")
+        page.addWidget(label("Папка загрузок", "muted"))
+        page.addSpacing(4)
+        self.folder_label = Elided(self.settings["folder"], "bigPath")
         page.addWidget(self.folder_label)
-        page.addLayout(row(button("Выбрать…", "go", self.choose_folder),
+        page.addSpacing(12)
+        page.addLayout(row(button("Выбрать папку…", "go", self.choose_folder),
                            button("Открыть", "soft", self.open_folder)))
-        self.folder_note = note("Сюда складываются загрузки.")
+        self.folder_note = label("Сюда складываются загрузки.", "muted")
+        page.addSpacing(6)
         page.addWidget(self.folder_note)
+        page.addSpacing(12)
+        self.llm_path = prefs.PathRow(
+            "box", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
+            "При смене папки модели не переезжают",
+            button("Сменить…", "soft", self.choose_llm_folder),
+            button("Открыть", "soft", lambda: self.reveal_folder(self.llm_path.path.full)))
+        page.addWidget(self.llm_path)
+        tool_models = store.data_dir() / "models"
+        page.addWidget(prefs.PathRow(
+            "tool", "Модели инструментов", str(tool_models), "Фон, звук, апскейл",
+            button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
+        self.disk_label = label("", "muted")
+        page.addWidget(prefs.Row("disk", "Свободно на диске", None, self.disk_label))
 
-        page = self.sheet.add_page("user", "Вход", bare=True)
-        page.setSpacing(10)
-        head = LoginHead()
-        head.why.connect(self.explain_login)
-        page.addWidget(head)
-        self.passes = PassGrid(cookiejar.SITES, self.open_browser)
-        page.addWidget(self.passes)
-        self.login_foot = LoginFoot(self.ask_logout)
-        self.sheet.dock(self.login_foot)
-        self.about = About(self.sheet)
-        self.refresh_login()
+        page = sheet.add_page("LOVI ID")
+        self.id_page = AccountPage()
+        self.id_page.sign_in.connect(lambda: self.show_gate("login"))
+        self.id_page.left.connect(self.account_left)
+        page.addWidget(self.id_page)
 
-        page = self.sheet.add_page("link", "Трей")
-        self.tray_switch = clip.Toggle("Отображать в трее",
-                                       "Скопировал ссылку: LOVI предложит скачать",
-                                       bool(self.settings.get("clip")))
+        page = sheet.add_page("Трей")
+        self.tray_switch = prefs.SwitchRow(
+            "tray", "Отображать в трее", "Крестик прячет окно, выход через значок у часов",
+            bool(self.settings.get("clip")), top=False)
         self.tray_switch.toggled.connect(self.set_catch)
-        page.addWidget(self.tray_switch, 0, Qt.AlignLeft)
-        self.link_switch, self.shot_switch = (
-            clip.Toggle(title, catch_note(self.settings.get(key, True)),
-                        bool(self.settings.get(key, True)), width=212)
-            for key, title in (("links", "Ссылки"), ("shots", "Скриншоты")))
+        page.addWidget(self.tray_switch)
+        self.link_switch = prefs.SwitchRow(
+            "link", "Ловить ссылки", "Скопировал ссылку: LOVI предложит скачать",
+            bool(self.settings.get("links", True)))
+        self.shot_switch = prefs.SwitchRow(
+            "shot", "Ловить скриншоты", "Предложит сохранить или поправить",
+            bool(self.settings.get("shots", True)))
         self.link_switch.toggled.connect(self.set_links)
         self.shot_switch.toggled.connect(self.set_shots)
         for switch in (self.link_switch, self.shot_switch):
             switch.setEnabled(bool(self.settings.get("clip")))
-        pair = row(self.link_switch, self.shot_switch)
-        pair.setSpacing(6)
-        page.addLayout(pair)
+            page.addWidget(switch)
         able = clip.can_autostart()
-        self.auto_switch = clip.Toggle(
-            f"Запускать вместе с {'macOS' if MAC else 'Windows'}",
-            "LOVI откроется сама после входа в систему" if able else
+        self.auto_switch = prefs.SwitchRow(
+            "power", f"Запускать вместе с {'macOS' if MAC else 'Windows'}",
+            "С треем стартует сразу у часов, без окна" if able else
             "Работает только в установленной программе",
             able and bool(self.settings.get("autostart")))
         self.auto_switch.setEnabled(able)
         self.auto_switch.toggled.connect(self.set_autostart)
-        page.addWidget(self.auto_switch, 0, Qt.AlignLeft)
-        self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"))
+        page.addWidget(self.auto_switch)
+        self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"), compact=True)
         self.tray_pick.picked.connect(self.set_tray_icon)
-        page.addWidget(self.tray_pick, 0, Qt.AlignLeft)
-        self.clip_note = note("Пока LOVI в трее, крестик прячет окно. Выход через значок.\n"
-                              "С треем и автозапуском она стартует сразу в трее, без окна.")
+        page.addWidget(prefs.Row("dot", "Значок в трее", None, self.tray_pick))
+        self.clip_note = label("", "muted")
         page.addWidget(self.clip_note)
 
-        page = self.sheet.add_page("refresh", "Свежесть")
-        self.update_btn = button("Обновить загрузчики", "go", self.start_update)
-        page.setSpacing(10)  # раскрытой карточке версии нужно место
-        self.update_label = note(versions())
-        beside = row(self.update_btn)
-        beside.insertWidget(1, self.update_label, 1)
-        beside.insertSpacing(1, 8)
-        page.addLayout(beside)
+        page = sheet.add_page("AI Модели")
+        self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
+                                            self.forget_llm_model)
+        self.models_page.changed.connect(sheet.refresh)
+        page.addWidget(self.models_page)
+
+        page = sheet.add_page("Система")
         self.app_card = VersionCard(__version__)
         self.app_card.clicked.connect(lambda _=False: self.app_button())
         page.addWidget(self.app_card, 0, Qt.AlignLeft)
-        self.heal_switch = clip.Toggle("Самолечение", "Чинит сама",
-                                       bool(self.settings.get("heal")), width=212)
+        page.addSpacing(10)
+        self.update_btn = button("Обновить", "soft", self.start_update)
+        self.update_label = label(versions(), "muted")
+        self.update_label.setWordWrap(True)
+        page.addWidget(prefs.Row("load", "Загрузчики", self.update_label, self.update_btn))
+        self.heal_switch = prefs.SwitchRow("heart", "Самолечение", "Чинит сама",
+                                           bool(self.settings.get("heal")))
         self.heal_switch.toggled.connect(self.set_heal)
-        self.gpu_switch = clip.Toggle("Видеокарта", gpu_note(self.settings.get("gpu")),
-                                      bool(self.settings.get("gpu")), width=212)
+        self.gpu_switch = prefs.SwitchRow("chip", "Видеокарта",
+                                          gpu_note(self.settings.get("gpu")),
+                                          bool(self.settings.get("gpu")))
         self.gpu_switch.setToolTip("Тяжёлые нейросети (голос, фон, ластик, апскейл) считать "
                                    "видеокартой и процессором: берётся то, что быстрее")
         self.gpu_switch.toggled.connect(self.set_gpu)
-        pair = row(self.heal_switch, self.gpu_switch)
-        pair.setSpacing(6)
-        page.addLayout(pair)
-        self.stats_switch = clip.Toggle("Помогать улучшать LOVI Studio", stats_note(stats.enabled()),
-                                        stats.enabled())
+        self.stats_switch = prefs.SwitchRow("stats", "Помогать улучшать LOVI Studio",
+                                            stats_note(stats.enabled()), stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
-        page.addWidget(self.stats_switch, 0, Qt.AlignLeft)
-        self.sheet.resize(self.size())
+        for switch in (self.heal_switch, self.gpu_switch, self.stats_switch):
+            page.addWidget(switch)
+        page.addWidget(prefs.Row("file", "Оферта и конфиденциальность", "И правила использования",
+                                 button("Открыть", "soft", lambda: legal.LegalSheet(self.sheet)),
+                                 top=False))
+
+        sheet.set_status("Тема", lambda: {"light": "Светлая", "dark": "Тёмная",
+                                          "system": "Авто"}.get(self.settings["theme"], ""))
+        sheet.set_status("Папка", lambda: Path(self.settings["folder"]).name)
+        sheet.set_status("LOVI ID", lambda: (account_session.who() or {}).get("name")
+                         or "Не вошёл")
+        sheet.set_status("Трей", lambda: "Включён" if self.settings.get("clip") else "Выключен")
+        sheet.set_status("AI Модели", self.models_page.status)
+        sheet.set_status("Система", lambda: "v" + __version__)
+        sheet.resize(self.size())
+
+    # --- настройки: папки и модели ----------------------------------------
+    def llm_folder(self):
+        return self.settings.get("llm_folder") or ""
+
+    def reveal_folder(self, path):
+        try:
+            Path(path).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return self.folder_note.setText("Папка недоступна")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def llm_page(self):
+        """Открытая LOVI AI, если уже создана."""
+        return next((w for w in self.findChildren(QWidget) if type(w).__name__ == "LlmPage"), None)
+
+    def choose_llm_folder(self):
+        page = self.llm_page()
+        if page and (page.work.running or page.reply.running):
+            return self.folder_note.setText("LOVI AI занята: дождись конца работы")
+        now = str(llm_store.Store(self.llm_folder() or None).folder)
+        folder = QFileDialog.getExistingDirectory(self, "Где хранить модели", now)
+        if folder:
+            self.set_option("llm_folder", folder)
+            self.llm_path.path.set(folder)
+            if page:
+                page.models = llm_store.Store(folder)
+                page.sync()
+
+    def confirm_in_settings(self, heading, lines, yes):
+        prefs.Confirm(self.sheet, heading, lines, yes)
+
+    def forget_llm_model(self, key):
+        """Удалить модель LOVI AI из настроек; строка — почему нельзя."""
+        page = self.llm_page()
+        models = llm_store.Store(self.llm_folder() or None)
+        try:
+            if page:
+                if page.reply.running or page.work.running:
+                    return "LOVI AI занята: дождись конца работы."
+                if page.server.model and page.server.model.startswith(str(models.place(key))):
+                    page.server.cool()
+                    page.server.stop()
+            models.remove(key)
+        except OSError:
+            return "Файл занят: перезапусти программу и удали ещё раз."
+        if page:
+            page.sync()
+        return ""
+
+    def refresh_settings(self):
+        self.id_page.refresh()
+        self.models_page.build()
+        self.llm_path.path.set(str(llm_store.Store(self.llm_folder() or None).folder))
+        try:
+            free = shutil.disk_usage(self.settings["folder"]).free
+            self.disk_label.setText(f"{free / 1e9:.0f} ГБ")
+        except OSError:
+            self.disk_label.setText("неизвестно")
+
+    def build_logins(self):
+        """Входы на площадки живут в «Загрузчике»: капсула в шапке и панель под ней."""
+        self.logins = LoginSheet(self, cookiejar.SITES, self.open_browser, self.ask_logout)
+        self.passes, self.login_foot = self.logins.passes, self.logins.foot
+        self.about = self.logins.about
+        self.login_pill = LoginPill(self)
+        self.login_pill.clicked.connect(lambda _=False: self.open_logins())
+        self.refresh_login()
+
+    def open_logins(self):
+        self.skip_intro()
+        self.close_drawer()
+        self.logins.open()
+        self.caption.raise_()
+        self.drops.raise_()
+
+    def sync_logins(self):
+        """Капсула видна только на самом «Загрузчике»."""
+        if not hasattr(self, "login_pill"):
+            return
+        shown = self.state == "home" and self.section == LOADER and not self.gear_btn.isHidden()
+        self.login_pill.setVisible(shown)
+        self.login_pill.move(self.phone_btn.x() - self.login_pill.width() - 8, 12)
 
     def set_gpu(self, on):
         self.set_option("gpu", bool(on))
@@ -3425,6 +3670,8 @@ class Window(QWidget):
         done = cookiejar.logged_in(cookiejar.load())
         self.passes.set_logged(done)
         self.login_foot.set_logged(done, len(cookiejar.SITES))
+        self.login_pill.set_logged(done, len(cookiejar.SITES))
+        self.sync_logins()
 
     def explain_login(self, source):
         self.about.open(source)
@@ -3534,7 +3781,8 @@ class Window(QWidget):
         QApplication.instance().setStyleSheet(style())
         for widget in self.findChildren(QWidget):
             widget.update()
-        self.sun.set_night(self.dark_now())
+        self.theme_pick.select(self.settings["theme"])
+        self.theme_pick.update()
         self.sync_file_icons()
         self.converter.recolor()
         self.compressor.recolor()
@@ -3560,8 +3808,7 @@ class Window(QWidget):
         self.set_option("theme", mode)
         pick = self.theme_pick
         if pick.isVisible() and was != self.dark_now():  # «Капля» падает из переключателя
-            at = QPoint(int((pick.index + .5) * pick.cell), pick.height() // 2)
-            self.drop_from = QPointF(pick.mapTo(self, at))
+            self.drop_from = QPointF(pick.mapTo(self, pick.pick_point()))
         try:
             self.apply_theme()
         finally:
@@ -3818,6 +4065,7 @@ class Window(QWidget):
                 return
             self.close_drawer()
             self.sheet.set_open(False)
+            self.logins.dismiss()
             event.acceptProposedAction()
             if self.section in (CONVERTER, COMPRESSOR):
                 self.portal.open(self.section)
@@ -3889,6 +4137,7 @@ class Window(QWidget):
             return
         urls = engine.find_urls(" ".join(u.toString() for u in data.urls()) or data.text())
         self.sheet.set_open(False)
+        self.logins.dismiss()
         if urls:
             self.set_section(LOADER)
             self.go_home()
@@ -4099,7 +4348,10 @@ def run():
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
         QShortcut(QKeySequence(QKeySequence.Close), window, activated=window.close)  # Cmd+W
-    asking = window.require_terms()
+    window.mark_account()
+    asking = window.require_terms() or window.require_account()
+    if not wanted:  # открыли файл из системы — стартовый экран не навязываем
+        window.open_start()
     if wanted:
         window.message(message)
 

@@ -61,6 +61,7 @@ class Server:
         self.key = ""
         self.log = None
         self.lock = threading.Lock()
+        self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
         atexit.register(self.stop)
 
     @property
@@ -84,6 +85,42 @@ class Server:
                 self.stop()
             raise Failed("модель не загрузилась" + (f": {reason}" if reason else
                          ". Возможно, не хватило памяти: возьми модель поменьше"))
+
+    def warm(self, model):
+        """Начать загрузку заранее, пока человек ещё печатает вопрос."""
+        if self.alive and self.model == model or self.heat and self.heat[1].is_alive():
+            return
+        flag = threading.Event()
+
+        def job():
+            try:
+                self.start(model, lambda *_: None, flag.is_set)
+            except (Failed, Cancelled, OSError):
+                pass  # тот же сбой покажет обычный запрос
+
+        self.heat = (flag, threading.Thread(target=job, daemon=True), model)
+        self.heat[1].start()
+
+    def cool(self):
+        """Отменить загрузку, начатую заранее: нужна память или другая модель."""
+        heat, self.heat = self.heat, None
+        if heat:
+            heat[0].set()
+            heat[1].join(8)
+
+    def await_warm(self, model, progress, cancelled):
+        """Дождаться загрузки этой модели, начатой заранее; чужую отменить."""
+        heat = self.heat
+        if not heat:
+            return
+        if heat[2] != model:
+            return self.cool()
+        while heat[1].is_alive():
+            if cancelled():
+                self.cool()
+                raise Cancelled()
+            progress(.5, "Загружаю модель в память")
+            heat[1].join(.2)
 
     def _try(self, binary, model, extra, progress, cancelled):
         self.port, self.key = free_port(), secrets.token_hex(24)

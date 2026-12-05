@@ -20,6 +20,7 @@ from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
 from .scoreview import ScoreView, split_name
 from .vocalcard import VocalCard
+from .wordsview import WordsView
 from .deck import Now, Seek
 from .lanes import LEFT, Stats, Timeline, warn
 
@@ -294,6 +295,14 @@ class AnalysisPage(FullPage):
         self.card = VocalCard(self)
         self.vocal_step.connect(self.on_vocal_step)
         self.vocal_done.connect(self.on_vocal_done)
+        self.kind = Segmented([("music", "Разбор музыки"), ("words", "Расшифровка")], "music",
+                              132, 36, True)
+        self.kind.setParent(self)
+        self.kind.changed.connect(self.change_kind)
+        self.words = WordsView(self)
+        self.words.closed.connect(lambda: self.kind.select("music"))
+        self.words_btn = IconButton("file", "Расшифровка", self.open_words, "flat", self)
+        self.group = (self.words_btn, *self.group)
         self.dust, self.beam = StarDust(self), NoteBeam(self)
         self.show_state()
 
@@ -307,6 +316,8 @@ class AnalysisPage(FullPage):
     def status(self):
         if self.note:
             return self.note
+        if self.writing():
+            return "Расшифровка: всё считается на этом компьютере"
         if not (self.path and self.result):
             return "Всё считается на этом компьютере"
         kind = os.path.splitext(self.path)[1][1:].upper()
@@ -346,7 +357,13 @@ class AnalysisPage(FullPage):
     def show_state(self):
         ready = self.result is not None and not self.work.running
         notes = ready and not self.score.isHidden()
-        self.invite.setVisible(not ready)
+        writing = self.writing()
+        self.kind.setVisible(self.result is None)
+        self.words.setVisible(writing)
+        self.words_btn.setVisible(ready and not notes and not writing)
+        self.invite.setVisible(not ready and not writing)
+        ready = ready and not writing
+        notes = notes and not writing
         for item in (self.stats, self.lanes, self.seek_bar, self.clock_text, *self.transport):
             item.setVisible(ready and not notes)
         for item in (self.notes_btn, self.voice_btn, self.another_btn, self.export_btn):
@@ -357,6 +374,8 @@ class AnalysisPage(FullPage):
             self.inspector.hide()
             self.fragment_bar.hide()
         self.move_btn.setVisible(ready and not notes and bool(model.changes(self.result)))
+        if writing:
+            self.words.raise_()
         self.arrange()
         self.update()
 
@@ -364,7 +383,11 @@ class AnalysisPage(FullPage):
         self.show_state()
 
     def layout_page(self, area):
-        self.invite.setGeometry(area)
+        empty = self.result is None
+        under = area.adjusted(0, 48, 0, 0) if empty else area
+        self.kind.move(area.x() + (area.width() - self.kind.width()) // 2, area.y())
+        self.words.setGeometry(under)
+        self.invite.setGeometry(under)
         x, y, w, h = area.x(), area.y(), area.width(), area.height()
         self.stats.setGeometry(x, y, w, Stats.HIGH)
         top = y + Stats.HIGH + 8
@@ -410,17 +433,41 @@ class AnalysisPage(FullPage):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["soft"]))
             p.drawRoundedRect(QRectF(self.group_box), 22, 22)
-        if self.result is not None and not self.work.running and self.score.isHidden():
+        if self.result is not None and not self.work.running and self.score.isHidden() \
+                and not self.writing():
             card(painter(self), self.transport_box, 20)
 
     def retheme(self):
         super().retheme()
+        self.words.retheme()
         self.lanes.redraw()
         self.now.update()
 
     # --- файл и разбор ---------------------------------------------------------------
     def add(self, paths):
-        self.load(paths[0])
+        if self.writing():
+            self.words.load(paths[0])
+        else:
+            self.load(paths[0])
+
+    # --- расшифровка -----------------------------------------------------------------
+    def writing(self):
+        """Открыта «Расшифровка»: файлы идут в неё."""
+        return self.kind.key() == "words"
+
+    def change_kind(self, kind):
+        if kind == "words":
+            self.pause()
+            self.words.show_state()
+        self.show_state()
+        self.arrange()
+        self.update()
+
+    def open_words(self):
+        """Тот же файл, что разобран, — в текст."""
+        self.kind.select("words")
+        if self.path and self.words.path != self.path:
+            self.words.load(self.path)
 
     def load(self, path, forced_bpm=None):
         if self.work.running:
@@ -470,10 +517,14 @@ class AnalysisPage(FullPage):
         self.box.busy.emit()
 
     def on_progress(self, share, caption):
+        if self.words.busy:
+            return self.words.on_progress(share, caption)
         self.invite.busy(share, caption)
         self.dust.progress(share, caption)
 
     def on_finished(self, result, error, stopped):
+        if self.words.busy:
+            return self.words.on_finished(result, error, stopped)
         self.invite.busy(None)
         if error or stopped or not result:
             self.invite.problem = "Разбор остановлен" if stopped else \
@@ -1007,6 +1058,9 @@ class AnalysisPage(FullPage):
             super().keyPressEvent(event)
 
     def escape(self):
+        if self.writing() and self.result is not None:
+            self.words.close_view()
+            return True
         if not self.score.isHidden() or not self.beam.isHidden():
             self.score.close_view()
             return True
@@ -1033,6 +1087,8 @@ class AnalysisPage(FullPage):
         self.player.setSource(QUrl())
 
     def shutdown(self):
+        self.words.flush()
+        self.words.player.stop()
         self.vocal_token += 1
         self.score.token += 1
         self.score.stop()

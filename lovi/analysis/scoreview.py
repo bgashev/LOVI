@@ -10,7 +10,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from .. import toolwork, voice
+from .. import store, toolwork, voice
 from . import backing, model, transcribe
 from ..studio import face, sheet, text
 from ..widgets import T, Segmented, button, label, restyle
@@ -160,7 +160,24 @@ class ScoreView(QWidget):
         self.levels.setParent(self)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
         # только для «Аккордов»: как играть правой и нужна ли педаль
-        self.how = {"repeat": True, "pedal": True}
+        # «По записи»: чем слушать (net) и записывать ли все ноты (full) — выбор запоминается
+        kept = store.load_settings()
+        self.how = {"repeat": True, "pedal": True,
+                    "net": "piano" if kept.get("notes_net") == "piano" else "fast",
+                    "full": bool(kept.get("notes_full"))}
+        self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 150, 36, True)
+        self.full = Segmented([("simple", "Упрощённо"), ("full", "Подробно")],
+                              "full" if self.how["full"] else "simple", 112, 36, True)
+        for item in (self.net, self.full):
+            item.setParent(self)
+            item.hide()
+        self.net.changed.connect(lambda key: self.change_how("net", key))
+        self.full.changed.connect(lambda key: self.change_how("full", key == "full"))
+        self.hint = label("")
+        self.hint.setParent(self)
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet(f"color: {T['mu']}; font-size: 11px;")
+        self.hint.hide()
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 142, 36, True)
         self.pedal = Segmented([("on", "С педалью"), ("off", "Без педали")], "on", 112, 36, True)
         for name, item in (("repeat", self.repeat), ("pedal", self.pedal)):
@@ -185,6 +202,7 @@ class ScoreView(QWidget):
         self.sheets.setAttribute(Qt.WA_TranslucentBackground)
         self.scroll.viewport().setAutoFillBackground(False)
         self.built.connect(self.on_built)
+        self.stepped.connect(lambda _, line: self.busy and self.note.setText(line + "…"))
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
 
@@ -204,7 +222,13 @@ class ScoreView(QWidget):
     def change_how(self, name, value):
         if self.how[name] != value:
             self.how[name] = value
-            self.made.pop(5, None)
+            if name in ("net", "full"):
+                settings = store.load_settings()
+                settings["notes_" + name] = value
+                store.save_settings(settings)
+                self.made.pop(4, None)
+            else:
+                self.made.pop(5, None)
             self.choose(self.level)
 
     def choose(self, level):
@@ -212,6 +236,9 @@ class ScoreView(QWidget):
         self.level = level
         self.repeat.setVisible(level == 5)
         self.pedal.setVisible(level == 5)
+        for item in (self.net, self.full, self.hint):
+            item.setVisible(level == 4)
+        self.hint.setText(transcribe.NETS[self.how["net"]][1])
         self.arrange_rows()
         if self.levels.key() != str(level):
             self.levels.select(str(level))
@@ -233,11 +260,15 @@ class ScoreView(QWidget):
         def work():
             made, error = None, ""
             try:
-                if level == 4 and "heard" not in result:
-                    result["heard"] = transcribe.hear(
-                        page.audio, backing.cache(model.session(page.home, page.path)),
-                        lambda share, line: self.stepped.emit(share, line),
-                        lambda: token != self.token)
+                heard = transcribe.slot(how["net"])
+                if level == 4 and heard not in result:
+                    say = lambda share, line: self.stepped.emit(share, line)
+                    stop = lambda: token != self.token
+                    if how["net"] == "piano":
+                        result[heard] = transcribe.hear_piano(page.audio, say, stop)
+                    else:
+                        result[heard] = transcribe.hear(
+                            page.audio, backing.cache(model.session(page.home, page.path)), say, stop)
                 made = build(result, level, options, target,
                              lambda share, line: self.stepped.emit(share, line),
                              lambda: token != self.token, how)
@@ -345,11 +376,17 @@ class ScoreView(QWidget):
         self.arrange_rows()
 
     def arrange_rows(self):
-        """Под шапкой листы; у «Аккордов» между ними строка настроек."""
+        """Под шапкой листы; у «По записи» и «Аккордов» между ними строка настроек."""
         top = 58
         if self.level == 5:
             self.repeat.move(0, top)
             self.pedal.move(self.repeat.width() + 12, top)
+            top += 48
+        if self.level == 4:
+            self.net.move(0, top)
+            self.full.move(self.net.width() + 12, top)
+            left = self.net.width() + self.full.width() + 26
+            self.hint.setGeometry(left, top, max(0, self.width() - left), 36)
             top += 48
         self.scroll.setGeometry(0, top, self.width(), self.height() - top)
         self.note.setGeometry(0, top, self.width(), self.height() - top)
@@ -478,7 +515,7 @@ class ExportDialog(QDialog):
     def layouts(self):
         parts = []
         for level in self.chosen():
-            if level == 4 and "heard" not in self.view.result:
+            if level == 4 and transcribe.slot(self.view.how["net"]) not in self.view.result:
                 raise toolwork.Failed("сначала открой уровень «По записи»")
             if level not in self.scores:
                 self.scores[level] = arrange.arrange(self.view.result, level, **self.view.how)

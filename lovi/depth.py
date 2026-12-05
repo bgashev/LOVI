@@ -163,6 +163,11 @@ def icon_path(name) -> QPainterPath:
     elif name == "folder":
         line((3, 17), (3, 6), (4.5, 5), (9, 5), (11, 7.5), (19.5, 7.5), (21, 9), (21, 17.5),
              (19.5, 19), (4.5, 19), (3, 17))
+    elif name == "badge":  # пропуск: карточка с лицом
+        p.addRoundedRect(QRectF(5, 4, 14, 17), 3, 3)
+        p.addEllipse(QPointF(12, 11), 2.4, 2.4)
+        line((9, 17), (15, 17))
+        line((10, 4), (10, 2.5), (14, 2.5), (14, 4))
     elif name == "user":
         p.addEllipse(QPointF(12, 8), 4, 4)
         p.moveTo(4, 21)

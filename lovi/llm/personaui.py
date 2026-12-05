@@ -1,0 +1,1532 @@
+"""PERSONA и «Память» на экране: список в боковой панели, пошаговая настройка, знакомство.
+
+Чат остаётся один: персона только меняет, кто и как в нём отвечает."""
+import math
+import os
+import time
+
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout,
+                               QWidget)
+
+from ..parts import font
+from ..toolbox import Work
+from ..typeface import DISPLAY
+from ..widgets import T, button
+from . import hear, lens, media, orbs, parts, persona, slash, voicedock, voices
+from .swarm import Swarm
+
+CORAL = ("#ff5c39", "#ff8a5c")
+STEPS = ("Голос", "Аватар", "Цель", "Навыки", "Знакомство")
+WAYS = (("call", "Созвоном"), ("voice", "Голосовыми"), ("text", "Текстом"))
+
+
+# --- лицо персоны -----------------------------------------------------------------------
+_pictures = {}
+
+
+def picture(path):
+    if path not in _pictures:
+        _pictures[path] = QImage(path)
+    return _pictures[path]
+
+
+def shrink(path):
+    """Готовую аватарку ужать до persona.AVATAR: движок берёт только кратное 64."""
+    image = QImage(path)
+    if not image.isNull() and image.width() > persona.AVATAR:
+        image.scaled(persona.AVATAR, persona.AVATAR, Qt.IgnoreAspectRatio,
+                     Qt.SmoothTransformation).save(path, "PNG")
+
+
+def face(p, box, item):
+    """Нарисованная аватарка или силуэт по голосу — всегда в кружке."""
+    p.save()
+    p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    round_ = QPainterPath()
+    round_.addEllipse(box)
+    p.setClipPath(round_, Qt.IntersectClip)
+    image = picture(item["avatar"]) if item.get("avatar") else None
+    if image is not None and not image.isNull():
+        ratio = box.width() / box.height()
+        wide = min(image.width(), image.height() * ratio)
+        high = wide / ratio
+        top = 0 if image.height() > image.width() else (image.height() - high) / 2
+        p.drawImage(box, image, QRectF((image.width() - wide) / 2, top, wide, high))
+    else:
+        p.fillRect(box, QColor("#e9e4db" if not lens.dark() else "#3a3733"))
+        p.translate(box.topLeft())
+        p.scale(box.width() / 100, box.height() / 100)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2a2724" if not lens.dark() else "#d8d3ca"))
+        if voices.female(item["voice"]):
+            hair = QPainterPath(QPointF(28, 66))
+            hair.cubicTo(24, 34, 30, 15, 50, 15)
+            hair.cubicTo(70, 15, 76, 34, 72, 66)
+            hair.cubicTo(64, 60, 36, 60, 28, 66)
+            p.drawPath(hair)
+            p.setBrush(QColor("#bdb6ab" if not lens.dark() else "#6d6860"))
+            p.drawEllipse(QPointF(50, 40), 15, 17)
+            p.setBrush(QColor("#2a2724" if not lens.dark() else "#d8d3ca"))
+            wide, top = 28, 68
+        else:
+            p.drawEllipse(QPointF(50, 39), 17, 19)
+            wide, top = 36, 66
+        body = QPainterPath(QPointF(50 - wide, 102))
+        body.cubicTo(50 - wide, top + 6, 36, top, 50, top)
+        body.cubicTo(64, top, 50 + wide, top + 6, 50 + wide, 102)
+        p.drawPath(body)
+    p.restore()
+
+
+class Portrait(QWidget):
+    """Кадр аватарки в настройке."""
+
+    def __init__(self, item, side):
+        super().__init__()
+        self.item = item
+        self.setFixedSize(side, side)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        face(p, QRectF(self.rect()), self.item)
+        p.end()
+
+
+# --- боковая панель ---------------------------------------------------------------------
+class Roster(QWidget):
+    """«PERSONA»: список персон, «Новая персона» и «Память»."""
+    HEAD, ROW, ACT = 24, 42, 38
+
+    def __init__(self, host):
+        super().__init__()
+        self.host, self.hover = host, None
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("PERSONA")
+        self.fill()
+
+    def fill(self):
+        count = len(self.host.book.items)
+        rows = count * self.ROW + (8 if count else 0)
+        self.setFixedHeight(self.HEAD + rows + self.ACT * (2 if count < persona.MOST else 1) + 6)
+        self.update()
+
+    def zones(self):
+        """[(что, прямоугольник)] сверху вниз."""
+        out, y = [], self.HEAD
+        items = self.host.book.items
+        if items:
+            y += 4
+            for item in items:
+                out.append((item["id"], QRectF(4, y, self.width() - 8, self.ROW)))
+                y += self.ROW
+            y += 4
+        if len(items) < persona.MOST:
+            out.append(("new", QRectF(0, y, self.width(), self.ACT)))
+            y += self.ACT
+        out.append(("memory", QRectF(0, y, self.width(), self.ACT)))
+        return out
+
+    def under(self, point):
+        return next((key for key, box in self.zones() if box.contains(point)), None)
+
+    def mouseMoveEvent(self, event):
+        self.hover = self.under(event.position())
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = None
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        key = self.under(event.position())
+        if key is None:
+            return
+        if key == "new":
+            return self.host.create()
+        if key == "memory":
+            return self.host.show_memory()
+        if event.button() == Qt.RightButton or event.position().x() > self.width() - 40:
+            return self.menu(key, event.globalPosition().toPoint())
+        self.host.select("" if key == self.host.book.active_id else key)
+
+    def menu(self, key, at):
+        active = key == self.host.book.active_id
+        lens.Menu(self.window(), [
+            ("Настроить", lambda: self.host.edit(key)),
+            ("Познакомиться", lambda: self.host.edit(key, 4)),
+            ("Без персоны" if active else "Выбрать", lambda: self.host.select("" if active else key)),
+            ("Удалить", lambda: self.host.delete(key))]).popup(at)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        book = self.host.book
+        p.setFont(font(10))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(10, 0, self.width(), self.HEAD), Qt.AlignVCenter, "PERSONA")
+        p.drawText(QRectF(0, 0, self.width() - 10, self.HEAD), Qt.AlignVCenter | Qt.AlignRight,
+                   f"{len(book.items)} из {persona.MOST}")
+        zones = self.zones()
+        if book.items:
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(QRectF(.5, self.HEAD + .5, self.width() - 1,
+                                     len(book.items) * self.ROW + 7), 16, 16)
+        for key, box in zones:
+            item = book.find(key)
+            if item:
+                chosen = key == book.active_id
+                if chosen or self.hover == key:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(T["fg"] if chosen else T["soft"]))
+                    p.drawRoundedRect(box.adjusted(0, 1, 0, -1), 12, 12)
+                ink = QColor(T["bg" if chosen else "fg"])
+                face(p, QRectF(box.x() + 6, box.y() + 6, 30, 30), item)
+                p.setFont(font(13))
+                p.setPen(ink)
+                room = int(box.width() - 84)
+                p.drawText(QRectF(box.x() + 44, box.y() + 5, room, 17), Qt.AlignVCenter,
+                           QFontMetrics(p.font()).elidedText(item["name"], Qt.ElideRight, room))
+                soft = QColor(ink)
+                soft.setAlphaF(.6)
+                p.setPen(soft)
+                p.setFont(font(11, False))
+                p.drawText(QRectF(box.x() + 44, box.y() + 22, room, 15), Qt.AlignVCenter,
+                           voices.name(item["voice"]))
+                p.setPen(Qt.NoPen)
+                p.setBrush(soft)
+                for step in (-5, 0, 5):
+                    p.drawEllipse(QPointF(box.right() - 18 + step, box.center().y()), 1.6, 1.6)
+                continue
+            if self.hover == key:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft"]))
+                p.drawRoundedRect(box.adjusted(0, 2, 0, -2), 14, 14)
+            lens.draw(p, "plus" if key == "new" else "think", QPointF(24, box.center().y()), 16,
+                      QColor(T["fg"]), 1.8)
+            p.setFont(font(13))
+            p.setPen(QColor(T["fg"]))
+            p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter,
+                       "Новая персона" if key == "new" else "Память")
+            if key == "memory":
+                p.setFont(font(11, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(box.adjusted(0, 0, -12, 0), Qt.AlignVCenter | Qt.AlignRight,
+                           str(len(self.host.memory.items)))
+        p.end()
+
+
+class Badge(QAbstractButton):
+    """Кто сейчас отвечает: капсула рядом с моделью."""
+
+    def __init__(self, parent, host):
+        super().__init__(parent)
+        self.host = host
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(36)
+        self.clicked.connect(lambda _=False: self.menu())
+
+    def fit(self):
+        item = self.host.book.active
+        if item:
+            name = QFontMetrics(font(13)).elidedText(item["name"], Qt.ElideRight, 150)
+            self.setFixedWidth(QFontMetrics(font(13)).horizontalAdvance(name) + 68)
+            self.setAccessibleName("Персона: " + item["name"])
+        self.update()
+
+    def menu(self):
+        key = self.host.book.active_id
+        lens.drop(self, [("Настроить", lambda: self.host.edit(key)),
+                         ("Познакомиться", lambda: self.host.edit(key, 4)),
+                         ("Без персоны", lambda: self.host.select(""))])
+
+    def paintEvent(self, _):
+        item = self.host.book.active
+        if not item:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        lens.slab(p, self.rect(), 18)
+        face(p, QRectF(6, 6, 24, 24), item)
+        p.setFont(font(13))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(38, 0, self.width() - 62, 36), Qt.AlignVCenter,
+                   QFontMetrics(p.font()).elidedText(item["name"], Qt.ElideRight, 150))
+        lens.draw(p, "down", QPointF(self.width() - 16, 18), 15, T["mu"])
+        p.end()
+
+
+# --- в разговоре ------------------------------------------------------------------------
+class Hero(QWidget):
+    """«Познакомимся?» — пока персона не знает, зачем она."""
+
+    def __init__(self, host):
+        super().__init__()
+        self.host, self.phase = host, 0.0
+        self.setFixedHeight(122)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(84, 74, 14, 10)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for way, title in WAYS:
+            item = button(title, "way", lambda way=way: self.host.meet(way))
+            row.addWidget(item)
+        row.addStretch()
+        box.addLayout(row)
+        self.setStyleSheet(
+            "QPushButton#way { background: #ffffff; color: #1d1b18; border: none; border-radius: 16px;"
+            " min-height: 32px; padding: 0 16px; font-size: 12px; font-weight: 800; }"
+            "QPushButton#way:hover { background: #1d1b18; color: #ffffff; }")
+        self.pulse = QTimer(self)
+        self.pulse.setInterval(40)
+        self.pulse.timeout.connect(self.beat)
+
+    def beat(self):
+        self.phase = (self.phase + .018) % 1
+        self.update()
+
+    def showEvent(self, event):
+        self.pulse.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.pulse.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        fill = QLinearGradient(0, 0, self.width(), self.height())
+        fill.setColorAt(0, QColor(CORAL[0]))
+        fill.setColorAt(1, QColor(CORAL[1]))
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
+        centre = QPointF(44, 42)
+        ring = QColor(255, 255, 255, int(130 * (1 - self.phase)))
+        p.setPen(QPen(ring, 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(centre, 24 + 12 * self.phase, 24 + 12 * self.phase)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ffffff"))
+        p.drawEllipse(centre, 24, 24)
+        lens.draw(p, "mic", centre, 24, QColor(CORAL[0]), 2.0)
+        title = font(20)
+        title.setFamily(DISPLAY)
+        p.setFont(title)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(84, 14, self.width() - 96, 30), Qt.AlignVCenter, "Познакомимся?")
+        p.setFont(font(12, False))
+        line = "Персона задаст 30 вопросов и настроится под тебя"
+        p.drawText(QRectF(84, 44, self.width() - 96, 20), Qt.AlignVCenter,
+                   QFontMetrics(p.font()).elidedText(line, Qt.ElideRight, self.width() - 96))
+        p.end()
+
+
+class MeetBar(QWidget):
+    """Сколько вопросов позади: по центру над полем ввода."""
+
+    def __init__(self, host):
+        super().__init__()
+        self.host, self.step, self.at = host, 0, 0.0
+        self.setFixedSize(420, 58)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(10, 30, 10, 2)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addStretch()
+        for title, word in (("Назад", "назад"), ("Пропустить", "пропусти"),
+                            ("Подвести итог", "хватит")):
+            row.addWidget(lens.capsule(title, "mini", lambda word=word: self.host.answer(word)))
+        row.addStretch()
+        box.addLayout(row)
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(420)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
+        self.glide.valueChanged.connect(self.moved)
+
+    def moved(self, value):
+        self.at = value
+        self.update()
+
+    def show_step(self, step):
+        if step == self.step and self.isVisible():
+            return
+        self.step = step
+        self.glide.stop()
+        self.glide.setStartValue(float(self.at))
+        self.glide.setEndValue(step / len(persona.QUESTIONS))
+        self.glide.start()
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setFont(font(11))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(10, 0, 200, 18), Qt.AlignVCenter, "Знакомство")
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(self.width() - 210, 0, 200, 18), Qt.AlignVCenter | Qt.AlignRight,
+                   f"{self.step} из {len(persona.QUESTIONS)}")
+        track = QRectF(10, 20, self.width() - 20, 7)
+        p.setPen(Qt.NoPen)
+        p.setBrush(lens.tint("fg", .1))
+        p.drawRoundedRect(track, 3.5, 3.5)
+        if self.at > 0:
+            fill = QLinearGradient(track.topLeft(), track.topRight())
+            fill.setColorAt(0, QColor(CORAL[1]))
+            fill.setColorAt(1, QColor(CORAL[0]))
+            p.setBrush(fill)
+            p.drawRoundedRect(QRectF(track.x(), track.y(), max(7.0, track.width() * self.at), 7),
+                              3.5, 3.5)
+        p.end()
+
+
+class Notice(QFrame):
+    """«Запомнил… Отменить» над полем ввода."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("notice")
+        self.setAttribute(Qt.WA_StyledBackground)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(16, 5, 6, 5)
+        row.setSpacing(10)
+        self.label = QLabel()
+        row.addWidget(self.label)
+        self.undo = lens.capsule("Отменить", "", self.take_back)
+        row.addWidget(self.undo)
+        self.action = None
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(6000)
+        self.timer.timeout.connect(self.hide)
+        self.hide()
+
+    def tell(self, text, action=None, above=0):
+        self.setStyleSheet(
+            f"#notice {{ background: {T['fg']}; border-radius: 17px; }}"
+            f"#notice QLabel {{ color: {T['bg']}; font-size: 12px; font-weight: 700; }}"
+            f"#notice QPushButton {{ background: {T['ac']}; color: {T['on']}; border: none;"
+            " border-radius: 13px; min-height: 26px; padding: 0 12px; font-weight: 800; }")
+        self.label.setText(QFontMetrics(font(12)).elidedText(text, Qt.ElideRight, 380))
+        self.action = action
+        self.undo.setVisible(bool(action))
+        self.adjustSize()
+        stack = self.parentWidget()
+        self.move((stack.width() - self.width()) // 2,
+                  max(46, (above or stack.height() - 130) - self.height() - 8))
+        self.show()
+        self.raise_()
+        self.timer.start()
+
+    def take_back(self):
+        action, self.action = self.action, None
+        self.hide()
+        if action:
+            action()
+
+
+# --- полноэкранные листы ----------------------------------------------------------------
+def label(text, name="cap", wrap=False):
+    item = QLabel(text)
+    item.setObjectName(name)
+    item.setTextFormat(Qt.PlainText)
+    item.setWordWrap(wrap)
+    return item
+
+
+def pick(text, on, slot):
+    """Капсула выбора: выбранная — чернильная."""
+    item = button(text, "pick", slot)
+    item.setCheckable(True)
+    item.setChecked(on)
+    return item
+
+
+def row_of(*widgets, stretch=True):
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    for widget in widgets:
+        row.addWidget(widget)
+    if stretch:
+        row.addStretch()
+    return row
+
+
+class Panel(QWidget):
+    """Лист поверх разговора: заголовок, прокрутка и кнопки внизу."""
+
+    def __init__(self, host):
+        super().__init__(host.page.stack)
+        self.host = host
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setFocusPolicy(Qt.StrongFocus)
+        host.page.stack.installEventFilter(self)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(12, 4, 12, 10)
+        outer.addStretch()
+        column = QWidget()
+        column.setMaximumWidth(520)
+        outer.addWidget(column, 100)
+        outer.addStretch()
+        box = QVBoxLayout(column)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(10)
+        head = QHBoxLayout()
+        self.title = label("", "title")
+        head.addWidget(self.title, 1)
+        head.addWidget(lens.Round("close", "Закрыть", self.dismiss, 34))
+        box.addLayout(head)
+        self.top = QVBoxLayout()
+        box.addLayout(self.top)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        box.addWidget(self.scroll, 1)
+        self.foot = QHBoxLayout()
+        self.foot.setSpacing(8)
+        box.addLayout(self.foot)
+        self.body = None
+        self.hide()
+
+    def restyle(self):
+        self.setStyleSheet(f"""
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
+QLabel#title {{ color: {T['fg']}; font-size: 20px; font-weight: 800; }}
+QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 8px 2px 0; }}
+QLabel#muted {{ color: {T['mu']}; font-size: 12px; }}
+QLabel#plain {{ color: {T['fg']}; font-size: 13px; }}
+QLabel#badge {{ color: #ffffff; background: {T['ac']}; border-radius: 8px; padding: 1px 7px;
+  font-size: 10px; font-weight: 800; }}
+QLineEdit#field, QPlainTextEdit#field {{ background: {T['card']}; color: {T['fg']};
+  border: 1px solid {T['line']}; border-radius: 14px; padding: 8px 12px; font-size: 13px; }}
+QLineEdit#field:focus, QPlainTextEdit#field:focus {{ border: 1px solid {T['fg']}; }}
+QPushButton#pick {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
+  border-radius: 17px; min-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 800; }}
+QPushButton#pick:hover {{ border-color: {T['fg']}; }}
+QPushButton#pick:checked {{ background: {T['fg']}; color: {T['bg']}; border-color: {T['fg']}; }}
+QPushButton#go, QPushButton#soft {{ min-height: 34px; border-radius: 17px; font-size: 13px;
+  font-weight: 800; padding: 0 18px; }}
+QPushButton#drop {{ background: transparent; color: {T['mu']}; border: 1px dashed {T['mu']};
+  border-radius: 16px; min-height: 58px; font-size: 12px; font-weight: 700; }}
+QPushButton#drop:hover {{ color: {T['fg']}; border-color: {T['fg']}; }}
+QPushButton#mini {{ background: transparent; color: {T['mu']}; border: none; border-radius: 14px;
+  min-height: 30px; padding: 0 10px; font-size: 12px; font-weight: 700; }}
+QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; }}
+""")
+
+    def open(self):
+        self.restyle()
+        self.setGeometry(self.host.page.stack.rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def fresh(self):
+        """Пустое содержимое и подвал под новую сборку."""
+        for layout in (self.top, self.foot):
+            while layout.count():
+                widget = layout.takeAt(0).widget()
+                if widget:
+                    widget.hide()
+                    widget.deleteLater()
+        self.body = QWidget()
+        column = QVBoxLayout(self.body)
+        column.setContentsMargins(0, 0, 4, 8)
+        column.setSpacing(8)
+        column.setAlignment(Qt.AlignTop)
+        self.scroll.setWidget(self.body)
+        return column
+
+    def dismiss(self):
+        self.hide()
+        self.closed()
+
+    def closed(self):
+        self.host.refresh()
+
+    def eventFilter(self, watched, event):
+        if watched is self.host.page.stack and event.type() == QEvent.Resize:
+            self.setGeometry(watched.rect())
+        return False
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            return self.dismiss()
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        lens.backdrop(p, self.rect())
+        p.end()
+
+
+class StepBar(QWidget):
+    picked = Signal(int)
+
+    def __init__(self, current, reached):
+        super().__init__()
+        self.current, self.reached = current, reached
+        self.setFixedHeight(48)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        index = int(event.position().x() / max(1, self.width()) * len(STEPS))
+        if 0 <= index <= self.reached:
+            self.picked.emit(index)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        cell = self.width() / len(STEPS)
+        for i, name in enumerate(STEPS):
+            x = cell * i + cell / 2
+            if i:
+                p.setPen(QPen(lens.tint("fg", .55 if i <= self.current else .14), 2))
+                p.drawLine(QPointF(x - cell + 17, 13), QPointF(x - 17, 13))
+            on = i == self.current
+            p.setPen(Qt.NoPen if i <= self.current else QPen(lens.tint("fg", .25), 1))
+            p.setBrush(QColor(T["ac"] if on else T["fg"] if i < self.current else T["card"]))
+            p.drawEllipse(QPointF(x, 13), 12, 12)
+            p.setFont(font(11))
+            p.setPen(QColor("#ffffff" if on else T["bg"] if i < self.current else T["mu"]))
+            p.drawText(QRectF(x - 12, 1, 24, 24), Qt.AlignCenter, str(i + 1))
+            p.setFont(font(11, on))
+            p.setPen(QColor(T["fg" if on else "mu"]))
+            p.drawText(QRectF(x - cell / 2, 29, cell, 18), Qt.AlignCenter, name)
+        p.end()
+
+
+class Waves(voicedock.Dock):
+    """Те же ползунки «Волна», что в «Созвоне», без панели голосов."""
+    HIGH = 2 * voicedock.PACE + 8
+
+    def __init__(self, item):
+        super().__init__(None, ())
+        self.setFixedHeight(self.HIGH)
+        self.setAccessibleName("Эмоции и скорость")
+        self.speed, self.mood = item["speed"], item["mood"]
+        for name in self.at:
+            self.at[name] = self.rest(name)
+
+    def place(self):
+        pass
+
+    def dress(self):
+        pass
+
+    def cells(self):
+        return {}
+
+    def under(self, point):
+        return None
+
+    def track(self):
+        pad = voicedock.PAD
+        return QRectF(pad + 78, voicedock.PACE + 8, self.width() - pad * 2 - 78, 34)
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Down: -.1, Qt.Key_Up: .1}.get(event.key())
+        if step:
+            return self.set_speed(self.speed + step)
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if step:
+            return self.set_mood(self.mood + step)
+        event.ignore()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        lens.slab(p, self.rect(), 18)
+        self.paint_sliders(p)
+        p.end()
+
+
+class Wizard(Panel):
+    """Настройка персоны по шагам. У готовой персоны шаги работают как вкладки."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.key, self.step, self.new, self.reached = "", 0, False, 4
+        self.note = self.canvas = None
+        self.reveal = ""  # только что нарисованная: проявить её в кадре
+        self.setAcceptDrops(True)
+
+    @property
+    def item(self):
+        return self.host.book.find(self.key)
+
+    def show_for(self, key, step=0, new=False):
+        self.key, self.step, self.new = key, step, new
+        self.reached = 0 if new else len(STEPS) - 1
+        self.open()
+        self.build()
+
+    def put(self, name, value):
+        """Всё сохраняется сразу."""
+        item = self.item
+        if item is None or item.get(name) == value:
+            return
+        item[name] = value
+        self.host.book.save()
+        if name == "name":
+            self.title.setText(value or "Без имени")
+        if item["id"] == self.host.book.active_id:
+            self.host.apply()
+
+    def go(self, step):
+        if not self.item["name"].strip():
+            self.put("name", "Новая персона")
+        self.step = step
+        self.reached = max(self.reached, step)
+        self.build()
+
+    def build(self):
+        item = self.item
+        if item is None:
+            return self.hide()
+        column = self.fresh()
+        self.note = self.canvas = None
+        self.title.setText(item["name"])
+        bar = StepBar(self.step, self.reached)
+        bar.picked.connect(self.go)
+        self.top.addWidget(bar)
+        (self.voice_step, self.avatar_step, self.goal_step, self.skills_step,
+         self.meet_step)[self.step](column, item)
+        column.addStretch()  # лишнюю высоту забирает низ, а не промежутки между блоками
+        if not self.new:
+            self.foot.addWidget(lens.capsule("Удалить персону", "mini",
+                                       lambda: self.host.delete(self.key)))
+        self.foot.addStretch()
+        if self.step:
+            self.foot.addWidget(lens.capsule("Назад", "soft", lambda: self.go(self.step - 1)))
+        if self.step < len(STEPS) - 1:
+            self.foot.addWidget(lens.capsule("Далее", "go", lambda: self.go(self.step + 1)))
+        else:
+            self.foot.addWidget(lens.capsule("Готово", "go", self.finish))
+
+    def finish(self):
+        self.new = False
+        self.host.select(self.key)
+        self.dismiss()
+
+    def closed(self):
+        self.host.art.cancel()
+        item = self.item
+        blank = persona.fresh()
+        if self.new and item and all(item[k] == blank[k] for k in
+                                     ("name", "goal", "rules", "voice", "skills", "avatar", "orb")):
+            self.host.book.remove(item["id"])  # открыл и передумал: пустую не оставляем
+        super().closed()
+
+    # 1. имя и голос
+    def voice_step(self, column, item):
+        column.addWidget(label("ИМЯ ПЕРСОНЫ"))
+        name = QLineEdit("" if self.new and item["name"] == "Новая персона" else item["name"])
+        name.setObjectName("field")
+        name.setPlaceholderText("Например: Маэстро")
+        name.setMaxLength(32)
+        name.textChanged.connect(lambda text: self.put("name", text.strip()))
+        column.addWidget(name)
+        self.voice_chips = {}
+        for title, numbers in (("ЖЕНСКИЕ ГОЛОСА", (0, 1, 2, 3, 4)),
+                               ("МУЖСКИЕ ГОЛОСА", (7, 5, 6, 8, 9))):
+            column.addWidget(label(title))
+            chips = [pick(voices.name(n), n == item["voice"], lambda n=n: self.voice(n))
+                     for n in numbers]
+            self.voice_chips.update(zip(numbers, chips))
+            column.addLayout(row_of(*chips))
+        column.addWidget(label("КАК ГОВОРИТ"))
+        waves = Waves(item)
+        waves.felt.connect(lambda mood: self.put("mood", mood))
+        waves.paced.connect(lambda speed: self.put("speed", speed))
+        column.addWidget(waves)
+
+    def voice(self, number):
+        for n, chip in self.voice_chips.items():
+            chip.setChecked(n == number)
+        self.put("voice", number)
+
+    # 2. аватарка
+    def avatar_step(self, column, item):
+        side_ = 120  # аватарка всегда в кружке, небольшая
+        drawing = self.host.art.running and self.host.art_for[0] == item["id"]
+        reveal, self.reveal = self.reveal, ""
+        frame = QWidget()
+        top = QHBoxLayout(frame)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(18)
+        if drawing or reveal:  # та же «проявка», что у картинок в чате
+            self.canvas = parts.Develop(side_, side_, "")  # ход виден строкой рядом
+            self.canvas.corner = side_ // 2
+            if drawing:
+                self.canvas.progress(self.host.art.share)
+                self.canvas.start()
+            else:
+                self.canvas.finish(QImage(reveal))
+            top.addWidget(self.canvas, 0, Qt.AlignTop)
+        else:
+            top.addWidget(Portrait(item, side_), 0, Qt.AlignTop)
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.addWidget(label("КОГО НАРИСОВАТЬ"))
+        wish = QLineEdit(item["prompt"])
+        wish.setObjectName("field")
+        wish.setPlaceholderText("Пианистка в очках, тёмные волосы")
+        wish.setMaxLength(200)
+        wish.textChanged.connect(lambda text: self.put("prompt", text))
+        wish.returnPressed.connect(self.draw)
+        side.addWidget(wish)
+        row = row_of(lens.capsule("Остановить" if drawing else "Нарисовать", "go",
+                            self.host.art.cancel if drawing else self.draw))
+        if item["avatar"] and not drawing:
+            row.insertWidget(1, lens.capsule("Вернуть силуэт", "mini", self.silhouette))
+        side.addLayout(row)
+        self.note = label("Рисую…" if drawing else "Можно пропустить: останется силуэт по голосу.",
+                          "muted", True)
+        side.addWidget(self.note)
+        side.addStretch()
+        top.addLayout(side, 1)
+        frame.setFixedHeight(max(side_, side.sizeHint().height()))  # без дыры под подписями
+        column.addWidget(frame)
+        column.addSpacing(6)
+        column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
+        chips = {key: pick(title, key == item["orb"], lambda key=key: self.orb(key))
+                 for key, title in orbs.KINDS}
+        self.orb_chips = chips
+        column.addLayout(row_of(*chips.values()))
+        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=.6), 0, Qt.AlignHCenter)
+
+    def orb(self, key):
+        for other, chip in self.orb_chips.items():
+            chip.setChecked(other == key)
+        self.put("orb", key)
+
+    def silhouette(self):
+        self.host.forget_avatar(self.item)
+        self.build()
+
+    def draw(self):
+        problem = self.host.draw(self.item)
+        if problem == "model":
+            self.note.setText("Сначала нужна модель картинок.")
+            self.foot.insertWidget(0, lens.capsule("Скачать модель", "soft", self.get_model))
+        elif problem:
+            self.note.setText(problem)
+        else:
+            self.build()
+
+    def get_model(self):
+        self.dismiss()
+        self.host.page.open_models("image")
+
+    # 3. цель и правила
+    def goal_step(self, column, item):
+        for title, name, hint, high in (
+                ("ЦЕЛЬ", "goal", "Зачем эта персона: «помогать мне делать радиоролики»", 80),
+                ("ПРАВИЛА ОБЩЕНИЯ", "rules",
+                 "Как отвечать, чего не делать. Знакомство допишет сюда само.", 220)):
+            column.addWidget(label(title))
+            area = QPlainTextEdit(item[name])
+            area.setObjectName("field")
+            area.setPlaceholderText(hint)
+            area.setFixedHeight(high)
+            area.setTabChangesFocus(True)
+            area.textChanged.connect(
+                lambda area=area, name=name: self.put(name, area.toPlainText()[:4000]))
+            column.addWidget(area)
+
+    # 4. навыки и то, что помнит
+    def skills_step(self, column, item):
+        column.addWidget(label("НАВЫКИ"))
+        for skill in item["skills"]:
+            toggle = pick("Включён" if skill["on"] else "Выключен", skill["on"],
+                          lambda s=skill: self.toggle_skill(s))
+            row = QHBoxLayout()
+            row.addWidget(label(skill["name"], "plain"), 1)
+            row.addWidget(toggle)
+            row.addWidget(lens.Round("close", "Убрать навык",
+                                     lambda s=skill: self.drop_skill(s), 30))
+            column.addLayout(row)
+        column.addWidget(button("Прикрепить навык · .md или .txt\nМожно перетащить сюда. "
+                                "Программы из файлов не запускаются.", "drop", self.browse))
+        column.addWidget(label("ПОМНИТ ТОЛЬКО ЭТА ПЕРСОНА"))
+        if not item["facts"]:
+            column.addWidget(label("Пока пусто. Напиши в чате «запомни…», когда она выбрана.",
+                                   "muted", True))
+        for fact in item["facts"]:
+            row = QHBoxLayout()
+            row.addWidget(label(fact["text"], "plain", True), 1)
+            row.addWidget(lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30))
+            column.addLayout(row)
+
+    def browse(self):
+        paths, _ = QFileDialog.getOpenFileNames(self.window(), "Файлы навыков", "",
+                                                "Навыки (*.md *.txt)")
+        self.take_skills(paths)
+
+    def take_skills(self, paths):
+        problem = ""
+        for path in paths:
+            try:
+                self.host.book.attach(self.item, path)
+            except (OSError, ValueError) as error:
+                problem = f"{os.path.basename(path)}: {error}"
+        self.build()
+        if problem:
+            self.host.page.box.say(problem)
+
+    def toggle_skill(self, skill):
+        skill["on"] = not skill["on"]
+        self.host.book.save()
+        self.build()
+
+    def drop_skill(self, skill):
+        self.host.book.detach(self.item, skill["name"])
+        self.build()
+
+    def drop_fact(self, fact):
+        self.item["facts"].remove(fact)
+        self.host.book.save()
+        self.build()
+
+    def dragEnterEvent(self, event):
+        if self.step == 3 and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.take_skills([u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()])
+        event.acceptProposedAction()
+
+    # 5. знакомство
+    def meet_step(self, column, item):
+        column.addWidget(label("Познакомимся заново?" if item["met"] else "Познакомимся?", "title"))
+        column.addWidget(label("Персона задаст 30 вопросов — открытых и закрытых, потом подведёт "
+                               "итог и допишет его в свои правила. Можно сказать «пропусти», "
+                               "«назад» или «хватит».", "plain", True))
+        for way, title, note in (
+                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "Текстом", "Обычная переписка.")):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            words_ = QVBoxLayout()
+            words_.setSpacing(1)
+            words_.addWidget(label(title, "plain"))
+            words_.addWidget(label(note, "muted", True))
+            row.addLayout(words_, 1)
+            row.addWidget(lens.capsule("Начать", "go" if way == "call" else "soft",
+                                 lambda way=way: self.meet(way)))
+            column.addSpacing(6)
+            column.addLayout(row)
+
+    def meet(self, way):
+        self.new = False
+        self.host.select(self.key)
+        self.dismiss()
+        self.host.meet(way)
+
+
+class MemoryPanel(Panel):
+    tab = "about"  # или "commands"
+
+    def build(self):
+        memory = self.host.memory
+        column = self.fresh()
+        self.title.setText("Память")
+        column.addLayout(row_of(*(pick(name, self.tab == key, lambda key=key: self.show_tab(key))
+                                  for key, name in (("about", "Обо мне"),
+                                                    ("commands", "Команды")))))
+        if self.tab == "commands":
+            return self.commands(column)
+        column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
+                               "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
+                               "«я люблю…», «у меня есть…», по слову «запомни», а если включено — модель "
+                               "после ответа сама выделяет остальное.",
+                               "muted", True))
+        column.addLayout(row_of(pick("Пополнять из разговоров", memory.auto, self.toggle),
+                                pick("Модель сама выделяет факты", memory.smart,
+                                     self.toggle_smart)))
+        for category, items in memory.grouped():
+            if not items:
+                continue
+            column.addWidget(label(category.upper()))
+            for entry in items:
+                field = QLineEdit(entry["text"])
+                field.setObjectName("field")
+                field.setCursorPosition(0)
+                field.editingFinished.connect(
+                    lambda field=field, key=entry["id"]: self.edit(key, field.text()))
+                row = QHBoxLayout()
+                row.addWidget(field, 1)
+                if entry.get("new"):
+                    row.addWidget(label("новое", "badge"), 0, Qt.AlignVCenter)
+                row.addWidget(lens.Round("close", "Забыть", lambda k=entry["id"]: self.forget(k), 30))
+                column.addLayout(row)
+        if not memory.items:
+            column.addWidget(label("Пока пусто.", "plain"))
+        if memory.items:
+            self.foot.addWidget(lens.capsule("Стереть всё", "mini", self.wipe))
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
+
+    def show_tab(self, key):
+        self.tab = key
+        self.build()
+
+    def commands(self, column):
+        """Команды, что набираются через «/»: свои правятся здесь, встроенные — для справки."""
+        column.addWidget(label("Набери «/» в поле ввода — и выбери из списка.", "muted", True))
+        column.addWidget(label("СВОИ"))
+        for name, text in slash.mine():
+            field = QLineEdit(" ".join(text.split()))
+            field.setObjectName("field")
+            field.setCursorPosition(0)
+            field.editingFinished.connect(
+                lambda field=field, name=name: self.reword(name, field))
+            row = QHBoxLayout()
+            row.addWidget(label("/" + name, "plain"))
+            row.addWidget(field, 1)
+            row.addWidget(lens.Round("close", "Убрать команду",
+                                     lambda name=name: self.uncommand(name), 30))
+            column.addLayout(row)
+        self.new_name, self.new_text = QLineEdit(), QLineEdit()
+        for field, hint in ((self.new_name, "имя"), (self.new_text, "Что подставлять в поле")):
+            field.setObjectName("field")
+            field.setPlaceholderText(hint)
+            field.returnPressed.connect(self.command)
+        self.new_name.setFixedWidth(130)
+        self.new_name.setMaxLength(25)
+        row = QHBoxLayout()
+        row.addWidget(self.new_name)
+        row.addWidget(self.new_text, 1)
+        row.addWidget(lens.Round("plus", "Добавить команду", self.command, 30))
+        column.addLayout(row)
+        self.wrong = label("", "muted", True)
+        column.addWidget(self.wrong)
+        column.addWidget(label("ВСТРОЕННЫЕ"))
+        for name, text in slash.BUILT:
+            row = QHBoxLayout()
+            name_ = label("/" + name, "plain")
+            name_.setFixedWidth(130)
+            row.addWidget(name_)
+            row.addWidget(label(" ".join(text.split()), "muted", True), 1)
+            column.addLayout(row)
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
+
+    def command(self):
+        try:
+            slash.save(self.new_name.text(), self.new_text.text())
+        except (OSError, ValueError) as error:
+            return self.wrong.setText(f"Не сохранил: {error}.")
+        QTimer.singleShot(0, self, self.build)  # поле, из которого пришли, ещё живо
+
+    def reword(self, name, field):
+        old = dict(slash.mine()).get(name)
+        if old is not None and field.isModified() and field.text().strip():
+            slash.save(name, field.text() + ("\n" if old.endswith("\n") else ""))
+
+    def uncommand(self, name):
+        slash.remove(name)
+        self.build()
+
+    def toggle(self):
+        self.host.memory.auto = not self.host.memory.auto
+        self.host.memory.save()
+
+    def toggle_smart(self):
+        self.host.memory.smart = not self.host.memory.smart
+        self.host.memory.save()
+
+    def edit(self, key, text):
+        entry = next((i for i in self.host.memory.items if i["id"] == key), None)
+        if entry and entry["text"] != text.strip():
+            self.host.memory.edit(key, text)
+
+    def forget(self, key):
+        self.host.memory.forget(key)
+        self.build()
+
+    def wipe(self):
+        if QMessageBox.question(self.window(), "Память", "Стереть всё, что LOVI AI о тебе знает?") \
+                == QMessageBox.Yes:
+            self.host.memory.forget()
+            self.build()
+
+    def closed(self):
+        for entry in self.host.memory.items:
+            entry["new"] = False
+        self.host.memory.save()
+        super().closed()
+
+
+class SummaryPanel(Panel):
+    """Итог знакомства: можно поправить и только потом вставить в правила."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.key, self.area = "", None
+
+    def build(self, key, text=None):
+        self.key = key
+        column = self.fresh()
+        self.title.setText("Итог знакомства")
+        self.area = None
+        if text is None:
+            column.addWidget(label("Подвожу итог…", "plain"))
+            self.foot.addStretch()
+            return
+        column.addWidget(label("Проверь и поправь: это уйдёт в правила персоны.", "muted", True))
+        self.area = QPlainTextEdit(text)
+        self.area.setObjectName("field")
+        self.area.setMinimumHeight(300)
+        column.addWidget(self.area)
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Вставить в правила", "go", self.accept))
+
+    def accept(self):
+        item = self.host.book.find(self.key)
+        if item:
+            item["rules"] = "\n\n".join(t for t in (item["rules"].strip(),
+                                                    self.area.toPlainText().strip()) if t)[:4000]
+            item["met"] = True
+            self.host.book.save()
+        self.area = None
+        self.hide()
+        self.host.refresh()
+
+    def closed(self):
+        self.host.summing.cancel()
+        super().closed()
+
+
+# --- всё вместе -------------------------------------------------------------------------
+class Host(QObject):
+    """Связывает персоны и память со страницей LOVI AI."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.book, self.memory = persona.Book(), persona.Memory()
+        self.meeting = None  # persona.Interview, пока идёт знакомство
+        self.meeting_chat = ""
+        self.art, self.summing = Work(self), Work(self)
+        self.noting = Work(self)  # «умная» память читает сообщение после ответа
+        self.noting.finished.connect(self.noted)
+        self.noted_from = ""
+        self.art.progress.connect(self.drawing)
+        self.art.finished.connect(self.drawn)
+        self.art_for = ("", "")
+        self.summing.finished.connect(self.summed)
+        self.wizard = self.recall = self.summary = None
+        self.roster = self.badge = self.hero = self.bar = self.notice = None
+
+    def build(self):
+        """Вызывается, когда поле ввода и боковая панель уже собраны."""
+        page = self.page
+        self.roster = Roster(self)
+        page.drawer.layout().insertWidget(0, self.roster)
+        self.badge = Badge(page.stack, self)
+        self.badge.hide()
+        main = page.center.layout()
+        self.hero = Hero(self)
+        main.insertWidget(0, self.hero)
+        self.hero.hide()
+        self.bar = MeetBar(self)
+        main.insertWidget(main.indexOf(page.dock), self.bar, 0, Qt.AlignHCenter)
+        self.bar.hide()
+        self.notice = Notice(page.stack)
+        self.apply(sync=False)
+
+    # --- выбор персоны ---
+    def apply(self, sync=True):
+        """Голос, настроение и темп — от выбранной персоны, без неё — из настроек."""
+        page, item = self.page, self.book.active
+        if item:
+            page.voice_no, page.emotion, page.speech = item["voice"], item["mood"], item["speed"]
+        else:
+            settings = page.box.host.settings
+            try:
+                page.voice_no = max(0, int(settings.get("llm_voice_no", 0) or 0))
+                page.emotion = min(len(voices.MOODS) - 1,
+                                   max(0, int(settings.get("llm_emotion", voices.MOOD))))
+                page.speech = min(1.5, max(.5, float(settings.get("llm_speech", 1.0))))
+            except (TypeError, ValueError):
+                page.voice_no, page.emotion, page.speech = 0, voices.MOOD, 1.0
+        if sync:
+            page.sync()
+
+    def keep(self, name, value):
+        """Поменяли голос при выбранной персоне — меняется у неё, общие настройки целы."""
+        item = self.book.active
+        if not item:
+            return False
+        item[name] = value
+        self.book.save()
+        return True
+
+    def select(self, key):
+        if self.page.reply.running:
+            return self.page.box.say("Дождись ответа или нажми «Стоп»")
+        if self.meeting and self.meeting.key != key:
+            self.meeting = None
+        self.book.select(key)
+        self.apply()
+
+    def create(self):
+        item = self.book.add()
+        if item:
+            self.roster.fill()
+            self.edit(item["id"], new=True)
+
+    def edit(self, key, step=0, new=False):
+        if not self.book.find(key):
+            return
+        if self.wizard is None:
+            self.wizard = Wizard(self)
+        self.page.panel.hide()
+        self.wizard.show_for(key, step, new)
+        self.refresh()
+
+    def delete(self, key):
+        item = self.book.find(key)
+        if not item or QMessageBox.question(
+                self.page.window(), "PERSONA",
+                f"Удалить «{item['name']}» вместе с навыками и тем, что она помнит?") \
+                != QMessageBox.Yes:
+            return
+        if self.meeting and self.meeting.key == key:
+            self.meeting = None
+        self.book.remove(key)
+        if self.wizard and self.wizard.key == key:
+            self.wizard.hide()
+        self.apply()
+
+    def show_memory(self):
+        if self.recall is None:
+            self.recall = MemoryPanel(self)
+        self.recall.open()
+        self.recall.build()
+
+    def refresh(self):
+        if self.roster is None:
+            return
+        item = self.book.active
+        listening = self.page.ears.listening
+        meeting = self.meeting is not None and self.meeting_chat == self.page.chat["id"]
+        self.roster.fill()
+        self.badge.setVisible(item is not None and not listening)
+        self.badge.fit()
+        self.hero.setVisible(bool(item and not item["met"] and not meeting and not listening))
+        if meeting:
+            self.bar.show_step(self.meeting.step)
+        self.bar.setVisible(meeting)
+
+    # --- что получает модель ---
+    def orb(self):
+        item = self.book.active
+        return item["orb"] if item else "swarm"
+
+    def instructions(self):
+        return persona.instructions(self.book, self.memory)
+
+    # --- сообщения человека ---
+    def take(self, said):
+        """True — сообщение обработано здесь, модель не нужна."""
+        if not said:
+            return False
+        if self.meeting and self.meeting_chat == self.page.chat["id"]:
+            self.page.input.clear()
+            self.answer(said)
+            return True
+        wish = persona.asked_to_remember(said)
+        if wish:
+            self.remember(said, wish)
+            return True
+        self.learn(said)
+        return False
+
+    def learn(self, said):
+        found = persona.learn(self.memory, said)
+        if found:
+            keys = [i["id"] for i in found]
+
+            def undo():
+                for key in keys:
+                    self.memory.forget(key)
+                self.refresh()
+
+            self.tell("Запомнил: " + "; ".join(i["text"] for i in found), undo)
+            self.refresh()
+
+    def reflect(self, said):
+        """Ответ готов: пока модель свободна, пусть выделит факты о человеке."""
+        memory, server = self.memory, self.page.server
+        if not (memory.auto and memory.smart and server.alive and persona.worth_reading(said)) \
+                or self.noting.running:
+            return
+        self.noted_from = said
+        ask = [{"role": "system", "content": persona.EXTRACT}, {"role": "user", "content": said}]
+
+        def job(_progress, cancelled):
+            return server.chat(ask, False, lambda *_: None, cancelled, temperature=.1)[0]
+
+        self.noting.start(job)
+
+    def noted(self, answer, error, stopped):
+        if error or stopped or not answer or not self.memory.auto:
+            return
+        found = persona.extracted(self.memory, self.noted_from, answer)
+        if found:
+            keys = [i["id"] for i in found]
+
+            def undo():
+                for key in keys:
+                    self.memory.forget(key)
+                self.refresh()
+
+            self.tell("Запомнил: " + "; ".join(i["text"] for i in found), undo)
+            self.refresh()
+
+    def remember(self, said, wish):
+        item = self.book.active
+        undo = None
+        if persona.secret(wish):
+            reply = "Пароли и номера карт и документов я не запоминаю."
+        elif item:
+            fact = {"text": wish[:300], "date": persona.today()}
+            item["facts"].append(fact)
+            del item["facts"][:-100]
+            self.book.save()
+            reply = f"Запомнил в «{item['name']}»."
+
+            def undo():
+                if fact in item["facts"]:
+                    item["facts"].remove(fact)
+                    self.book.save()
+        else:
+            category = persona.sort_into(wish)
+            entry = self.memory.add(category, wish[0].upper() + wish[1:])
+            reply = f"Запомнил в «Память» → {category}." if entry else "Это я уже помню."
+            if entry:
+                def undo():
+                    self.memory.forget(entry["id"])
+                    self.refresh()
+        self.page.input.clear()
+        self.page.echo(said, reply)
+        if undo:
+            self.tell(reply, undo)
+        self.refresh()
+
+    # --- знакомство ---
+    def tell(self, text, undo=None):
+        """Плашка садится прямо над полем ввода (или над полоской знакомства)."""
+        page = self.page
+        lowest = self.bar if self.bar.isVisible() else page.dock
+        self.notice.tell(text, undo, page.center.y() + lowest.y())
+
+    def calling(self):
+        return self.meeting is not None and self.meeting.way == "call"
+
+    def meet(self, way):
+        page, item = self.page, self.book.active
+        if not item:
+            return
+        if page.reply.running:
+            return page.box.say("Дождись ответа или нажми «Стоп»")
+        if self.meeting and self.meeting.key == item["id"]:
+            self.meeting.way = way  # продолжаем с того же вопроса, только иначе
+        else:
+            self.meeting = persona.Interview(item["id"], way)
+        self.meeting_chat = page.chat["id"]
+        self.notice.hide()
+        if way == "call":
+            if page.call is None:
+                from .call import CallView
+                page.call = CallView(page)
+            problem = page.call.missing()
+            if problem:
+                self.meeting.way = "text"
+                page.status_line.setText(problem + " Пока продолжим текстом.")
+        elif way == "voice" and not page.models.path(hear.KEY):
+            page.status_line.setText("Для голосовых нужно распознавание речи: нажми микрофон.")
+        self.ask(first=True)
+        if self.meeting.way == "call":
+            page.open_call()
+
+    def question(self):
+        part, text = persona.QUESTIONS[self.meeting.step]
+        return f"**{self.meeting.step + 1} из {len(persona.QUESTIONS)} · {part}**\n\n{text}"
+
+    def ask(self, first=False, said=None):
+        """Показать очередной вопрос в чате (и ответ перед ним)."""
+        text = self.question()
+        if first and not self.meeting.step:
+            text = ("Давай знакомиться. Отвечай как удобно; можно «пропусти», «назад» или "
+                    "«хватит».\n\n" + text)
+        self.page.echo(said, text, meet=True)
+        self.refresh()
+        if self.meeting.way == "voice" and self.page.models.path(hear.KEY):
+            QTimer.singleShot(400, self.listen)
+
+    def listen(self):
+        page = self.page
+        if self.meeting and self.meeting.way == "voice" and page.isVisible() \
+                and not page.ears.listening and self.meeting_chat == page.chat["id"]:
+            page.listen()
+
+    def answer(self, said):
+        """Ответ принят: следующий вопрос или итог."""
+        meeting = self.meeting
+        if meeting is None or self.page.reply.running:
+            return
+        if self.page.ears.listening:
+            self.page.stop_hearing()
+        meeting.hear(said)
+        if not meeting.done:
+            return self.ask(said=said)
+        self.page.echo(said, "Спасибо, всё записал." if meeting.answers else "Хорошо, в другой раз.",
+                       meet=True)
+        self.meeting = None
+        if meeting.way == "call" and self.page.call is not None:
+            self.page.call.finish()
+        self.refresh()
+        if meeting.answers:
+            self.conclude(meeting)
+
+    def conclude(self, meeting):
+        page = self.page
+        if self.summary is None:
+            self.summary = SummaryPanel(self)
+        self.summary.open()
+        path = page.models.path(page.model) if page.model else None
+        self.plain = meeting.plain_summary()
+        self.concluding = meeting.key
+        if not path:
+            return self.summary.build(meeting.key, self.plain)
+        self.summary.build(meeting.key)
+        history = [{"role": "system", "content": persona.SUMMARY},
+                   {"role": "user", "content": meeting.talk()}]
+        server = page.server
+        page.idle.stop()
+
+        def job(progress, cancelled):
+            server.await_warm(path, progress, cancelled)
+            server.start(path, progress, cancelled)
+            pieces = []
+            server.chat(history, False, lambda _, piece: pieces.append(piece or ""), cancelled)
+            return "".join(pieces).strip()
+
+        self.summing.start(job)
+
+    def summed(self, text, _error, stopped):
+        self.page.idle.start(180 * 1000)
+        if not stopped and self.summary.isVisible():
+            self.summary.build(self.concluding, text or self.plain)
+
+    # --- аватарка ---
+    def draw(self, item):
+        """Пусто — начали; "model" — нет модели; иначе причина."""
+        page = self.page
+        try:
+            prompt = persona.avatar_prompt(item, item["prompt"])
+        except ValueError as error:
+            return str(error)
+        if page.reply.running or self.art.running:
+            return "Дождись, пока закончится прошлое дело."
+        ready = [key for key, _ in page.ready("image")]
+        if not ready:
+            return "model"
+        problem = media.engine_problem()
+        if problem:
+            return "Не получится: " + problem
+        model = page.picked.get("image") if page.picked.get("image") in ready else ready[0]
+        place = persona.folder() / item["id"]
+        place.mkdir(parents=True, exist_ok=True)
+        output = str(place / f"avatar-{int(time.time())}.png")
+        preview = str(place / "preview.png")
+        shape, side = "1:1", persona.RENDER  # лицу в кружке большой кадр не нужен
+        models, server = page.models, page.server
+        self.art_for = (item["id"], output)
+
+        def job(progress, cancelled):
+            server.cool()
+            server.stop()  # память нужна картинке
+            media.make_picture(models, model, prompt, shape, output, preview, progress, cancelled,
+                               side)
+            shrink(output)
+            return output
+
+        self.art.start(job)
+        return ""
+
+    def drawing(self, share, _caption):
+        wizard = self.wizard
+        if not (self.art.running and wizard and wizard.step == 1 and wizard.canvas):
+            return
+        wizard.canvas.progress(share)
+        draft = os.path.join(os.path.dirname(self.art_for[1]), "preview.png")
+        if os.path.isfile(draft):
+            wizard.canvas.preview(QImage(draft))
+        if wizard.note:
+            wizard.note.setText(f"Рисую… {share:.0%}")
+
+    def drawn(self, path, error, stopped):
+        key, output = self.art_for
+        item = self.book.find(key)
+        try:
+            os.remove(os.path.join(os.path.dirname(output), "preview.png"))
+        except OSError:
+            pass
+        if path and item:
+            self.forget_avatar(item)
+            item["avatar"] = path
+            self.book.save()
+        if self.wizard and self.wizard.isVisible() and self.wizard.step == 1:
+            if path and self.wizard.key == key:
+                self.wizard.reveal = path
+            self.wizard.build()
+            if error and not stopped:
+                self.wizard.note.setText("Не получилось: " + error)
+        self.refresh()
+        if self.badge:
+            self.badge.update()
+
+    def forget_avatar(self, item):
+        old, item["avatar"] = item["avatar"], ""
+        if old and os.path.dirname(old) == str(persona.folder() / item["id"]):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        self.book.save()
+
+    # --- общее ---
+    def panels(self):
+        return [p for p in (self.wizard, self.recall, self.summary) if p is not None]
+
+    def escape(self):
+        for panel in self.panels():
+            if panel.isVisible():
+                panel.dismiss()
+                return True
+        return False
+
+    def shutdown(self):
+        for work in (self.art, self.summing, self.noting):
+            work.cancel()
+            if work.thread:
+                work.thread.join(3)

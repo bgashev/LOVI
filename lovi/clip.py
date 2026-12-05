@@ -401,13 +401,13 @@ class Toggle(QAbstractButton):
         track = QRectF(self.width() - 78, 23, 58, 32)
         p.setPen(Qt.NoPen)
         p.setBrush(blend(T["line"], T["ac"], self.t))
-        p.drawRoundedRect(track, 16, 16)
+        p.drawRoundedRect(track, 11, 11)
         stretch = 14 * (1 - abs(2 * self.t - 1))  # в пути шарик вытянут
         wide = 24 + stretch
         x = track.left() + 4 + (track.width() - 8 - wide) * self.t
         p.setBrush(QColor(T["on"] if self.t > .5 else T["card"]))
         p.drawRoundedRect(QRectF(x, track.top() + 4 + stretch / 7, wide, 24 - stretch / 3.5),
-                          12, 12)
+                          8, 8)
 
 
 # --- окно-капля ---

@@ -168,9 +168,9 @@ class Switch(QAbstractButton):
         mixed = QColor(*(round(a + (b - a) * share) for a, b in zip(off.getRgb()[:3], on.getRgb()[:3])))
         p.setPen(Qt.NoPen)
         p.setBrush(mixed)
-        p.drawRoundedRect(pill, 11, 11)
+        p.drawRoundedRect(pill, 8, 8)
         p.setBrush(QColor("#FFFFFF"))
-        p.drawEllipse(QPointF(pill.left() + 11 + 16 * share, pill.center().y()), 8, 8)
+        p.drawRoundedRect(QRectF(pill.left() + 3 + 16 * share, pill.top() + 3, 16, 16), 6, 6)
         p.setPen(QColor(T["fg"]))
         p.setFont(font(11, False))
         p.drawText(QRectF(0, 0, self.width() - 48, self.height()),
