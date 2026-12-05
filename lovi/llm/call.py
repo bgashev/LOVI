@@ -194,7 +194,7 @@ class CallView(QWidget):
         self.turn += 1
         turn = self.turn
         if not page.chat["messages"]:
-            page.chat["title"] = text[:22]
+            page.chat["title"] = text[:60]
         page.chat["messages"].append({"role": "user", "content": text, "shown": text})
         history = [{"role": "system", "content": page.system_prompt() + "\n\n" + RULE}] + [
             {"role": m["role"], "content": m["content"]} for m in page.chat["messages"]]

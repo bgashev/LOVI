@@ -6,7 +6,7 @@ import random
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation,
                             Signal)
-from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRadialGradient)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -48,6 +48,34 @@ def slab(p, rect, radius, fill=None):
     p.setPen(QPen(edge, 1))
     p.setBrush(fill or base)
     p.drawRoundedRect(QRectF(rect).adjusted(.5, .5, -.5, -.5), radius, radius)
+    matte(p, rect, radius)
+
+
+_frost = {}
+
+
+def frost(night):
+    """Плитка матового зерна: светлые и тёмные крупинки, едва заметные."""
+    if night not in _frost:
+        noise = random.Random(11)
+        side, strength = 96, .07 if night else .11
+        tile = QImage(side, side, QImage.Format_ARGB32)
+        for y in range(side):
+            for x in range(side):
+                shift = noise.randrange(-127, 128)
+                tone = 255 if shift > 0 else 0
+                tile.setPixelColor(x, y, QColor(tone, tone, tone, int(abs(shift) * strength)))
+        _frost[night] = tile
+    return _frost[night]
+
+
+def matte(p, rect, radius):
+    """Лёгкая матовость поверх подложки."""
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(QBrush(frost(dark())))
+    p.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), radius, radius)
+    p.restore()
 
 
 # --- фон -------------------------------------------------------------------------------

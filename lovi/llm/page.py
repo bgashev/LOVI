@@ -9,7 +9,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QStandardPaths, Qt, Q
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QTextCharFormat, QTextCursor, QTextDocument)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-                               QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QTextBrowser,
+                               QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
@@ -28,6 +28,8 @@ from .call import CallView
 from . import forms, qrwords, shelf
 from .edges import Edges
 from .erasecard import EraseCard
+from . import history
+from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
 from .swarm import Swarm
@@ -319,6 +321,14 @@ class Message(QFrame):
             self.show_parts(content, thought)
             self.tools.setVisible(role != "user" and bool(content))
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.objectName() == "theirs":
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            lens.matte(p, self.rect(), 20)
+            p.end()
+
     def live(self):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
@@ -525,7 +535,7 @@ class LlmPage(FullPage):
         top = QHBoxLayout()
         top.setSpacing(8)
         self.attach_btn = lens.Round("plus", "Приложить файл: текст читаю, с остальными работаю инструментами", self.browse)
-        self.input = QPlainTextEdit()
+        self.input = SmoothInput()
         self.input.setObjectName("ask")
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
@@ -578,26 +588,10 @@ class LlmPage(FullPage):
             rail.addWidget(item)
         self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
 
-        self.drawer = lens.Glass(26, self.stack)
-        side = QVBoxLayout(self.drawer)
-        side.setContentsMargins(10, 12, 10, 12)
-        side.setSpacing(6)
-        title = QLabel("РАЗГОВОРЫ")
-        title.setObjectName("cap")
-        side.addWidget(title)
-        history = QScrollArea()
-        history.setWidgetResizable(True)
-        history.setFrameShape(QFrame.NoFrame)
-        history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        holder = QWidget()
-        self.history = QVBoxLayout(holder)
-        self.history.setContentsMargins(0, 0, 0, 0)
-        self.history.setSpacing(2)
-        self.history.setAlignment(Qt.AlignTop)
-        history.setWidget(holder)
-        side.addWidget(history, 1)
         self.unload_btn = button("Выгрузить из памяти", "mini", self.unload)
-        side.addWidget(self.unload_btn)
+        self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
+                                    self.rename_chat, self.pin_chat, self.unload_btn)
+        self.toast = history.Toast(self.stack)
         self.drawer.hide()
         self.drawer_share = 0.0
         self.drawer_move = QVariantAnimation(self)
@@ -635,14 +629,19 @@ class LlmPage(FullPage):
         wide, high = self.stack.width(), self.stack.height()
         share = self.drawer_share
         self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
-        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, 224, high - 12)
-        self.drawer.solid = wide - 302 < 640
-        # в узком окне панель ложится поверх разговора, а не сжимает поле ввода
-        push = 232 if wide - 302 >= 640 else 0
+        side = history.WIDE
+        # в узком окне панель ложится поверх разговора: иначе поле ввода налезло бы на неё
+        beside = wide - 66 - side - 12 - 8 >= max(460, self.center.minimumSizeHint().width())
+        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, side, high - 12)
+        self.drawer.solid = not beside
+        self.drawer.over = not beside
+        push = side + 8 if beside else 0
         left = int(70 + push * share)
-        room = wide - left - (int(70 * (1 - share)) if push else 70)
+        room = wide - left - (int(70 - 62 * share) if push else 70)
         column = min(760, room)
         x = left + (room - column) // 2
+        if self.toast.isVisible():
+            self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
         self.chip.move(x + (column - self.chip.width()) // 2, 0)
         self.center.setGeometry(x, 46, column, high - 46)
 
@@ -659,6 +658,7 @@ class LlmPage(FullPage):
         self.drawer_move.setEndValue(1.0 if opening else 0.0)
         self.drawer_move.start()
         if opening:
+            self.show_history()
             self.drawer.show()
             self.drawer.raise_()
 
@@ -735,6 +735,7 @@ QPlainTextEdit#ask {{ background: transparent; border: none; padding: 6px 4px;
   font-size: 15px; color: {T['fg']}; }}
 """
         self.stack.setStyleSheet(style)
+        self.drawer.restyle_shelf()
         self.panel.setStyleSheet(f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:horizontal {{ height: 6px; background: transparent; margin: 0; border: none; }}
@@ -1212,9 +1213,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return {"id": uuid.uuid4().hex, "title": "Новый разговор", "messages": []}
 
     def save_chats(self):
+        history.stamp(self.chat)
         if self.chat["messages"] and self.chat not in self.chats:
             self.chats.insert(0, self.chat)
-        del self.chats[40:]
+        history.trim(self.chats)
         try:
             appstore._write("llm_chats.json", self.chats)
         except OSError:
@@ -1232,21 +1234,41 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.box.say("Дождись ответа или нажми «Стоп»")
         self.chat = chat
         self.show_chat()
+        if getattr(self.drawer, "over", False) and self.history_btn.on:
+            self.toggle_history()  # панель лежит поверх разговора: выбрал — убираем
 
     def delete_chat(self, chat):
         if self.reply.running and chat is self.chat:
-            return
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        at, was = self.chats.index(chat), chat is self.chat
         self.chats.remove(chat)
-        if chat is self.chat:
+        self.toast.show_for(chat["title"], lambda: self.restore_chat(chat, at, was))
+        if was:
             self.chat = self.fresh_chat()
         self.save_chats()
         if self.reply.running:  # ответ ещё пишется: ленту не пересобираем
             return self.show_history()
         self.show_chat()
 
-    def chat_menu(self, anchor, chat):
-        drop_menu(anchor, [("Открыть", lambda: self.open_chat(chat)),
-                           ("Удалить разговор", lambda: self.delete_chat(chat))])
+    def restore_chat(self, chat, at, was):
+        self.chats.insert(at, chat)
+        if was and not self.chat["messages"] and not self.reply.running:
+            self.chat = chat
+        self.save_chats()
+        if self.reply.running:
+            return self.show_history()
+        self.show_chat()
+
+    def rename_chat(self, chat, name):
+        if name:
+            chat["title"] = name
+            self.save_chats()
+        QTimer.singleShot(0, self, self.show_history)
+
+    def pin_chat(self, chat):
+        chat["pin"] = not chat.get("pin")
+        self.save_chats()
+        self.show_history()
 
     def clean(self, layout):
         while layout.count():
@@ -1256,17 +1278,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 widget.deleteLater()
 
     def show_history(self):
-        self.clean(self.history)
-        for chat in self.chats:
-            item = button(chat["title"], "tabon" if chat is self.chat else "tab",
-                          lambda chat=chat: self.open_chat(chat))
-            item.setStyleSheet("text-align: left;")
-            item.setFixedWidth(196)
-            item.setToolTip("Правая кнопка — удалить")
-            item.setContextMenuPolicy(Qt.CustomContextMenu)
-            item.customContextMenuRequested.connect(
-                lambda _, item=item, chat=chat: self.chat_menu(item, chat))
-            self.history.addWidget(item)
+        self.drawer.fill(self.chats, self.chat)
 
     def show_chat(self):
         self.clean(self.feed)
@@ -1439,7 +1451,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = (question or names[0]).splitlines()[0][:22]
+            self.chat["title"] = (question or names[0]).splitlines()[0][:60]
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
         tools = None
@@ -1511,7 +1523,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if not self.chat["messages"]:
                 self.clean(self.feed)
                 self.feed.setAlignment(Qt.AlignTop)
-                self.chat["title"] = question.splitlines()[0][:22]
+                self.chat["title"] = question.splitlines()[0][:60]
             names = "  ".join("📎 " + os.path.basename(p) for p in attached)
             self.chat["messages"].append({"role": "user", "content": question, "shown": question,
                                           "files": names, "paths": attached})
@@ -1819,7 +1831,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
-            self.chat["title"] = wanted.splitlines()[0][:22]
+            self.chat["title"] = wanted.splitlines()[0][:60]
         self.chat["messages"].append({"role": "user", "content": question, "shown": question})
         self.place(Message("user", question))
         self.input.clear()
