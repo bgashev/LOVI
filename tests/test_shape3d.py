@@ -61,3 +61,16 @@ class Looks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Memport(unittest.TestCase):
+    def test_parse(self):
+        from lovi.llm import memport
+        text = ("**Основное**\n- Меня зовут Влад\nИнтересы:\n1. Музыка\n"
+                "Предпочтения: любит — кофе\nОкружение: брат Данияр\n")
+        got = memport.parse(text)
+        self.assertIn(("Основное", "Меня зовут Влад"), got)
+        self.assertIn(("Интересы", "Музыка"), got)
+        self.assertIn(("Предпочтения: любит", "кофе"), got)
+        self.assertIn(("Окружение", "брат Данияр"), got)
+        self.assertEqual(memport.parse("   \n"), [])
