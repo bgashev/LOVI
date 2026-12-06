@@ -95,7 +95,8 @@ def fetch(url, target, progress, cancelled, low, high, caption):
                 progress(low + (high - low) * done / total, f"{caption} · {done >> 20} из {total >> 20} МБ")
 
 
-def stream(command, progress, cancelled, low, high, caption, env=None, cwd=None, popen=subprocess.Popen):
+def stream(command, progress, cancelled, low, high, caption, env=None, cwd=None, popen=subprocess.Popen,
+           keep=None):
     """Запустить команду и по её строкам двигать полосу в пределах low…high."""
     process = popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                     cwd=cwd, env=env, creationflags=FLAGS, text=True, encoding="utf-8",
@@ -115,6 +116,8 @@ def stream(command, progress, cancelled, low, high, caption, env=None, cwd=None,
             if not line:
                 continue
             tail = (tail + [line])[-30:]
+            if keep is not None and len(keep) < 600:
+                keep.append(line)
             share = min(high - .001, share + (high - low) * .004)
             step = STEP.search(line) if "it/s" in line or "s/it" in line else None
             if step and int(step[2]) > 1:
@@ -202,13 +205,38 @@ def command(image, output, faces=30000):
 
 
 def from_image(image, output, progress, cancelled, popen=subprocess.Popen):
-    """Картинка → GLB. Первый запуск докачивает веса (около 3 ГБ) — это видно в подписи."""
+    """Картинка → GLB. Первый запуск докачивает веса (около 3 ГБ) — это видно в подписи.
+    Движок пишет во временный файл с латинским именем, а потом файл переезжает на место:
+    русские буквы в пути и относительные пути его иногда ломают."""
+    import time
     if not ready():
         raise Failed("3D-движок не установлен")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(
         [str(repo_dir()), str(folder() / "stubs")]), PYTHONIOENCODING="utf-8", HF_HUB_DISABLE_SYMLINKS_WARNING="1")
-    stream(command(image, output), progress, cancelled, .05, .93, "Собираю объёмную форму",
-           env=env, cwd=str(repo_dir()), popen=popen)
-    if not Path(output).exists():
-        raise Failed("движок закончил, но файла нет")
+    work = folder() / "run"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True, exist_ok=True)
+    plain = work / "out.glb"
+    started, log = time.time() - 2, []
+    try:
+        stream(command(image, plain), progress, cancelled, .05, .93, "Собираю объёмную форму",
+               env=env, cwd=str(repo_dir()), popen=popen, keep=log)
+    finally:
+        try:
+            (folder() / "last-run.log").write_text("\n".join(log), encoding="utf-8")
+        except OSError:
+            pass
+    found = plain if plain.exists() else None
+    if found is None:   # движок сохранил не туда: ищем свежий GLB рядом с кодом и в папке запуска
+        fresh = [p for root in (repo_dir(), work, Path.cwd()) for p in root.glob("*.glb")
+                 if p.stat().st_mtime >= started]
+        found = max(fresh, key=lambda p: p.stat().st_mtime, default=None)
+    if found is None:
+        bad = [t for t in log if re.search(r"error|traceback|exception|cuda|memory", t, re.I)] or log
+        why = "; ".join(bad[-2:])[:260]
+        raise Failed("движок закончил, но файла нет" + (f": {why}" if why else "")
+                     + " (полный разбор — в 3d-runtime/last-run.log)")
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(found, output)
+    shutil.rmtree(work, ignore_errors=True)
     return mesh3d.load(output)

@@ -61,6 +61,8 @@ class CallView(QWidget):
         self.cancel = threading.Event()
         self.voicer = None
         self.player = self.output = None
+        self.players, self.queued = None, None   # два плеера: следующая фраза грузится заранее
+        self.last_tick, self.k = time.monotonic(), 1.0
         self.waiting = []          # готовые WAV по порядку
         self.todo = queue.Queue()
         self.buffer = ""
@@ -82,7 +84,7 @@ class CallView(QWidget):
         self.ears.words.connect(self.on_words)
         self.ears.finished.connect(self.on_heard)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        self.clock.setInterval(33)   # 30 кадров: на 60 экран на процессоре съедал звук голоса
         self.clock.timeout.connect(self.tick)
         self.hide()
 
@@ -117,9 +119,7 @@ class CallView(QWidget):
         if self.phase not in ("listen", "talk", "stuck") or self.writing:
             return  # идёт ответ: следующая фраза прозвучит уже новым голосом
         self.ears.cancel()
-        self.waiting.clear()
-        if self.player:
-            self.player.stop()
+        self.halt_audio()
         if self.page.persona.calling():
             return self.say(self.page.persona.meeting.question())  # тот же вопрос новым голосом
         item = self.page.persona.book.active
@@ -199,9 +199,7 @@ class CallView(QWidget):
         self.page.show_chat()
 
     def stop_voice(self):
-        self.waiting.clear()
-        if self.player:
-            self.player.stop()
+        self.halt_audio()
         if self.voicer:
             self.voicer.close()
             self.voicer = None
@@ -363,6 +361,8 @@ class CallView(QWidget):
             self.voicing = False
             return self.next_phrase()
         self.waiting.append(path)
+        if self.player and self.playing() and self.queued is None:
+            self.load_next()   # пока говорит прошлая фраза, эта уже готова к стыку
         if self.phase != "talk":
             self.phase = "talk"
             self.caption = "Спрашиваю · нажми на рой, чтобы ответить" \
@@ -372,22 +372,47 @@ class CallView(QWidget):
     def next_phrase(self):
         if self.player and self.playing():
             return
-        if self.waiting:
-            if not self.player:
-                from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-                self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
-                self.player.setAudioOutput(self.output)
-                self.player.mediaStatusChanged.connect(self.played)
+        if self.queued is not None or self.waiting:
+            if self.queued is None:
+                self.load_next()
             self.phase = "talk"
-            self.player.setSource(QUrl.fromLocalFile(self.waiting.pop(0)))
+            self.player, self.queued = self.queued, None
             self.player.play()
+            self.load_next()   # следующая фраза, если уже есть, ждёт во втором плеере
         elif not self.voicing and not self.writing:
             self.listen()
+
+    def make_player(self):
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        player, output = QMediaPlayer(self), QAudioOutput(self)
+        player.setAudioOutput(output)
+        player.mediaStatusChanged.connect(lambda status, who=player: self.played(status, who))
+        return player, output
+
+    def load_next(self):
+        """Следующую фразу кладём в свободный плеер заранее: стык без паузы."""
+        if self.queued is not None or not self.waiting:
+            return
+        if self.players is None:
+            self.players = [self.make_player(), self.make_player()]
+            self.output = self.players[0][1]
+        free = [one for one, _ in self.players if one is not self.player]
+        spare = free[0] if free else self.players[0][0]
+        spare.setSource(QUrl.fromLocalFile(self.waiting.pop(0)))
+        self.queued = spare
+
+    def halt_audio(self):
+        self.waiting.clear()
+        self.queued = None
+        for one, _ in self.players or ():
+            one.stop()
 
     def playing(self):
         return self.player.playbackState() == self.player.PlaybackState.PlayingState
 
-    def played(self, status):
+    def played(self, status, who=None):
+        if who is not self.player:   # статусы заготовленной фразы нам не нужны
+            return
         if status in (self.player.MediaStatus.EndOfMedia, self.player.MediaStatus.InvalidMedia):
             self.player.stop()
             self.next_phrase()
@@ -395,9 +420,7 @@ class CallView(QWidget):
     def interrupt(self):
         if self.phase in ("talk", "stuck"):
             self.turn += 1
-            self.waiting.clear()
-            if self.player:
-                self.player.stop()
+            self.halt_audio()
             if self.writing and self.answer.strip():  # что успел сказать, остаётся в разговоре
                 self.page.chat["messages"].append({"role": "assistant", "content": self.answer.strip(),
                                                    "thought": ""})
@@ -439,19 +462,23 @@ class CallView(QWidget):
                 and time.monotonic() - self.heard_at > HUSH and self.ears.listening:
             self.phase, self.caption = "closing", "Думаю"
             self.ears.stop()
+        now = time.monotonic()
+        dt, self.last_tick = min(.1, now - self.last_tick), now
+        self.k = k = max(.5, dt / .016)   # 30 кадров вместо 60: шаги растягиваем на пропущенное время
+        mix = lambda rate: 1 - (1 - rate) ** k
         goal = self.volume
         if self.phase == "talk":
             t = time.monotonic()
             goal = max(0.0, .45 + .35 * math.sin(t * 7) * math.sin(t * 2.3) + .2 * math.sin(t * 13))
         elif self.phase != "listen":
             goal = .04
-        self.shown += (goal - self.shown) * .18
+        self.shown += (goal - self.shown) * mix(.18)
         thinking = self.phase in ("think", "closing")
-        self.pondering += (float(thinking) - self.pondering) * .08
-        self.spin += .016 * (.45 + 1.05 * self.pondering + .4 * self.shown)
+        self.pondering += (float(thinking) - self.pondering) * mix(.08)
+        self.spin += dt * (.45 + 1.05 * self.pondering + .4 * self.shown)
         high, radius = self.room()
         at, size = self.ball or (high, radius)
-        self.ball = (at + (high - at) * .18, size + (radius - size) * .18)
+        self.ball = (at + (high - at) * mix(.18), size + (radius - size) * mix(.18))
         self.update()
 
     def paintEvent(self, _):
@@ -477,8 +504,9 @@ class CallView(QWidget):
             goal = (centre.x() + x * far, centre.y() + y * far)
             if dot[0] <= 1 and dot[1] <= 1:  # первый кадр: слетаются с краёв
                 dot[0], dot[1] = dot[0] * self.width() + 2, dot[1] * self.height() + 2
-            dot[0] += (goal[0] - dot[0]) * .12
-            dot[1] += (goal[1] - dot[1]) * .12
+            follow = 1 - (1 - .12) ** self.k
+            dot[0] += (goal[0] - dot[0]) * follow
+            dot[1] += (goal[1] - dot[1]) * follow
             tone.setAlphaF(.18 + .7 * (z + 1) / 2)
             p.setBrush(tone)
             size = (1.1 + 1.4 * (z + 1) / 2) * radius / 190

@@ -23,7 +23,8 @@ SIZE = "520 МБ"
 RATE = 16000
 LONGEST = 26 * RATE   # дольше фразу не копим
 PAUSE = .7            # секунд тишины — фраза закончена
-QUIET = .008          # тише этого (RMS) голоса нет
+QUIET = .008          # тише этого (RMS) голоса нет; подстраивается под шум микрофона
+SOFT = 12 * RATE      # открытую фразу дольше этого режем по ближайшей паузе: так прочтение не тормозит
 
 
 def find(key):
@@ -68,7 +69,7 @@ class Recognizer:
 
     def __call__(self, audio):
         length = self.pre["win_length"]
-        if audio.size < length:
+        if audio.size < max(length, RATE * 3 // 10):   # короче трети секунды ловить нечего
             return ""
         frames = np.lib.stride_tricks.sliding_window_view(audio, length)[
             ::self.pre["hop_length"]]
@@ -92,6 +93,14 @@ def loudness(audio, step=RATE // 20):
     if not count:
         return np.zeros(0)
     return np.sqrt(np.mean(audio[:count * step].reshape(count, step) ** 2, axis=1))
+
+
+def threshold(levels):
+    """Порог тишины по самому микрофону: у тихого он ниже, у шумного выше."""
+    if len(levels) < 20:
+        return QUIET
+    floor = float(np.percentile(levels, 15))
+    return float(np.clip(floor * 3, QUIET * .5, QUIET * 2.5))
 
 
 def shared(a, b):
@@ -130,7 +139,8 @@ class Dictation:
                 audio = self.audio[:LONGEST]
                 more = self.audio.size > LONGEST
             levels = loudness(audio)
-            voiced = np.nonzero(levels > QUIET)[0]
+            quiet = threshold(levels)
+            voiced = np.nonzero(levels > quiet)[0]
             if not voiced.size:  # одна тишина: модели её не показываем, чтобы не выдумывала
                 if audio.size > RATE:
                     self._drop(audio.size - RATE // 2)
@@ -139,6 +149,14 @@ class Dictation:
             close = final or more or audio.size >= LONGEST or quiet_tail >= PAUSE
             if not close and audio.size < RATE // 2:
                 return list(self.done), []
+            if not close and audio.size >= SOFT:   # длинная фраза: режем по последней паузе
+                half = min(60, len(levels) // 2)   # режем не раньше чем через 3 секунды
+                dips = np.nonzero(levels[half:] <= quiet * 1.5)[0]
+                if dips.size:
+                    cut = (half + int(dips[-1]) + 1) * (RATE // 20)
+                    self.done += self.recognize(audio[:cut]).split()
+                    self._drop(cut)
+                    continue
             words = self.recognize(audio).split()
             if close:
                 self.done += words

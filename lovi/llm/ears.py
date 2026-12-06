@@ -1,5 +1,6 @@
 """Микрофон для диктовки: захват через Qt, распознавание в фоновом потоке."""
 import threading
+import time
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
@@ -43,13 +44,30 @@ class Ears(QObject):
     ready = Signal()
     finished = Signal(str, str)  # текст, ошибка
 
+    # Модель речи одна на всю программу: чат и «Диктовка везде» раньше держали по своей копии
+    # (по полгигабайта каждая), и первая диктовка после включения долго грузилась заново.
+    _model = None
+    _lock = threading.Lock()
+    _alive = []
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.recognizer = None
         self.source = self.dictation = self.thread = None
         self.stopping, self.cancelled = threading.Event(), threading.Event()
         self.tail = b""
-        self.lock = threading.Lock()
+        Ears._alive.append(self)
+
+    @property
+    def recognizer(self):
+        return Ears._model
+
+    @recognizer.setter
+    def recognizer(self, value):
+        Ears._model = value
+
+    @property
+    def lock(self):
+        return Ears._lock
 
     @property
     def listening(self):
@@ -61,9 +79,9 @@ class Ears(QObject):
 
     def warm(self, folder):
         """Загрузить модель заранее, пока человек ещё не нажал микрофон."""
-        if self.recognizer is not None or self.warming:
+        if self.recognizer is not None or Ears.warming:
             return
-        self.warming = True
+        Ears.warming = True
 
         def load():
             try:
@@ -73,7 +91,7 @@ class Ears(QObject):
             except Exception:
                 pass
             finally:
-                self.warming = False
+                Ears.warming = False
 
         threading.Thread(target=load, daemon=True).start()
 
@@ -82,6 +100,8 @@ class Ears(QObject):
     def start(self, folder):
         """Пишем сразу, модель подгружается в фоне: первые слова не теряются."""
         from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+        if self.busy:   # прошлая фраза ещё дописывается: второй поток рядом только путает
+            return self.finished.emit("", "Ещё дописываю прошлую фразу, подожди секунду")
         device = QMediaDevices.defaultAudioInput()
         if device.isNull():
             return self.finished.emit("", "Микрофон не найден")
@@ -94,7 +114,7 @@ class Ears(QObject):
         self.form = (form.sampleFormat().name, form.channelCount(), form.sampleRate())
         self.step_bytes = form.bytesPerFrame()
         self.dictation = hear.Dictation(lambda audio: self.recognizer(audio))
-        self.stopping.clear()
+        self.stopping = threading.Event()   # свой флаг на каждую запись: старый поток не оживает
         self.cancelled = threading.Event()
         self.tail = b""
         self.source = QAudioSource(device, form, self)
@@ -103,8 +123,8 @@ class Ears(QObject):
             self.source = None
             return self.finished.emit("", "Не получилось открыть микрофон")
         self.pipe.readyRead.connect(self.read)
-        self.thread = threading.Thread(target=self.work,
-                                       args=(folder, self.dictation, self.cancelled), daemon=True)
+        self.thread = threading.Thread(target=self.work, args=(folder, self.dictation, self.cancelled,
+                                                               self.stopping), daemon=True)
         self.thread.start()
 
     def read(self):
@@ -135,19 +155,33 @@ class Ears(QObject):
         self.close_microphone()
         self.stopping.set()
 
-    def work(self, folder, dictation, cancelled):
+    def work(self, folder, dictation, cancelled, stopping):
         try:
             with self.lock:
                 if self.recognizer is None:
                     self.recognizer = hear.Recognizer(folder)
             self.ready.emit()
-            while not self.stopping.wait(.45):
-                firm, draft = dictation.step()
+            wait, fails = .45, 0
+            while not stopping.wait(wait):
+                began = time.monotonic()
+                try:
+                    firm, draft = dictation.step()
+                    fails = 0
+                except Exception:   # одно неудачное прочтение не должно рвать всю диктовку
+                    fails += 1
+                    if fails >= 4:
+                        raise
+                    continue
                 if not cancelled.is_set():
                     self.words.emit(firm, draft)
+                # долгое прочтение — дольше пауза: процессор нужен ещё окну и созвону
+                wait = max(.45, (time.monotonic() - began) * .6)
             if cancelled.is_set():
                 return
-            firm, draft = dictation.step(final=True)
+            try:
+                firm, draft = dictation.step(final=True)
+            except Exception:
+                firm = list(dictation.done)
             self.words.emit(firm, draft)
             self.finished.emit(" ".join(firm), "")
         except Exception as error:  # поток не должен умирать молча
@@ -155,6 +189,6 @@ class Ears(QObject):
                 self.finished.emit("", str(error) or "Распознавание не получилось")
 
     def forget(self):
-        """Освободить память модели."""
-        if not self.busy:
+        """Освободить память модели, если никто другой сейчас ею не пользуется."""
+        if not any(item.busy for item in Ears._alive if item.thread is not None):
             self.recognizer = None

@@ -2494,16 +2494,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 document = None
         link = web.wanted(question) if not files and not document \
             and self.mode in ("auto", "text") else ""
-        if link and not self.web_on:
+        fresh = web.live_wanted(question) if not link and not files and not document \
+            and self.mode in ("auto", "text") else ""
+        if (link or fresh) and not self.web_on:
             return self.web_refused()
         if link and web.is_video(link):
             self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
                                      "«расшифруй кратко».")
             return
-        if question and not files and not document and not link and self.mode in ("auto", "text") \
+        if question and not files and not document and not link and not fresh \
+                and self.mode in ("auto", "text") \
                 and self.role in HANDS and planner.wants(question):
             return self.plan_here(question)
-        if question and not document and not link and self.mode in ("auto", "text") \
+        if question and not document and not link and not fresh and self.mode in ("auto", "text") \
                 and self.role in HANDS:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
@@ -2514,7 +2517,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.notes_here(question, *wish)
             if steps:
                 return self.run_steps(question, steps)
-        if not files and not document and not link:
+        if not files and not document and not link and not fresh:
             kind, wanted = intent(question, self.mode)
             if kind != "text":
                 return self.create(kind, wanted, question)
@@ -2546,6 +2549,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                    "paths": self.paths + self.loose}
         if link:
             message["web"] = True
+        if fresh:
+            message["live"] = True
         tools = None
         # прочитана чужая страница — инструменты модели в этом разговоре не даём
         read_web = link or any(m.get("web") for m in self.chat["messages"])
@@ -2590,6 +2595,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     self.online = False
                 message["content"] = web.message(link, title, page_text,
                                                  question.replace(link, "").strip() or "Перескажи.")
+                if cancelled():
+                    raise Cancelled()
+            if fresh:
+                progress(.9, "Смотрю в интернете")
+                self.online = True
+                try:
+                    source, data = web.live(question)
+                finally:
+                    self.online = False
+                message["content"] = web.live_message(source, data, question)
                 if cancelled():
                     raise Cancelled()
             upto = recap.cut(chat)
