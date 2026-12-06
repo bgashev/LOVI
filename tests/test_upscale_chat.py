@@ -241,3 +241,77 @@ class ShapeEditInChat(unittest.TestCase):
             self.assertTrue(page.edit_shape("верни как было"))
             self.assertEqual(page.chat["messages"][-1]["media"]["file"], first)
         w.close()
+
+
+class RecordChat(unittest.TestCase):
+    def test_phrases_and_form(self):
+        from lovi.llm import skills
+        self.assertEqual(skills.understand("запиши экран")[0][0], "record_screen")
+        self.assertEqual(skills.understand("запиши экран без звука")[0][1], {"sound": "none"})
+        self.assertEqual(skills.understand("открой запись экрана")[0][0], "open_tool")
+        found = forms.form("record_screen", {}, [], "")
+        self.assertEqual([r["key"] for r in found["rows"]], ["what", "sound", "wait"])
+        self.assertIsNone(forms.form("record_screen", {"what": "screen", "sound": "none", "wait": 0}, [], ""))
+
+    def test_result_returns_to_chat(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        from lovi.screenrec.page import RecordPage
+        w.open_target("record")
+        rec = w.findChild(RecordPage)
+        got = []
+        rec.chat_done = lambda path, error: got.append((path, error))
+        rec.abort()
+        self.assertEqual(got, [("", "запись отменена")])
+        rec.abort()
+        self.assertEqual(len(got), 1)
+        w.close()
+
+
+class BridgeChat(unittest.TestCase):
+    def test_card_lists_and_opens_received(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPixmap
+        from lovi.llm.bridgecard import BridgeCard
+
+        class Hub:
+            closed = type("E", (), {"is_set": lambda self: False})()
+
+            def snapshot(self):
+                return {"shared": [], "online": True, "device": "iPhone", "phone": "x", "kind": "",
+                        "received": [{"name": "фото.jpg", "path": got, "done": True, "size": 1}]}
+
+            def add(self, paths):
+                added.extend(paths)
+
+        class Page:
+            matrix, hub = [[1, 0], [0, 1]], Hub()
+
+            def isHidden(self):
+                return True
+
+            def needs_access(self):
+                return False
+
+            def __bool__(self):
+                return True
+
+        added = []
+        with tempfile.TemporaryDirectory() as folder:
+            got = os.path.join(folder, "фото.jpg")
+            open(got, "wb").write(b"x")
+            host = type("H", (), {"settings": {"folder": folder}, "phone_page": Page()})()
+            card = BridgeCard(host, [], False)
+            card.mine = Page.hub
+            card.hub = lambda: Page.hub
+            card.page = lambda: Page()
+            card.show()
+            card.tick()
+            card.grab()
+            self.assertTrue(card.rows)
+            self.assertFalse(card.add_btn.isHidden())
+            self.assertFalse(card.folder_btn.isHidden())
+            card.close()

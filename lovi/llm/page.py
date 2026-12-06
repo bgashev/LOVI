@@ -2264,6 +2264,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if found:
             return self.offer("form", steps[0][1], form=found[0], tool=steps[0][0], files=found[1],
                               phone=any(phone))
+        if len(steps) == 1 and steps[0][0] == "record_screen":
+            return self.record_here(steps[0][1])
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -2366,6 +2368,44 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      if m["role"] == "user"), "")
         found = forms.form(key, args, files, said)
         return (found, files) if found else None
+
+    def record_here(self, args):
+        """«Запиши экран»: настройки из плашки ложатся в «Запись экрана», запись стартует сама,
+        а готовый файл возвращается сюда карточкой."""
+        host = self.box.host
+        sound = args.get("sound", "system")
+        for key, value in (("record_mode", "area" if args.get("what") == "area" else "screen"),
+                           ("record_system", sound in ("system", "both")),
+                           ("record_mic", sound in ("mic", "both")),
+                           ("record_wait", max(0, min(10, int(float(args.get("wait", 3) or 0)))))):
+            host.settings[key] = value
+        made = {"kind": "tool", "title": "Записываю экран", "state": "run", "files": [], "notes": []}
+        self.answer = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        host.open_target("record")
+        page = getattr(host.tools, "page", None)
+        if page is None or not hasattr(page, "begin"):
+            return self.task_end(made, "fail", error="Не получилось открыть «Запись экрана».")
+        if page.state != "idle":
+            return self.task_end(made, "fail", error="Запись уже идёт.")
+        page.mode, page.system_sound = host.settings["record_mode"], host.settings["record_system"]
+        page.mic_on, page.wait = host.settings["record_mic"], host.settings["record_wait"]
+        page.sync()
+        if page.mode == "area":   # область выделяют руками: дальше запись ведёт сама страница
+            page.set_mode("area")
+            made["notes"].append("Выдели область на экране и нажми «Начать запись».")
+            return self.task_end(made, "done")
+        message = self.answer
+
+        def told(path, error):
+            host.open_target("llm")
+            self.answer = message
+            made["files"] = [path] if path else []
+            self.task_end(made, "done" if path else "fail", error=error)
+
+        page.chat_done = told
+        page.begin()
 
     def bridge_here(self, files):
         made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}

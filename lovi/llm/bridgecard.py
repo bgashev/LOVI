@@ -2,16 +2,16 @@
 import os
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import QFileDialog, QWidget
 from shiboken6 import isValid
 
 from ..parts import font
 from ..widgets import T
 from . import lens, dots
 
-WIDE, TALL = 430, 262
+WIDE, TALL = 460, 262
 
 
 class BridgeCard(QWidget):
@@ -23,11 +23,16 @@ class BridgeCard(QWidget):
         self.files = [p for p in files if os.path.isfile(p)]
         self.born = time.monotonic()
         self.setFixedSize(WIDE, TALL)
+        self.setMouseTracking(True)
         self.open_btn = lens.Capsule("Открыть мост", self.begin, "ink", "open")
-        self.full_btn = lens.Capsule("Окно моста", self.full)
+        self.full_btn = lens.Capsule("Окно", self.full)
+        self.add_btn = lens.Capsule("Файл…", self.add_files, "", "open")
+        self.folder_btn = lens.Capsule("Папка", self.show_folder, "", "folder")
+        self.rows = []   # (прямоугольник, путь): по строке пришедшего файла можно щёлкнуть
         self.close_btn = lens.Capsule("Закрыть", self.end, "", "close")
         self.allow_btn = lens.Capsule("Разрешить доступ", self.allow, "ink")
-        for item in (self.open_btn, self.full_btn, self.close_btn, self.allow_btn):
+        for item in (self.open_btn, self.full_btn, self.close_btn, self.allow_btn, self.add_btn,
+                     self.folder_btn):
             item.setParent(self)
         self.mine = None  # мост, который открыла эта плашка
         self.clock = QTimer(self)
@@ -61,6 +66,32 @@ class BridgeCard(QWidget):
             self.page().shut()
         self.tick()
 
+    def add_files(self):
+        hub = self.hub()
+        if not hub:
+            return
+        names, _ = QFileDialog.getOpenFileNames(self.window(), "Что отправить на телефон")
+        if names:
+            hub.add(names)
+            self.files += [p for p in names if p not in self.files]
+        self.tick()
+
+    def show_folder(self):
+        folder = os.path.join(self.host.settings["folder"], "С телефона")
+        os.makedirs(folder, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def mousePressEvent(self, event):
+        for rect, path in self.rows:
+            if rect.contains(event.position()) and os.path.exists(path):
+                return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        over = any(r.contains(event.position()) for r, _ in self.rows)
+        self.setCursor(Qt.PointingHandCursor if over else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
     def full(self):
         self.host.to_phone(self.files)
 
@@ -82,8 +113,11 @@ class BridgeCard(QWidget):
         self.full_btn.setVisible(live)
         self.close_btn.setVisible(live)
         self.allow_btn.setVisible(needs)
+        self.add_btn.setVisible(live)
+        self.folder_btn.setVisible(live)
         x = WIDE - 16
-        for item in (self.close_btn, self.full_btn, self.allow_btn, self.open_btn):
+        for item in (self.close_btn, self.full_btn, self.folder_btn, self.add_btn, self.allow_btn,
+                     self.open_btn):
             if not item.isHidden():
                 item.adjustSize()
                 x -= item.width()
@@ -108,8 +142,10 @@ class BridgeCard(QWidget):
         moving = [i for i in shot["shared"] if i["active"]] \
             + [i for i in shot["received"] if not i["done"] and not i.get("failed")]
         done = [i for i in shot["received"] if i["done"]]
+        phone = shot.get("device") or shot.get("phone") or ""
+        phone = f" · {phone}" if isinstance(phone, str) and phone and shot["online"] else ""
         state = "мост закрыт" if not hub else "идёт передача" if moving else \
-            "телефон подключён" if shot["online"] else "наведи камеру телефона на код"
+            f"телефон подключён{phone}" if shot["online"] else "наведи камеру телефона на код"
         self.line(p, QRectF(18, 14, 300, 20), "Мост с телефоном", 15, T["fg"], True)
         self.line(p, QRectF(18, 35, WIDE - 36, 18), state, 12, T["ac"] if hub else T["mu"])
         square = QRectF(18, 62, 150, 150)
@@ -131,12 +167,16 @@ class BridgeCard(QWidget):
             dots.paint(p, QRectF(182, y, WIDE - 198, 62), min(share, 1.0),
                        time.monotonic() - self.born)
             y += 72
-        names = [(i["name"], "ушёл на телефон" if i["done"] else "ждёт") for i in shot["shared"]] \
-            if hub else [(os.path.basename(path), "") for path in self.files]
-        names += [(i["name"], "пришёл с телефона") for i in done]
+        names = [(i["name"], "ушёл на телефон" if i["done"] else "ждёт", "") for i in shot["shared"]] \
+            if hub else [(os.path.basename(path), "", "") for path in self.files]
+        names += [(i["name"], "пришёл с телефона · щёлкни, чтобы открыть", i.get("path", ""))
+                  for i in done]
+        self.rows = []
         if not names:
             self.line(p, QRectF(182, y, WIDE - 198, 20), "С телефона можно прислать файлы", 12, T["mu"])
-        for name, note in names[-(3 if moving else 4):]:
+        for name, note, path in names[-(3 if moving else 4):]:
+            if path:
+                self.rows.append((QRectF(182, y, WIDE - 198, 34), path))
             self.line(p, QRectF(182, y, WIDE - 198, 18), name, 13, T["fg"], True)
             if note:
                 self.line(p, QRectF(182, y + 17, WIDE - 198, 16), note, 11, T["mu"])

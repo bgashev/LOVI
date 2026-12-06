@@ -595,6 +595,11 @@ PLACES = {
 
 
 SKILLS = {skill.key: skill for skill in (
+    Skill("record_screen", "Записываю экран", ANY, None,
+          "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
+          {"what": _text("что снимать", "screen", "area"),
+           "sound": _text("звук", "system", "mic", "both", "none"),
+           "wait": _number("секунд до начала")}, need_files=False),
     Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
           "Посмотреть, что занимает место на диске или в папке (по видам файлов и самое тяжёлое)",
           {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке")},
@@ -816,6 +821,23 @@ def _link_args(rest):
     return args
 
 
+def _record_args(text):
+    args = {}
+    if re.search(r"област|кусок|часть экрана|выдел", text):
+        args["what"] = "area"
+    elif re.search(r"весь экран|целиком", text):
+        args["what"] = "screen"
+    if re.search(r"без звук", text):
+        args["sound"] = "none"
+    elif re.search(r"микрофон|голос", text):
+        args["sound"] = "both" if re.search(r"систем|компьютер", text) else "mic"
+    elif re.search(r"со звуком|звук компьютера|системн", text):
+        args["sound"] = "system"
+    if re.search(r"сразу|без отсчёта|без отсчета", text):
+        args["wait"] = 0
+    return args
+
+
 def _disk_args(text):
     for key, pattern in (("downloads", r"загрузк|downloads"), ("desktop", r"рабоч\w+ стол"),
                          ("documents", r"документ"), ("drive", r"\bдиск[ае]?\b|систем"),
@@ -890,6 +912,10 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
+                               r"начни запись экрана)", text) \
+            and not re.search(r"(открой|запусти) ", text):
+        return [("record_screen", _record_args(text))]
     if not files and re.search(r"(что (занимает|съедает|жрёт|жрет) (место|диск|память)|чем забит\w*|"
                                r"куда (делось|пропало|ушло) (место|память)|сколько (места|памяти) (занято|занима))",
                                text):

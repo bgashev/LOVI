@@ -151,10 +151,27 @@ def _disk(args):
         "sub": "LOVI Память"}
 
 
+def _record(args):
+    rows = []
+    if not args.get("what"):
+        rows.append(row("what", "Что", (("screen", "Весь экран"), ("area", "Область"))))
+    if not args.get("sound"):
+        rows.append(row("sound", "Звук", (("system", "Из компьютера"), ("mic", "Микрофон"),
+                                          ("both", "Оба"), ("none", "Без звука")), 0))
+    if args.get("wait") is None:
+        rows.append(row("wait", "Отсчёт", (("0", "Сразу"), ("3", "3 с"), ("5", "5 с")), 1))
+    if not rows:
+        return None
+    return {"button": "Начать запись", "rows": rows, "title": "Запись экрана", "sub": "Запись экрана",
+            "note": "LOVI свернётся, остановить можно кнопкой на маленькой панели или Ctrl+Shift+R"}
+
+
 def form(key, args, files, said):
     """{"rows", "button", "title", "sub"} или None."""
     if key == "disk_usage":
         return _disk(args)
+    if key == "record_screen":
+        return _record(args)
     if not files:
         return None
     said = said.lower()
