@@ -60,7 +60,7 @@ class Sky(QWidget):
             if old and old["text"] == text:
                 word = old
             else:
-                word = {"text": text, "born": now + fresh * .07, "at": None, "ink": 0.0, "typed": 0.0}
+                word = {"text": text, "born": now + fresh * .07, "at": None, "ink": 0.0, "typed": 0.0, "stamps": []}
                 fresh += 1
             word["firm"] = index < len(firm)
             if index < len(self.words):
@@ -118,6 +118,8 @@ class Sky(QWidget):
             if word["typed"] < len(word["text"]) and speed > 0:
                 take = min(speed, len(word["text"]) - word["typed"])
                 word["typed"] += take
+                while len(word["stamps"]) < int(word["typed"]):
+                    word["stamps"].append(time.monotonic())
                 speed -= take
             word["at"] += (word["to"] - word["at"]) * .25
             word["ink"] += ((1.0 if word["firm"] else 0.0) - word["ink"]) * .1
@@ -176,16 +178,25 @@ class Sky(QWidget):
             seen, text = 1.0, word["text"][:shown]
             fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 6) / 52))
             at = word["at"]
-            if word["ink"] < .98:
-                halo = QColor(LIGHT[1])
-                for dx, dy in ((-1.2, 0), (1.2, 0), (0, -1.2), (0, 1.2)):
-                    halo.setAlphaF(.16 * seen * fade * (1 - word["ink"]))
-                    p.setPen(halo)
-                    p.drawText(at + QPointF(dx, dy), text)
             colour = mix(LIGHT[1], T["fg"], word["ink"])
-            colour.setAlphaF(seen * fade * (.8 + .2 * word["ink"]))
-            p.setPen(colour)
-            p.drawText(at, text)
+            measure = QFontMetricsF(self.face())
+            # каждая буква проявляется из лёгкого размытия
+            for index, char in enumerate(text):
+                age = min(1.0, (now - word["stamps"][index]) / .38) if index < len(word["stamps"]) else 1.0
+                lift = ease(age)
+                x = at.x() + measure.horizontalAdvance(text[:index])
+                where = QPointF(x, at.y() + (1 - lift) * 4)
+                if age < 1 or word["ink"] < .98:
+                    halo = QColor(LIGHT[1])
+                    reach = 1.2 + (1 - lift) * 2.2
+                    for dx, dy in ((-reach, 0), (reach, 0), (0, -reach), (0, reach)):
+                        halo.setAlphaF((.16 * (1 - word["ink"]) + .22 * (1 - lift)) * fade)
+                        p.setPen(halo)
+                        p.drawText(where + QPointF(dx, dy), char)
+                ink = QColor(colour)
+                ink.setAlphaF(lift * fade * (.8 + .2 * word["ink"]))
+                p.setPen(ink)
+                p.drawText(where, char)
         if int(now * 2) % 2 == 0 or self.level > .05:
             typing = [w for w in self.words if w["typed"] > 0]
             last = typing[-1] if typing else None
