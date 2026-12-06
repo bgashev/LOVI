@@ -1914,9 +1914,43 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def rename_chat(self, chat, name):
         if name:
-            chat["title"] = name
+            chat["title"], chat["custom"] = name, True  # ручное имя модель не трогает
             self.save_chats()
         QTimer.singleShot(0, self, self.show_history)
+
+    def autoname(self, chat):
+        """После первого ответа модель сама коротко называет разговор (один раз, молча)."""
+        if chat.get("named") or chat.get("custom") or len(chat["messages"]) < 2 \
+                or not self.model or self.reply.running:
+            return
+        chat["named"] = True
+        first = " ".join(str(m.get("shown") or m["content"]) for m in chat["messages"][:2])[:700]
+        server, model = self.server, self.model
+        if getattr(self, "namer", None) is None:
+            self.namer = Work(self)
+
+            def got(result, error, stopped):
+                title, target = self.naming
+                title = (title or "").strip().strip("«»\"'.*#").splitlines()[0:1]
+                title = title[0][:48].strip() if title else ""
+                if title and not error and not stopped and not target.get("custom"):
+                    target["title"] = title
+                    self.save_chats()
+                    self.show_history()
+
+            self.namer.finished.connect(lambda result, error, stopped: got(result, error, stopped))
+
+        def job(progress, cancelled):
+            rule = ("Назови этот разговор тремя-пятью словами на языке собеседника, без кавычек "
+                    "и точки. Верни только название.")
+            said = server.chat([{"role": "system", "content": rule},
+                                {"role": "user", "content": first}],
+                               False, lambda *_: None, cancelled, temperature=.2)[0]
+            self.naming = (said, chat)
+            return said
+
+        self.naming = ("", chat)
+        self.namer.start(job)
 
     def pin_chat(self, chat):
         chat["pin"] = not chat.get("pin")
@@ -3784,6 +3818,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.save_chats()
         self.idle.start(IDLE * 1000)
         self.sync()
+        if text and not error and not stopped:
+            self.autoname(self.chat)
 
     # --- общее с остальными инструментами ----------------------------------------------
     def clear(self):
