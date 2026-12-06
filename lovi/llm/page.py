@@ -1033,8 +1033,15 @@ class LlmPage(FullPage):
 
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
+        self.net_down = False   # сети нет: плашка модели становится янтарной
         self.edge_line = LivingEdge(self.dock, self.edge_state,
-                                    lambda: self.open_models(self.mode_kind()), self.is_calm)
+                                    lambda: self.open_models(self.mode_kind()), self.is_calm,
+                                    lambda: self.net_down)
+        self.net_watch = QTimer(self)
+        self.net_watch.setInterval(12000)
+        self.net_watch.timeout.connect(self.net_check)
+        self.net_watch.start()
+        QTimer.singleShot(1500, self.net_check)
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -1123,6 +1130,24 @@ class LlmPage(FullPage):
         if found:
             return found["name"]
         return os.path.splitext(os.path.basename(key[5:]))[0] if key.startswith("file:") else ""
+
+    def net_check(self):
+        """Раз в 12 секунд тихо проверяем, есть ли сеть (в фоне, 2 секунды на ответ)."""
+        import socket
+        import threading
+
+        def look():
+            alive = False
+            for host in (("1.1.1.1", 53), ("8.8.8.8", 53)):
+                try:
+                    socket.create_connection(host, 2).close()
+                    alive = True
+                    break
+                except OSError:
+                    continue
+            self.net_down = not alive
+
+        threading.Thread(target=look, daemon=True).start()
 
     def edge_state(self):
         """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
