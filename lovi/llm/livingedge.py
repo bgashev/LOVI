@@ -210,8 +210,14 @@ class LivingEdge(QWidget):
             before = old.width() / old.devicePixelRatio()
             wide = before + (wide - before) * ease
         main = self.colour(self.now[2])
-        plate = QRectF((self.width() - (wide + 31)) / 2, TOP - 11, wide + 31, 22)
-        self.plate(p, plate, outline=True)
+        # тихий чип внутри поля, слева в ряду режимов: без рамки, при наведении — акцентный
+        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, wide + 46, 24)
+        busy = bool(self.now[3])
+        fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
+        fill.setAlphaF(.12 if self.hot and not busy else .06)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(plate, 12, 12)
         self.rect_now = plate
         centre = QPointF(plate.x() + 12, plate.center().y())
         p.setPen(Qt.NoPen)
@@ -224,13 +230,21 @@ class LivingEdge(QWidget):
                       round(self.angle * 2 * 16), 110 * 16)
         p.save()
         p.setClipRect(plate)
-        x, y = plate.x() + 22, plate.y() + 1
+        x, y = plate.x() + 22, plate.y() + 2
+        dim = .55 if busy else 1.0   # занята: тускнеет только текст, точка остаётся яркой
         if old is not None:
-            self.blurred(p, old, x, y - 10 * ease, ease, 1 - ease)
-        self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease)
+            self.blurred(p, old, x, y - 10 * ease, ease, (1 - ease) * dim)
+        self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease * dim)
         p.restore()
+        if not busy:   # стрелка выбора: нажимать можно
+            line = QColor(T["ac"] if self.hot else T["fg"])
+            line.setAlphaF(.9 if self.hot else .55)
+            p.setPen(QPen(line, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            mid = QPointF(plate.right() - 14, plate.center().y() - 1)
+            p.drawPolyline([mid + QPointF(-3, -1.5), mid + QPointF(0, 1.5), mid + QPointF(3, -1.5)])
         if self.net > .02:
-            self.online(p, plate.right() + 6)
+            self.online(p, SIDE + 24)
 
     def online(self, p, left):
         text = "В интернете"

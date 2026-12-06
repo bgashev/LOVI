@@ -967,7 +967,7 @@ class LlmPage(FullPage):
         kind = self.mode_kind()
         name = self.model_name(self.chosen(kind))
         if not name or not self.models.path(self.chosen(kind)):
-            return "Модель не скачана", "", kind, False, False
+            return "Нет модели", "", kind, False, False
         return name, "", kind, False, False
 
     def mode_kind(self):
