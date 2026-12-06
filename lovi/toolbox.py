@@ -95,7 +95,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "webcam", "voice", "convert", "compress")),
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "dictate", "metro", "tuner", "notes", "audio", "voice", "webcam", "convert", "compress")),
-    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
     ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "dictate", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)
@@ -1695,13 +1695,14 @@ class PhotoEdit(Studio):
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.render)
         self.dest.set_cell(INNER // 3)
-        self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр")),
-                             "edit", 80, 36, True)
+        self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр"),
+                              ("ai", "Нейро")), "edit", 62, 36, True)
         self.tab.setParent(self)
         self.tab.changed.connect(self.pick_tab)
         self.build_edits()
         self.build_filters()
         self.build_crop()
+        self.build_ai()
         self.hold_btn = iconic(button("«до»", "soft"), "eye")
         self.hold_btn.setToolTip("Держи, чтобы увидеть оригинал")
         self.hold_btn.pressed.connect(lambda: self.hold(True))
@@ -1719,7 +1720,7 @@ class PhotoEdit(Studio):
             item.setParent(self)
         self.another.setParent(self.edits_body)
         self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
-        self.build_onward(("cutout", "convert", "compress", "phone"))
+        self.build_onward(("convert", "compress", "phone"))
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
         self.fill = GenFill(self)
@@ -1784,6 +1785,8 @@ class PhotoEdit(Studio):
         folder = tempfile.mkdtemp(dir=self.scratch.name)
         stem, ext = os.path.splitext(os.path.basename(source))
         ext = ext if ext.lower() in (".jpg", ".jpeg", ".png") else ".png"
+        if picture.mode == "RGBA":  # прозрачность в JPEG не живёт
+            ext = ".png"
         target = os.path.join(folder, stem + ext)
         extra = {"quality": 97, "subsampling": 0} if ext.lower() != ".png" else {}
         profile = toolwork.load_picture(source, 64)[1]
@@ -2163,6 +2166,230 @@ class PhotoEdit(Studio):
             self.view.show_pix(pil_to_pixmap(result))
             self.cropper.update()
 
+    # --- «Нейро»: заливка, расширение кадра, увеличение, удаление фона ---
+    SIDES = (("l", "Слева"), ("t", "Сверху"), ("r", "Справа"), ("b", "Снизу"))
+    GROW = ((15, "+15%"), (30, "+30%"), (50, "+50%"))
+
+    def build_ai(self):
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(10)
+        self.neuro = Work(self)
+        self.neuro.finished.connect(self.neuro_done)
+        self.sides, self.grow, self.ai_undo = set("ltrb"), 30, None
+
+        def title(text):
+            label = QLabel(text)
+            label.setObjectName("sub")
+            label.setAlignment(Qt.AlignHCenter)
+            return label
+
+        box.addWidget(title("Заливка"))
+        fill = button("Заливка: убрать, фон, заменить", "acc", lambda: self.fill.toggle())
+        fill.setFixedSize(INNER, 40)
+        box.addWidget(fill, 0, Qt.AlignHCenter)
+        box.addWidget(title("Расширить кадр"))
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        grid.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
+        self.side_chips = {}
+        for i, (key, text) in enumerate(self.SIDES):
+            chip = button(text, "chip", lambda key=key: self.toggle_side(key))
+            chip.setFixedHeight(32)
+            self.side_chips[key] = chip
+            grid.addWidget(chip, i // 2, i % 2)
+        box.addLayout(grid)
+        amount = QHBoxLayout()
+        amount.setSpacing(6)
+        amount.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
+        self.grow_chips = {}
+        for value, text in self.GROW:
+            chip = button(text, "chip", lambda value=value: self.pick_grow(value))
+            chip.setFixedHeight(32)
+            self.grow_chips[value] = chip
+            amount.addWidget(chip)
+        box.addLayout(amount)
+        self.expand_words = QLineEdit()
+        self.expand_words.setPlaceholderText("Что дорисовать (необязательно)")
+        self.expand_words.setFixedSize(INNER, 34)
+        self.expand_words.returnPressed.connect(self.expand_frame)
+        box.addWidget(self.expand_words, 0, Qt.AlignHCenter)
+        self.expand_btn = button("Расширить", "soft", self.expand_frame)
+        self.expand_btn.setFixedSize(INNER, 36)
+        box.addWidget(self.expand_btn, 0, Qt.AlignHCenter)
+        box.addWidget(title("Увеличить"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        self.ai_buttons = [self.expand_btn]
+        for factor in (2, 4):
+            item = button(f"×{factor}", "soft", lambda factor=factor: self.enlarge_photo(factor))
+            item.setFixedSize((INNER - 8) // 2, 36)
+            self.ai_buttons.append(item)
+            row.addWidget(item)
+        row.addStretch()
+        box.addLayout(row)
+        self.cut_btn = button("Удалить фон", "soft", self.cut_background)
+        self.cut_btn.setFixedSize(INNER, 36)
+        self.ai_buttons.append(self.cut_btn)
+        box.addWidget(self.cut_btn, 0, Qt.AlignHCenter)
+        self.ai_note = QLabel("")
+        self.ai_note.setObjectName("sub")
+        self.ai_note.setWordWrap(True)
+        self.ai_note.setFixedWidth(INNER)
+        box.addWidget(self.ai_note, 0, Qt.AlignHCenter)
+        self.ai_stop = button("Отмена", "soft", self.neuro.cancel)
+        self.ai_stop.setFixedSize(INNER, 32)
+        self.ai_stop.hide()
+        box.addWidget(self.ai_stop, 0, Qt.AlignHCenter)
+        self.ai_back = button("Вернуть как было", "soft", self.neuro_revert)
+        self.ai_back.setFixedSize(INNER, 32)
+        self.ai_back.hide()
+        box.addWidget(self.ai_back, 0, Qt.AlignHCenter)
+        box.addStretch()
+        self.neuro.progress.connect(self.neuro_progress)
+        self.ai_area = self.scroller(body)
+        self.paint_ai()
+
+    def paint_ai(self):
+        for key, chip in self.side_chips.items():
+            restyle(chip, "chipon" if key in self.sides else "chip")
+        for value, chip in self.grow_chips.items():
+            restyle(chip, "chipon" if value == self.grow else "chip")
+
+    def toggle_side(self, key):
+        if key in self.sides and len(self.sides) > 1:
+            self.sides.discard(key)
+        else:
+            self.sides.add(key)
+        self.paint_ai()
+
+    def pick_grow(self, value):
+        self.grow = value
+        self.paint_ai()
+
+    def neuro_progress(self, share, caption):
+        self.ai_note.setText(f"{caption} {share * 100:.0f}%" if caption else "")
+
+    def neuro_busy(self, on):
+        for item in self.ai_buttons:
+            item.setEnabled(not on)
+        self.ai_stop.setVisible(on)
+        if on:
+            self.ai_back.hide()
+        self.box.busy.emit()
+
+    def neuro_source(self):
+        """Целое фото без правок слайдерами: нейросеть работает по исходнику."""
+        path = self.paths[self.index]
+        picture = toolwork.load_picture(self.erased.get(path, path))[0]
+        if picture.mode == "RGBA" and picture.getchannel("A").getextrema()[0] == 255:
+            picture = picture.convert("RGB")
+        return picture
+
+    def neuro_start(self, job, note):
+        if not self.loaded() or self.neuro.running or self.work.running or self.fill.on:
+            return
+        self.neuro_for = (self.index, self.paths[self.index])
+        self.ai_note.setText(note)
+        self.neuro_busy(True)
+        self.neuro.start(job)
+
+    def expand_frame(self):
+        from . import fillgen
+        from .llm import media, store as model_store
+        if not self.loaded():
+            return
+        problem = media.engine_problem()
+        if problem:
+            return self.box.say("Здесь не получится: " + problem)
+        store = model_store.Store(self.box.host.settings.get("llm_folder") or None)
+        model = fillgen.choose(store, self.fill.model_key)
+        if model is None:
+            return self.box.say("Нужна модель картинок из LOVI AI (рекомендую Z-Image Turbo)")
+        try:
+            picture = self.neuro_source()
+        except Exception as problem:
+            return self.box.say(str(problem).capitalize())
+        step = int(max(picture.size) * self.grow / 100)
+        sides = tuple(step if key in self.sides else 0 for key in "ltrb")
+        words = self.expand_words.text().strip()
+
+        def job(progress, cancelled):
+            progress(0.02, "Загружаю модель")
+            return fillgen.expand(store, model, picture, sides, words, progress, cancelled)
+        self.neuro_start(job, "Расширяю кадр")
+
+    def enlarge_photo(self, factor):
+        from .neural import upscaler
+        try:
+            picture = self.neuro_source()
+        except Exception as problem:
+            return self.box.say(str(problem).capitalize())
+        key = "fast"
+
+        def job(progress, cancelled):
+            progress(0.0, "Готовлю нейросеть")
+            if not upscaler.ready(key):
+                upscaler.prepare(key, lambda s, *_: progress(s * .2, "Скачиваю нейросеть"),
+                                 cancelled)
+            return upscaler.upscale(picture, key, factor,
+                                    lambda s: progress(.2 + s * .8, "Увеличиваю"), cancelled)
+        self.neuro_start(job, f"Увеличиваю ×{factor}")
+
+    def cut_background(self):
+        try:
+            picture = self.neuro_source()
+        except Exception as problem:
+            return self.box.say(str(problem).capitalize())
+
+        def job(progress, cancelled):
+            from PIL import Image
+            progress(0.1, "Ищу предмет")
+            flat = Image.new("RGBA", picture.size, "white")
+            flat.alpha_composite(picture.convert("RGBA"))
+            mask = toolwork.raw_mask(flat)
+            if cancelled():
+                raise toolwork.Cancelled()
+            progress(0.9, "Вырезаю")
+            return toolwork.compose(picture.convert("RGBA"), mask, "clear")
+        self.neuro_start(job, "Удаляю фон")
+
+    def neuro_done(self, result, error, stopped):
+        self.neuro_busy(False)
+        if error:
+            stats.track("tool.fail")
+            self.ai_note.setText("")
+            return self.box.say("Не получилось: " + error)
+        if stopped or result is None:
+            self.ai_note.setText("Остановлено")
+            return
+        index, path = self.neuro_for
+        if index >= len(self.paths) or self.paths[index] != path:
+            return
+        prior = dict(self.frames.get(path, {}))
+        self.swap_picture(index, result)
+        self.ai_undo = (index, path, prior)
+        self.ai_note.setText(f"Готово: {result.width}×{result.height}")
+        self.ai_back.show()
+        stats.track("tool.neuro")
+
+    def neuro_revert(self):
+        if not self.ai_undo:
+            return
+        index, path, prior = self.ai_undo
+        if index < len(self.paths):
+            now = self.paths[index]
+            self.frames[path] = self.frames.pop(now, prior)
+            self.paths[index] = path
+            self.outputs = []
+            self.show_at(index, keep=False)
+            self.refresh()
+        self.ai_undo = None
+        self.ai_back.hide()
+        self.ai_note.setText("")
+
     def hold(self, on):
         self.holding = on
         self.render()
@@ -2229,12 +2456,14 @@ class PhotoEdit(Studio):
         return work
 
     def lock(self, on):
-        for item in (self.edits_area, self.filters_area, self.crop_area, self.cropper, self.tab,
-                     *self.overlay[1:]):
+        for item in (self.edits_area, self.filters_area, self.crop_area, self.ai_area,
+                     self.cropper, self.tab, *self.overlay[1:]):
             item.setEnabled(not on)
 
     def forget(self):
         self.erased = {}
+        self.ai_undo = None
+        self.ai_back.hide()
         self.paths, self.index, self.small, self.then = [], 0, None, ""
         self.look, self.frames = photo.neutral(), {}
         self.token += 1
@@ -2257,6 +2486,7 @@ class PhotoEdit(Studio):
         self.filters_area.setVisible(has and self.tab.key() == "filters")
         cropping = has and self.tab.key() == "crop"
         self.crop_area.setVisible(cropping)
+        self.ai_area.setVisible(has and self.tab.key() == "ai")
         self.cropper.setVisible(cropping)
         for item in (self.prev, self.next):  # стрелки мешали бы тянуть рамку
             item.setVisible(has and len(self.paths) > 1)
@@ -2268,7 +2498,7 @@ class PhotoEdit(Studio):
         x, top = side.x() + (COLUMN - INNER) // 2, side.y()
         low = side.y() + side.height() - 14 - 52
         self.tab.move(side.x() + (COLUMN - self.tab.width()) // 2, top + 12)
-        for area in (self.edits_area, self.filters_area, self.crop_area):
+        for area in (self.edits_area, self.filters_area, self.crop_area, self.ai_area):
             area.setGeometry(side.x() + 4, top + 58, COLUMN - 6, low - 50 - top - 58)
         self.another.setFixedSize(INNER, 32)
         self.go_btn.setFixedHeight(52)

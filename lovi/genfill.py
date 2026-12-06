@@ -8,9 +8,9 @@ from PIL import Image, ImageFilter
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QConicalGradient, QFontMetricsF, QImage, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPolygonF)
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLineEdit, QWidget
 
-from . import stats, toolwork
+from . import fillgen, stats, toolwork
 from .llm import lens
 from .neural import inpaint
 from .parts import font
@@ -426,6 +426,8 @@ class Island(QWidget):
     stop = Signal()
     clear = Signal()
     revert = Signal()
+    again = Signal()           # «Ещё»: тот же выбор другим вариантом
+    picked = Signal(str)       # выбрали «Убрать», «Фон» или «Заменить»
     soon = Signal(str)         # нажали то, чего ещё нет
     models = Signal(QPointF)   # нажали на модель: где показать меню (глобально)
 
@@ -439,6 +441,14 @@ class Island(QWidget):
         self.share, self.caption = 0.0, ""
         self.model = "LaMa"
         self.hits = []
+        self.prompt = QLineEdit(self)   # что нарисовать: нужно только для «Фон» и «Заменить»
+        self.prompt.setFrame(False)
+        self.prompt.setMaxLength(240)
+        self.prompt.setStyleSheet("QLineEdit { background: transparent; border: none; "
+                                  "color: #1c1917; font-size: 13px; font-weight: 600; "
+                                  "selection-background-color: #c9b8ff; }")
+        self.prompt.returnPressed.connect(self.go.emit)
+        self.prompt.hide()
         self.hover = ""
         self.centre, self.bottom = 0, 0
         self.width_now, self.width_from, self.width_to, self.width_at = 300.0, 300.0, 300.0, 0.0
@@ -456,8 +466,23 @@ class Island(QWidget):
         if state == "busy":
             return 8 + 36 + 150 + 82 + 8
         if state == "done":
-            return 8 + 36 + 70 + 126 + 8
-        return 8 + self.seg_width() + 10 + 118 + 8 + 42 + 4 + 34 + 8
+            return 8 + 36 + 70 + (86 if self.generative() else 0) + 126 + 8
+        return 8 + self.seg_width() + (self.FREE + 8 if self.generative() else 0) \
+            + 10 + 118 + 8 + 42 + 4 + 34 + 8
+
+    FREE = 196   # поле «что нарисовать»
+
+    def generative(self):
+        return self.preset != "rm"
+
+    def sync_field(self):
+        """Поле описания видно только когда выбрана заливка по тексту и остров ждёт выбора."""
+        want = self.generative() and self.state == "choose" and self.shown
+        if want != self.prompt.isVisible():
+            self.prompt.setVisible(want)
+            if want:
+                self.prompt.setPlaceholderText("Фон по смыслу" if self.preset == "bg"
+                                               else "Чем заменить?")
 
     def seg_width(self):
         return 16 + sum(40 + (self.label_width(n) + 8 if k == self.preset else 0) for k, _, n in PRESETS)
@@ -465,6 +490,7 @@ class Island(QWidget):
     def settle(self, state=None, instant=False):
         if state and state != self.state:
             self.state, self.change_at = state, _now()
+        self.sync_field()
         self.width_from, self.width_to, self.width_at = self.width_now, float(self.wide_for(self.state)), _now()
         if instant:
             self.width_now = self.width_to
@@ -483,6 +509,7 @@ class Island(QWidget):
         if on == self.shown:
             return
         self.shown, self.came_at = on, _now()
+        self.sync_field()
         if on:
             self.width_now = self.width_to = float(self.wide_for(self.state))
             self.place()
@@ -508,6 +535,9 @@ class Island(QWidget):
         self.thumb_from = self.thumb_x(self.preset)
         self.preset, self.thumb_at = key, _now()
         self.settle()
+        self.picked.emit(key)
+        if self.generative() and self.state == "choose":
+            self.prompt.setFocus()
 
     def thumb_x(self, key):
         x = 8 + 8
@@ -577,6 +607,15 @@ class Island(QWidget):
                 p.drawText(QRectF(x + 36, 12, width - 36, 32), Qt.AlignVCenter | Qt.AlignLeft, name)
             x += width
         x = seg.right() + 10
+        if self.generative():
+            free = QRectF(x, 8, self.FREE, 40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(28, 25, 23, 14))
+            p.drawRoundedRect(free, 20, 20)
+            spot = free.adjusted(16, 0, -12, 0).toRect()
+            if self.prompt.geometry() != spot:
+                self.prompt.setGeometry(spot)
+            x = free.right() + 8
         chip = QRectF(x, 8, 118, 40)
         self.hits.append((chip, "model"))
         p.setPen(Qt.NoPen)
@@ -591,7 +630,8 @@ class Island(QWidget):
         sparkle(p, orb.center(), 17, "#ffffff")
         p.setPen(ink)
         p.setFont(font(12, True))
-        p.drawText(QRectF(chip.left() + 42, chip.top(), 72, 40), Qt.AlignVCenter | Qt.AlignLeft, self.model)
+        p.drawText(QRectF(chip.left() + 42, chip.top(), 72, 40), Qt.AlignVCenter | Qt.AlignLeft,
+                   QFontMetricsF(font(12, True)).elidedText(self.model, Qt.ElideRight, 70))
         gx = chip.right() + 8
         goer = QRectF(gx, 7, 42, 42)
         self.hits.append((goer, "go"))
@@ -659,6 +699,16 @@ class Island(QWidget):
         p.setPen(ink)
         p.setFont(font(13, True))
         p.drawText(QRectF(54, 8, 80, 40), Qt.AlignVCenter | Qt.AlignLeft, "Готово")
+        if self.generative():
+            more = QRectF(self.width() - 8 - 118 - 8 - 78, 10, 78, 36)
+            self.hits.append((more, "again"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(28, 25, 23, 28 if self.hover != "again" else 45))
+            p.drawRoundedRect(more, 18, 18)
+            lens.draw(p, "retry", QPointF(more.left() + 20, more.center().y()), 15, ink)
+            p.setPen(ink)
+            p.setFont(font(12, True))
+            p.drawText(QRectF(more.left() + 34, more.top(), 44, 36), Qt.AlignVCenter | Qt.AlignLeft, "Ещё")
         back = QRectF(self.width() - 8 - 118, 10, 118, 36)
         self.hits.append((back, "revert"))
         p.setPen(Qt.NoPen)
@@ -689,10 +739,10 @@ class Island(QWidget):
 
     def mousePressEvent(self, event):
         key = self.where(event.position())
-        if key in ("rm",):
+        if key in ("rm", "bg", "sw"):
             self.pick(key)
-        elif key in ("bg", "sw"):
-            self.soon.emit("Эту заливку по тексту добавлю следующим этапом: пока работает «Убрать»")
+        elif key == "again":
+            self.again.emit()
         elif key == "model":
             chip = next((r for r, k in self.hits if k == "model"), QRectF())
             self.models.emit(QPointF(self.mapToGlobal(QPointF(chip.left(), chip.bottom() + 6).toPoint())))
@@ -820,6 +870,10 @@ class GenFill(QObject):
         self.island.stop.connect(self.cancel)
         self.island.clear.connect(self.layer.clear)
         self.island.revert.connect(self.revert)
+        self.island.again.connect(self.again)
+        self.island.picked.connect(lambda _: self.label())
+        self.model_key = editor.box.host.settings.get("fill_model", "auto")
+        self.last = None          # (выделение PIL, описание, режим) для кнопки «Ещё»
         self.island.soon.connect(lambda text: editor.box.say(text))
         self.island.models.connect(self.model_menu)
         self.tools.chosen.connect(self.choose_tool)
@@ -845,6 +899,7 @@ class GenFill(QObject):
         if problem:
             return self.editor.box.say(problem)
         self.on = True
+        self.label()
         self.layer.open(self.editor.small.size)
         self.tools.show()
         self.tools.raise_()
@@ -873,31 +928,50 @@ class GenFill(QObject):
         if self.island.isVisible():
             self.island.raise_()
 
+    def store(self):
+        from .llm import store as model_store
+        return model_store.Store(self.editor.box.host.settings.get("llm_folder") or None)
+
     def model_menu(self, where):
-        """Меню моделей заплатки: что есть, что скачать, и ход в каталог (даже когда пусто)."""
+        """Модели заливки: «Убрать» всегда на LaMa, а «Фон» и «Заменить» рисует выбранная
+        модель картинок из LOVI AI. «Авто» берёт лучшую из скачанных."""
         from PySide6.QtWidgets import QMenu
-        from .llm import media
         from .neural import inpaint
         menu = QMenu(self.editor)
-        lama = menu.addAction(("✓ " if True else "") + "LaMa · убрать объект"
-                              + ("" if inpaint.ready() else " (скачается при первом запуске)"))
+        menu.setToolTipsVisible(True)
+        lama = menu.addAction("LaMa · «Убрать»" + ("" if inpaint.ready() else " (скачается при первом запуске)"))
         lama.setEnabled(False)
-        page = self.editor.box.host.llm_page()
-        store = getattr(page, "models", None)
-        pictures = media.KINDS.get("image", [])
-        have = [m for m in pictures if store and store.path(m["key"])]
         menu.addSeparator()
-        if have:
-            for m in have:
-                item = menu.addAction(m["name"] + " · по тексту, скоро")
-                item.setEnabled(False)
-        else:
-            empty = menu.addAction("Моделей для генерации по тексту пока нет")
+        have = fillgen.installed(self.store())
+        auto = menu.addAction(("✓ " if self.model_key == "auto" else "") + "Авто · лучшая из скачанных")
+        auto.triggered.connect(lambda: self.use_model("auto"))
+        for m in have:
+            item = menu.addAction(("✓ " if self.model_key == m["key"] else "") + m["name"]
+                                  + f" · {m['tag'].lower()}")
+            item.setToolTip(m["about"])
+            item.triggered.connect(lambda _=False, key=m["key"]: self.use_model(key))
+        if not have:
+            empty = menu.addAction("Моделей для «Фон» и «Заменить» пока нет")
             empty.setEnabled(False)
         menu.addSeparator()
         catalog = menu.addAction("Каталог моделей…  скачать ещё")
         if menu.exec(where.toPoint()) is catalog:
             self.open_catalog()
+
+    def use_model(self, key):
+        self.model_key = key
+        self.editor.box.host.set_option("fill_model", key)
+        self.label()
+
+    def label(self):
+        """Что написано на плашке модели в острове."""
+        if self.island.preset == "rm":
+            self.island.model = "LaMa"
+        else:
+            found = fillgen.choose(self.store(), self.model_key)
+            self.island.model = ("Авто" if self.model_key == "auto" else
+                                 fillgen.SHORT.get(found["key"], found["name"]) if found else "Нет модели")
+        self.island.update()
 
     def open_catalog(self):
         """Прямо в каталог LOVI AI на вкладку картинок."""
@@ -985,17 +1059,66 @@ class GenFill(QObject):
             picture = picture.convert("RGB")
         selection = self.layer.full_mask(picture.size)
         self.job_for = (index, path)
-
-        def job(progress, cancelled):
-            inpaint.prepare(progress, cancelled)
-            progress(0.0, "Дорисовываю фон")
-            return inpaint.erase(picture, selection, progress, cancelled)
-
+        mode = self.island.preset
+        words = self.island.prompt.text().strip()
+        job = self.erase_job(picture, selection) if mode == "rm" \
+            else self.draw_job(picture, selection, mode, words)
+        if job is None:
+            return
+        self.last = (selection, words, mode)
         self.island.share, self.island.caption = 0.0, "Готовлюсь"
         self.island.settle("busy")
         self.layer.begin()
         self.work.start(job)
         e.box.busy.emit()
+
+    def erase_job(self, picture, selection):
+        def job(progress, cancelled):
+            inpaint.prepare(progress, cancelled)
+            progress(0.0, "Дорисовываю фон")
+            return inpaint.erase(picture, selection, progress, cancelled)
+        return job
+
+    def draw_job(self, picture, selection, mode, words, seed=-1):
+        """«Фон» и «Заменить»: рисует модель картинок из LOVI AI."""
+        from .llm import media
+        e = self.editor
+        problem = media.engine_problem()
+        if problem:
+            e.box.say("Здесь не получится: " + problem)
+            return None
+        store = self.store()
+        model = fillgen.choose(store, self.model_key)
+        if model is None:
+            e.box.say("Нужна модель картинок: нажми на плашку модели и открой каталог "
+                      "(рекомендую Z-Image Turbo)")
+            return None
+        if mode == "sw" and not words:
+            e.box.say("Напиши, чем заменить выделенное")
+            self.island.prompt.setFocus()
+            return None
+        prompt = words or fillgen.BACKGROUND
+        if mode == "bg" and words:
+            prompt = words + ", seamless with the surrounding scene"
+
+        def job(progress, cancelled):
+            progress(0.02, "Загружаю модель")
+            return fillgen.fill(store, model, picture, selection, prompt, progress, cancelled,
+                                seed=seed)
+        return job
+
+    def again(self):
+        """«Ещё»: возвращаем прежнее фото, выделение на месте, рисуем другим вариантом."""
+        if self.work.running or not self.last or not self.undo:
+            return
+        selection, words, mode = self.last
+        self.revert()
+        self.layer.set_mask(selection)
+        self.island.preset = mode
+        self.island.prompt.setText(words)
+        self.island.settle("choose", True)
+        self.label()
+        self.start()
 
     def progress(self, share, caption):
         self.island.share = share
@@ -1029,7 +1152,7 @@ class GenFill(QObject):
         self.layer.clear_quiet()
         self.island.settle("done")
         self.island.show_island(True)
-        stats.track("tool.eraser")
+        stats.track("tool.eraser" if self.last is None or self.last[2] == "rm" else "tool.genfill")
 
     def revert(self):
         if not self.undo:
