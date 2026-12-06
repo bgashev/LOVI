@@ -127,3 +127,34 @@ class CdrVector(unittest.TestCase):
             time.sleep(.02)
         self.assertIsNotNone(canvas.detail)
         self.assertLessEqual(canvas.detail[0].width(), 4200)
+
+
+class Catalog(unittest.TestCase):
+    def test_catalog_phrases(self):
+        from lovi.llm.page import CATALOG
+        self.assertTrue(CATALOG.search("открой мне каталог ai моделей"))
+        self.assertTrue(CATALOG.search("покажи список моделей"))
+        self.assertFalse(CATALOG.search("напиши рассказ про модели одежды"))
+
+
+class MusicFallback(unittest.TestCase):
+    def test_vulkan_out_of_memory_retries_on_cpu(self):
+        out = os.path.join(tempfile.mkdtemp(), "m.wav")
+        calls = []
+
+        def fake(line, progress, cancelled, popen=None, env=None):
+            calls.append(env)
+            if env is None:
+                raise Failed("движок не справился: ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
+            open(out, "wb").write(b"x")
+
+        class Model(dict):
+            pass
+
+        with mock.patch.object(media, "run_engine", fake), \
+                mock.patch.object(media, "find", lambda k: {"x": 1}), \
+                mock.patch.object(media, "model_files", lambda s, k: {}), \
+                mock.patch.object(media, "music_command", lambda *a: ["x"]):
+            media.make_music(None, "k", "jazz", 30, out, lambda *_: None, lambda: False, binary="b")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("GGML_VK_VISIBLE_DEVICES", calls[1])

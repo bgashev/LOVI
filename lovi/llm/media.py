@@ -261,11 +261,15 @@ def lines(stream):
         yield buffer.decode("utf-8", "replace")
 
 
-def run_engine(line, progress, cancelled, popen=subprocess.Popen):
+NO_MEMORY = re.compile(r"OutOfDeviceMemory|OutOfHostMemory|allocateMemory|out of memory", re.I)
+
+
+def run_engine(line, progress, cancelled, popen=subprocess.Popen, env=None):
     flags = 0x08000000 if os.name == "nt" else 0
+    extra = {"env": {**os.environ, **env}} if env else {}
     process = popen(line, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL, cwd=os.path.dirname(line[0]) or None,
-                    creationflags=flags)
+                    creationflags=flags, **extra)
     tail, share = deque(maxlen=40), .03
     progress(share, "Загружаю модель")
     import threading
@@ -370,7 +374,15 @@ def make_music(store, key, prompt, seconds, output, progress, cancelled, popen=s
     model = find(key)
     line = music_command(binary, model, model_files(store, key), prompt, seconds, output)
     # хода по шагам движок не сообщает, поэтому только подпись
-    run_engine(line, lambda share, _: progress(share, "Сочиняю музыку"), cancelled, popen)
+    try:
+        run_engine(line, lambda share, _: progress(share, "Сочиняю музыку"), cancelled, popen)
+    except Failed as problem:
+        if not NO_MEMORY.search(str(problem)):
+            raise
+        # видеопамяти не хватило: тот же расчёт на процессоре, дольше, но получится
+        progress(.05, "Видеопамяти мало: считаю на процессоре, это дольше")
+        run_engine(line, lambda share, _: progress(share, "Сочиняю музыку на процессоре"),
+                   cancelled, popen, env={"GGML_VK_VISIBLE_DEVICES": "999"})
     if not os.path.isfile(output):
         raise Failed("движок закончил, но файла нет")
     progress(1.0, "Готово")

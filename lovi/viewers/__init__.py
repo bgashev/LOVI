@@ -43,3 +43,25 @@ def open_viewer(host, kind, path=None):
     if path:
         window.load(path if path.startswith("magnet:") else os.path.abspath(path))
     return window
+
+
+def prepare(host, kind):
+    """Собрать окно просмотрщика заранее, не показывая: первое открытие станет мгновенным."""
+    import importlib
+    windows = getattr(host, "viewers", None)
+    if windows is None:
+        windows = {}
+        if host is not None:
+            host.viewers = windows
+    if kind not in windows:
+        windows[kind] = importlib.import_module(f".{kind}", __package__).Viewer(host)
+
+
+def show_here(widget, path):
+    """Открыть файл своим просмотрщиком LOVI прямо в программе (без запуска другого процесса).
+    False — для этого файла нашего окна нет, пусть открывает система."""
+    kind = kind_of(path)
+    if kind not in ("photo", "player", "pdf") or not os.path.isfile(path):
+        return False
+    open_viewer(widget.window(), kind, path)
+    return True

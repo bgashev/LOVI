@@ -156,7 +156,9 @@ class Develop(QWidget):
 
     def mousePressEvent(self, _):
         if self.path:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
+            from .. import viewers
+            if not viewers.show_here(self, self.path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(self.path))
 
 
 def peaks(path, count=48):

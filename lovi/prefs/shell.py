@@ -2,11 +2,12 @@
 import math
 import time
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
+                            QVariantAnimation)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
-                               QLabel, QScrollArea, QVBoxLayout, QWidget)
+                               QLabel, QLayout, QScrollArea, QSpacerItem, QVBoxLayout, QWidget)
 
 from ..parts import font
 from ..signature import Signature
@@ -14,7 +15,7 @@ from ..widgets import T, animate, button, window_shape
 from . import art, kit
 
 NAV, LEFT, TOP = 212, 264, 150
-OPEN_MS, CLOSE_MS = 520, 360
+OPEN_MS, CLOSE_MS = 240, 180
 # название раздела: значок, заголовок, подзаголовок
 PAGES = {
     "LOVI ID": ("user", "LOVI ID", "Один аккаунт на все программы LOVI."),
@@ -24,6 +25,88 @@ PAGES = {
     "AI Модели": ("box", "AI Модели", "Что скачано на этот компьютер и сколько весит."),
     "Система": ("system", "Система", "Версия программы, загрузчики и то, как она работает."),
 }
+
+
+class Columns(QVBoxLayout):
+    """Строки настроек сверху вниз; на широком окне — в два столбца, а не во всю ширину монитора.
+    Порядок сохраняется: первая половина слева, вторая справа; рвём по промежуткам между блоками."""
+    WIDE, GAP, ONE = 980, 40, 900   # от какой ширины два столбца, зазор, предел одиночного блока
+
+    def items(self):
+        return [self.itemAt(i) for i in range(self.count())]
+
+    def two(self, width):
+        real = [i for i in self.items() if not isinstance(i, QSpacerItem)]
+        return width >= self.WIDE and len(real) > 1
+
+    def high(self, item, width):
+        if item.hasHeightForWidth():
+            return item.heightForWidth(width)
+        return item.sizeHint().height()
+
+    def split(self, width):
+        """(слева, справа) — списки элементов; индекс разрыва выбираем по высоте."""
+        items = self.items()
+        heights = [self.high(i, width) for i in items]
+        total, run, best, mark = sum(heights), 0, 0, None
+        cuts = []
+        for n, h in enumerate(heights):
+            run += h
+            gap = isinstance(items[n], QSpacerItem) or isinstance(items[min(n + 1, len(items) - 1)],
+                                                                  QSpacerItem)
+            cuts.append((abs(run - total / 2), n + 1, gap))
+        near = [c for c in cuts if c[2] and c[0] < total * .22] or cuts
+        cut = min(near)[1]
+        return items[:cut], items[cut:]
+
+    def column(self, items, x, width, top):
+        y = top
+        for item in items:
+            h = self.high(item, width)
+            w = width
+            if item.alignment() & Qt.AlignHCenter:
+                w = min(width, item.sizeHint().width())
+                item.setGeometry(QRect(x + (width - w) // 2, y, w, h))
+            else:
+                if item.alignment() & Qt.AlignLeft:
+                    w = min(width, item.sizeHint().width())
+                item.setGeometry(QRect(x, y, w, h))
+            y += h + self.spacing()
+        return y - top
+
+    def setGeometry(self, rect):
+        QLayout.setGeometry(self, rect)
+        width = rect.width()
+        if not self.two(width):
+            real = [i for i in self.items() if not isinstance(i, QSpacerItem)]
+            if len(real) == 1 and width > self.ONE:   # один длинный блок: не растягиваем до края
+                width = self.ONE
+            self.column(self.items(), rect.x(), width, rect.y())
+            return
+        each = (width - self.GAP) // 2
+        left, right = self.split(each)
+        self.column(left, rect.x(), each, rect.y())
+        self.column(right, rect.x() + each + self.GAP, each, rect.y())
+
+    def heightForWidth(self, width):
+        if not self.two(width):
+            return sum(self.high(i, min(width, self.ONE) if self.count() < 3 else width)
+                       + self.spacing() for i in self.items())
+        each = (width - self.GAP) // 2
+        left, right = self.split(each)
+        return max(sum(self.high(i, each) + self.spacing() for i in side) for side in (left, right))
+
+    def hasHeightForWidth(self):
+        return True
+
+    def minimumHeightForWidth(self, width):
+        return self.heightForWidth(width)
+
+    def sizeHint(self):
+        return QSize(320, sum(i.sizeHint().height() + self.spacing() for i in self.items()))
+
+    def minimumSize(self):
+        return QSize(320, 0)
 
 
 class NavItem(QAbstractButton):
@@ -160,7 +243,7 @@ class PrefsWindow(QWidget):
         column = QVBoxLayout(page)
         column.setContentsMargins(0, 0, 6, 0)
         column.setSpacing(0)
-        content = QVBoxLayout()
+        content = Columns()
         content.setSpacing(0)
         column.addLayout(content)
         column.addStretch()
@@ -400,12 +483,10 @@ class PrefsWindow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         shape = window_shape(self.rect())
-        if self.snap is not None:  # круг растёт из шестерёнки
-            far = math.hypot(self.width(), self.height())
-            circle = QPainterPath()
-            circle.addEllipse(self.source, far * self.progress, far * self.progress)
-            p.setClipPath(shape.intersected(circle))
-            p.drawPixmap(0, 0, self.snap)
+        if self.snap is not None:  # снимок настроек мягко проявляется и чуть всплывает
+            p.setClipPath(shape)
+            p.setOpacity(min(1.0, max(0.0, self.progress)))
+            p.drawPixmap(0, int(10 * (1 - self.progress)), self.snap)
             return
         p.setClipPath(shape)
         self.paint_back(p)

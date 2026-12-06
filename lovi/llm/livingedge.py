@@ -38,7 +38,8 @@ class Hit(QWidget):
         self.setStyleSheet("background: transparent;")
 
     def busy(self):
-        return bool(self.edge.now and self.edge.now[3])
+        now = self.edge.now   # во время скачивания модели каталог открывать можно
+        return bool(now and now[3] and now[1] != "скачивается")
 
     def enterEvent(self, _):
         self.edge.hot = True

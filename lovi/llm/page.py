@@ -89,6 +89,11 @@ ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|ко�
                        r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
+CATALOG = re.compile(
+    r"(открой|покажи|хочу|дай|где|зайти|перейти|как).{0,30}(каталог|список|выбор|раздел|менеджер|"
+    r"полк).{0,25}(модел|нейросет|ии\b|ai\b)|(каталог|список) (ai |ии |нейро)?модел", re.I)
+
+
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
          ("voice", "Голос"), ("music", "Музыка"), ("shape", "3D"))
 ASKS = (
@@ -782,6 +787,8 @@ class Message(QFrame):
         path = self.made.get("path", "")
         if path and not folder and self.page and self.made.get("kind") == "video":
             return self.page.open_in_player(path)
+        if path and not folder and viewers.show_here(self, path):
+            return
         if path:
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path) if folder else path))
 
@@ -2444,6 +2451,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             folder = os.path.dirname(self.models.path(hear.KEY))
             # после того как переключатель доехал: загрузка модели речи не должна мешать ему
             QTimer.singleShot(1500, self, lambda: self.isVisible() and self.ears.warm(folder))
+        if not getattr(self, "viewer_ready", False):   # окно фото собираем заранее, не показывая
+            self.viewer_ready = True
+            QTimer.singleShot(2500, self, lambda: viewers.prepare(self.window(), "photo"))
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
         QApplication.instance().installEventFilter(self.typer)
@@ -2481,6 +2491,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         files = self.paths + self.loose
         self.reader.stop()
         self.persona.noting.cancel()  # новое сообщение важнее разбора старого
+        if question and not files and CATALOG.search(question):   # «открой каталог моделей»
+            self.input.clear()
+            return self.open_models(self.mode_kind())
         self.rewind(question)
         if question.lower().startswith("/3d"):
             return self.make_shape(question[3:].strip())
