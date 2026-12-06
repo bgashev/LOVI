@@ -614,38 +614,157 @@ QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; 
 
 
 class StepBar(QWidget):
+    """Шаги по горизонтали: стеклянная капсула, тёмный бегунок переезжает на нужный шаг."""
     picked = Signal(int)
+    ICONS = ("voice", "eye", "text", "pack", "call")
 
     def __init__(self, current, reached):
         super().__init__()
-        self.current, self.reached = current, reached
-        self.setFixedHeight(48)
+        self.current, self.reached, self.hover = current, reached, -1
+        self.spot = float(current)
+        self.setFixedHeight(46)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
+        self.slide = QVariantAnimation(self, duration=420)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(1.1)
+        self.slide.setEasingCurve(curve)
+        self.slide.valueChanged.connect(self.moved)
+        QTimer.singleShot(0, self.arrive)
+
+    def arrive(self):
+        """Бегунок приезжает к шагу, на который перешли, а не появляется на месте."""
+        before = getattr(StepBar, "last", self.current)
+        StepBar.last = self.current
+        if before != self.current:
+            self.spot = float(before)
+            self.slide.setStartValue(float(before))
+            self.slide.setEndValue(float(self.current))
+            self.slide.start()
+
+    def moved(self, value):
+        self.spot = value
+        self.update()
+
+    def cell(self):
+        return (self.width() - 8) / len(STEPS)
+
+    def at(self, pos):
+        index = int((pos.x() - 4) / max(1, self.cell()))
+        return index if 0 <= index < len(STEPS) else -1
+
+    def mouseMoveEvent(self, event):
+        now = self.at(event.position())
+        self.hover = now if 0 <= now <= self.reached else -1
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
 
     def mouseReleaseEvent(self, event):
-        index = int(event.position().x() / max(1, self.width()) * len(STEPS))
+        index = self.at(event.position())
         if 0 <= index <= self.reached:
             self.picked.emit(index)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        cell = self.width() / len(STEPS)
+        track = QRectF(self.rect()).adjusted(1, 3, -1, -3)
+        half = track.height() / 2
+        p.setPen(QPen(lens.tint("fg", .30 if lens.dark() else .20), 1))
+        p.setBrush(QColor(255, 255, 255, 18 if lens.dark() else 105))
+        p.drawRoundedRect(track, half, half)
+        wide = self.cell()
+        runner = QRectF(4 + wide * self.spot + 2, track.top() + 3, wide - 4, track.height() - 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 36))
+        p.drawRoundedRect(runner.translated(0, 1.5), runner.height() / 2, runner.height() / 2)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(runner, runner.height() / 2, runner.height() / 2)
+        p.setFont(font(12))
+        metrics = QFontMetrics(font(12))
         for i, name in enumerate(STEPS):
-            x = cell * i + cell / 2
-            if i:
-                p.setPen(QPen(lens.tint("fg", .55 if i <= self.current else .14), 2))
-                p.drawLine(QPointF(x - cell + 17, 13), QPointF(x - 17, 13))
-            on = i == self.current
-            p.setPen(Qt.NoPen if i <= self.current else QPen(lens.tint("fg", .25), 1))
-            p.setBrush(QColor(T["ac"] if on else T["fg"] if i < self.current else T["card"]))
-            p.drawEllipse(QPointF(x, 13), 12, 12)
-            p.setFont(font(11))
-            p.setPen(QColor("#ffffff" if on else T["bg"] if i < self.current else T["mu"]))
-            p.drawText(QRectF(x - 12, 1, 24, 24), Qt.AlignCenter, str(i + 1))
-            p.setFont(font(11, on))
-            p.setPen(QColor(T["fg" if on else "mu"]))
-            p.drawText(QRectF(x - cell / 2, 29, cell, 18), Qt.AlignCenter, name)
+            box = QRectF(4 + wide * i, track.top(), wide, track.height())
+            cover = max(0.0, 1 - abs(self.spot - i))   # подпись темнеет/светлеет вместе с бегунком
+            idle = QColor(T["fg"] if i <= self.reached else T["mu"])
+            idle.setAlphaF(1.0 if i <= self.reached else .55)
+            if i == self.hover:
+                idle = QColor(T["fg"])
+            over = QColor(T["bg"])
+            ink = QColor.fromRgbF(*(a + (b - a) * cover for a, b in
+                                    zip(idle.getRgbF()[:3], over.getRgbF()[:3])), idle.alphaF())
+            full = 16 + 6 + metrics.horizontalAdvance(name)
+            x = box.center().x() - full / 2
+            lens.draw(p, self.ICONS[i], QPointF(x + 8, box.center().y()), 16, ink, 1.8)
+            p.setPen(ink)
+            p.drawText(QRectF(x + 22, box.top(), full, box.height()), Qt.AlignVCenter | Qt.AlignLeft, name)
+        p.end()
+
+
+class VoiceChip(QAbstractButton):
+    """Голос: капсула с кружком ▶; выбранный тёмный, пока звучит образец — бегут столбики."""
+
+    def __init__(self, name, on, slot):
+        super().__init__()
+        self.name = name
+        self.setCheckable(True)
+        QAbstractButton.setChecked(self, on)
+        self.setFixedHeight(36)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Голос " + name + ", послушать")
+        self.setFixedWidth(QFontMetrics(font(12)).horizontalAdvance(name) + 54)
+        self.clicked.connect(lambda _=False: slot())
+        self.hover = False
+        self.tick = 0
+        self.timer = QTimer(self, interval=60)
+        self.timer.timeout.connect(self.bump)
+
+    def bump(self):
+        self.tick += 1
+        self.update()
+
+    def setChecked(self, on):
+        super().setChecked(on)
+        if on:
+            self.tick = 0
+            self.timer.start()
+            QTimer.singleShot(2600, self.timer.stop)   # образец короткий
+        else:
+            self.timer.stop()
+        self.update()
+
+    def enterEvent(self, _):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        on = self.isChecked()
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(T["fg"] if on or self.hover else T["line"]), 1))
+        p.setBrush(QColor(T["fg"] if on else T["card"]))
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        ink = QColor(T["bg"] if on else T["fg"])
+        disc = QRectF(box.left() + 5, box.top() + 5, box.height() - 10, box.height() - 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"] if on else T["soft"]))
+        p.drawEllipse(disc)
+        if on and self.timer.isActive():
+            for k in range(3):
+                h = 4 + 7 * abs(math.sin(self.tick / 2.2 + k * 1.3))
+                p.setBrush(QColor("#ffffff"))
+                p.drawRoundedRect(QRectF(disc.center().x() - 5 + k * 4, disc.center().y() - h / 2, 2.4, h), 1.2, 1.2)
+        else:
+            lens.draw(p, "play", disc.center() + QPointF(.5, 0), 11, QColor("#ffffff" if on else T["fg"]), 1.4)
+        p.setPen(ink)
+        p.setFont(font(12))
+        p.drawText(QRectF(disc.right() + 8, 0, box.width(), self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.name)
         p.end()
 
 
@@ -793,7 +912,7 @@ class Wizard(Panel):
         for title, numbers in (("ЖЕНСКИЕ ГОЛОСА", (0, 1, 2, 3, 4)),
                                ("МУЖСКИЕ ГОЛОСА", (7, 5, 6, 8, 9))):
             column.addWidget(label(title))
-            chips = [pick(voices.name(n), n == item["voice"], lambda n=n: self.voice(n))
+            chips = [VoiceChip(voices.name(n), n == item["voice"], lambda n=n: self.voice(n))
                      for n in numbers]
             self.voice_chips.update(zip(numbers, chips))
             column.addLayout(row_of(*chips))
