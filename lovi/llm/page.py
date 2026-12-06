@@ -2114,6 +2114,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
         QApplication.instance().installEventFilter(self.typer)
+        call = getattr(self, "call", None)
+        if call is not None and getattr(call, "mini", None) is not None and call.mini.isVisible():
+            call.mini.leave()
         super().showEvent(event)
 
     def hideEvent(self, event):
@@ -2124,8 +2127,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.slash.hide()
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
         call = getattr(self, "call", None)
-        if not event.spontaneous() and call is not None and call.isVisible():
-            call.finish()
+        if not event.spontaneous() and call is not None and call.clock.isActive():
+            call.mini.appear()  # созвон идёт дальше: Рой уменьшается и улетает в шапку
         if not event.spontaneous() and ears_ and ears_.listening:
             self.stop_hearing()
         super().hideEvent(event)

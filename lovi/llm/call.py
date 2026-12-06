@@ -38,6 +38,9 @@ def clean(text):
     return re.sub(r"[*_#`>|]+", "", text).strip(" -•\t")
 
 
+from .minicall import MiniCall
+
+
 class CallView(QWidget):
     piece = Signal(str)
     spoken = Signal(int, str)
@@ -167,6 +170,8 @@ class CallView(QWidget):
         self.ball = None
         self.dock.show_voice(self.page.voice_no, self.named(), self.page.speech,
                              self.page.emotion)
+        self.since = time.monotonic()
+        self.mini = getattr(self, "mini", None) or MiniCall(self)
         self.show()
         self.raise_()
         self.setFocus()
@@ -177,8 +182,10 @@ class CallView(QWidget):
         self.listen()
 
     def finish(self):
-        if not self.isVisible():
+        if not self.clock.isActive():
             return
+        if getattr(self, "mini", None) is not None:
+            self.mini.leave()
         self.cancel.set()
         self.turn += 1
         self.phase = "off"

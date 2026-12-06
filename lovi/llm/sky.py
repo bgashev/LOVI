@@ -73,7 +73,7 @@ class Sky(QWidget):
     def field(self):
         wide = min(self.width() - 60.0, 760.0)
         high = QFontMetricsF(self.face()).height() * 1.3
-        tall = min(10 * high + 54, self.height() - 60.0)  # вмещает 10 строк
+        tall = min(14 * high + 54, self.height() - 60.0)  # вмещает 14 строк
         return QRectF((self.width() - wide) / 2, self.height() - 40.0 - tall, wide, tall)
 
     def face(self):
