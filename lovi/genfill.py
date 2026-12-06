@@ -136,7 +136,9 @@ class FillLayer(QWidget):
 
     # --- мышь ---
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton or self.phase != "idle" or self.mask is None:
+        if event.button() != Qt.LeftButton:
+            return event.ignore()     # правая и средняя кнопки двигают приближенное фото
+        if self.phase != "idle" or self.mask is None:
             return
         self.drawing, self.here = True, event.position()
         self.origin, self.trail = event.position(), [event.position()]
@@ -145,6 +147,8 @@ class FillLayer(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event):
+        if event.buttons() & (Qt.MiddleButton | Qt.RightButton):
+            return event.ignore()
         self.here = event.position()
         if self.drawing:
             if self.tool == "lasso":
@@ -155,7 +159,7 @@ class FillLayer(QWidget):
 
     def mouseReleaseEvent(self, event):
         if not self.drawing:
-            return
+            return event.ignore()
         self.drawing = False
         paint = QPainter(self.mask)
         paint.setRenderHint(QPainter.Antialiasing)
@@ -187,10 +191,12 @@ class FillLayer(QWidget):
         paint.end()
 
     def wheelEvent(self, event):
-        if self.tool == "brush":
+        if self.tool == "brush" and event.modifiers() & Qt.AltModifier:
             self.size = max(10, min(120, self.size + (4 if event.angleDelta().y() > 0 else -4)))
             self.sized.emit(self.size)
             self.update()
+        else:
+            event.ignore()      # колесо приближает фото под слоем
 
     # --- обсчёт выделения ---
     def measure(self):

@@ -17,7 +17,37 @@ CONTROLS = {
     "k": ("Сила фильтра", 0, 100, 100),
     "sp": ("Резкость", 0, 100, 0),
     "tilt": ("Наклон", -150, 150, 0),  # в десятых долях градуса
+    # HSL: «виртуальные» ползунки: значение лежит в hh0…hl7 выбранного цвета
+    "hh": ("Тон", -100, 100, 0), "hs": ("Насыщенность", -100, 100, 0),
+    "hl": ("Яркость", -100, 100, 0),
+    # Тона (цветовой баланс по теням, средним и светам): th, ts лежат в th0…ts2
+    "th": ("Оттенок", 0, 360, 0), "ts": ("Сила", 0, 100, 0), "tb": ("Баланс", -100, 100, 0),
 }
+# цвета HSL: подпись, центр оттенка в градусах, цвет точки; ширина захвата — до соседей
+BANDS = (("Красный", 0, "#E5483B"), ("Оранжевый", 30, "#F28C28"), ("Жёлтый", 62, "#F2C94C"),
+         ("Зелёный", 120, "#3FB950"), ("Голубой", 180, "#2CC6C6"), ("Синий", 235, "#3D7BFF"),
+         ("Фиолетовый", 272, "#8A5BFF"), ("Пурпурный", 320, "#D65BD0"))
+ZONES = ("Тени", "Средние", "Света")
+ZONE_HUES = (218, 40, 42)          # с чего начинаются оттенки зон: холод в тени, тепло в светах
+VIRTUAL = ("hh", "hs", "hl", "th", "ts")
+HSL_KEYS = tuple(f"{k}{i}" for i in range(len(BANDS)) for k in ("hh", "hs", "hl"))
+TONE_KEYS = tuple(f"{k}{i}" for i in range(3) for k in ("th", "ts"))
+
+
+def real_key(key, band, zone):
+    """Ключ в настройках: у «виртуальных» ползунков он зависит от выбранного цвета или зоны."""
+    if key in ("hh", "hs", "hl"):
+        return f"{key}{band}"
+    if key in ("th", "ts"):
+        return f"{key}{zone}"
+    return key
+
+
+def default_of(key):
+    """Исходное значение ключа настроек (в том числе hh3, ts1…)."""
+    if key.startswith("th") and key[2:].isdigit():
+        return ZONE_HUES[int(key[2:])]
+    return CONTROLS.get(key, (0, 0, 0, 0))[3] if key in CONTROLS else 0
 SECTIONS = (("Свет", ("ex", "co", "hi", "sh")), ("Цвет", ("sa", "te", "ti", "fd", "vg")),
             ("Детали", ("sp",)), ("Зерно", ("g", "gs")))
 GRAINS = ("Плёнка", "Крупное", "Цветное")
@@ -128,7 +158,8 @@ RATIOS = (("free", "Свободно", None), ("orig", "Как есть", 0), ("
 def neutral():
     """Настройки, при которых фото не меняется."""
     return {**{key: item[3] for key, item in CONTROLS.items()}, "gt": 0, "filter": 0,
-            "turn": 0, "flip": 0, "crop": FULL, "ratio": "free"}
+            "turn": 0, "flip": 0, "crop": FULL, "ratio": "free",
+            **{key: 0 for key in HSL_KEYS}, **{key: default_of(key) for key in TONE_KEYS}}
 
 
 def changed(look):
@@ -142,8 +173,9 @@ def framed(look):
 
 def colored(look):
     effect = resolve(look)
-    return any(effect[k] for k in ("ex", "co", "hi", "sh", "sa", "te", "ti", "fd", "vg", "g",
-                                   "sp", "split", "tone", "gain", "mix", "pop"))
+    return (any(effect[k] for k in ("ex", "co", "hi", "sh", "sa", "te", "ti", "fd", "vg", "g",
+                                    "sp", "split", "tone", "gain", "mix", "pop"))
+            or any(look.get(k) for k in HSL_KEYS) or any(look.get(f"ts{i}") for i in range(3)))
 
 
 def resolve(look):
@@ -258,6 +290,76 @@ def _grain_layers(v, width, height):
             for seed, cell, channel, gain in plan]
 
 
+def _hsv(rgb):
+    """rgb 0…255 (…×3) → оттенок в градусах, насыщенность и яркость 0…1."""
+    import numpy
+    x = numpy.clip(rgb, 0, 255) / 255
+    top, low = x.max(-1), x.min(-1)
+    span = top - low
+    safe = numpy.where(span == 0, 1, span)
+    r, g, b = x[..., 0], x[..., 1], x[..., 2]
+    h = numpy.where(top == r, ((g - b) / safe) % 6,
+                    numpy.where(top == g, (b - r) / safe + 2, (r - g) / safe + 4)) * 60
+    h = numpy.where(span == 0, 0, h)
+    s = numpy.where(top == 0, 0, span / numpy.where(top == 0, 1, top))
+    return h, s, top
+
+
+def _rgb(h, s, v):
+    import numpy
+    h = (h % 360) / 60
+    c = v * s
+    x = c * (1 - numpy.abs(h % 2 - 1))
+    z = numpy.zeros_like(h)
+    sector = h.astype(numpy.int32) % 6
+    r = numpy.choose(sector, (c, x, z, z, x, c))
+    g = numpy.choose(sector, (x, c, c, x, z, z))
+    b = numpy.choose(sector, (z, z, x, c, c, x))
+    m = v - c
+    return numpy.stack([r + m, g + m, b + m], -1) * 255
+
+
+def _band_weights(h):
+    """Вес каждого из восьми цветов в пикселях с оттенком h: плавный, соседи перекрываются."""
+    import numpy
+    out = []
+    for i, (_, centre, _) in enumerate(BANDS):
+        left = (centre - BANDS[i - 1][1]) % 360 or 360
+        right = (BANDS[(i + 1) % len(BANDS)][1] - centre) % 360 or 360
+        d = (h - centre + 180) % 360 - 180
+        w = numpy.clip(1 - numpy.where(d < 0, -d / left, d / right), 0, 1)
+        out.append(w * w * (3 - 2 * w))
+    return out
+
+
+def _hsl(rgb, look):
+    import numpy
+    h, s, v = _hsv(rgb)
+    weights = _band_weights(h)
+    shift = sum(w * look[f"hh{i}"] for i, w in enumerate(weights)) * .3
+    gain = sum(w * look[f"hs{i}"] for i, w in enumerate(weights)) / 100
+    light = sum(w * look[f"hl{i}"] for i, w in enumerate(weights)) / 100
+    reach = numpy.clip(s * 3, 0, 1)        # серое не окрашиваем: оттенка у него нет
+    s = numpy.clip(s * (1 + gain * reach), 0, 1)
+    v = numpy.clip(v * (1 + light * .55 * reach), 0, 1)
+    return _rgb(h + shift * reach, s, v)
+
+
+def _grade(rgb, look, luma):
+    """Цветовой баланс: оттенок и сила отдельно для теней, средних и светов."""
+    import numpy
+    base = numpy.clip(rgb @ luma / 255 + look["tb"] / 250, 0, 1)
+    shadow = numpy.clip(1 - base * 2, 0, 1)
+    high = numpy.clip(base * 2 - 1, 0, 1)
+    for weight, i in ((shadow, 0), (1 - shadow - high, 1), (high, 2)):
+        power = look[f"ts{i}"] / 100
+        if power:
+            hue = _rgb(numpy.float32(look[f"th{i}"]), numpy.float32(1), numpy.float32(1))
+            chroma = hue / 255 - (hue / 255).mean()
+            rgb += (weight[..., None] * chroma) * power * 90
+    return rgb
+
+
 def apply(image, look, cancelled=_never):
     """Картинка Pillow RGBA → новая картинка с правками. Прозрачность не меняется."""
     import numpy
@@ -295,6 +397,8 @@ def apply(image, look, cancelled=_never):
         rgb -= grey
         rgb *= saturation
         rgb += grey
+        if any(v[k] for k in HSL_KEYS):
+            rgb = _hsl(rgb, v).astype(numpy.float32)
         if v["pop"]:  # сочнее только там, где цвет и так преобладает
             amounts, share = v["pop"]
             base = (rgb @ luma)[..., None]
@@ -322,6 +426,8 @@ def apply(image, look, cancelled=_never):
             light = numpy.clip(rgb @ luma / 255, 0, 1)[..., None]
             rgb += ((1 - light) ** 1.6 * numpy.array(low, numpy.float32)
                     + light ** 1.6 * numpy.array(up, numpy.float32)) * share
+        if any(v[f"ts{i}"] for i in range(3)):
+            rgb = _grade(rgb, v, luma)
         if v["fd"]:
             q = v["fd"] / 100
             rgb *= 1 - .24 * q
