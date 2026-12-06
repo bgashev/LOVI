@@ -1,0 +1,71 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Что подружить с LOVI AI</title>
+<style>
+:root{--bg:#F5F1EA;--fg:#1D1B18;--mu:#77716A;--card:#FFFDF9;--soft:#E9E4DB;--line:#E2DCD2;--ac:#FF5C39;--ok:#2F9E6E}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 "Segoe UI",system-ui,sans-serif;padding:28px}
+h1{margin:0 0 4px;font-size:22px}p.s{color:var(--mu);margin:0 0 18px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.chip{border:0;border-radius:18px;padding:7px 14px;background:var(--soft);color:var(--fg);cursor:pointer;font:inherit}
+.chip.on{background:var(--fg);color:#fff}
+input[type=search]{border:1px solid var(--line);border-radius:18px;padding:7px 14px;font:inherit;background:#fff;min-width:200px}
+.sum{margin-left:auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:7px 14px}
+table{width:100%;border-collapse:separate;border-spacing:0 6px}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mu);text-align:left;padding:0 12px;cursor:pointer;user-select:none;white-space:nowrap}
+th.sorted::after{content:" ▾";color:var(--ac)}th.sorted.up::after{content:" ▴"}
+tr.r{background:var(--card);cursor:pointer}tr.r td{padding:11px 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+tr.r td:first-child{border-left:1px solid var(--line);border-radius:14px 0 0 14px}tr.r td:last-child{border-right:1px solid var(--line);border-radius:0 14px 14px 0}
+tr.r:hover td{background:#fff}tr.r.pick td{background:#FFF1EC}
+.tag{display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;background:var(--soft)}
+.c1{background:#D9F1E5;color:#1f6b4b}.c2{background:#FFEBC2;color:#7a5200}.c3{background:#FFD9D0;color:#8a2c14}
+.stars{color:var(--ac);letter-spacing:2px;white-space:nowrap}
+.det td{padding:0 12px 6px}.det div{background:#fff;border:1px dashed var(--line);border-radius:14px;padding:12px 16px;color:#3a3631}
+.det b{color:var(--fg)}.det code{background:var(--soft);border-radius:6px;padding:1px 6px;font-size:12px}
+.ck{width:20px;height:20px;accent-color:var(--ac)}
+.hide{display:none}
+</style>
+<h1>Что можно быстро и дёшево подружить с LOVI AI</h1>
+<p class="s">Клик по строке — как это сделать. Галочка «беру» собирает список и считает общую стоимость. Сортировка — по заголовкам колонок.</p>
+<div class="bar" id="bar"></div>
+<table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+<script>
+const D=[
+["Цвет словами в фоторедакторе","Фото","«Сделай теплее, подними тени, зелень сочнее»: ИИ двигает ползунки HSL и «Тона», которые мы только что добавили",1,5,"1–2 ч","Фото-правки уже есть, нужен навык, который кладёт значения в look. Карточка «до/после» уже существует (beforeafter).","skill photo_adjust + _adjust_args; применить через PhotoEdit.look и touched()"],
+["«Открой в тюнере/метрономе на этой песне»","Музыка","Скинул песню: ИИ определяет темп и тональность, ставит метроном и подсказывает строй",1,4,"1 ч","Темп уже ловим (metro_song). Тональность берём из analyze_audio, это готовый движок.","добавить к metro_song вызов analysis.engine и строку в ответе"],
+["Пакетная обработка папки одной фразой","Файлы","«Сожми все фото в папке до 1 МБ и переименуй по дате»",2,5,"3–4 ч","Скиллы compress, convert уже есть, нужен цикл по файлам и общий прогресс через Work.","skill many=True (уже поддержан), сводная карточка результата"],
+["Умные имена файлов","Файлы","После обработки ИИ предлагает имя по содержимому («закат_море_2026»)",1,3,"1 ч","Локальная модель описывает фото одной строкой, имя вставляется в save().","хук в photo.save/convert.save, опция в настройках"],
+["Поиск по своим файлам и чатам","Поиск","«Где то фото с красным автобусом?» — быстрый поиск по подписям и памяти LOVI AI",2,5,"4–6 ч","Подписи к фото и текст чатов складываем в маленький индекс (SQLite FTS5), без нейросети на запросе.","lovi/llm/store.py + индекс при сохранении; навык find_files"],
+["Голосовая команда в любом инструменте","Голос","Кнопка микрофона в шапке инструмента: «обрежь до 30 секунд»",1,4,"2 ч","Диктовка уже стартует мгновенно, остаётся маршрутизация текста в skills.understand().","viewer/tool header → ears.listen → understand → run_steps"],
+["Картинка из чата прямо в фоторедактор","Фото","Любой результат ИИ (фото, 3D-вид, QR) получает кнопку «Править»",1,4,"1 ч","open_target(\"photo\") и box.take(paths) уже есть, нужна кнопка на карточках.","карточка → host.open_target + take"],
+["Шпаргалка команд по слэшу","UX","«/» показывает список умений с примерами, как в мессенджерах",1,4,"1–2 ч","slash.py и chips.py уже есть, дополняем списком из SKILLS и недавними фразами.","slash.py: источник команд = skills.SKILLS"],
+["Подсказки по контексту","UX","Открыл фоторедактор: ИИ предлагает «убрать лишнее», «поднять тени»",1,3,"1 ч","hints.py уже умеет, нужны чипы под текущий инструмент.","hints.for_tool(key)"],
+["Отмена любого действия ИИ","UX","«Верни как было» откатывает последний результат, а не только в заливке",2,4,"3 ч","Заливка уже хранит undo; общий журнал результатов в chat[\"messages\"] есть.","единый стек undo в LlmPage + skills.revert"],
+["Тюнер: подсказка по струнам словами","Музыка","«Строй дропД» — тюнер переключает инструмент и нужный строй",1,3,"1 ч","Тюнер и навык уже работают, добавить строи в INSTRUMENTS.","tuner/engine.py: INSTRUMENTS + слова"],
+["Тренажёр метронома по плану","Музыка","«Разогрей: 60→100, потом молчи 1 такт» — ИИ собирает план занятия и запоминает прогресс",2,4,"3 ч","Тренажёр в метрономе уже есть, добавить сохранение сессий и сводку в чате.","metro/player.remember + карточка итога"],
+["Субтитры из аудио одной фразой","Видео","«Сделай субтитры к этому ролику» — речь в текст и .srt рядом",2,5,"3–5 ч","Распознавание речи (Whisper-класс) уже в ears; нужен вывод таймкодов и запись srt.","skill transcribe → srt; ears.recognizer with timestamps"],
+["Скриншот в чат","UX","Горячая клавиша: область экрана улетает в чат с вопросом «что тут не так?»",1,4,"2 ч","Запись экрана есть; одиночный кадр проще. Сразу открывается разбор.","record_screen: режим «кадр» + attach"],
+["Сравнение «до/после» для всех инструментов","UX","Один и тот же ползунок-разделитель в сжатии, апскейле, чистке голоса",1,4,"2 ч","CompareView уже написан; подключаем в карточки результата.","beforeafter.py: общая карточка"],
+["Умные пресеты фильтров","Фото","«Сделай как киношный вечер» — ИИ подбирает фильтр из 54 и ползунки",1,4,"1–2 ч","Фильтры есть; навык photo_filter уже ищет по названию, добавим подбор по описанию.","skills._filter_args: словарь синонимов + оценка по палитре"],
+["Автоправка фото в один клик","Фото","Кнопка «Улучшить»: выравнивание горизонта, баланс белого, тени",2,5,"4 ч","Движок правок есть. Нужны оценки гистограммы и горизонта, всё на numpy.","photo.auto(look, image)"],
+["Озвучка текста выбранным голосом","Голос","«Озвучь этот текст голосом LOVIER» — mp3 на выходе",1,4,"1–2 ч","Голоса и чтение вслух есть, нужен вывод в файл.","aloud → save wav/mp3"],
+["Архив чатов: поиск и теги","Поиск","Закрепление, теги, поиск по истории",2,3,"3 ч","history.py уже хранит чаты.","history.py: теги + строка поиска"],
+["Подсказка «чем отличается» при выборе модели","UX","В каталоге моделей: размер, скорость, для чего (по одной строке)",1,3,"1 ч","catalog.py знает размеры; текст пишем вручную один раз.","media.KINDS: поле note"],
+["Ночные задачи","Автоматика","«Каждую ночь сжимай папку Фото» — запуск без участия",3,3,"1 день","Нужен планировщик внутри приложения и безопасные права на папки.","scheduled jobs + журнал"],
+["Подключение MIDI-клавиатуры к тюнеру и метроному","Музыка","Играешь на пианино, LOVI AI показывает ноты и темп",3,3,"1 день","Нужна работа с MIDI-портами на Windows и macOS.","mido/rtmidi + поток событий"],
+["Нотный редактор + ИИ","Музыка","«Запиши эту мелодию нотами» из записи голоса",3,5,"недели","Это большая отдельная задача, нужны модели распознавания нот.","после выхода «Нотного редактора»"]
+];
+const CAT=["Все",...new Set(D.map(r=>r[1]))];
+const COST={1:["Дёшево","c1"],2:["Средне","c2"],3:["Дорого","c3"]};
+let cat="Все",q="",key=3,asc=false,picked=new Set(),open=null;
+const H=[["Идея",0],["Раздел",1],["Цена",3],["Польза",4],["Время",5],["Беру",-1]];
+function head(){document.getElementById("head").innerHTML=H.map(([n,k])=>`<th data-k="${k}" class="${k==key?'sorted'+(asc?' up':''):''}">${n}</th>`).join("");
+document.querySelectorAll("th").forEach(t=>t.onclick=()=>{const k=+t.dataset.k;if(k<0)return;asc=(key==k)?!asc:(k==0||k==3||k==5);key=k;draw()})}
+function bar(){const b=document.getElementById("bar");b.innerHTML=CAT.map(c=>`<button class="chip ${c==cat?'on':''}" data-c="${c}">${c}</button>`).join("")+`<input type="search" placeholder="Поиск" value="${q}" id="q"><div class="sum" id="sum"></div>`;
+b.querySelectorAll(".chip").forEach(x=>x.onclick=()=>{cat=x.dataset.c;draw()});const i=document.getElementById("q");i.oninput=()=>{q=i.value;draw(true)}}
+function rows(){return D.map((r,i)=>[...r,i]).filter(r=>(cat=="Все"||r[1]==cat)&&(!q||(r[0]+r[2]+r[6]).toLowerCase().includes(q.toLowerCase()))).sort((a,b)=>{let x=a[key],y=b[key];if(key==5){x=parseFloat(x)||99;y=parseFloat(y)||99}
+const c=x>y?1:x<y?-1:0;return asc?c:-c})}
+function draw(keep){head();if(!keep)bar();const body=document.getElementById("body");body.innerHTML="";
+rows().forEach(r=>{const i=r[8];body.insertAdjacentHTML("beforeend",`<tr class="r ${picked.has(i)?'pick':''}" data-i="${i}"><td><b>${r[0]}</b><br><span style="color:var(--mu)">${r[2]}</span></td><td><span class="tag">${r[1]}</span></td><td><span class="tag ${COST[r[3]][1]}">${COST[r[3]][0]}</span></td><td class="stars">${"★".repeat(r[4])}${"☆".repeat(5-r[4])}</td><td>${r[5]}</td><td><input class="ck" type="checkbox" ${picked.has(i)?'checked':''} data-i="${i}"></td></tr>`);
+if(open==i)body.insertAdjacentHTML("beforeend",`<tr class="det"><td colspan="6"><div><b>Почему быстро:</b> ${r[6]}<br><b>Куда вставлять:</b> <code>${r[7]}</code></div></td></tr>`)});
+body.querySelectorAll("tr.r").forEach(t=>t.onclick=e=>{const i=+t.dataset.i;if(e.target.type=="checkbox"){e.target.checked?picked.add(i):picked.delete(i)}else open=open==i?null:i;draw(true)});
+const s=[...picked];const hours=s.reduce((a,i)=>a+(parseFloat(D[i][5])||8),0);document.getElementById("sum")&&(document.getElementById("sum").textContent=s.length?`Беру: ${s.length} · примерно ${Math.round(hours)} ч`:"Отметь «Беру»")}
+draw();
+</script>

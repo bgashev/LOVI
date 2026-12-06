@@ -526,16 +526,92 @@ def unpack(files, args, say, cancelled, ctx):
     return _each(files, say, one)
 
 
+# «как у кино» → какой фильтр брать: по описанию, а не только по точному названию
+FILTER_WORDS = (
+    (("кино", "киношн", "голливуд"), "Кино"), (("вечер", "уют"), "Вечер"),
+    (("плёнк", "пленк", "ретро", "старин", "винтаж"), "90-е"), (("архив",), "Архив"),
+    (("чб", "ч/б", "черно-бел", "чёрно-бел", "монохром"), "Нуар"), (("нуар", "драм"), "Нуар"),
+    (("закат",), "Закат"), (("рассвет",), "Рассвет"), (("золот",), "Золотой час"),
+    (("лес", "зелен", "зелён"), "Лес"), (("море", "океан", "вода"), "Море"),
+    (("осен",), "Осень"), (("весн",), "Весна"), (("туман", "дымк"), "Туман"),
+    (("неон", "киберпанк"), "Неон"), (("дожд",), "Дождь"), (("портрет", "кож"), "Персик"),
+    (("сочн", "ярк"), "Сочный"), (("холодн", "север"), "Север"), (("матов",), "Матовый"),
+    (("мягк", "нежн"), "Нежный"), (("сепи",), "Сепия"))
+
+
+def _filter_for(wanted):
+    """Фильтр фоторедактора по названию или по описанию («как в кино», «вечерний»)."""
+    from .. import photo
+    wanted = wanted.lower().replace("ё", "е")
+    for name, look in photo.FILTERS:
+        if wanted and wanted in name.lower().replace("ё", "е"):
+            return look
+    for stems, name in FILTER_WORDS:
+        if any(stem.replace("ё", "е") in wanted for stem in stems):
+            return dict(photo.FILTERS)[name]
+    return None
+
+
 def photo_filter(files, args, say, cancelled, ctx):
     from .. import photo
-    wanted = str(args.get("filter") or "").lower()
     names = [name for name, _ in photo.FILTERS]
-    look = next((look for name, look in photo.FILTERS if wanted and wanted in name.lower()), None)
+    look = _filter_for(str(args.get("filter") or ""))
     if look is None:
         raise toolwork.Failed("такого фильтра нет. Есть: " + ", ".join(names[1:12]) + "…")
     full = {**photo.neutral(), **look}
     return _each(files, say, lambda path, part: (
         part(.2, "Обрабатываю"), photo.save(path, ctx["folder"], full, cancelled))[1])
+
+
+# слова → правка ползунка фоторедактора (в процентах шкалы)
+ADJUST_WORDS = (
+    (r"тепле|теплее|теплый|тёплый", "te", 30), (r"холодн|холоднее|синее", "te", -30),
+    (r"ярче|светлее|осветли", "ex", 22), (r"темнее|темнее|затемни|приглуши", "ex", -22),
+    (r"контрастн", "co", 28), (r"мягче|меньше контраст", "co", -24),
+    (r"сочн|насыщенн", "sa", 30), (r"блекл|приглуш\w* цвет|менее насыщ", "sa", -30),
+    (r"подними тени|тени ярче|осветли тени", "sh", 38), (r"притемни света|света темнее|убери пересвет", "hi", -38),
+    (r"виньетк", "vg", 40), (r"резче|чётче|четче|резкост", "sp", 45), (r"зерн", "g", 35))
+COLOR_WORDS = (("красн", 0), ("оранжев", 1), ("желт", 2), ("жёлт", 2), ("зелен", 3), ("зелён", 3),
+               ("голуб", 4), ("син", 5), ("фиолет", 6), ("пурпур", 7), ("розов", 7))
+
+
+def _adjust_args(text):
+    """«Сделай теплее и подними тени», «зелень сочнее», «небо синее» → настройки."""
+    text = text.lower()
+    args = {}
+    for pattern, key, amount in ADJUST_WORDS:
+        if re.search(pattern, text):
+            args[key] = amount
+    for stem, band in COLOR_WORDS:
+        if re.search(stem + r"\w*\s+(сочн|ярч|насыщ)|(сочн|ярч)\w*\s+" + stem, text):
+            args["band"], args["band_sat"] = band, 45
+        elif re.search(stem + r"\w*\s+(темн|тусклее|приглуш)", text):
+            args["band"], args["band_light"] = band, -35
+    if re.search(r"зелен\w*\s+(сочн|ярч)|зелень", text):
+        args["band"], args["band_sat"] = 3, 45
+    if re.search(r"небо\s+(синее|ярче|сочнее)", text):
+        args["band"], args["band_sat"] = 5, 45
+    return args
+
+
+def photo_adjust(files, args, say, cancelled, ctx):
+    from .. import photo
+    full = photo.neutral()
+    for key in ("te", "ex", "co", "sa", "sh", "hi", "vg", "sp", "g"):
+        if args.get(key) is not None:
+            low, high = photo.CONTROLS[key][1:3]
+            full[key] = int(max(low, min(high, float(args[key]))))
+    if full["g"]:
+        full["gt"] = 0
+    if args.get("band") is not None:
+        band = int(max(0, min(7, float(args["band"]))))
+        for src, key in (("band_hue", "hh"), ("band_sat", "hs"), ("band_light", "hl")):
+            if args.get(src) is not None:
+                full[f"{key}{band}"] = int(max(-100, min(100, float(args[src]))))
+    if not photo.colored(full):
+        raise toolwork.Failed("не понял, что поправить: скажи, например, «теплее и ярче»")
+    return _each(files, say, lambda path, part: (
+        part(.2, "Правлю цвет"), photo.save(path, ctx["folder"], full, cancelled))[1])
 
 
 def _disk_path(args):
@@ -688,8 +764,20 @@ SKILLS = {skill.key: skill for skill in (
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
           {"password": _text("пароль")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
-          "Применить к фото фильтр фоторедактора по названию",
-          {"filter": _text("название фильтра")}),
+          "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
+          {"filter": _text("название фильтра или описание")}),
+    Skill("photo_adjust", "Правлю цвет", PHOTO, photo_adjust,
+          "Поправить цвет фото словами: теплее, ярче, контрастнее, сочнее, поднять тени, виньетка; "
+          "можно один цвет (зелень сочнее, небо синее)",
+          {"te": _number("тепло, -100…100"), "ex": _number("свет, -100…100"),
+           "co": _number("контраст, -100…100"), "sa": _number("насыщенность, -100…100"),
+           "sh": _number("тени, -100…100"), "hi": _number("света, -100…100"),
+           "vg": _number("виньетка, 0…100"), "sp": _number("резкость, 0…100"),
+           "band": _number("цвет HSL: 0 красный, 1 оранжевый, 2 жёлтый, 3 зелёный, 4 голубой, "
+                           "5 синий, 6 фиолетовый, 7 пурпурный"),
+           "band_hue": _number("сдвиг тона этого цвета, -100…100"),
+           "band_sat": _number("насыщенность этого цвета, -100…100"),
+           "band_light": _number("яркость этого цвета, -100…100")}),
 )}
 
 OPEN = Skill("open_tool", "Открываю", ANY, None,
@@ -1014,6 +1102,15 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files):
+        picked = _adjust_args(text)
+        if picked and re.search(r"(сделай|поправь|добавь|подними|убери|сделать|чтобы|пусть|стало|"
+                                r"правк|цвет|фото)", text) and not re.search(
+                r"(фильтр|заливк|убери (фон|объект|человека|предмет))", text):
+            return [("photo_adjust", picked)]
+        if re.search(r"(фильтр|как в кино|как кино|киношн|черно-бел|чб\b|ч/б|в стиле плен)", text) \
+                and _filter_for(text):
+            return [("photo_filter", {"filter": text.strip()})]
     if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files) and re.search(
             r"(заливк|залей\b|залить\b|закрась\w* (област|участ|фрагмент)|замажь\w* (област|участ|фрагмент)|"
             r"выдели\w* (област|участ|объект)|дорисуй\w* (област|участ|фон)|достро\w+ (област|фон))", text):
