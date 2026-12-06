@@ -840,6 +840,10 @@ class AnalysisPage(FullPage):
         self.now.follow(self.lanes.position, force=True)
         self.voice_btn.set_on(mode == "clean")
         self.voice_btn.setText("Вокал убран" if mode == "clean" else "Убрать вокал")
+        if self.minus_file:   # звук идёт за разбором: убрали вокал — играет минус
+            heard = "minus" if mode == "clean" else "full"
+            self.listen_to.select(heard)
+            self.change_source(heard)
         self.arrange()
         self.changed()
         self.show_state()
