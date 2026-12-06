@@ -82,6 +82,36 @@ class GenFillFlow(unittest.TestCase):
         self.draw("brush", [(.45, .4), (.5, .5), (.55, .6)])
         self.assertTrue(fill.layer.has())
 
+    def test_rubber_takes_part_of_selection_back(self):
+        fill = self.page.fill
+        fill.toggle()
+        self.draw("rect", [(.3, .3), (.7, .7)])
+        fill.tools.chosen.emit("rubber")
+        self.assertTrue(fill.layer.rubber)
+        self.assertEqual(fill.layer.tool, "brush")
+        fill.layer.size = 120
+        self.draw("brush", [(.3, .3), (.4, .4), (.5, .5)])
+        mask = fill.layer.full_mask((600, 400))
+        self.assertEqual(mask.getpixel((190, 125)), 0)      # сняли
+        self.assertEqual(mask.getpixel((400, 270)), 255)    # осталось
+        fill.tools.chosen.emit("lasso")
+        self.assertFalse(fill.layer.rubber)
+
+    def test_brush_slider_and_wheel_stay_in_sync(self):
+        fill = self.page.fill
+        fill.toggle()
+        fill.tools.tool = "brush"
+        fill.tools.fit()
+        self.assertTrue(fill.tools.has_slider())
+        fill.tools.set_size(90)
+        self.assertEqual(fill.layer.size, 90)
+        fill.layer.size = 50
+        fill.layer.sized.emit(50)
+        self.assertEqual(fill.tools.size, 50)
+        fill.tools.tool = "lasso"
+        fill.tools.fit()
+        self.assertFalse(fill.tools.has_slider())
+
     def test_full_mask_matches_photo_size(self):
         fill = self.page.fill
         fill.toggle()

@@ -54,11 +54,12 @@ class FillLayer(QWidget):
     """Прозрачный слой над фото: рисует выделение, свечение, рой и проявление заплатки."""
     selected = Signal(bool)      # есть ли что заливать
     finished = Signal(object)    # проявление закончилось: заплатка легла на фото
+    sized = Signal(int)          # колесом изменили кисть
 
     def __init__(self, view):
         super().__init__(view)
         self.view = view
-        self.tool, self.size = "lasso", 36
+        self.tool, self.size, self.rubber = "lasso", 36, False   # rubber: убирать из выделения
         self.mask = None                 # QImage Grayscale8 размером с превью
         self.alpha = None                # свечение вокруг выделения
         self.inside = None               # numpy bool: где рой
@@ -159,7 +160,7 @@ class FillLayer(QWidget):
         paint = QPainter(self.mask)
         paint.setRenderHint(QPainter.Antialiasing)
         paint.setPen(Qt.NoPen)
-        paint.setBrush(QColor(255, 255, 255))
+        paint.setBrush(QColor(0, 0, 0) if self.rubber else QColor(255, 255, 255))
         if self.tool == "lasso" and len(self.trail) > 3:
             paint.drawPolygon(QPolygonF([self.to_image(p) for p in self.trail]))
         elif self.tool == "rect":
@@ -169,6 +170,8 @@ class FillLayer(QWidget):
                 paint.drawRoundedRect(box, 5, 5)
         paint.end()
         self.trail, self.origin = [], None
+        if self.rubber and not (gray(self.mask) > 0).any():
+            return self.clear()
         self.measure()
 
     def dab(self, point):
@@ -177,7 +180,7 @@ class FillLayer(QWidget):
         paint = QPainter(self.mask)
         paint.setRenderHint(QPainter.Antialiasing)
         paint.setPen(Qt.NoPen)
-        paint.setBrush(QColor(255, 255, 255))
+        paint.setBrush(QColor(0, 0, 0) if self.rubber else QColor(255, 255, 255))
         k = self.mask.width() / max(1.0, area.width())
         centre = self.to_image(point)
         paint.drawEllipse(centre, self.size * k / 2, self.size * k / 2)
@@ -186,6 +189,7 @@ class FillLayer(QWidget):
     def wheelEvent(self, event):
         if self.tool == "brush":
             self.size = max(10, min(120, self.size + (4 if event.angleDelta().y() > 0 else -4)))
+            self.sized.emit(self.size)
             self.update()
 
     # --- обсчёт выделения ---
@@ -268,7 +272,7 @@ class FillLayer(QWidget):
         if self.drawing:
             self.live(p, t)
         elif self.tool == "brush" and self.phase == "idle" and self.underMouse():
-            p.setPen(QPen(QColor(255, 255, 255, 230), 1.6))
+            p.setPen(QPen(QColor(255, 255, 255, 230), 1.6, Qt.DashLine if self.rubber else Qt.SolidLine))
             p.setBrush(QColor(255, 255, 255, 40))
             p.drawEllipse(self.here, self.size / 2, self.size / 2)
         p.end()
@@ -699,17 +703,29 @@ class Island(QWidget):
 
 # --- связка с «Фоторедактором» ---------------------------------------------------------------
 class Tools(QWidget):
-    """Колонка с инструментами выделения: лассо, рамка, кисть, снять."""
+    """Колонка с инструментами выделения: лассо, рамка, кисть, «вернуть» и «по слову».
+    Под кистью и резинкой выезжает вертикальный ползунок размера."""
     chosen = Signal(str)
+    sized = Signal(int)
 
-    ITEMS = (("lasso", "Лассо"), ("rect", "Прямоугольник"), ("brush", "Кисть"))
+    ITEMS = (("lasso", "Лассо"), ("rect", "Прямоугольник"), ("brush", "Кисть"),
+             ("rubber", "Вернуть: стереть часть выделения"), ("word", "Выделить словами"))
+    ICONS = {"lasso": "lasso", "rect": "marquee", "brush": "brush", "rubber": "rubber", "word": "text"}
+    SLIDER = 96
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.tool, self.hover, self.hits = "lasso", "", []
-        self.setFixedSize(52, 8 + 44 * len(self.ITEMS) + 8)
+        self.tool, self.hover, self.hits, self.size = "lasso", "", [], 36
+        self.track, self.drag = QRectF(), False
         self.setMouseTracking(True)
+        self.fit()
         self.hide()
+
+    def has_slider(self):
+        return self.tool in ("brush", "rubber")
+
+    def fit(self):
+        self.setFixedSize(52, 8 + 44 * len(self.ITEMS) + 8 + (self.SLIDER + 14 if self.has_slider() else 0))
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -723,25 +739,57 @@ class Tools(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(28, 25, 23) if on else QColor(28, 25, 23, 22 if self.hover == key else 0))
             p.drawEllipse(rect)
-            icon = {"lasso": "lasso", "rect": "marquee", "brush": "brush"}[key]
-            lens.draw(p, icon, rect.center(), 21, QColor("#ffffff") if on else QColor(74, 66, 61))
+            lens.draw(p, self.ICONS[key], rect.center(), 21, QColor("#ffffff") if on else QColor(74, 66, 61))
+        if self.has_slider():
+            top = 8 + 44 * len(self.ITEMS) + 6
+            self.track = QRectF(18, top, 16, self.SLIDER)
+            mid = self.track.center().x()
+            p.setPen(QPen(QColor(28, 25, 23, 40), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(mid, self.track.top() + 6), QPointF(mid, self.track.bottom() - 6))
+            share = (self.size - 10) / 110
+            y = self.track.bottom() - 6 - share * (self.SLIDER - 12)
+            p.setPen(QPen(QColor(255, 92, 57), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(mid, self.track.bottom() - 6), QPointF(mid, y))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(28, 25, 23))
+            p.drawEllipse(QPointF(mid, y), 7, 7)
         p.end()
 
+    def set_size(self, size, tell=True):
+        self.size = max(10, min(120, int(size)))
+        self.update()
+        if tell:
+            self.sized.emit(self.size)
+
+    def slide(self, y):
+        share = 1 - (y - self.track.top() - 6) / max(1.0, self.SLIDER - 12)
+        self.set_size(10 + 110 * max(0.0, min(1.0, share)))
+
     def mouseMoveEvent(self, event):
+        if self.drag:
+            return self.slide(event.position().y())
         key = next((k for r, k in self.hits if r.contains(event.position())), "")
         if key != self.hover:
             self.hover = key
             self.setToolTip(dict(self.ITEMS).get(key, ""))
             self.update()
 
+    def mouseReleaseEvent(self, _):
+        self.drag = False
+
     def leaveEvent(self, _):
         self.hover = ""
         self.update()
 
     def mousePressEvent(self, event):
+        if self.has_slider() and self.track.adjusted(-8, 0, 8, 0).contains(event.position()):
+            self.drag = True
+            self.slide(event.position().y())
         for rect, key in self.hits:
             if rect.contains(event.position()):
-                self.tool = key
+                if key != "word":
+                    self.tool = key
+                    self.fit()
                 self.chosen.emit(key)
                 self.update()
         event.accept()
@@ -768,7 +816,9 @@ class GenFill(QObject):
         self.island.revert.connect(self.revert)
         self.island.soon.connect(lambda text: editor.box.say(text))
         self.island.models.connect(self.model_menu)
-        self.tools.chosen.connect(lambda key: setattr(self.layer, "tool", key))
+        self.tools.chosen.connect(self.choose_tool)
+        self.tools.sized.connect(self.set_brush)
+        self.layer.sized.connect(lambda size: self.tools.set_size(size, False))
         self.work.progress.connect(self.progress)
         self.work.finished.connect(self.finished)
 
@@ -850,6 +900,25 @@ class GenFill(QObject):
         page = host.llm_page()
         if page is not None:
             page.open_models("image")
+
+    def choose_tool(self, key):
+        """Лассо, рамка, кисть и «вернуть» ставятся в слой; «по слову» спрашивает, что искать."""
+        if key == "word":
+            return self.ask_words()
+        self.layer.rubber = key == "rubber"
+        self.layer.tool = "brush" if key == "rubber" else key
+        self.layer.update()
+        self.arrange()
+
+    def set_brush(self, size):
+        self.layer.size = size
+        self.layer.update()
+
+    def ask_words(self):
+        from PySide6.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getText(self.editor, "Выделить словами", "Что выделить на фото?")
+        if ok and text.strip():
+            self.select_words(text.strip())
 
     def select_words(self, what):
         """Выделить названное словами (CLIPSeg ищет, заливка потом убирает)."""

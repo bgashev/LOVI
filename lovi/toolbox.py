@@ -1676,23 +1676,7 @@ class PhotoEdit(Studio):
         self.erase_btn.setParent(self)
         self.refresh()
 
-    # --- стереть объект ---
-    def open_eraser(self):
-        if not self.paths or self.work.running:
-            return
-        index, path = self.index, self.paths[self.index]
-        try:
-            self.box.open_mode("eraser", path, lambda picture: self.took_eraser(index, picture))
-        except Exception as problem:
-            self.box.say(str(problem).capitalize())
-
-    def took_eraser(self, index, picture):
-        """Вернулись из режима: подменяем фото копией без предмета, остальные правки на месте."""
-        self.box.open("photo")
-        if picture is None or index >= len(self.paths):
-            return
-        self.swap_picture(index, picture)
-
+    # «Стереть объект» теперь режим «Убрать» внутри заливки (genfill)
     def swap_picture(self, index, picture):
         """Подменяем фото копией (без предмета, с заплаткой): остальные правки на месте."""
         if self.scratch is None:

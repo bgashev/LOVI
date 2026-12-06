@@ -1,0 +1,96 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Заливка + Стереть объект в фоторедакторе</title>
+<style>
+:root{--bg:#F5F1EA;--fg:#1D1B18;--mu:#77716A;--card:#FFFDF9;--soft:#E9E4DB;--line:#E2DCD2;--ac:#FF5C39;--ac2:#FF7A5C}
+*{box-sizing:border-box}body{margin:0;background:#2a2622;font:14px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--fg);padding:24px}
+h1{color:#f4f0e9;font-size:18px;margin:0 0 4px}p.s{color:#9b9388;margin:0 0 16px}
+.tabs{display:flex;gap:8px;margin-bottom:16px}.tabs button{border:0;border-radius:20px;padding:9px 18px;background:#3a352f;color:#cfc8bc;font:inherit;cursor:pointer}
+.tabs button.on{background:var(--ac);color:#fff}
+.win{width:1040px;max-width:100%;height:600px;background:var(--bg);border-radius:24px;display:grid;grid-template-columns:1fr 300px;overflow:hidden;position:relative;box-shadow:0 20px 60px #0008}
+.stage{position:relative;padding:18px;display:flex;align-items:center;justify-content:center}
+.photo{position:relative;width:100%;height:100%;border-radius:16px;overflow:hidden;background:linear-gradient(#9ed0ff,#e8f3ff 55%,#d9c9a4 55%,#b7a174);user-select:none}
+.hill{position:absolute;bottom:0;left:-10%;width:70%;height:42%;background:#6f9a62;border-radius:50% 50% 0 0}
+.hill.b{left:35%;width:80%;height:34%;background:#5d8a55}
+.sun{position:absolute;top:12%;right:14%;width:70px;height:70px;border-radius:50%;background:#fff3b0;box-shadow:0 0 50px #fff3b0}
+.obj{position:absolute;left:46%;bottom:14%;width:62px;height:150px;transition:opacity .9s,filter .9s}
+.obj i{position:absolute;left:14px;top:0;width:34px;height:34px;border-radius:50%;background:#2d3b55}
+.obj b{position:absolute;left:0;top:36px;width:62px;height:114px;border-radius:26px 26px 8px 8px;background:#d2452e}
+.obj.gone{opacity:0;filter:blur(8px)}
+canvas.mask{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.panel{background:var(--card);border-left:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.seg{display:flex;background:var(--soft);border-radius:18px;padding:3px;gap:2px}.seg span{flex:1;text-align:center;padding:7px 4px;border-radius:15px;cursor:pointer;font-size:13px;color:var(--mu);white-space:nowrap}
+.seg span.on{background:#fff;color:var(--fg);box-shadow:0 1px 4px #0002;font-weight:600}
+.lbl{font-size:11px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.row{display:flex;align-items:center;gap:8px}input[type=range]{flex:1;accent-color:var(--ac)}
+.slider{display:flex;justify-content:space-between;color:var(--mu);font-size:12px;margin-bottom:6px}
+.big{border:0;border-radius:22px;padding:13px;background:linear-gradient(90deg,var(--ac),var(--ac2));color:#fff;font:600 14px inherit;cursor:pointer;display:flex;gap:8px;align-items:center;justify-content:center}
+.big:disabled{opacity:.4;cursor:default}
+.model{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;cursor:pointer}
+.model small{color:var(--mu)}
+.fab{position:absolute;left:30px;bottom:30px;border:0;border-radius:22px;height:44px;padding:0 18px;background:var(--ac);color:#fff;font:600 14px inherit;cursor:pointer;display:flex;gap:8px;align-items:center;box-shadow:0 6px 18px #ff5c3955}
+.dock{position:absolute;left:50%;bottom:30px;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:.35s;display:flex;align-items:center;gap:10px;padding:8px;border-radius:30px;background:rgba(255,253,249,.82);backdrop-filter:blur(14px);box-shadow:0 10px 34px #0003,inset 0 0 0 1px #fff8}
+.dock.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.dock .seg{background:#0000001a}.dock .go{border:0;border-radius:22px;height:40px;padding:0 18px;background:linear-gradient(90deg,var(--ac),var(--ac2));color:#fff;font:600 13px inherit;cursor:pointer}
+.dock .go:disabled{opacity:.4}.dock .m{padding:8px 12px;border-radius:18px;background:#fff9;cursor:pointer;font-size:13px}.sep{width:1px;height:26px;background:#0002}
+.note{margin-top:14px;color:#cfc8bc;max-width:1040px;display:grid;grid-template-columns:1fr 1fr;gap:12px}.note div{background:#332e29;border-radius:14px;padding:12px 14px}.note b{color:#fff}
+.tabbar{position:absolute;top:18px;left:50%;transform:translateX(-50%);z-index:3}
+.hint{position:absolute;top:70px;left:50%;transform:translateX(-50%);background:#1d1b18cc;color:#fff;padding:6px 14px;border-radius:14px;font-size:12px;z-index:3}
+.hide{display:none!important}
+</style>
+<h1>Заливка и «Стереть объект» в фоторедакторе</h1>
+<p class="s">Оба варианта кликабельны: проведи кистью по человеку в красном и нажми «Заполнить». «Стереть объект» становится режимом «Убрать» внутри заливки — отдельного инструмента больше нет.</p>
+<div class="tabs"><button class="on" data-v="a">Вариант А · Вкладка «Заливка»</button><button data-v="b">Вариант Б · Док на фото</button></div>
+
+<div id="va">
+<div class="win">
+ <div class="stage"><div class="tabbar seg" style="width:340px"><span class="t" data-t="edit">Правки</span><span class="t" data-t="filters">Фильтры</span><span class="t" data-t="crop">Кадр</span><span class="t on" data-t="fill">✦ Заливка</span></div>
+  <div class="hint">Закрась то, что нужно убрать</div>
+  <div class="photo"><div class="sun"></div><div class="hill"></div><div class="hill b"></div><div class="obj"><i></i><b></b></div><canvas class="mask"></canvas></div></div>
+ <div class="panel">
+  <div><div class="lbl">Как выделить</div><div class="seg tool"><span class="on">Кисть</span><span>Лассо</span><span>По слову</span></div></div>
+  <div><div class="slider"><span>Размер кисти</span><span class="sz">32</span></div><input type="range" min="8" max="120" value="32" class="size"></div>
+  <div><div class="lbl">Что сделать</div><div class="seg mode"><span class="on">Убрать</span><span>Фон</span><span>Заменить</span></div></div>
+  <div class="model"><div><b>LaMa</b><br><small>быстро, на этом компьютере</small></div><span>▾</span></div>
+  <div style="flex:1"></div>
+  <div class="row"><div class="seg" style="flex:1"><span class="undo">Стереть выделение</span></div></div>
+  <button class="big go" disabled>✦ Заполнить</button>
+ </div>
+</div></div>
+
+<div id="vb" class="hide">
+<div class="win">
+ <div class="stage"><div class="tabbar seg" style="width:260px"><span class="on">Правки</span><span>Фильтры</span><span>Кадр</span></div>
+  <div class="photo"><div class="sun"></div><div class="hill"></div><div class="hill b"></div><div class="obj"><i></i><b></b></div><canvas class="mask hide"></canvas>
+   <button class="fab"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l2.2 6.3L21 10l-6.8 1.7L12 18l-2.2-6.3L3 10l6.8-1.7z"/></svg><span>Заливка</span></button>
+   <div class="dock"><div class="seg tool" style="width:210px"><span class="on">Кисть</span><span>Лассо</span><span>Слово</span></div>
+    <div class="row" style="width:110px"><input type="range" min="8" max="120" value="32" class="size"></div><div class="sep"></div>
+    <div class="seg mode" style="width:230px"><span class="on">Убрать</span><span>Фон</span><span>Заменить</span></div><div class="m">LaMa ▾</div><button class="go" disabled>Заполнить</button></div></div></div>
+ <div class="panel"><div class="lbl">Правки</div>
+  <div class="slider"><span>Экспозиция</span><span>0</span></div><input type="range"><div class="slider"><span>Контраст</span><span>0</span></div><input type="range">
+  <div class="slider"><span>Насыщенность</span><span>0</span></div><input type="range"><div class="slider"><span>Тепло</span><span>0</span></div><input type="range"><div style="flex:1"></div>
+  <div class="seg"><span>Сбросить</span></div></div>
+</div></div>
+
+<div class="note"><div><b>А · Вкладка.</b> Всё в одном месте и сразу видно: кисть, лассо, «по слову», размер, режим, модель. Правки остаются нетронутыми, заливку легко найти новичку. Минус: правая панель переключается, и фото на время «замирает» для правок цвета.</div>
+<div><b>Б · Док на фото.</b> Панель правок не трогаем, управление всплывает стеклянной капсулой прямо над фото (как сейчас остров). Минимум интерфейса, лучше для быстрого «убрать лишнее». Минус: места мало, поэтому модель и тонкие настройки уходят в меню.</div></div>
+
+<script>
+function wire(root,isDock){
+ const cv=root.querySelector('canvas.mask'),ph=root.querySelector('.photo'),go=root.querySelector('.go'),obj=root.querySelector('.obj'),size=root.querySelector('.size');
+ function fit(){cv.width=ph.clientWidth;cv.height=ph.clientHeight}
+ let ctx,draw=false,any=false;
+ function init(){fit();ctx=cv.getContext('2d');ctx.lineCap=ctx.lineJoin='round';ctx.strokeStyle='rgba(255,60,60,.55)'}
+ new ResizeObserver(init).observe(ph);setTimeout(init,50);
+ cv.onmousedown=e=>{draw=true;ctx.lineWidth=+size.value;ctx.beginPath();const r=cv.getBoundingClientRect();ctx.moveTo(e.clientX-r.left,e.clientY-r.top)};
+ cv.onmousemove=e=>{if(!draw)return;const r=cv.getBoundingClientRect();ctx.lineTo(e.clientX-r.left,e.clientY-r.top);ctx.stroke();any=true;go.disabled=false};
+ addEventListener('mouseup',()=>draw=false);
+ root.querySelectorAll('.seg').forEach(s=>{if(s.classList.contains('tool')||s.classList.contains('mode'))s.onclick=e=>{if(e.target.tagName!=='SPAN')return;s.querySelectorAll('span').forEach(x=>x.classList.remove('on'));e.target.classList.add('on')}});
+ const sz=root.querySelector('.sz');if(sz)size.oninput=()=>sz.textContent=size.value;
+ go.onclick=()=>{if(!any)return;obj.classList.add('gone');ctx.clearRect(0,0,cv.width,cv.height);any=false;go.disabled=true;
+   setTimeout(()=>obj.classList.remove('gone'),3500)};
+ const u=root.querySelector('.undo');if(u)u.onclick=()=>{ctx.clearRect(0,0,cv.width,cv.height);any=false;go.disabled=true};
+ if(isDock){const fab=root.querySelector('.fab'),dock=root.querySelector('.dock');fab.onclick=()=>{const on=dock.classList.toggle('on');cv.classList.toggle('hide',!on);fab.querySelector('span').textContent=on?'Закрыть':'Заливка';if(on)init()}}
+}
+wire(document.getElementById('va'),false);wire(document.getElementById('vb'),true);
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+ document.getElementById('va').classList.toggle('hide',b.dataset.v!=='a');document.getElementById('vb').classList.toggle('hide',b.dataset.v!=='b')});
+</script>
