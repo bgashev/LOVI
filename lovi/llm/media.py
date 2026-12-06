@@ -412,9 +412,23 @@ def make_video(store, key, prompt, shape, output, preview, progress, cancelled):
     return output
 
 
-def sentences(text, limit=300):
+MARKS = re.compile(r"```.*?```|`|\*\*|__|~~|^#{1,6}\s*|^\s*[-*•]\s+|^\s*>\s*|!?\[([^\]]*)\]\([^)]*\)",
+                   re.M | re.S)
+LINKS = re.compile(r"https?://\S+|www\.\S+")
+SKIP = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
+
+
+def speakable(text):
+    """Разметка, ссылки и значки голосу не нужны: на них модели часто обрывают фразу."""
+    text = MARKS.sub(lambda m: m.group(1) or "", text)
+    text = LINKS.sub(" ", text)
+    text = SKIP.sub("", text).replace("—", " — ").replace("«", "").replace("»", "")
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def sentences(text, limit=160):
     parts = []
-    for piece in re.split(r"(?<=[.!?…])\s+|\n+", text.strip()):
+    for piece in re.split(r"(?<=[.!?…;:])\s+|\n+", speakable(text)):
         while len(piece) > limit:
             cut = piece.rfind(" ", 0, limit)
             cut = cut if cut > 0 else limit
@@ -468,6 +482,23 @@ def _supertonic(root):
     return Voice()
 
 
+def say(voice, part, sid, speed, depth=0):
+    """Одна фраза → [(звук, частота)]. Модель иногда проглатывает хвост длинной фразы:
+    если звука заметно меньше, чем нужно на столько букв, режем пополам и говорим по кускам."""
+    import numpy as np
+    made = voice.generate(part, sid=sid, speed=speed)
+    samples = np.asarray(made.samples, np.float32)
+    letters = len(re.findall(r"\w", part))
+    seconds = len(samples) / max(1, made.sample_rate)
+    need = letters / (22.0 * max(.5, speed))   # самая быстрая речь — ~22 буквы в секунду
+    if letters > 12 and seconds < need * .6 and depth < 3:
+        middle = part.rfind(" ", 0, len(part) // 2 + 8)
+        if middle > 8:
+            return say(voice, part[:middle].strip(), sid, speed, depth + 1) \
+                + say(voice, part[middle:].strip(), sid, speed, depth + 1)
+    return [(samples, made.sample_rate)] if len(samples) else []
+
+
 def speak(store, key, text, speed, output, progress, cancelled, load=_tts, sid=0):
     import numpy as np
     parts = sentences(text)
@@ -482,9 +513,11 @@ def speak(store, key, text, speed, output, progress, cancelled, load=_tts, sid=0
         if cancelled():
             raise Cancelled()
         progress(.1 + .85 * index / len(parts), "Озвучиваю")
-        made = voice.generate(part, sid=sid, speed=speed)
-        rate = made.sample_rate
-        sound += [np.asarray(made.samples, np.float32), np.zeros(int(rate * .18), np.float32)]
+        pieces, rate = say(voice, part, sid, speed), rate
+        for samples, rate in pieces:
+            sound += [samples, np.zeros(int(rate * .18), np.float32)]
+    if not sound:
+        raise Failed("голос ничего не произнёс: попробуй другой текст или другой голос")
     data = (np.clip(np.concatenate(sound[:-1]), -1, 1) * 32767).astype("<i2")
     with wave.open(output, "wb") as out:
         out.setnchannels(1)
@@ -572,11 +605,13 @@ def speak_apart(store, key, text, speed, output, progress, cancelled, popen=subp
                        "output": output, "sid": sid}, file, ensure_ascii=False)
         flags = 0x08000000 if os.name == "nt" else 0
         root = str(Path(__file__).resolve().parents[2])
-        process = popen(child_command(job), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        log = os.path.join(temp, "err.txt")
+        errors = open(log, "wb")
+        process = popen(child_command(job), stdout=subprocess.PIPE, stderr=errors,
                         stdin=subprocess.DEVNULL, creationflags=flags,
                         cwd=None if getattr(sys, "frozen", False) else root,
                         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        problem = ""
+        problem, tail = "", ""
         try:
             for line in lines(process.stdout):
                 if cancelled():
@@ -590,8 +625,15 @@ def speak_apart(store, key, text, speed, output, progress, cancelled, popen=subp
         finally:
             if process.poll() is None:
                 process.kill()
+            errors.close()
+            try:
+                with open(log, encoding="utf-8", errors="replace") as file:
+                    tail = (file.read().strip().splitlines() or [""])[-1][:160]
+            except OSError:
+                pass
     if code or not os.path.isfile(output):
-        raise Failed(problem or "озвучить не получилось")
+        raise Failed(problem or (f"движок озвучки завершился с кодом {code}: {tail}" if code
+                                 else "озвучить не получилось"))
     return output
 
 

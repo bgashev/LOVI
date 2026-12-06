@@ -121,6 +121,10 @@ def remote_files(model):
     return files
 
 
+RECONNECTS = 25
+LOST = re.compile(r"связь оборвалась|не целиком|нет связи")
+
+
 class Store:
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder else default_folder()
@@ -183,7 +187,19 @@ class Store:
         """Скачать модель (или продолжить), проверить контрольную сумму."""
         model = catalog.find(key) or media.find(key) or hear.find(key) or words.find(key)
         progress(0.0, "Узнаю размер")
-        files = downloads(model)
+        files = None
+        for attempt in range(1, RECONNECTS + 1):   # список файлов тоже берётся из сети
+            try:
+                files = downloads(model)
+                break
+            except Failed as problem:
+                if not LOST.search(str(problem)) or attempt == RECONNECTS:
+                    raise
+                for left in range(min(30, 2 * attempt), 0, -1):
+                    if cancelled():
+                        raise Cancelled()
+                    progress(0.0, f"Нет связи · пробую снова через {left} с")
+                    time.sleep(1)
         place = self.place(key)
         place.mkdir(parents=True, exist_ok=True)
         total = sum(size for _, _, size, _ in files)
@@ -253,6 +269,23 @@ class Store:
         return True
 
     def _fetch(self, url, target, size, digest, done, total, progress, cancelled):
+        """Обрыв связи не конец: переподключаемся сами и докачиваем с того же места."""
+        for attempt in range(1, RECONNECTS + 1):
+            try:
+                return self._fetch_once(url, target, size, digest, done, total, progress,
+                                        cancelled)
+            except Failed as problem:
+                if not LOST.search(str(problem)) or attempt == RECONNECTS:
+                    raise
+            pause = min(30, 2 * attempt)
+            for left in range(pause, 0, -1):
+                if cancelled():
+                    raise Cancelled()
+                progress(min(1.0, done / total) if total else 0.0,
+                         f"Связь оборвалась · докачаю через {left} с (попытка {attempt})")
+                time.sleep(1)
+
+    def _fetch_once(self, url, target, size, digest, done, total, progress, cancelled):
         part = target.with_name(target.name + ".part")
         check = hashlib.sha256()
         start = 0
