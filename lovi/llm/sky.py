@@ -176,7 +176,7 @@ class Sky(QWidget):
         p.setClipRect(box.adjusted(2, 2, -2, -2))
         p.setFont(self.face())
         line = QFontMetricsF(self.face()).height() * 1.3
-        reach_zone = line * 3
+        reach_zone = line * 3.5
         # тают только когда текст не помещается: до (вместимость - 2) строк всё чёткое
         capacity = (box.height() - 54) / line
         strength = max(0.0, min(1.0, self.lines - (capacity - 2)))
@@ -186,7 +186,7 @@ class Sky(QWidget):
                 continue
             seen, text = 1.0, word["text"][:shown]
             # 13 строк чёткие, 14-я и 15-я уходят в размытие, дальше тают
-            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8) / reach_zone))
+            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8 + line * .5) / reach_zone))
             fade = 1 - strength * (1 - fade)
             blur = 1 - fade  # верхние строки растворяются в размытии
             at = word["at"]
