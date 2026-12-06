@@ -13,6 +13,7 @@ from ..touchpad.page import Switch
 from ..widgets import Segmented, T, button
 from . import keys, overlay
 
+SHOWN = ("dictate_view", "dictate_appear", "dictate_type", "dictate_speed")  # их выбор сразу показывается
 NOTE = ("Работает в любом окне, пока запущен LOVI. Внутри LOVI AI клавиша включает обычную "
         "диктовку чата. Пароли и поля, куда нельзя печатать, программа не видит: текст уйдёт "
         "туда, где мигает курсор.")
@@ -78,6 +79,8 @@ class DictatePage(FullPage):
             self.service.put(name, key)
             item.setText(names[key])
             self.service.apply()
+            if name in SHOWN:
+                self.service.demo()
 
         item.clicked.disconnect()
         item.clicked.connect(lambda: drop_menu(item, [(text, lambda key=key: choose(key))
@@ -86,7 +89,8 @@ class DictatePage(FullPage):
 
     def seg(self, name, options, width):
         item = Segmented(options, self.service.get(name), width)
-        item.changed.connect(lambda key: (self.service.put(name, key), self.service.apply()))
+        item.changed.connect(lambda key: (self.service.put(name, key), self.service.apply(),
+                                      self.service.demo() if name in SHOWN else None))
         return item
 
     def build(self):
@@ -128,7 +132,7 @@ class DictatePage(FullPage):
                  self.seg("dictate_call", [("pause", "Пауза созвона"), ("guard", "Созвон главнее")], 128))
 
         column = card("dlook", "Что видно, пока слушаю")
-        self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху",
+        self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху · выбор сразу показывается",
                  self.picker("dictate_view", list(overlay.VIEWS)))
         self.row(column, "Как появляется плашка", "Только для вида «Плашка»",
                  self.picker("dictate_appear", list(overlay.APPEARS)))

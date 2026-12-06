@@ -28,7 +28,7 @@ class Service(QObject):
         self.screen = None
         self.state, self.where, self.pressed_at = "idle", "world", 0.0
         self.resume = None
-        self.words, self.demo_run = [], False
+        self.words, self.demo_run, self.run = [], False, 0
 
     # --- настройки ----------------------------------------------------------------------
     def get(self, name):
@@ -193,8 +193,10 @@ class Service(QObject):
         point = typer.caret()
         delay = self.screen.effect(style, point, word)
 
+        mine = self.run
+
         def land():
-            if self.state != "type":
+            if self.state != "type" or mine != self.run:
                 return
             if not self.demo_run:
                 typer.put(word + tail)
@@ -204,11 +206,18 @@ class Service(QObject):
 
     def demo(self):
         """Показать всё как есть, но ничего не печатать."""
+        if self.state == "demo" or (self.state == "type" and self.demo_run):   # новый выбор: показываем заново
+            self.words, self.state = [], "idle"
+            self.demo_run = False
         if self.state != "idle":
             return
         self.apply()
         screen = self.overlay()
+        screen.bits.clear()
         screen.begin()
         self.state = "demo"
-        QTimer.singleShot(1600, lambda: screen.work())
-        QTimer.singleShot(2400, lambda: self.state == "demo" and self.type_out(SAMPLE, False))
+        self.run += 1
+        mine = self.run
+        QTimer.singleShot(1500, lambda: mine == self.run and self.state == "demo" and screen.work())
+        QTimer.singleShot(2100, lambda: mine == self.run and self.state == "demo"
+                          and self.type_out(SAMPLE, False))
