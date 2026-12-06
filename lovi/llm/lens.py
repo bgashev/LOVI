@@ -3,6 +3,7 @@
 Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
 как с размытием, и ничего не стоит видеокарте."""
 import random
+import re
 import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
@@ -734,67 +735,178 @@ def mark_18(p, box, colour):
 
 # --- шторка сравнения моделей -----------------------------------------------------------
 class Facts(QWidget):
-    """Всплывающая справка о модели: что умеет, сильные и слабые стороны, вес, память."""
-    W = 292
+    """Справка о модели: значок вида, что умеет (с иконками), оценки точками, вес и память плитками."""
+    W = 350
+    PAD = 18
+    WORK_ICONS = {"Текст": "text", "Код": "file", "Картинки": "image", "Видео": "video",
+                  "Голос": "voice", "Музыка": "music", "3D": "shape"}
+    DONE = []   # открытая справка одна на всё окно: новая закрывает прежнюю
 
     def __init__(self, row, parent):
         super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.row = row
-        self.parts = self.sections(row)
-        self.setFixedSize(self.W, 22 + 30 + sum(14 + 18 * len(items) + 8 for _, items in self.parts))
+        self.tiles = self.sizes(row)
+        self.setFixedSize(self.W, self.render(None))
         self.fade = QVariantAnimation(self)
-        self.fade.setDuration(160)
+        self.fade.setDuration(180)
         self.fade.setStartValue(0.0)
         self.fade.setEndValue(1.0)
+        self.fade.setEasingCurve(QEasingCurve.OutCubic)
         self.fade.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
 
     @staticmethod
-    def sections(row):
-        rate = tuple(row.get("rate") or ())
-        strong = [f"{t}" for t, v in rate if v >= 4] or ["Ровная модель без выраженных пиков"]
-        weak = [f"{t}" for t, v in rate if v <= 2] or ["Явных слабых мест нет"]
-        facts = list(row.get("facts") or ())
-        facts.append(f"Лицензия: {row.get('license', '—')}")
-        works = ", ".join(row.get("works") or ()) or "—"
-        return [("Что умеет", [works, row.get("tip", "")] if row.get("tip") else [works]),
-                ("Сильные стороны", strong), ("Слабые стороны", weak), ("Размер и память", facts)]
+    def sizes(row):
+        """Плитки «вес / память / лицензия»: число крупно, пояснение мелко."""
+        out = []
+        for text in tuple(row.get("facts") or ()):
+            found = re.search(r"(\d[\d.,]*\s*(?:МБ|ГБ))", text)
+            if found:
+                label = text.replace(found.group(1), "").strip(" ≈").strip()
+                out.append((found.group(1), label or "Размер"))
+            else:
+                out.append((text, ""))
+        out.append((str(row.get("license") or "—"), "Лицензия"))
+        return out[:3]
 
     def popup(self, anchor):
         """Показать справа от карточки (или слева, если не влезает)."""
+        for old in list(Facts.DONE):
+            old.dismiss()
+        Facts.DONE.append(self)
         screen = anchor.screen().availableGeometry()
-        spot = anchor.mapToGlobal(QPoint(anchor.width() + 8, 0))
+        spot = anchor.mapToGlobal(QPoint(anchor.width() + 10, 0))
         if spot.x() + self.W > screen.right():
-            spot = anchor.mapToGlobal(QPoint(-self.W - 8, 0))
+            spot = anchor.mapToGlobal(QPoint(-self.W - 10, 0))
         self.move(spot.x(), max(screen.top() + 8, min(spot.y(), screen.bottom() - self.height() - 8)))
         self.setWindowOpacity(0.0)
         self.show()
         self.fade.start()
 
+    def dismiss(self):
+        if self in Facts.DONE:
+            Facts.DONE.remove(self)
+        self.fade.stop()
+        self.close()
+        self.deleteLater()
+
+    def render(self, p):
+        """Рисует справку и отдаёт её высоту; p=None — только посчитать."""
+        row, pad, inner = self.row, self.PAD, self.W - 2 * self.PAD
+        small, plain = QFontMetrics(font(12, False)), QFontMetrics(font(12))
+        if p:
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+            p.setPen(QPen(tint("fg", .14), 1))
+            p.setBrush(QColor(T["bg"]))
+            p.drawRoundedRect(box, 22, 22)
+            wash = QLinearGradient(box.topLeft(), QPointF(box.left(), box.top() + 110))
+            wash.setColorAt(0, tint("ac", .13))
+            wash.setColorAt(1, tint("ac", 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(box, 22, 22)
+        y = pad
+        works = tuple(row.get("works") or ())
+        if p:   # плитка-иллюстрация: значок вида в тёплом круге с бликом
+            tile = QRectF(pad, y, 54, 54)
+            glow = QRadialGradient(tile.center(), 40)
+            glow.setColorAt(0, tint("ac", .34))
+            glow.setColorAt(1, tint("ac", .08))
+            p.setPen(QPen(tint("ac", .35), 1))
+            p.setBrush(glow)
+            p.drawRoundedRect(tile, 18, 18)
+            draw(p, self.WORK_ICONS.get(works[0] if works else "", "auto"), tile.center(), 28,
+                 T["fg"], 1.6)
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(17))
+            p.drawText(QRectF(pad + 68, y + 4, inner - 68, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                       QFontMetrics(font(17)).elidedText(row["name"], Qt.ElideRight, inner - 68))
+            p.setPen(tint("fg", .6))
+            p.setFont(font(12, False))
+            p.drawText(QRectF(pad + 68, y + 29, inner - 68, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       plain.elidedText(row.get("tag", ""), Qt.ElideRight, inner - 68))
+        y += 54 + 18
+
+        def title(text):
+            nonlocal y
+            if p:
+                p.setPen(QColor(T["ac"]))
+                p.setFont(font(10))
+                p.drawText(QRectF(pad, y, inner, 14), Qt.AlignLeft | Qt.AlignVCenter, text.upper())
+            y += 14 + 8
+
+        title("Что умеет")
+        x = pad
+        for work in works or ("—",):
+            wide = plain.horizontalAdvance(work) + 44
+            if x + wide > pad + inner:
+                x, y = pad, y + 32
+            if p:
+                chip = QRectF(x, y, wide, 26)
+                p.setPen(QPen(tint("fg", .14), 1))
+                p.setBrush(tint("fg", .05))
+                p.drawRoundedRect(chip, 13, 13)
+                draw(p, self.WORK_ICONS.get(work, "auto"), QPointF(x + 16, y + 13), 15, T["fg"], 1.5)
+                p.setPen(QColor(T["fg"]))
+                p.setFont(font(12))
+                p.drawText(QRectF(x + 30, y, wide - 34, 26), Qt.AlignLeft | Qt.AlignVCenter, work)
+            x += wide + 6
+        y += 26 + 10
+        tip = row.get("tip", "")
+        if tip:
+            high = small.boundingRect(QRect(0, 0, inner, 400), Qt.TextWordWrap, tip).height()
+            if p:
+                p.setPen(tint("fg", .75))
+                p.setFont(font(12, False))
+                p.drawText(QRectF(pad, y, inner, high), Qt.TextWordWrap, tip)
+            y += high + 4
+        y += 12
+        rate = tuple(row.get("rate") or ())
+        if rate:
+            title("Оценки")
+            for name, value in rate:
+                if p:
+                    p.setPen(QColor(T["fg"]))
+                    p.setFont(font(12, False))
+                    p.drawText(QRectF(pad, y, 150, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
+                    for n in range(5):
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(tint("ac", 1) if n < value else tint("fg", .12))
+                        p.drawEllipse(QRectF(pad + inner - 5 * 14 + n * 14 + 2, y + 5, 8, 8))
+                    if value >= 4 or value <= 1:
+                        p.setPen(tint("ac", 1) if value >= 4 else tint("fg", .5))
+                        p.setFont(font(10))
+                        p.drawText(QRectF(pad + 150, y, inner - 150 - 76, 18),
+                                   Qt.AlignRight | Qt.AlignVCenter,
+                                   "сильная сторона" if value >= 4 else "слабое место")
+                y += 22
+            y += 10
+        title("Размер и память")
+        count = max(1, len(self.tiles))
+        wide = (inner - 8 * (count - 1)) / count
+        for n, (value, label) in enumerate(self.tiles):
+            if p:
+                cell = QRectF(pad + n * (wide + 8), y, wide, 56)
+                p.setPen(QPen(tint("fg", .12), 1))
+                p.setBrush(tint("fg", .045))
+                p.drawRoundedRect(cell, 14, 14)
+                p.setPen(QColor(T["fg"]))
+                p.setFont(font(14))
+                p.drawText(cell.adjusted(10, 8, -6, -26), Qt.AlignLeft | Qt.AlignVCenter,
+                           QFontMetrics(font(14)).elidedText(value, Qt.ElideRight, int(wide - 16)))
+                p.setPen(tint("fg", .55))
+                p.setFont(font(10, False))
+                p.drawText(cell.adjusted(10, 30, -6, -6), Qt.AlignLeft | Qt.AlignVCenter,
+                           QFontMetrics(font(10, False)).elidedText(label, Qt.ElideRight, int(wide - 16)))
+        y += 56 + pad
+        return y
+
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(tint("fg", .16), 1))
-        p.setBrush(QColor(T["bg"]))
-        p.drawRoundedRect(box, 18, 18)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(15))
-        p.drawText(QRectF(16, 12, self.W - 32, 26), Qt.AlignLeft | Qt.AlignVCenter, self.row["name"])
-        y = 48
-        for title, items in self.parts:
-            p.setFont(font(10))
-            p.setPen(QColor(T["ac"]))
-            p.drawText(QRectF(16, y, self.W - 32, 14), Qt.AlignLeft | Qt.AlignVCenter, title.upper())
-            y += 16
-            p.setFont(font(12, False))
-            for item in items:
-                p.setPen(QColor(T["fg"]))
-                p.drawText(QRectF(16, y, self.W - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                           QFontMetrics(font(12, False)).elidedText(item, Qt.ElideRight, self.W - 32))
-                y += 18
-            y += 8
+        self.render(p)
         p.end()
 
 
@@ -845,13 +957,14 @@ class Card(QAbstractButton):
         return QRectF(self.width() - 38, 11, 22, 22)
 
     def settle(self):
-        want = self.pinned or self.over
+        want = self.over
         if want and self.facts is None:
             self.facts = Facts(self.row, self.window())
             self.facts.popup(self)
+            # карточку пересобрали или убрали — справка не должна остаться висеть
+            self.destroyed.connect(self.facts.dismiss)
         elif not want and self.facts is not None:
-            self.facts.close()
-            self.facts.deleteLater()
+            self.facts.dismiss()
             self.facts = None
 
     def mouseMoveEvent(self, event):
@@ -872,10 +985,7 @@ class Card(QAbstractButton):
 
     def mousePressEvent(self, event):
         if self.dot().contains(event.position()):
-            self.pinned = not self.pinned   # щелчок закрепляет справку, повторный — убирает
-            self.later.start(0)
-            self.update()
-            return event.accept()
+            return event.accept()   # «i» только показывает справку при наведении
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -935,7 +1045,7 @@ class Card(QAbstractButton):
         if row.get("adult"):  # модель не отказывается от эротики: тонкая контурная метка
             mark_18(p, QRectF(self.width() - 76, 14, 32, 18), soft)
         dot = self.dot()   # «i»: справка о модели
-        lit = self.over or self.pinned
+        lit = self.over
         p.setPen(QPen(soft if not lit else QColor(T["ac"]), 1.2))
         p.setBrush(tint("ac", .16) if lit else Qt.NoBrush)
         p.drawEllipse(dot)

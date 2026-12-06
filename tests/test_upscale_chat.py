@@ -81,3 +81,20 @@ class SheetShape(unittest.TestCase):
         self.assertIsNone(page.panel.still)
         self.assertTrue(page.panel.body.isVisible())
         w.close()
+
+
+class FactsPopup(unittest.TestCase):
+    def test_one_popup_and_dismiss(self):
+        from lovi.llm import lens
+        row = dict(key="k", name="Модель", tag="тег", license="MIT", tip="Подсказка",
+                   facts=("Вес ≈ 500 МБ", "Память от 6 ГБ"), works=("Текст", "Код"),
+                   rate=(("Скорость", 5), ("Код", 1)))
+        host = lens.QWidget()
+        host.show()
+        first, second = lens.Facts(row, host), lens.Facts(row, host)
+        first.popup(host)
+        second.popup(host)
+        self.assertEqual(lens.Facts.DONE, [second])   # прежняя закрыта
+        second.dismiss()
+        self.assertEqual(lens.Facts.DONE, [])
+        self.assertEqual(first.sizes(row)[0][0], "500 МБ")

@@ -300,7 +300,7 @@ QLineEdit#find:focus {{ border-color: {T['ac']}; }}
 QLineEdit#rename {{ background: {T['card']}; border: 1px solid {T['ac']}; border-radius: 10px;
   padding: 0 8px; font-size: 13px; font-weight: 700; color: {T['fg']}; }}
 QLabel#when {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 10px 10px 3px; }}
-QPushButton#newtalk {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 19px;
-  min-height: 36px; font-weight: 800; color: {T['fg']}; }}
-QPushButton#newtalk:hover {{ border-color: {T['ac']}; }}
+QPushButton#newtalk {{ background: {T['fg']}; border: 1px solid transparent; border-radius: 20px;
+  min-height: 40px; font-weight: 800; color: {T['bg']}; }}
+QPushButton#newtalk:hover {{ background: {T['ac']}; color: #fff; }}
 """)
