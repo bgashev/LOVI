@@ -871,6 +871,10 @@ class LlmPage(FullPage):
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
         self.ears.finished.connect(self.heard)
         self.fetching = Work(self)
+        self.setting_up = Work(self)   # установка движка 3D из шторки моделей
+        self.setup_stage = ""
+        self.setting_up.progress.connect(lambda share, caption: self.setup_step(share, caption))
+        self.setting_up.finished.connect(self.setup_done)
         self.shaping = Work(self)   # 3D-объект собирается в фоне
         self.shaping.progress.connect(lambda share, caption: self.shape_step(share, caption))
         self.shaping.finished.connect(self.shape_done)
@@ -1166,6 +1170,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return [(m["key"], m["name"]) for m in media.KINDS[kind] if self.models.path(m["key"])]
 
     def chosen(self, kind):
+        if kind == "shape":
+            return "triposg" if triposg.ready() else ""
         return self.model if kind == "text" else self.picked[kind]
 
     def choose(self, key):
@@ -1178,8 +1184,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.remember_setting("llm_model", key)
         self.sync()
 
+    def shape_rows(self):
+        return [dict(
+            key="triposg", name="TripoSG", tag="Картинка → 3D", license="MIT",
+            line=f"{triposg.SIZE_TEXT.split(',')[0]} · Картинка → 3D",
+            about="Собирает 3D-объект по картинке: описание «/3d» сперва рисуется моделью "
+                  "картинок, а потом превращается в сетку. Результат открывается в просмотрщике.",
+            tip="Нужны Windows и видеокарта NVIDIA от 8 ГБ памяти.",
+            facts=("Установка ≈ 4 ГБ, веса ≈ 3 ГБ при первом запуске", "Видеопамять от 8 ГБ"),
+            works=("3D",), rate=(), weight="≈ 7 ГБ", new=True)]
+
     def rows(self, kind):
         """Всё для списка моделей одного вида."""
+        if kind == "shape":
+            return self.shape_rows()
         if kind != "text":
             return [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                          line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
@@ -1208,7 +1226,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                  works=("Текст",), rate=(), weight="свой"))
         return rows
 
+    def shape_state(self):
+        have = triposg.ready()
+        busy = self.setting_up.running
+        news = "" if have or busy else triposg.supported()
+        return dict(have=have, busy=busy, mark="", news=news, partial=0,
+                    share=self.setting_up.share if busy else 0.0,
+                    caption=self.setup_stage if busy else "", chosen=have, fit="")
+
     def state(self, key):
+        if key == "triposg":
+            return self.shape_state()
         model = media.find(key) or catalog.find(key)
         own = key.startswith("file:")
         have = bool(self.models.path(key))
@@ -1322,7 +1350,35 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         for index, (name, size) in enumerate(names):
             self.tray.addWidget(lens.FileChip(name, size, lambda i=index: self.detach(i)))
 
+    def act_shape(self):
+        if self.setting_up.running:
+            return self.setting_up.cancel()
+        if triposg.ready():
+            self.panel.hide()
+            self.set_mode("shape")
+            return
+        problem = triposg.supported()
+        if problem:
+            return self.box.say(problem)
+        self.setup_stage = ""
+        self.setting_up.start(lambda progress, cancelled: triposg.install(progress, cancelled))
+        self.panel.build()
+
+    def setup_step(self, share, caption):
+        self.setup_stage = caption
+        self.panel.sync()
+
+    def setup_done(self, result, error, stopped):
+        if error:
+            self.box.say("Не получилось: " + error)
+        elif not stopped:
+            self.box.say("Движок 3D готов")
+        if self.panel.isVisible():
+            self.panel.build()
+
     def act(self, key):
+        if key == "triposg":
+            return self.act_shape()
         if self.loading == key:
             return self.work.cancel()
         mark = self.state(key)["mark"]
@@ -1419,6 +1475,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def remove_model(self, key):
+        if key == "triposg":
+            if self.shaping.running:
+                return self.box.say("Сейчас собирается объект: дождись конца")
+            answer = QMessageBox.question(self.window(), "LOVI AI",
+                                          "Удалить движок 3D с диска? Потом его можно скачать снова.")
+            if answer == QMessageBox.Yes:
+                triposg.remove()
+                self.panel.build()
+            return
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
             if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
         answer = QMessageBox.question(self.window(), "LOVI AI",

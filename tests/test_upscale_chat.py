@@ -59,3 +59,25 @@ class PlusMenu(unittest.TestCase):
         page.pick_start()
         self.assertIsNot(page.chat, before)
         w.close()
+
+
+class SheetShape(unittest.TestCase):
+    def test_shape_tab_and_rise(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.resize(900, 700)
+        w.show()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        page.panel.hide()
+        page.open_models("shape")
+        self.assertEqual([r["key"] for r in page.rows("shape")], ["triposg"])
+        self.assertIsNotNone(page.panel.still)   # шторка всплывает снимком
+        page.panel.rise_tick()
+        for _ in range(40):
+            page.panel.rise_began -= 0.05
+            page.panel.rise_tick()
+        self.assertIsNone(page.panel.still)
+        self.assertTrue(page.panel.body.isVisible())
+        w.close()

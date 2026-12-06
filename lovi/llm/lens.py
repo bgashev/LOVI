@@ -3,11 +3,12 @@
 Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
 как с размытием, и ничего не стоит видеокарте."""
 import random
+import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QRadialGradient)
+                           QPainterPath, QPen, QPixmap, QRadialGradient, QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -17,6 +18,7 @@ from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
+SHEET_TABS = {**KIND_TITLES, "shape": "3D"}   # вкладки шторки: «3D» живёт отдельно от выбора ответа
 
 
 def dark():
@@ -1010,7 +1012,7 @@ class ModelSheet(QWidget):
         title.setFixedWidth(110)
         head.addWidget(title)
         head.addStretch()
-        self.tabs = Pills(KIND_TITLES.items(), "text", icons=False, frost=True)
+        self.tabs = Pills(SHEET_TABS.items(), "text", icons=False, frost=True)
         self.tabs.picked.connect(self.page.open_models)
         head.addWidget(self.tabs)
         head.addStretch()
@@ -1052,12 +1054,14 @@ class ModelSheet(QWidget):
         self.foot = QHBoxLayout()
         self.foot.setSpacing(8)
         column.addLayout(self.foot)
-        self.rise = QVariantAnimation(self)
-        self.rise.setDuration(480)
-        self.rise.setStartValue(0.0)
-        self.rise.setEndValue(1.0)
-        self.rise.setEasingCurve(QEasingCurve.OutCubic)
-        self.rise.valueChanged.connect(self.lift)
+        # всплытие считаем своим точным таймером и двигаем готовый снимок шторки: стеклу с зерном
+        # и карточкам не приходится перерисовываться на каждом кадре
+        self.rise = QTimer(self)
+        self.rise.setInterval(16)
+        self.rise.setTimerType(Qt.PreciseTimer)
+        self.rise.timeout.connect(self.rise_tick)
+        self.rise_began = 0.0
+        self.still = None   # (снимок, где лежит шторка), пока она всплывает
         self.shown_share = 1.0
         self.hide()
 
@@ -1078,7 +1082,34 @@ class ModelSheet(QWidget):
         self.tabs.select(kind, animate=not fresh)
         self.build()
         if fresh:
-            self.rise.start()
+            self.start_rise()
+
+    def start_rise(self):
+        self.shown_share = 1.0
+        self.place()
+        self.body.layout().activate()
+        rect = self.body.geometry()
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap((rect.size() * ratio))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        self.render(pix, QPoint(), QRegion(rect))
+        self.still = (pix, rect)
+        self.body.hide()
+        self.shown_share = 0.0
+        self.rise_began = time.monotonic()
+        self.rise.start()
+        self.update()
+
+    def rise_tick(self):
+        t = min(1.0, (time.monotonic() - self.rise_began) / .56)
+        self.lift(1 - (1 - t) ** 4)
+        if t >= 1.0:
+            self.rise.stop()
+            self.still = None
+            self.body.show()
+            self.place()
+            self.update()
 
     def behind(self, visible):
         for item in (self.page.rail, self.page.dock):
@@ -1086,12 +1117,17 @@ class ModelSheet(QWidget):
 
     def hideEvent(self, event):
         if not event.spontaneous():  # свернули окно — не в счёт
+            self.rise.stop()
+            if self.still:
+                self.still = None
+                self.body.show()
             self.behind(True)
         super().hideEvent(event)
 
     def lift(self, share):
         self.shown_share = share
-        self.place()
+        if not self.still:
+            self.place()
         self.update()
 
     def place(self):
@@ -1104,6 +1140,12 @@ class ModelSheet(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
+        if self.still:
+            pix, rect = self.still
+            down = (1 - self.shown_share) * (rect.height() + 20)
+            p.setOpacity(min(1.0, self.shown_share * 1.7))
+            p.drawPixmap(QPoint(rect.x(), int(rect.y() + down)), pix)
+            return
         p.setOpacity(self.shown_share)
         p.setRenderHint(QPainter.Antialiasing)
         # без подложки: только сама шторка с тонким краем
