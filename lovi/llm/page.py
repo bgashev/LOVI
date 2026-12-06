@@ -2801,10 +2801,35 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 + "\n".join("- " + " ".join(b.split("\n")[2:]) for b in blocks[:4])
         self.chat["messages"].append({"role": "assistant", "content": said})
         self.place(Message("assistant", said))
+        if not subs:
+            self.place_after(text)
         self.save_chats()
         self.sync()
 
     # --- ноты и разбор: плашки по шагам ------------------------------------------------
+    AFTER = (("Сократить", "retry", "Сократи этот текст вдвое: оставь суть, убери повторы и слова-паразиты."),
+             ("Ключевые мысли и задачи", "check", "Выпиши из этого текста ключевые мысли и список задач или договорённостей: кратко, по пунктам."),
+             ("Перевести на английский", "text", "Переведи этот текст на английский язык, сохрани абзацы."))
+
+    def place_after(self, text):
+        """Под расшифровкой: что сделать с текстом одним нажатием."""
+        row = QWidget()
+        box = QHBoxLayout(row)
+        box.setContentsMargins(0, 2, 0, 6)
+        box.setSpacing(8)
+        for label, icon, ask in self.AFTER:
+            box.addWidget(lens.Capsule(label, lambda a=ask: self.after_pick(row, a), "", icon, 32))
+        box.addStretch()
+        self.feed.addWidget(row)
+
+    def after_pick(self, row, ask):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        row.hide()
+        row.deleteLater()
+        self.input.setPlainText(ask)
+        self.send()
+
     def notes_home(self):
         """Те же сохранённые разборы, что у «Анализа звука»."""
         return os.path.join(str(appstore.data_dir()), "analysis")
