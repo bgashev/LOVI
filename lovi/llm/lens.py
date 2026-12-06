@@ -180,6 +180,7 @@ ICONS = {
     "file": (((6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)), ((14, 3), (14, 8), (19, 8))),
     "pack": (((4, 8), (12, 4), (20, 8), (20, 16), (12, 20), (4, 16), (4, 8)), ((4, 8), (12, 12), (20, 8)), ((12, 12), (12, 20))),
     "up": (((7, 14), (12, 9), (17, 14)),),
+    "globe": (((21.0, 12.0), (20.86, 13.56), (20.46, 15.08), (19.79, 16.5), (18.89, 17.79), (17.79, 18.89), (16.5, 19.79), (15.08, 20.46), (13.56, 20.86), (12.0, 21.0), (10.44, 20.86), (8.92, 20.46), (7.5, 19.79), (6.21, 18.89), (5.11, 17.79), (4.21, 16.5), (3.54, 15.08), (3.14, 13.56), (3.0, 12.0), (3.14, 10.44), (3.54, 8.92), (4.21, 7.5), (5.11, 6.21), (6.21, 5.11), (7.5, 4.21), (8.92, 3.54), (10.44, 3.14), (12.0, 3.0), (13.56, 3.14), (15.08, 3.54), (16.5, 4.21), (17.79, 5.11), (18.89, 6.21), (19.79, 7.5), (20.46, 8.92), (20.86, 10.44), (21.0, 12.0)), ((16.2, 12.0), (16.09, 14.0), (15.78, 15.9), (15.28, 17.61), (14.62, 19.04), (13.82, 20.11), (12.93, 20.77), (12.0, 21.0), (11.07, 20.77), (10.18, 20.11), (9.38, 19.04), (8.72, 17.61), (8.22, 15.9), (7.91, 14.0), (7.8, 12.0), (7.91, 10.0), (8.22, 8.1), (8.72, 6.39), (9.38, 4.96), (10.18, 3.89), (11.07, 3.23), (12.0, 3.0), (12.93, 3.23), (13.82, 3.89), (14.62, 4.96), (15.28, 6.39), (15.78, 8.1), (16.09, 10.0), (16.2, 12.0)), ((3, 12), (21, 12)),),
     "down": (((7, 10), (12, 15), (17, 10)),),
     "speaker": (((4, 9.5), (7.5, 9.5), (12, 5.5), (12, 18.5), (7.5, 14.5), (4, 14.5), (4, 9.5)),
                 ((15.5, 9), (16.6, 10.4), (17, 12), (16.6, 13.6), (15.5, 15)),
@@ -258,6 +259,7 @@ class Round(QAbstractButton):
         super().__init__()
         self.icon_name, self.kind, self.on = icon, kind, False
         self.ring = None   # 0..1: прогресс по контуру кнопки; None — нет
+        self.slash = 1.0 if icon == "globe" else 0.0   # штрих «сеть выключена»
         self.setFixedSize(size, size)
         self.setToolTip(tip)
         self.setAccessibleName(tip)
@@ -268,7 +270,20 @@ class Round(QAbstractButton):
 
     def set(self, icon=None, on=None):
         self.icon_name = icon or self.icon_name
+        was = self.on
         self.on = self.on if on is None else on
+        if self.icon_name == "globe" and was != self.on:   # штрих стирается или рисуется плавно
+            self.fade = QVariantAnimation(self)
+            self.fade.setDuration(420)
+            self.fade.setEasingCurve(QEasingCurve.OutCubic)
+            self.fade.setStartValue(float(self.slash))
+            self.fade.setEndValue(0.0 if self.on else 1.0)
+            self.fade.valueChanged.connect(self.slashed)
+            self.fade.start()
+        self.update()
+
+    def slashed(self, value):
+        self.slash = float(value)
         self.update()
 
     def progress(self, share):
@@ -304,7 +319,7 @@ class Round(QAbstractButton):
             p.drawEllipse(box)
             ink = QColor("#ffffff")
         elif self.on:
-            if self.icon_name == "think":   # включённый режим светится акцентным ореолом
+            if self.icon_name in ("think", "globe"):   # включённый режим светится акцентным ореолом
                 p.setBrush(tint("ac", .24))
                 p.drawEllipse(box)
                 box = box.adjusted(3.5, 3.5, -3.5, -3.5)
@@ -321,6 +336,14 @@ class Round(QAbstractButton):
                 p.setBrush(tint("fg", .08))
                 p.drawEllipse(box)
         draw(p, self.icon_name, box.center(), 18, ink)
+        if self.icon_name == "globe" and self.slash > .01:   # сеть выключена: штрих поверх
+            c = box.center()
+            a, b = QPointF(c.x() - 6.4, c.y() - 6.4), QPointF(c.x() + 6.4, c.y() + 6.4)
+            end = QPointF(a.x() + (b.x() - a.x()) * self.slash, a.y() + (b.y() - a.y()) * self.slash)
+            p.setPen(QPen(QColor(T["bg"]), 4.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(a, end)
+            p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(a, end)
         if self.ring is not None:
             p.setOpacity(1)
             edge = box.adjusted(1, 1, -1, -1)

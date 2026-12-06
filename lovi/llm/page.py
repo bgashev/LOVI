@@ -36,7 +36,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import pipecard, planner
+from . import github, pipecard, planner
 from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
 from .hints import Hint
 from .smooth import SmoothInput
@@ -913,6 +913,8 @@ class LlmPage(FullPage):
         self.model = settings.get("llm_model", "")
         self.role = settings.get("llm_role", "plain")
         self.think = bool(settings.get("llm_think", False))
+        self.web_on = bool(settings.get("llm_online", False))   # в интернет — только если включили
+        github.ALLOWED = self.web_on
         self.reply = Work(self)
         self.reply.progress.connect(self.reply_progress)
         self.reply.finished.connect(self.reply_done)
@@ -994,8 +996,13 @@ class LlmPage(FullPage):
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
         self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
                                     self.toggle_think)
+        self.net_btn = lens.Round("globe", "", self.toggle_web)
+        self.net_btn.on = self.web_on
+        self.net_btn.slash = 0.0 if self.web_on else 1.0
+        self.net_tip()
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
+        top.addWidget(self.net_btn, 0, Qt.AlignBottom)
         top.addWidget(self.think_btn, 0, Qt.AlignBottom)   # «Думать» — в одном ряду с микрофоном
         self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
@@ -1147,6 +1154,9 @@ class LlmPage(FullPage):
         """Раз в 12 секунд тихо проверяем, есть ли сеть (в фоне, 2 секунды на ответ)."""
         import socket
         import threading
+        if not self.web_on:   # без разрешения даже не проверяем, есть ли сеть
+            self.net_down = False
+            return
 
         def look():
             alive = False
@@ -1828,6 +1838,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.remember_setting("llm_role", key)
         self.sync()
 
+    def net_tip(self):
+        self.net_btn.setToolTip("Интернет включён: выхожу в сеть только по твоей просьбе"
+                                if self.web_on else "Интернет выключен: всё работает на этом компьютере")
+        self.net_btn.setAccessibleName(self.net_btn.toolTip())
+
+    def toggle_web(self):
+        self.web_on = not self.web_on
+        github.ALLOWED = self.web_on
+        self.remember_setting("llm_online", self.web_on)
+        self.net_btn.set(on=self.web_on)
+        self.net_tip()
+        self.status_line.setText("Интернет включён: выхожу в сеть только по твоей просьбе"
+                                 if self.web_on else "Интернет выключен: всё считается здесь")
+        if self.web_on:
+            self.net_check()
+
+    def web_refused(self):
+        """Просьба, которой нужна сеть, а глобус выключен: подсказываем, не лезем в интернет сами."""
+        self.status_line.setText("Для этого нужен интернет: включи глобус рядом с микрофоном")
+        self.net_btn.setFocus()
+
     def toggle_think(self):
         self.think = not self.think
         self.remember_setting("llm_think", self.think)
@@ -2378,6 +2409,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 document = None
         link = web.wanted(question) if not files and not document \
             and self.mode in ("auto", "text") else ""
+        if link and not self.web_on:
+            return self.web_refused()
         if link and web.is_video(link):
             self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
                                      "«расшифруй кратко».")
@@ -2575,6 +2608,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if key in skills.SKILLS or key == "open_tool"]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        if not self.web_on and any(key in ("download", "find_skill") for key, _ in steps):
+            return self.web_refused()
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]

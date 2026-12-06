@@ -7,9 +7,13 @@ import urllib.request
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
 LIMIT = 200_000
+ALLOWED = False   # включает глобус в LOVI AI: без него в сеть не ходим
+OFF = "Интернет выключен: включи глобус рядом с микрофоном"
 
 
 def get(url, limit=LIMIT * 5):
+    if not ALLOWED:
+        raise OSError(OFF)
     request = urllib.request.Request(url, headers={"User-Agent": "LOVI-Studio",
                                                    "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=15) as answer:
