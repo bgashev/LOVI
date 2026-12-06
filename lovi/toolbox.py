@@ -1605,6 +1605,25 @@ class Cutout(Studio):
         self.palette_.raise_()
 
 
+def fill_icon(closing):
+    """Настоящая иконка на кнопке заливки: искра или крестик, нарисованные, а не символом."""
+    from PySide6.QtGui import QIcon, QPixmap, QPainter
+    from PySide6.QtCore import QPointF
+    from .genfill import sparkle
+    from .llm import lens
+    pix = QPixmap(40, 40)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    if closing:
+        lens.draw(p, "close", QPointF(20, 20), 28, "#ffffff", 2.6)
+    else:
+        sparkle(p, QPointF(20, 20), 34, "#ffffff")
+    p.end()
+    pix.setDevicePixelRatio(2)
+    return QIcon(pix)
+
+
 class PhotoEdit(Studio):
     key, title, empty = "photo", "Фоторедактор", "Брось сюда фото"
     SIDE_VIEW = 900  # до какого размера уменьшать для показа
@@ -1649,7 +1668,7 @@ class PhotoEdit(Studio):
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
         self.fill = GenFill(self)
-        self.erase_btn = button("✦  Заливка", "acc", self.fill.toggle)
+        self.erase_btn = button("Заливка", "acc", self.fill.toggle)
         self.erase_btn.setParent(self)
         self.refresh()
 
@@ -2129,7 +2148,9 @@ class PhotoEdit(Studio):
                                      "padding: 0 20px;")
         self.erase_btn.ensurePolished()
         wide = self.erase_btn.sizeHint().width()
-        self.erase_btn.setText("✕  Закрыть" if self.fill.on else "✦  Заливка")
+        self.erase_btn.setText("Закрыть" if self.fill.on else "Заливка")
+        self.erase_btn.setIcon(fill_icon(self.fill.on))
+        self.erase_btn.setIconSize(QSize(20, 20))
         self.erase_btn.ensurePolished()
         wide = self.erase_btn.sizeHint().width()
         if self.fill.on:  # по центру живёт остров, кнопка уходит в угол

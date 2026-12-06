@@ -101,6 +101,14 @@ class FillLayer(QWidget):
         self.selected.emit(False)
         self.update()
 
+    def set_mask(self, picture):
+        """Выделение целиком из PIL-маски (L) размером с превью, например найденное словами."""
+        data = np.ascontiguousarray(np.asarray(picture.convert("L").resize(
+            (self.mask.width(), self.mask.height()), Image.BILINEAR), np.uint8))
+        self.mask = QImage(data.data, data.shape[1], data.shape[0], data.shape[1],
+                           QImage.Format_Grayscale8).copy()
+        self.measure()
+
     def clear_quiet(self):
         """Снять выделение, не трогая остров (после заливки он показывает «Готово»)."""
         if self.mask is not None:
@@ -409,6 +417,7 @@ class Island(QWidget):
     clear = Signal()
     revert = Signal()
     soon = Signal(str)         # нажали то, чего ещё нет
+    models = Signal(QPointF)   # нажали на модель: где показать меню (глобально)
 
     HEIGHT = 56
 
@@ -675,7 +684,8 @@ class Island(QWidget):
         elif key in ("bg", "sw"):
             self.soon.emit("Эту заливку по тексту добавлю следующим этапом: пока работает «Убрать»")
         elif key == "model":
-            self.soon.emit("Пока одна модель: LaMa. Выбор модели появится вместе с генерацией по тексту")
+            chip = next((r for r, k in self.hits if k == "model"), QRectF())
+            self.models.emit(QPointF(self.mapToGlobal(QPointF(chip.left(), chip.bottom() + 6).toPoint())))
         elif key == "go":
             self.go.emit()
         elif key == "stop":
@@ -757,6 +767,7 @@ class GenFill(QObject):
         self.island.clear.connect(self.layer.clear)
         self.island.revert.connect(self.revert)
         self.island.soon.connect(lambda text: editor.box.say(text))
+        self.island.models.connect(self.model_menu)
         self.tools.chosen.connect(lambda key: setattr(self.layer, "tool", key))
         self.work.progress.connect(self.progress)
         self.work.finished.connect(self.finished)
@@ -805,6 +816,68 @@ class GenFill(QObject):
         self.island.anchor(area.center().x(), area.bottom() - 16)
         if self.island.isVisible():
             self.island.raise_()
+
+    def model_menu(self, where):
+        """Меню моделей заплатки: что есть, что скачать, и ход в каталог (даже когда пусто)."""
+        from PySide6.QtWidgets import QMenu
+        from .llm import media
+        from .neural import inpaint
+        menu = QMenu(self.editor)
+        lama = menu.addAction(("✓ " if True else "") + "LaMa · убрать объект"
+                              + ("" if inpaint.ready() else " (скачается при первом запуске)"))
+        lama.setEnabled(False)
+        page = self.editor.box.host.llm_page()
+        store = getattr(page, "models", None)
+        pictures = media.KINDS.get("image", [])
+        have = [m for m in pictures if store and store.path(m["key"])]
+        menu.addSeparator()
+        if have:
+            for m in have:
+                item = menu.addAction(m["name"] + " · по тексту, скоро")
+                item.setEnabled(False)
+        else:
+            empty = menu.addAction("Моделей для генерации по тексту пока нет")
+            empty.setEnabled(False)
+        menu.addSeparator()
+        catalog = menu.addAction("Каталог моделей…  скачать ещё")
+        if menu.exec(where.toPoint()) is catalog:
+            self.open_catalog()
+
+    def open_catalog(self):
+        """Прямо в каталог LOVI AI на вкладку картинок."""
+        host = self.editor.box.host
+        host.open_target("llm")
+        page = host.llm_page()
+        if page is not None:
+            page.open_models("image")
+
+    def select_words(self, what):
+        """Выделить названное словами (CLIPSeg ищет, заливка потом убирает)."""
+        from .neural import findobject
+        from .toolbox import Work
+        words = findobject.english(what)
+        if not words or not self.on:
+            return self.editor.box.say("Не понял, что выделить: обведи сам")
+        if getattr(self, "finder", None) is None:
+            self.finder = Work(self)
+            self.finder.finished.connect(self.found)
+        picture = self.editor.small
+
+        def job(progress, cancelled):
+            if not findobject.ready():
+                findobject.prepare(progress, cancelled)
+            return findobject.find(picture, words)
+
+        self.editor.box.say("Ищу на фото: " + what)
+        self.finder.start(job)
+
+    def found(self, mask, error, stopped):
+        if error or stopped:
+            return self.editor.box.say("Не получилось найти: " + (error or "остановлено"))
+        if mask is None:
+            return self.editor.box.say("Такого на фото не нашёл: обведи сам")
+        if self.on and self.layer.mask is not None:
+            self.layer.set_mask(mask)
 
     def reset(self):
         """Открыли другое фото: прежнее выделение не подходит."""

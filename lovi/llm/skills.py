@@ -642,6 +642,10 @@ SKILLS = {skill.key: skill for skill in (
            "reverse": {"type": "boolean"}}),
     Skill("to_phone", "Мост с телефоном", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
+    Skill("fill_photo", "Открываю заливку", PHOTO, None,
+          "Открыть Фоторедактор в режиме заливки: человек сам выделяет область лассо, рамкой или кистью "
+          "и убирает лишнее; если названо, что выделить, оно выделится само",
+          {"what": _text("что выделить, словами пользователя")}),
     Skill("erase_object", "Стираю лишнее", PHOTO, erase_object,
           "Стереть объект, надпись или человека с фото (найдётся по названию или закрашивается кистью)",
           {"what": _text("что убрать, словами пользователя")}),
@@ -784,6 +788,18 @@ def _trim_args(text):
     if first:
         return {"start": 0, "end": _seconds(first[1]) * (60 if first[2] == "мин" else 1)}
     return None
+
+
+def _fill_args(text):
+    """«выдели человека слева и залей» → что искать на фото. Без названия пусто: выделит сам человек."""
+    from ..neural import findobject
+    found = re.search(r"(?:выдели\w*|убер\w+|удал\w+|закрась\w*|замажь\w*)\s+(.+)", text.lower().replace("ё", "е"))
+    if not found:
+        return {}
+    rest = findobject.FILLER.sub(" ", found[1].split(".")[0])
+    rest = re.split(r"\b(и|а|потом|затем|на|в)\b|[,;!?]", rest)[0]
+    word = findobject.english(rest)
+    return {"what": " ".join(rest.split()[:4])} if word else {}
 
 
 def _erase_args(text):
@@ -951,6 +967,10 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files) and re.search(
+            r"(заливк|залей\b|залить\b|закрась\w* (област|участ|фрагмент)|замажь\w* (област|участ|фрагмент)|"
+            r"выдели\w* (област|участ|объект)|дорисуй\w* (област|участ|фон)|достро\w+ (област|фон))", text):
+        return [("fill_photo", _fill_args(text))]
     if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
         return [("metronome", _metro_args(text))]
     if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"

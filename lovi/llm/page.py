@@ -2348,6 +2348,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if found:
             return self.offer("form", steps[0][1], form=found[0], tool=steps[0][0], files=found[1],
                               phone=any(phone))
+        if len(steps) == 1 and steps[0][0] == "fill_photo":
+            photos = skills.inputs("fill_photo", (attached, earlier))
+            if photos:
+                return self.fill_here(photos[0], steps[0][1])
         if len(steps) == 1 and steps[0][0] == "record_screen":
             return self.record_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metronome":
@@ -2489,6 +2493,31 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
         self.show_history()
+
+    def fill_here(self, path, args):
+        """«Выдели и залей»: Фоторедактор открывается на этом фото в режиме заливки; если названо,
+        что убрать, оно выделяется само, а человеку остаётся нажать на искру."""
+        host = self.box.host
+        made = {"kind": "tool", "title": "Открываю заливку", "state": "run", "files": [], "notes": []}
+        self.answer = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        host.open_target("photo")
+        page = getattr(host.tools, "page", None)
+        if page is None or not hasattr(page, "fill"):
+            return self.task_end(made, "fail", error="Не получилось открыть «Фоторедактор».")
+        if path not in page.paths:
+            page.add([path])
+        page.show_at(page.paths.index(path))
+        if not page.fill.on:
+            page.fill.toggle()
+        what = str(args.get("what") or "").strip()
+        if what:
+            page.fill.select_words(what)
+            made["notes"].append(f"Ищу на фото: {what}. Проверь выделение и нажми на искру.")
+        else:
+            made["notes"].append("Выдели область лассо, рамкой или кистью и нажми на искру.")
+        return self.task_end(made, "done")
 
     def record_here(self, args):
         """«Запиши экран»: настройки из плашки ложатся в «Запись экрана», запись стартует сама,

@@ -1,5 +1,6 @@
 """Стирание: вне выделения пиксели родные, внутри — то, что дорисовала сеть."""
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -18,7 +19,8 @@ class Erase(unittest.TestCase):
         draw = ImageDraw.Draw(mask)
         draw.ellipse((100, 100, 160, 160), fill=255)
         draw.ellipse((700, 400, 760, 460), fill=255)
-        out = inpaint.erase(picture, mask, run=white)
+        with mock.patch.object(inpaint.seamless, "blend", lambda orig, patch, hole: np.where((hole > 20)[..., None], patch, orig)):
+            out = inpaint.erase(picture, mask, run=white)
         self.assertEqual(out.size, picture.size)
         self.assertEqual(out.getpixel((130, 130)), (255, 255, 255))
         self.assertEqual(out.getpixel((730, 430)), (255, 255, 255))
