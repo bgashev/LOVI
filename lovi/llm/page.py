@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRectF, QStandardPaths, Qt, QTimer,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRectF, QSizeF, QStandardPaths, Qt, QTimer,
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
@@ -840,6 +840,8 @@ class TypeThrough(QObject):
             if watched is field or not isinstance(watched, QWidget):
                 return False
             focus = QApplication.focusWidget()
+            if focus is not None and getattr(focus, "takes_keys", False):
+                return False   # свои поля ввода без QLineEdit (клетки кода) печатают сами
             if focus is not None and (isinstance(focus, (QAbstractSpinBox, QComboBox))
                                       or (hasattr(focus, "isReadOnly") and not focus.isReadOnly())
                                       or focus is field or field.isAncestorOf(focus)):
@@ -965,7 +967,11 @@ class LlmPage(FullPage):
         self.status_line.setObjectName("muted")
         self.status_line.setWordWrap(True)
         self.status_line.setAlignment(Qt.AlignHCenter)
-        main.addWidget(self.status_line)
+        self.holder = QWidget()   # статус и поле ввода: колонка по центру, а прокрутка — во всю ширину
+        hold = QVBoxLayout(self.holder)
+        hold.setContentsMargins(0, 0, 0, 0)
+        hold.setSpacing(8)
+        hold.addWidget(self.status_line)
 
         self.dock = lens.Glass(32)
         dock = QVBoxLayout(self.dock)
@@ -1019,7 +1025,8 @@ class LlmPage(FullPage):
         self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
         dock.addWidget(UnderRow(self.modes, (self.shape_btn, self.who_btn, self.speech_btn,
                                              self.length_btn, self.role_btn)))
-        main.addWidget(self.dock)
+        hold.addWidget(self.dock)
+        main.addWidget(self.holder)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
         self.drop_fx = DropField(self, self.dock, self.files_btn)
@@ -1065,11 +1072,14 @@ class LlmPage(FullPage):
         QTimer.singleShot(1500, self.net_check)
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
+        self.sky.target = lambda: QRectF(self.dock.mapTo(self.stack, QPoint(0, 0)),
+                                         QSizeF(self.dock.size())) if self.dock.isVisible() else None
+        self.dict_before = ""
         self.ears = ears.Ears(self)
         self.call = None
         self.document = None  # (формат, просьба): ответ сохранить в файл
         self.ears.level.connect(self.sky.hear)
-        self.ears.words.connect(self.sky.say)
+        self.ears.words.connect(self.dictation_words)
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
         self.ears.finished.connect(self.heard)
         self.fetching = Work(self)
@@ -1102,15 +1112,25 @@ class LlmPage(FullPage):
         self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
         side = history.WIDE
         # в узком окне панель ложится поверх разговора: иначе поле ввода налезло бы на неё
-        beside = wide - 66 - side - 12 - 8 >= max(460, self.center.minimumSizeHint().width())
+        beside = wide - 66 - side - 12 - 8 >= max(460, self.dock.minimumSizeHint().width())
         self.drawer.setGeometry(int(66 - 34 * (1 - share)), 6, side, high - 12)
         self.drawer.solid = not beside
         self.drawer.over = not beside
         push = side + 8 if beside else 0
-        left = int(70 + push * share)
-        room = wide - left - (int(70 - 62 * share) if push else 70)
-        column = min(760, room)
-        x = left + (room - column) // 2
+        # колонка стоит по центру окна и сдвигается, только если без этого налезла бы на панель
+        base_room = wide - 140
+        base_col = min(760, base_room)
+        base_x = 70 + (base_room - base_col) // 2
+        if push:
+            open_left = 70 + push
+            open_x = max(base_x, open_left)
+            open_col = min(760, wide - 8 - open_x)
+        else:
+            open_x, open_col = base_x, base_col
+        x = int(base_x + (open_x - base_x) * share)
+        column = int(base_col + (open_col - base_col) * share)
+        lead = int(70 + push * share)   # слева от этой черты лежит панель разговоров
+        lead = min(lead, x)
         if self.toast.isVisible():
             self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
         badge = self.persona.badge if getattr(self, "persona", None) else None
@@ -1119,7 +1139,15 @@ class LlmPage(FullPage):
         if extra:
             badge.move(start, 0)
         self.chip.move(start + extra, 0)
-        self.center.setGeometry(x, 46, column, high - 46)
+        self.center.setGeometry(lead, 46, wide - lead, high - 46)
+        sky = getattr(self, "sky", None)
+        if sky is not None and sky.isVisible():
+            sky.setGeometry(self.stack.rect())
+        left_pad, right_pad = x - lead, max(0, wide - lead - (x - lead) - column)
+        if (left_pad, right_pad) != getattr(self, "pads", None):
+            self.pads = (left_pad, right_pad)
+            self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
+            self.feed.setContentsMargins(left_pad, 0, right_pad + 8, 0)
 
     def drawer_step(self, share):
         self.drawer_share = share
@@ -2328,6 +2356,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.status_line.setText("Нет доступа к микрофону: разреши его в настройках.")
         self.panel.hide()
         self.forget_ears.stop()
+        self.dict_before = self.input.toPlainText().rstrip()
         self.status_line.setText("Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена")
         self.hearing(True)
         self.sky.begin("Говори…")
@@ -2337,13 +2366,31 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.mic_btn.set(on=on)
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
         self.persona.refresh()
+        self.input.setReadOnly(on)   # слова пишутся в поле сами, руками в это время не правим
         if on:
-            self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
-                                 self.center.y() + self.dock.y() - 4)
+            self.sky.setGeometry(self.stack.rect())
+
+    def dictation_words(self, firm, draft):
+        """Живые слова диктовки появляются в основном поле ввода, без второго поля."""
+        if not self.ears.listening:
+            return
+        spoken = " ".join([*firm, *draft]).strip()
+        self.put_input(f"{self.dict_before} {spoken}".strip())
+
+    def put_input(self, text):
+        """Подменить текст поля без побочных ответов (подсказки команд, прогрев модели)."""
+        self.input.blockSignals(True)
+        self.input.setPlainText(text)
+        self.input.blockSignals(False)
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.grow_input()
 
     def heard(self, text, error):
         self.ears.close_microphone()
         self.hearing(False)
+        self.put_input(self.dict_before)   # живые слова уходят; настоящий текст ляжет ниже
         self.sky.end()
         self.status_line.setText(error or ("" if text else "Ничего не расслышал, попробуй ещё раз"))
         meeting = self.persona.meeting
@@ -2352,14 +2399,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.forget_ears.start()
             return self.persona.answer(text)  # голосовое уходит сразу
         if text:
-            before = self.input.toPlainText().rstrip()
-            self.use_idea(self.mode, f"{before} {text}".strip())
+            self.use_idea(self.mode, f"{self.dict_before} {text}".strip())
             self.input.setFocus()
         self.forget_ears.start()
 
     def stop_hearing(self):
         self.ears.cancel()
         self.hearing(False)
+        self.put_input(self.dict_before)
         self.sky.end()
         self.status_line.setText("")
         self.forget_ears.start()

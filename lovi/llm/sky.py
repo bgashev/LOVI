@@ -46,6 +46,7 @@ class Sky(QWidget):
         self.level = self.shown = self.volume = 0.0
         self.leaving = False
         self.note = ""
+        self.target = None   # рамка поля ввода в координатах этого виджета: свет бежит вокруг неё
         self.hide()
 
     def begin(self, note=""):
@@ -143,9 +144,41 @@ class Sky(QWidget):
             self.hide()
         self.update()
 
+    def ring(self, p, box, radius):
+        """Бегущий по рамке свет и мягкое дыхание голоса; слова пишутся в самом поле ввода."""
+        now = time.monotonic()
+        glow = QRadialGradient(box.center(), max(box.width(), box.height()) * .8)
+        tint = QColor(light()[1])
+        tint.setAlphaF((.07 + .12 * self.level) * self.shown)
+        glow.setColorAt(.55, tint)
+        tint.setAlphaF(0)
+        glow.setColorAt(1, tint)
+        p.setPen(Qt.NoPen)
+        p.setBrush(glow)
+        p.drawRoundedRect(box.adjusted(-30, -30, 30, 30), radius + 30, radius + 30)
+        ring = QConicalGradient(box.center(), -now * 110 % 360)
+        clear = QColor(light()[1])
+        clear.setAlpha(0)
+        ring.setColorAt(0, clear)
+        ring.setColorAt(.5, clear)
+        ring.setColorAt(.68, QColor(light()[0]))
+        ring.setColorAt(.8, QColor(light()[1]))
+        ring.setColorAt(.9, QColor(light()[2]))
+        ring.setColorAt(1, clear)
+        p.setBrush(Qt.NoBrush)
+        for width, alpha in ((9, .22), (3.2, 1.0)):
+            p.setOpacity(self.shown * (alpha + (.25 * self.level if alpha < 1 else 0)))
+            p.setPen(QPen(ring, width + (self.level * 3 if alpha < 1 else 0)))
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), radius, radius)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.target is not None:
+            box = self.target()
+            if box is not None:
+                self.ring(p, QRectF(box), 32)
+            return p.end()
         p.setRenderHint(QPainter.TextAntialiasing)
         now, box = time.monotonic(), self.field()
         if not hasattr(self, "caret"):

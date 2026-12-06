@@ -93,9 +93,9 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "webcam", "voice", "convert", "compress")),
+    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "webcam", "voice", "convert", "compress")),
     ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "dictate", "metro", "tuner", "notes", "audio", "voice", "webcam", "convert", "compress")),
-    ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
+    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
     ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "dictate", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
 PHOTO = tuple(pdfmaker.TYPES)

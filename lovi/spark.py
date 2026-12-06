@@ -149,6 +149,7 @@ class SparkCard(QAbstractButton):
         self.lift, self.anim = 0.0, None
         self.home = None
         self.born = time.monotonic()
+        self.phase, self.last = 0.0, time.monotonic()   # время искры копится, без прыжков при наведении
         self.clock = QTimer(self)
         self.clock.setInterval(16)
         self.clock.setTimerType(Qt.PreciseTimer)
@@ -188,6 +189,9 @@ class SparkCard(QAbstractButton):
     def paintEvent(self, _):
         p = painter(self)
         k = self.lift
+        stamp = time.monotonic()
+        self.phase += min(stamp - self.last, .1) * (1 + .8 * k)
+        self.last = stamp
         box = QRectF(self.rect()).adjusted(3, 7, -3, -3).translated(0, -4 * k)
         pearl(p, box, 24)
         small = self.height() < 114
@@ -197,7 +201,7 @@ class SparkCard(QAbstractButton):
         p.setClipPath(clip)
         r = box.height() * .53
         line_spark(p, QPointF(box.right() - r * .36, box.top() + r * .26), r * (1 + .06 * k),
-                   (time.monotonic() - self.born) * (1 + .8 * k))
+                   self.phase)
         p.restore()
         left = box.left() + min(22.0, box.width() * .11)
         wide = box.right() - left - 8

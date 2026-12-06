@@ -72,7 +72,7 @@ from .account.gate import PassGate
 from .llm.swarm import Swarm
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
-from .rail import GearButton
+from .rail import BackButton, GearButton
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
@@ -460,6 +460,11 @@ class Window(QWidget):
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
+        self.loader_back = None   # откуда зашли в «Загрузчик»: (раздел, ключ инструмента)
+        self.back_btn = BackButton("Назад", 34)
+        self.back_btn.setParent(self)
+        self.back_btn.clicked.connect(lambda _=False: self.leave_loader())
+        self.back_btn.hide()
         for item, slot in ((self.catcher, self.toggle_drawer),
                            (self.gear_btn, self.toggle_settings)):
             item.setParent(self)
@@ -661,6 +666,7 @@ class Window(QWidget):
         self.tools.setGeometry(self.rect())
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
+        self.back_btn.move(60 + self.caption.width() + 8, 10)
         self.phone_page.setGeometry(self.rect())
         self.place_drops()
         self.sync_catcher()
@@ -826,6 +832,13 @@ class Window(QWidget):
             return self.mark_island()
         if self.state != "home":
             self.go_home()
+        if index == LOADER:  # запоминаем, откуда пришли, чтобы кнопка «Назад» вернула туда
+            page = self.tools.page.key if self.section == TOOLS and self.tools.page else None
+            self.loader_back = (self.section, page)
+        else:
+            self.loader_back = None
+        self.back_btn.setVisible(index == LOADER and self.loader_back is not None)
+        self.back_btn.raise_()
         self.section = index
         self.mark_island()
         self.corners(self.state != "sheet" and not self.peek)
@@ -860,6 +873,17 @@ class Window(QWidget):
             self.soon.show_text(SECTION_NOTES[index])
             self.setFocus()
         self.show_sections()
+
+    def leave_loader(self):
+        """«Назад» в «Загрузчике»: туда, откуда в него зашли."""
+        back, self.loader_back = self.loader_back, None
+        self.back_btn.hide()
+        if not back or back[0] == LOADER:
+            return
+        section, page = back
+        self.set_section(section)
+        if section == TOOLS and page:
+            self.tools.open(page)
 
     # --- нижняя капсула: три своих пункта и «Инструменты» -----------------
     def pins(self):

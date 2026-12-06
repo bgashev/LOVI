@@ -11,6 +11,7 @@ CELL, GAP, LIFT = 46, 8, 5
 
 
 class CodeBoxes(QWidget):
+    takes_keys = True   # глобальный перехватчик набора из LOVI AI не трогает эти клавиши
     filled = Signal(str)
     changed = Signal(str)
 

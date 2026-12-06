@@ -27,3 +27,20 @@ class GearButton(LiveButton):
         p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPath(path)
         p.restore()
+
+
+class BackButton(LiveButton):
+    """Назад: стрелка влево, под курсором чуть уезжает."""
+
+    def __init__(self, tip, size=34):
+        super().__init__("back", tip, size)
+
+    def paint_icon(self, p, center):
+        p.save()
+        p.translate(center.x() - 1.5 * self.hover, center.y())
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["fg"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(7, 0), QPointF(-7, 0))
+        p.drawLine(QPointF(-1.5, -5.5), QPointF(-7, 0))
+        p.drawLine(QPointF(-1.5, 5.5), QPointF(-7, 0))
+        p.restore()
