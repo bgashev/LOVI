@@ -16,7 +16,7 @@ from ..parts import font
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
+from . import ask, hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
 from . import swarm
 from .swarm import Swarm
 
@@ -1380,10 +1380,11 @@ class MemoryPanel(Panel):
         self.build()
 
     def wipe(self):
-        if QMessageBox.question(self.window(), "Память", "Стереть всё, что LOVI AI о тебе знает?") \
-                == QMessageBox.Yes:
+        def go():
             self.host.memory.forget()
             self.build()
+        ask.Ask(self.window(), "Стереть память?", "LOVI AI забудет всё, что знает о тебе.",
+                "Стереть", "Оставить", go)
 
     def closed(self):
         for entry in self.host.memory.items:
@@ -1588,11 +1589,12 @@ class Host(QObject):
 
     def delete(self, key):
         item = self.book.find(key)
-        if not item or QMessageBox.question(
-                self.page.window(), "PERSONA",
-                f"Удалить «{item['name']}» вместе с навыками и тем, что она помнит?") \
-                != QMessageBox.Yes:
-            return
+        if item:
+            ask.Ask(self.page.window(), f"Удалить «{item['name']}»?",
+                    "Вместе с навыками и всем, что она помнит. Вернуть не получится.",
+                    "Удалить", "Оставить", lambda: self.remove(key))
+
+    def remove(self, key):
         if self.meeting and self.meeting.key == key:
             self.meeting = None
         self.book.remove(key)
