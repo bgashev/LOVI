@@ -1,0 +1,47 @@
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from lovi.llm import forms
+
+app = QApplication.instance() or QApplication([])
+
+
+class UpscaleChat(unittest.TestCase):
+    def test_form_asks_model_and_factor(self):
+        found = forms.form("upscale", {}, ["/tmp/a.jpg"], "улучши фото")
+        keys = [r["key"] for r in found["rows"]]
+        self.assertEqual(keys, ["model", "factor"])
+        self.assertEqual(found["sub"], "Улучшение качества")
+
+    def test_form_skips_what_is_said(self):
+        self.assertIsNone(forms.form("upscale", {"model": "fast"}, ["/tmp/a.jpg"], ""))
+        found = forms.form("upscale", {"factor": 4}, ["/tmp/a.jpg"], "")
+        self.assertEqual([r["key"] for r in found["rows"]], ["model"])
+
+    def test_apply_keeps_choice(self):
+        args = forms.apply("upscale", {}, {"model": "hat", "factor": "4"})
+        self.assertEqual((args["model"], args["factor"]), ("hat", "4"))
+
+    def test_window_opens_with_pair(self):
+        from PIL import Image
+
+        from lovi.llm import beforeafter
+        with tempfile.TemporaryDirectory() as folder:
+            small, big = os.path.join(folder, "a.png"), os.path.join(folder, "b.png")
+            Image.new("RGB", (40, 30), "red").save(small)
+            Image.new("RGB", (160, 120), "blue").save(big)
+            window = beforeafter.BeforeAfter(small, big)
+            window.show()
+            app.processEvents()
+            self.assertTrue(window.view.comparing())
+            self.assertIn("160×120", window.sizes.text())
+            window.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

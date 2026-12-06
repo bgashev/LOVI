@@ -97,6 +97,17 @@ def _pages(args, files):
     ], "note": "или напиши: «удали страницы 2, 4»"}
 
 
+def _upscale(args, files):
+    if args.get("model"):
+        return None
+    rows = [row("model", "Модель", (
+        ("fast", "Быстро"), ("photo", "Фото"), ("art", "Рисунок"), ("real", "Реализм"),
+        ("hat", "HAT")), 1)]
+    if not args.get("factor"):
+        rows.append(row("factor", "Увеличить", (("2", "×2"), ("4", "×4"), ("8", "×8")), 1))
+    return {"button": "Улучшить", "rows": rows, "note": "Недостающую модель скачаю сам"}
+
+
 def form(key, args, files, said):
     """{"rows", "button", "title", "sub"} или None."""
     if not files:
@@ -108,6 +119,8 @@ def form(key, args, files, said):
         found = _compress(args, files)
     elif key == "sound":
         found = _sound(args, files)
+    elif key == "upscale":
+        found = _upscale(args, files)
     elif key == "pdf_rotate":
         found = _rotate(args, files)
     elif key == "pdf_split":
@@ -122,7 +135,7 @@ def form(key, args, files, said):
         found["title"] = _title(files)
         found["sub"] = {"convert": "Конвертер", "compress": "Компрессор", "sound": "Обработка звука",
                         "pdf_rotate": "Повернуть PDF", "pdf_split": "Разделить PDF",
-                        "pdf_pages": "Страницы PDF"}[key]
+                        "pdf_pages": "Страницы PDF", "upscale": "Улучшение качества"}[key]
     return found
 
 

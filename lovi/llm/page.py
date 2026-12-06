@@ -23,7 +23,7 @@ from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
+from . import beforeafter, chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, hear, shape3d, shapecard, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
@@ -497,7 +497,7 @@ class Message(QFrame):
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
                                          made.pop("fresh", False)))
             elif made["kind"] == "tool":
-                self.plaque = plaque.Plaque(made)
+                self.plaque = plaque.Plaque(made, page.compare if page else None)
                 box.addWidget(self.plaque)
             else:
                 self.show_made(box)
@@ -2215,6 +2215,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 result = skill.run(files, args, say, cancelled, context)
                 outputs = result + [p for p in outputs if p not in files]
                 made["files"] = outputs
+                if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
+                    made["compare"] = list(context["pairs"][-1])
                 if cancelled():
                     raise Cancelled()
             return outputs
@@ -2885,6 +2887,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if fit:
                 host.tools.page.add(fit)
 
+    def compare(self, before, after):
+        """Окно «до / после» поверх чата; прежнее закрываем."""
+        old, self.shown_compare = getattr(self, "shown_compare", None), None
+        if old:
+            old.close()
+        window = beforeafter.BeforeAfter(before, after, self.window())
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        self.shown_compare = window
+        window.show()
+
     def task_end(self, made, state, error=""):
         made.update(state=state, error=error)
         if self.answer and self.answer.plaque:
@@ -2913,6 +2925,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not stopped and not error:
             stats.track("tool.llm")
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
+        if made.get("compare") and not stopped and not error:
+            self.compare(*made["compare"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
             self.bridge_here(made["files"])
         self.idle.start(IDLE * 1000)

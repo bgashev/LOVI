@@ -36,8 +36,9 @@ class Field(QWidget):
 
 
 class Plaque(QFrame):
-    def __init__(self, made):
+    def __init__(self, made, compare=None):
         super().__init__()
+        self.compare = compare   # открыть окно «до / после»: compare(до, после)
         self.setFixedWidth(420)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -83,6 +84,10 @@ class Plaque(QFrame):
             self.rows.takeAt(0).widget().deleteLater()
         for path in made.get("files", []):
             self.rows.addWidget(self.row(path))
+        pair = made.get("compare")
+        if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
+            self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
+                                             "open"))
         text = "\n".join([*made.get("notes", []), made.get("error", "")]).strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))

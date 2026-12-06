@@ -123,6 +123,7 @@ def upscale(files, args, say, cancelled, ctx):
         ext = "jpg" if path.lower().endswith((".jpg", ".jpeg")) else "png"
         target = convert.free_path(ctx["folder"], f"{toolwork._stem(path)} — ×{factor}", ext)
         save(made, target)
+        ctx.setdefault("pairs", []).append((path, target))
         return target
 
     return _each(files, say, one)
@@ -543,7 +544,9 @@ SKILLS = {skill.key: skill for skill in (
           "Удалить фон с картинки",
           {"background": _text("чем заменить", "clear", "white", "black")}),
     Skill("upscale", "Увеличиваю", PHOTO, upscale, "Увеличить картинку нейросетью",
-          {"factor": _number("2, 4 или 8")}),
+          {"factor": _number("2, 4 или 8"),
+           "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
+                          "hat", "swin")}),
     Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO, convert_files,
           "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…)",
           {"format": _text("нужный формат")}, many=True),
