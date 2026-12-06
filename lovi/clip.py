@@ -9,8 +9,7 @@ from urllib.parse import urlparse
 
 from PySide6.QtCore import (QDir, QEasingCurve, QEvent, QLockFile, QObject, QPoint, QPointF,
                             QRectF, Qt, QTimer, Signal)
-from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QImage, QPainter,
-                           QPainterPath, QPen, QPixmap)
+from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
                                QWidgetAction)
@@ -153,6 +152,19 @@ def switch_text(title, on):
     return f"{title}: {'вкл' if on else 'выкл'}"
 
 
+def green_dot() -> QIcon:
+    """Зелёная точка у пункта «Обновить», того же цвета, что кружок на значке."""
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#2FC57E"))
+    p.drawEllipse(7, 7, 18, 18)
+    p.end()
+    return QIcon(pix)
+
+
 class Tray(QObject):
     show_window = Signal()
     quit = Signal()
@@ -160,6 +172,7 @@ class Tray(QObject):
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
     record = Signal()         # открыть запись экрана или остановить идущую
+    update = Signal()         # скачать и поставить новую версию
 
     def __init__(self, icon, parent=None):
         super().__init__(parent)
@@ -173,6 +186,11 @@ class Tray(QObject):
             self.menu.addAction(action)
             return action
 
+        # первая строка, когда вышла новая версия: работает и без входа в аккаунт
+        self.update_stage, self.update_share = "offer", 0.0
+        self.update_item = add("", self.update.emit)
+        self.update_item.setIcon(green_dot())
+        self.update_line = self.menu.addSeparator()
         if MAC:  # системное меню Mac свои виджеты не показывает
             self.row = None
             self.row_action = add("", self.show_window.emit)
@@ -223,7 +241,24 @@ class Tray(QObject):
             return f"Вышла LOVI {self.update_name}"
         return f"{NAME} ловит ссылки из буфера" if self.linking else f"{NAME} в трее"
 
+    def show_update_item(self):
+        name = self.update_name
+        self.update_item.setVisible(bool(name))
+        self.update_line.setVisible(bool(name))
+        if not name:
+            return
+        stage = self.update_stage
+        self.update_item.setText({
+            "offer": f"Обновить до {name}",
+            "load": f"Качаю {name} · {int(self.update_share * 100)}%",
+            "ready": f"Установить {name}",
+            "install": "Обновляю…",
+            "error": f"Повторить обновление до {name}",
+        }.get(stage, f"Обновить до {name}"))
+        self.update_item.setEnabled(stage not in ("load", "install"))
+
     def refresh(self):
+        self.show_update_item()
         self.record_action.setText("■  Остановить запись" if self.recording()
                                    else "Запись экрана…")
         state = self.status()

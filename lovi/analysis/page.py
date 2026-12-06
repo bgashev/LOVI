@@ -82,7 +82,7 @@ class Inspector(QWidget):
         value = "—" if item["val"] == "?" else model.key_title(item["val"]) \
             if item["kind"] == "part" else item["val"]
         self.title.setText(value)
-        self.title.setStyleSheet("font-family: 'LOVI Display', 'Unbounded'; font-size: 22px; "
+        self.title.setStyleSheet("font-family: 'LOVI Head'; font-size: 22px; "
                                  "font-weight: 900;")
         state = f"{names[item['kind']]} · {model.stamp(item['start'])}–{model.stamp(item['end'])} · " \
                 f"{model.STATES[item['st']]}"
@@ -270,7 +270,7 @@ class AnalysisPage(FullPage):
             self.transport.append(item)
         self.clock_text = label("")
         self.clock_text.setParent(self)
-        self.clock_text.setStyleSheet("font-family: 'LOVI Display', 'Unbounded'; font-size: 12px; "
+        self.clock_text.setStyleSheet("font-family: 'LOVI Head'; font-size: 12px; "
                                       "font-weight: 800;")
         self.notes_btn = IconButton("notes", "Ноты", self.open_notes, "go", self)
         self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, "flat", self)

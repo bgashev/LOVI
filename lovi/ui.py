@@ -412,6 +412,7 @@ class Window(QWidget):
         self.bridge.upgrade.connect(self.on_upgrade)
         self.release, self.stage, self.dismissed = None, "offer", ""
         self.setup_path = None
+        self.install_after = False  # обновление из трея: скачать и сразу поставить
         # состояние капли
         self.t0 = time.monotonic()
         self.drop_y = 0.0      # 0: дома, 1: в центре
@@ -2605,6 +2606,7 @@ class Window(QWidget):
         update = bool(self.release)
         self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
         self.tray.update_name = self.release["version"] if update else ""
+        self.tray.update_stage = self.stage
         self.tray.refresh()
 
     def set_autostart(self, on):
@@ -2630,6 +2632,7 @@ class Window(QWidget):
                 self.tray.shots.connect(self.set_shots)
                 self.tray.recording = self.recording
                 self.tray.record.connect(self.tray_record)
+                self.tray.update.connect(self.tray_update)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.tray.links.connect(self.set_links)
                 self.tray.set_links(bool(self.settings.get("links", True)))
@@ -3177,7 +3180,7 @@ class Window(QWidget):
 
     def phone_arrived(self, name):
         text = f"Прилетел файл по «Мосту»: {name}"
-        if self.tray and not self.isVisible():
+        if self.tray and (not self.isVisible() or self.gate):
             self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
         else:
             self.notice(text)
@@ -3995,6 +3998,9 @@ class Window(QWidget):
             "error": ("Повторить", detail),
         }[self.stage]
         self.app_card.offer(self.stage, version, note, progress)
+        if self.tray:
+            self.tray.update_stage, self.tray.update_share = self.stage, progress
+            self.tray.show_update_item()
         if self.dismissed != version:
             self.update_line.show_state(self.stage, line, note, progress)
             self.sync_catcher()
@@ -4003,6 +4009,18 @@ class Window(QWidget):
     def dismiss_update(self):
         self.dismissed = self.release["version"]
         self.update_line.hide()
+
+    def tray_update(self):
+        """Один щелчок в трее: скачать и поставить. Вход в аккаунт для этого не нужен."""
+        if not self.release or self.stage in ("load", "install"):
+            return
+        self.install_after = True
+        self.update_action()
+
+    def tray_tell(self, text):
+        """Окно спрятано или на нём вход: о неудаче обновления говорит значок."""
+        if self.tray and (not self.isVisible() or self.gate):
+            self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 6000)
 
     def update_action(self):
         """Один щелчок качает, второй (уже по кнопке «Обновить») ставит."""
@@ -4032,10 +4050,16 @@ class Window(QWidget):
             return self.show_update(detail, done / total if total else 0.0)
         if stage == "ready":
             self.setup_path = value
-            return self.show_update()
+            self.show_update()
+            if self.install_after:
+                self.install_update()
+            return
         if stage == "quit":  # замена подготовлена: выходим, новая версия откроется сама
             return self.really_quit()
         self.show_update(value)
+        if self.install_after:
+            self.install_after = False
+            self.tray_tell(value)
 
     def install_update(self):
         stats.track("app.update")
@@ -4044,7 +4068,11 @@ class Window(QWidget):
                 or self.compressor.state == "work"
                 or any(t.status == "run" for t in self.tasks)):
             self.stage = "error"
-            return self.show_update("Дождись конца загрузки и нажми ещё раз.")
+            wait = "Дождись конца загрузки и нажми ещё раз."
+            if self.install_after:
+                self.install_after = False
+                self.tray_tell(wait)
+            return self.show_update(wait)
         self.stage = "install"
         self.show_update()
         if MAC:  # распаковка образа занимает секунды: окно не должно замирать

@@ -277,7 +277,7 @@ def run_selftest(report_path) -> int:
     def fonts():  # свои шрифты доехали до установленной программы
         from . import typeface
         found = typeface.load()
-        if not {typeface.TEXT, typeface.DISPLAY} <= found:
+        if not {typeface.TEXT, typeface.DISPLAY, typeface.LOGO} <= found:
             raise RuntimeError(f"нет шрифтов в {typeface.FOLDER}: {found}")
         return "есть"
 

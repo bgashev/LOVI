@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QWidget
 from .brand import SHORT, pill, pill_size
 from .parts import font
 from .smart import bolt
-from .typeface import display
+from .typeface import logo
 from .widgets import T, window_shape
 
 LENGTH = 3.0
@@ -39,7 +39,7 @@ def mix(a, b, t):
 
 def letters():
     """[(контур буквы с центром в нуле по горизонтали, место центра в слове)]."""
-    face = display(SIZE, QFont.Black)
+    face = logo(SIZE, QFont.Black)
     metrics = QFontMetricsF(face)
     wide = [metrics.horizontalAdvance(c) for c in WORD]
     gap = SIZE * .04

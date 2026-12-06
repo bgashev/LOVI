@@ -10,7 +10,7 @@ from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer,
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
-from .typeface import DISPLAY, TEXT
+from .typeface import DISPLAY, LOGO, TEXT
 
 THEMES = {
     "light": dict(bg="#F5F1EA", fg="#1D1B18", mu="#77716A", card="#FFFDF9", soft="#E9E4DB",
@@ -75,7 +75,7 @@ QInputDialog QLineEdit:focus, QInputDialog QPlainTextEdit:focus {{ border: 1px s
 QToolTip {{ background: {T['card']}; border: 1px solid {T['line']}; padding: 5px; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-family: '{DISPLAY}'; font-size: 22px; font-weight: 800; }}
-QLabel#logo {{ font-family: '{DISPLAY}'; font-size: 13px; font-weight: 900; letter-spacing: 4px; }}
+QLabel#logo {{ font-family: '{LOGO}'; font-size: 13px; font-weight: 900; letter-spacing: 4px; }}
 QLabel#poster {{ font-family: '{DISPLAY}'; font-size: 17px; font-weight: 800; }}
 QLabel#weight {{ font-size: 34px; font-weight: 300; }}
 QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}

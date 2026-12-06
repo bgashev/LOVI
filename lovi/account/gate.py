@@ -7,7 +7,7 @@ import re
 import time
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect,
                                QHBoxLayout, QLineEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -17,6 +17,7 @@ from ..llm.swarm import Cloud, paint_halo
 from ..widgets import T, animate, button, label, window_shape
 from . import CODE, PASSWORD, api, backdrop, face, later, session
 from .codeboxes import CodeBoxes
+from .flight import FLIGHT, Flight
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 STEPS = {"reg": ("name", "email", "pass"), "login": ("email", "pass"), "forgot": ("email",)}
@@ -31,7 +32,6 @@ ASK = {
     ("forgot", "email"): ("Новый пароль", "Пришлём код на почту.", "ты@почта.kz"),
 }
 RESEND = 30      # секунд до повторной отправки кода
-FLIGHT = 1500    # мс: рой летит в чат
 TOP = 54         # шапка окна: за неё перетаскивают
 
 
@@ -94,7 +94,7 @@ class Capsule(QAbstractButton):
 
     @staticmethod
     def _font():
-        return typeface.head(13)
+        return typeface.display(13)
 
     def sizeHint(self):
         metrics = QFontMetricsF(self._font())
@@ -121,9 +121,9 @@ class Capsule(QAbstractButton):
 
 def style():
     return face.sheet() + f"""
-QLabel#ask {{ color: {T['fg']}; font-family: '{typeface.HEAD}'; font-weight: 800; }}
+QLabel#ask {{ color: {T['fg']}; font-family: '{typeface.DISPLAY}'; font-weight: 800; }}
 QLineEdit#bigfield {{ background: transparent; border: none; color: {T['fg']};
-  font-family: '{typeface.HEAD}'; font-size: 28px; font-weight: 800; padding: 0; }}
+  font-family: '{typeface.DISPLAY}'; font-size: 28px; font-weight: 800; padding: 0; }}
 QWidget#line {{ border: none; border-bottom: 3px solid {T['fg']}; }}
 QWidget#line[hot="true"] {{ border-bottom: 3px solid {T['ac']}; }}
 QPushButton#chip {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
@@ -150,7 +150,7 @@ class PassGate(QWidget):
         self.born = time.monotonic()
         self.cloud, self.typed = Cloud(600), 0.0
         self.level, self.goal = 0.0, 0.0
-        self.flight, self.veil, self.picture = None, 1.0, None
+        self.flight, self.picture = None, None
         self.body, self.foot, self.boxes, self.go = None, None, None, None
         self.resend_btn, self.resend_at = None, 0.0
         self.pin, self.title = None, None  # место роя перед перелётом; крупный вопрос
@@ -643,19 +643,19 @@ class PassGate(QWidget):
         self.pin = self.home()
 
     def fly(self, target, done):
-        """Рой летит в target (виджет Swarm в чате или None), фон тает, потом done()."""
+        """«Сквозь рой»: ныряем внутрь, искры собираются в орбиты и садятся в target
+        (виджет Swarm в чате; None — пустого чата нет), потом done()."""
         for part in (self.body, self.foot):
             part.hide()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         if target is not None:
             target.ghost = True
             target.update()
-        start = self.home()
-        self.flight = (start[0], start[1], 0.0, target)
+        self.flight = Flight(self.cloud, self.home(), self.size(), self.devicePixelRatioF(),
+                             lambda: self._landing(target), target is not None)
 
         def step(value):
-            self.flight = (start[0], start[1], value, target)
-            self.veil = max(0.0, 1.0 - max(0.0, value - .18) / .62)
+            self.flight.step(value)
             self.update()
 
         def finish():
@@ -665,25 +665,20 @@ class PassGate(QWidget):
                 target.update()
             done()
 
-        animate(self, 0.0, 1.0, FLIGHT, step, QEasingCurve.InOutCubic, finish)
+        animate(self, 0.0, 1.0, FLIGHT, step, QEasingCurve.Linear, finish)
 
-    def _swarm(self):
-        """Где рой сейчас: центр и радиус."""
-        if self.flight is None:
-            return self.home()
-        centre, radius, q, target = self.flight
+    def _landing(self, target):
+        """Куда садится рой: центр и радиус."""
         if target is None or not isValid(target):
-            return centre, radius * (1 - .3 * q)
+            return QPointF(self.width() / 2, self.height() * .4), 72.0
         zoom = target.zoom
         spot = target.mapToGlobal(QPoint(round(120 * zoom), round(105 * zoom)))
-        end = QPointF(self.mapFromGlobal(spot))
-        arc = math.sin(math.pi * q) * -70
-        return (QPointF(centre.x() + (end.x() - centre.x()) * q,
-                        centre.y() + (end.y() - centre.y()) * q + arc),
-                radius + (72 * zoom - radius) * q)
+        return QPointF(self.mapFromGlobal(spot)), 72 * zoom
 
     # --- окно -------------------------------------------------------------
     def mood(self):
+        if self.flight is not None:
+            return "idle"
         if self.busy:
             return "think"
         return "hear" if time.monotonic() - self.typed < .9 else "idle"
@@ -691,6 +686,8 @@ class PassGate(QWidget):
     def tick(self):
         self.cloud.advance(self.mood())
         self.level += (self.goal - self.level) * .09
+        if self.flight is not None:
+            return  # кадры перелёта рисует его анимация
         self._countdown()
         focus = QApplication.focusWidget()
         for item in self.fields.values():
@@ -717,22 +714,31 @@ class PassGate(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setClipPath(window_shape(self.rect()))
-        p.setOpacity(self.veil)
+        if self.flight is None:
+            self._scene(p)
+            centre, radius = self.home()
+            paint_halo(p, centre, radius * 104 / 72)
+            self.cloud.paint(p, centre, radius, math.sqrt(radius / 72))
+            return
+        self.flight.paint_under(p, self.rect())
+        left = self.flight.form_left()
+        if left > 0:  # форма и жидкость тают в самом начале
+            p.setOpacity(left)
+            self._scene(p)
+            if self.picture is not None:
+                p.drawPixmap(0, 0, self.picture)
+            p.setOpacity(1.0)
+        self.flight.paint(p)
+
+    def _scene(self, p):
         backdrop.paint(p, self.width(), self.height(), time.monotonic() - self.born, self.level)
-        font = typeface.display(17)
+        font = typeface.logo(17, QFont.ExtraBold)
         p.setFont(font)
         left = self.column()[0]
         p.setPen(QColor(T["fg"]))
         p.drawText(QPointF(left, 34), "LOVI")
         p.setPen(QColor(T["ac"]))
         p.drawText(QPointF(left + QFontMetricsF(font).horizontalAdvance("LOVI "), 34), "ID")
-        if self.picture is not None and self.flight is not None:
-            p.setOpacity(max(0.0, 1.0 - self.flight[2] * 2.6))
-            p.drawPixmap(0, 0, self.picture)
-        p.setOpacity(1.0)
-        centre, radius = self._swarm()
-        paint_halo(p, centre, radius * 104 / 72)
-        self.cloud.paint(p, centre, radius, math.sqrt(radius / 72))
 
     def hideEvent(self, event):
         self.clock.stop()

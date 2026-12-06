@@ -63,7 +63,7 @@ class CodeBoxes(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setFont(typeface.head(round(self.cell * .44)))
+        p.setFont(typeface.display(round(self.cell * .44)))
         for i in range(CODE):
             full = i < len(self.code)
             rect = QRectF(4 + i * (self.cell + self.gap), 4 if full else 4 + LIFT,
