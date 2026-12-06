@@ -2057,7 +2057,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.forget_ears.stop()
         self.status_line.setText("Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена")
         self.hearing(True)
-        self.sky.begin("")
+        self.sky.begin("Говори…")
         self.ears.start(os.path.dirname(self.models.path(hear.KEY)))
 
     def hearing(self, on):
