@@ -1,6 +1,6 @@
 """Плашка в разговоре: какую нейросеть лучше выбрать или докачать прямо сейчас."""
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QPainterPath, QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from ..parts import font
@@ -55,6 +55,7 @@ def code(current, has, ram):
 
 class Hint(QWidget):
     chosen = Signal(dict)
+    stop = Signal()       # нажали «Отменить» во время скачивания
 
     def __init__(self, made):
         super().__init__()
@@ -102,6 +103,8 @@ class Hint(QWidget):
         self.update()
 
     def go(self):
+        if self.share is not None:
+            return self.stop.emit()
         if self.share is None:
             self.chosen.emit({"key": self.options[self.pick]["key"]})
 
@@ -109,14 +112,15 @@ class Hint(QWidget):
         spot = event.position()
         hot = self.button().contains(spot) or any(self.row(i).contains(spot)
                                                  for i in range(len(self.options)))
-        self.setCursor(Qt.PointingHandCursor if hot and self.share is None else Qt.ArrowCursor)
+        self.setCursor(Qt.PointingHandCursor if hot and (self.share is None or self.button().contains(spot))
+                       else Qt.ArrowCursor)
 
     def mousePressEvent(self, event):
         spot = event.position()
         if self.button().contains(spot):
             return self.go()
         for i in range(len(self.options)):
-            if self.row(i).contains(spot):
+            if self.share is None and self.row(i).contains(spot):
                 self.choose(i)
 
     def keyPressEvent(self, event):
@@ -166,10 +170,20 @@ class Hint(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"] if self.share is None else T["line"]))
         p.drawRoundedRect(under, 17, 17)
+        if self.share is not None:   # полоса хода прямо на кнопке
+            p.save()
+            clip = QPainterPath()
+            clip.addRoundedRect(under, 17, 17)
+            p.setClipPath(clip)
+            fill = QColor(T["ac"])
+            fill.setAlphaF(.28)
+            p.setBrush(fill)
+            p.drawRect(QRectF(under.left(), under.top(), under.width() * self.share, under.height()))
+            p.restore()
         p.setFont(font(13, True))
         p.setPen(QColor("#FFFFFF" if self.share is None else T["fg"]))
         p.drawText(under, Qt.AlignCenter, self.caption() if self.share is None
-                   else f"Качаю {int(self.share * 100)} %")
+                   else f"Отменить · {int(self.share * 100)} %")
         p.end()
 
     def words(self, p, box, value, size, bold, color, alpha=1.0, align=Qt.AlignLeft):

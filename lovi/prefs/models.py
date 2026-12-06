@@ -3,7 +3,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
@@ -178,13 +178,19 @@ class ModelsPage(QWidget):
     finished = Signal(str)
     changed = Signal()
 
-    def __init__(self, llm_folder, confirm, remove_llm):
+    def __init__(self, llm_folder, confirm, remove_llm, loading=None):
         """llm_folder() — папка моделей LOVI AI; confirm(заголовок, строки, да) — спросить;
         remove_llm(ключ) — удалить модель LOVI AI, вернёт причину отказа или пустую строку."""
         super().__init__()
         self.llm_folder, self.confirm, self.remove_llm = llm_folder, confirm, remove_llm
+        self.loading = loading or (lambda: None)   # скачка из LOVI AI: (ключ, имя, вес, доля, этап, стоп)
+        self.seen, self.llm_bar, self.llm_note = None, None, None
+        self.watch = QTimer(self)
+        self.watch.setInterval(300)
+        self.watch.timeout.connect(self.tick)
         self.stop, self.now, self.queue = None, "", []
         self.problem, self.total_size, self.body = "", 0, None
+        self.erasing, self.erased = "", ""     # что удаляется сейчас / что только что удалено
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.moved.connect(self.on_move)
@@ -223,11 +229,42 @@ class ModelsPage(QWidget):
         column.addSpacing(14)
 
         column.addWidget(label("LOVI AI", "group"))
+        self.llm_bar = self.llm_note = None
+        live = self.loading()
+        if live:
+            key, name, size, share, stage, stop = live
+            self.seen = key
+            top = QHBoxLayout()
+            top.setContentsMargins(2, 8, 0, 8)
+            words = QVBoxLayout()
+            words.setSpacing(1)
+            words.addWidget(kit.title(name))
+            self.llm_note = label("", "accent")
+            words.addWidget(self.llm_note)
+            top.addWidget(Dot(AI, False))
+            top.addLayout(words, 1)
+            top.addWidget(button("Остановить загрузку", "soft", stop))
+            column.addWidget(kit.Hair())
+            column.addLayout(top)
+            self.llm_bar = QProgressBar()
+            self.llm_bar.setRange(0, 1000)
+            self.llm_bar.setTextVisible(False)
+            self.llm_bar.setFixedHeight(4)
+            column.addWidget(self.llm_bar)
+            self.paint_live(share, stage, size)
+        else:
+            self.seen = None
         for key, name, role, size in mine:
             guide = guides.find(key)
-            column.addWidget(Line(AI, True, name, role, size, guide["can"] if guide else "",
+            erasing = self.erasing == key
+            column.addWidget(Line(AI, not erasing, name, role, size,
+                                  guide["can"] if guide else "",
+                                  label("удаляю…", "accent") if erasing else
+                                  None if self.erasing else
                                   button("Удалить", "link", lambda k=key, n=name, s=size:
                                          self.ask_llm(k, n, s))))
+            if erasing:
+                column.addWidget(self.sweep())
         if not mine:
             column.addWidget(kit.Hair())
             empty = label("Пока пусто. Скачать можно в LOVI AI.", "muted")
@@ -258,14 +295,19 @@ class ModelsPage(QWidget):
         for net in nets:
             ready = net in have
             action = None
-            if ready and not self.now:
+            erasing = self.erasing == net["key"]
+            if erasing:
+                action = label("удаляю…", "accent")
+            elif ready and not self.now and not self.erasing:
                 action = button("Удалить", "link", lambda n=net: self.ask_tool(n))
-            elif not ready and not self.now:
+            elif not ready and not self.now and not self.erasing:
                 action = button("Скачать", "link", lambda n=net: self.grab([n]))
             elif not ready:
                 action = label("качаю" if net["key"] == self.now else "в очереди", "muted")
-            column.addWidget(Line(STUDIO, ready, net["name"], net["role"], net["size"], "",
-                                  action))
+            column.addWidget(Line(STUDIO, ready and not erasing, net["name"], net["role"],
+                                  net["size"], "", action))
+            if erasing:
+                column.addWidget(self.sweep())
             if net["key"] == self.now:
                 self.bar = QProgressBar()
                 self.bar.setRange(0, 1000)
@@ -274,28 +316,81 @@ class ModelsPage(QWidget):
                 column.addWidget(self.bar)
         if self.problem:
             column.addWidget(kit.note(self.problem))
+        elif self.erased:
+            column.addWidget(label(self.erased, "accent"))
         column.addSpacing(10)
         column.addWidget(kit.note(HEAVY))
         self.changed.emit()
 
+    def paint_live(self, share, stage, size):
+        self.llm_bar.setValue(int(share * 1000))
+        self.llm_note.setText(f"{stage or 'Скачиваю'} · {share:.0%} из {size_text(size)}")
+
+    def tick(self):
+        """Скачивание в LOVI AI идёт — показать ход здесь же; началось или кончилось — перестроить."""
+        live = self.loading()
+        if (live[0] if live else None) != self.seen:
+            return self.build()
+        if live and self.llm_bar:
+            self.paint_live(live[3], live[4], live[2])
+
+    def showEvent(self, event):
+        self.watch.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.watch.stop()
+        super().hideEvent(event)
+
     # --- удалить ---
+    def sweep(self):
+        """Бегущая полоска под строкой: видно, что удаление идёт."""
+        bar = QProgressBar()
+        bar.setRange(0, 0)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(4)
+        return bar
+
+    def start_erase(self, key, work):
+        self.erasing, self.erased, self.problem = key, "", ""
+        self.build()
+        QTimer.singleShot(700, work)
+
+    def finish_erase(self, name, size):
+        self.erasing = ""
+        self.erased = "" if self.problem else f"✓ «{name}» удалена, освободилось {size_text(size)}"
+        self.build()
+        if self.erased:
+            QTimer.singleShot(4000, self.hide_erased)
+
+    def hide_erased(self):
+        if self.erased:
+            self.erased = ""
+            self.build()
+
     def ask_llm(self, key, name, size):
         def go():
-            self.problem = self.remove_llm(key)
-            self.build()
+            def done():
+                self.problem = self.remove_llm(key)
+                self.finish_erase(name, size)
+
+            self.start_erase(key, done)
 
         self.confirm(f"Удалить «{name}»?", [f"Освободится {size_text(size)}",
                      "Чтобы пользоваться снова, придётся скачать заново"], go)
 
     def ask_tool(self, net):
         def go():
-            self.problem = ""
-            for name in net["files"]:
-                try:
-                    (tool_folder() / name).unlink(missing_ok=True)
-                except OSError:
-                    self.problem = "Файл занят: перезапусти программу и удали ещё раз."
-            self.build()
+            def done():
+                self.problem = ""
+                for name in net["files"]:
+                    try:
+                        (tool_folder() / name).unlink(missing_ok=True)
+                    except OSError:
+                        self.problem = "Файл занят: перезапусти программу и удали ещё раз."
+                self.finish_erase(net["name"], net["size"])
+
+            self.start_erase(net["key"], done)
 
         self.confirm(f"Удалить «{net['name']}»?",
                      [f"Освободится {size_text(net['size'])}", net["lose"],

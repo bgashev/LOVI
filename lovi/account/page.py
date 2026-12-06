@@ -1,6 +1,6 @@
 """Раздел «LOVI ID» в настройках: пропуск с аватаркой, имя, почта, пароль, выход."""
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QColor, QPainter
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QFont, QColor, QPainter, QPen
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from .. import typeface
@@ -20,12 +20,45 @@ class IdCard(QWidget):
     def __init__(self):
         super().__init__()
         self.name, self.email, self.pix = "", "", None
+        self.old, self.mix, self.spin = None, 1.0, None   # прежнее фото, ход смены, кольцо ожидания
+        self.fade = QVariantAnimation(self)
+        self.fade.setDuration(620)
+        self.fade.setEasingCurve(QEasingCurve.OutCubic)
+        self.fade.setStartValue(0.0)
+        self.fade.setEndValue(1.0)
+        self.fade.valueChanged.connect(self.moved)
+        self.turn = QVariantAnimation(self)
+        self.turn.setDuration(1100)
+        self.turn.setStartValue(0.0)
+        self.turn.setEndValue(360.0)
+        self.turn.setLoopCount(-1)
+        self.turn.valueChanged.connect(lambda _: self.update())
         self.setFixedHeight(104)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Загрузить фото")
 
-    def show_who(self, name, email, pix):
+    def show_who(self, name, email, pix, before=None):
+        """before — фото, что было на карточке до перестройки: новое проявится поверх него."""
         self.name, self.email, self.pix = name, email, pix
+        same = (before is None) == (pix is None) and (
+            pix is None or before.cacheKey() == pix.cacheKey())
+        if same:
+            self.mix = 1.0
+        else:
+            self.old, self.mix = before, 0.0
+            self.fade.start()
+        self.update()
+
+    def moved(self, value):
+        self.mix = float(value)
+        self.update()
+
+    def waiting(self, on):
+        """Пока фото уходит на сервер, вокруг аватарки бежит тонкое кольцо."""
+        if on:
+            self.turn.start()
+        else:
+            self.turn.stop()
         self.update()
 
     def mouseReleaseEvent(self, event):
@@ -39,7 +72,32 @@ class IdCard(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(face.card_fill(card))
         p.drawRoundedRect(card, 24, 24)
-        face.paint_face(p, QRectF(18, 18, 68, 68), self.name, self.pix)
+        spot = QRectF(18, 18, 68, 68)
+        if self.mix < 1.0:   # прежнее гаснет, новое вырастает из чуть меньшего и проявляется
+            p.setOpacity(1.0 - self.mix)
+            face.paint_face(p, spot, self.name, self.old)
+            grow = .86 + .14 * self.mix
+            p.setOpacity(self.mix)
+            p.save()
+            p.translate(spot.center())
+            p.scale(grow, grow)
+            p.translate(-spot.center())
+            face.paint_face(p, spot, self.name, self.pix)
+            p.restore()
+            p.setOpacity(1.0)
+            halo = QColor(255, 255, 255, int(150 * (1.0 - self.mix)))   # круг расходится от фото
+            p.setPen(QPen(halo, 2))
+            p.setBrush(Qt.NoBrush)
+            spread = 6 * self.mix
+            p.drawEllipse(spot.adjusted(-spread, -spread, spread, spread))
+            p.setPen(Qt.NoPen)
+        else:
+            face.paint_face(p, spot, self.name, self.pix)
+        if self.turn.state() == QVariantAnimation.Running:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 230), 2.4, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(spot.adjusted(-5, -5, 5, 5), -int(self.turn.currentValue() * 16), 100 * 16)
+            p.setPen(Qt.NoPen)
         p.setPen(QColor("#FFFFFF"))
         p.setFont(typeface.display(19, QFont.Black))
         width = self.width() - 124
@@ -62,6 +120,7 @@ class AccountPage(QWidget):
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.body, self.flow, self.busy = None, "", False
+        self.shown = face.picture()   # какое фото сейчас на карточке: новое проявится плавно
         self.message = ""
         self.setStyleSheet(face.sheet())
         self.build()
@@ -121,12 +180,14 @@ class AccountPage(QWidget):
 
     def _main(self, box, who):
         self.card = IdCard()
-        self.card.show_who(who.get("name") or "", who.get("email") or "", face.picture())
+        now = face.picture()
+        self.card.show_who(who.get("name") or "", who.get("email") or "", now, self.shown)
+        self.shown = now
         self.card.clicked.connect(self.pick)
         box.addWidget(self.card)
         drop = self._glass("Удалить фото", lambda: self.picture(None))
-        drop.setVisible(face.picture() is not None)
         self._row(box, self._glass("Загрузить фото", self.pick), drop, None)
+        drop.setVisible(face.picture() is not None)  # только после вставки: без родителя это было бы окно
         name = face.field("Имя", False, 60)
         name.setText(who.get("name") or "")
         name.returnPressed.connect(self.save_name)
@@ -191,10 +252,14 @@ class AccountPage(QWidget):
         if self.busy:
             return
         self.busy = True
+        if self.card is not None:
+            self.card.waiting(True)
         self.say("Секунду…")
 
         def finish(value, error):
             self.busy = False
+            if self.card is not None:
+                self.card.waiting(False)
             if error and error.code == "signed_out":
                 self.refresh()
                 return self.left.emit()

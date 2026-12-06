@@ -24,19 +24,53 @@ def tinted(colour, alpha=1.0):
     return tone
 
 
+class Hit(QWidget):
+    """Невидимая кнопка над плашкой модели: сама кромка мышь пропускает."""
+
+    def __init__(self, parent, edge):
+        super().__init__(parent)
+        self.edge = edge
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setStyleSheet("background: transparent;")
+
+    def busy(self):
+        return bool(self.edge.now and self.edge.now[3])
+
+    def enterEvent(self, _):
+        self.edge.hot = True
+        self.setCursor(Qt.ArrowCursor if self.busy() else Qt.PointingHandCursor)
+        self.setToolTip("Модель занята: дождись конца работы" if self.busy()
+                        else "Выбрать другую модель")
+        self.edge.update()
+
+    def leaveEvent(self, _):
+        self.edge.hot = False
+        self.edge.update()
+
+    def mouseReleaseEvent(self, event):
+        if self.rect().contains(event.position().toPoint()) and not self.busy() \
+                and self.edge.click:
+            self.edge.click()
+
+
 class LivingEdge(QWidget):
     """state() → (название, что делает, вид модели, занята, в интернете)."""
 
-    def __init__(self, dock, state):
+    def __init__(self, dock, state, click=None):
         super().__init__(dock.parentWidget())
-        self.dock, self.state = dock, state
+        self.dock, self.state, self.click = dock, state, click
+        self.hot, self.rect_now = False, QRectF()
+        self.hit = Hit(dock.parentWidget(), self)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
         self.now, self.was = None, None
         self.changed = 0.0
         self.angle, self.last, self.net = 0.0, time.monotonic(), 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(40)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         dock.installEventFilter(self)
         self.place()
@@ -71,6 +105,12 @@ class LivingEdge(QWidget):
                 fresh[0], fresh[1], "в интернете" if fresh[4] else ""))))
 
     def tick(self):
+        if not self.rect_now.isEmpty():
+            spot = self.rect_now.translated(self.x(), self.y()).toRect().adjusted(-3, -3, 3, 3)
+            if self.hit.geometry() != spot:
+                self.hit.setGeometry(spot)
+            self.hit.setVisible(self.isVisible())
+            self.hit.raise_()
         stamp = time.monotonic()
         gap, self.last = min(.2, stamp - self.last), stamp
         self.refresh()
@@ -142,10 +182,23 @@ class LivingEdge(QWidget):
         p.drawPixmap(QRectF(x, y, wide, high), pix, QRectF(pix.rect()))
         p.setOpacity(1.0)
 
-    def plate(self, p, rect):
+    def plate(self, p, rect, outline=False):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["bg"]))
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        if outline:   # тонкий контур: плашка читается как кнопка
+            busy = bool(self.now and self.now[3])
+            line = QColor(T["ac"] if self.hot and not busy else T["fg"])
+            line.setAlphaF(.9 if self.hot and not busy else .2)
+            p.setPen(QPen(line, 1))
+            p.setBrush(Qt.NoBrush)
+            edge = rect.adjusted(.5, .5, -.5, -.5)
+            p.drawRoundedRect(edge, edge.height() / 2, edge.height() / 2)
+            if self.hot and not busy:
+                glow = QColor(T["ac"])
+                glow.setAlphaF(.14)
+                p.setPen(QPen(glow, 3))
+                p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), rect.height() / 2 + 1, rect.height() / 2 + 1)
 
     def label(self, p):
         t = min(1.0, (time.monotonic() - self.changed) / MORPH)
@@ -157,8 +210,15 @@ class LivingEdge(QWidget):
             before = old.width() / old.devicePixelRatio()
             wide = before + (wide - before) * ease
         main = self.colour(self.now[2])
-        plate = QRectF(SIDE + 24, TOP - 11, wide + 31, 22)
-        self.plate(p, plate)
+        # тихий чип внутри поля, слева в ряду режимов: без рамки, при наведении — акцентный
+        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, wide + 46, 24)
+        busy = bool(self.now[3])
+        fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
+        fill.setAlphaF(.12 if self.hot and not busy else .06)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(plate, 12, 12)
+        self.rect_now = plate
         centre = QPointF(plate.x() + 12, plate.center().y())
         p.setPen(Qt.NoPen)
         p.setBrush(tinted(main))
@@ -170,13 +230,21 @@ class LivingEdge(QWidget):
                       round(self.angle * 2 * 16), 110 * 16)
         p.save()
         p.setClipRect(plate)
-        x, y = plate.x() + 22, plate.y() + 1
+        x, y = plate.x() + 22, plate.y() + 2
+        dim = .55 if busy else 1.0   # занята: тускнеет только текст, точка остаётся яркой
         if old is not None:
-            self.blurred(p, old, x, y - 10 * ease, ease, 1 - ease)
-        self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease)
+            self.blurred(p, old, x, y - 10 * ease, ease, (1 - ease) * dim)
+        self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease * dim)
         p.restore()
+        if not busy:   # стрелка выбора: нажимать можно
+            line = QColor(T["ac"] if self.hot else T["fg"])
+            line.setAlphaF(.9 if self.hot else .55)
+            p.setPen(QPen(line, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            mid = QPointF(plate.right() - 14, plate.center().y() - 1)
+            p.drawPolyline([mid + QPointF(-3, -1.5), mid + QPointF(0, 1.5), mid + QPointF(3, -1.5)])
         if self.net > .02:
-            self.online(p, plate.right() + 6)
+            self.online(p, SIDE + 24)
 
     def online(self, p, left):
         text = "В интернете"

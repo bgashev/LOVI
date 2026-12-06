@@ -50,6 +50,8 @@ from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
 from . import prefs
 from .llm import store as llm_store
+from . import shadow
+from .llm import catalog as llm_catalog, media as llm_media
 from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
@@ -3549,7 +3551,7 @@ class Window(QWidget):
 
         page = sheet.add_page("AI Модели")
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
-                                            self.forget_llm_model)
+                                            self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
         page.addWidget(self.models_page)
 
@@ -3617,6 +3619,17 @@ class Window(QWidget):
             if page:
                 page.models = llm_store.Store(folder)
                 page.sync()
+
+    def llm_loading(self):
+        """Что LOVI AI качает сейчас: (ключ, имя, вес, доля, этап, как остановить) или None."""
+        page = self.llm_page()
+        if not page or not page.loading or not page.work.running:
+            return None
+        model = llm_catalog.find(page.loading) or llm_media.find(page.loading)
+        if not model:
+            return None
+        return (page.loading, model["name"], int(model["gb"] * (1 << 30)),
+                float(page.work.share), page.stage, page.work.cancel)
 
     def confirm_in_settings(self, heading, lines, yes):
         prefs.Confirm(self.sheet, heading, lines, yes)
@@ -4364,6 +4377,7 @@ def run():
         lock = clip.claim()
     app.lock = lock
     window = Window()
+    shadow.attach(window)   # лёгкая тень вокруг окна
     window.ensure_server()
     stats.track("launch")
     stats.track("app.dark" if window.dark_now() else "app.light")

@@ -120,7 +120,8 @@ class Swarm(QWidget):
         self.setFixedSize(round(240 * zoom), round(210 * zoom))
         self.cloud = Cloud(600)
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
 
     def showEvent(self, _):

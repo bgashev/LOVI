@@ -11,7 +11,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QTextBlockFormat, QTextCharFormat, QTextCursor,
                            QTextDocument,
                            QTextLength, QTextTable)
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -19,12 +19,12 @@ from shiboken6 import isValid
 from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import FullPage
+from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear
+from . import ears, hear, shape3d, shapecard, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -79,7 +79,7 @@ ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|ко�
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
-         ("voice", "Голос"), ("music", "Музыка"))
+         ("voice", "Голос"), ("music", "Музыка"), ("shape", "3D"))
 ASKS = (
     # «напиши песню» — это про текст, поэтому сюда не входит
     ("music", r"((сгенерируй|создай|сделай) (песню|трек|музыку|мелодию|бит|джингл|минус(овку)?)|"
@@ -469,6 +469,13 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "shape":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = shapecard.ShapeCard(made)
+                box.addWidget(self.card)
+                page.listen_shape(self, made)
             elif made["kind"] == "erase":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -677,6 +684,8 @@ class LlmPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
+        self.back_btn.hide()   # в LOVI AI нет ни «Назад», ни «Разделы»
+        self.nav_btn.hide()
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
@@ -797,8 +806,11 @@ class LlmPage(FullPage):
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
+        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
+                                    self.toggle_think)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
+        top.addWidget(self.think_btn, 0, Qt.AlignBottom)   # «Думать» — в одном ряду с микрофоном
         self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
@@ -819,6 +831,7 @@ class LlmPage(FullPage):
 
         self.chip = lens.Chip(lambda: self.open_models("text"))
         self.chip.setParent(self.stack)
+        self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         self.rail = lens.Glass(27, self.stack)
         rail = QVBoxLayout(self.rail)
@@ -826,28 +839,30 @@ class LlmPage(FullPage):
         rail.setSpacing(8)
         rail.addWidget(lens.Round("plus", "Новый разговор", self.new_chat))
         self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
-        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
-                                    self.toggle_think)
         self.models_btn = lens.Round("models", "Модели",
                                      lambda: self.open_models(self.mode_kind()))
-        for item in (self.history_btn, self.think_btn, self.models_btn):
+        for item in (self.history_btn, self.models_btn):
             rail.addWidget(item)
-        self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
+        self.rail.setFixedSize(54, 8 * 2 + 38 * 3 + 8 * 2)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
                                     self.rename_chat, self.pin_chat, self.unload_btn)
         self.toast = history.Toast(self.stack)
         self.drawer.hide()
+        self.drawer_fade = QGraphicsOpacityEffect(self.drawer)   # панель тает вместе с ходом
+        self.drawer_fade.setOpacity(0.0)
+        self.drawer.setGraphicsEffect(self.drawer_fade)
         self.drawer_share = 0.0
         self.drawer_move = QVariantAnimation(self)
         self.drawer_move.setDuration(380)
-        self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
+        self.drawer_move.setEasingCurve(QEasingCurve.InOutCubic)
         self.drawer_move.valueChanged.connect(self.drawer_step)
 
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
-        self.edge_line = LivingEdge(self.dock, self.edge_state)
+        self.edge_line = LivingEdge(self.dock, self.edge_state,
+                                    lambda: self.open_models(self.mode_kind()))
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -858,6 +873,9 @@ class LlmPage(FullPage):
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
         self.ears.finished.connect(self.heard)
         self.fetching = Work(self)
+        self.shaping = Work(self)   # 3D-объект собирается в фоне
+        self.shaping.progress.connect(lambda share, caption: self.shape_step(share, caption))
+        self.shaping.finished.connect(self.shape_done)
         self.watch = Work(self)  # проверка списка и серверов, четыре раза в сутки
         self.watch.finished.connect(self.checked_models)
         self.rounds = QTimer(self)
@@ -865,8 +883,7 @@ class LlmPage(FullPage):
         self.rounds.timeout.connect(lambda: self.check_models())
         self.rounds.start()
         QTimer.singleShot(45000, self, lambda: self.check_models())
-        self.fetching.progress.connect(lambda share, caption: self.status_line.setText(
-            f"{caption} · {share:.0%} · микрофон — пауза"))
+        self.fetching.progress.connect(self.fetch_progress)
         self.fetching.finished.connect(self.fetched)
         self.forget_ears = QTimer(self)  # модель речи держим в памяти ещё три минуты
         self.forget_ears.setSingleShot(True)
@@ -882,7 +899,7 @@ class LlmPage(FullPage):
         side = history.WIDE
         # в узком окне панель ложится поверх разговора: иначе поле ввода налезло бы на неё
         beside = wide - 66 - side - 12 - 8 >= max(460, self.center.minimumSizeHint().width())
-        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, side, high - 12)
+        self.drawer.setGeometry(int(66 - 34 * (1 - share)), 6, side, high - 12)
         self.drawer.solid = not beside
         self.drawer.over = not beside
         push = side + 8 if beside else 0
@@ -894,7 +911,7 @@ class LlmPage(FullPage):
             self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
         badge = self.persona.badge if getattr(self, "persona", None) else None
         extra = badge.width() + 8 if badge and not badge.isHidden() else 0
-        start = x + (column - self.chip.width() - extra) // 2
+        start = x + (column - extra) // 2
         if extra:
             badge.move(start, 0)
         self.chip.move(start + extra, 0)
@@ -902,7 +919,10 @@ class LlmPage(FullPage):
 
     def drawer_step(self, share):
         self.drawer_share = share
-        self.drawer.setVisible(share > .01)
+        # тает быстрее, чем едет: на ходу не видно, как она наезжает на соседние элементы
+        self.drawer_fade.setOpacity(max(0.0, min(1.0, (share - .1) / .9)) ** 3)
+        self.drawer_fade.setEnabled(share < .999)   # открытая панель рисуется напрямую
+        self.drawer.setVisible(share > .002)
         self.place_parts()
 
     def toggle_history(self):
@@ -947,7 +967,7 @@ class LlmPage(FullPage):
         kind = self.mode_kind()
         name = self.model_name(self.chosen(kind))
         if not name or not self.models.path(self.chosen(kind)):
-            return "Модель не скачана", "", kind, False, False
+            return "Нет модели", "", kind, False, False
         return name, "", kind, False, False
 
     def mode_kind(self):
@@ -985,17 +1005,6 @@ class LlmPage(FullPage):
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)
         column.addWidget(note)
-        ideas = QHBoxLayout()
-        ideas.setSpacing(8)
-        ideas.addStretch()
-        for name, mode, words in (("Придумай слоган", "text", "Придумай три слогана для "),
-                                  ("Нарисуй афишу", "image", "Афиша в стиле 90-х: "),
-                                  ("Озвучь ролик", "voice", "")):
-            ideas.addWidget(button(name, "idea",
-                                   lambda mode=mode, words=words: self.use_idea(mode, words)))
-        ideas.addStretch()
-        column.addSpacing(8)
-        column.addLayout(ideas)
         column.addStretch()
         return card
 
@@ -1054,7 +1063,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def layout_page(self, area):
-        self.head_edge = self.nav_btn.x() - 8
+        self.head_edge = self.width() - SIDE
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
@@ -1809,19 +1818,31 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("Дочитываю…")
             return self.ears.stop()
         if self.fetching.running:
-            return self.fetching.cancel()
+            return
         if self.ears.busy:
             return
         if not self.models.path(hear.KEY):
-            answer = QMessageBox.question(
-                self.window(), "LOVI AI",
-                f"Для диктовки нужна модель распознавания речи: русский, казахский, английский.\n"
-                f"Скачать один раз, около {hear.SIZE}? Дальше всё работает без интернета.")
-            if answer != QMessageBox.Yes:
-                return
-            return self.fetching.start(
-                lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
+            return self.ask_speech()
         ears.allowed(self, self.start_listening)
+
+    def ask_speech(self):
+        """Окно «скачать модель речи»: карточка по центру; ход виден и на кольце микрофона."""
+        old = getattr(self, "speech_ask", None)
+        if old is not None and isValid(old):
+            old.show()
+            return old.raise_()
+        ask = speechask.SpeechAsk(self)
+        self.speech_ask = ask
+
+        def accept():
+            ask.start()
+            self.mic_btn.progress(0)
+            self.mic_btn.setEnabled(False)
+            self.fetching.start(
+                lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
+
+        ask.accepted.connect(accept)
+        ask.cancelled.connect(self.fetching.cancel)
 
     def start_listening(self, granted):
         self.reader.stop()
@@ -1837,7 +1858,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def hearing(self, on):
         self.mic_btn.set(on=on)
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
-        self.chip.setVisible(not on)
         self.persona.refresh()
         if on:
             self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
@@ -1866,7 +1886,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("")
         self.forget_ears.start()
 
+    def fetch_progress(self, share, caption):
+        self.mic_btn.progress(share)   # кольцо по контуру микрофона, пока он недоступен
+        ask = getattr(self, "speech_ask", None)
+        if ask is not None and isValid(ask):
+            ask.progress(share)
+        self.mic_btn.setEnabled(False)
+        self.status_line.setText(f"{caption} · {share:.0%}")
+
     def fetched(self, _result, error, stopped):
+        self.mic_btn.progress(None)
+        self.mic_btn.setEnabled(True)
+        ask = getattr(self, "speech_ask", None)
+        if ask is not None and isValid(ask):
+            ask.finish(error)
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def hideEvent(self, event):
@@ -1897,6 +1930,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reader.stop()
         self.persona.noting.cancel()  # новое сообщение важнее разбора старого
         self.rewind(question)
+        if question.lower().startswith("/3d"):
+            return self.make_shape(question[3:].strip())
+        if self.mode == "shape" and question:
+            return self.make_shape(question)
         if not files and self.persona.take(question):
             return
         if self.mode in ("auto", "text") and self.wants_words(question, files):
@@ -2608,6 +2645,107 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 "info": info, "out": out}
         self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
 
+    # --- 3D-объекты ------------------------------------------------------------------
+    def make_shape(self, prompt):
+        """«/3d описание»: плашка «Рой» собирает объект, потом его можно открыть и сохранить."""
+        if self.reply.running or self.shaping.running:
+            return self.box.say("Дождись конца текущей работы")
+        self.panel.hide()
+        prompt = prompt or "узел"
+        plan = self.shape_plan(prompt)
+        if plan is None:
+            return
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = "3D: " + prompt[:50]
+        shown = "/3d " + prompt
+        self.chat["messages"].append({"role": "user", "content": shown, "shown": shown})
+        self.place(Message("user", shown))
+        self.input.clear()
+        made = {"kind": "shape", "prompt": prompt, "state": "run"}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(3D-объект: {prompt})"})
+        message = Message("assistant", made=made, page=self)
+        self.place(message)
+        self.stick = True
+        self.shaping_card = message.card
+        message.card.progress(0.0, "Читаю описание")
+        self.shaping.start(lambda progress, cancelled: shape3d.generate(prompt, progress, cancelled, plan))
+        self.save_chats()
+        self.show_history()
+
+    def shape_plan(self, prompt):
+        """Чем делать объект: настоящим движком (картинка → 3D) или пробным. None — не делать."""
+        problem = triposg.supported()
+        if problem:
+            self.box.say(problem + " Пока делаю пробный объект.")
+            return {}
+        picture = next((f for f in self.paths + self.loose
+                        if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))), "")
+        model = self.picked["image"]
+        if not picture and not (model and self.models.path(model)):
+            self.box.say("Для 3D по описанию нужна модель картинок (вкладка «Картинки») — или "
+                         "приложи картинку предмета, и я сделаю по ней.")
+            return None
+        install = not triposg.ready()
+        if install:
+            answer = QMessageBox.question(
+                self.window(), "LOVI AI",
+                f"Для 3D нужен движок TripoSG: {triposg.SIZE_TEXT}. Скачать один раз? Всё ставится "
+                "в отдельную папку программы и стирается одним нажатием.")
+            if answer != QMessageBox.Yes:
+                return None
+        models = self.models
+        shape = "1:1"
+
+        def make_image(progress, cancelled):
+            out = str(shape3d.folder() / f"образец {time.strftime('%H%M%S')}.png")
+            self.server.cool()
+            self.server.stop()
+            return media.make_picture(models, model, prompt + ", single object, centered, plain "
+                                      "white background, studio light", shape, out, "", progress,
+                                      cancelled)
+
+        return {"real": True, "install": install, "image": str(picture) or None,
+                "make_image": make_image}
+
+    def shape_step(self, share, caption):
+        card = getattr(self, "shaping_card", None)
+        if card is not None and isValid(card):
+            card.progress(share, caption)
+
+    def shape_done(self, path, error, stopped):
+        card = getattr(self, "shaping_card", None)
+        if card is None or not isValid(card):
+            return
+        if path:
+            card.finish(path)
+        else:
+            card.stopped("" if stopped else error)
+        self.save_chats()
+
+    def listen_shape(self, message, made):
+        card = message.card
+        card.cancel.connect(self.shaping.cancel)
+        card.opened.connect(lambda: self.open_shape(made))
+        card.saved.connect(lambda: self.open_shape(made, save=True))
+
+    def open_shape(self, made, save=False):
+        path = made.get("file", "")
+        try:
+            mesh = shape3d.mesh3d.load(path).centred(1.0)
+        except (OSError, ValueError, KeyError):
+            return self.box.say("Файл объекта не открылся: возможно, его удалили")
+        old = getattr(self, "viewer", None)
+        if old is not None and isValid(old):
+            old.close()
+        self.viewer = viewer3d.Viewer(mesh, made.get("prompt", "3D-объект").capitalize(),
+                                      path, self.window())
+        self.viewer.show()
+        if save:
+            QTimer.singleShot(200, self.viewer.export)
+
     def listen_erase(self, message, made):
         message.card.chosen.connect(lambda mask: self.erased(message, made, mask))
 
@@ -2649,6 +2787,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def listen_hint(self, message, made):
         message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
+        message.card.stop.connect(self.work.cancel)
 
     def hint_picked(self, message, made, key):
         if self.reply.running:

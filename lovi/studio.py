@@ -160,7 +160,8 @@ class FullPage(toolbox.Page):
         self.update()
 
     def arrange(self):
-        self.back_btn.setGeometry(SIDE, TOP + 4, 44, 44)
+        if not self.back_btn.isHidden():
+            self.back_btn.setGeometry(SIDE, TOP + 4, 44, 44)
         x = self.width() - SIDE
         for item in [self.nav_btn, *reversed(self.actions)]:
             if item.isHidden():
@@ -187,7 +188,7 @@ class FullPage(toolbox.Page):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(QColor(T["fg"]))
-        left = SIDE + 58
+        left = SIDE + (0 if self.back_btn.isHidden() else 58)
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         named = draw_name(p, QRectF(left, TOP + 4, wide, 26), self.heading_text(), 19)
         if self.key == "llm":  # фирменная точка после «AI», без анимации

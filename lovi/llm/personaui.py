@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout,
                                QWidget)
 
@@ -16,7 +16,7 @@ from ..parts import font
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import hear, lens, media, orbs, parts, persona, slash, voicedock, voices
+from . import hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -940,7 +940,8 @@ class Wizard(Panel):
 
 
 class MemoryPanel(Panel):
-    tab = "about"  # или "commands"
+    tab = "about"  # или "meet", "import", "commands"
+    flash = ""
 
     def build(self):
         memory = self.host.memory
@@ -948,9 +949,18 @@ class MemoryPanel(Panel):
         self.title.setText("Память")
         column.addLayout(row_of(*(pick(name, self.tab == key, lambda key=key: self.show_tab(key))
                                   for key, name in (("about", "Обо мне"),
+                                                    ("meet", "Познакомиться"),
+                                                    ("import", "Импортировать"),
                                                     ("commands", "Команды")))))
         if self.tab == "commands":
             return self.commands(column)
+        if self.tab == "meet":
+            return self.meeting(column)
+        if self.tab == "import":
+            return self.importing(column)
+        if self.flash:
+            column.addWidget(label(self.flash, "plain", True))
+            self.flash = ""
         column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
                                "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
                                "«я люблю…», «у меня есть…», по слову «запомни», а если включено — модель "
@@ -984,6 +994,85 @@ class MemoryPanel(Panel):
 
     def show_tab(self, key):
         self.tab = key
+        self.build()
+
+    def meeting(self, column):
+        """Познакомиться: те же вопросы, что и у персоны, на выбор — созвоном, голосом, текстом."""
+        column.addWidget(label("Познакомимся?", "title"))
+        column.addWidget(label("LOVI AI задаст около 30 вопросов — открытых и закрытых, и "
+                               "запомнит главное о тебе. Можно сказать «пропусти», «назад» или "
+                               "«хватит».", "plain", True))
+        if not self.host.book.active:
+            column.addWidget(label("Сначала выбери персону в списке слева: вопросы задаёт она.",
+                                   "muted", True))
+        for way, title, note in (
+                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "Текстом", "Обычная переписка.")):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            words_ = QVBoxLayout()
+            words_.setSpacing(1)
+            words_.addWidget(label(title, "plain"))
+            words_.addWidget(label(note, "muted", True))
+            row.addLayout(words_, 1)
+            start = lens.capsule("Начать", "go" if way == "call" else "soft",
+                                 lambda way=way: self.start_meeting(way))
+            start.setEnabled(bool(self.host.book.active))
+            row.addWidget(start)
+            column.addSpacing(6)
+            column.addLayout(row)
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
+
+    def start_meeting(self, way):
+        self.dismiss()
+        self.host.meet(way)
+
+    def importing(self, column):
+        """Импортировать: запрос для другой нейросети и поле для её ответа."""
+        column.addWidget(label("Перенеси память из другой нейросети", "title"))
+        column.addWidget(label("1. Скопируй запрос и отправь его там, где тебя уже знают: "
+                               "ChatGPT, Gemini, Claude или другой.\n2. Скопируй её ответ целиком "
+                               "и вставь ниже.\n3. Нажми «Добавить в память». Повторы и пароли "
+                               "пропускаются, а всё добавленное можно поправить на вкладке "
+                               "«Обо мне».", "plain", True))
+        ask = QPlainTextEdit(memport.PROMPT)
+        ask.setObjectName("field")
+        ask.setReadOnly(True)
+        ask.setFixedHeight(120)
+        ask.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        column.addWidget(ask)
+        self.copied = label("", "muted", True)
+        row = QHBoxLayout()
+        row.addWidget(lens.capsule("Скопировать запрос", "soft", self.copy_prompt))
+        row.addWidget(self.copied, 1)
+        column.addLayout(row)
+        column.addWidget(label("ОТВЕТ ДРУГОЙ НЕЙРОСЕТИ"))
+        self.reply_box = QPlainTextEdit()
+        self.reply_box.setObjectName("field")
+        self.reply_box.setPlaceholderText("Вставь сюда ответ (Ctrl+V)")
+        self.reply_box.setFixedHeight(150)
+        self.reply_box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        column.addWidget(self.reply_box)
+        self.imported = label("", "muted", True)
+        column.addWidget(self.imported)
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Добавить в память", "go", self.take_import))
+
+    def copy_prompt(self):
+        QApplication.clipboard().setText(memport.PROMPT)
+        self.copied.setText("Скопировано ✓")
+
+    def take_import(self):
+        text = self.reply_box.toPlainText()
+        if not memport.parse(text):
+            return self.imported.setText("Не нашёл в ответе ни одного факта. Вставь ответ "
+                                         "нейросети целиком.")
+        added, skipped = memport.apply(self.host.memory, text)
+        self.flash = f"Добавил {added}" + (f", пропустил {skipped} (повторы и личные данные)"
+                                            if skipped else "") + "."
+        self.tab = "about"
         self.build()
 
     def commands(self, column):

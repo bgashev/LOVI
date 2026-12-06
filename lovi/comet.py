@@ -137,7 +137,8 @@ class Shine(QWidget):
         self.picture = QPixmap()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.timer = QTimer(self)
-        self.timer.setInterval(33)
+        self.timer.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.step)
         label.installEventFilter(self)
         self.hide()

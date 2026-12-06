@@ -155,7 +155,8 @@ class PassGate(QWidget):
         self.resend_btn, self.resend_at = None, 0.0
         self.pin, self.title = None, None  # место роя перед перелётом; крупный вопрос
         self.clock = QTimer(self)  # волны и рой
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         self.setStyleSheet(style())
         self.offline = None
