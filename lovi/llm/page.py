@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear
+from . import ears, hear, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -799,8 +799,11 @@ class LlmPage(FullPage):
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
+        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
+                                    self.toggle_think)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
+        top.addWidget(self.think_btn, 0, Qt.AlignBottom)   # «Думать» — в одном ряду с микрофоном
         self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
@@ -828,13 +831,11 @@ class LlmPage(FullPage):
         rail.setSpacing(8)
         rail.addWidget(lens.Round("plus", "Новый разговор", self.new_chat))
         self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
-        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
-                                    self.toggle_think)
         self.models_btn = lens.Round("models", "Модели",
                                      lambda: self.open_models(self.mode_kind()))
-        for item in (self.history_btn, self.think_btn, self.models_btn):
+        for item in (self.history_btn, self.models_btn):
             rail.addWidget(item)
-        self.rail.setFixedSize(54, 8 * 2 + 38 * 4 + 8 * 3)
+        self.rail.setFixedSize(54, 8 * 2 + 38 * 3 + 8 * 2)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
@@ -1814,17 +1815,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.ears.busy:
             return
         if not self.models.path(hear.KEY):
-            answer = QMessageBox.question(
-                self.window(), "LOVI AI",
-                f"Для диктовки нужна модель распознавания речи: русский, казахский, английский.\n"
-                f"Скачать один раз, около {hear.SIZE}? Дальше всё работает без интернета.")
-            if answer != QMessageBox.Yes:
-                return
+            return self.ask_speech()
+        ears.allowed(self, self.start_listening)
+
+    def ask_speech(self):
+        """Окно «скачать модель речи»: карточка по центру; ход виден и на кольце микрофона."""
+        old = getattr(self, "speech_ask", None)
+        if old is not None and isValid(old):
+            old.show()
+            return old.raise_()
+        ask = speechask.SpeechAsk(self)
+        self.speech_ask = ask
+
+        def accept():
+            ask.start()
             self.mic_btn.progress(0)
             self.mic_btn.setEnabled(False)
-            return self.fetching.start(
+            self.fetching.start(
                 lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
-        ears.allowed(self, self.start_listening)
+
+        ask.accepted.connect(accept)
+        ask.cancelled.connect(self.fetching.cancel)
 
     def start_listening(self, granted):
         self.reader.stop()
@@ -1871,12 +1882,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def fetch_progress(self, share, caption):
         self.mic_btn.progress(share)   # кольцо по контуру микрофона, пока он недоступен
+        ask = getattr(self, "speech_ask", None)
+        if ask is not None and isValid(ask):
+            ask.progress(share)
         self.mic_btn.setEnabled(False)
         self.status_line.setText(f"{caption} · {share:.0%}")
 
     def fetched(self, _result, error, stopped):
         self.mic_btn.progress(None)
         self.mic_btn.setEnabled(True)
+        ask = getattr(self, "speech_ask", None)
+        if ask is not None and isValid(ask):
+            ask.finish(error)
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def hideEvent(self, event):

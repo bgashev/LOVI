@@ -46,10 +46,32 @@ def css(colour):
 
 
 def slab(p, rect, radius, fill=None):
-    base, edge = glass()
-    p.setPen(QPen(edge, 1))
-    p.setBrush(fill or base)
-    p.drawRoundedRect(QRectF(rect).adjusted(.5, .5, -.5, -.5), radius, radius)
+    """«Молочное стекло»: плотная светлая заливка, блик по диагонали, двойная кромка и мягкая
+    тень у нижнего края — вместо плоской полупрозрачной плашки."""
+    night = dark()
+    box = QRectF(rect).adjusted(.5, .5, -.5, -.5)
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(fill or (QColor(40, 35, 32, 150) if night else QColor(255, 251, 247, 158)))
+    p.drawRoundedRect(box, radius, radius)
+    if fill is None:
+        shade = QLinearGradient(box.bottomLeft(), box.topLeft())   # внутренняя тень снизу
+        shade.setColorAt(0, QColor(0, 0, 0, 46 if night else 20))
+        shade.setColorAt(.32, QColor(0, 0, 0, 0))
+        p.setBrush(shade)
+        p.drawRoundedRect(box, radius, radius)
+        shine = QLinearGradient(box.topLeft(), QPointF(box.left() + box.width() * .55,
+                                                       box.top() + box.height() * 1.1))
+        shine.setColorAt(0, QColor(255, 255, 255, 52 if night else 128))   # блик по диагонали
+        shine.setColorAt(.4, QColor(255, 255, 255, 0))
+        p.setBrush(shine)
+        p.drawRoundedRect(box, radius, radius)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 40 if night else 215), 1))
+    p.drawRoundedRect(box, radius, radius)
+    p.setPen(QPen(QColor(255, 255, 255, 14 if night else 70), 1))   # вторая, внутренняя кромка
+    p.drawRoundedRect(box.adjusted(1.2, 1.2, -1.2, -1.2), max(1, radius - 1.2), max(1, radius - 1.2))
+    p.restore()
     matte(p, rect, radius)
 
 
@@ -261,6 +283,10 @@ class Round(QAbstractButton):
             p.drawEllipse(box)
             ink = QColor("#ffffff")
         elif self.on:
+            if self.icon_name == "think":   # включённый режим светится акцентным ореолом
+                p.setBrush(tint("ac", .24))
+                p.drawEllipse(box)
+                box = box.adjusted(3.5, 3.5, -3.5, -3.5)
             p.setBrush(QColor(T["fg"]))
             p.drawEllipse(box)
             ink = QColor(T["bg"])
@@ -449,13 +475,13 @@ class Pills(QWidget):
     picked = Signal(str)
     ROOM = 14  # поле по бокам: подсветка с разгона заезжает за крайнюю кнопку
 
-    def __init__(self, items, current, icons=True, ink=False, bare=False):
+    def __init__(self, items, current, icons=True, ink=False, bare=False, frost=False):
         """items — [(ключ, подпись)]; значок берётся по ключу.
         ink — без дорожки: выбранный лежит в чернильной капсуле.
         bare — только значки, подпись всплывает подсказкой."""
         super().__init__()
         self.items, self.current, self.icons, self.ink = list(items), current, icons, ink
-        self.bare = bare
+        self.bare, self.frost = bare, frost   # frost — стеклянная капсула с тёмным бегунком
         self.spot = None      # где сейчас подсветка
         self.hover = -1
         self.setMouseTracking(True)
@@ -545,7 +571,23 @@ class Pills(QWidget):
         whole = self.rect_of(self.items[0][0]).united(self.rect_of(self.items[-1][0]))
         # дальний прыжок: у края подсветка чуть сжимается, а не обрезается
         runner = spot.intersected(QRectF(self.rect()))
-        if self.ink:
+        if self.frost:
+            track = whole.adjusted(-5, 1, 5, -1)
+            round_ = track.height() / 2
+            p.setPen(QPen(QColor(255, 255, 255, 26 if dark() else 150), 1))
+            p.setBrush(QColor(255, 255, 255, 18 if dark() else 105))
+            p.drawRoundedRect(track, round_, round_)
+            line = QColor(255, 255, 255, 40 if dark() else 210)   # блик по верхней кромке
+            p.setPen(QPen(line, 1))
+            p.drawLine(QPointF(track.left() + round_, track.top() + 1.5),
+                       QPointF(track.right() - round_, track.top() + 1.5))
+            runner = runner.adjusted(0, 3, 0, -3)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 36))
+            p.drawRoundedRect(runner.translated(0, 1.5), runner.height() / 2, runner.height() / 2)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(runner, runner.height() / 2, runner.height() / 2)
+        elif self.ink:
             runner = runner.adjusted(0, 0, 0, -2)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(29, 27, 24, 34))  # мягкая тень
@@ -561,8 +603,8 @@ class Pills(QWidget):
             # цвет подписи меняется по мере того, как подсветка наезжает на неё
             cover = max(0.0, min(box.right(), spot.right()) - max(box.left(), spot.left()))
             share = min(1.0, cover / max(1.0, box.width()))
-            idle = QColor(T["fg"] if index == self.hover else T["mu"])
-            over = QColor(T["bg" if self.ink else "fg"])
+            idle = QColor(T["fg"] if index == self.hover or self.frost else T["mu"])
+            over = QColor(T["bg" if self.ink or self.frost else "fg"])
             ink = QColor.fromRgbF(*(a + (b - a) * share for a, b in
                                     zip(idle.getRgbF()[:3], over.getRgbF()[:3])))
             p.setPen(ink)
@@ -968,7 +1010,7 @@ class ModelSheet(QWidget):
         title.setFixedWidth(110)
         head.addWidget(title)
         head.addStretch()
-        self.tabs = Pills(KIND_TITLES.items(), "text", icons=False)
+        self.tabs = Pills(KIND_TITLES.items(), "text", icons=False, frost=True)
         self.tabs.picked.connect(self.page.open_models)
         head.addWidget(self.tabs)
         head.addStretch()
