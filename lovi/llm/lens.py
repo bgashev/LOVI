@@ -574,7 +574,7 @@ class Pills(QWidget):
         if self.frost:
             track = whole.adjusted(-5, 1, 5, -1)
             round_ = track.height() / 2
-            p.setPen(QPen(QColor(255, 255, 255, 26 if dark() else 150), 1))
+            p.setPen(QPen(tint("fg", .30 if dark() else .20), 1))   # заметный контур
             p.setBrush(QColor(255, 255, 255, 18 if dark() else 105))
             p.drawRoundedRect(track, round_, round_)
             line = QColor(255, 255, 255, 40 if dark() else 210)   # блик по верхней кромке

@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, speechask
+from . import ears, hear, shape3d, shapecard, speechask, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -469,6 +469,13 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "shape":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = shapecard.ShapeCard(made)
+                box.addWidget(self.card)
+                page.listen_shape(self, made)
             elif made["kind"] == "erase":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -861,6 +868,9 @@ class LlmPage(FullPage):
         self.ears.ready.connect(lambda: setattr(self.sky, "note", "Слушаю…"))
         self.ears.finished.connect(self.heard)
         self.fetching = Work(self)
+        self.shaping = Work(self)   # 3D-объект собирается в фоне
+        self.shaping.progress.connect(lambda share, caption: self.shape_step(share, caption))
+        self.shaping.finished.connect(self.shape_done)
         self.watch = Work(self)  # проверка списка и серверов, четыре раза в сутки
         self.watch.finished.connect(self.checked_models)
         self.rounds = QTimer(self)
@@ -1924,6 +1934,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reader.stop()
         self.persona.noting.cancel()  # новое сообщение важнее разбора старого
         self.rewind(question)
+        if question.lower().startswith("/3d"):
+            return self.make_shape(question[3:].strip())
         if not files and self.persona.take(question):
             return
         if self.mode in ("auto", "text") and self.wants_words(question, files):
@@ -2634,6 +2646,69 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         made = {"kind": "notes", "step": "result", "pick": pick, "src": path, "files": [path],
                 "info": info, "out": out}
         self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
+
+    # --- 3D-объекты ------------------------------------------------------------------
+    def make_shape(self, prompt):
+        """«/3d описание»: плашка «Рой» собирает объект, потом его можно открыть и сохранить."""
+        if self.reply.running or self.shaping.running:
+            return self.box.say("Дождись конца текущей работы")
+        self.panel.hide()
+        prompt = prompt or "узел"
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = "3D: " + prompt[:50]
+        shown = "/3d " + prompt
+        self.chat["messages"].append({"role": "user", "content": shown, "shown": shown})
+        self.place(Message("user", shown))
+        self.input.clear()
+        made = {"kind": "shape", "prompt": prompt, "state": "run"}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(3D-объект: {prompt})"})
+        message = Message("assistant", made=made, page=self)
+        self.place(message)
+        self.stick = True
+        self.shaping_card = message.card
+        message.card.progress(0.0, "Читаю описание")
+        self.shaping.start(lambda progress, cancelled: shape3d.generate(prompt, progress, cancelled))
+        self.save_chats()
+        self.show_history()
+
+    def shape_step(self, share, caption):
+        card = getattr(self, "shaping_card", None)
+        if card is not None and isValid(card):
+            card.progress(share, caption)
+
+    def shape_done(self, path, error, stopped):
+        card = getattr(self, "shaping_card", None)
+        if card is None or not isValid(card):
+            return
+        if path:
+            card.finish(path)
+        else:
+            card.stopped("" if stopped else error)
+        self.save_chats()
+
+    def listen_shape(self, message, made):
+        card = message.card
+        card.cancel.connect(self.shaping.cancel)
+        card.opened.connect(lambda: self.open_shape(made))
+        card.saved.connect(lambda: self.open_shape(made, save=True))
+
+    def open_shape(self, made, save=False):
+        path = made.get("file", "")
+        try:
+            mesh = shape3d.mesh3d.load(path).centred(1.0)
+        except (OSError, ValueError, KeyError):
+            return self.box.say("Файл объекта не открылся: возможно, его удалили")
+        old = getattr(self, "viewer", None)
+        if old is not None and isValid(old):
+            old.close()
+        self.viewer = viewer3d.Viewer(mesh, made.get("prompt", "3D-объект").capitalize(),
+                                      path, self.window())
+        self.viewer.show()
+        if save:
+            QTimer.singleShot(200, self.viewer.export)
 
     def listen_erase(self, message, made):
         message.card.chosen.connect(lambda mask: self.erased(message, made, mask))
