@@ -73,7 +73,7 @@ class Sky(QWidget):
     def field(self):
         wide = min(self.width() - 60.0, 760.0)
         high = QFontMetricsF(self.face()).height() * 1.3
-        tall = min(14 * high + 54, self.height() - 60.0)  # вмещает 14 строк
+        tall = min(15 * high + 54, self.height() - 60.0)  # вмещает 15 строк
         return QRectF((self.width() - wide) / 2, self.height() - 40.0 - tall, wide, tall)
 
     def face(self):
@@ -173,12 +173,14 @@ class Sky(QWidget):
         # слова; верхние строки гаснут
         p.setClipRect(box.adjusted(2, 2, -2, -2))
         p.setFont(self.face())
+        reach_zone = QFontMetricsF(self.face()).height() * 1.3 * 3
         for word in self.words:
             shown = int(word["typed"])
             if shown <= 0:
                 continue
             seen, text = 1.0, word["text"][:shown]
-            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8) / 96))
+            # 13 строк чёткие, 14-я и 15-я уходят в размытие, дальше тают
+            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8) / reach_zone))
             blur = 1 - fade  # верхние строки растворяются в размытии
             at = word["at"]
             colour = mix(LIGHT[1], T["fg"], word["ink"])
