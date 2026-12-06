@@ -764,6 +764,7 @@ class Wizard(Panel):
 
     def closed(self):
         self.host.art.cancel()
+        self.host.stop_sample()
         item = self.item
         blank = persona.fresh()
         if self.new and item and all(item[k] == blank[k] for k in
@@ -798,8 +799,8 @@ class Wizard(Panel):
             column.addLayout(row_of(*chips))
         column.addWidget(label("КАК ГОВОРИТ"))
         waves = Waves(item)
-        waves.felt.connect(lambda mood: self.put("mood", mood))
-        waves.paced.connect(lambda speed: self.put("speed", speed))
+        waves.felt.connect(lambda mood: (self.put("mood", mood), self.host.sample(self.item, later=True)))
+        waves.paced.connect(lambda speed: (self.put("speed", speed), self.host.sample(self.item, later=True)))
         column.addWidget(waves)
 
     def tint(self, hexa):
@@ -813,6 +814,7 @@ class Wizard(Panel):
         for n, chip in self.voice_chips.items():
             chip.setChecked(n == number)
         self.put("voice", number)
+        self.host.sample(self.item, number)
 
     # 2. аватарка
     def avatar_step(self, column, item):
@@ -1431,6 +1433,10 @@ class SummaryPanel(Panel):
 
 
 # --- всё вместе -------------------------------------------------------------------------
+class _Sample(QObject):
+    ready = Signal(int, str)
+
+
 class Host(QObject):
     """Связывает персоны и память со страницей LOVI AI."""
 
@@ -1450,6 +1456,68 @@ class Host(QObject):
         self.summing.finished.connect(self.summed)
         self.wizard = self.recall = self.summary = None
         self.roster = self.badge = self.hero = self.bar = self.notice = None
+
+    # --- образец голоса в мастере ---
+    def sample(self, item, number=None, later=False):
+        """Сказать приветствие выбранным голосом с настроением и темпом персоны."""
+        if item is None:
+            return
+        if later:   # ползунки двигаются часто: говорим, когда отпустили
+            timer = getattr(self, "sample_timer", None)
+            if timer is None:
+                timer = self.sample_timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(lambda: self.sample(self.sample_item))
+            self.sample_item = item
+            return timer.start(550)
+        from . import aloud
+        from .voicer import Voicer
+        page = self.page
+        key = aloud.voice_key(page)
+        if key != "supertonic":
+            if not key:   # голоса LOVI ещё не скачаны
+                page.ask_voice(lambda: self.sample(item, number), only=("supertonic",))
+            return
+        number = item["voice"] if number is None else number
+        self.stop_sample()
+        turn = self.sample_turn = getattr(self, "sample_turn", 0) + 1
+        mood = item.get("mood", voices.MOOD)
+        who = item.get("name") if item.get("name") not in ("", "Новая персона") else None
+        text = voices.tone(voices.pronounce(voices.hello(number, mood, who)), mood)
+        voicer = self.sample_voicer = Voicer(page.models.place(key), number, item.get("speed", 1.0))
+        if not hasattr(self, "sample_bridge"):
+            self.sample_bridge = _Sample(self)
+            self.sample_bridge.ready.connect(self.play_sample)
+
+        def job():
+            try:
+                self.sample_bridge.ready.emit(turn, voicer.say(text))
+            except Exception as error:
+                self.sample_bridge.ready.emit(turn, "!" + str(error))
+
+        import threading
+        threading.Thread(target=job, daemon=True).start()
+
+    def play_sample(self, turn, path):
+        if turn != getattr(self, "sample_turn", 0):
+            return
+        if path.startswith("!"):
+            return self.page.status_line.setText("Голос не получился: " + path[1:90])
+        from PySide6.QtCore import QUrl
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        if getattr(self, "sample_player", None) is None:
+            self.sample_player, self.sample_out = QMediaPlayer(self), QAudioOutput(self)
+            self.sample_player.setAudioOutput(self.sample_out)
+        self.sample_player.setSource(QUrl.fromLocalFile(path))
+        self.sample_player.play()
+
+    def stop_sample(self):
+        self.sample_turn = getattr(self, "sample_turn", 0) + 1
+        if getattr(self, "sample_player", None) is not None:
+            self.sample_player.stop()
+        voicer, self.sample_voicer = getattr(self, "sample_voicer", None), None
+        if voicer:
+            voicer.close()
 
     def build(self):
         """Вызывается, когда поле ввода и боковая панель уже собраны."""
