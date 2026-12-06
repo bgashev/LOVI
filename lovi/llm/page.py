@@ -839,11 +839,8 @@ class LlmPage(FullPage):
         rail.setSpacing(8)
         rail.addWidget(lens.Round("plus", "Новый разговор", self.new_chat))
         self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
-        self.models_btn = lens.Round("models", "Модели",
-                                     lambda: self.open_models(self.mode_kind()))
-        for item in (self.history_btn, self.models_btn):
-            rail.addWidget(item)
-        self.rail.setFixedSize(54, 8 * 2 + 38 * 3 + 8 * 2)
+        rail.addWidget(self.history_btn)   # выбор модели — плашка у поля ввода
+        self.rail.setFixedSize(54, 8 * 2 + 38 * 2 + 8)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,

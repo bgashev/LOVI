@@ -955,6 +955,7 @@ class Window(QWidget):
         full = self.drops.height() >= 44
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
+        self.switch.move((self.width() - self.switch.width()) // 2, 14)   # по центру окна
         self.sync_logins()
 
     def sync_switch(self):
