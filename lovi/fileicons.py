@@ -9,6 +9,8 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
+from . import viewers
+
 # тип значка: подпись и цвет знака
 TYPES = {"video": ("VIDEO", "#7A5CFF"), "music": ("AUDIO", "#FF5C39"), "photo": ("IMAGE", "#2F8CFF"),
          "pdf": ("PDF", "#E5484D"), "cdr": ("CDR", "#6DAA2C"), "archive": ("ZIP", "#F2A93B"),
@@ -16,6 +18,31 @@ TYPES = {"video": ("VIDEO", "#7A5CFF"), "music": ("AUDIO", "#FF5C39"), "photo": 
 TONES = ("dark", "light")
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 AUDIO = (".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma", ".aif", ".aiff")
+
+
+def extension_icons():
+    """Значок на каждое расширение, которое открывает LOVI: знак вида и подпись-расширение."""
+    found = {}
+    for kind, extensions in viewers.KINDS.items():
+        for ext in extensions:
+            if ext != ".ts":  # его в системе не предлагаем: это ещё и код
+                found[ext[1:]] = "music" if ext in AUDIO else {"player": "video"}.get(kind, kind)
+    return found
+
+
+EXT = {}
+
+
+def all_keys():
+    return [*TYPES, *(key for key in EXT if key not in TYPES)]
+
+
+def spec(key):
+    """(знак, подпись, цвет) значка по ключу."""
+    if key in TYPES:
+        return key, *TYPES[key]
+    glyph = EXT[key]
+    return glyph, key.upper(), TYPES[glyph][1]
 
 
 def kind_for(progid_kind):
@@ -73,7 +100,7 @@ def glyph(p, kind, colour, width):
 
 def paint(p, kind, tone, size):
     """Значок в квадрате size × size с началом в (0, 0)."""
-    label, colour = TYPES[kind]
+    kind, label, colour = spec(kind)
     dark, small = tone == "dark", size <= 32
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
@@ -136,7 +163,7 @@ def write_ico(path, kind, tone):
 def write_all(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    for kind in TYPES:
+    for kind in all_keys():
         for tone in TONES:
             write_ico(folder / file_name(kind, tone), kind, tone)
 
@@ -158,8 +185,8 @@ def apply(tone, folder=None, registry=None, notify=None):
         import winreg as registry
     folder = Path(folder or Path(sys.executable).parent / "icons")
     changed = False
-    for progid in ("player", "music", "photo", "pdf", "cdr", "archive", "torrent", "magnet"):
-        icon = folder / file_name(kind_for(progid), tone)
+    for progid in (*EXT, "magnet"):
+        icon = folder / file_name("torrent" if progid == "magnet" else progid, tone)
         if not icon.is_file():
             continue
         key = f"Software\\Classes\\LOVI.{progid}\\DefaultIcon"
@@ -182,3 +209,6 @@ def apply(tone, folder=None, registry=None, notify=None):
             notify = ctypes.windll.shell32.SHChangeNotify
         notify(0x08000000, 0, None, None)  # Проводнику: значки сменились
     return changed
+
+
+EXT.update(extension_icons())

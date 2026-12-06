@@ -99,13 +99,13 @@ def viewer_lines():
                    "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"),
              value("Software\\RegisteredApplications", "LOVI", capabilities, "uninsdeletevalue")]
     for kind in viewers.KINDS:
-        own = [ext for ext in view_extensions(kind) if ext not in fileicons.AUDIO]
-        lines += viewer(capabilities, kind, kind, own)
-    # музыка — тот же плеер, но свой тип файла и свой значок
-    music = [ext for ext in view_extensions("player") if ext in fileicons.AUDIO]
-    lines += viewer(capabilities, "music", "player", music)
-    lines += [f'Root: HKCU; Subkey: "Software\\Classes\\{ext}\\OpenWithProgids"; ValueType: none; '
-              f'ValueName: "LOVI.player"; Flags: deletevalue' for ext in music]
+        for ext in view_extensions(kind):  # у каждого расширения свой тип файла и свой значок
+            lines += viewer(capabilities, ext[1:], kind, [ext])
+            # прежние общие типы (LOVI.photo, LOVI.player, LOVI.music…) из «Открыть с помощью» убираем
+            old = {"player": ("player", "music")}.get(kind, (kind,))
+            lines += [f'Root: HKCU; Subkey: "Software\\Classes\\{ext}\\OpenWithProgids"; '
+                      f'ValueType: none; ValueName: "LOVI.{name}"; Flags: deletevalue'
+                      for name in old if name != ext[1:]]
     # magnet-ссылки: предлагаемся, но чужую программу не вытесняем
     key = "Software\\Classes\\LOVI.magnet"
     lines += program(key, "torrent", "LOVI Торрент: magnet-ссылка", "torrent")
@@ -117,7 +117,7 @@ def viewer_lines():
 def viewer(capabilities, name, kind, extensions):
     progid = f"LOVI.{name}"
     key = f"Software\\Classes\\{progid}"
-    lines = program(key, kind, f"LOVI {viewers.TITLES[kind]}", fileicons.kind_for(name))
+    lines = program(key, kind, f"LOVI {viewers.TITLES[kind]}", name)
     for ext in extensions:
         lines += [value(f"Software\\Classes\\{ext}\\OpenWithProgids", progid, "",
                         "uninsdeletevalue"),

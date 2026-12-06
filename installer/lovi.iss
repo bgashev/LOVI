@@ -420,70 +420,325 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\LOVI.Pack\command"; ValueT
 Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\LOVI\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Фото, видео, музыка, PDF, макеты CorelDRAW, архивы и торренты"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "LOVI"; ValueData: "Software\LOVI\Capabilities"; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\LOVI.photo"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\LOVI.photo\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\photo-dark.ico,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.photo\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
-Root: HKCU; Subkey: "Software\Classes\LOVI.photo\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.photo\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.jfif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jfif"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gif"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.tif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tif"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tiff"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.heif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.avif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avif"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.photo"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".svg"; ValueData: "LOVI.photo"
-Root: HKCU; Subkey: "Software\Classes\LOVI.player"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\LOVI.player\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\video-dark.ico,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.player\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
-Root: HKCU; Subkey: "Software\Classes\LOVI.player\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.player\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wmv"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flv"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpg"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpeg"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2ts"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mts"; ValueData: "LOVI.player"
-Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.player"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gp"; ValueData: "LOVI.player"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpg"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\jpg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.jpg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "LOVI.jpg"
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpeg"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpeg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\jpeg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpeg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpeg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jpeg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.jpeg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "LOVI.jpeg"
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.jfif"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.jfif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\jfif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jfif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jfif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.jfif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.jfif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.jfif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jfif"; ValueData: "LOVI.jfif"
+Root: HKCU; Subkey: "Software\Classes\.jfif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.png"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.png\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\png-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.png\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.png\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.png\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "LOVI.png"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "LOVI.png"
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.webp"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.webp\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\webp-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webp\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webp\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webp\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.webp"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "LOVI.webp"
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.gif"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.gif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\gif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.gif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gif"; ValueData: "LOVI.gif"
+Root: HKCU; Subkey: "Software\Classes\.gif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.bmp"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.bmp\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\bmp-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bmp\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bmp\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bmp\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.bmp"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "LOVI.bmp"
+Root: HKCU; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.tif"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.tif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\tif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.tif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.tif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tif"; ValueData: "LOVI.tif"
+Root: HKCU; Subkey: "Software\Classes\.tif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.tiff"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.tiff\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\tiff-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tiff\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tiff\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tiff\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string; ValueName: "LOVI.tiff"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tiff"; ValueData: "LOVI.tiff"
+Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.heic"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.heic\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\heic-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heic\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heic\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heic\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: string; ValueName: "LOVI.heic"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "LOVI.heic"
+Root: HKCU; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.heif"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.heif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\heif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.heif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.heif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.heif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "LOVI.heif"
+Root: HKCU; Subkey: "Software\Classes\.heif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.avif"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.avif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\avif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.avif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.avif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avif"; ValueData: "LOVI.avif"
+Root: HKCU; Subkey: "Software\Classes\.avif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.ico"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.ico\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\ico-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ico\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ico\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ico\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: string; ValueName: "LOVI.ico"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "LOVI.ico"
+Root: HKCU; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.svg"; ValueType: string; ValueData: "LOVI Фото"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.svg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\svg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.svg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Фото"
+Root: HKCU; Subkey: "Software\Classes\LOVI.svg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.svg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Photo.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.svg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".svg"; ValueData: "LOVI.svg"
+Root: HKCU; Subkey: "Software\Classes\.svg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.photo"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp4"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp4\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mp4-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp4\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp4\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp4\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mp4"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "LOVI.mp4"
+Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mov"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mov\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mov-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mov\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mov\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mov\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mov"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mov"; ValueData: "LOVI.mov"
+Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4v"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4v\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\m4v-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4v\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4v\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4v\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: string; ValueName: "LOVI.m4v"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4v"; ValueData: "LOVI.m4v"
+Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mkv"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mkv\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mkv-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mkv\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mkv\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mkv\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mkv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mkv"; ValueData: "LOVI.mkv"
+Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.avi"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.avi\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\avi-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avi\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avi\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.avi\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: string; ValueName: "LOVI.avi"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avi"; ValueData: "LOVI.avi"
+Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.avi\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.webm"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.webm\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\webm-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webm\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webm\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.webm\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "LOVI.webm"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webm"; ValueData: "LOVI.webm"
+Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.wmv"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.wmv\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\wmv-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wmv\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wmv\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wmv\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.wmv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wmv"; ValueData: "LOVI.wmv"
+Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.wmv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.flv"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.flv\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\flv-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flv\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flv\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flv\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "LOVI.flv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flv"; ValueData: "LOVI.flv"
+Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpg"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mpg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mpg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpg"; ValueData: "LOVI.mpg"
+Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mpg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpeg"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpeg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mpeg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpeg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpeg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mpeg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mpeg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mpeg"; ValueData: "LOVI.mpeg"
+Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mpeg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.m2ts"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.m2ts\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\m2ts-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m2ts\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m2ts\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m2ts\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: string; ValueName: "LOVI.m2ts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m2ts"; ValueData: "LOVI.m2ts"
+Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.m2ts\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mts"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mts\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mts-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mts\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mts\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mts\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mts"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mts"; ValueData: "LOVI.mts"
+Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mts\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.3gp"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.3gp\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\3gp-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.3gp\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.3gp\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.3gp\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: string; ValueName: "LOVI.3gp"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".3gp"; ValueData: "LOVI.3gp"
+Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.3gp\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp3"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp3\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\mp3-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp3\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp3\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.mp3\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "LOVI.mp3"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "LOVI.mp3"
+Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.wav"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.wav\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\wav-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wav\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wav\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wav\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "LOVI.wav"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "LOVI.wav"
+Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.flac"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.flac\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\flac-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flac\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flac\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.flac\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "LOVI.flac"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "LOVI.flac"
+Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.aac"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.aac\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\aac-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aac\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aac\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aac\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "LOVI.aac"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "LOVI.aac"
+Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4a"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4a\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\m4a-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4a\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4a\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.m4a\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "LOVI.m4a"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "LOVI.m4a"
+Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.ogg"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.ogg\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\ogg-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ogg\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ogg\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.ogg\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.ogg"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "LOVI.ogg"
+Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.opus"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.opus\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\opus-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.opus\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.opus\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.opus\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "LOVI.opus"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "LOVI.opus"
+Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.wma"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.wma\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\wma-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wma\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wma\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.wma\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "LOVI.wma"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wma"; ValueData: "LOVI.wma"
+Root: HKCU; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.aif"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.aif\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\aif-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aif\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aif\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aif\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.aif"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aif"; ValueData: "LOVI.aif"
+Root: HKCU; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.aiff"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.aiff\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\aiff-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aiff\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aiff\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.aiff\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: string; ValueName: "LOVI.aiff"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aiff"; ValueData: "LOVI.aiff"
+Root: HKCU; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: none; ValueName: "LOVI.music"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Classes\LOVI.pdf"; ValueType: string; ValueData: "LOVI PDF"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LOVI.pdf\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\pdf-dark.ico,0"
 Root: HKCU; Subkey: "Software\Classes\LOVI.pdf\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI PDF"
@@ -498,43 +753,134 @@ Root: HKCU; Subkey: "Software\Classes\LOVI.cdr\Application"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\LOVI.cdr\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-CDR.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.cdr\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cdr"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cdr"; ValueData: "LOVI.cdr"
-Root: HKCU; Subkey: "Software\Classes\.cdt\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cdr"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cdt"; ValueData: "LOVI.cdr"
-Root: HKCU; Subkey: "Software\Classes\.cmx\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cdr"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cmx"; ValueData: "LOVI.cdr"
-Root: HKCU; Subkey: "Software\Classes\LOVI.archive"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\LOVI.archive\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\archive-dark.ico,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.archive\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
-Root: HKCU; Subkey: "Software\Classes\LOVI.archive\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.archive\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.rar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rar"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.7z\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".7z"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.tar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tar"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.gz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gz"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.tgz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tgz"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.bz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bz2"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.tbz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tbz2"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.xz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xz"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.txz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txz"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbz"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbr"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.iso\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".iso"; ValueData: "LOVI.archive"
-Root: HKCU; Subkey: "Software\Classes\.cab\OpenWithProgids"; ValueType: string; ValueName: "LOVI.archive"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cab"; ValueData: "LOVI.archive"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cdt"; ValueType: string; ValueData: "LOVI CDR"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.cdt\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\cdt-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cdt\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI CDR"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cdt\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cdt\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-CDR.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.cdt\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cdt"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cdt"; ValueData: "LOVI.cdt"
+Root: HKCU; Subkey: "Software\Classes\.cdt\OpenWithProgids"; ValueType: none; ValueName: "LOVI.cdr"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.cmx"; ValueType: string; ValueData: "LOVI CDR"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.cmx\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\cmx-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cmx\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI CDR"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cmx\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cmx\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-CDR.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.cmx\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cmx"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cmx"; ValueData: "LOVI.cmx"
+Root: HKCU; Subkey: "Software\Classes\.cmx\OpenWithProgids"; ValueType: none; ValueName: "LOVI.cdr"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.zip"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.zip\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\zip-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.zip\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.zip\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.zip\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "LOVI.zip"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "LOVI.zip"
+Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.rar"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.rar\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\rar-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.rar\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.rar\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.rar\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.rar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.rar"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".rar"; ValueData: "LOVI.rar"
+Root: HKCU; Subkey: "Software\Classes\.rar\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.7z"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.7z\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\7z-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.7z\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.7z\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.7z\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.7z\OpenWithProgids"; ValueType: string; ValueName: "LOVI.7z"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".7z"; ValueData: "LOVI.7z"
+Root: HKCU; Subkey: "Software\Classes\.7z\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.tar"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.tar\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\tar-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tar\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tar\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tar\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.tar\OpenWithProgids"; ValueType: string; ValueName: "LOVI.tar"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tar"; ValueData: "LOVI.tar"
+Root: HKCU; Subkey: "Software\Classes\.tar\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.gz"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.gz\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\gz-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gz\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gz\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.gz\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.gz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.gz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gz"; ValueData: "LOVI.gz"
+Root: HKCU; Subkey: "Software\Classes\.gz\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.tgz"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.tgz\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\tgz-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tgz\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tgz\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tgz\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.tgz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.tgz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tgz"; ValueData: "LOVI.tgz"
+Root: HKCU; Subkey: "Software\Classes\.tgz\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.bz2"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.bz2\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\bz2-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bz2\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bz2\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.bz2\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.bz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.bz2"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bz2"; ValueData: "LOVI.bz2"
+Root: HKCU; Subkey: "Software\Classes\.bz2\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.tbz2"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.tbz2\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\tbz2-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tbz2\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tbz2\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.tbz2\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.tbz2\OpenWithProgids"; ValueType: string; ValueName: "LOVI.tbz2"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".tbz2"; ValueData: "LOVI.tbz2"
+Root: HKCU; Subkey: "Software\Classes\.tbz2\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.xz"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.xz\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\xz-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.xz\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.xz\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.xz\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.xz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.xz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".xz"; ValueData: "LOVI.xz"
+Root: HKCU; Subkey: "Software\Classes\.xz\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.txz"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.txz\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\txz-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.txz\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.txz\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.txz\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.txz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.txz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".txz"; ValueData: "LOVI.txz"
+Root: HKCU; Subkey: "Software\Classes\.txz\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbz"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbz\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\cbz-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbz\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbz\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbz\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cbz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbz"; ValueData: "LOVI.cbz"
+Root: HKCU; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbr"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbr\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\cbr-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbr\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbr\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cbr\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cbr"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbr"; ValueData: "LOVI.cbr"
+Root: HKCU; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.iso"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.iso\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\iso-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.iso\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.iso\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.iso\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.iso\OpenWithProgids"; ValueType: string; ValueName: "LOVI.iso"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".iso"; ValueData: "LOVI.iso"
+Root: HKCU; Subkey: "Software\Classes\.iso\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
+Root: HKCU; Subkey: "Software\Classes\LOVI.cab"; ValueType: string; ValueData: "LOVI Архив"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LOVI.cab\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\cab-dark.ico,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cab\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Архив"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cab\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
+Root: HKCU; Subkey: "Software\Classes\LOVI.cab\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Archive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.cab\OpenWithProgids"; ValueType: string; ValueName: "LOVI.cab"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cab"; ValueData: "LOVI.cab"
+Root: HKCU; Subkey: "Software\Classes\.cab\OpenWithProgids"; ValueType: none; ValueName: "LOVI.archive"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Classes\LOVI.torrent"; ValueType: string; ValueData: "LOVI Торрент"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\torrent-dark.ico,0"
 Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Торрент"
@@ -542,41 +888,6 @@ Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\Application"; ValueType: stri
 Root: HKCU; Subkey: "Software\Classes\LOVI.torrent\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Torrent.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "LOVI.torrent"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".torrent"; ValueData: "LOVI.torrent"
-Root: HKCU; Subkey: "Software\Classes\LOVI.music"; ValueType: string; ValueData: "LOVI Плеер"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\LOVI.music\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\music-dark.ico,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.music\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Плеер"
-Root: HKCU; Subkey: "Software\Classes\LOVI.music\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\LOVI.exe,0"
-Root: HKCU; Subkey: "Software\Classes\LOVI.music\shell\open\command"; ValueType: string; ValueData: """{app}\LOVI-Player.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wma"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aif"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: string; ValueName: "LOVI.music"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\LOVI\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aiff"; ValueData: "LOVI.music"
-Root: HKCU; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.aif\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Classes\.aiff\OpenWithProgids"; ValueType: none; ValueName: "LOVI.player"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Classes\LOVI.magnet"; ValueType: string; ValueData: "LOVI Торрент: magnet-ссылка"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LOVI.magnet\DefaultIcon"; ValueType: string; ValueData: "{app}\icons\torrent-dark.ico,0"
 Root: HKCU; Subkey: "Software\Classes\LOVI.magnet\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "LOVI Торрент"
