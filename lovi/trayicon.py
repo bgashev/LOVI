@@ -3,14 +3,16 @@ import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QGridLayout, QVBoxLayout, QWidget
 
 from .widgets import T, label
 
 ORANGE, PAPER, INK, GREEN = "#FF5C39", "#FFF8F2", "#1D1B18", "#2FC57E"
 NAMES = {"0": "Классика", "0t": "Тёмный", "1": "Капля", "2": "Всплеск", "3": "Плитка",
-         "4": "Прицел", "6": "Улов"}
+         "4": "Прицел", "6": "Улов", "7": "Искра", "8": "Волна", "9": "Круги",
+         "a": "Рой", "b": "Плитки"}
 DEFAULT = "2"
+COLUMNS = 6
 DROP = "M128 14C166 70 216 112 216 158C216 207 177 242 128 242S40 207 40 158C40 112 90 70 128 14Z"
 
 
@@ -74,9 +76,46 @@ def _tile(p, color, inset=0, radius=64):
     p.drawRoundedRect(QRectF(inset, inset, 256 - 2 * inset, 256 - 2 * inset), radius, radius)
 
 
+CREAM, NIGHT = "#F5F0EA", "#1B1715"
+
+
+def _night(p):
+    """Тёмная плитка с тонкой каймой: на тёмной панели задач не растворяется."""
+    _tile(p, NIGHT)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor("#5A534B"), 6))
+    p.drawRoundedRect(QRectF(3, 3, 250, 250), 61, 61)
+
+
+def draw_new(p, key):
+    _night(p)
+    if key == "7":    # искра: ИИ
+        _fill(p, "M128 40C136 92 164 120 216 128C164 136 136 164 128 216C120 164 92 136 40 128"
+                 "C92 120 120 92 128 40Z", ORANGE)
+    elif key == "8":  # волна: звук и голос
+        _stroke(p, "M56 104V152M96 72V184M176 80V176M216 112V144", CREAM, 22)
+        _stroke(p, "M136 44V212", ORANGE, 22)
+    elif key == "9":  # круги: отклик
+        _stroke(p, 88, "#8CF5F0EA", 18)
+        _stroke(p, 52, CREAM, 21)
+        _dot(p, 128, 128, 21, ORANGE)
+    elif key == "a":  # рой из «Созвона»
+        for x, y in ((128, 44), (187, 69), (212, 128), (187, 187), (128, 212), (69, 187),
+                     (44, 128), (69, 69)):
+            _dot(p, x, y, 16, CREAM)
+        _dot(p, 128, 128, 36, ORANGE)
+    else:             # плитки: набор инструментов
+        p.setPen(Qt.NoPen)
+        for x, y, color in ((48, 48, CREAM), (136, 48, ORANGE), (48, 136, CREAM), (136, 136, CREAM)):
+            p.setBrush(QColor(color))
+            p.drawRoundedRect(QRectF(x, y, 72, 72), 20, 20)
+
+
 def draw(p, key):
     """Значок в квадрате 256×256."""
     key = clean(key)
+    if key in "789ab":
+        return draw_new(p, key)
     if key in ("0", "0t"):
         dark = key == "0t"
         _tile(p, INK if dark else "#F5F1EA")
@@ -168,22 +207,22 @@ class Picker(QWidget):
         """compact — только ряд значков, без своей карточки и заголовка."""
         super().__init__()
         self.compact = compact
-        self.setFixedWidth(50 * len(NAMES) if compact else 430)
+        self.setFixedWidth(50 * COLUMNS if compact else 430)
         box = QVBoxLayout(self)
         box.setContentsMargins(*((0, 0, 0, 0) if compact else (18, 14, 18, 12)))
         box.setSpacing(8)
         if not compact:
             box.addWidget(label("Значок в трее", "head"))
-        line = QHBoxLayout()
+        line = QGridLayout()   # по шесть в ряд: двенадцать в одну линию в настройки не влезут
         line.setSpacing(0)
         box.addLayout(line)
         self.buttons = {}
-        for key in NAMES:
+        for number, key in enumerate(NAMES):
             item = _Choice(key)
             item.setChecked(key == clean(current))
             item.clicked.connect(lambda _=False, k=key: self.picked.emit(k))
             self.buttons[key] = item
-            line.addWidget(item)
+            line.addWidget(item, number // COLUMNS, number % COLUMNS)
 
     def paintEvent(self, _):
         if self.compact:

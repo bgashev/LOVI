@@ -185,3 +185,10 @@ def test_ears_reloads_model_if_forgotten():
     finally:
         hear.Recognizer = orig
         ears.Ears._model = None
+
+
+def test_new_tray_icons_exist():
+    from lovi import trayicon
+    for key in "789ab":
+        assert key in trayicon.NAMES and trayicon.clean(key) == key
+        assert not trayicon.pixmap(key, 32).isNull()
