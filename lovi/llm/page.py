@@ -2009,6 +2009,40 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         ask.accepted.connect(accept)
         ask.cancelled.connect(self.fetching.cancel)
 
+    def ask_voice(self, then=None, kazakh=False, only=None):
+        """Окно выбора и скачивания голоса; когда голос скачан, then() продолжает дело."""
+        from . import voiceask
+        old = getattr(self, "voice_ask", None)
+        if old is not None and isValid(old):
+            old.show()
+            return old.raise_()
+        ask = voiceask.VoiceAsk(self, kazakh, only)
+        self.voice_ask = ask
+        if getattr(self, "voice_fetch", None) is None:
+            self.voice_fetch = Work(self)
+        fetch = self.voice_fetch
+        for signal in (fetch.progress, fetch.finished):
+            try:
+                signal.disconnect()
+            except RuntimeError:
+                pass
+        fetch.progress.connect(lambda share, _caption: ask.progress(share) if isValid(ask) else None)
+
+        def done(_result, error, stopped):
+            if not isValid(ask):
+                return
+            if error or stopped:
+                ask.reset()
+                return self.status_line.setText("" if stopped else error)
+            ask.close_up()
+            if then:
+                then()
+
+        fetch.finished.connect(done)
+        ask.chosen.connect(lambda key: fetch.start(
+            lambda progress, cancelled: self.models.download(key, progress, cancelled)))
+        ask.cancelled.connect(fetch.cancel)
+
     def start_listening(self, granted):
         self.reader.stop()
         if not granted:
@@ -2017,7 +2051,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.forget_ears.stop()
         self.status_line.setText("Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена")
         self.hearing(True)
-        self.sky.begin("" if self.ears.recognizer else "Слушаю, модель просыпается…")
+        self.sky.begin("")
         self.ears.start(os.path.dirname(self.models.path(hear.KEY)))
 
     def hearing(self, on):
@@ -2068,6 +2102,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def showEvent(self, event):
+        if getattr(self, "ears", None) is not None and self.models.path(hear.KEY):
+            self.forget_ears.stop()
+            self.ears.warm(os.path.dirname(self.models.path(hear.KEY)))  # к нажатию уже готово
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
         QApplication.instance().installEventFilter(self.typer)

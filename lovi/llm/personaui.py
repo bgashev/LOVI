@@ -1484,7 +1484,10 @@ class Host(QObject):
             problem = page.call.missing()
             if problem:
                 self.meeting.way = "text"
-                page.status_line.setText(problem + " Пока продолжим текстом.")
+                if not page.call.voice_key():  # голоса нет: окно выбора и скачивания
+                    page.ask_voice(only=("supertonic",))
+                    problem = "Нужен голос"
+                page.status_line.setText(problem + ". Пока продолжим текстом.")
         elif way == "voice" and not page.models.path(hear.KEY):
             page.status_line.setText("Для голосовых нужно распознавание речи: нажми микрофон.")
         self.ask(first=True)

@@ -143,9 +143,17 @@ class CallView(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def begin(self):
+        page = self.page
+        if not page.models.path(hear.KEY):
+            return page.ask_speech()
+        if not page.model or not page.models.path(page.model):
+            page.status_line.setText("Для созвона нужна текстовая модель: выбери и скачай её.")
+            return page.open_models("text")
+        if not self.voice_key():
+            return page.ask_voice(self.begin, only=("supertonic",))   # голоса LOVI: скачать
         problem = self.missing()
         if problem:
-            return self.page.status_line.setText(problem)
+            return page.status_line.setText(problem)
         ears.allowed(self, self.start)
 
     def start(self, granted):
