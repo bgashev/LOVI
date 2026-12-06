@@ -670,10 +670,17 @@ class Glass(QFrame):
         super().__init__(parent)
         self.radius, self.accent = radius, False
         self.solid = False  # плотная плита: под ней текст
+        self.black = False  # чисто чёрная плита без стекла, бликов и зерна (ночью)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.black:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0) if dark() else QColor(T["card"]))
+            p.drawRoundedRect(QRectF(self.rect()), self.radius, self.radius)
+            p.end()
+            return
         if self.solid:
             under = QColor(T["card"])
             under.setAlphaF(.97)
@@ -1202,8 +1209,8 @@ class ModelSheet(QWidget):
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(5)
-        column.addWidget(self.bar)
+        self.bar.setFixedSize(260, 5)   # компактная полоска, а не на всю ширину шторки
+        column.addWidget(self.bar, 0, Qt.AlignLeft)
         self.foot = QHBoxLayout()
         self.foot.setSpacing(8)
         column.addLayout(self.foot)

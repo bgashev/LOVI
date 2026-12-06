@@ -41,6 +41,7 @@ class SmoothInput(QPlainTextEdit):
     # --- буквы -------------------------------------------------------------------------
     def arrived(self, at, removed, added):
         self.wake()
+        return  # буквы появляются сразу; плавно ходит только курсор
         grew = added - removed
         if not 0 < grew <= BURST:
             return

@@ -974,6 +974,7 @@ class LlmPage(FullPage):
         hold.addWidget(self.status_line)
 
         self.dock = lens.Glass(32)
+        self.dock.black = True
         dock = QVBoxLayout(self.dock)
         dock.setContentsMargins(10, 10, 10, 10)
         dock.setSpacing(6)
@@ -1023,8 +1024,9 @@ class LlmPage(FullPage):
         self.length_btn = lens.Capsule("", self.pick_length, "bare", trail="down")
         self.role_btn = lens.Capsule("", self.pick_role, "bare", trail="down")
         self.who_btn = lens.Capsule("", self.pick_voice, "bare", trail="down")
-        dock.addWidget(UnderRow(self.modes, (self.shape_btn, self.who_btn, self.speech_btn,
-                                             self.length_btn, self.role_btn)))
+        self.under_row = UnderRow(self.modes, (self.shape_btn, self.who_btn, self.speech_btn,
+                                               self.length_btn, self.role_btn))
+        dock.addWidget(self.under_row)
         hold.addWidget(self.dock)
         main.addWidget(self.holder)
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
@@ -1036,6 +1038,7 @@ class LlmPage(FullPage):
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         self.rail = lens.Glass(27, self.stack)
+        self.rail.black = True
         rail = QVBoxLayout(self.rail)
         rail.setContentsMargins(8, 8, 8, 8)
         rail.setSpacing(8)
@@ -1065,6 +1068,9 @@ class LlmPage(FullPage):
         self.edge_line = LivingEdge(self.dock, self.edge_state,
                                     lambda: self.open_models(self.mode_kind()), self.is_calm,
                                     lambda: self.net_down)
+        self.edge_line.under = self.under_row
+        self.under_row.reserve = lambda: 0 if self.edge_line.rect_now.isEmpty() else int(
+            self.edge_line.rect_now.right() - 10 + 8 - self.under_row.x())
         self.net_watch = QTimer(self)
         self.net_watch.setInterval(12000)
         self.net_watch.timeout.connect(self.net_check)
@@ -1216,7 +1222,7 @@ class LlmPage(FullPage):
             return "Инструменты", "скачивают" if web else "работают", "text", True, web
         if self.loading:
             kind = media.kind_of(self.loading) or "text"
-            return self.model_name(self.loading), "скачивается", kind, True, True
+            return self.model_name(self.loading), "скачивается", kind, True, False
         kind = self.mode_kind()
         name = self.model_name(self.chosen(kind))
         if not name or not self.models.path(self.chosen(kind)):
@@ -1743,9 +1749,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if waiting and waiting[0] == self.loading and isValid(waiting[1].card):
             waiting[1].card.downloading(share, caption)
         self.stage = caption
+        now = time.monotonic()   # не чаще шести раз в секунду: иначе шторка тормозит загрузкой
+        if share < 1 and now - getattr(self, "synced_at", 0) < .16:
+            return
+        self.synced_at = now
         self.panel.sync()
 
     def on_finished(self, result, error, stopped):
+        self.models.refresh()
         key, self.loading = self.loading, ""
         self.problem = "Не получилось: " + error if error else ""
         self.status_line.setText(self.problem)
@@ -2430,7 +2441,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def showEvent(self, event):
         if getattr(self, "ears", None) is not None and self.models.path(hear.KEY):
             self.forget_ears.stop()
-            self.ears.warm(os.path.dirname(self.models.path(hear.KEY)))  # к нажатию уже готово
+            folder = os.path.dirname(self.models.path(hear.KEY))
+            # после того как переключатель доехал: загрузка модели речи не должна мешать ему
+            QTimer.singleShot(1500, self, lambda: self.isVisible() and self.ears.warm(folder))
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
         QApplication.instance().installEventFilter(self.typer)

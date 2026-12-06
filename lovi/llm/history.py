@@ -223,6 +223,7 @@ class Shelf(lens.Glass):
     def __init__(self, parent, opened, new, remove, rename, pin, unload):
         """opened(chat), new(), remove(chat), rename(chat, имя), pin(chat), unload — кнопка."""
         super().__init__(26, parent)
+        self.black = True
         self.opened, self.remove_chat, self.rename_chat, self.pin_chat = opened, remove, rename, pin
         self.chats, self.current, self.rows, self.editor = [], None, [], None
         box = QVBoxLayout(self)

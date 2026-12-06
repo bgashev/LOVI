@@ -17,6 +17,7 @@ class UnderRow(QWidget):
     def __init__(self, middle, side):
         super().__init__()
         self.middle, self.side = middle, list(side)
+        self.reserve = None   # () -> сколько слева занято плашкой модели (в координатах строки)
         for item in (middle, *self.side):
             item.setParent(self)
 
@@ -41,7 +42,8 @@ class UnderRow(QWidget):
             right -= GAP
         size = size_of(self.middle)
         # по центру; только если справа не хватает места, группа отступает влево
-        left = max(0, min((self.width() - size.width()) // 2, right - size.width()))
+        free = self.reserve() if self.reserve else 0
+        left = max(free, min((self.width() - size.width()) // 2, right - size.width()))
         self.middle.setGeometry(left, (self.height() - size.height()) // 2,
                                 size.width(), size.height())
 
@@ -53,3 +55,8 @@ class UnderRow(QWidget):
             self.updateGeometry()
             self.arrange()
         return super().event(event)
+
+    def plate_room(self):
+        """Сколько места слева остаётся плашке модели, чтобы не налезать на значки и кнопки."""
+        need = size_of(self.middle).width() + sum(size_of(i).width() + GAP for i in self.shown())
+        return self.width() - need - GAP

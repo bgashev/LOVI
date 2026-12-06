@@ -107,7 +107,7 @@ class Shelf(unittest.TestCase):
         history.stamp(old)  # открыли и сохранили без новых сообщений
         self.assertEqual(old["at"], before)
 
-    def test_typing_fades_in(self):
+    def test_typing_has_no_letter_fade(self):
         from PySide6.QtTest import QTest
 
         from lovi.llm.smooth import SmoothInput
@@ -115,9 +115,7 @@ class Shelf(unittest.TestCase):
         field.show()
         QTest.keyClicks(field, "da")
         self.assertEqual(field.toPlainText(), "da")
-        self.assertTrue(field.extraSelections())
-        QTest.qWait(400)
-        self.assertFalse(field.extraSelections())
+        self.assertFalse(field.extraSelections())  # буквы появляются сразу, плавно ходит курсор
         field.setPlainText("x" * 200)  # крупная вставка видна сразу
         self.assertFalse(field.extraSelections())
         field.close()

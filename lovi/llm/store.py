@@ -7,6 +7,7 @@ import shutil
 import ssl
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -123,6 +124,10 @@ def remote_files(model):
 class Store:
     def __init__(self, folder=None):
         self.folder = Path(folder) if folder else default_folder()
+        self.seen = {}   # ключ -> (когда проверили, путь): диск не дёргаем на каждый кадр
+
+    def refresh(self):
+        self.seen.clear()
 
     def place(self, key) -> Path:
         return self.folder / key
@@ -135,6 +140,15 @@ class Store:
 
     def path(self, key):
         """Файл модели для движка или None, если она не скачана целиком."""
+        known = self.seen.get(key)
+        now = time.monotonic()
+        if known and now - known[0] < 2.0:
+            return known[1]
+        found = self.look(key)
+        self.seen[key] = (now, found)
+        return found
+
+    def look(self, key):
         if key.startswith("file:"):
             return key[5:] if os.path.isfile(key[5:]) else None
         meta = self._meta(key)
@@ -163,6 +177,7 @@ class Store:
 
     def remove(self, key):
         shutil.rmtree(self.place(key), ignore_errors=True)
+        self.refresh()
 
     def download(self, key, progress, cancelled):
         """Скачать модель (или продолжить), проверить контрольную сумму."""
@@ -204,6 +219,7 @@ class Store:
         (place / "model.json").write_text(json.dumps(
             {"repo": model.get("repo", ""), "files": names, "sha": sums}, ensure_ascii=False),
             encoding="utf-8")
+        self.refresh()
         if "archive" not in model:  # прошлая сборка под другим именем больше не нужна
             kept = {name for name, _ in names}
             for extra in place.iterdir():

@@ -66,6 +66,8 @@ class LivingEdge(QWidget):
         self.offline, self.off = offline, 0.0   # offline() — сети нет; off — плавная доля 0…1
         self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: тогда кромка светится
         self.hot, self.rect_now = False, QRectF()
+        self.under = None      # нижняя строка панели: сколько места остаётся плашке
+        self.cache = {}        # готовые подписи: заново их рисовать на каждом кадре незачем
         self.hit = Hit(dock.parentWidget(), self)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
@@ -129,7 +131,12 @@ class LivingEdge(QWidget):
         self.calm_share += (quiet - self.calm_share) * min(1.0, gap * 4)   # плавно зажигается и гаснет
         if abs(quiet - self.calm_share) < .004:
             self.calm_share = quiet
+        self.clock.setInterval(16 if busy or self.hot or self.net > .02
+                               or self.now_morphing() else 33)
         self.update()
+
+    def now_morphing(self):
+        return time.monotonic() - self.changed < MORPH + .05
 
     # --- краски ---------------------------------------------------------------
     def colour(self, kind):
@@ -165,6 +172,14 @@ class LivingEdge(QWidget):
         p.drawRoundedRect(rect, radius, radius)
 
     def words(self, state) -> QPixmap:
+        key = (state[0], state[1], T["fg"], T["mu"], round(self.devicePixelRatioF(), 2))
+        if key not in self.cache:
+            if len(self.cache) > 8:
+                self.cache.clear()
+            self.cache[key] = self.draw_words(state)
+        return self.cache[key]
+
+    def draw_words(self, state) -> QPixmap:
         name, verb = state[0], state[1]
         bold, thin = font(11), font(11, False)
         first = QFontMetricsF(bold).horizontalAdvance(name)
@@ -230,7 +245,11 @@ class LivingEdge(QWidget):
         main = self.colour(self.now[2])
         # тихий чип внутри поля, слева в ряду режимов: без рамки, при наведении — акцентный
         note = QFontMetricsF(font(11)).horizontalAdvance(NOTE) + 10
-        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, wide + 46 + note * self.off, 24)
+        full = wide + 46 + note * self.off
+        if self.under is not None:   # длинное имя укорачивается, а не лезет на соседние плашки
+            room = self.under.plate_room() - 16 - 8
+            full = min(full, max(70, room))
+        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, full, 24)
         busy = bool(self.now[3])
         fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
         fill.setAlphaF(.12 if self.hot and not busy else .06)
