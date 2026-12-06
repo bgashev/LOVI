@@ -1169,13 +1169,16 @@ class ModelSheet(QWidget):
             self.foot.addWidget(capsule("К карточкам" if self.reading else "Памятка", "soft",
                                         self.read))
         if self.kind == "text":
-            self.foot.addWidget(capsule("Своя модель (.gguf)…", "", self.page.own_model))
+            self.foot.addWidget(capsule("Своя .gguf…", "", self.page.own_model))
         if self.kind == "voice" and hasattr(self.page, "pick_sample"):
             self.foot.addWidget(capsule(self.page.sample_title(), "", self.page.pick_sample))
-        self.foot.addWidget(capsule("Папка моделей…", "", self.page.choose_folder))
-        self.foot.addWidget(capsule("Проверить сейчас", "", lambda: self.page.check_models(True)))
+        self.foot.addWidget(capsule("Папка…", "", self.page.choose_folder))
+        check = capsule("Проверить", "", lambda: self.page.check_models(True))
+        check.setToolTip("Проверить обновления моделей. " + self.page.checked_line())
+        self.foot.addWidget(check)
         self.checked = QLabel(self.page.checked_line())
         self.checked.setObjectName("muted")
+        self.checked.setVisible(False)   # места в ряду мало: строка уходит во всплывающую подсказку
         self.foot.addWidget(self.checked)
         self.foot.addStretch()
         if not row:
@@ -1188,7 +1191,7 @@ class ModelSheet(QWidget):
         if state["mark"] == "update" and not state["busy"]:
             self.foot.addWidget(capsule("Обновить", "soft",
                                        lambda key=row["key"]: self.page.update_model(key)))
-        self.main = capsule("", "go", lambda key=row["key"]: self.page.act(key), 220)
+        self.main = capsule("", "go", lambda key=row["key"]: self.page.act(key), 190)
         self.foot.addWidget(self.main)
         self.sync()
 
