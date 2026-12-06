@@ -36,10 +36,16 @@ def tint(colour, alpha):
 
 
 class Overlay(QWidget):
-    def __init__(self):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-                         | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-                         | Qt.NoDropShadowWindowHint)
+    def __init__(self, parent=None):
+        """Без parent — окно поверх всего экрана; с parent — то же внутри страницы настроек."""
+        self.embedded = parent is not None
+        if self.embedded:
+            super().__init__(parent)
+            self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        else:
+            super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                             | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+                             | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.view, self.appear, self.speed = "plaque", "swarm", 1.0
@@ -62,6 +68,11 @@ class Overlay(QWidget):
         return tuple(QColor(c) for c in sky.light())
 
     def open_screen(self):
+        if self.embedded:
+            self.setGeometry(self.parentWidget().rect())
+            self.show()
+            self.clock.start()
+            return
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         self.setGeometry(screen.geometry())
         self.show()
@@ -99,7 +110,7 @@ class Overlay(QWidget):
     # --- эффекты ввода ------------------------------------------------------------------
     def effect(self, style, point, word):
         """Запускает эффект у курсора ввода; возвращает, через сколько мс вставлять слово."""
-        spot = QPointF(point - self.geometry().topLeft())
+        spot = QPointF(point) if self.embedded else QPointF(point - self.geometry().topLeft())
         width = min(320, QFontMetrics(font(15, False)).horizontalAdvance(word) + 10)
         now, k = time.monotonic(), 1 / max(.3, self.speed)
         rnd = random.random
@@ -169,7 +180,8 @@ class Overlay(QWidget):
         p.end()
 
     def paint_edges(self, p, light, main, near, strength):
-        w, h, depth = self.width(), self.height(), 150
+        w, h = self.width(), self.height()
+        depth = min(150, h * .4)
         for rect, a, b, colour in ((QRectF(0, 0, w, depth), (0, 0), (0, depth), near),
                                    (QRectF(0, h - depth, w, depth), (0, h), (0, h - depth), main),
                                    (QRectF(0, 0, depth * .7, h), (0, 0), (depth * .7, 0), light),
@@ -183,7 +195,7 @@ class Overlay(QWidget):
         w = self.width()
         for k, (share, colour) in enumerate(((.22, main), (.5, near), (.78, light))):
             x = w * (share + .13 * math.sin(now * .8 + k * 2.1))
-            radius = 240 + 110 * self.loud + 30 * math.sin(now * 1.3 + k)
+            radius = (240 + 110 * self.loud + 30 * math.sin(now * 1.3 + k)) * max(.45, min(1.0, self.height() / 700))
             grad = QRadialGradient(QPointF(x, -30), radius)
             grad.setColorAt(0, tint(colour, strength * 1.25))
             grad.setColorAt(1, tint(colour, 0))

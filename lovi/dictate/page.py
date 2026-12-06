@@ -1,6 +1,6 @@
 """Страница «Диктовка везде»: включить, выбрать клавишу, вид плашки и анимации ввода."""
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from .. import stats
@@ -12,6 +12,7 @@ from ..toolparts import draw_icon
 from ..touchpad.page import Switch
 from ..widgets import Segmented, T, button
 from . import keys, overlay
+from .service import SAMPLE, SPEEDS
 
 SHOWN = ("dictate_view", "dictate_appear", "dictate_type", "dictate_speed")  # их выбор сразу показывается
 NOTE = ("Работает в любом окне, пока запущен LOVI. Внутри LOVI AI клавиша включает обычную "
@@ -40,6 +41,95 @@ class Head(QWidget):
         p.setFont(face)
         p.drawText(QRectF(42, 0, self.width() - 42, 34), Qt.AlignVCenter, self.text.upper())
         p.end()
+
+
+class Stage(QWidget):
+    """Живой пример: окно с заметкой, плашка и ввод слов с выбранными настройками."""
+
+    def __init__(self, service):
+        super().__init__()
+        self.service, self.typed, self.words, self.run = service, "", [], 0
+        self.setFixedHeight(250)
+        self.screen = overlay.Overlay(self)
+        self.loop = QTimer(self)
+        self.loop.setSingleShot(True)
+        self.loop.timeout.connect(self.play)
+
+    def resizeEvent(self, _):
+        self.screen.setGeometry(self.rect())
+        shape = QPainterPath()
+        shape.addRoundedRect(QRectF(self.rect()), 22, 22)
+        self.screen.setMask(QRegion(shape.toFillPolygon().toPolygon()))   # свечение не вылезает за углы
+
+    def showEvent(self, _):
+        QTimer.singleShot(250, self.play)
+
+    def hideEvent(self, _):
+        self.run += 1
+        self.loop.stop()
+        self.screen.leave()
+
+    def window_rect(self):
+        return QRectF(36, 14, self.width() - 72, 138)
+
+    def caret(self):
+        box = self.window_rect()
+        face = font(15, False)
+        return QPointF(box.left() + 22 + QFontMetrics(face).horizontalAdvance("Заметка: " + self.typed),
+                       box.top() + 73)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(self.rect()), 22, 22)
+        box = self.window_rect()
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 14, 14)
+        p.setBrush(QColor(T["line"]))
+        for i in range(3):
+            p.drawEllipse(QPointF(box.left() + 18 + i * 16, box.top() + 16), 4.5, 4.5)
+        p.setFont(font(15, False))
+        p.setPen(QColor(T["mu"]))
+        left = box.left() + 22
+        p.drawText(QPointF(left, box.top() + 68), "Заметка: ")
+        shift = QFontMetrics(font(15, False)).horizontalAdvance("Заметка: ")
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QPointF(left + shift, box.top() + 68), self.typed)
+        p.end()
+
+    def play(self):
+        """Показать всё сначала с тем, что выбрано сейчас."""
+        self.run += 1
+        mine = self.run
+        service = self.service
+        self.typed, self.words = "", SAMPLE.split(" ")[:7]
+        screen = self.screen
+        screen.view, screen.appear = service.get("dictate_view"), service.get("dictate_appear")
+        screen.speed = SPEEDS.get(service.get("dictate_speed"), 1.0)
+        screen.bits.clear()
+        screen.begin()
+        self.update()
+        QTimer.singleShot(1500, lambda: mine == self.run and screen.work())
+        QTimer.singleShot(2100, lambda: mine == self.run and (screen.typing(), self.next(mine)))
+
+    def next(self, mine):
+        if mine != self.run:
+            return
+        if not self.words:
+            self.screen.leave()
+            return self.loop.start(2200)
+        word = self.words.pop(0)
+        delay = self.screen.effect(self.service.get("dictate_type"), self.caret().toPoint(), word)
+
+        def land():
+            if mine == self.run:
+                self.typed += word + " "
+                self.update()
+                self.next(mine)
+
+        QTimer.singleShot(delay, land)
 
 
 class DictatePage(FullPage):
@@ -80,7 +170,7 @@ class DictatePage(FullPage):
             item.setText(names[key])
             self.service.apply()
             if name in SHOWN:
-                self.service.demo()
+                self.stage.play()
 
         item.clicked.disconnect()
         item.clicked.connect(lambda: drop_menu(item, [(text, lambda key=key: choose(key))
@@ -90,7 +180,7 @@ class DictatePage(FullPage):
     def seg(self, name, options, width):
         item = Segmented(options, self.service.get(name), width)
         item.changed.connect(lambda key: (self.service.put(name, key), self.service.apply(),
-                                      self.service.demo() if name in SHOWN else None))
+                                      self.stage.play() if name in SHOWN else None))
         return item
 
     def build(self):
@@ -117,6 +207,9 @@ class DictatePage(FullPage):
             stack.addWidget(frame)
             return inner
 
+        self.stage = Stage(self.service)
+        stack.addWidget(self.stage)
+
         column = card("dkeys", "Запуск")
         self.power = Switch("Диктовка везде включена")
         self.power.setChecked(bool(self.service.get("dictate_on")))
@@ -132,7 +225,7 @@ class DictatePage(FullPage):
                  self.seg("dictate_call", [("pause", "Пауза созвона"), ("guard", "Созвон главнее")], 128))
 
         column = card("dlook", "Что видно, пока слушаю")
-        self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху · выбор сразу показывается",
+        self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху",
                  self.picker("dictate_view", list(overlay.VIEWS)))
         self.row(column, "Как появляется плашка", "Только для вида «Плашка»",
                  self.picker("dictate_appear", list(overlay.APPEARS)))
@@ -143,7 +236,7 @@ class DictatePage(FullPage):
         self.row(column, "Скорость", "", self.seg(
             "dictate_speed", [("calm", "Спокойно"), ("normal", "Обычно"), ("fast", "Быстро")], 92))
         row = QHBoxLayout()
-        row.addWidget(button("Показать как выглядит", "go", self.service.demo))
+        row.addWidget(button("Показать на всём экране", "soft", self.service.demo))
         row.addStretch()
         column.addLayout(row)
 
