@@ -78,8 +78,8 @@ class Viewer(ViewerWindow):
         self.rendered.connect(self.show_sharp)
         self.action("prev", "Лист назад", "←", lambda: self.turn_page(-1))
         self.action("next", "Лист вперёд", "→", lambda: self.turn_page(1))
-        self.action("zoom_out", "Дальше", "−", lambda: self.canvas.set_zoom(self.canvas.scale() / 1.25))
-        self.action("zoom_in", "Ближе", "+", lambda: self.canvas.set_zoom(self.canvas.scale() * 1.25))
+        self.action("zoom_out", "Дальше", "−", lambda: self.canvas.zoom_by(1 / 1.25))
+        self.action("zoom_in", "Ближе", "+", lambda: self.canvas.zoom_by(1.25))
         self.action("fit", "Вписать", "0", self.canvas.fit)
         self.action("turn", "Повернуть", "R", lambda: self.canvas.turn(1))
         self.action("extract", "Сохранить PNG", "Ctrl+S", self.export)
@@ -88,9 +88,9 @@ class Viewer(ViewerWindow):
         self.ready.connect(self.show_file)
         for keys, slot in (("Left", lambda: self.turn_page(-1)), ("Right", lambda: self.turn_page(1)),
                            ("PgUp", lambda: self.step(-1)), ("PgDown", lambda: self.step(1)),
-                           ("+", lambda: self.canvas.set_zoom(self.canvas.scale() * 1.25)),
-                           ("=", lambda: self.canvas.set_zoom(self.canvas.scale() * 1.25)),
-                           ("-", lambda: self.canvas.set_zoom(self.canvas.scale() / 1.25)),
+                           ("+", lambda: self.canvas.zoom_by(1.25)),
+                           ("=", lambda: self.canvas.zoom_by(1.25)),
+                           ("-", lambda: self.canvas.zoom_by(1 / 1.25)),
                            ("0", self.canvas.fit), ("R", lambda: self.canvas.turn(1)),
                            ("F", self.toggle_full), ("Ctrl+S", self.export),
                            (QKeySequence.Copy, self.copy)):

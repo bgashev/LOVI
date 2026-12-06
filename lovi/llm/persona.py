@@ -33,7 +33,7 @@ def today():
 def fresh(number=FEMALE_VOICE):
     return {"id": uuid.uuid4().hex[:12], "name": "Новая персона", "goal": "", "rules": "",
             "voice": number, "mood": voices.MOOD, "speed": 1.0, "facts": [], "skills": [],
-            "avatar": "", "prompt": "", "met": False, "orb": "swarm"}
+            "avatar": "", "prompt": "", "met": False, "orb": "swarm", "tint": "", "art": ""}
 
 
 class Book:
@@ -92,6 +92,29 @@ class Book:
         (place / name).write_bytes(data)
         item["skills"] = [s for s in item["skills"] if s["name"] != name]
         item["skills"].append({"name": name, "on": True, "size": len(data)})
+        self.save()
+
+    def write(self, item, name, text, old=""):
+        """Навык, написанный руками: новый или правка старого (old — прежнее имя)."""
+        stem = "".join(c if c.isalnum() or c in " -_" else "" for c in name).strip()[:40]
+        if not stem:
+            raise ValueError("дай навыку название")
+        if not text.strip():
+            raise ValueError("навык пустой: напиши, что персона должна делать")
+        data = text.strip()[:SKILL_LIMIT * 20].encode("utf-8")
+        if len(data) > 200_000:
+            raise ValueError("текст слишком длинный")
+        file = stem.replace(" ", "-") + ".md"
+        if file != old and any(s["name"] == file for s in item["skills"]):
+            raise ValueError("навык с таким названием уже есть")
+        place = folder() / item["id"]
+        place.mkdir(parents=True, exist_ok=True)
+        (place / file).write_bytes(data)
+        on = next((s["on"] for s in item["skills"] if s["name"] == old), True)
+        if old and old != file:
+            self.detach(item, old)
+        item["skills"] = [s for s in item["skills"] if s["name"] != file]
+        item["skills"].append({"name": file, "on": on, "size": len(data), "own": True})
         self.save()
 
     def detach(self, item, name):
@@ -318,6 +341,39 @@ QUESTIONS = tuple((part, q) for part, qs in (
                  "Напоминать ли о твоих целях?", "Что мне обязательно помнить о тебе?",
                  "Как поймёшь, что я полезен?", "Что ещё важно, о чём я не спросил?")),
 ) for q in qs)
+# Знакомство в «Памяти»: не про задачи персоны, а про самого человека. Живые вопросы,
+# где можно ответить в одну строку. (раздел, вопрос, как запомнить, куда в память)
+ME_QUESTIONS = (
+    ("Знакомство", "Для начала просто: как тебя называть? Имя, прозвище, как удобно.",
+     "Зовут", "Основное"),
+    ("Знакомство", "Откуда ты и где сейчас живёшь? Город или даже район, если не секрет.",
+     "Живёт", "Основное"),
+    ("Знакомство", "Чем занимаешься днём? Работа, учёба или что-то своё: рассказывай, "
+                   "как другу, который спросил «ну, как ты там?».", "Занимается", "Сфера деятельности"),
+    ("Знакомство", "Что в этом деле у тебя получается лучше всего? Можно похвастаться.",
+     "Сильные стороны", "Сфера деятельности"),
+    ("Вкусы", "Представь свободный вечер без дел и обязательств. Чем бы его занял?",
+     "Свободное время", "Интересы"),
+    ("Вкусы", "Назови три вещи — музыка, фильмы, игры, еда, что угодно, — от которых ты "
+              "в восторге.", "Любит", "Предпочтения: любит"),
+    ("Вкусы", "А теперь тёмная сторона: что тебя бесит так, что хочется закрыть вкладку?",
+     "Не терпит", "Предпочтения: не терпит"),
+    ("Вкусы", "Ты скорее сова или жаворонок, и как переносишь понедельники?",
+     "Режим", "Личное"),
+    ("Люди", "Кто рядом и о ком мне стоит знать: семья, друзья, коллеги, питомцы? "
+             "Достаточно имён и кто кем приходится.", "Рядом", "Окружение"),
+    ("Люди", "Кто для тебя пример или кого ты мог бы слушать часами?",
+     "Вдохновляет", "Интересы"),
+    ("Мечты", "Над чем ты работаешь сейчас или о чём мечтаешь? Хоть крошечная цель, хоть безумная.",
+     "Цель", "Личное"),
+    ("Мечты", "Что хотел бы уметь через год, чего не умеешь сегодня?",
+     "Хочет научиться", "Личное"),
+    ("Общение", "Как со мной разговаривать: коротко и по делу, с шутками и сарказмом, "
+                "или подробно и с душой? Можно «на ты» или «на вы».", "Манера общения",
+     "Предпочтения: любит"),
+    ("Общение", "Последний: что ещё нужно знать, чтобы я не попадал впросак? Любая мелочь, "
+                "которую обычно приходится объяснять заново.", "Важно", "Основное"),
+)
 SKIP = re.compile(r"^\s*(пропусти\w*|дальше|не знаю|пропуск)\W*$", re.I)
 BACK = re.compile(r"^\s*(назад|вернись)\W*$", re.I)
 STOP = re.compile(r"^\s*(хватит|стоп|закончи\w*|достаточно|подведи итог)\W*$", re.I)
@@ -327,21 +383,32 @@ SUMMARY = ("Ниже вопросы и ответы знакомства. Сос
 
 
 class Interview:
-    def __init__(self, key, way):
+    def __init__(self, key, way, questions=None):
         self.key, self.way = key, way          # way: text | voice | call
+        self.questions = questions or QUESTIONS
         self.step, self.answers = 0, {}
 
     @property
+    def me(self):
+        """Знакомство из «Памяти»: вопросы про человека, а не про задачи персоны."""
+        return self.questions is ME_QUESTIONS
+
+    @property
     def done(self):
-        return self.step >= len(QUESTIONS)
+        return self.step >= len(self.questions)
 
     def question(self):
-        return QUESTIONS[self.step][1]
+        return self.questions[self.step][1]
+
+    def facts(self):
+        """Ответы как факты для памяти: (раздел памяти, текст)."""
+        return [(self.questions[i][3], f"{self.questions[i][2]}: {a}")
+                for i, a in sorted(self.answers.items())]
 
     def hear(self, said):
         """Принять ответ. Дальше смотри done и question()."""
         if STOP.match(said):
-            self.step = len(QUESTIONS)
+            self.step = len(self.questions)
         elif BACK.match(said):
             self.step = max(0, self.step - 1)
         else:
@@ -350,13 +417,13 @@ class Interview:
             self.step += 1
 
     def talk(self):
-        return "\n".join(f"{QUESTIONS[i][1]}\n— {a}" for i, a in sorted(self.answers.items()))
+        return "\n".join(f"{self.questions[i][1]}\n— {a}" for i, a in sorted(self.answers.items()))
 
     def plain_summary(self):
         """Без языковой модели: ответы по разделам как есть."""
         parts = {}
         for i, answer in sorted(self.answers.items()):
-            parts.setdefault(QUESTIONS[i][0], []).append(f"- {QUESTIONS[i][1]} {answer}")
+            parts.setdefault(self.questions[i][0], []).append(f"- {self.questions[i][1]} {answer}")
         return "\n".join(f"{name}:\n" + "\n".join(lines) for name, lines in parts.items())
 
 

@@ -16,6 +16,8 @@ IDLE, BUSY = 7.0, 1.8    # секунд на круг луча
 MORPH = .55              # секунд на смену названия
 COLOURS = {"image": "#8B5CF6", "video": "#2F8CFF", "voice": "#11A37F", "music": "#E8458B"}
 NET = "#2F8CFF"
+AMBER, AMBER_INK = "#d9b86a", "#8a6d3b"   # нет сети: тёплая янтарная плашка
+NOTE = "нет сети · думаю у себя"
 
 
 def tinted(colour, alpha=1.0):
@@ -58,9 +60,11 @@ class Hit(QWidget):
 class LivingEdge(QWidget):
     """state() → (название, что делает, вид модели, занята, в интернете)."""
 
-    def __init__(self, dock, state, click=None):
+    def __init__(self, dock, state, click=None, calm=None, offline=None):
         super().__init__(dock.parentWidget())
         self.dock, self.state, self.click = dock, state, click
+        self.offline, self.off = offline, 0.0   # offline() — сети нет; off — плавная доля 0…1
+        self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: тогда кромка светится
         self.hot, self.rect_now = False, QRectF()
         self.hit = Hit(dock.parentWidget(), self)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -117,23 +121,37 @@ class LivingEdge(QWidget):
         busy, web = self.now[3], self.now[4]
         self.angle = (self.angle - 360 * gap / (BUSY if busy else IDLE)) % 360
         self.net += ((1.0 if web else 0.0) - self.net) * min(1.0, gap * 7)
+        gone = 1.0 if (self.offline and self.offline()) else 0.0
+        self.off += (gone - self.off) * min(1.0, gap * 5)
+        if abs(gone - self.off) < .004:
+            self.off = gone
+        quiet = 1.0 if (self.calm is None or self.calm()) and not busy else 0.0
+        self.calm_share += (quiet - self.calm_share) * min(1.0, gap * 4)   # плавно зажигается и гаснет
+        if abs(quiet - self.calm_share) < .004:
+            self.calm_share = quiet
         self.update()
 
     # --- краски ---------------------------------------------------------------
     def colour(self, kind):
-        return COLOURS.get(kind) or T["ac"]
+        base = COLOURS.get(kind) or T["ac"]
+        if self.off > .01:   # без сети кромка и точка теплеют до янтарного
+            return QColor(base).name() if self.off < .5 else AMBER
+        return base
 
     def beam(self, p, rect, radius):
         _, _, kind, busy, _ = self.now
+        k = self.calm_share
+        if k < .01:
+            return
         main = self.colour(kind)
         sweep = QConicalGradient(rect.center(), self.angle)
         clear = tinted(main, 0)
         sweep.setColorAt(0, clear)
-        sweep.setColorAt(.30, tinted(main, 1.0 if busy else .7))
+        sweep.setColorAt(.30, tinted(main, (1.0 if busy else .7) * k))
         sweep.setColorAt(.52, clear)
         if self.net > .02:  # второй, синий луч: пошёл в интернет
             sweep.setColorAt(.66, tinted(NET, 0))
-            sweep.setColorAt(.80, tinted(NET, self.net))
+            sweep.setColorAt(.80, tinted(NET, self.net * k))
             sweep.setColorAt(.94, tinted(NET, 0))
         sweep.setColorAt(1, clear)
         p.setBrush(Qt.NoBrush)
@@ -211,18 +229,37 @@ class LivingEdge(QWidget):
             wide = before + (wide - before) * ease
         main = self.colour(self.now[2])
         # тихий чип внутри поля, слева в ряду режимов: без рамки, при наведении — акцентный
-        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, wide + 46, 24)
+        note = QFontMetricsF(font(11)).horizontalAdvance(NOTE) + 10
+        plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, wide + 46 + note * self.off, 24)
         busy = bool(self.now[3])
         fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
         fill.setAlphaF(.12 if self.hot and not busy else .06)
+        if self.off > .01:   # янтарная капсула: тёплая заливка и тонкий контур
+            warm = QColor("#F3E7CF")
+            warm.setAlphaF(self.off)
+            fill = QColor(fill)
+            fill.setAlphaF(fill.alphaF() * (1 - self.off))
+            p.setPen(Qt.NoPen)
+            p.setBrush(warm)
+            p.drawRoundedRect(plate, 12, 12)
         p.setPen(Qt.NoPen)
         p.setBrush(fill)
         p.drawRoundedRect(plate, 12, 12)
+        if self.off > .01:
+            rim = QColor("#E4CB98")
+            rim.setAlphaF(self.off)
+            p.setPen(QPen(rim, 1.2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(plate.adjusted(.6, .6, -.6, -.6), 11.4, 11.4)
         self.rect_now = plate
         centre = QPointF(plate.x() + 12, plate.center().y())
         p.setPen(Qt.NoPen)
-        p.setBrush(tinted(main))
-        p.drawEllipse(centre, 4.5, 4.5)
+        dot = tinted(main)
+        dot.setAlphaF(1 - self.off)
+        p.setBrush(dot)
+        p.drawEllipse(centre, 4.5 * (1 - self.off * .6), 4.5 * (1 - self.off * .6))
+        if self.off > .01:
+            self.nosignal(p, centre)
         if self.now[3]:  # занята: вокруг точки бежит дуга
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(tinted(main), 1.5, Qt.SolidLine, Qt.RoundCap))
@@ -235,6 +272,13 @@ class LivingEdge(QWidget):
         if old is not None:
             self.blurred(p, old, x, y - 10 * ease, ease, (1 - ease) * dim)
         self.blurred(p, new, x, y + 10 * (1 - ease), 1 - ease, ease * dim)
+        if self.off > .01:   # пометка выезжает вслед за названием
+            p.setFont(font(11, False))
+            ink = QColor(AMBER_INK)
+            ink.setAlphaF(self.off)
+            p.setPen(ink)
+            p.drawText(QRectF(x + wide + 6, plate.y(), note, plate.height()),
+                       Qt.AlignLeft | Qt.AlignVCenter, NOTE)
         p.restore()
         if not busy:   # стрелка выбора: нажимать можно
             line = QColor(T["ac"] if self.hot else T["fg"])
@@ -245,6 +289,22 @@ class LivingEdge(QWidget):
             p.drawPolyline([mid + QPointF(-3, -1.5), mid + QPointF(0, 1.5), mid + QPointF(3, -1.5)])
         if self.net > .02:
             self.online(p, SIDE + 24)
+
+    def nosignal(self, p, centre):
+        """Значок «нет сети»: три дуги, точка и косая черта; чуть покачивается."""
+        sway = math.sin(time.monotonic() * 2.6) * 1.4
+        ink = QColor(AMBER_INK)
+        ink.setAlphaF(self.off)
+        p.save()
+        p.translate(centre.x(), centre.y() + 3 + sway * .35)
+        p.rotate(sway * 2.2)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap))
+        for r in (3.5, 6.5, 9.5):
+            p.drawArc(QRectF(-r, -r - 1, r * 2, r * 2), 45 * 16, 90 * 16)
+        p.drawPoint(QPointF(0, -1))
+        p.drawLine(QPointF(-7, -9), QPointF(7, 5))
+        p.restore()
 
     def online(self, p, left):
         text = "В интернете"

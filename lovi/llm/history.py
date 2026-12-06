@@ -36,7 +36,15 @@ def words(message):
     return str(message.get("shown") or message.get("content") or "")
 
 
-def snippet(chat):
+def snippet(chat, query=""):
+    query = query.strip().lower().replace("ё", "е")
+    if query:  # при поиске показываем место, где нашлось
+        for message in chat["messages"]:
+            flat = re.sub(r"\s+", " ", re.sub(r"[*_#`>|]+", "", words(message))).strip()
+            at = flat.lower().replace("ё", "е").find(query)
+            if at >= 0:
+                start = max(0, at - 24)
+                return ("…" if start else "") + flat[start:start + 110]
     for message in reversed(chat["messages"]):
         text = re.sub(r"\s+", " ", re.sub(r"[*_#`>|]+", "", words(message))).strip(" ()")
         if text:
@@ -85,10 +93,10 @@ def trim(chats, keep=KEEP):
 class Row(QAbstractButton):
     menu = Signal()
 
-    def __init__(self, chat, current):
+    def __init__(self, chat, current, query=""):
         super().__init__()
-        self.chat, self.current = chat, current
-        self.kind, self.text = kind(chat), snippet(chat)
+        self.chat, self.current, self.query = chat, current, query
+        self.kind, self.text = kind(chat), snippet(chat, query)
         self.setFixedHeight(52)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -146,8 +154,21 @@ class Row(QAbstractButton):
                                               (self.text, 27, 11, False, soft)):
             p.setFont(font(size, bold))
             p.setPen(colour)
-            p.drawText(QRectF(48, top, wide, 18), Qt.AlignVCenter,
-                       QFontMetrics(p.font()).elidedText(text, Qt.ElideRight, int(wide)))
+            shown = QFontMetrics(p.font()).elidedText(text, Qt.ElideRight, int(wide))
+            p.drawText(QRectF(48, top, wide, 18), Qt.AlignVCenter, shown)
+            query = self.query.strip().lower().replace("ё", "е")
+            at = shown.lower().replace("ё", "е").find(query) if query else -1
+            if at >= 0 and text is self.text:   # найденное слово тёплой подсветкой
+                before = QFontMetrics(p.font()).horizontalAdvance(shown[:at])
+                size_ = QFontMetrics(p.font()).horizontalAdvance(shown[at:at + len(query)])
+                mark = QColor(T["ac"])
+                mark.setAlphaF(.22)
+                p.setPen(Qt.NoPen)
+                p.setBrush(mark)
+                p.drawRoundedRect(QRectF(48 + before - 1, top + 2, size_ + 2, 14), 4, 4)
+                p.setPen(colour)
+                p.drawText(QRectF(48 + before, top, size_ + 4, 18), Qt.AlignVCenter,
+                           shown[at:at + len(query)])
         if hot:
             p.setPen(Qt.NoPen)
             p.setBrush(ink)
@@ -246,7 +267,7 @@ class Shelf(lens.Glass):
             label.setObjectName("when")
             self.list.addWidget(label)
             for chat in items:
-                row = Row(chat, chat is self.current)
+                row = Row(chat, chat is self.current, self.search.text())
                 row.clicked.connect(lambda _=False, chat=chat: self.opened(chat))
                 row.menu.connect(lambda row=row: self.menu(row))
                 self.list.addWidget(row)
@@ -300,7 +321,7 @@ QLineEdit#find:focus {{ border-color: {T['ac']}; }}
 QLineEdit#rename {{ background: {T['card']}; border: 1px solid {T['ac']}; border-radius: 10px;
   padding: 0 8px; font-size: 13px; font-weight: 700; color: {T['fg']}; }}
 QLabel#when {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 10px 10px 3px; }}
-QPushButton#newtalk {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 19px;
-  min-height: 36px; font-weight: 800; color: {T['fg']}; }}
-QPushButton#newtalk:hover {{ border-color: {T['ac']}; }}
+QPushButton#newtalk {{ background: {T['fg']}; border: 1px solid transparent; border-radius: 20px;
+  min-height: 40px; font-weight: 800; color: {T['bg']}; }}
+QPushButton#newtalk:hover {{ background: {T['ac']}; color: #fff; }}
 """)

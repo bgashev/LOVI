@@ -86,7 +86,9 @@ def remove_voice(files, args, say, cancelled, ctx):
         for extra, wanted in ((music, ("minus", "both")), (vocal, ("voice", "both"))):
             if keep not in wanted and os.path.exists(extra):
                 os.remove(extra)  # только что созданный, не нужный файл
-        return [p for p in (music, vocal) if os.path.exists(p)]
+        made = [p for p in (music, vocal) if os.path.exists(p)]
+        ctx["tracks"] = list(made)   # их потом можно послушать прямо в чате
+        return made
 
     return _each(files, say, one)
 
@@ -99,8 +101,20 @@ def remove_background(files, args, say, cancelled, ctx):
         toolwork.fetch_model(lambda s: say(s, "Качаю нейросеть фона"), cancelled)
     back = args.get("background", "clear")
     back = back if back in ("clear", "white", "black") else "clear"
-    return _each(files, say, lambda path, part: (
-        part(.1, "Ищу фон"), toolwork.cutout(path, ctx["folder"], back, cancelled=cancelled))[1])
+    def edge(value):
+        try:
+            return max(-4, min(4, int(float(value or 0))))
+        except (TypeError, ValueError):
+            return 0
+
+    def one(path, part):
+        part(.1, "Ищу фон")
+        target = toolwork.cutout(path, ctx["folder"], back, cancelled=cancelled,
+                                 edge=edge(args.get("edge")), clean=bool(args.get("clean")))
+        ctx.setdefault("pairs", []).append((path, target))
+        return target
+
+    return _each(files, say, one)
 
 
 def upscale(files, args, say, cancelled, ctx):
@@ -123,6 +137,7 @@ def upscale(files, args, say, cancelled, ctx):
         ext = "jpg" if path.lower().endswith((".jpg", ".jpeg")) else "png"
         target = convert.free_path(ctx["folder"], f"{toolwork._stem(path)} — ×{factor}", ext)
         save(made, target)
+        ctx.setdefault("pairs", []).append((path, target))
         return target
 
     return _each(files, say, one)
@@ -278,6 +293,9 @@ def vectorize_picture(files, args, say, cancelled, ctx):
             target = convert.free_path(ctx["folder"], stem, "pdf")
             vectorize.write_pdf(svg, target)
             made.append(target)
+        shown = next((m for m in made if m.endswith(".svg")), "")
+        if shown:
+            ctx.setdefault("pairs", []).append((path, shown))
         return made
 
     return _each(files, say, one)
@@ -508,16 +526,134 @@ def unpack(files, args, say, cancelled, ctx):
     return _each(files, say, one)
 
 
+# «как у кино» → какой фильтр брать: по описанию, а не только по точному названию
+FILTER_WORDS = (
+    (("кино", "киношн", "голливуд"), "Кино"), (("вечер", "уют"), "Вечер"),
+    (("плёнк", "пленк", "ретро", "старин", "винтаж"), "90-е"), (("архив",), "Архив"),
+    (("чб", "ч/б", "черно-бел", "чёрно-бел", "монохром"), "Нуар"), (("нуар", "драм"), "Нуар"),
+    (("закат",), "Закат"), (("рассвет",), "Рассвет"), (("золот",), "Золотой час"),
+    (("лес", "зелен", "зелён"), "Лес"), (("море", "океан", "вода"), "Море"),
+    (("осен",), "Осень"), (("весн",), "Весна"), (("туман", "дымк"), "Туман"),
+    (("неон", "киберпанк"), "Неон"), (("дожд",), "Дождь"), (("портрет", "кож"), "Персик"),
+    (("сочн", "ярк"), "Сочный"), (("холодн", "север"), "Север"), (("матов",), "Матовый"),
+    (("мягк", "нежн"), "Нежный"), (("сепи",), "Сепия"))
+
+
+def _filter_for(wanted):
+    """Фильтр фоторедактора по названию или по описанию («как в кино», «вечерний»)."""
+    from .. import photo
+    wanted = wanted.lower().replace("ё", "е")
+    for name, look in photo.FILTERS:
+        if wanted and wanted in name.lower().replace("ё", "е"):
+            return look
+    for stems, name in FILTER_WORDS:
+        if any(stem.replace("ё", "е") in wanted for stem in stems):
+            return dict(photo.FILTERS)[name]
+    return None
+
+
 def photo_filter(files, args, say, cancelled, ctx):
     from .. import photo
-    wanted = str(args.get("filter") or "").lower()
     names = [name for name, _ in photo.FILTERS]
-    look = next((look for name, look in photo.FILTERS if wanted and wanted in name.lower()), None)
+    look = _filter_for(str(args.get("filter") or ""))
     if look is None:
         raise toolwork.Failed("такого фильтра нет. Есть: " + ", ".join(names[1:12]) + "…")
     full = {**photo.neutral(), **look}
     return _each(files, say, lambda path, part: (
         part(.2, "Обрабатываю"), photo.save(path, ctx["folder"], full, cancelled))[1])
+
+
+# слова → правка ползунка фоторедактора (в процентах шкалы)
+ADJUST_WORDS = (
+    (r"тепле|теплее|теплый|тёплый", "te", 30), (r"холодн|холоднее|синее", "te", -30),
+    (r"ярче|светлее|осветли", "ex", 22), (r"темнее|темнее|затемни|приглуши", "ex", -22),
+    (r"контрастн", "co", 28), (r"мягче|меньше контраст", "co", -24),
+    (r"сочн|насыщенн", "sa", 30), (r"блекл|приглуш\w* цвет|менее насыщ", "sa", -30),
+    (r"подними тени|тени ярче|осветли тени", "sh", 38), (r"притемни света|света темнее|убери пересвет", "hi", -38),
+    (r"виньетк", "vg", 40), (r"резче|чётче|четче|резкост", "sp", 45), (r"зерн", "g", 35))
+COLOR_WORDS = (("красн", 0), ("оранжев", 1), ("желт", 2), ("жёлт", 2), ("зелен", 3), ("зелён", 3),
+               ("голуб", 4), ("син", 5), ("фиолет", 6), ("пурпур", 7), ("розов", 7))
+
+
+def _adjust_args(text):
+    """«Сделай теплее и подними тени», «зелень сочнее», «небо синее» → настройки."""
+    text = text.lower()
+    args = {}
+    for pattern, key, amount in ADJUST_WORDS:
+        if re.search(pattern, text):
+            args[key] = amount
+    for stem, band in COLOR_WORDS:
+        if re.search(stem + r"\w*\s+(сочн|ярч|насыщ)|(сочн|ярч)\w*\s+" + stem, text):
+            args["band"], args["band_sat"] = band, 45
+        elif re.search(stem + r"\w*\s+(темн|тусклее|приглуш)", text):
+            args["band"], args["band_light"] = band, -35
+    if re.search(r"зелен\w*\s+(сочн|ярч)|зелень", text):
+        args["band"], args["band_sat"] = 3, 45
+    if re.search(r"небо\s+(синее|ярче|сочнее)", text):
+        args["band"], args["band_sat"] = 5, 45
+    return args
+
+
+def photo_adjust(files, args, say, cancelled, ctx):
+    from .. import photo
+    full = photo.neutral()
+    for key in ("te", "ex", "co", "sa", "sh", "hi", "vg", "sp", "g"):
+        if args.get(key) is not None:
+            low, high = photo.CONTROLS[key][1:3]
+            full[key] = int(max(low, min(high, float(args[key]))))
+    if full["g"]:
+        full["gt"] = 0
+    if args.get("band") is not None:
+        band = int(max(0, min(7, float(args["band"]))))
+        for src, key in (("band_hue", "hh"), ("band_sat", "hs"), ("band_light", "hl")):
+            if args.get(src) is not None:
+                full[f"{key}{band}"] = int(max(-100, min(100, float(args[src]))))
+    if not photo.colored(full):
+        raise toolwork.Failed("не понял, что поправить: скажи, например, «теплее и ярче»")
+    return _each(files, say, lambda path, part: (
+        part(.2, "Правлю цвет"), photo.save(path, ctx["folder"], full, cancelled))[1])
+
+
+def _disk_path(args):
+    from ..disk import scan as disk
+    where = str(args.get("where") or "downloads")
+    home = os.path.expanduser("~")
+    named = {"downloads": "Downloads", "desktop": "Desktop", "documents": "Documents"}
+    if where == "home":
+        return home
+    if where == "drive":
+        found = disk.volumes()
+        return found[0][0] if found else home
+    if where in named:
+        return os.path.join(home, named[where])
+    return where
+
+
+def disk_usage(files, args, say, cancelled, ctx):
+    from ..disk import scan as disk
+    path = _disk_path(args)
+    if not os.path.isdir(path):
+        raise toolwork.Failed(f"нет такой папки: {path}")
+    say(.05, "Считаю")
+
+    def progress(total, count, where):
+        say(.5, f"Считаю · {disk.human(total)}")
+
+    result = disk.scan(path, progress, cancelled)
+    if result.cancelled:
+        raise Cancelled()
+    kinds = sorted(((disk.NAMES[k], disk.COLORS[k], v[0], v[1])
+                    for k, v in result.kinds.items() if v[1]), key=lambda x: -x[2])
+    ctx["disk"] = {
+        "path": path, "size": result.root.size, "files": result.root.files,
+        "kinds": kinds[:6], "denied": result.denied, "seconds": result.seconds,
+        "folders": [(c.path, c.size) for c in result.root.children if c.folder][:4],
+        "big": [(n.path, n.size) for n in result.top()[:4]]}
+    if "notes" in ctx:   # коротко для самой модели: чтобы могла отвечать на вопросы по цифрам
+        top = ", ".join(f"{name} {disk.human(size)}" for name, _, size, _ in kinds[:3])
+        ctx["notes"].append(f"{path}: занято {disk.human(result.root.size)}, "
+                            f"файлов {result.root.files}. Больше всего: {top}")
+    return []
 
 
 # --- открыть инструмент (то, что без окна не делается) ---------------------
@@ -527,7 +663,7 @@ PLACES = {
     "video": "Быстрая обрезка", "audio": "Обрезать звук", "analysis": "Анализ звука",
     "voice": "Удалить голос", "record": "Запись экрана", "upscale": "Увеличить изображение",
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
-    "disk": "LOVI Память", "split": "Разделить PDF", "join": "Соединить PDF",
+    "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном",
@@ -535,15 +671,49 @@ PLACES = {
 
 
 SKILLS = {skill.key: skill for skill in (
+    Skill("metronome", "Метроном", ANY, None,
+          "Включить метроном: темп (bpm), размер, звук щелчка; или выключить / ускорить / замедлить",
+          {"bpm": _number("ударов в минуту, 20–300"), "signature": _text("размер: 4/4, 3/4, 6/8…"),
+           "sound": _text("звук", "click", "wood", "tick", "cowbell", "hat", "sticks", "kick",
+                          "bell", "beep", "marimba"),
+           "sub": _text("деление доли", "1", "2", "3", "4"),
+           "action": _text("что сделать", "start", "stop", "faster", "slower"),
+           "play_bars": _number("тренажёр: сколько тактов играть"),
+           "mute_bars": _number("тренажёр: сколько тактов молчать"),
+           "climb_step": _number("тренажёр: на сколько bpm ускоряться"),
+           "climb_bars": _number("тренажёр: через сколько тактов ускоряться"),
+           "climb_to": _number("тренажёр: до какого темпа ускоряться")}, need_files=False),
+    Skill("find_skill", "Ищу навыки на GitHub", ANY, None,
+          "Открыть раздел «Навыки» и найти готовые навыки (инструкции для модели) на GitHub по теме",
+          {"query": _text("о чём навык: pdf, дизайн, код, перевод")}, need_files=False),
+    Skill("tuner", "Открываю тюнер", ANY, None,
+          "Включить тюнер: человек играет или поёт, а он по микрофону показывает ноту, частоту и "
+          "насколько она выше или ниже; можно задать инструмент и эталон A4",
+          {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
+           "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
+    Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
+          "Определить темп приложенной песни и сразу включить метроном в этот темп"),
+    Skill("record_screen", "Записываю экран", ANY, None,
+          "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
+          {"what": _text("что снимать", "screen", "area"),
+           "sound": _text("звук", "system", "mic", "both", "none"),
+           "wait": _number("секунд до начала")}, need_files=False),
+    Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
+          "Посмотреть, что занимает место на диске или в папке (по видам файлов и самое тяжёлое)",
+          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке")},
+          need_files=False),
     Skill("remove_voice", "Удаляю голос", AUDIO + VIDEO, remove_voice,
           "Разделить песню на минусовку и вокал (убрать голос или музыку)",
           {"keep": _text("что отдать", "minus", "voice", "both"),
            "format": _text("формат", "mp3", "wav")}),
     Skill("remove_background", "Убираю фон", PHOTO, remove_background,
           "Удалить фон с картинки",
-          {"background": _text("чем заменить", "clear", "white", "black")}),
+          {"background": _text("чем заменить", "clear", "white", "black"),
+           "edge": _number("край: от −4 (уже) до 4 (шире)"), "clean": {"type": "boolean"}}),
     Skill("upscale", "Увеличиваю", PHOTO, upscale, "Увеличить картинку нейросетью",
-          {"factor": _number("2, 4 или 8")}),
+          {"factor": _number("2, 4 или 8"),
+           "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
+                          "hat", "swin")}),
     Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO, convert_files,
           "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…)",
           {"format": _text("нужный формат")}, many=True),
@@ -563,12 +733,17 @@ SKILLS = {skill.key: skill for skill in (
            "reverse": {"type": "boolean"}}),
     Skill("to_phone", "Мост с телефоном", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
+    Skill("fill_photo", "Открываю заливку", PHOTO, None,
+          "Открыть Фоторедактор в режиме заливки: человек сам выделяет область лассо, рамкой или кистью "
+          "и убирает лишнее; если названо, что выделить, оно выделится само",
+          {"what": _text("что выделить, словами пользователя")}),
     Skill("erase_object", "Стираю лишнее", PHOTO, erase_object,
           "Стереть объект, надпись или человека с фото (найдётся по названию или закрашивается кистью)",
           {"what": _text("что убрать, словами пользователя")}),
     Skill("vectorize", "Перевожу в вектор", PHOTO, vectorize_picture,
           "Перевести растровую картинку в вектор SVG или PDF",
-          {"format": _text("формат", "svg", "pdf", "both")}),
+          {"format": _text("формат", "svg", "pdf", "both"),
+           "style": _text("режим", "logo", "bw", "art")}),
     Skill("pdf_join", "Склеиваю PDF", PDF, pdf_join, "Соединить несколько PDF в один", many=True),
     Skill("pdf_split", "Разделяю PDF", PDF, pdf_split, "Достать листы из PDF",
           {"pages": _text("например 1-3, 5; пусто — каждый лист отдельно")}),
@@ -592,8 +767,20 @@ SKILLS = {skill.key: skill for skill in (
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
           {"password": _text("пароль")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
-          "Применить к фото фильтр фоторедактора по названию",
-          {"filter": _text("название фильтра")}),
+          "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
+          {"filter": _text("название фильтра или описание")}),
+    Skill("photo_adjust", "Правлю цвет", PHOTO, photo_adjust,
+          "Поправить цвет фото словами: теплее, ярче, контрастнее, сочнее, поднять тени, виньетка; "
+          "можно один цвет (зелень сочнее, небо синее)",
+          {"te": _number("тепло, -100…100"), "ex": _number("свет, -100…100"),
+           "co": _number("контраст, -100…100"), "sa": _number("насыщенность, -100…100"),
+           "sh": _number("тени, -100…100"), "hi": _number("света, -100…100"),
+           "vg": _number("виньетка, 0…100"), "sp": _number("резкость, 0…100"),
+           "band": _number("цвет HSL: 0 красный, 1 оранжевый, 2 жёлтый, 3 зелёный, 4 голубой, "
+                           "5 синий, 6 фиолетовый, 7 пурпурный"),
+           "band_hue": _number("сдвиг тона этого цвета, -100…100"),
+           "band_sat": _number("насыщенность этого цвета, -100…100"),
+           "band_light": _number("яркость этого цвета, -100…100")}),
 )}
 
 OPEN = Skill("open_tool", "Открываю", ANY, None,
@@ -706,6 +893,18 @@ def _trim_args(text):
     return None
 
 
+def _fill_args(text):
+    """«выдели человека слева и залей» → что искать на фото. Без названия пусто: выделит сам человек."""
+    from ..neural import findobject
+    found = re.search(r"(?:выдели\w*|убер\w+|удал\w+|закрась\w*|замажь\w*)\s+(.+)", text.lower().replace("ё", "е"))
+    if not found:
+        return {}
+    rest = findobject.FILLER.sub(" ", found[1].split(".")[0])
+    rest = re.split(r"\b(и|а|потом|затем|на|в)\b|[,;!?]", rest)[0]
+    word = findobject.english(rest)
+    return {"what": " ".join(rest.split()[:4])} if word else {}
+
+
 def _erase_args(text):
     from ..neural import findobject
     what = findobject.named(text)
@@ -748,6 +947,99 @@ def _link_args(rest):
     return args
 
 
+def _record_args(text):
+    args = {}
+    if re.search(r"област|кусок|часть экрана|выдел", text):
+        args["what"] = "area"
+    elif re.search(r"весь экран|целиком", text):
+        args["what"] = "screen"
+    if re.search(r"без звук", text):
+        args["sound"] = "none"
+    elif re.search(r"микрофон|голос", text):
+        args["sound"] = "both" if re.search(r"систем|компьютер", text) else "mic"
+    elif re.search(r"со звуком|звук компьютера|системн", text):
+        args["sound"] = "system"
+    if re.search(r"сразу|без отсчёта|без отсчета", text):
+        args["wait"] = 0
+    return args
+
+
+METRO_SOUNDS = (("wood", r"дерев"), ("tick", r"механ|маятник|классическ"), ("cowbell", r"колокол|ковбелл|cowbell"),
+                ("hat", r"хэт|хет|hat"), ("sticks", r"палоч"), ("kick", r"бочк|бас[- ]?бараб|кик"),
+                ("bell", r"звоноч|колокольчик"), ("beep", r"электро|бип|писк"), ("marimba", r"маримб"),
+                ("click", r"\bклик"))
+
+
+def _metro_args(text):
+    args = {}
+    if re.search(r"(выключ|останов|отключ|стоп|хватит|заглуш|вырубь)", text):
+        return {"action": "stop"}
+    bpm = re.search(r"(\d{2,3})\s*(bpm|бпм|уд\w*|бит\w*)", text) or re.search(r"\bна\s+(\d{2,3})\b", text) \
+        or re.search(r"\bметроном\w*\s+(\d{2,3})\b", text)
+    if bpm:
+        args["bpm"] = int(bpm[1])
+    meter = re.search(r"\b(\d{1,2})\s*/\s*(2|4|8|16)\b", text)
+    if meter:
+        args["signature"] = f"{meter[1]}/{meter[2]}"
+    for key, pattern in METRO_SOUNDS:
+        if re.search(pattern, text):
+            args["sound"] = key
+            break
+    for value, pattern in (("4", r"шестнадцат"), ("3", r"триол"), ("2", r"восьм")):
+        if re.search(pattern, text):
+            args["sub"] = value
+            break
+    _trainer_args(text, args)
+    if not bpm and re.search(r"(быстрее|ускор|побыстрее)", text):
+        args["action"] = "faster"
+    elif not bpm and re.search(r"(медленнее|замедл|помедленнее)", text):
+        args["action"] = "slower"
+    return args
+
+
+def _trainer_args(text, args):
+    """«Играй 3 такта, молчи 1», «ускоряй на 5 каждые 4 такта до 160»."""
+    said = re.search(r"молч\w*\s+(\d{1,2})\s*такт\w*\s+из\s+(\d{1,2})", text)
+    if said:
+        args["mute_bars"], args["play_bars"] = int(said[1]), max(1, int(said[2]) - int(said[1]))
+    else:
+        play = re.search(r"игра\w*\s+(\d{1,2})\s*такт", text)
+        mute = re.search(r"молч\w*\s+(\d{1,2})(?:\s*такт|\b)", text)
+        if play:
+            args["play_bars"] = int(play[1])
+        if mute:
+            args["mute_bars"] = int(mute[1])
+    climb = re.search(r"ускор\w*\s+на\s+(\d{1,2})(?:\s*(?:bpm|бпм|уд\w*))?\s+кажд\w*\s+(\d{1,2})\s*такт\w*"
+                      r"(?:\s+до\s+(\d{2,3}))?", text)
+    if climb:
+        args["climb_step"], args["climb_bars"] = int(climb[1]), int(climb[2])
+        if climb[3]:
+            args["climb_to"] = int(climb[3])
+    return args
+
+
+def _tuner_args(text):
+    from ..tuner import engine as tuned
+    args = {}
+    for word, key in tuned.WORDS.items():
+        if word in text:
+            args["instrument"] = key
+            break
+    found = re.search(r"(?:\ba4\b|ля)\s*(?:=|по|на)?\s*(4[3-5]\d)", text)
+    if found:
+        args["a4"] = int(found[1])
+    return args
+
+
+def _disk_args(text):
+    for key, pattern in (("downloads", r"загрузк|downloads"), ("desktop", r"рабоч\w+ стол"),
+                         ("documents", r"документ"), ("drive", r"\bдиск[ае]?\b|систем"),
+                         ("home", r"домашн|пользовател")):
+        if re.search(pattern, text):
+            return {"where": key}
+    return {}
+
+
 RULES = (
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
@@ -770,7 +1062,7 @@ RULES = (
               r"затухани|громче|\bтише\b|ускор|замедл|(обработай|улучши|почисти)\w*[^.]{0,12}звук)", _sound_args),
     ("pdf_rotate", r"(поверн|переверн)\w*",
      lambda t: {"degrees": int(m[1])} if (m := re.search(r"\b(90|180|270)\b", t)) else {}),
-    ("analyze_audio", r"(тональност|аккорд|темп\b|bpm|бпм|проанализируй|разбери (трек|песню))",
+    ("analyze_audio", r"(тональност|аккорд|темп\b|bpm|бпм|проанализ|анализ\w*\s+(песн|трек|аудио|звук|музык|композиц)|разбор\w*\s+(песн|трек|аудио|звук|музык)|разбери (трек|песню|музыку)|что за песня)",
      lambda t: {}),
     ("trim", r"(обреж|обрез|вырежь кусок|вырежи кусок|оставь (кусок|фрагмент)|оставь с )", _trim_args),
     ("compress", r"(сожми|сжать|сожмите|уменьш\w+[^.]{0,12}(вес|размер))", _compress_args),
@@ -783,7 +1075,7 @@ RULES = (
 )
 OPENERS = (
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),
-    ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(что занимает (место|диск)|lovi память)"),
+    ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(lovi память)"),
     ("editor", r"(видеоредактор|смонтир)"), ("viewtorrent", r"(торрент)"),
     ("phone", r"(с телефона|на телефон)"),
 )
@@ -813,6 +1105,42 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files):
+        picked = _adjust_args(text)
+        if picked and re.search(r"(сделай|поправь|добавь|подними|убери|сделать|чтобы|пусть|стало|"
+                                r"правк|цвет|фото)", text) and not re.search(
+                r"(фильтр|заливк|убери (фон|объект|человека|предмет))", text):
+            return [("photo_adjust", picked)]
+        if re.search(r"(фильтр|как в кино|как кино|киношн|черно-бел|чб\b|ч/б|в стиле плен)", text) \
+                and _filter_for(text):
+            return [("photo_filter", {"filter": text.strip()})]
+    if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files) and re.search(
+            r"(заливк|залей\b|залить\b|закрась\w* (област|участ|фрагмент)|замажь\w* (област|участ|фрагмент)|"
+            r"выдели\w* (област|участ|объект)|дорисуй\w* (област|участ|фон)|достро\w+ (област|фон))", text):
+        return [("fill_photo", _fill_args(text))]
+    if files and any(p.lower().endswith(AUDIO + VIDEO) for p in files) and re.search(
+            r"метроном", text) and re.search(r"(темп|под|как в|по) (эт\w+|мо\w+|песн\w+|трек\w*|файл\w*)|"
+                                            r"темп (песни|трека|файла)", text):
+        return [("metro_song", {})]
+    found = re.search(r"(найди|поищи|подбери|добавь|скачай|установи|покажи)\s+(мне\s+)?"
+                      r"(\w+\s+)?(навык\w*|скилл\w*|skill\w*)(\s+(про|для|по|на тему|чтобы)\s+(.+))?", text)
+    if not files and found:
+        return [("find_skill", {"query": (found.group(7) or "").strip(" .,!?")[:60]})]
+    if not files and re.search(r"(тюнер|настро\w+ (мою |свою |эту )?(гитар|бас|укулеле|скрипк)|"
+                               r"настрой\w* (струн|инструмент)|камертон|какая (это |сейчас )?нота|"
+                               r"определи (мою )?нот|проверь строй)", text) \
+            and not re.search(r"(открой|запусти) (инструмент|окно|тюнер)", text):
+        return [("tuner", _tuner_args(text))]
+    if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
+        return [("metronome", _metro_args(text))]
+    if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
+                               r"начни запись экрана)", text) \
+            and not re.search(r"(открой|запусти) ", text):
+        return [("record_screen", _record_args(text))]
+    if not files and re.search(r"(что (занимает|съедает|жрёт|жрет) (место|диск|память)|чем забит\w*|"
+                               r"куда (делось|пропало|ушло) (место|память)|сколько (места|памяти) (занято|занима))",
+                               text):
+        return [("disk_usage", _disk_args(text))]
     found = []
     exts = {os.path.splitext(p)[1].lower() for p in files}
     for key, pattern, args in RULES:

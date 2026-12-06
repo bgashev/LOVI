@@ -292,6 +292,8 @@ class RecordPage(FullPage):
         self.sync()
 
     def hideEvent(self, event):
+        if not hasattr(self, "glance"):   # скрыли, пока страница ещё собиралась
+            return super().hideEvent(event)
         self.glance.stop()
         if self.state == "idle":
             self.hotkeys.stop()
@@ -519,6 +521,13 @@ class RecordPage(FullPage):
         self.state = "idle"
         self.bring_back()
         self.sync()
+        self.tell_chat("", "запись отменена")
+
+    def tell_chat(self, path, error=""):
+        """Если запись начали из чата LOVI AI — сообщить ему итог (один раз)."""
+        callback, self.chat_done = getattr(self, "chat_done", None), None
+        if callback:
+            callback(path, error)
 
     def go(self, options, screen):
         if self.state != "wait":
@@ -618,6 +627,7 @@ class RecordPage(FullPage):
         self.sync()
         self.look()
         self.box.busy.emit()
+        self.tell_chat(self.result[0] if self.result else "", self.note if not self.result else "")
 
     def discard(self):
         if self.state != "rec":
@@ -626,6 +636,7 @@ class RecordPage(FullPage):
         self.recording.discard()
         self.recording, self.state = None, "idle"
         self.note = "Запись выброшена"
+        self.tell_chat("", "запись выброшена")
         self.bring_back()
         self.box.busy.emit()
         self.sync()

@@ -66,7 +66,7 @@ class Tank(QWidget):
         self.share, self.shown, self.phase = 0.0, 0.0, 0.0
         self.title = ""
         self.timer = QTimer(self)
-        self.timer.setInterval(30)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
         self.cancel = button("Остановить", "soft", self.stop.emit)
         self.cancel.setParent(self)
@@ -77,8 +77,8 @@ class Tank(QWidget):
         self.timer.start()
 
     def tick(self):
-        self.phase += .11
-        self.shown += (self.share - self.shown) * .14
+        self.phase += .06
+        self.shown += (self.share - self.shown) * .075
         self.update()
 
     def resizeEvent(self, _):

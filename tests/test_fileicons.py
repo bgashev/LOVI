@@ -48,10 +48,10 @@ class FileIconsTest(unittest.TestCase):
             fileicons.write_all(folder)
             data = Path(folder, "torrent-light.ico").read_bytes()
             self.assertEqual(struct.unpack("<HHH", data[:6]), (0, 1, len(fileicons.SIZES)))
-            registry, told = Registry(("player", "music", "magnet")), []
+            registry, told = Registry(("mp4", "mp3", "magnet")), []
             self.assertTrue(fileicons.apply("light", folder, registry, lambda *a: told.append(a)))
             values = " ".join(registry.values.values())
-            for name in ("video-light.ico", "music-light.ico", "torrent-light.ico"):
+            for name in ("mp4-light.ico", "mp3-light.ico", "torrent-light.ico"):
                 self.assertIn(name, values)
             self.assertFalse(fileicons.apply("light", folder, registry, lambda *a: told.append(a)))
             self.assertEqual(len(told), 1)
@@ -63,10 +63,17 @@ class FileIconsTest(unittest.TestCase):
 
     def test_every_registered_icon_exists(self):
         script = "\n".join(shellmenu.registry_lines())
-        names = {fileicons.file_name(k, "dark") for k in fileicons.TYPES}
-        for name in names:
-            self.assertIn("icons\\" + name, script)
-        self.assertIn("LOVI.music", script)
+        for key in fileicons.EXT:
+            self.assertIn("icons\\" + fileicons.file_name(key, "dark"), script)
+        for key in ("svg", "gif", "mkv", "flac", "rar", "7z", "heic"):
+            self.assertIn("LOVI." + key, script)
+
+    def test_every_icon_is_drawn(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fileicons.write_all(folder)
+            for key in fileicons.all_keys():
+                for tone in fileicons.TONES:
+                    self.assertTrue(Path(folder, fileicons.file_name(key, tone)).is_file(), key)
 
 
 if __name__ == "__main__":

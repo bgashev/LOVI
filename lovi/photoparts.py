@@ -1,7 +1,7 @@
 """Детали «Фоторедактора»: «Капсула», фильтры, окно с фото, рамка кадра и меню «Дальше»."""
 import threading
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QVBoxLayout, QWidget
 
@@ -29,7 +29,7 @@ class Capsule(QWidget):
         super().__init__(parent)
         self.key = key
         self.title, self.low, self.high, self.start = photo.CONTROLS[key]
-        self.value, self.held = self.start, False
+        self.value, self.held, self.colors = self.start, False, None
         self.setFixedSize(WIDE, 36)
         self.setCursor(Qt.SizeHorCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -86,7 +86,7 @@ class Capsule(QWidget):
         span = self.high - self.low
         at = body.width() * (self.value - self.low) / span
         zero = body.width() * max(-self.low, 0) / span
-        colors = TINTS.get(self.key)
+        colors = self.colors or TINTS.get(self.key)
         tint = QColor(colors[self.value > 0] if colors else T["ac"])
         fade = QLinearGradient(zero, 0, at if at != zero else zero + 1, 0)
         near, far = QColor(tint), QColor(tint)
@@ -108,6 +108,8 @@ class Capsule(QWidget):
         moved = self.value != self.start
         p.setPen(QColor(T["fg" if moved else "mu"]))
         shown = f"{self.value:+d}" if self.low < 0 and self.value else str(self.value)
+        if self.key == "th":
+            shown = f"{self.value}°"
         if self.key == "tilt":  # десятые доли градуса
             shown = (f"{self.value / 10:+.1f}°" if self.value else "0°").replace(".", ",")
         p.drawText(body.adjusted(16, 0, -16, 0), Qt.AlignRight | Qt.AlignVCenter, shown)
@@ -151,6 +153,115 @@ class Section(QWidget):
         p.drawText(QRectF(32, 11, 150, 22), Qt.AlignLeft | Qt.AlignVCenter, self.title)
 
 
+class ZoomBar(QWidget):
+    """Плашка приближения на фото: минус, процент (клик — вписать), плюс."""
+    out, into, fit = Signal(), Signal(), Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.percent, self.hover, self.hits = 100, "", []
+        self.setFixedSize(150, 38)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Масштаб фото")
+
+    def show_percent(self, zoom):
+        self.percent = round(zoom * 100)
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        key = next((k for r, k in self.hits if r.contains(event.position())), "")
+        if key != self.hover:
+            self.hover = key
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hover = ""
+        self.update()
+
+    def mousePressEvent(self, event):
+        for rect, key in self.hits:
+            if rect.contains(event.position()):
+                {"out": self.out, "in": self.into, "fit": self.fit}[key].emit()
+        event.accept()
+
+    def paintEvent(self, _):
+        from .llm import lens
+        p = painter(self)
+        body = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+        p.setBrush(QColor(255, 253, 249, 215))
+        p.drawRoundedRect(body, 19, 19)
+        self.hits = [(QRectF(4, 4, 30, 30), "out"), (QRectF(116, 4, 30, 30), "in"),
+                     (QRectF(36, 4, 78, 30), "fit")]
+        for rect, key in self.hits:
+            if self.hover == key:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(28, 25, 23, 22))
+                p.drawRoundedRect(rect, 15, 15)
+        ink = QColor(T["fg"])
+        lens.draw(p, "minus", self.hits[0][0].center(), 16, ink, 2.0)
+        lens.draw(p, "plus", self.hits[1][0].center(), 16, ink, 2.0)
+        p.setFont(font(12, True))
+        p.setPen(ink)
+        p.drawText(self.hits[2][0], Qt.AlignCenter, f"{self.percent}%")
+
+
+class BandBar(QWidget):
+    """Ряд цветных точек: какой из восьми цветов (или зону) правим. Выбранная в кольце."""
+    picked = Signal(int)
+
+    def __init__(self, colors, names, parent=None):
+        super().__init__(parent)
+        self.colors, self.names, self.index, self.hover = colors, names, 0, -1
+        self.setFixedSize(WIDE, 34)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Цвет для правки")
+
+    def spot(self, i):
+        step = self.width() / len(self.colors)
+        return QPointF(step * (i + .5), self.height() / 2)
+
+    def select(self, i):
+        self.index = i
+        self.update()
+
+    def at(self, point):
+        return min(len(self.colors) - 1, max(0, int(point.x() / (self.width() / len(self.colors)))))
+
+    def mouseMoveEvent(self, event):
+        i = self.at(event.position())
+        if i != self.hover:
+            self.hover = i
+            self.setToolTip(self.names[i])
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.index = self.at(event.position())
+            self.update()
+            self.picked.emit(self.index)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        for i, colour in enumerate(self.colors):
+            c = self.spot(i)
+            on = i == self.index
+            radius = 9 if on or i == self.hover else 7.5
+            if on:
+                p.setPen(QPen(QColor(T["fg"]), 2))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(c, 12.5, 12.5)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(colour))
+            p.drawEllipse(c, radius, radius)
+
+
 class FilterTile(QAbstractButton):
     def __init__(self, index, parent=None):
         super().__init__(parent)
@@ -188,30 +299,131 @@ class FilterTile(QAbstractButton):
 
 
 class PhotoView(QWidget):
+    """Окно с фото: колесо — приближение к точке под курсором, перетаскивание — сдвиг."""
+    zoomed = Signal()          # масштаб или сдвиг изменились (после паузы — докрутить чёткость)
+    MOST = 8.0
+
     def __init__(self, parent):
         super().__init__(parent)
         self.pix = QPixmap()
+        self.zoom, self.pan, self.grab, self.can_drag = 1.0, QPointF(0, 0), None, True
         self.setAccessibleName("Фото")
+        self.setMouseTracking(True)
+        self.calm = QTimer(self)
+        self.calm.setSingleShot(True)
+        self.calm.timeout.connect(self.zoomed.emit)
 
     def show_pix(self, pix):
         self.pix = pix
         self.update()
+
+    def fit_area(self):
+        if self.pix.isNull():
+            return QRectF()
+        k = min(self.width() / self.pix.width(), self.height() / self.pix.height())
+        w, h = self.pix.width() * k, self.pix.height() * k
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def area(self):
+        """Где на виджете лежит фото (пусто, пока фото нет) с учётом приближения."""
+        fit = self.fit_area()
+        if fit.isEmpty() or self.zoom == 1.0:
+            return fit
+        w, h = fit.width() * self.zoom, fit.height() * self.zoom
+        return QRectF(self.width() / 2 - w / 2 + self.pan.x(), self.height() / 2 - h / 2 + self.pan.y(),
+                      w, h)
+
+    def keep_inside(self):
+        """Фото не уезжает из окна: у края приближенного кадра остаётся край окна."""
+        fit = self.fit_area()
+        if fit.isEmpty():
+            return
+        room_x = max(0.0, (fit.width() * self.zoom - self.width()) / 2)
+        room_y = max(0.0, (fit.height() * self.zoom - self.height()) / 2)
+        self.pan = QPointF(min(max(self.pan.x(), -room_x), room_x),
+                           min(max(self.pan.y(), -room_y), room_y))
+
+    def set_zoom(self, value, around=None):
+        """Приблизить до value, оставив точку around (в координатах окна) на месте."""
+        value = min(max(value, 1.0), self.MOST)
+        if self.pix.isNull() or value == self.zoom:
+            return
+        around = around if around is not None else QPointF(self.width() / 2, self.height() / 2)
+        before = self.area()
+        ux = (around.x() - before.left()) / max(before.width(), 1)
+        uy = (around.y() - before.top()) / max(before.height(), 1)
+        self.zoom = value
+        fit = self.fit_area()
+        w, h = fit.width() * value, fit.height() * value
+        self.pan = QPointF(around.x() - ux * w - (self.width() / 2 - w / 2),
+                           around.y() - uy * h - (self.height() / 2 - h / 2))
+        self.keep_inside()
+        self.update()
+        self.zoomed_now()
+
+    def zoomed_now(self):
+        self.parentWidget().update_zoom() if hasattr(self.parentWidget(), "update_zoom") else None
+        self.calm.start(260)
+
+    def reset_zoom(self):
+        self.zoom, self.pan = 1.0, QPointF(0, 0)
+        self.update()
+        self.zoomed_now()
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120
+        if steps:
+            self.set_zoom(self.zoom * 1.18 ** steps, event.position())
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.reset_zoom() if self.zoom > 1.0 else self.set_zoom(2.5, event.position())
+
+    def mousePressEvent(self, event):
+        left = event.button() == Qt.LeftButton and self.can_drag
+        if self.zoom > 1.0 and (left or event.button() in (Qt.MiddleButton, Qt.RightButton)):
+            self.grab = (event.position(), QPointF(self.pan))
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self.grab:
+            start, pan = self.grab
+            self.pan = pan + (event.position() - start)
+            self.keep_inside()
+            self.update()
+            self.zoomed_now()
+        elif self.zoom > 1.0 and self.can_drag:
+            self.setCursor(Qt.OpenHandCursor)
+
+    def mouseReleaseEvent(self, _):
+        if self.grab:
+            self.grab = None
+            self.setCursor(Qt.OpenHandCursor if self.zoom > 1.0 and self.can_drag else Qt.ArrowCursor)
+
+    def resizeEvent(self, event):
+        self.keep_inside()
+        super().resizeEvent(event)
 
     def paintEvent(self, _):
         if self.pix.isNull():
             return
         p = painter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        k = min(self.width() / self.pix.width(), self.height() / self.pix.height())
-        w, h = self.pix.width() * k, self.pix.height() * k
-        area = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+        area = self.area()
+        w, h = area.width(), area.height()
         shape = QPainterPath()
         shape.addRoundedRect(area, 18, 18)
-        p.setClipPath(shape)
+        window = QPainterPath()
+        window.addRoundedRect(QRectF(self.rect()), 18, 18)
+        p.setClipPath(shape.intersected(window))
         if self.pix.hasAlphaChannel():  # под прозрачным фоном шахматка
             p.fillRect(area, QColor("#FFFFFF"))
-            for row in range(int(h // 12) + 1):
-                for column in range(row % 2, int(w // 12) + 1, 2):
+            seen = area.intersected(QRectF(self.rect()))
+            first_row, first_col = int((seen.top() - area.top()) // 12), int((seen.left() - area.left()) // 12)
+            for row in range(first_row, int((seen.bottom() - area.top()) // 12) + 1):
+                for column in range(first_col + (first_col + row) % 2,
+                                    int((seen.right() - area.left()) // 12) + 1, 2):
                     p.fillRect(QRectF(area.left() + column * 12, area.top() + row * 12, 12, 12),
                                QColor("#D9D6D2"))
         p.drawPixmap(area, self.pix, QRectF(self.pix.rect()))

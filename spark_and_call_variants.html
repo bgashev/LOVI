@@ -1,0 +1,104 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Искра и мини-Рой</title>
+<style>
+:root{--bg:#F5F1EA;--fg:#1D1B18;--mu:#77716A;--card:#FFFDF9;--soft:#E9E4DB;--line:#E2DCD2;--ac:#FF5C39}
+*{box-sizing:border-box}body{margin:0;background:#2a2622;font:14px/1.4 "Segoe UI",system-ui,sans-serif;padding:24px;color:#eee}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button{border:0;border-radius:20px;padding:9px 18px;background:#3a352f;color:#cfc8bc;font:inherit;cursor:pointer}.tabs button.on{background:var(--ac);color:#fff}
+.stage{background:var(--bg);border-radius:24px;padding:40px;display:flex;gap:40px;align-items:center;justify-content:center;min-height:380px;color:var(--fg)}
+.card{position:relative;width:340px;height:230px;border-radius:26px;overflow:hidden;background:radial-gradient(120% 90% at 8% 0%,#fff 0%,#fff8f2 40%,#f3e4ee 75%,#dcd8f6 100%);box-shadow:0 10px 30px #3a24102a,inset 0 0 0 1px #fff}
+.card .caps{position:absolute;left:24px;top:22px;font-size:11px;letter-spacing:.28em;font-weight:700;color:#4a423d}
+.card h3{position:absolute;left:24px;bottom:60px;margin:0;font-size:24px}.card p{position:absolute;left:24px;bottom:30px;margin:0;color:var(--mu);font-size:14px}
+.card svg{position:absolute;right:-30px;top:-34px;width:230px;height:230px;overflow:visible}
+.note{max-width:300px;color:#4a443e}.note b{display:block;margin-bottom:6px;font-size:16px}
+/* А: орбита */
+.A .ring{fill:none;stroke-width:1.3;transform-origin:120px 120px;animation:breathe 5s ease-in-out infinite}
+.A .ring:nth-child(2){animation-delay:-.8s}.A .ring:nth-child(3){animation-delay:-1.6s}.A .ring:nth-child(4){animation-delay:-2.4s}
+@keyframes breathe{0%,100%{transform:scale(.9);opacity:.45}50%{transform:scale(1.04);opacity:1}}
+.A .spin{transform-origin:120px 120px;animation:spin 14s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.card:hover .A .ring{animation-duration:2.4s}
+/* Б: рисуется */
+.B .line{fill:none;stroke-width:1.4;stroke-linecap:round;stroke-dasharray:420;stroke-dashoffset:420;animation:draw 7s cubic-bezier(.6,0,.3,1) infinite}
+.B .line:nth-child(2){animation-delay:.35s}.B .line:nth-child(3){animation-delay:.7s}
+@keyframes draw{0%{stroke-dashoffset:420;opacity:0}12%{opacity:1}55%,80%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:-420;opacity:0}}
+.B .dot{animation:float 7s ease-in-out infinite}.B .dot:nth-of-type(2){animation-delay:-2s}.B .dot:nth-of-type(3){animation-delay:-4s}
+@keyframes float{0%,100%{transform:translate(0,0);opacity:.2}50%{transform:translate(-6px,-10px);opacity:.9}}
+.B .core{transform-origin:120px 120px;animation:pulse 3.5s ease-in-out infinite}@keyframes pulse{50%{transform:scale(1.35);opacity:.5}}
+/* мини-рой */
+.app{position:relative;width:860px;height:470px;background:var(--bg);border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #0008;color:var(--fg);display:flex}
+.side{width:170px;padding:18px 12px;display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--line)}
+.side b{padding:6px 12px 14px;font-size:15px}.side div{padding:9px 12px;border-radius:14px;cursor:pointer;color:var(--mu);display:flex;gap:10px;align-items:center}
+.side div.on{background:#fff;color:var(--fg);font-weight:600;box-shadow:0 1px 6px #0001}.side svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.main{flex:1;position:relative}.page{position:absolute;inset:0;padding:26px;display:none}.page.on{display:block}.page h2{margin:0 0 10px}
+.ph{height:250px;border-radius:18px;background:linear-gradient(135deg,#9ed0ff,#d9c9a4)}
+.orb{position:absolute;left:0;top:0;width:200px;height:200px;pointer-events:none;will-change:transform}
+.pill{position:absolute;right:22px;bottom:22px;height:56px;border-radius:28px;background:rgba(255,253,249,.88);backdrop-filter:blur(12px);box-shadow:0 8px 26px #0003,inset 0 0 0 1px #fff;display:flex;align-items:center;gap:10px;padding:0 10px 0 64px;opacity:0;transform:scale(.8);transition:.4s;cursor:pointer}
+.pill.on{opacity:1;transform:none}.pill small{color:var(--mu);display:block;font-size:11px}.pill span{font-weight:600;font-size:13px}
+.pill i{width:34px;height:34px;border-radius:17px;background:var(--soft);display:grid;place-items:center}.pill i svg{width:15px;height:15px;stroke:var(--fg);fill:none;stroke-width:2;stroke-linecap:round}
+.pill i.end{background:#ff5c39}.pill i.end svg{stroke:#fff}
+.hint{margin-top:12px;color:#cfc8bc;max-width:860px}
+.hide{display:none!important}
+</style>
+<div class="tabs"><button class="on" data-t="a">Искра · А «Дыхание»</button><button data-t="b">Искра · Б «Линия»</button><button data-t="c">Созвон: мини-Рой</button></div>
+
+<div id="a" class="stage">
+ <div class="card"><div class="caps">СКОРО</div>
+ <svg class="A" viewBox="0 0 240 240"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9ec7"/><stop offset=".5" stop-color="#8fa8ff"/><stop offset="1" stop-color="#7ee0c3"/></linearGradient></defs>
+  <g class="spin"><path class="ring" stroke="url(#g1)" d="M120 18 C126 84 156 114 222 120 C156 126 126 156 120 222 C114 156 84 126 18 120 C84 114 114 84 120 18Z"/>
+  <path class="ring" stroke="url(#g1)" d="M120 40 C125 90 150 115 200 120 C150 125 125 150 120 200 C115 150 90 125 40 120 C90 115 115 90 120 40Z"/>
+  <path class="ring" stroke="url(#g1)" d="M120 62 C124 96 144 116 178 120 C144 124 124 144 120 178 C116 144 96 124 62 120 C96 116 116 96 120 62Z"/>
+  <path class="ring" stroke="url(#g1)" d="M120 84 C123 104 136 117 156 120 C136 123 123 136 120 156 C117 136 104 123 84 120 C104 117 117 104 120 84Z"/></g>
+  <circle cx="120" cy="120" r="3.2" fill="#fff" stroke="url(#g1)"/></svg>
+ <h3>Создай</h3><p>Свой инструмент через AI</p></div>
+ <div class="note"><b>А · Дыхание</b>Те же четыре вложенные искры, но каждая дышит со сдвигом, а вся группа медленно вращается. Ничего лишнего: цвет остаётся жемчужным. При наведении дыхание ускоряется.</div>
+</div>
+
+<div id="b" class="stage hide">
+ <div class="card"><div class="caps">СКОРО</div>
+ <svg class="B" viewBox="0 0 240 240"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb199"/><stop offset=".5" stop-color="#b79bff"/><stop offset="1" stop-color="#6fd6e8"/></linearGradient></defs>
+  <path class="line" stroke="url(#g2)" d="M120 18 C126 84 156 114 222 120 C156 126 126 156 120 222 C114 156 84 126 18 120 C84 114 114 84 120 18Z"/>
+  <path class="line" stroke="url(#g2)" d="M120 56 C124 96 144 116 184 120 C144 124 124 144 120 184 C116 144 96 124 56 120 C96 116 116 96 120 56Z"/>
+  <path class="line" stroke="url(#g2)" d="M120 92 C122 108 132 118 148 120 C132 122 122 132 120 148 C118 132 108 122 92 120 C108 118 118 108 120 92Z"/>
+  <circle class="dot" cx="206" cy="46" r="2.6" fill="#b79bff"/><circle class="dot" cx="40" cy="196" r="2.2" fill="#ffb199"/><circle class="dot" cx="196" cy="198" r="2" fill="#6fd6e8"/>
+  <circle class="core" cx="120" cy="120" r="5" fill="url(#g2)"/></svg>
+ <h3>Создай</h3><p>Свой инструмент через AI</p></div>
+ <div class="note"><b>Б · Линия</b>Искра рисуется одной тонкой линией: контур, потом внутренний, потом ядро, дольше держится и стирается с другого конца. Три точки лениво плавают рядом. Ощущение «рисует прямо сейчас», как и сам инструмент.</div>
+</div>
+
+<div id="c" class="hide">
+ <div class="app" id="app">
+  <div class="side" id="side"></div>
+  <div class="main" id="main">
+   <div class="page on" data-p="ai"><h2>LOVI AI</h2><p style="color:var(--mu)">Идёт созвон. Рой живёт здесь, в центре.</p></div>
+   <div class="page" data-p="photo"><h2>Фоторедактор</h2><div class="ph"></div></div>
+   <div class="page" data-p="audio"><h2>Аудио</h2><div class="ph" style="background:linear-gradient(135deg,#e9d5ff,#ffd9c7)"></div></div>
+   <div class="page" data-p="disk"><h2>Диск</h2><div class="ph" style="background:linear-gradient(135deg,#d3f0e0,#e6e3d6)"></div></div>
+   <canvas class="orb" id="orb" width="400" height="400"></canvas>
+   <div class="pill" id="pill"><span>Созвон<small id="clock">03:12</small></span><i title="Микрофон"><svg viewBox="0 0 24 24"><path d="M12 4v8M8 11a4 4 0 0 0 8 0M12 15v4"/></svg></i><i class="end" title="Завершить"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></i></div>
+  </div>
+ </div>
+ <div class="hint">Нажми другой раздел: Рой плавно уменьшается и уезжает в угол капсулой с таймером, мигает в такт голосу. Нажми на капсулу или «LOVI AI» — вернётся в центр.</div>
+</div>
+
+<script>
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x===b));["a","b","c"].forEach(i=>document.getElementById(i).classList.toggle("hide",i!==b.dataset.t))});
+const NAV=[["ai","LOVI AI","M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"],["photo","Фото","M4 6h16v12H4zM8 14l3-3 4 4 2-2 3 3"],["audio","Аудио","M5 10v4M9 7v10M13 5v14M17 9v6"],["disk","Диск","M4 7a8 3 0 0 1 16 0v10a8 3 0 0 1-16 0zM4 12a8 3 0 0 0 16 0"]];
+const side=document.getElementById("side");side.innerHTML="<b>LOVI</b>"+NAV.map(([k,n,d],i)=>`<div data-k="${k}" class="${i?'':'on'}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg>${n}</div>`).join("");
+const orb=document.getElementById("orb"),ctx=orb.getContext("2d"),pill=document.getElementById("pill"),main=document.getElementById("main");
+let mini=0,target=0,t0=performance.now();const P=[...Array(170)].map(()=>({a:Math.random()*6.28,r:Math.sqrt(Math.random()),s:.4+Math.random()*1.2,h:Math.random()*360}));
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+function place(){const W=main.clientWidth,H=main.clientHeight;const k=ease(mini);
+ const big={x:W/2-100,y:H/2-100,s:1},small={x:W-22-56-3,y:H-22-56-3,s:.32};
+ const arc=Math.sin(k*Math.PI)*-70; // дуга полёта
+ const x=big.x+(small.x-big.x)*k - (100*(1-big.s)) , y=big.y+(small.y-big.y)*k+arc;
+ const sc=1+(small.s-1)*k;orb.style.transform=`translate(${x+100*(1-sc)-100*(1-sc)}px,${y}px) scale(${sc})`;orb.style.transformOrigin="0 0"}
+function draw(now){const t=(now-t0)/1000;mini+=(target-mini)*.085;if(Math.abs(target-mini)<.001)mini=target;
+ ctx.clearRect(0,0,400,400);ctx.save();ctx.translate(200,200);const voice=.5+.5*Math.sin(t*3.1)*Math.sin(t*1.7);
+ const R=140*(1+(.04+.05*voice)*(1-mini*.4));
+ const g=ctx.createRadialGradient(0,0,R*.2,0,0,R*1.15);g.addColorStop(0,"rgba(255,255,255,.95)");g.addColorStop(.7,"rgba(255,230,240,.55)");g.addColorStop(1,"rgba(255,255,255,0)");ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,R*1.15,0,6.28);ctx.fill();
+ P.forEach(p=>{const a=p.a+t*p.s*.35,rr=R*p.r*(.8+.2*Math.sin(t*p.s+p.a));ctx.fillStyle=`hsla(${(p.h+t*40)%360},85%,62%,.85)`;ctx.beginPath();ctx.arc(Math.cos(a)*rr,Math.sin(a*1.1)*rr*.92,3.2+2*voice*(1-mini*.3),0,6.28);ctx.fill()});
+ ctx.restore();place();
+ pill.classList.toggle("on",target===1&&mini>.85);requestAnimationFrame(draw)}
+requestAnimationFrame(draw);
+const clock=document.getElementById("clock");let sec=192;setInterval(()=>{sec++;clock.textContent=String(sec/60|0).padStart(2,"0")+":"+String(sec%60).padStart(2,"0")},1000);
+function go(k){document.querySelectorAll(".side div").forEach(d=>d.classList.toggle("on",d.dataset.k===k));document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.dataset.p===k));target=k==="ai"?0:1}
+side.onclick=e=>{const d=e.target.closest("[data-k]");if(d)go(d.dataset.k)};pill.onclick=e=>{if(!e.target.closest("i"))go("ai")};
+</script>

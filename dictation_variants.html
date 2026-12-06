@@ -1,0 +1,74 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Диктовка: рой несёт текст</title>
+<style>
+:root{--bg:#F5F1EA;--fg:#1D1B18;--mu:#77716A;--ac:#FF5C39}
+*{box-sizing:border-box}body{margin:0;background:#2a2622;font:14px "Segoe UI",system-ui,sans-serif;padding:24px;color:#eee}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.tabs button{border:0;border-radius:20px;padding:9px 18px;background:#3a352f;color:#cfc8bc;font:inherit;cursor:pointer}.tabs button.on{background:var(--ac);color:#fff}
+.win{position:relative;width:960px;max-width:100%;height:560px;background:var(--bg);border-radius:24px;overflow:hidden;box-shadow:0 20px 60px #0008;color:var(--fg)}
+.title{position:absolute;left:22px;top:20px;font-weight:800;font-size:22px}.title i{color:var(--ac);font-style:normal}
+.hello{position:absolute;left:0;right:0;top:340px;text-align:center;font-weight:800;font-size:26px}
+.say{position:absolute;left:0;right:0;bottom:118px;text-align:center;color:var(--mu);font-size:13px}
+.glow{position:absolute;left:0;right:0;bottom:-120px;height:320px;background:radial-gradient(60% 60% at 50% 100%,#ffd9cc 0%,#ffe9e1 45%,#f5f1ea00 100%)}
+.bar{position:absolute;left:90px;right:90px;bottom:34px;height:78px;border-radius:40px;background:rgba(255,252,248,.9);box-shadow:0 8px 30px #ff5c3922,inset 0 0 0 1.5px #ffd2c4}
+.field{position:absolute;left:78px;top:14px;height:34px;display:flex;align-items:center;font-size:18px;white-space:nowrap}
+.field .w{display:inline-block;margin-right:.28em;animation:wipe var(--d,.42s) cubic-bezier(.35,.1,.2,1) both}
+@keyframes wipe{from{clip-path:inset(-6px 100% -6px -2px);filter:blur(5px)}60%{filter:blur(1px)}to{clip-path:inset(-6px -8px -6px -2px);filter:none}}
+.ph{color:#9a938a}.caret{display:inline-block;width:2px;height:22px;background:var(--ac);margin-left:2px;animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:0}}
+.mic{position:absolute;right:76px;top:12px;width:44px;height:44px;border-radius:22px;background:#1d1b18;display:grid;place-items:center}
+.mic svg,.send svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}.mic.live::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--ac);animation:ring 1.4s ease-out infinite}
+@keyframes ring{from{transform:scale(.85);opacity:.9}to{transform:scale(1.5);opacity:0}}
+.send{position:absolute;right:16px;top:12px;width:50px;height:50px;border-radius:25px;background:var(--ac);display:grid;place-items:center}
+.plus{position:absolute;left:26px;top:20px;font-size:22px;color:#555}
+canvas{position:absolute;inset:0;pointer-events:none}
+.pulse{position:absolute;left:70px;right:150px;top:8px;height:46px;border-radius:23px;box-shadow:0 0 0 0 #ff5c3900;pointer-events:none}
+.pulse.go{animation:pl .6s ease-out}@keyframes pl{0%{box-shadow:0 0 0 0 #ff5c3977}100%{box-shadow:0 0 0 18px #ff5c3900}}
+.row{display:flex;gap:10px;align-items:center;margin-top:12px;color:#cfc8bc}.row button{border:0;border-radius:18px;padding:8px 16px;background:#3a352f;color:#fff;font:inherit;cursor:pointer}
+</style>
+<div class="tabs"><button class="on" data-v="a">А · Поток от микрофона</button></div>
+<div class="win" id="win">
+ <div class="title">LOVI AI<i>.</i></div>
+ <div class="hello">Привет!</div><div class="say">Говори. Нажми микрофон или Enter, чтобы закончить; Esc — отмена</div><div class="glow"></div>
+ <div class="bar" id="bar"><div class="pulse" id="pulse"></div><div class="plus">+</div>
+  <div class="field" id="field"><span class="ph" id="ph">Распознай…</span></div>
+  <div class="mic live" id="mic"><svg viewBox="0 0 24 24"><path d="M12 4v8M8 11a4 4 0 0 0 8 0M12 15v4"/></svg></div>
+  <div class="send"><svg viewBox="0 0 24 24"><path d="M6 12h.01M10 8v8M14 6v12M18 10v4"/></svg></div></div>
+ <canvas id="cv"></canvas>
+</div>
+<div class="row"><button id="again">Заново</button><span id="what"></span></div>
+<script>
+const WORDS="Сделай фон чуть теплее и убери человека справа".split(" ");
+const win=document.getElementById("win"),cv=document.getElementById("cv"),ctx=cv.getContext("2d"),field=document.getElementById("field"),mic=document.getElementById("mic"),pulse=document.getElementById("pulse"),ph=document.getElementById("ph");
+const DPR=window.devicePixelRatio||1;function fit(){cv.width=win.clientWidth*DPR;cv.height=win.clientHeight*DPR;cv.style.width=win.clientWidth+"px";cv.style.height=win.clientHeight+"px"}fit();
+let mode="a",parts=[],run=0,words=[];
+const measure=document.createElement("span");measure.style.cssText="position:absolute;visibility:hidden;font-size:18px;white-space:nowrap";win.appendChild(measure);
+const rect=e=>{const a=e.getBoundingClientRect(),b=win.getBoundingClientRect();return{x:a.left-b.left,y:a.top-b.top,w:a.width,h:a.height}};
+function target(word){measure.textContent=words.join(" ")+(words.length?" ":"");const fx=rect(field);const pre=measure.getBoundingClientRect().width;measure.textContent=word;const w=measure.getBoundingClientRect().width;return{x:fx.x+pre+w/2,y:fx.y+fx.h/2,w}}
+const bez=(a,c,b,t)=>({x:(1-t)*(1-t)*a.x+2*(1-t)*t*c.x+t*t*b.x,y:(1-t)*(1-t)*a.y+2*(1-t)*t*c.y+t*t*b.y});
+const hue=i=>`hsl(${(12+i*9)%360},95%,${58}%)`;
+function sampleWord(word,tx,ty){const o=document.createElement("canvas"),c=o.getContext("2d");o.width=360;o.height=40;c.font="18px 'Segoe UI'";c.fillStyle="#000";c.textBaseline="middle";c.textAlign="center";c.fillText(word,180,20);
+ const d=c.getImageData(0,0,360,40).data,pts=[];for(let y=0;y<40;y+=1)for(let x=0;x<360;x+=1){if(d[(y*360+x)*4+3]>140&&Math.random()<.55)pts.push({x:tx+(x-180),y:ty+(y-20)})}return pts}
+function emit(word){const t=target(word),m=rect(mic),from={x:m.x+m.w/2,y:m.y+m.h/2};
+ if(mode==="a"){const n=46,left={x:t.x-t.w/2-4,y:t.y},right={x:t.x+t.w/2+10,y:t.y};
+  for(let i=0;i<n;i++){const spread=(Math.random()-.5)*190,lead=i<8;
+   parts.push({k:"a",t:-i*0.014-Math.random()*.05,life:.78+Math.random()*.18,a:{x:from.x+(Math.random()-.5)*14,y:from.y+(Math.random()-.5)*14},
+    c:{x:(from.x+left.x)/2+spread*.45,y:Math.min(from.y,left.y)-95-Math.random()*95},L:left,R:{x:right.x+(lead?8:0),y:t.y+(Math.random()-.5)*(lead?4:16)},
+    r:(lead?2.6:1.2)+Math.random()*2.4,h:i,lead})}}
+ else{const ring={x:win.clientWidth/2,y:300};const pts=sampleWord(word,t.x,t.y);pts.forEach((p,i)=>{const ang=Math.random()*6.28,rad=Math.random()*95;parts.push({k:"b",t:-Math.random()*.25,life:1.25+Math.random()*.35,a:{x:ring.x+Math.cos(ang)*rad*1.5,y:ring.y+Math.sin(ang)*rad*.55},c:{x:ring.x+(p.x-ring.x)*.3+(Math.random()-.5)*220,y:ring.y+60+Math.random()*140},b:p,r:1.1+Math.random()*1.2,h:i%40})});}
+ setTimeout(()=>{words.push(word);ph.style.display="none";const s=document.createElement("span");s.className="w";s.style.setProperty("--d",mode==="a"?".34s":".42s");s.textContent=word;const car=field.querySelector(".caret");field.insertBefore(s,car);pulse.classList.remove("go");void pulse.offsetWidth;pulse.classList.add("go")},mode==="a"?500:1050)}
+function frame(now){ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,cv.width,cv.height);
+ if(mode==="b"){ // кольцо роя над полем
+  const t=now/1000,cx=win.clientWidth/2,cy=300;for(let i=0;i<110;i++){const a=i*2.399+t*.35,r=70+((i*37)%60),x=cx+Math.cos(a)*r*1.5,y=cy+Math.sin(a)*r*.52;ctx.fillStyle=`rgba(255,92,57,${.35+.4*Math.sin(t*2+i)**2})`;ctx.beginPath();ctx.arc(x,y,1.4+(i%3)*.7,0,6.28);ctx.fill()}}
+ parts=parts.filter(p=>{p.t+=1/60/p.life;if(p.t<0)return true;const e=Math.min(1,p.t),k=e*e*(3-2*e);let pos;
+  if(p.k==="a"){const split=.6;if(e<split){const u=e/split;pos=bez(p.a,p.c,p.L,u*u*(3-2*u)*.5+u*.5)}else{const u=(e-split)/(1-split);pos={x:p.L.x+(p.R.x-p.L.x)*(1-(1-u)*(1-u)),y:p.L.y+(p.R.y-p.L.y)*u+Math.sin(u*3.1)*(p.lead?0:-5)*(p.h%3-1)}}}else pos=bez(p.a,p.c,p.b,k);
+  const alpha=p.k==="a"?(e<.08?e*12:e>.82?(1-e)*5.5:1):(e<.1?e*10:e>.97?(1-e)*33:1);
+  if(p.k==="a"){for(let j=1;j<=8;j++){const ee=Math.max(0,e-j*.016),u=ee/.6,q=ee<.6?bez(p.a,p.c,p.L,u*u*(3-2*u)*.5+u*.5):{x:p.L.x+(p.R.x-p.L.x)*(1-(1-(ee-.6)/.4)**2),y:p.L.y};
+   ctx.fillStyle=`rgba(255,${92+j*8},${57+j*10},${alpha*.22/j})`;ctx.beginPath();ctx.arc(q.x,q.y,p.r*(1-j*.07),0,6.28);ctx.fill()}
+  ctx.shadowColor="rgba(255,92,57,.65)";ctx.shadowBlur=p.lead?16:9;ctx.fillStyle=p.lead?"#ff5c39":`hsl(${(14+p.h*5)%50+8},100%,${60+(p.h%4)*4}%)`;}else ctx.fillStyle=e>.8?`rgba(29,27,24,${alpha})`:hue(p.h);
+  ctx.globalAlpha=Math.max(0,alpha);ctx.beginPath();ctx.arc(pos.x,pos.y,p.r*(p.k==="b"?1:(1+.5*Math.sin(e*3.14))),0,6.28);ctx.fill();ctx.globalAlpha=1;ctx.shadowBlur=0;return p.t<1});
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+function reset(){run++;words=[];parts=[];field.innerHTML='<span class="ph" id="ph2">Распознай…</span><span class="caret"></span>';field.querySelector(".ph").id="ph";window.ph=field.querySelector(".ph");
+ const me=run;let i=0;(function next(){if(me!==run)return;if(i>=WORDS.length){setTimeout(()=>{if(me===run)reset()},2500);return}emit(WORDS[i++]);setTimeout(next,mode==="a"?560:1150)})()}
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x===b));mode=b.dataset.v;document.getElementById("what").textContent=mode==="a"?"Пучок вылетает из микрофона, залетает чуть вперёд слова и проявляет его, пробегая слева направо":"Рой над полем слетает вниз и складывается в буквы слова";reset()});
+document.getElementById("again").onclick=reset;document.getElementById("what").textContent="Пучок вылетает из микрофона, залетает чуть вперёд слова и проявляет его, пробегая слева направо";
+setTimeout(reset,300);
+</script>

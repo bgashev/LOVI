@@ -1,13 +1,13 @@
 """Окно настроек: матовая колонка разделов, крупный заголовок с рисунком и прокрутка."""
 import math
+import time
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QScrollArea, QVBoxLayout, QWidget)
 
-from ..depth import IconButton
 from ..parts import font
 from ..signature import Signature
 from ..widgets import T, animate, button, window_shape
@@ -17,9 +17,9 @@ NAV, LEFT, TOP = 212, 264, 150
 OPEN_MS, CLOSE_MS = 520, 360
 # название раздела: значок, заголовок, подзаголовок
 PAGES = {
+    "LOVI ID": ("user", "LOVI ID", "Один аккаунт на все программы LOVI."),
     "Тема": ("theme", "Внешний вид", "Тема, цвет программы и значки файлов."),
     "Папка": ("folder", "Куда складывать", "Всё скачанное и сделанное ложится сюда."),
-    "LOVI ID": ("user", "LOVI ID", "Один аккаунт на все программы LOVI."),
     "Трей": ("tray", "Всегда под рукой", "LOVI живёт у часов и замечает ссылки и скриншоты."),
     "AI Модели": ("box", "AI Модели", "Что скачано на этот компьютер и сколько весит."),
     "Система": ("system", "Система", "Версия программы, загрузчики и то, как она работает."),
@@ -63,6 +63,58 @@ class NavItem(QAbstractButton):
             p.drawText(QPointF(39, 37), status)
 
 
+class BackButton(QAbstractButton):
+    """«Назад к программе» над списком разделов: единственный выход из настроек."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setText("Назад к программе")
+        self.setAccessibleName("Назад к программе")
+        self.setToolTip("Esc")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.nudge = 0.0
+        self.move_to = QVariantAnimation(self)
+        self.move_to.setDuration(220)
+        self.move_to.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_to.valueChanged.connect(self.step)
+
+    def step(self, value):
+        self.nudge = value
+        self.update()
+
+    def enterEvent(self, event):
+        self.move_to.stop()
+        self.move_to.setStartValue(self.nudge)
+        self.move_to.setEndValue(1.0)
+        self.move_to.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.move_to.stop()
+        self.move_to.setStartValue(self.nudge)
+        self.move_to.setEndValue(0.0)
+        self.move_to.start()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(kit.ink("fg", .12 if self.underMouse() else .07))
+        p.drawRoundedRect(box, 12, 12)
+        x = 18 - 3 * self.nudge
+        p.setPen(QPen(QColor(T["fg"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(x + 5, self.height() / 2 - 6), QPointF(x, self.height() / 2),
+                        QPointF(x + 5, self.height() / 2 + 6)])
+        p.drawLine(QPointF(x, self.height() / 2), QPointF(x + 12, self.height() / 2))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QRectF(42, 0, self.width() - 46, self.height()), Qt.AlignVCenter, self.text())
+
+
 class PrefsWindow(QWidget):
     """Настройки на всё окно программы, раскрываются кругом из шестерёнки."""
 
@@ -81,12 +133,13 @@ class PrefsWindow(QWidget):
         self.under.setObjectName("muted")
         self.under.setWordWrap(True)
         self.under.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.close_btn = IconButton("close", "Закрыть настройки", 32, True)
-        self.close_btn.setParent(self)
+        self.close_btn = BackButton(self)
         self.close_btn.clicked.connect(lambda: self.set_open(False))
         self.version = Signature(self)  # внизу колонки
         self.clock = QTimer(self)
-        self.clock.setInterval(50)
+        self.clock.setInterval(16)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.last = 0.0
         self.clock.timeout.connect(self.tick)
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
@@ -177,11 +230,24 @@ class PrefsWindow(QWidget):
         self.close_btn.raise_()
 
     def tick(self):
-        self.ticks += 1
-        self.drawn = min(1.0, self.drawn + .045)
-        self.update()
-        if self.ticks % 20 == 0:
+        """Рисунок справа сверху бежит по времени, а не по счёту кадров: ровно при любой нагрузке.
+        Перерисовывается только он; пятна фона плывут медленно, им хватает каждого третьего кадра."""
+        now = time.monotonic()
+        dt = min(.1, now - self.last) if self.last else .016
+        self.last = now
+        before = int(self.ticks / 20)
+        self.ticks += dt * 20
+        self.drawn = min(1.0, self.drawn + .9 * dt)
+        self.frame = getattr(self, "frame", 0) + 1
+        if self.frame % 3 == 0:
+            self.update()
+        else:
+            self.update(self.art_rect())
+        if int(self.ticks / 20) != before:
             self.refresh()
+
+    def art_rect(self):
+        return QRect(self.width() - self.right() - art.WIDE - 8, 28, art.WIDE + 16, art.HIGH + 16)
 
     # --- открыть и закрыть ---
     def chrome(self):
@@ -244,6 +310,7 @@ class PrefsWindow(QWidget):
                 widget.show()
             self.settle()
             self.drawn = 0.0
+            self.last = 0.0
             self.clock.start()
             self.close_btn.raise_()
         else:
@@ -270,12 +337,12 @@ class PrefsWindow(QWidget):
     def layout_all(self):
         high = self.height()
         for i, item in enumerate(self.items):
-            item.setGeometry(22, 66 + i * 50, NAV - 20, 48)
+            item.setGeometry(22, 116 + i * 50, NAV - 20, 48)
         self.version.move(28, high - 22 - self.version.height())
         room = self.width() - LEFT - self.right()
         self.heading.setGeometry(LEFT, 54, room, 34)
         self.under.setGeometry(LEFT, 94, max(200, room - art.WIDE - 12), 40)
-        self.close_btn.move(self.width() - 46, 44)
+        self.close_btn.setGeometry(22, 62, NAV - 20, 40)
         for page in self.pages:
             page.setGeometry(self.stage())
 

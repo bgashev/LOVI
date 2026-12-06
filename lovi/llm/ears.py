@@ -49,6 +49,7 @@ class Ears(QObject):
         self.source = self.dictation = self.thread = None
         self.stopping, self.cancelled = threading.Event(), threading.Event()
         self.tail = b""
+        self.lock = threading.Lock()
 
     @property
     def listening(self):
@@ -57,6 +58,26 @@ class Ears(QObject):
     @property
     def busy(self):
         return bool(self.thread and self.thread.is_alive())
+
+    def warm(self, folder):
+        """Загрузить модель заранее, пока человек ещё не нажал микрофон."""
+        if self.recognizer is not None or self.warming:
+            return
+        self.warming = True
+
+        def load():
+            try:
+                with self.lock:
+                    if self.recognizer is None:
+                        self.recognizer = hear.Recognizer(folder)
+            except Exception:
+                pass
+            finally:
+                self.warming = False
+
+        threading.Thread(target=load, daemon=True).start()
+
+    warming = False
 
     def start(self, folder):
         """Пишем сразу, модель подгружается в фоне: первые слова не теряются."""
@@ -116,8 +137,9 @@ class Ears(QObject):
 
     def work(self, folder, dictation, cancelled):
         try:
-            if self.recognizer is None:
-                self.recognizer = hear.Recognizer(folder)
+            with self.lock:
+                if self.recognizer is None:
+                    self.recognizer = hear.Recognizer(folder)
             self.ready.emit()
             while not self.stopping.wait(.45):
                 firm, draft = dictation.step()

@@ -33,7 +33,7 @@ DOTS = 14 + 5 * (COUNT - 1) + 4 * (COUNT - 1) + 5  # ширина точек в 
 KEYS = ("loader", "convert", "compress")  # разделы по порядку их номеров
 SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
-         "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ",
+         "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ", "metro": "Метроном", "tuner": "Тюнер", "notes": "Ноты", "dictate": "Диктовка",
          "upscale": "Увеличить", "vector": "Вектор", "record": "Запись", "llm": "AI", "touchpad": "TouchPad", "webcam": "Камера", "disk": "Память",
          "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR",
          "viewarchive": "Архив", "viewtorrent": "Торрент"}

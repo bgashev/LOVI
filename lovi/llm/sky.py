@@ -1,17 +1,27 @@
-"""«Созвездие»: сфера рассыпается на искры, и из них собирается каждое новое слово."""
+"""Диктовка: поле с бегущим по рамке светом, слова проявляются из размытия и темнеют, когда устоялись."""
 import math
 import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QConicalGradient, QFontMetricsF, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from ..parts import font
 from ..widgets import T
 
-FLIGHT = .65
-SPARKS = 18
+LIGHT = ("#9db8ff", "#5b7cff", "#a98bff")  # индиго: оранжевый занят режимом «чат ждёт»
+
+
+def light():
+    """Цвета поля: индиго или цвет оформления активной персоны."""
+    from . import swarm
+    if not swarm.TINT:
+        return LIGHT
+    base = QColor(swarm.TINT)
+    h, sat, val, _ = base.getHsv()
+    near = QColor.fromHsv((h + 28) % 360, sat, val)
+    return base.lighter(145).name(), base.name(), near.lighter(115).name()
 
 
 def ease(x):
@@ -28,20 +38,18 @@ class Sky(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.stars = [(random.random() * 6.3, 46 + random.random() * 92,
-                       .2 + random.random() * .8, 1 + random.random() * 2.1)
-                      for _ in range(230)]
         self.clock = QTimer(self)
         self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
-        self.words, self.flying = [], []
+        self.words = []
+        self.lines = 0
         self.level = self.shown = self.volume = 0.0
         self.leaving = False
         self.note = ""
         self.hide()
 
     def begin(self, note=""):
-        self.words, self.flying, self.note = [], [], note
+        self.words, self.note = [], note
         self.level = self.shown = self.volume = 0.0
         self.leaving = False
         self.show()
@@ -55,17 +63,17 @@ class Sky(QWidget):
         self.volume = min(1.0, level * 9)
 
     def say(self, firm, draft):
-        """Новое прочтение: прежние слова остаются на местах, новые прилетают искрами."""
+        """Новое прочтение: прежние слова остаются, новые проявляются из размытия."""
         self.note = ""
         now = time.monotonic()
-        fresh = []
+        fresh = 0
         for index, text in enumerate([*firm, *draft]):
             old = self.words[index] if index < len(self.words) else None
             if old and old["text"] == text:
                 word = old
             else:
-                word = {"text": text, "born": now + len(fresh) * .07, "at": None, "ink": 0.0}
-                fresh.append(word)
+                word = {"text": text, "born": now + fresh * .07, "at": None, "ink": 0.0, "typed": 0.0, "stamps": []}
+                fresh += 1
             word["firm"] = index < len(firm)
             if index < len(self.words):
                 self.words[index] = word
@@ -73,51 +81,44 @@ class Sky(QWidget):
                 self.words.append(word)
         del self.words[len(firm) + len(draft):]
         self.layout_words()
-        for word in fresh:
-            self.throw(word)
 
-    def centre(self):
-        return QPointF(self.width() / 2, min(170.0, self.height() * .3))
+    def field(self):
+        wide = min(self.width() - 60.0, 760.0)
+        high = QFontMetricsF(self.face()).height() * 1.3
+        tall = min(15 * high + 54, self.height() - 60.0)  # вмещает 15 строк
+        return QRectF((self.width() - wide) / 2, self.height() - 40.0 - tall, wide, tall)
 
     def face(self):
-        item = font(26 if self.width() >= 560 else 21)
-        return item
+        return font(21 if self.width() >= 560 else 18)
 
     def layout_words(self):
+        box = self.field()
         measure = QFontMetricsF(self.face())
-        space, high = measure.horizontalAdvance(" ") * 1.4, measure.height() * 1.35
-        limit = max(200.0, self.width() - 40)
+        space, high = measure.horizontalAdvance(" ") * 1.3, measure.height() * 1.3
+        limit = box.width() - 56
         lines, line, wide = [], [], 0.0
         for word in self.words:
             long = measure.horizontalAdvance(word["text"])
             if line and wide + space + long > limit:
-                lines.append((line, wide))
+                lines.append(line)
                 line, wide = [], 0.0
             wide += (space if line else 0) + long
             line.append((word, long))
         if line:
-            lines.append((line, wide))
-        top = self.centre().y() + 150
-        room = max(1, int((self.height() - top) // high) + 1)
-        hidden = max(0, len(lines) - room)  # длинная речь: видно последние строки
-        for row, (line, wide) in enumerate(lines):
-            x = (self.width() - wide) / 2
+            lines.append(line)
+        self.lines = len(lines)
+        base = box.bottom() - 30  # последняя строка внизу, прежние уходят вверх
+        for row, line in enumerate(lines):
+            x = box.left() + 28
+            y = base - (len(lines) - 1 - row) * high
             for word, long in line:
-                word["to"] = QPointF(x, top + (row - hidden) * high)
+                word["to"] = QPointF(x, y)
                 word["long"] = long
-                word["gone"] = row < hidden
                 if word["at"] is None:
                     word["at"] = QPointF(word["to"])
                 x += long + space
-
-    def throw(self, word):
-        if word.get("gone"):
-            return
-        centre, to = self.centre(), word["to"]
-        for i in range(SPARKS):
-            start = centre + QPointF(random.uniform(-65, 65), random.uniform(-45, 45))
-            end = to + QPointF(random.random() * word["long"], random.uniform(-12, 8))
-            self.flying.append((word["born"] - .1 + i * .007, start, end))
+        self.caret = QPointF(*( (line[-1][0]["to"].x() + line[-1][1] + 4, line[-1][0]["to"].y()) if lines
+                                else (box.left() + 28, base)))
 
     def resizeEvent(self, _):
         self.layout_words()
@@ -126,11 +127,17 @@ class Sky(QWidget):
         self.level += (self.volume - self.level) * .16
         self.volume *= .94
         self.shown += ((0.0 if self.leaving else 1.0) - self.shown) * .12
+        left = sum(len(w["text"]) - w["typed"] for w in self.words)
+        speed = .8 * (1 + left / 30)  # буквы идут по очереди; отстав, печатает быстрее
         for word in self.words:
-            word["at"] += (word["to"] - word["at"]) * .2
+            if word["typed"] < len(word["text"]) and speed > 0:
+                take = min(speed, len(word["text"]) - word["typed"])
+                word["typed"] += take
+                while len(word["stamps"]) < int(word["typed"]):
+                    word["stamps"].append(time.monotonic())
+                speed -= take
+            word["at"] += (word["to"] - word["at"]) * .25
             word["ink"] += ((1.0 if word["firm"] else 0.0) - word["ink"]) * .1
-        now = time.monotonic()
-        self.flying = [f for f in self.flying if now - f[0] < FLIGHT]
         if self.leaving and self.shown < .02:
             self.clock.stop()
             self.hide()
@@ -140,42 +147,88 @@ class Sky(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
+        now, box = time.monotonic(), self.field()
+        if not hasattr(self, "caret"):
+            self.layout_words()
+        p.setOpacity(self.shown)
+        p.translate(0, (1 - self.shown) * 24)
+        # свечение под полем дышит с голосом
+        glow = QRadialGradient(box.center().x(), box.bottom() + 20, min(box.width() * .7, box.bottom() + 20))
+        tint = QColor(light()[1])
+        tint.setAlphaF(.10 + .16 * self.level)
+        glow.setColorAt(0, tint)
+        tint.setAlphaF(0)
+        glow.setColorAt(1, tint)
         p.setPen(Qt.NoPen)
-        now = time.monotonic()
-        centre, grow = self.centre(), 1 + self.level * .55
-        accent = QColor(T["ac"])
-
-        def dot(x, y, radius, alpha):
-            accent.setAlphaF(max(0.0, min(1.0, alpha * self.shown)))
-            p.setBrush(accent)
-            p.drawEllipse(QPointF(x, y), radius, radius)
-
-        spread = .35 + .65 * ease(self.shown)  # из сферы наружу
-        for angle, radius, speed, size in self.stars:
-            turn = angle + now * speed
-            dot(centre.x() + math.cos(turn) * radius * grow * spread,
-                centre.y() + math.sin(turn) * radius * .58 * grow * spread,
-                size * (.7 + self.level), .25 + .5 * speed)
-        for born, start, end in self.flying:
-            share = (now - born) / FLIGHT
-            if share < 0:
-                continue
-            go = ease(share)
-            at = start + (end - start) * go
-            dot(at.x(), at.y() - math.sin(share * math.pi) * 36, 2.2, 1 - share * share)
+        p.setBrush(glow)
+        p.drawRect(QRectF(0, 0, self.width(), self.height()))
+        # поле
+        paper = QColor(T["card"])
+        p.setBrush(paper)
+        p.drawRoundedRect(box, 28, 28)
+        # бегущий по рамке свет
+        angle = -now * 110 % 360
+        ring = QConicalGradient(box.center(), angle)
+        clear = QColor(light()[1])
+        clear.setAlpha(0)
+        ring.setColorAt(0, clear)
+        ring.setColorAt(.5, clear)
+        ring.setColorAt(.68, QColor(light()[0]))
+        ring.setColorAt(.8, QColor(light()[1]))
+        ring.setColorAt(.9, QColor(light()[2]))
+        ring.setColorAt(1, clear)
+        p.setBrush(Qt.NoBrush)
+        for width, alpha in ((9, .22), (3.2, 1.0)):
+            p.setOpacity(self.shown * (alpha + (.25 * self.level if alpha < 1 else 0)))
+            p.setPen(QPen(ring, width + (self.level * 3 if alpha < 1 else 0)))
+            p.drawRoundedRect(box, 28, 28)
+        p.setOpacity(self.shown)
+        # слова; верхние строки гаснут
+        p.setClipRect(box.adjusted(2, 2, -2, -2))
         p.setFont(self.face())
+        line = QFontMetricsF(self.face()).height() * 1.3
+        reach_zone = line * 3.5
+        # тают только когда текст не помещается: до (вместимость - 2) строк всё чёткое
+        capacity = (box.height() - 54) / line
+        strength = max(0.0, min(1.0, self.lines - (capacity - 2)))
         for word in self.words:
-            seen = ease((now - word["born"] - .35) / .5)
-            if word.get("gone") or seen <= 0:
+            shown = int(word["typed"])
+            if shown <= 0:
                 continue
-            colour = mix(T["mu"], T["fg"], word["ink"])
-            colour.setAlphaF(seen * self.shown * (.7 + .3 * word["ink"]))
-            p.setPen(colour)
-            p.drawText(word["at"] + QPointF(0, (1 - seen) * 12), word["text"])
+            seen, text = 1.0, word["text"][:shown]
+            # 13 строк чёткие, 14-я и 15-я уходят в размытие, дальше тают
+            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8 + line * .5) / reach_zone))
+            fade = 1 - strength * (1 - fade)
+            blur = 1 - fade  # верхние строки растворяются в размытии
+            at = word["at"]
+            colour = mix(light()[1], T["fg"], word["ink"])
+            measure = QFontMetricsF(self.face())
+            # каждая буква проявляется из лёгкого размытия
+            for index, char in enumerate(text):
+                age = min(1.0, (now - word["stamps"][index]) / .38) if index < len(word["stamps"]) else 1.0
+                lift = ease(age)
+                x = at.x() + measure.horizontalAdvance(text[:index])
+                where = QPointF(x, at.y() + (1 - lift) * 4)
+                if age < 1 or word["ink"] < .98 or blur > .02:
+                    halo = QColor(light()[1])
+                    reach = 1.2 + (1 - lift) * 2.2 + blur * 4
+                    for dx, dy in ((-reach, 0), (reach, 0), (0, -reach), (0, reach)):
+                        halo.setAlphaF((.16 * (1 - word["ink"]) + .22 * (1 - lift)) * fade + .1 * blur * (1 - blur))
+                        p.setPen(halo)
+                        p.drawText(where + QPointF(dx, dy), char)
+                ink = QColor(colour)
+                ink.setAlphaF(lift * (fade ** 1.6) * (.8 + .2 * word["ink"]))
+                p.setPen(ink)
+                p.drawText(where, char)
+        if int(now * 2) % 2 == 0 or self.level > .05:
+            typing = [w for w in self.words if w["typed"] > 0]
+            last = typing[-1] if typing else None
+            spot = (last["at"] + QPointF(QFontMetricsF(self.face()).horizontalAdvance(
+                last["text"][:int(last["typed"])]) + 3, 0)) if last else self.caret
+            p.setPen(QPen(QColor(light()[1]), 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(spot + QPointF(0, 5), spot + QPointF(0, -20))
         if self.note and not self.words:
             p.setFont(font(15, False))
-            colour = QColor(T["mu"])
-            colour.setAlphaF(self.shown)
-            p.setPen(colour)
-            p.drawText(QRectF(0, centre.y() + 130, self.width(), 30), Qt.AlignCenter, self.note)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(box, Qt.AlignCenter, self.note)
         p.end()

@@ -42,7 +42,7 @@ class Understand(unittest.TestCase):
         self.assertEqual(self.steps(url), [("download", {"url": url, "what": "video"})])
         self.assertEqual(self.steps("скачай звук " + url)[0][1]["what"], "audio")
         self.assertEqual(self.steps("сделай qr код для https://lovi.voob.kz")[0][0], "make_qr")
-        self.assertEqual(self.steps("запиши экран"), [("open_tool", {"tool": "record"})])
+        self.assertEqual(self.steps("запиши экран"), [("record_screen", {})])
         self.assertEqual(self.steps("открой тачпад"), [("open_tool", {"tool": "touchpad"})])
 
     def test_talk_stays_talk(self):

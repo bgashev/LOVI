@@ -781,6 +781,7 @@ class Viewer(ViewerWindow):
             self.track_actions(menu, actions)
         menu.addSeparator()
         entries = [*self.lovi_entries(), None,
+                   ("✦ Спросить LOVI AI про файл", lambda: self.to_tool("ai")),
                    ("Отправить на телефон (Мост)", lambda: self.to_tool("phone")),
                    ("Показать в папке", self.reveal)] if self.path else []
         entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),

@@ -97,9 +97,14 @@ def _part(path, start, end):
     return made
 
 
+_built = {}
+
+
 def paint(p, key, drawn, clock):
     """drawn 0..1 — насколько прочерчен рисунок; clock — секунды для бегущего света."""
-    lines, solid, tracks = ART[key]()
+    if key not in _built:   # контуры строятся один раз, а не каждый кадр
+        _built[key] = ART[key]()
+    lines, solid, tracks = _built[key]
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(Qt.NoBrush)

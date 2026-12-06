@@ -97,8 +97,81 @@ def _pages(args, files):
     ], "note": "или напиши: «удали страницы 2, 4»"}
 
 
+def _upscale(args, files):
+    if args.get("model"):
+        return None
+    rows = [row("model", "Модель", (
+        ("fast", "Быстро"), ("photo", "Фото"), ("art", "Рисунок"), ("real", "Реализм"),
+        ("hat", "HAT")), 1)]
+    if not args.get("factor"):
+        rows.append(row("factor", "Увеличить", (("2", "×2"), ("4", "×4"), ("8", "×8")), 1))
+    return {"button": "Улучшить", "rows": rows, "note": "Недостающую модель скачаю сам"}
+
+
+def _cutout(args, files):
+    if args.get("background"):
+        return None
+    return {"button": "Убрать фон", "rows": [
+        row("background", "Фон", (("clear", "Прозрачный"), ("white", "Белый"), ("black", "Чёрный"))),
+        row("edge", "Край", (("", "Как есть"), ("-1", "Чуть уже"), ("-2", "Уже")), 0),
+        row("clean", "Кайма", (("", "Оставить"), ("1", "Убрать цветную"))),
+    ], "note": "В конце покажу «до / после»"}
+
+
+def _vector(args, files):
+    if args.get("style") and args.get("format"):
+        return None
+    rows = []
+    if not args.get("style"):
+        rows.append(row("style", "Режим", (("logo", "Логотип"), ("bw", "Чёрно-белый"),
+                                            ("art", "Цветной"))))
+    if not args.get("format"):
+        rows.append(row("format", "Файл", (("svg", "SVG"), ("pdf", "PDF"), ("both", "Оба"))))
+    return {"button": "В вектор", "rows": rows,
+            "note": "Логотип: ровные заливки · Цветной: иллюстрации с оттенками"}
+
+
+def _voice(args, files):
+    if args.get("keep"):
+        return None
+    return {"button": "Разделить", "rows": [
+        row("keep", "Отдать", (("minus", "Минус"), ("voice", "Голос"), ("both", "Оба"))),
+        row("format", "Формат", (("mp3", "MP3"), ("wav", "WAV")))],
+        "note": "После разделения можно послушать дорожки прямо в чате"}
+
+
+def _disk(args):
+    if args.get("where"):
+        return None
+    return {"button": "Посмотреть", "rows": [
+        row("where", "Где", (("downloads", "Загрузки"), ("desktop", "Рабочий стол"),
+                             ("documents", "Документы"), ("home", "Папка пользователя"),
+                             ("drive", "Весь диск")))],
+        "note": "Только считаю и показываю: ничего не удаляю", "title": "Что занимает место",
+        "sub": "LOVI Память"}
+
+
+def _record(args):
+    rows = []
+    if not args.get("what"):
+        rows.append(row("what", "Что", (("screen", "Весь экран"), ("area", "Область"))))
+    if not args.get("sound"):
+        rows.append(row("sound", "Звук", (("system", "Из компьютера"), ("mic", "Микрофон"),
+                                          ("both", "Оба"), ("none", "Без звука")), 0))
+    if args.get("wait") is None:
+        rows.append(row("wait", "Отсчёт", (("0", "Сразу"), ("3", "3 с"), ("5", "5 с")), 1))
+    if not rows:
+        return None
+    return {"button": "Начать запись", "rows": rows, "title": "Запись экрана", "sub": "Запись экрана",
+            "note": "LOVI свернётся, остановить можно кнопкой на маленькой панели или Ctrl+Shift+R"}
+
+
 def form(key, args, files, said):
     """{"rows", "button", "title", "sub"} или None."""
+    if key == "disk_usage":
+        return _disk(args)
+    if key == "record_screen":
+        return _record(args)
     if not files:
         return None
     said = said.lower()
@@ -108,6 +181,14 @@ def form(key, args, files, said):
         found = _compress(args, files)
     elif key == "sound":
         found = _sound(args, files)
+    elif key == "upscale":
+        found = _upscale(args, files)
+    elif key == "remove_background":
+        found = _cutout(args, files)
+    elif key == "vectorize":
+        found = _vector(args, files)
+    elif key == "remove_voice":
+        found = _voice(args, files)
     elif key == "pdf_rotate":
         found = _rotate(args, files)
     elif key == "pdf_split":
@@ -122,7 +203,9 @@ def form(key, args, files, said):
         found["title"] = _title(files)
         found["sub"] = {"convert": "Конвертер", "compress": "Компрессор", "sound": "Обработка звука",
                         "pdf_rotate": "Повернуть PDF", "pdf_split": "Разделить PDF",
-                        "pdf_pages": "Страницы PDF"}[key]
+                        "pdf_pages": "Страницы PDF", "upscale": "Улучшение качества",
+                        "remove_background": "Удаление фона", "vectorize": "Растр в вектор",
+                        "remove_voice": "Удаление голоса"}[key]
     return found
 
 

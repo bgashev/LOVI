@@ -8,8 +8,8 @@ import time
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from ..parts import font
@@ -17,6 +17,7 @@ from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
 from . import hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
+from . import sure, swarm
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -112,7 +113,7 @@ class Roster(QWidget):
     def fill(self):
         count = len(self.host.book.items)
         rows = count * self.ROW + (8 if count else 0)
-        self.setFixedHeight(self.HEAD + rows + self.ACT * (2 if count < persona.MOST else 1) + 6)
+        self.setFixedHeight(self.HEAD + rows + self.ACT * (3 if count < persona.MOST else 2) + 6)
         self.update()
 
     def zones(self):
@@ -129,6 +130,8 @@ class Roster(QWidget):
             out.append(("new", QRectF(0, y, self.width(), self.ACT)))
             y += self.ACT
         out.append(("memory", QRectF(0, y, self.width(), self.ACT)))
+        y += self.ACT
+        out.append(("skills", QRectF(0, y, self.width(), self.ACT)))
         return out
 
     def under(self, point):
@@ -150,6 +153,8 @@ class Roster(QWidget):
             return self.host.create()
         if key == "memory":
             return self.host.show_memory()
+        if key == "skills":
+            return self.host.show_skills()
         if event.button() == Qt.RightButton or event.position().x() > self.width() - 40:
             return self.menu(key, event.globalPosition().toPoint())
         self.host.select("" if key == self.host.book.active_id else key)
@@ -207,12 +212,18 @@ class Roster(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["soft"]))
                 p.drawRoundedRect(box.adjusted(0, 2, 0, -2), 14, 14)
-            lens.draw(p, "plus" if key == "new" else "think", QPointF(24, box.center().y()), 16,
+            lens.draw(p, {"new": "plus", "skills": "file"}.get(key, "think"), QPointF(24, box.center().y()), 16,
                       QColor(T["fg"]), 1.8)
             p.setFont(font(13))
             p.setPen(QColor(T["fg"]))
             p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter,
-                       "Новая персона" if key == "new" else "Память")
+                       {"new": "Новая персона", "skills": "Навыки"}.get(key, "Память"))
+            if key == "skills":
+                active = self.host.book.active
+                count = len([s for s in active["skills"] if s["on"]]) if active else 0
+                p.setFont(font(11, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(box.adjusted(0, 0, -12, 0), Qt.AlignVCenter | Qt.AlignRight, str(count))
             if key == "memory":
                 p.setFont(font(11, False))
                 p.setPen(QColor(T["mu"]))
@@ -283,11 +294,11 @@ class Hero(QWidget):
             " min-height: 32px; padding: 0 16px; font-size: 12px; font-weight: 800; }"
             "QPushButton#way:hover { background: #1d1b18; color: #ffffff; }")
         self.pulse = QTimer(self)
-        self.pulse.setInterval(40)
+        self.pulse.setInterval(16)
         self.pulse.timeout.connect(self.beat)
 
     def beat(self):
-        self.phase = (self.phase + .018) % 1
+        self.phase = (self.phase + .0072) % 1
         self.update()
 
     def showEvent(self, event):
@@ -360,7 +371,8 @@ class MeetBar(QWidget):
         self.step = step
         self.glide.stop()
         self.glide.setStartValue(float(self.at))
-        self.glide.setEndValue(step / len(persona.QUESTIONS))
+        meeting = self.host.meeting
+        self.glide.setEndValue(step / len(meeting.questions if meeting else persona.QUESTIONS))
         self.glide.start()
         self.update()
 
@@ -372,7 +384,7 @@ class MeetBar(QWidget):
         p.drawText(QRectF(10, 0, 200, 18), Qt.AlignVCenter, "Знакомство")
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(self.width() - 210, 0, 200, 18), Qt.AlignVCenter | Qt.AlignRight,
-                   f"{self.step} из {len(persona.QUESTIONS)}")
+                   f"{self.step} из {len(self.host.meeting.questions) if self.host.meeting else len(persona.QUESTIONS)}")
         track = QRectF(10, 20, self.width() - 20, 7)
         p.setPen(Qt.NoPen)
         p.setBrush(lens.tint("fg", .1))
@@ -449,6 +461,27 @@ def pick(text, on, slot):
     return item
 
 
+def tile(icon, title, note, *actions, hot=False):
+    """Карточка: значок, заголовок с пояснением и кнопки справа."""
+    frame = QFrame()
+    frame.setObjectName("tile")
+    frame.setProperty("hot", hot)
+    row = QHBoxLayout(frame)
+    row.setContentsMargins(14, 12, 14, 12)
+    row.setSpacing(12)
+    if icon:
+        row.addWidget(lens.Round(icon, "", None, 42, "glass"), 0, Qt.AlignTop)
+    words_ = QVBoxLayout()
+    words_.setSpacing(2)
+    words_.addWidget(label(title, "tiletitle", True))
+    if note:
+        words_.addWidget(label(note, "hint", True))
+    row.addLayout(words_, 1)
+    for action in actions:
+        row.addWidget(action, 0, Qt.AlignVCenter)
+    return frame
+
+
 def row_of(*widgets, stretch=True):
     row = QHBoxLayout()
     row.setSpacing(8)
@@ -481,7 +514,9 @@ class Panel(QWidget):
         head = QHBoxLayout()
         self.title = label("", "title")
         head.addWidget(self.title, 1)
-        head.addWidget(lens.Round("close", "Закрыть", self.dismiss, 34))
+        self.exit = lens.Capsule("Закрыть", self.dismiss, "", "close", 36)
+        self.exit.setToolTip("Закрыть (Esc)")
+        head.addWidget(self.exit)
         box.addLayout(head)
         self.top = QVBoxLayout()
         box.addLayout(self.top)
@@ -508,9 +543,17 @@ QLabel#badge {{ color: #ffffff; background: {T['ac']}; border-radius: 8px; paddi
 QLineEdit#field, QPlainTextEdit#field {{ background: {T['card']}; color: {T['fg']};
   border: 1px solid {T['line']}; border-radius: 14px; padding: 8px 12px; font-size: 13px; }}
 QLineEdit#field:focus, QPlainTextEdit#field:focus {{ border: 1px solid {T['fg']}; }}
+QFrame#tile {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; }}
+QFrame#tile[hot="true"] {{ border: 1px solid {T['ac']}; }}
+QFrame#tile QLabel {{ background: transparent; }}
+QLabel#tiletitle {{ color: {T['fg']}; font-size: 14px; font-weight: 800; }}
+QLabel#hint {{ color: {T['mu']}; font-size: 12px; }}
+QLabel#sample {{ color: {T['fg']}; background: {lens.rgba('fg', .06)}; border-radius: 12px;
+  padding: 4px 10px; font-size: 12px; }}
 QPushButton#pick {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
   border-radius: 17px; min-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 800; }}
 QPushButton#pick:hover {{ border-color: {T['fg']}; }}
+QPushButton#pick[faded="true"] {{ color: {T['mu']}; border-style: dashed; }}
 QPushButton#pick:checked {{ background: {T['fg']}; color: {T['bg']}; border-color: {T['fg']}; }}
 QPushButton#go, QPushButton#soft {{ min-height: 34px; border-radius: 17px; font-size: 13px;
   font-weight: 800; padding: 0 18px; }}
@@ -531,6 +574,7 @@ QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; 
 
     def fresh(self):
         """Пустое содержимое и подвал под новую сборку."""
+        self.restyle()   # стиль заново при каждой сборке: не зависит от того, как лист открыли
         for layout in (self.top, self.foot):
             while layout.count():
                 widget = layout.takeAt(0).widget()
@@ -573,38 +617,420 @@ QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; 
 
 
 class StepBar(QWidget):
+    """Шаги по горизонтали: стеклянная капсула, тёмный бегунок переезжает на нужный шаг."""
     picked = Signal(int)
+    ICONS = ("voice", "eye", "text", "pack", "call")
 
     def __init__(self, current, reached):
         super().__init__()
-        self.current, self.reached = current, reached
-        self.setFixedHeight(48)
+        self.current, self.reached, self.hover = current, reached, -1
+        self.spot = float(current)
+        self.setFixedHeight(46)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
+        self.slide = QVariantAnimation(self, duration=420)
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        curve.setOvershoot(1.1)
+        self.slide.setEasingCurve(curve)
+        self.slide.valueChanged.connect(self.moved)
+        QTimer.singleShot(0, self.arrive)
+
+    def arrive(self):
+        """Бегунок приезжает к шагу, на который перешли, а не появляется на месте."""
+        before = getattr(StepBar, "last", self.current)
+        StepBar.last = self.current
+        if before != self.current:
+            self.spot = float(before)
+            self.slide.setStartValue(float(before))
+            self.slide.setEndValue(float(self.current))
+            self.slide.start()
+
+    def moved(self, value):
+        self.spot = value
+        self.update()
+
+    def cell(self):
+        return (self.width() - 8) / len(STEPS)
+
+    def at(self, pos):
+        index = int((pos.x() - 4) / max(1, self.cell()))
+        return index if 0 <= index < len(STEPS) else -1
+
+    def mouseMoveEvent(self, event):
+        now = self.at(event.position())
+        self.hover = now if 0 <= now <= self.reached else -1
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
 
     def mouseReleaseEvent(self, event):
-        index = int(event.position().x() / max(1, self.width()) * len(STEPS))
+        index = self.at(event.position())
         if 0 <= index <= self.reached:
             self.picked.emit(index)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        cell = self.width() / len(STEPS)
+        track = QRectF(self.rect()).adjusted(1, 3, -1, -3)
+        half = track.height() / 2
+        p.setPen(QPen(lens.tint("fg", .30 if lens.dark() else .20), 1))
+        p.setBrush(QColor(255, 255, 255, 18 if lens.dark() else 105))
+        p.drawRoundedRect(track, half, half)
+        wide = self.cell()
+        runner = QRectF(4 + wide * self.spot + 2, track.top() + 3, wide - 4, track.height() - 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 36))
+        p.drawRoundedRect(runner.translated(0, 1.5), runner.height() / 2, runner.height() / 2)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(runner, runner.height() / 2, runner.height() / 2)
+        p.setFont(font(12))
+        metrics = QFontMetrics(font(12))
         for i, name in enumerate(STEPS):
-            x = cell * i + cell / 2
-            if i:
-                p.setPen(QPen(lens.tint("fg", .55 if i <= self.current else .14), 2))
-                p.drawLine(QPointF(x - cell + 17, 13), QPointF(x - 17, 13))
-            on = i == self.current
-            p.setPen(Qt.NoPen if i <= self.current else QPen(lens.tint("fg", .25), 1))
-            p.setBrush(QColor(T["ac"] if on else T["fg"] if i < self.current else T["card"]))
-            p.drawEllipse(QPointF(x, 13), 12, 12)
-            p.setFont(font(11))
-            p.setPen(QColor("#ffffff" if on else T["bg"] if i < self.current else T["mu"]))
-            p.drawText(QRectF(x - 12, 1, 24, 24), Qt.AlignCenter, str(i + 1))
-            p.setFont(font(11, on))
-            p.setPen(QColor(T["fg" if on else "mu"]))
-            p.drawText(QRectF(x - cell / 2, 29, cell, 18), Qt.AlignCenter, name)
+            box = QRectF(4 + wide * i, track.top(), wide, track.height())
+            cover = max(0.0, 1 - abs(self.spot - i))   # подпись темнеет/светлеет вместе с бегунком
+            idle = QColor(T["fg"] if i <= self.reached else T["mu"])
+            idle.setAlphaF(1.0 if i <= self.reached else .55)
+            if i == self.hover:
+                idle = QColor(T["fg"])
+            over = QColor(T["bg"])
+            ink = QColor.fromRgbF(*(a + (b - a) * cover for a, b in
+                                    zip(idle.getRgbF()[:3], over.getRgbF()[:3])), idle.alphaF())
+            full = 16 + 6 + metrics.horizontalAdvance(name)
+            x = box.center().x() - full / 2
+            lens.draw(p, self.ICONS[i], QPointF(x + 8, box.center().y()), 16, ink, 1.8)
+            p.setPen(ink)
+            p.drawText(QRectF(x + 22, box.top(), full, box.height()), Qt.AlignVCenter | Qt.AlignLeft, name)
+        p.end()
+
+
+class VoiceChip(QAbstractButton):
+    """Голос: капсула с кружком ▶; выбранный тёмный, пока звучит образец — бегут столбики."""
+
+    def __init__(self, name, on, slot):
+        super().__init__()
+        self.name = name
+        self.setCheckable(True)
+        QAbstractButton.setChecked(self, on)
+        self.setFixedHeight(36)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Голос " + name + ", послушать")
+        self.setFixedWidth(QFontMetrics(font(12)).horizontalAdvance(name) + 54)
+        self.clicked.connect(lambda _=False: slot())
+        self.hover = False
+        self.tick = 0
+        self.timer = QTimer(self, interval=60)
+        self.timer.timeout.connect(self.bump)
+
+    def bump(self):
+        self.tick += 1
+        self.update()
+
+    def setChecked(self, on):
+        super().setChecked(on)
+        if on:
+            self.tick = 0
+            self.timer.start()
+            QTimer.singleShot(2600, self.timer.stop)   # образец короткий
+        else:
+            self.timer.stop()
+        self.update()
+
+    def enterEvent(self, _):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        on = self.isChecked()
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(T["fg"] if on or self.hover else T["line"]), 1))
+        p.setBrush(QColor(T["fg"] if on else T["card"]))
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        ink = QColor(T["bg"] if on else T["fg"])
+        disc = QRectF(box.left() + 5, box.top() + 5, box.height() - 10, box.height() - 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"] if on else T["soft"]))
+        p.drawEllipse(disc)
+        if on and self.timer.isActive():
+            for k in range(3):
+                h = 4 + 7 * abs(math.sin(self.tick / 2.2 + k * 1.3))
+                p.setBrush(QColor("#ffffff"))
+                p.drawRoundedRect(QRectF(disc.center().x() - 5 + k * 4, disc.center().y() - h / 2, 2.4, h), 1.2, 1.2)
+        else:
+            lens.draw(p, "play", disc.center() + QPointF(.5, 0), 11, QColor("#ffffff" if on else T["fg"]), 1.4)
+        p.setPen(ink)
+        p.setFont(font(12))
+        p.drawText(QRectF(disc.right() + 8, 0, box.width(), self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.name)
+        p.end()
+
+
+class WayCard(QAbstractButton):
+    """Способ знакомства: стеклянная карточка со значком; главный — тёмный."""
+
+    def __init__(self, icon, title, note, main, slot):
+        super().__init__()
+        self.icon, self.title, self.note, self.main = icon, title, note, main
+        self.hover = 0.0
+        self.setFixedHeight(84)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setAccessibleName(title + ". " + note)
+        self.clicked.connect(lambda _=False: slot())
+        self.glow = QVariantAnimation(self, duration=220)
+        self.glow.valueChanged.connect(self.warm)
+
+    def warm(self, value):
+        self.hover = value
+        self.update()
+
+    def fade(self, end):
+        self.glow.stop()
+        self.glow.setStartValue(self.hover)
+        self.glow.setEndValue(end)
+        self.glow.start()
+
+    def enterEvent(self, _):
+        self.fade(1.0)
+
+    def leaveEvent(self, _):
+        self.fade(0.0)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        lift = -2 * self.hover
+        box = QRectF(self.rect()).adjusted(1, 3, -1, -3).translated(0, lift)
+        if self.main:
+            fill, ink, sub = QColor(T["fg"]), QColor(T["bg"]), QColor(T["bg"])
+            sub.setAlphaF(.7)
+        else:
+            fill = QColor(255, 255, 255, 18 if lens.dark() else 150)
+            ink, sub = QColor(T["fg"]), QColor(T["mu"])
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, int(14 + 16 * self.hover)))
+        p.drawRoundedRect(box.translated(0, 3), 22, 22)
+        p.setPen(QPen(QColor(T["fg"]) if self.hover > .5 and not self.main else lens.tint("fg", .16), 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(box, 22, 22)
+        tile = QRectF(box.left() + 14, box.center().y() - 26, 52, 52)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if self.main else QColor(T["soft"]))
+        p.drawRoundedRect(tile, 17, 17)
+        lens.draw(p, self.icon, tile.center(), 24, QColor("#ffffff" if self.main else T["fg"]), 1.9)
+        p.setPen(ink)
+        p.setFont(font(15))
+        p.drawText(QRectF(tile.right() + 14, box.top() + 14, box.width() - 160, 22),
+                   Qt.AlignVCenter | Qt.AlignLeft, self.title)
+        p.setPen(sub)
+        p.setFont(font(12, False))
+        p.drawText(QRectF(tile.right() + 14, box.top() + 38, box.width() - 170, 34),
+                   Qt.AlignTop | Qt.TextWordWrap, self.note)
+        pill = QRectF(box.right() - 98, box.center().y() - 18, 84, 36)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if self.main else QColor(T["fg"] if self.hover > .5 else T["soft"]))
+        p.drawRoundedRect(pill, 18, 18)
+        p.setPen(QColor("#ffffff") if self.main else QColor(T["bg"] if self.hover > .5 else T["fg"]))
+        p.setFont(font(12))
+        p.drawText(pill.adjusted(0, 0, -12, 0), Qt.AlignCenter, "Начать")
+        lens.draw(p, "arrowr", QPointF(pill.right() - 14, pill.center().y()), 11,
+                  QColor("#ffffff") if self.main else QColor(T["bg"] if self.hover > .5 else T["fg"]), 1.8)
+        p.end()
+
+
+class Halo(QWidget):
+    """Кольцо вокруг аватарки: на старте волна, пока рисуется — дуга хода и бегущая искра,
+    готово — кольцо замыкается и разлетаются искры, ошибка — встряска."""
+    PAD = 20
+
+    def __init__(self, inner, side, tint, mode):
+        super().__init__()
+        self.inner, self.side, self.tint, self.mode = inner, side, QColor(tint or T["ac"]), mode
+        self.setFixedSize(side + self.PAD * 2, side + self.PAD * 2)
+        inner.setParent(self)
+        inner.move(self.PAD, self.PAD)
+        self.share = 0.0
+        self.shown = 0.0
+        self.born = time.monotonic()
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.timeout.connect(self.step)
+        if mode != "idle":
+            self.clock.start()
+
+    def set_share(self, share):
+        self.share = max(self.share, share)
+
+    def step(self):
+        age = time.monotonic() - self.born
+        self.shown += (self.share - self.shown) * .12
+        if self.mode == "fail":
+            shake = math.sin(age * 46) * 7 * max(0.0, 1 - age / .5)
+            self.inner.move(round(self.PAD + shake), self.PAD)
+        if self.mode in ("done", "fail") and age > 1.5:
+            self.inner.move(self.PAD, self.PAD)
+            self.clock.stop()
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        age = time.monotonic() - self.born
+        c = QPointF(self.width() / 2, self.height() / 2)
+        r = self.side / 2 + 8
+        tint = QColor(T["bad"]) if self.mode == "fail" else self.tint
+        if self.mode == "work":
+            glow = QColor(tint)
+            glow.setAlphaF(.10 + .06 * math.sin(age * 3))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(c, r + 5, r + 5)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(lens.tint("fg", .12), 3))
+            p.drawEllipse(c, r, r)
+            arc = QColor(tint)
+            p.setPen(QPen(arc, 3.4, Qt.SolidLine, Qt.RoundCap))
+            span = max(.04, self.shown) * 360
+            p.drawArc(QRectF(c.x() - r, c.y() - r, r * 2, r * 2), 90 * 16, -int(span * 16))
+            spark = age * 2.4
+            p.setPen(Qt.NoPen)
+            for k in range(7):   # хвост бегущей искры
+                a = spark - k * .13
+                dot = QColor(tint)
+                dot.setAlphaF(.9 - k * .12)
+                p.setBrush(dot)
+                p.drawEllipse(QPointF(c.x() + math.cos(a) * (r + 9), c.y() + math.sin(a) * (r + 9)),
+                              3.2 - k * .3, 3.2 - k * .3)
+        if self.mode in ("work", "done", "fail"):   # волна от кромки: старт, финал, сбой
+            for k in range(2 if self.mode != "work" else 1):
+                t = (age - k * .22) / .9
+                if 0 < t < 1:
+                    ring = QColor(tint)
+                    ring.setAlphaF((1 - t) * .55)
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(ring, 2.4))
+                    grow = r + 3 + t * 15
+                    p.drawEllipse(c, grow, grow)
+        if self.mode == "done" and age < 1.2:
+            t = age / 1.2
+            ring = QColor(tint)
+            ring.setAlphaF(max(0.0, 1 - t * 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ring, 3.4))
+            p.drawEllipse(c, r, r)
+            for k in range(12):   # искры разлетаются от кромки
+                a = k / 12 * math.tau + .3
+                far = r + 4 + 20 * (1 - (1 - t) ** 3)
+                dot = QColor(tint)
+                dot.setAlphaF(max(0.0, 1 - t))
+                p.setPen(Qt.NoPen)
+                p.setBrush(dot)
+                p.drawEllipse(QPointF(c.x() + math.cos(a) * far, c.y() + math.sin(a) * far),
+                              3.4 * (1 - t) + .6, 3.4 * (1 - t) + .6)
+        if self.mode == "fail" and age < .9:
+            ring = QColor(tint)
+            ring.setAlphaF(max(0.0, 1 - age / .9))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ring, 3))
+            p.drawEllipse(c, r, r)
+        p.end()
+
+
+class GitButton(QAbstractButton):
+    """Тёмная кнопка «Из GitHub» рядом с зоной для файлов."""
+
+    def __init__(self, slot, text="Из GitHub", icon="link"):
+        super().__init__()
+        self.text_, self.icon = text, icon
+        self.setFixedSize(132 if icon == "link" else 120, 58)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Найти навыки на GitHub")
+        self.hover = False
+        self.clicked.connect(lambda _=False: slot())
+
+    def enterEvent(self, _):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(0, 0 if not self.hover else -1, 0, -2 if not self.hover else -3)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(box, 18, 18)
+        ink = QColor(T["bg"])
+        lens.draw(p, self.icon, QPointF(box.left() + 30, box.center().y()), 20, ink, 1.8)
+        p.setPen(ink)
+        p.setFont(font(13))
+        p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text_)
+        p.end()
+
+
+def head(icon, title, note):
+    """Заголовок раздела: плитка со значком, название и пояснение."""
+    row = QHBoxLayout()
+    row.setSpacing(12)
+    row.addWidget(lens.Round(icon, "", None, 38, "glass"), 0, Qt.AlignTop)
+    words_ = QVBoxLayout()
+    words_.setSpacing(1)
+    words_.addWidget(label(title, "tiletitle"))
+    words_.addWidget(label(note, "hint", True))
+    row.addLayout(words_, 1)
+    return row
+
+
+class Toggle(QAbstractButton):
+    """Переключатель-пилюля с плавным бегунком."""
+
+    def __init__(self, on, slot):
+        super().__init__()
+        self.setFixedSize(48, 28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.on = on
+        self.share = 1.0 if on else 0.0
+        self.setAccessibleName("Включён" if on else "Выключен")
+        self.slide = QVariantAnimation(self, duration=200)
+        self.slide.valueChanged.connect(self.move_to)
+        self.clicked.connect(lambda _=False: self.flip(slot))
+
+    def move_to(self, value):
+        self.share = value
+        self.update()
+
+    def flip(self, slot):
+        self.on = not self.on
+        self.slide.stop()
+        self.slide.setStartValue(self.share)
+        self.slide.setEndValue(1.0 if self.on else 0.0)
+        self.slide.start()
+        QTimer.singleShot(190, slot)   # дать бегунку доехать до перерисовки экрана
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 3, -1, -3)
+        off, on = QColor(T["soft"]), QColor(T["fg"])
+        mix = QColor.fromRgbF(*(a + (b - a) * self.share for a, b in
+                                zip(off.getRgbF()[:3], on.getRgbF()[:3])))
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        r = box.height() - 6
+        x = box.left() + 3 + (box.width() - r - 6) * self.share
+        p.setBrush(QColor(T["bg"]) if self.share > .5 else QColor("#ffffff"))
+        p.drawEllipse(QRectF(x, box.top() + 3, r, r))
         p.end()
 
 
@@ -661,6 +1087,8 @@ class Wizard(Panel):
         self.key, self.step, self.new, self.reached = "", 0, False, 4
         self.note = self.canvas = None
         self.reveal = ""  # только что нарисованная: проявить её в кадре
+        self.failed = False
+        self.halo = None
         self.setAcceptDrops(True)
 
     @property
@@ -723,6 +1151,7 @@ class Wizard(Panel):
 
     def closed(self):
         self.host.art.cancel()
+        self.host.stop_sample()
         item = self.item
         blank = persona.fresh()
         if self.new and item and all(item[k] == blank[k] for k in
@@ -739,24 +1168,40 @@ class Wizard(Panel):
         name.setMaxLength(32)
         name.textChanged.connect(lambda text: self.put("name", text.strip()))
         column.addWidget(name)
+        column.addWidget(label("ЦВЕТ ОФОРМЛЕНИЯ"))
+        self.tints = []
+        swatches = []
+        for hexa in TINTS:
+            dot = Swatch(hexa, item.get("tint", "") == hexa, lambda h=hexa: self.tint(h))
+            self.tints.append(dot)
+            swatches.append(dot)
+        column.addLayout(row_of(*swatches))
         self.voice_chips = {}
         for title, numbers in (("ЖЕНСКИЕ ГОЛОСА", (0, 1, 2, 3, 4)),
                                ("МУЖСКИЕ ГОЛОСА", (7, 5, 6, 8, 9))):
             column.addWidget(label(title))
-            chips = [pick(voices.name(n), n == item["voice"], lambda n=n: self.voice(n))
+            chips = [VoiceChip(voices.name(n), n == item["voice"], lambda n=n: self.voice(n))
                      for n in numbers]
             self.voice_chips.update(zip(numbers, chips))
             column.addLayout(row_of(*chips))
         column.addWidget(label("КАК ГОВОРИТ"))
         waves = Waves(item)
-        waves.felt.connect(lambda mood: self.put("mood", mood))
-        waves.paced.connect(lambda speed: self.put("speed", speed))
+        waves.felt.connect(lambda mood: (self.put("mood", mood), self.host.sample(self.item, later=True)))
+        waves.paced.connect(lambda speed: (self.put("speed", speed), self.host.sample(self.item, later=True)))
         column.addWidget(waves)
+
+    def tint(self, hexa):
+        for dot in self.tints:
+            dot.setChecked(dot.hexa == hexa)
+            dot.update()
+        self.put("tint", hexa)
+        self.host.refresh()
 
     def voice(self, number):
         for n, chip in self.voice_chips.items():
             chip.setChecked(n == number)
         self.put("voice", number)
+        self.host.sample(self.item, number)
 
     # 2. аватарка
     def avatar_step(self, column, item):
@@ -767,6 +1212,7 @@ class Wizard(Panel):
         top = QHBoxLayout(frame)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(18)
+        fail, self.failed = self.failed, False
         if drawing or reveal:  # та же «проявка», что у картинок в чате
             self.canvas = parts.Develop(side_, side_, "")  # ход виден строкой рядом
             self.canvas.corner = side_ // 2
@@ -775,9 +1221,13 @@ class Wizard(Panel):
                 self.canvas.start()
             else:
                 self.canvas.finish(QImage(reveal))
-            top.addWidget(self.canvas, 0, Qt.AlignTop)
+            inner, mode = self.canvas, "work" if drawing else "done"
         else:
-            top.addWidget(Portrait(item, side_), 0, Qt.AlignTop)
+            inner, mode = Portrait(item, side_), "fail" if fail else "idle"
+        self.halo = Halo(inner, side_, item.get("tint", ""), mode)
+        if drawing:
+            self.halo.set_share(self.host.art.share)
+        top.addWidget(self.halo, 0, Qt.AlignTop)
         side = QVBoxLayout()
         side.setSpacing(8)
         side.setContentsMargins(0, 0, 0, 0)
@@ -799,19 +1249,49 @@ class Wizard(Panel):
         side.addWidget(self.note)
         side.addStretch()
         top.addLayout(side, 1)
-        frame.setFixedHeight(max(side_, side.sizeHint().height()))  # без дыры под подписями
+        frame.setFixedHeight(max(side_ + Halo.PAD * 2, side.sizeHint().height()))  # без дыры под подписями
         column.addWidget(frame)
         column.addSpacing(6)
+        column.addWidget(label("МОДЕЛЬ, КОТОРАЯ РИСУЕТ"))
+        column.addWidget(self.art_models(item))
+        column.addSpacing(6)
         column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
-        chips = {key: pick(title, key == item["orb"], lambda key=key: self.orb(key))
-                 for key, title in orbs.KINDS}
-        self.orb_chips = chips
-        column.addLayout(row_of(*chips.values()))
-        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=.6), 0, Qt.AlignHCenter)
+        self.orb_pills = lens.Pills(orbs.KINDS, item["orb"], icons=False, frost=True)
+        self.orb_pills.picked.connect(self.orb)
+        column.addWidget(self.orb_pills, 0, Qt.AlignLeft)
+        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=1.0), 0, Qt.AlignHCenter)
+
+    def art_models(self, item):
+        """Какой моделью рисуется аватарка: скачанные выбираются, остальные ведут в загрузку."""
+        page = self.host.page
+        ready = dict(page.ready("image"))
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        now = item.get("art") if item.get("art") in ready else \
+            (page.picked.get("image") if page.picked.get("image") in ready else next(iter(ready), ""))
+        self.model_chips = {}
+        for i, model in enumerate(media.KINDS["image"]):
+            key = model["key"]
+            have = key in ready
+            chip = pick(model["name"] if have else model["name"] + " · скачать", have and key == now,
+                        (lambda key=key: self.art(key)) if have else self.get_model)
+            chip.setEnabled(True)
+            chip.setProperty("faded", not have)
+            self.model_chips[key] = chip
+            grid.addWidget(chip, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        return box
+
+    def art(self, key):
+        for other, chip in self.model_chips.items():
+            chip.setChecked(other == key)
+        self.put("art", key)
 
     def orb(self, key):
-        for other, chip in self.orb_chips.items():
-            chip.setChecked(other == key)
+        self.orb_pills.select(key)
         self.put("orb", key)
 
     def silhouette(self):
@@ -833,44 +1313,88 @@ class Wizard(Panel):
         self.host.page.open_models("image")
 
     # 3. цель и правила
+    RULES = ("Коротко", "Без воды", "С юмором", "На «ты»", "Спрашивать, если неясно",
+             "Не выдумывать факты")
+
     def goal_step(self, column, item):
-        for title, name, hint, high in (
-                ("ЦЕЛЬ", "goal", "Зачем эта персона: «помогать мне делать радиоролики»", 80),
-                ("ПРАВИЛА ОБЩЕНИЯ", "rules",
-                 "Как отвечать, чего не делать. Знакомство допишет сюда само.", 220)):
-            column.addWidget(label(title))
-            area = QPlainTextEdit(item[name])
-            area.setObjectName("field")
-            area.setPlaceholderText(hint)
-            area.setFixedHeight(high)
-            area.setTabChangesFocus(True)
-            area.textChanged.connect(
-                lambda area=area, name=name: self.put(name, area.toPlainText()[:4000]))
-            column.addWidget(area)
+        column.addLayout(head("auto", "Цель", "Зачем эта персона: одна-две фразы."))
+        goal = QPlainTextEdit(item["goal"])
+        goal.setObjectName("field")
+        goal.setPlaceholderText("Например: помогать мне делать радиоролики")
+        goal.setFixedHeight(84)
+        goal.setTabChangesFocus(True)
+        goal.textChanged.connect(lambda: self.put("goal", goal.toPlainText()[:4000]))
+        column.addWidget(goal)
+        column.addSpacing(8)
+        column.addLayout(head("text", "Правила общения",
+                              "Как отвечать и чего не делать. Знакомство допишет сюда само."))
+        rules = QPlainTextEdit(item["rules"])
+        rules.setObjectName("field")
+        rules.setPlaceholderText("Нажми на заготовку ниже или напиши своё")
+        rules.setFixedHeight(190)
+        rules.setTabChangesFocus(True)
+        rules.textChanged.connect(lambda: self.put("rules", rules.toPlainText()[:4000]))
+        column.addWidget(rules)
+        from PySide6.QtWidgets import QGridLayout
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, text in enumerate(self.RULES):
+            grid.addWidget(pick("+ " + text, False, lambda t=text: self.rule(rules, t)), i // 3, i % 3)
+        column.addLayout(grid)
+
+    def rule(self, area, text):
+        """Заготовка правила дописывается новой строкой."""
+        now = area.toPlainText().rstrip()
+        if text.lower() in now.lower():
+            return
+        area.setPlainText((now + "\n" if now else "") + "· " + text)
+        area.moveCursor(area.textCursor().MoveOperation.End)
 
     # 4. навыки и то, что помнит
     def skills_step(self, column, item):
-        column.addWidget(label("НАВЫКИ"))
+        column.addLayout(head("pack", "Навыки", "Текстовые инструкции: что персона умеет и как это делает."))
         for skill in item["skills"]:
-            toggle = pick("Включён" if skill["on"] else "Выключен", skill["on"],
-                          lambda s=skill: self.toggle_skill(s))
-            row = QHBoxLayout()
-            row.addWidget(label(skill["name"], "plain"), 1)
-            row.addWidget(toggle)
-            row.addWidget(lens.Round("close", "Убрать навык",
-                                     lambda s=skill: self.drop_skill(s), 30))
-            column.addLayout(row)
-        column.addWidget(button("Прикрепить навык · .md или .txt\nМожно перетащить сюда. "
-                                "Программы из файлов не запускаются.", "drop", self.browse))
-        column.addWidget(label("ПОМНИТ ТОЛЬКО ЭТА ПЕРСОНА"))
+            toggle = Toggle(skill["on"], lambda s=skill: self.toggle_skill(s))
+            kb = max(1, skill.get("size", 0) // 1024)
+            note = skill.get("src") or f"Свой файл · {kb} КБ"
+            edit = [lens.Round("pencil", "Править навык", lambda s=skill: self.write(s["name"]), 30)] \
+                if skill.get("own") else []
+            column.addWidget(tile("file", skill["name"], note, toggle, *edit,
+                                  lens.Round("close", "Убрать навык",
+                                             lambda s=skill: self.drop_skill(s), 30),
+                                  hot=skill["on"]))
+        if not item["skills"]:
+            column.addWidget(tile("file", "Пока без навыков",
+                                  "Прикрепи свой файл или найди готовые на GitHub: например «маркетолог»."))
+        drop = QHBoxLayout()
+        drop.setSpacing(10)
+        attach = button("Прикрепить файл · .md или .txt\nМожно перетащить сюда", "drop", self.browse)
+        attach.setMinimumWidth(0)
+        attach.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        drop.addWidget(attach, 1)
+        drop.addWidget(GitButton(self.git))
+        drop.addWidget(GitButton(self.write, "Написать", "pencil"))
+        column.addLayout(drop)
+        column.addSpacing(8)
+        column.addLayout(head("think", "Помнит только эта персона", "Факты, которые она запомнила о тебе."))
         if not item["facts"]:
-            column.addWidget(label("Пока пусто. Напиши в чате «запомни…», когда она выбрана.",
-                                   "muted", True))
+            column.addWidget(tile("", "Пока пусто",
+                                  "Напиши в чате «запомни…», когда она выбрана."))
         for fact in item["facts"]:
-            row = QHBoxLayout()
-            row.addWidget(label(fact["text"], "plain", True), 1)
-            row.addWidget(lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30))
-            column.addLayout(row)
+            column.addWidget(tile("", fact["text"], "",
+                                  lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30)))
+
+    def write(self, old=""):
+        from .gitsheet import WriteSheet
+        if getattr(self, "writes", None) is None:
+            self.writes = WriteSheet(self.host, self)
+        self.writes.show_for(old if isinstance(old, str) else "")
+
+    def git(self):
+        from .gitsheet import GitSheet
+        if getattr(self, "gits", None) is None:
+            self.gits = GitSheet(self.host, self)
+        self.gits.show_for()
 
     def browse(self):
         paths, _ = QFileDialog.getOpenFileNames(self.window(), "Файлы навыков", "",
@@ -916,27 +1440,188 @@ class Wizard(Panel):
         column.addWidget(label("Персона задаст 30 вопросов — открытых и закрытых, потом подведёт "
                                "итог и допишет его в свои правила. Можно сказать «пропусти», "
                                "«назад» или «хватит».", "plain", True))
-        for way, title, note in (
-                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
-                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
-                ("text", "Текстом", "Обычная переписка.")):
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            words_ = QVBoxLayout()
-            words_.setSpacing(1)
-            words_.addWidget(label(title, "plain"))
-            words_.addWidget(label(note, "muted", True))
-            row.addLayout(words_, 1)
-            row.addWidget(lens.capsule("Начать", "go" if way == "call" else "soft",
-                                 lambda way=way: self.meet(way)))
-            column.addSpacing(6)
-            column.addLayout(row)
+        column.addSpacing(6)
+        for way, icon, title, note in (
+                ("call", "call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "mic", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "text", "Текстом", "Обычная переписка.")):
+            column.addWidget(WayCard(icon, title, note, way == "call",
+                                     lambda way=way: self.meet(way)))
 
     def meet(self, way):
         self.new = False
         self.host.select(self.key)
         self.dismiss()
         self.host.meet(way)
+
+
+TINTS = ("", "#5b7cff", "#14b88a", "#a06bff", "#e5484d", "#f5a524", "#e255a1", "#1d1b18")
+
+
+class Swatch(QAbstractButton):
+    """Кружок цвета оформления; пустой — цвет LOVI по умолчанию."""
+
+    def __init__(self, hexa, on, slot):
+        super().__init__()
+        self.hexa = hexa
+        self.setCheckable(True)
+        self.setChecked(on)
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Цвет " + (hexa or "по умолчанию"))
+        self.clicked.connect(lambda _=False: slot())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.hexa or T["ac"]))
+        p.drawEllipse(QRectF(5, 5, 24, 24))
+        if not self.hexa:
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.drawLine(11, 23, 23, 11)
+        if self.isChecked():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(self.hexa or T["ac"]), 2))
+            p.drawEllipse(QRectF(1.5, 1.5, 31, 31))
+        p.end()
+
+
+class SkillsPanel(Panel):
+    """«Навыки»: свои файлы персоны и поиск готовых навыков на GitHub."""
+    got = Signal(object, str)
+    saved = Signal(str, str)
+    tab = "mine"
+    query, status, results, busy = "", "", [], False
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.got.connect(self.on_found)
+        self.saved.connect(self.on_saved)
+
+    def build(self):
+        column = self.fresh()
+        self.title.setText("Навыки")
+        column.addLayout(row_of(*(pick(name, self.tab == key, lambda key=key: self.show_tab(key))
+                                  for key, name in (("mine", "Мои"), ("web", "Найти на GitHub")))))
+        item = self.host.book.active
+        if not item:
+            column.addWidget(tile("file", "Сначала выбери персону",
+                                  "Навыки живут внутри персоны: у каждой свой набор."))
+        elif self.tab == "mine":
+            self.mine(column, item)
+        else:
+            self.web(column, item)
+        if self.status:
+            column.addWidget(label(self.status, "hint", True))
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
+
+    def show_tab(self, key):
+        self.tab = key
+        self.build()
+
+    def mine(self, column, item):
+        column.addWidget(label(f"НАВЫКИ ПЕРСОНЫ «{item['name']}»".upper()))
+        for skill in item["skills"]:
+            row = QHBoxLayout()
+            row.addWidget(label(skill["name"], "plain"), 1)
+            row.addWidget(pick("Включён" if skill["on"] else "Выключен", skill["on"],
+                               lambda s=skill: self.flip(s)))
+            row.addWidget(lens.Round("close", "Убрать", lambda s=skill: self.drop(s), 30))
+            column.addLayout(row)
+        if not item["skills"]:
+            column.addWidget(tile("file", "Пока пусто",
+                                  "Навык — текстовый файл (.md или .txt) с правилами для модели. "
+                                  "Добавь свой или найди готовый на GitHub."))
+        column.addLayout(row_of(lens.capsule("Добавить файл", "soft", self.add_file),
+                                lens.capsule("Найти на GitHub", "go", lambda: self.show_tab("web"))))
+
+    def flip(self, skill):
+        skill["on"] = not skill["on"]
+        self.host.book.save()
+        self.build()
+
+    def drop(self, skill):
+        self.host.book.detach(self.host.book.active, skill["name"])
+        self.build()
+
+    def add_file(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Навыки", "", "Навыки (*.md *.txt)")
+        for path in paths:
+            try:
+                self.host.book.attach(self.host.book.active, path)
+            except (ValueError, OSError) as problem:
+                self.status = str(problem)
+        self.build()
+
+    def web(self, column, item):
+        field = QLineEdit(self.query)
+        field.setObjectName("field")
+        field.setPlaceholderText("Что нужно: pdf, дизайн, код, перевод…")
+        field.textChanged.connect(lambda text: setattr(self, "query", text))
+        field.returnPressed.connect(self.search)
+        column.addLayout(row_of(field, lens.capsule("Найти", "go", self.search), stretch=False))
+        column.addWidget(label("Навык — это текстовая инструкция для модели, код из репозитория не "
+                               "запускается. Выше в списке самые популярные; смотри на лицензию.",
+                               "hint", True))
+        for r in self.results:
+            column.addWidget(tile("link", f"{r['full']} · ★ {r['stars']:,}".replace(",", " "),
+                                  f"{r['about'][:140]}\nЛицензия: {r['license']}",
+                                  lens.capsule("Добавить", "soft", lambda r=r: self.get(r))))
+
+    def search(self):
+        if self.busy:
+            return
+        self.busy, self.status = True, "Ищу на GitHub…"
+        self.build()
+        import threading
+        from . import github
+
+        def work():
+            try:
+                self.got.emit(github.search(self.query), "")
+            except Exception as problem:
+                self.got.emit(None, f"Не получилось достучаться до GitHub: {problem}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_found(self, results, error):
+        self.busy = False
+        if results is not None:
+            self.results = results
+        self.status = error or ("" if results else "Ничего не нашёл: попробуй другие слова.")
+        self.build()
+
+    def get(self, r):
+        self.status = f"Скачиваю навык из {r['full']}…"
+        self.build()
+        import tempfile
+        import threading
+        from . import github
+
+        def work():
+            try:
+                name, data = github.skill_file(r["full"], r["branch"])
+                folder = tempfile.mkdtemp(prefix="lovi-skill-")
+                path = os.path.join(folder, name)
+                with open(path, "wb") as file:
+                    file.write(data)
+                self.saved.emit(path, "")
+            except Exception as problem:
+                self.saved.emit("", f"Навык не скачался: {problem}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_saved(self, path, error):
+        if path:
+            try:
+                self.host.book.attach(self.host.book.active, path)
+                error = f"Добавил «{os.path.basename(path)}» персоне «{self.host.book.active['name']}»."
+            except (ValueError, OSError) as problem:
+                error = str(problem)
+        self.status = error
+        self.build()
 
 
 class MemoryPanel(Panel):
@@ -961,14 +1646,16 @@ class MemoryPanel(Panel):
         if self.flash:
             column.addWidget(label(self.flash, "plain", True))
             self.flash = ""
-        column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
-                               "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
-                               "«я люблю…», «у меня есть…», по слову «запомни», а если включено — модель "
-                               "после ответа сама выделяет остальное.",
-                               "muted", True))
-        column.addLayout(row_of(pick("Пополнять из разговоров", memory.auto, self.toggle),
-                                pick("Модель сама выделяет факты", memory.smart,
-                                     self.toggle_smart)))
+        column.addWidget(tile("text", "Что LOVI AI знает о тебе",
+                              "Хранится только на этом компьютере. Прямые фразы о себе запоминаются сами: "
+                              "«меня зовут…», «я люблю…», «у меня есть…», а ещё по слову «запомни»."))
+        column.addWidget(tile("auto", "Пополнять из разговоров", "Ловить такие фразы по ходу чата",
+                              pick("Включено" if memory.auto else "Выключено", memory.auto,
+                                   lambda: (self.toggle(), self.build()))))
+        column.addWidget(tile("think", "Модель сама выделяет факты",
+                              "После ответа модель дочитывает сообщение и сохраняет важное. Дольше, но полнее",
+                              pick("Включено" if memory.smart else "Выключено", memory.smart,
+                                   lambda: (self.toggle_smart(), self.build()))))
         for category, items in memory.grouped():
             if not items:
                 continue
@@ -986,7 +1673,16 @@ class MemoryPanel(Panel):
                 row.addWidget(lens.Round("close", "Забыть", lambda k=entry["id"]: self.forget(k), 30))
                 column.addLayout(row)
         if not memory.items:
-            column.addWidget(label("Пока пусто.", "plain"))
+            column.addSpacing(6)
+            column.addWidget(tile("plus", "Пока я о тебе ничего не знаю",
+                                  "Скажи это в любом чате, и я запомню:"))
+            for phrase in ("«Запомни, что я пианист»", "«Меня зовут Влад, я живу в Павлодаре»",
+                           "«Я не люблю длинные ответы»"):
+                column.addWidget(label(phrase, "sample"), 0, Qt.AlignLeft)
+            column.addSpacing(4)
+            column.addLayout(row_of(lens.capsule("Познакомиться", "go", lambda: self.show_tab("meet")),
+                                    lens.capsule("Импортировать из другой нейросети", "soft",
+                                                 lambda: self.show_tab("import"))))
         if memory.items:
             self.foot.addWidget(lens.capsule("Стереть всё", "mini", self.wipe))
         self.foot.addStretch()
@@ -997,37 +1693,29 @@ class MemoryPanel(Panel):
         self.build()
 
     def meeting(self, column):
-        """Познакомиться: те же вопросы, что и у персоны, на выбор — созвоном, голосом, текстом."""
+        """Познакомиться: вопросы про самого человека (не про персону), три способа."""
         column.addWidget(label("Познакомимся?", "title"))
-        column.addWidget(label("LOVI AI задаст около 30 вопросов — открытых и закрытых, и "
-                               "запомнит главное о тебе. Можно сказать «пропусти», «назад» или "
-                               "«хватит».", "plain", True))
-        if not self.host.book.active:
-            column.addWidget(label("Сначала выбери персону в списке слева: вопросы задаёт она.",
-                                   "muted", True))
-        for way, title, note in (
-                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
-                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
-                ("text", "Текстом", "Обычная переписка.")):
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            words_ = QVBoxLayout()
-            words_.setSpacing(1)
-            words_.addWidget(label(title, "plain"))
-            words_.addWidget(label(note, "muted", True))
-            row.addLayout(words_, 1)
+        column.addWidget(label("Несколько живых вопросов о тебе, без анкеты и допроса: чем живёшь, "
+                               "что любишь, что бесит. Из ответов получится память, и обычный чат "
+                               "станет дружелюднее. Можно «пропусти», «назад» или «хватит».",
+                               "hint", True))
+        column.addWidget(label("КАК ЗНАКОМИТЬСЯ"))
+        for way, icon, title, note in (
+                ("call", "call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "mic", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "text", "Текстом", "Обычная переписка.")):
             start = lens.capsule("Начать", "go" if way == "call" else "soft",
                                  lambda way=way: self.start_meeting(way))
-            start.setEnabled(bool(self.host.book.active))
-            row.addWidget(start)
-            column.addSpacing(6)
-            column.addLayout(row)
+            column.addWidget(tile(icon, title, note, start, hot=way == "call"))
+        column.addWidget(label("Персону для задач настраивают отдельно, в её собственном "
+                               "знакомстве: там спрашивают про работу, навыки и поведение.",
+                               "hint", True))
         self.foot.addStretch()
         self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
 
     def start_meeting(self, way):
         self.dismiss()
-        self.host.meet(way)
+        self.host.meet(way, me=True)
 
     def importing(self, column):
         """Импортировать: запрос для другой нейросети и поле для её ответа."""
@@ -1150,10 +1838,11 @@ class MemoryPanel(Panel):
         self.build()
 
     def wipe(self):
-        if QMessageBox.question(self.window(), "Память", "Стереть всё, что LOVI AI о тебе знает?") \
-                == QMessageBox.Yes:
+        def go():
             self.host.memory.forget()
             self.build()
+        sure.Ask(self.window(), "Стереть память?", "LOVI AI забудет всё, что знает о тебе.",
+                "Стереть", "Оставить", go)
 
     def closed(self):
         for entry in self.host.memory.items:
@@ -1203,6 +1892,10 @@ class SummaryPanel(Panel):
 
 
 # --- всё вместе -------------------------------------------------------------------------
+class _Sample(QObject):
+    ready = Signal(int, str)
+
+
 class Host(QObject):
     """Связывает персоны и память со страницей LOVI AI."""
 
@@ -1222,6 +1915,68 @@ class Host(QObject):
         self.summing.finished.connect(self.summed)
         self.wizard = self.recall = self.summary = None
         self.roster = self.badge = self.hero = self.bar = self.notice = None
+
+    # --- образец голоса в мастере ---
+    def sample(self, item, number=None, later=False):
+        """Сказать приветствие выбранным голосом с настроением и темпом персоны."""
+        if item is None:
+            return
+        if later:   # ползунки двигаются часто: говорим, когда отпустили
+            timer = getattr(self, "sample_timer", None)
+            if timer is None:
+                timer = self.sample_timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(lambda: self.sample(self.sample_item))
+            self.sample_item = item
+            return timer.start(550)
+        from . import aloud
+        from .voicer import Voicer
+        page = self.page
+        key = aloud.voice_key(page)
+        if key != "supertonic":
+            if not key:   # голоса LOVI ещё не скачаны
+                page.ask_voice(lambda: self.sample(item, number), only=("supertonic",))
+            return
+        number = item["voice"] if number is None else number
+        self.stop_sample()
+        turn = self.sample_turn = getattr(self, "sample_turn", 0) + 1
+        mood = item.get("mood", voices.MOOD)
+        who = item.get("name") if item.get("name") not in ("", "Новая персона") else None
+        text = voices.tone(voices.pronounce(voices.hello(number, mood, who)), mood)
+        voicer = self.sample_voicer = Voicer(page.models.place(key), number, item.get("speed", 1.0))
+        if not hasattr(self, "sample_bridge"):
+            self.sample_bridge = _Sample(self)
+            self.sample_bridge.ready.connect(self.play_sample)
+
+        def job():
+            try:
+                self.sample_bridge.ready.emit(turn, voicer.say(text))
+            except Exception as error:
+                self.sample_bridge.ready.emit(turn, "!" + str(error))
+
+        import threading
+        threading.Thread(target=job, daemon=True).start()
+
+    def play_sample(self, turn, path):
+        if turn != getattr(self, "sample_turn", 0):
+            return
+        if path.startswith("!"):
+            return self.page.status_line.setText("Голос не получился: " + path[1:90])
+        from PySide6.QtCore import QUrl
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        if getattr(self, "sample_player", None) is None:
+            self.sample_player, self.sample_out = QMediaPlayer(self), QAudioOutput(self)
+            self.sample_player.setAudioOutput(self.sample_out)
+        self.sample_player.setSource(QUrl.fromLocalFile(path))
+        self.sample_player.play()
+
+    def stop_sample(self):
+        self.sample_turn = getattr(self, "sample_turn", 0) + 1
+        if getattr(self, "sample_player", None) is not None:
+            self.sample_player.stop()
+        voicer, self.sample_voicer = getattr(self, "sample_voicer", None), None
+        if voicer:
+            voicer.close()
 
     def build(self):
         """Вызывается, когда поле ввода и боковая панель уже собраны."""
@@ -1292,17 +2047,24 @@ class Host(QObject):
 
     def delete(self, key):
         item = self.book.find(key)
-        if not item or QMessageBox.question(
-                self.page.window(), "PERSONA",
-                f"Удалить «{item['name']}» вместе с навыками и тем, что она помнит?") \
-                != QMessageBox.Yes:
-            return
+        if item:
+            sure.Ask(self.page.window(), f"Удалить «{item['name']}»?",
+                    "Вместе с навыками и всем, что она помнит. Вернуть не получится.",
+                    "Удалить", "Оставить", lambda: self.remove(key))
+
+    def remove(self, key):
         if self.meeting and self.meeting.key == key:
             self.meeting = None
         self.book.remove(key)
         if self.wizard and self.wizard.key == key:
             self.wizard.hide()
         self.apply()
+
+    def show_skills(self):
+        if getattr(self, "skills_panel", None) is None:
+            self.skills_panel = SkillsPanel(self)
+        self.skills_panel.open()
+        self.skills_panel.build()
 
     def show_memory(self):
         if self.recall is None:
@@ -1317,6 +2079,7 @@ class Host(QObject):
         listening = self.page.ears.listening
         meeting = self.meeting is not None and self.meeting_chat == self.page.chat["id"]
         self.roster.fill()
+        swarm.TINT = (item or {}).get("tint", "")
         self.badge.setVisible(item is not None and not listening)
         self.badge.fit()
         self.hero.setVisible(bool(item and not item["met"] and not meeting and not listening))
@@ -1430,16 +2193,18 @@ class Host(QObject):
     def calling(self):
         return self.meeting is not None and self.meeting.way == "call"
 
-    def meet(self, way):
+    def meet(self, way, me=False):
+        """me — знакомство из «Памяти»: персона не нужна, вопросы про самого человека."""
         page, item = self.page, self.book.active
-        if not item:
+        if not item and not me:
             return
         if page.reply.running:
             return page.box.say("Дождись ответа или нажми «Стоп»")
-        if self.meeting and self.meeting.key == item["id"]:
+        key = "me" if me else item["id"]
+        if self.meeting and self.meeting.key == key:
             self.meeting.way = way  # продолжаем с того же вопроса, только иначе
         else:
-            self.meeting = persona.Interview(item["id"], way)
+            self.meeting = persona.Interview(key, way, persona.ME_QUESTIONS if me else None)
         self.meeting_chat = page.chat["id"]
         self.notice.hide()
         if way == "call":
@@ -1449,7 +2214,10 @@ class Host(QObject):
             problem = page.call.missing()
             if problem:
                 self.meeting.way = "text"
-                page.status_line.setText(problem + " Пока продолжим текстом.")
+                if not page.call.voice_key():  # голоса нет: окно выбора и скачивания
+                    page.ask_voice(only=("supertonic",))
+                    problem = "Нужен голос"
+                page.status_line.setText(problem + ". Пока продолжим текстом.")
         elif way == "voice" and not page.models.path(hear.KEY):
             page.status_line.setText("Для голосовых нужно распознавание речи: нажми микрофон.")
         self.ask(first=True)
@@ -1457,15 +2225,19 @@ class Host(QObject):
             page.open_call()
 
     def question(self):
-        part, text = persona.QUESTIONS[self.meeting.step]
-        return f"**{self.meeting.step + 1} из {len(persona.QUESTIONS)} · {part}**\n\n{text}"
+        part, text = self.meeting.questions[self.meeting.step][:2]
+        return f"**{self.meeting.step + 1} из {len(self.meeting.questions)} · {part}**\n\n{text}"
 
     def ask(self, first=False, said=None):
         """Показать очередной вопрос в чате (и ответ перед ним)."""
         text = self.question()
         if first and not self.meeting.step:
-            text = ("Давай знакомиться. Отвечай как удобно; можно «пропусти», «назад» или "
-                    "«хватит».\n\n" + text)
+            text = (("Давай знакомиться по-человечески: без анкеты, несколько вопросов "
+                     "разговором. Отвечай как хочешь, хоть одним словом. Скучное можно "
+                     "«пропусти», вернуться «назад», закончить «хватит».\n\n")
+                    if self.meeting.me else
+                    ("Давай знакомиться. Отвечай как удобно; можно «пропусти», «назад» или "
+                     "«хватит».\n\n")) + text
         self.page.echo(said, text, meet=True)
         self.refresh()
         if self.meeting.way == "voice" and self.page.models.path(hear.KEY):
@@ -1487,13 +2259,18 @@ class Host(QObject):
         meeting.hear(said)
         if not meeting.done:
             return self.ask(said=said)
-        self.page.echo(said, "Спасибо, всё записал." if meeting.answers else "Хорошо, в другой раз.",
-                       meet=True)
+        saved = 0
+        if meeting.me:
+            saved = sum(bool(self.memory.add(cat, text)) for cat, text in meeting.facts())
+        thanks = ("Хорошо, в другой раз." if not meeting.answers else
+                  f"Готово, запомнил {saved}. Всё лежит в «Памяти», там же можно поправить."
+                  if meeting.me else "Спасибо, всё записал.")
+        self.page.echo(said, thanks, meet=True)
         self.meeting = None
         if meeting.way == "call" and self.page.call is not None:
             self.page.call.finish()
         self.refresh()
-        if meeting.answers:
+        if meeting.answers and not meeting.me:
             self.conclude(meeting)
 
     def conclude(self, meeting):
@@ -1542,7 +2319,8 @@ class Host(QObject):
         problem = media.engine_problem()
         if problem:
             return "Не получится: " + problem
-        model = page.picked.get("image") if page.picked.get("image") in ready else ready[0]
+        model = item.get("art") if item.get("art") in ready else \
+            (page.picked.get("image") if page.picked.get("image") in ready else ready[0])
         place = persona.folder() / item["id"]
         place.mkdir(parents=True, exist_ok=True)
         output = str(place / f"avatar-{int(time.time())}.png")
@@ -1567,11 +2345,14 @@ class Host(QObject):
         if not (self.art.running and wizard and wizard.step == 1 and wizard.canvas):
             return
         wizard.canvas.progress(share)
+        if wizard.halo:
+            wizard.halo.set_share(share)
         draft = os.path.join(os.path.dirname(self.art_for[1]), "preview.png")
         if os.path.isfile(draft):
             wizard.canvas.preview(QImage(draft))
         if wizard.note:
-            wizard.note.setText(f"Рисую… {share:.0%}")
+            wizard.note.setText("Готовлю модель…" if share < .04 else
+                                "Проявляю лицо…" if share > .9 else f"Рисую… {share:.0%}")
 
     def drawn(self, path, error, stopped):
         key, output = self.art_for
@@ -1587,6 +2368,7 @@ class Host(QObject):
         if self.wizard and self.wizard.isVisible() and self.wizard.step == 1:
             if path and self.wizard.key == key:
                 self.wizard.reveal = path
+            self.wizard.failed = bool(error and not stopped)
             self.wizard.build()
             if error and not stopped:
                 self.wizard.note.setText("Не получилось: " + error)

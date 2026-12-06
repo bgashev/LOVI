@@ -2,6 +2,7 @@
 import numpy as np
 
 from .. import toolwork
+from . import seamless
 
 # OpenCV Zoo, models/inpainting_lama (Apache 2.0); адрес закреплён за коммитом
 NAME = "inpainting_lama_2025jan.onnx"
@@ -97,9 +98,13 @@ def erase(picture, selection, progress=lambda *_: None, cancelled=lambda: False,
                    spot[None, None].astype(np.float32))
         made = Image.fromarray(made.transpose(1, 2, 0).clip(0, 255).astype(np.uint8))
         made = made.resize(piece.size, Image.LANCZOS)
-        soft = hole.filter(ImageFilter.GaussianBlur(max(1.0, grow / 3)))
-        # снаружи выделения остаются родные пиксели
-        out.paste(Image.composite(made, piece, soft), area[:2])
+        try:   # шов прячем: цвет по краю, зерно и широкая кромка (см. seamless)
+            joined = Image.fromarray(seamless.blend(np.asarray(piece), np.asarray(made),
+                                                    np.asarray(hole)))
+        except Exception:
+            soft = hole.filter(ImageFilter.GaussianBlur(max(1.0, grow / 3)))
+            joined = Image.composite(made, piece, soft)
+        out.paste(joined, area[:2])
     progress(1.0, "Дорисовываю фон")
     if alpha is not None:
         out = out.convert("RGBA")

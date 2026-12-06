@@ -38,6 +38,9 @@ def clean(text):
     return re.sub(r"[*_#`>|]+", "", text).strip(" -•\t")
 
 
+from .minicall import MiniCall
+
+
 class CallView(QWidget):
     piece = Signal(str)
     spoken = Signal(int, str)
@@ -143,9 +146,17 @@ class CallView(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def begin(self):
+        page = self.page
+        if not page.models.path(hear.KEY):
+            return page.ask_speech()
+        if not page.model or not page.models.path(page.model):
+            page.status_line.setText("Для созвона нужна текстовая модель: выбери и скачай её.")
+            return page.open_models("text")
+        if not self.voice_key():
+            return page.ask_voice(self.begin, only=("supertonic",))   # голоса LOVI: скачать
         problem = self.missing()
         if problem:
-            return self.page.status_line.setText(problem)
+            return page.status_line.setText(problem)
         ears.allowed(self, self.start)
 
     def start(self, granted):
@@ -159,6 +170,8 @@ class CallView(QWidget):
         self.ball = None
         self.dock.show_voice(self.page.voice_no, self.named(), self.page.speech,
                              self.page.emotion)
+        self.since = time.monotonic()
+        self.mini = getattr(self, "mini", None) or MiniCall(self)
         self.show()
         self.raise_()
         self.setFocus()
@@ -169,8 +182,10 @@ class CallView(QWidget):
         self.listen()
 
     def finish(self):
-        if not self.isVisible():
+        if not self.clock.isActive():
             return
+        if getattr(self, "mini", None) is not None:
+            self.mini.leave()
         self.cancel.set()
         self.turn += 1
         self.phase = "off"
@@ -491,7 +506,7 @@ class CallView(QWidget):
                    Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, self.line)
 
     def paint_meet(self, p, track):
-        step, total = self.page.persona.meeting.step, len(persona.QUESTIONS)
+        step, total = self.page.persona.meeting.step, len(self.page.persona.meeting.questions)
         p.setFont(font(11))
         p.setPen(QColor(T["mu"]))
         p.drawText(track.translated(0, -18).adjusted(0, 0, 0, 10), Qt.AlignHCenter,

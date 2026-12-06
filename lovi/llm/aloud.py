@@ -56,10 +56,7 @@ class Reader(QObject):
             return
         key = voice_key(self.page, text)
         if not key:
-            self.page.status_line.setText(
-                "Нужен казахский голос «Қазақша»." if media.KAZAKH.search(text)
-                else "Сначала скачай голос.")
-            return self.page.open_models("voice")
+            return self.page.ask_voice(lambda: self.toggle(text, button), bool(media.KAZAKH.search(text)))
         self.button, self.more = button, True
         button.set("stop")
         turn, page = self.turn, self.page

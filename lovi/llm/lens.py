@@ -3,11 +3,13 @@
 Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
 как с размытием, и ничего не стоит видеокарте."""
 import random
+import re
+import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QRadialGradient)
+                           QPainterPath, QPen, QPixmap, QRadialGradient, QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -17,6 +19,7 @@ from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
+SHEET_TABS = {**KIND_TITLES, "shape": "3D"}   # вкладки шторки: «3D» живёт отдельно от выбора ответа
 
 
 def dark():
@@ -169,10 +172,15 @@ ICONS = {
             ((12, 17.5), (12, 21)), ((8.5, 21), (15.5, 21))),
     "stop": (((8, 8), (16, 8), (16, 16), (8, 16), (8, 8)),),
     "clock": (((12, 7), (12, 12), (15, 14)),),
+    "panel": (((6.5, 4), (17.5, 4), (20, 6.5), (20, 17.5), (17.5, 20), (6.5, 20), (4, 17.5), (4, 6.5), (6.5, 4)),
+              ((9.5, 4), (9.5, 20))),
     "think": (((8.6, 13.9), (7.0, 12.4), (6.2, 10.4), (6.0, 8.3), (6.7, 6.2), (8.0, 4.5), (9.9, 3.4), (12.0, 3.0), (14.1, 3.4), (16.0, 4.5), (17.3, 6.2), (18.0, 8.3), (17.8, 10.4), (17.0, 12.4), (15.4, 13.9), (14.9, 16), (9.1, 16), (8.6, 13.9)), ((9,18.5),(15,18.5)), ((10,21),(14,21))),
     "models": (((12, 3), (21, 8), (12, 13), (3, 8), (12, 3)), ((3, 13), (12, 18), (21, 13))),
     "close": (((6, 6), (18, 18)), ((18, 6), (6, 18))),
     "file": (((6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)), ((14, 3), (14, 8), (19, 8))),
+    "pack": (((4, 8), (12, 4), (20, 8), (20, 16), (12, 20), (4, 16), (4, 8)), ((4, 8), (12, 12), (20, 8)), ((12, 12), (12, 20))),
+    "up": (((7, 14), (12, 9), (17, 14)),),
+    "globe": (((21.0, 12.0), (20.86, 13.56), (20.46, 15.08), (19.79, 16.5), (18.89, 17.79), (17.79, 18.89), (16.5, 19.79), (15.08, 20.46), (13.56, 20.86), (12.0, 21.0), (10.44, 20.86), (8.92, 20.46), (7.5, 19.79), (6.21, 18.89), (5.11, 17.79), (4.21, 16.5), (3.54, 15.08), (3.14, 13.56), (3.0, 12.0), (3.14, 10.44), (3.54, 8.92), (4.21, 7.5), (5.11, 6.21), (6.21, 5.11), (7.5, 4.21), (8.92, 3.54), (10.44, 3.14), (12.0, 3.0), (13.56, 3.14), (15.08, 3.54), (16.5, 4.21), (17.79, 5.11), (18.89, 6.21), (19.79, 7.5), (20.46, 8.92), (20.86, 10.44), (21.0, 12.0)), ((16.2, 12.0), (16.09, 14.0), (15.78, 15.9), (15.28, 17.61), (14.62, 19.04), (13.82, 20.11), (12.93, 20.77), (12.0, 21.0), (11.07, 20.77), (10.18, 20.11), (9.38, 19.04), (8.72, 17.61), (8.22, 15.9), (7.91, 14.0), (7.8, 12.0), (7.91, 10.0), (8.22, 8.1), (8.72, 6.39), (9.38, 4.96), (10.18, 3.89), (11.07, 3.23), (12.0, 3.0), (12.93, 3.23), (13.82, 3.89), (14.62, 4.96), (15.28, 6.39), (15.78, 8.1), (16.09, 10.0), (16.2, 12.0)), ((3, 12), (21, 12)),),
     "down": (((7, 10), (12, 15), (17, 10)),),
     "speaker": (((4, 9.5), (7.5, 9.5), (12, 5.5), (12, 18.5), (7.5, 14.5), (4, 14.5), (4, 9.5)),
                 ((15.5, 9), (16.6, 10.4), (17, 12), (16.6, 13.6), (15.5, 15)),
@@ -207,6 +215,20 @@ ICONS = {
     "minus": (((5, 12), (19, 12)),),
     "undo": (((8.5, 5), (4, 9.5), (8.5, 14)), ((4, 9.5), (14.5, 9.5), (18, 10.6), (19.7, 13.6),
              (18.9, 17.2), (16, 19), (10, 19))),
+    "lasso": (((20.5, 10.0), (19.4, 12.8), (16.2, 14.8), (12.0, 15.5), (7.8, 14.8), (4.6, 12.8), (3.5, 10.0), (4.6, 7.2), (7.7, 5.2), (12.0, 4.5), (16.2, 5.2), (19.4, 7.2), (20.5, 10.0)), ((8.5, 14.5), (7.5, 17.5), (9.5, 20))),
+    "marquee": (((4, 9), (4, 5), (8, 5)), ((16, 5), (20, 5), (20, 9)), ((20, 15), (20, 19), (16, 19)),
+                ((8, 19), (4, 19), (4, 15))),
+    "brush": (((6, 19), (7, 15), (15, 7), (18, 10), (10, 18), (6, 19)), ((13.5, 8.5), (16.5, 11.5))),
+    "swap": (((5, 8), (17, 8), (14, 5)), ((19, 16), (7, 16), (10, 19))),
+    "left": (((14.5, 5.5), (8, 12), (14.5, 18.5)),),
+    "right": (((9.5, 5.5), (16, 12), (9.5, 18.5)),),
+    "arrowl": (((20, 12), (4.5, 12)), ((10.5, 5.5), (4.5, 12), (10.5, 18.5))),
+    "arrowr": (((4, 12), (19.5, 12)), ((13.5, 5.5), (19.5, 12), (13.5, 18.5))),
+    "eye": (((2, 12), (5.5, 8), (12, 5.5), (18.5, 8), (22, 12), (18.5, 16), (12, 18.5), (5.5, 16),
+             (2, 12)), ((9.5, 12), (10.5, 10.2), (12, 9.5), (13.5, 10.2), (14.5, 12), (13.5, 13.8),
+                        (12, 14.5), (10.5, 13.8), (9.5, 12))),
+    "fit": (((4, 9), (4, 4), (9, 4)), ((15, 4), (20, 4), (20, 9)), ((20, 15), (20, 20), (15, 20)),
+            ((9, 20), (4, 20), (4, 15)), ((9, 12), (15, 12))),
     "rubber": (((9, 19), (4, 14), (14, 4), (20, 10), (11, 19), (9, 19)), ((9, 9), (15, 15)),
                ((11, 19), (20, 19))),
 }
@@ -237,6 +259,7 @@ class Round(QAbstractButton):
         super().__init__()
         self.icon_name, self.kind, self.on = icon, kind, False
         self.ring = None   # 0..1: прогресс по контуру кнопки; None — нет
+        self.slash = 1.0 if icon == "globe" else 0.0   # штрих «сеть выключена»
         self.setFixedSize(size, size)
         self.setToolTip(tip)
         self.setAccessibleName(tip)
@@ -247,7 +270,20 @@ class Round(QAbstractButton):
 
     def set(self, icon=None, on=None):
         self.icon_name = icon or self.icon_name
+        was = self.on
         self.on = self.on if on is None else on
+        if self.icon_name == "globe" and was != self.on:   # штрих стирается или рисуется плавно
+            self.fade = QVariantAnimation(self)
+            self.fade.setDuration(420)
+            self.fade.setEasingCurve(QEasingCurve.OutCubic)
+            self.fade.setStartValue(float(self.slash))
+            self.fade.setEndValue(0.0 if self.on else 1.0)
+            self.fade.valueChanged.connect(self.slashed)
+            self.fade.start()
+        self.update()
+
+    def slashed(self, value):
+        self.slash = float(value)
         self.update()
 
     def progress(self, share):
@@ -279,11 +315,13 @@ class Round(QAbstractButton):
                 p.drawEllipse(box)
             ink.setAlphaF(1.0 if self.underMouse() else .6)
         elif self.kind == "go":
-            p.setBrush(QColor(T["ac2"] if self.underMouse() else T["ac"]))
+            from . import swarm
+            main = swarm.accent()
+            p.setBrush(main.lighter(112) if self.underMouse() else main)
             p.drawEllipse(box)
             ink = QColor("#ffffff")
         elif self.on:
-            if self.icon_name == "think":   # включённый режим светится акцентным ореолом
+            if self.icon_name in ("think", "globe"):   # включённый режим светится акцентным ореолом
                 p.setBrush(tint("ac", .24))
                 p.drawEllipse(box)
                 box = box.adjusted(3.5, 3.5, -3.5, -3.5)
@@ -300,6 +338,14 @@ class Round(QAbstractButton):
                 p.setBrush(tint("fg", .08))
                 p.drawEllipse(box)
         draw(p, self.icon_name, box.center(), 18, ink)
+        if self.icon_name == "globe" and self.slash > .01:   # сеть выключена: штрих поверх
+            c = box.center()
+            a, b = QPointF(c.x() - 6.4, c.y() - 6.4), QPointF(c.x() + 6.4, c.y() + 6.4)
+            end = QPointF(a.x() + (b.x() - a.x()) * self.slash, a.y() + (b.y() - a.y()) * self.slash)
+            p.setPen(QPen(QColor(T["bg"]), 4.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(a, end)
+            p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(a, end)
         if self.ring is not None:
             p.setOpacity(1)
             edge = box.adjusted(1, 1, -1, -1)
@@ -732,67 +778,178 @@ def mark_18(p, box, colour):
 
 # --- шторка сравнения моделей -----------------------------------------------------------
 class Facts(QWidget):
-    """Всплывающая справка о модели: что умеет, сильные и слабые стороны, вес, память."""
-    W = 292
+    """Справка о модели: значок вида, что умеет (с иконками), оценки точками, вес и память плитками."""
+    W = 350
+    PAD = 18
+    WORK_ICONS = {"Текст": "text", "Код": "file", "Картинки": "image", "Видео": "video",
+                  "Голос": "voice", "Музыка": "music", "3D": "shape"}
+    DONE = []   # открытая справка одна на всё окно: новая закрывает прежнюю
 
     def __init__(self, row, parent):
         super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.row = row
-        self.parts = self.sections(row)
-        self.setFixedSize(self.W, 22 + 30 + sum(14 + 18 * len(items) + 8 for _, items in self.parts))
+        self.tiles = self.sizes(row)
+        self.setFixedSize(self.W, self.render(None))
         self.fade = QVariantAnimation(self)
-        self.fade.setDuration(160)
+        self.fade.setDuration(180)
         self.fade.setStartValue(0.0)
         self.fade.setEndValue(1.0)
+        self.fade.setEasingCurve(QEasingCurve.OutCubic)
         self.fade.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
 
     @staticmethod
-    def sections(row):
-        rate = tuple(row.get("rate") or ())
-        strong = [f"{t}" for t, v in rate if v >= 4] or ["Ровная модель без выраженных пиков"]
-        weak = [f"{t}" for t, v in rate if v <= 2] or ["Явных слабых мест нет"]
-        facts = list(row.get("facts") or ())
-        facts.append(f"Лицензия: {row.get('license', '—')}")
-        works = ", ".join(row.get("works") or ()) or "—"
-        return [("Что умеет", [works, row.get("tip", "")] if row.get("tip") else [works]),
-                ("Сильные стороны", strong), ("Слабые стороны", weak), ("Размер и память", facts)]
+    def sizes(row):
+        """Плитки «вес / память / лицензия»: число крупно, пояснение мелко."""
+        out = []
+        for text in tuple(row.get("facts") or ()):
+            found = re.search(r"(\d[\d.,]*\s*(?:МБ|ГБ))", text)
+            if found:
+                label = text.replace(found.group(1), "").strip(" ≈").strip()
+                out.append((found.group(1), label or "Размер"))
+            else:
+                out.append((text, ""))
+        out.append((str(row.get("license") or "—"), "Лицензия"))
+        return out[:3]
 
     def popup(self, anchor):
         """Показать справа от карточки (или слева, если не влезает)."""
+        for old in list(Facts.DONE):
+            old.dismiss()
+        Facts.DONE.append(self)
         screen = anchor.screen().availableGeometry()
-        spot = anchor.mapToGlobal(QPoint(anchor.width() + 8, 0))
+        spot = anchor.mapToGlobal(QPoint(anchor.width() + 10, 0))
         if spot.x() + self.W > screen.right():
-            spot = anchor.mapToGlobal(QPoint(-self.W - 8, 0))
+            spot = anchor.mapToGlobal(QPoint(-self.W - 10, 0))
         self.move(spot.x(), max(screen.top() + 8, min(spot.y(), screen.bottom() - self.height() - 8)))
         self.setWindowOpacity(0.0)
         self.show()
         self.fade.start()
 
+    def dismiss(self):
+        if self in Facts.DONE:
+            Facts.DONE.remove(self)
+        self.fade.stop()
+        self.close()
+        self.deleteLater()
+
+    def render(self, p):
+        """Рисует справку и отдаёт её высоту; p=None — только посчитать."""
+        row, pad, inner = self.row, self.PAD, self.W - 2 * self.PAD
+        small, plain = QFontMetrics(font(12, False)), QFontMetrics(font(12))
+        if p:
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+            p.setPen(QPen(tint("fg", .14), 1))
+            p.setBrush(QColor(T["bg"]))
+            p.drawRoundedRect(box, 22, 22)
+            wash = QLinearGradient(box.topLeft(), QPointF(box.left(), box.top() + 110))
+            wash.setColorAt(0, tint("ac", .13))
+            wash.setColorAt(1, tint("ac", 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(box, 22, 22)
+        y = pad
+        works = tuple(row.get("works") or ())
+        if p:   # плитка-иллюстрация: значок вида в тёплом круге с бликом
+            tile = QRectF(pad, y, 54, 54)
+            glow = QRadialGradient(tile.center(), 40)
+            glow.setColorAt(0, tint("ac", .34))
+            glow.setColorAt(1, tint("ac", .08))
+            p.setPen(QPen(tint("ac", .35), 1))
+            p.setBrush(glow)
+            p.drawRoundedRect(tile, 18, 18)
+            draw(p, self.WORK_ICONS.get(works[0] if works else "", "auto"), tile.center(), 28,
+                 T["fg"], 1.6)
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(17))
+            p.drawText(QRectF(pad + 68, y + 4, inner - 68, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                       QFontMetrics(font(17)).elidedText(row["name"], Qt.ElideRight, inner - 68))
+            p.setPen(tint("fg", .6))
+            p.setFont(font(12, False))
+            p.drawText(QRectF(pad + 68, y + 29, inner - 68, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       plain.elidedText(row.get("tag", ""), Qt.ElideRight, inner - 68))
+        y += 54 + 18
+
+        def title(text):
+            nonlocal y
+            if p:
+                p.setPen(QColor(T["ac"]))
+                p.setFont(font(10))
+                p.drawText(QRectF(pad, y, inner, 14), Qt.AlignLeft | Qt.AlignVCenter, text.upper())
+            y += 14 + 8
+
+        title("Что умеет")
+        x = pad
+        for work in works or ("—",):
+            wide = plain.horizontalAdvance(work) + 44
+            if x + wide > pad + inner:
+                x, y = pad, y + 32
+            if p:
+                chip = QRectF(x, y, wide, 26)
+                p.setPen(QPen(tint("fg", .14), 1))
+                p.setBrush(tint("fg", .05))
+                p.drawRoundedRect(chip, 13, 13)
+                draw(p, self.WORK_ICONS.get(work, "auto"), QPointF(x + 16, y + 13), 15, T["fg"], 1.5)
+                p.setPen(QColor(T["fg"]))
+                p.setFont(font(12))
+                p.drawText(QRectF(x + 30, y, wide - 34, 26), Qt.AlignLeft | Qt.AlignVCenter, work)
+            x += wide + 6
+        y += 26 + 10
+        tip = row.get("tip", "")
+        if tip:
+            high = small.boundingRect(QRect(0, 0, inner, 400), Qt.TextWordWrap, tip).height()
+            if p:
+                p.setPen(tint("fg", .75))
+                p.setFont(font(12, False))
+                p.drawText(QRectF(pad, y, inner, high), Qt.TextWordWrap, tip)
+            y += high + 4
+        y += 12
+        rate = tuple(row.get("rate") or ())
+        if rate:
+            title("Оценки")
+            for name, value in rate:
+                if p:
+                    p.setPen(QColor(T["fg"]))
+                    p.setFont(font(12, False))
+                    p.drawText(QRectF(pad, y, 150, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
+                    for n in range(5):
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(tint("ac", 1) if n < value else tint("fg", .12))
+                        p.drawEllipse(QRectF(pad + inner - 5 * 14 + n * 14 + 2, y + 5, 8, 8))
+                    if value >= 4 or value <= 1:
+                        p.setPen(tint("ac", 1) if value >= 4 else tint("fg", .5))
+                        p.setFont(font(10))
+                        p.drawText(QRectF(pad + 150, y, inner - 150 - 76, 18),
+                                   Qt.AlignRight | Qt.AlignVCenter,
+                                   "сильная сторона" if value >= 4 else "слабое место")
+                y += 22
+            y += 10
+        title("Размер и память")
+        count = max(1, len(self.tiles))
+        wide = (inner - 8 * (count - 1)) / count
+        for n, (value, label) in enumerate(self.tiles):
+            if p:
+                cell = QRectF(pad + n * (wide + 8), y, wide, 56)
+                p.setPen(QPen(tint("fg", .12), 1))
+                p.setBrush(tint("fg", .045))
+                p.drawRoundedRect(cell, 14, 14)
+                p.setPen(QColor(T["fg"]))
+                p.setFont(font(14))
+                p.drawText(cell.adjusted(10, 8, -6, -26), Qt.AlignLeft | Qt.AlignVCenter,
+                           QFontMetrics(font(14)).elidedText(value, Qt.ElideRight, int(wide - 16)))
+                p.setPen(tint("fg", .55))
+                p.setFont(font(10, False))
+                p.drawText(cell.adjusted(10, 30, -6, -6), Qt.AlignLeft | Qt.AlignVCenter,
+                           QFontMetrics(font(10, False)).elidedText(label, Qt.ElideRight, int(wide - 16)))
+        y += 56 + pad
+        return y
+
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(tint("fg", .16), 1))
-        p.setBrush(QColor(T["bg"]))
-        p.drawRoundedRect(box, 18, 18)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(15))
-        p.drawText(QRectF(16, 12, self.W - 32, 26), Qt.AlignLeft | Qt.AlignVCenter, self.row["name"])
-        y = 48
-        for title, items in self.parts:
-            p.setFont(font(10))
-            p.setPen(QColor(T["ac"]))
-            p.drawText(QRectF(16, y, self.W - 32, 14), Qt.AlignLeft | Qt.AlignVCenter, title.upper())
-            y += 16
-            p.setFont(font(12, False))
-            for item in items:
-                p.setPen(QColor(T["fg"]))
-                p.drawText(QRectF(16, y, self.W - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                           QFontMetrics(font(12, False)).elidedText(item, Qt.ElideRight, self.W - 32))
-                y += 18
-            y += 8
+        self.render(p)
         p.end()
 
 
@@ -843,13 +1000,14 @@ class Card(QAbstractButton):
         return QRectF(self.width() - 38, 11, 22, 22)
 
     def settle(self):
-        want = self.pinned or self.over
+        want = self.over
         if want and self.facts is None:
             self.facts = Facts(self.row, self.window())
             self.facts.popup(self)
+            # карточку пересобрали или убрали — справка не должна остаться висеть
+            self.destroyed.connect(self.facts.dismiss)
         elif not want and self.facts is not None:
-            self.facts.close()
-            self.facts.deleteLater()
+            self.facts.dismiss()
             self.facts = None
 
     def mouseMoveEvent(self, event):
@@ -870,10 +1028,7 @@ class Card(QAbstractButton):
 
     def mousePressEvent(self, event):
         if self.dot().contains(event.position()):
-            self.pinned = not self.pinned   # щелчок закрепляет справку, повторный — убирает
-            self.later.start(0)
-            self.update()
-            return event.accept()
+            return event.accept()   # «i» только показывает справку при наведении
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -933,7 +1088,7 @@ class Card(QAbstractButton):
         if row.get("adult"):  # модель не отказывается от эротики: тонкая контурная метка
             mark_18(p, QRectF(self.width() - 76, 14, 32, 18), soft)
         dot = self.dot()   # «i»: справка о модели
-        lit = self.over or self.pinned
+        lit = self.over
         p.setPen(QPen(soft if not lit else QColor(T["ac"]), 1.2))
         p.setBrush(tint("ac", .16) if lit else Qt.NoBrush)
         p.drawEllipse(dot)
@@ -1010,7 +1165,7 @@ class ModelSheet(QWidget):
         title.setFixedWidth(110)
         head.addWidget(title)
         head.addStretch()
-        self.tabs = Pills(KIND_TITLES.items(), "text", icons=False, frost=True)
+        self.tabs = Pills(SHEET_TABS.items(), "text", icons=False, frost=True)
         self.tabs.picked.connect(self.page.open_models)
         head.addWidget(self.tabs)
         head.addStretch()
@@ -1052,12 +1207,14 @@ class ModelSheet(QWidget):
         self.foot = QHBoxLayout()
         self.foot.setSpacing(8)
         column.addLayout(self.foot)
-        self.rise = QVariantAnimation(self)
-        self.rise.setDuration(480)
-        self.rise.setStartValue(0.0)
-        self.rise.setEndValue(1.0)
-        self.rise.setEasingCurve(QEasingCurve.OutCubic)
-        self.rise.valueChanged.connect(self.lift)
+        # всплытие считаем своим точным таймером и двигаем готовый снимок шторки: стеклу с зерном
+        # и карточкам не приходится перерисовываться на каждом кадре
+        self.rise = QTimer(self)
+        self.rise.setInterval(16)
+        self.rise.setTimerType(Qt.PreciseTimer)
+        self.rise.timeout.connect(self.rise_tick)
+        self.rise_began = 0.0
+        self.still = None   # (снимок, где лежит шторка), пока она всплывает
         self.shown_share = 1.0
         self.hide()
 
@@ -1078,7 +1235,34 @@ class ModelSheet(QWidget):
         self.tabs.select(kind, animate=not fresh)
         self.build()
         if fresh:
-            self.rise.start()
+            self.start_rise()
+
+    def start_rise(self):
+        self.shown_share = 1.0
+        self.place()
+        self.body.layout().activate()
+        rect = self.body.geometry()
+        ratio = self.devicePixelRatioF()
+        pix = QPixmap((rect.size() * ratio))
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.transparent)
+        self.render(pix, QPoint(), QRegion(rect))
+        self.still = (pix, rect)
+        self.body.hide()
+        self.shown_share = 0.0
+        self.rise_began = time.monotonic()
+        self.rise.start()
+        self.update()
+
+    def rise_tick(self):
+        t = min(1.0, (time.monotonic() - self.rise_began) / .56)
+        self.lift(1 - (1 - t) ** 4)
+        if t >= 1.0:
+            self.rise.stop()
+            self.still = None
+            self.body.show()
+            self.place()
+            self.update()
 
     def behind(self, visible):
         for item in (self.page.rail, self.page.dock):
@@ -1086,12 +1270,17 @@ class ModelSheet(QWidget):
 
     def hideEvent(self, event):
         if not event.spontaneous():  # свернули окно — не в счёт
+            self.rise.stop()
+            if self.still:
+                self.still = None
+                self.body.show()
             self.behind(True)
         super().hideEvent(event)
 
     def lift(self, share):
         self.shown_share = share
-        self.place()
+        if not self.still:
+            self.place()
         self.update()
 
     def place(self):
@@ -1104,6 +1293,12 @@ class ModelSheet(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
+        if self.still:
+            pix, rect = self.still
+            down = (1 - self.shown_share) * (rect.height() + 20)
+            p.setOpacity(min(1.0, self.shown_share * 1.7))
+            p.drawPixmap(QPoint(rect.x(), int(rect.y() + down)), pix)
+            return
         p.setOpacity(self.shown_share)
         p.setRenderHint(QPainter.Antialiasing)
         # без подложки: только сама шторка с тонким краем
