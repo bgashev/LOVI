@@ -1,7 +1,7 @@
 """Шесть клеток для кода из письма: набирать и вставлять можно как в обычное поле."""
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QColor, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from .. import typeface
 from ..widgets import T
@@ -33,7 +33,7 @@ class CodeBoxes(QWidget):
             self.filled.emit(code)
 
     def keyPressEvent(self, event):
-        if event.matches(event.StandardKey.Paste):
+        if event.matches(QKeySequence.StandardKey.Paste):
             self.set(QApplication.clipboard().text())
         elif event.key() == Qt.Key_Backspace:
             self.set(self.code[:-1])
@@ -41,6 +41,15 @@ class CodeBoxes(QWidget):
             self.set(self.code + event.text())
         else:
             super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        self.setFocus(Qt.MouseFocusReason)  # щелчок по клеткам возвращает набор
+        event.accept()
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.addAction("Вставить код", lambda: self.set(QApplication.clipboard().text()))
+        menu.exec(event.globalPos())
 
     def focusInEvent(self, event):
         self.update()

@@ -91,5 +91,24 @@ class Crop(unittest.TestCase):
         self.assertGreater(corner.blue(), corner.red())  # кадр всегда заполнен картинкой
 
 
+class CodeTyping(unittest.TestCase):
+    """Клетки кода принимают набор, стирание и вставку."""
+
+    def test_type_erase_paste(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from lovi.account.codeboxes import CodeBoxes
+        app = QApplication.instance() or QApplication([])
+        boxes = CodeBoxes()
+        QTest.keyClicks(boxes, "123")
+        QTest.keyClick(boxes, Qt.Key_Backspace)
+        self.assertEqual(boxes.code, "12")
+        app.clipboard().setText("код: 654 321")
+        QTest.keyClick(boxes, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(boxes.code, "654321")
+
+
 if __name__ == "__main__":
     unittest.main()
