@@ -110,6 +110,29 @@ def chord_scores(full, bass):
     return score
 
 
+def key_prior(beat_keys, count_chords, weight=.35):
+    """(доли, аккорды+«нет аккорда») — поправка к оценке: аккорды своей тональности чуть
+    вероятнее чужих. Доля без тональности (None) поправки не получает."""
+    table = np.zeros((len(beat_keys), count_chords + 1))
+    cache = {}
+    for i, key in enumerate(beat_keys):
+        if key is None:
+            continue
+        if key not in cache:
+            cache[key] = np.array([fits(key, c) for c in range(count_chords)])
+        table[i, :count_chords] = weight * cache[key]
+    return table
+
+
+def bass_root(bass, count_chords, weight=.6):
+    """(доли, аккорды+«нет аккорда») — бонус аккорду, чей корень звучит в басу."""
+    low = bass / (bass.sum(axis=1, keepdims=True) + 1e-9)
+    table = np.zeros((len(bass), count_chords + 1))
+    for c in range(count_chords):
+        table[:, c] = weight * low[:, CHORDS[c][0]]
+    return table
+
+
 def tonal(full):
     """Есть ли в участке внятные ноты: 0 — шум, 1 — чистое созвучие."""
     unit = full / (np.linalg.norm(full, axis=1, keepdims=True) + 1e-9)

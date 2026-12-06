@@ -144,20 +144,27 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
             at = 0 if i in set(downs) else at + 1
             place[i] = at
         cost = np.where(place == 0, .8, np.where(place * 2 == size, 1.8, 3.5))
+    if heard_chords is not None:
+        emit = emit + harmony.bass_root(bass, none_id)  # корень должен звучать в басу
     path = harmony.viterbi(emit, cost)
-    found_chords, i = [], 0
-    while i < count:
-        j = i + 1
-        while j < count and path[j] == path[i]:
-            j += 1
-        if heard_chords is None:
-            item = _chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j])
-        else:
-            item = _net_chord(path[i], none_id, score[i:j], edges[i], edges[j])
-        if path[i] != none_id:
-            _inversion(item, int(path[i]), bass[i:j])
-        found_chords.append(item)
-        i = j
+
+    def build(path):
+        found, i = [], 0
+        while i < count:
+            j = i + 1
+            while j < count and path[j] == path[i]:
+                j += 1
+            if heard_chords is None:
+                item = _chord(path[i], none_id, score[i:j], tone[i:j], edges[i], edges[j])
+            else:
+                item = _net_chord(path[i], none_id, score[i:j], edges[i], edges[j])
+            if path[i] != none_id:
+                _inversion(item, int(path[i]), bass[i:j])
+            found.append(item)
+            i = j
+        return found
+
+    found_chords = build(path)
 
     step(.9, "Определяем тональности")
     bars = [(a, b) for a, b in zip(downs, downs[1:] + [count]) if b > a]
@@ -186,6 +193,15 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
             scores[heard[k]] = local[k]
     else:
         side = []
+    # вторая проходка: когда тональность известна, случайные чужие аккорды уступают своим
+    if heard_chords is not None and any(k is not None for k in keys):
+        beat_keys = [None] * count
+        for (a, b), key in zip(bars, keys):
+            beat_keys[a:b] = [key] * (b - a)
+        again = harmony.viterbi(emit + harmony.key_prior(beat_keys, none_id), cost)
+        if again != path:
+            path = again
+            found_chords = build(path)
     parts, i = [], 0
     while i < len(bars):
         j = i + 1
