@@ -8,7 +8,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRectF, QStan
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
-                           QTextBlockFormat, QTextCharFormat, QTextCursor,
+                           QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
@@ -235,6 +235,93 @@ class Markdown(QTextBrowser):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.document().setDocumentMargin(0)
         self.paint_style()
+        self.viewport().setMouseTracking(True)
+        self.copy_btn = lens.Round("copy", "Копировать", self.copy_here, 28, "glass")
+        self.copy_btn.setParent(self.viewport())
+        self.copy_fade = QGraphicsOpacityEffect(self.copy_btn)
+        self.copy_fade.setOpacity(0.0)
+        self.copy_btn.setGraphicsEffect(self.copy_fade)
+        self.copy_btn.hide()
+        self.copy_move = QVariantAnimation(self)
+        self.copy_move.setDuration(160)
+        self.copy_move.valueChanged.connect(self.copy_step)
+        self.copy_move.finished.connect(self.copy_done)
+        self.copy_text = ""
+
+    # --- «Копировать» у кода и таблиц -------------------------------------------------
+    def copy_step(self, value):
+        self.copy_fade.setOpacity(float(value))
+
+    def copy_done(self):
+        if self.copy_fade.opacity() < .02:
+            self.copy_btn.hide()
+
+    def copy_fade_to(self, goal):
+        if goal and not self.copy_btn.isVisible():
+            self.copy_btn.show()
+        self.copy_move.stop()
+        self.copy_move.setStartValue(self.copy_fade.opacity())
+        self.copy_move.setEndValue(float(goal))
+        self.copy_move.start()
+
+    def piece_under(self, point):
+        """(прямоугольник, текст) блока кода или таблицы под курсором, иначе None."""
+        document = self.document()
+        layout = document.documentLayout()
+        for frame in self.tables:
+            box = layout.frameBoundingRect(frame)
+            if box.contains(point.x(), point.y()):
+                def cell(r, c):
+                    place = frame.cellAt(r, c)
+                    cursor = place.firstCursorPosition()
+                    cursor.setPosition(place.lastCursorPosition().position(), QTextCursor.KeepAnchor)
+                    return cursor.selectedText().strip()
+
+                rows = ["\t".join(cell(r, c) for c in range(frame.columns()))
+                        for r in range(frame.rows())]
+                return box, "\n".join(rows)
+        block = self.cursorForPosition(point).block()
+        fence = QTextFormat.BlockCodeFence
+        if not block.isValid() or not block.blockFormat().hasProperty(fence):
+            return None
+        first = last = block
+        while first.previous().isValid() and first.previous().blockFormat().hasProperty(fence):
+            first = first.previous()
+        while last.next().isValid() and last.next().blockFormat().hasProperty(fence):
+            last = last.next()
+        top = layout.blockBoundingRect(first)
+        bottom = layout.blockBoundingRect(last)
+        box = top.united(bottom)
+        if not box.contains(point.x(), point.y()):
+            return None
+        lines, line = [], first
+        while True:
+            lines.append(line.text())
+            if line == last:
+                break
+            line = line.next()
+        return box, "\n".join(lines)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        found = self.piece_under(event.position().toPoint())
+        if found:
+            box, self.copy_text = found
+            self.copy_btn.set("copy")
+            self.copy_btn.move(int(min(box.right(), self.viewport().width()) - 34), int(box.top() + 6))
+            self.copy_fade_to(1.0)
+        elif not self.copy_btn.underMouse():
+            self.copy_fade_to(0.0)
+
+    def leaveEvent(self, event):
+        if not self.copy_btn.underMouse():
+            self.copy_fade_to(0.0)
+        super().leaveEvent(event)
+
+    def copy_here(self):
+        QApplication.clipboard().setText(self.copy_text)
+        self.copy_btn.set("check")
+        QTimer.singleShot(1300, lambda: self.copy_btn.set("copy"))
 
     def paint_style(self):
         self.setStyleSheet(f"QTextBrowser {{ background: transparent; border: none; "
