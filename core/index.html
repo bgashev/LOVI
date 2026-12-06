@@ -5,7 +5,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src https://nszndchtspjtlravojda.supabase.co https://api.github.com; base-uri 'none'; form-action 'none'">
 <title>LOVI CORE</title>
-<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;700;900&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geologica:wght@600;700;800&family=Unbounded:wght@300;700;900&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0B0B0D;--tile:#151518;--tile2:#1D1D21;--tile3:#26262B;--line:#232328;--line2:#34343B;--fg:#F4F4F5;--mute:#A1A1AA;--dim:#6B6B74;--a:#FF5C39;--a2:#FF8A6C;--green:#34D399;--bad:#FB7185;--blue:#6EA0FF;--ease:cubic-bezier(.22,1,.36,1)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -33,7 +33,7 @@ button:disabled{opacity:.45;cursor:default}
 .card{position:relative;width:min(420px,100%);background:var(--tile);border:1px solid var(--line);border-radius:28px;padding:26px;display:grid;gap:14px}
 .steps{display:flex;gap:8px}.steps i{flex:1;height:4px;border-radius:2px;background:var(--tile3);overflow:hidden;position:relative}
 .steps i::after{content:"";position:absolute;inset:0;background:var(--a);transform:scaleX(0);transform-origin:left;transition:transform .6s var(--ease)}.steps i.on::after{transform:scaleX(1)}
-h2{font:700 17px Unbounded,sans-serif}
+h2{font:700 17px Geologica,sans-serif}
 .hint{color:var(--mute);font-size:13px}
 .way{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:15px 18px;border-radius:18px;background:var(--tile2);border:1px solid var(--line);transition:border-color .2s,transform .25s var(--ease),background .2s}
 .way:hover:not(:disabled){border-color:var(--line2);background:var(--tile3);transform:translateY(-2px)}
@@ -59,7 +59,7 @@ nav{justify-self:start;max-width:100%}
 .tile{grid-column:span 12;background:var(--tile);border:1px solid var(--line);border-radius:24px;padding:20px 22px;min-width:0;animation:in .55s var(--ease) both}
 .c6{grid-column:span 6}.c4{grid-column:span 4}.c8{grid-column:span 8}
 .kpis{grid-column:span 12;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
-.kpi{grid-column:auto}.kpi span{color:var(--mute);font-size:12.5px;font-weight:600}.kpi b{display:block;font:700 30px/1.3 Unbounded,sans-serif;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi{grid-column:auto}.kpi span{color:var(--mute);font-size:12.5px;font-weight:600}.kpi b{display:block;font:700 30px/1.3 Geologica,sans-serif;margin-top:6px;font-variant-numeric:tabular-nums}
 .kpi small{color:var(--dim);font-size:12px}.up{color:var(--green)}.dn{color:var(--bad)}
 h3{font-size:15px;font-weight:700;margin-bottom:4px}
 .head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
@@ -104,7 +104,7 @@ aside .note{text-align:left;padding:0 12px;letter-spacing:.08em}
 .ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 main{width:100%;max-width:2200px;margin:0 auto;align-content:start;padding:18px clamp(14px,2vw,36px) 48px}
 .hero{position:relative;overflow:hidden;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;min-height:132px;padding:22px 26px;border-radius:26px;border:1px solid var(--line);background:linear-gradient(110deg,#17171A 40%,#1E1512)}
-.hero h1{font:700 26px/1.25 Unbounded,sans-serif}.hero p{color:var(--mute);margin-top:4px}
+.hero h1{font:700 26px/1.25 Geologica,sans-serif}.hero p{color:var(--mute);margin-top:4px}
 .hero>div{position:relative;z-index:1}
 .art{position:absolute;right:0;top:0;height:100%;width:min(560px,70%);pointer-events:none;opacity:.9}
 #range{background:rgba(11,11,13,.7)}
@@ -128,7 +128,7 @@ main{width:100%;max-width:2200px;margin:0 auto;align-content:start;padding:18px 
 .card2{background:var(--tile);border:1px solid var(--line);border-radius:20px;padding:16px;animation:in .5s var(--ease) both;transition:border-color .2s,transform .25s var(--ease)}
 .card2:hover{border-color:var(--line2);transform:translateY(-3px)}
 .card2 .top{display:flex;align-items:center;gap:11px;font-weight:600}
-.card2 .n{font:700 24px/1.3 Unbounded,sans-serif;margin-top:12px}.card2 small{color:var(--dim);font-size:12px}
+.card2 .n{font:700 24px/1.3 Geologica,sans-serif;margin-top:12px}.card2 small{color:var(--dim);font-size:12px}
 .card2 .line{height:5px;border-radius:3px;background:var(--tile3);margin-top:10px;overflow:hidden}.card2 .line s{display:block;height:100%;background:var(--a);border-radius:3px}
 .card2.off{opacity:.55}.card2.off .badge{background:var(--tile3);color:var(--dim)}
 .empty{display:flex;align-items:center;gap:14px}.empty svg{width:56px;height:56px;flex:none}
@@ -144,9 +144,13 @@ h3{display:flex;align-items:center;gap:9px}
  aside .foot{margin:0;display:flex}aside .foot .btn{width:auto}aside .foot .btn span{display:none}aside .note{display:none}}
 @media(max-width:860px){.c3{grid-column:span 12}.spark{display:none}.kpi small{max-width:none}.art{opacity:.35}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sw{display:block;pointer-events:none}.center .sw{width:190px;height:190px;margin-bottom:-14px}
+.ai{display:flex;flex-wrap:wrap;align-items:center;gap:22px;background:linear-gradient(110deg,#1E1512,#151518 55%)}.ai .sw{width:150px;height:150px}.ai h3{font:700 22px/1.3 Geologica,sans-serif}.ai p{color:var(--mute)}.ai .nums{display:flex;gap:34px;margin-left:auto}.ai .nums b{display:block;font:700 32px/1.2 Geologica,sans-serif}.ai .nums span{color:var(--mute);font-size:12.5px}
+@media(max-width:600px){.ai{justify-content:center;text-align:center}.ai .nums{margin:0}}
 </style></head><body>
 
 <section class="center" id="gate" hidden>
+ <canvas class="sw" aria-hidden="true"></canvas>
  <div class="logo">LOVI <span>CORE</span></div>
  <div class="sl" id="sl"><i></i><i></i><i></i><i></i></div>
  <div class="note" id="gmsg" aria-live="polite">Доступ ограничен</div>
@@ -154,6 +158,7 @@ h3{display:flex;align-items:center;gap:9px}
 </section>
 
 <section class="center" id="login" hidden>
+ <canvas class="sw" data-think="1" aria-hidden="true"></canvas>
  <div class="logo">LOVI <span>CORE</span></div>
  <div class="card">
   <div class="steps"><i id="s1"></i><i id="s2"></i></div>
@@ -264,7 +269,7 @@ var METRICS=[['active','Активные'],['new','Новые'],['launches','З�
 var GROUPS=[['download','Загрузчик'],['convert','Конвертер'],['compress','Компрессор'],['tool','Инструменты'],['phone','Мост с телефоном'],['after','Что сделать после'],['clip','Ссылка из буфера'],['shot','Скриншот из буфера'],['section','Открытые разделы'],['source','Площадки'],['app','Программа']];
 var NAMES={'launch':'Запуски программы','download.done':'Успешно скачано','download.fail':'Не скачалось','download.video':'Видео','download.audio':'Звук','download.cover':'Обложки','download.photo':'Фото','download.fragment':'Фрагменты','download.playlist':'Плейлисты и каналы','download.profile':'Разделы профилей','download.subs':'Субтитры','download.done':'Скачано успешно','download.fail':'Ошибки загрузки',
 'convert.image':'Фото','convert.video':'Видео','convert.audio':'Звук','convert.pdf':'PDF из фото','convert.fail':'Ошибки','compress.pdf':'PDF','compress.image':'Фото','compress.video':'Видео','compress.audio':'Звук','compress.fail':'Ошибки',
-'tool.bg':'Удалить фон','tool.photo':'Фоторедактор','tool.voice':'Удалить голос: быстро','tool.voice_studio':'Удалить голос: студия','phone.sent':'Файлы на телефон','phone.received':'Файлы с телефона','tool.trim_video':'Быстрая обрезка','tool.analysis':'Анализ звука','tool.trim_audio':'Обрезать звук','tool.pdf_split':'Разделить PDF','tool.pdf_merge':'Соединить PDF','tool.pdf_pages':'Порядок страниц','tool.qr':'QR-коды','tool.fail':'Ошибки','tool.upscale':'Увеличить фото','tool.vector':'Растр в вектор','tool.eraser':'Стереть объект','tool.record':'Запись экрана','tool.view_photo':'LOVI Фото','tool.view_player':'LOVI Плеер','tool.view_pdf':'LOVI PDF','tool.view_cdr':'LOVI CDR','tool.view_archive':'LOVI Архив','tool.view_torrent':'LOVI Торрент','tool.llm':'LOVI AI','tool.webcam':'LOVI Камера','tool.editor':'Видеоредактор','tool.analysis.novocal':'Убрать вокал','tool.touchpad':'LOVI TouchPad','tool.disk':'LOVI Память',
+'tool.bg':'Удалить фон','tool.photo':'Фоторедактор','tool.voice':'Удалить голос: быстро','tool.voice_studio':'Удалить голос: студия','phone.sent':'Файлы на телефон','phone.received':'Файлы с телефона','tool.trim_video':'Быстрая обрезка','tool.analysis':'Анализ звука','tool.trim_audio':'Обрезать звук','tool.pdf_split':'Разделить PDF','tool.pdf_merge':'Соединить PDF','tool.pdf_pages':'Порядок страниц','tool.qr':'QR-коды','tool.fail':'Ошибки','tool.upscale':'Увеличить фото','tool.vector':'Растр в вектор','tool.eraser':'Стереть объект','tool.record':'Запись экрана','tool.view_photo':'LOVI Фото','tool.view_player':'LOVI Плеер','tool.view_pdf':'LOVI PDF','tool.view_cdr':'LOVI CDR','tool.view_archive':'LOVI Архив','tool.view_torrent':'LOVI Торрент','tool.llm':'LOVI AI','tool.words':'Слова из песни','tool.webcam':'LOVI Камера','tool.editor':'Видеоредактор','tool.analysis.novocal':'Убрать вокал','tool.touchpad':'LOVI TouchPad','tool.disk':'LOVI Память',
 'after.sleep':'Сон','after.off':'Выключить','after.screen':'Погасить экран','after.tune':'Мелодия','after.folder':'Открыть папку','clip.offer':'Предложено скачать','clip.accept':'Согласились','shot.offer':'Предложено сохранить','shot.png':'Сохранено PNG','shot.jpg':'Сохранено JPG','shot.webp':'Сохранено WebP','shot.pdf':'Сохранено PDF',
 'section.loader':'Загрузчик','section.converter':'Конвертер','section.compressor':'Компрессор','section.tools':'Инструменты','source.youtube':'YouTube','source.instagram':'Instagram','source.tiktok':'TikTok','source.vk':'VK','source.other':'Другие сайты',
 'app.drop':'Перетаскивание файлов','app.explorer':'Из меню Проводника','app.update':'Запуск обновления','app.dark':'Запуски с тёмной темой','app.light':'Запуски со светлой темой','app.stop_all':'«Отменить всё» в трее','app.crash':'Сбои'};
@@ -279,7 +284,7 @@ var P={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h
  magnet:'M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4',qr:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h1',cut:'M6 9a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 20a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM8 8l12 10M8 16 20 6'};
 function ico(name){var s=sv('svg',{viewBox:'0 0 24 24','class':'ic','aria-hidden':'true'});s.append(sv('path',{d:P[name]||P.spark}));return s}
 function sv(tag,attrs){var n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(var k in attrs||{})n.setAttribute(k,attrs[k]);return n}
-var TOOL_ICONS={qr:'qr',bg:'cut',photo:'image',editor:'film',trim_video:'film',trim_audio:'wave',analysis:'wave',voice:'wave',voice_studio:'wave',record:'camera',upscale:'spark',vector:'spark',eraser:'cut',llm:'spark',touchpad:'phone',webcam:'camera',disk:'disk',pdf_split:'pdf',pdf_merge:'pdf',pdf_pages:'pdf',view_photo:'image',view_player:'play',view_pdf:'pdf',view_cdr:'file',view_archive:'box',view_torrent:'magnet'};
+var TOOL_ICONS={qr:'qr',words:'file',bg:'cut',photo:'image',editor:'film',trim_video:'film',trim_audio:'wave',analysis:'wave',voice:'wave',voice_studio:'wave',record:'camera',upscale:'spark',vector:'spark',eraser:'cut',llm:'spark',touchpad:'phone',webcam:'camera',disk:'disk',pdf_split:'pdf',pdf_merge:'pdf',pdf_pages:'pdf',view_photo:'image',view_player:'play',view_pdf:'pdf',view_cdr:'file',view_archive:'box',view_torrent:'magnet'};
 /* свои иллюстрации разделов: поле точек и крупная фигура */
 function art(kind){var s=sv('svg',{viewBox:'0 0 560 140',preserveAspectRatio:'xMaxYMid slice','class':'art','aria-hidden':'true'});
  for(var x=0;x<30;x++)for(var y=0;y<8;y++){var d=Math.hypot(x*19-430,y*19-60);s.append(sv('circle',{cx:x*19+6,cy:y*19+6,r:Math.max(.8,2.6-d/110),fill:d<90?'#FF5C39':'#5A5A63',opacity:Math.max(.08,.7-d/500)}))}
@@ -333,6 +338,9 @@ var VIEWS={
  main:function(){var t=S.totals,out=[];
   if(!t.installs)out.push(el('div',{class:'banner',text:'Статистика начнёт приходить, когда программы обновятся до LOVI 2.33 или новее. Прошлые запуски не записывались. Скачивания релизов уже есть в соседней вкладке.'}));
   var dl=series('downloads'),sum=function(a){return a.reduce(function(x,y){return x+y},0)};
+  var ai=S.events.filter(function(e){return e.event==='tool.llm'})[0]||{n:0,users:0};
+  out.push(el('div',{class:'tile ai'},el('canvas',{class:'sw','data-think':'1','aria-hidden':'true'}),el('div',{},el('h3',{text:'LOVI AI'}),el('p',{text:'Свой ИИ на компьютере пользователя'})),
+   el('div',{class:'nums'},el('div',{},el('b',{text:num(ai.n)}),el('span',{text:'открытий за период'})),el('div',{},el('b',{text:pct(ai.users||0,t.active)+'%'}),el('span',{text:'активных пользовались'})))));
   out.push(el('div',{class:'kpis'},
    kpi('Всего установок',num(t.installs),el('small',{text:'молчат 30+ дней: '+num(t.silent30)}),'users'),
    kpi('Новые за период',num(t.new),delta(t.new,t.new_prev),'plus','green',series('new')),
@@ -401,6 +409,18 @@ $('out').onclick=function(){api({action:'logout',token:store('sessionStorage','l
 $('csv').onclick=function(){if(!S)return;var q=function(v){v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
  var rows=[['День','Активные','Новые','Запуски','Скачивания','Конвертации','Сжатия','Инструменты']].concat(S.series.map(function(r){return[r.day,r.active,r['new'],r.launches,r.downloads,r.converts,r.compresses,r.tools||0]}),[[],['Функция','Раз','Пользователей']],S.events.map(function(e){return[NAMES[e.event]?e.event+' '+NAMES[e.event]:e.event,e.n,e.users]}));
  var a=el('a',{href:URL.createObjectURL(new Blob(['﻿'+rows.map(function(r){return r.map(q).join(';')}).join('\r\n')],{type:'text/csv'})),download:'lovi-core-'+S.today+'.csv'});document.body.append(a);a.click();a.remove()};
+/* рой, как в LOVI AI: сфера дышит, на панели раскрывается в орбиты */
+var SPARKS=[],COL=['255,92,57','176,58,104','255,140,90'],ORB=[[1.1,.2],[.35,1.05],[-.75,-1]];
+for(var i=0,seed=7;i<420;i++){var y=1-2*(i+.5)/420,r=Math.sqrt(1-y*y),a=i*2.39996;seed=seed*16807%2147483647;var q=seed/2147483647;seed=seed*16807%2147483647;SPARKS.push([Math.cos(a)*r,y,Math.sin(a)*r,i/420,q,seed/2147483647])}
+function turn(x,y,z,ax,ay,az){var c=Math.cos(ay),s=Math.sin(ay),t=x*c+z*s;z=z*c-x*s;x=t;c=Math.cos(ax);s=Math.sin(ax);t=y*c-z*s;z=y*s+z*c;y=t;c=Math.cos(az);s=Math.sin(az);return[x*c-y*s,x*s+y*c,z]}
+var calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+function swarm(ms){var t=ms/1000;document.querySelectorAll('canvas.sw').forEach(function(cv){var w=cv.clientWidth;if(!w)return;var d=Math.min(2,devicePixelRatio||1);if(cv.width!==Math.round(w*d))cv.width=cv.height=Math.round(w*d);
+  var g=cv.getContext('2d'),k=w/290,think=cv.dataset.think&&Math.sin(t*.5)>0?1:0;cv.m=(cv.m||0)+(think-(cv.m||0))*.04;g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,w);
+  SPARKS.forEach(function(p){var v=turn(p[0],p[1],p[2],.35,t*.34,0),R=96*(1+.03*Math.sin(t*2+p[5]*7));v=[v[0]*R,v[1]*R,v[2]*R];
+   if(cv.m>.001){var o=Math.floor(p[4]*3)%3,a=p[5]*6.283+t*(1.2+o*.3),ring=128+(p[3]-.5)*14,u=turn(Math.cos(a)*ring,0,Math.sin(a)*ring,ORB[o][0],t*.3,ORB[o][1]);v=v.map(function(n,j){return n+(u[j]-n)*cv.m})}
+   var near=360/(360-v[2]),z=Math.min(1,Math.max(0,(v[2]+130)/260));g.fillStyle='rgba('+COL[p[4]<.5?0:p[4]<.8?1:2]+','+(.25+.75*z)+')';g.beginPath();g.arc(w/2+v[0]*near*k,w/2+v[1]*near*k,Math.max(.6,(2+z*3.2)*k/2),0,6.283);g.fill()})});
+ if(!calm)requestAnimationFrame(swarm)}
+requestAnimationFrame(swarm);
 gate();
 })();
 </script></body></html>
