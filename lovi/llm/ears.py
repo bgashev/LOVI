@@ -102,6 +102,7 @@ class Ears(QObject):
         from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
         if self.busy:   # прошлая фраза ещё дописывается: второй поток рядом только путает
             return self.finished.emit("", "Ещё дописываю прошлую фразу, подожди секунду")
+        self.close_microphone()   # прошлая запись не закрыта: не оставляем её открытой
         device = QMediaDevices.defaultAudioInput()
         if device.isNull():
             return self.finished.emit("", "Микрофон не найден")
@@ -113,7 +114,8 @@ class Ears(QObject):
             form = device.preferredFormat()
         self.form = (form.sampleFormat().name, form.channelCount(), form.sampleRate())
         self.step_bytes = form.bytesPerFrame()
-        self.dictation = hear.Dictation(lambda audio: self.recognizer(audio))
+        self.folder = folder
+        self.dictation = hear.Dictation(self.recognize)
         self.stopping = threading.Event()   # свой флаг на каждую запись: старый поток не оживает
         self.cancelled = threading.Event()
         self.tail = b""
@@ -126,6 +128,16 @@ class Ears(QObject):
         self.thread = threading.Thread(target=self.work, args=(folder, self.dictation, self.cancelled,
                                                                self.stopping), daemon=True)
         self.thread.start()
+
+    def recognize(self, audio):
+        """Модель берём в момент вызова: пока шла диктовка, её мог выгрузить таймер памяти."""
+        model = Ears._model
+        if model is None:
+            with self.lock:
+                if Ears._model is None:
+                    Ears._model = hear.Recognizer(self.folder)
+                model = Ears._model
+        return model(audio)
 
     def read(self):
         if not self.source:
@@ -190,5 +202,10 @@ class Ears(QObject):
 
     def forget(self):
         """Освободить память модели, если никто другой сейчас ею не пользуется."""
-        if not any(item.busy for item in Ears._alive if item.thread is not None):
-            self.recognizer = None
+        if any(item.busy or item.listening for item in Ears._alive):
+            return
+        if self.lock.acquire(blocking=False):   # идёт загрузка — не выгружаем из-под неё
+            try:
+                self.recognizer = None
+            finally:
+                self.lock.release()

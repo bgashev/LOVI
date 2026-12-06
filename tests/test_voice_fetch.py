@@ -167,3 +167,21 @@ def test_voicer_skips_stale_phrase():
     v.start = lambda: started.append(1)
     assert v.say("привет", lambda: True) == ""
     assert not started
+
+
+def test_ears_reloads_model_if_forgotten():
+    from lovi.llm import ears, hear
+    e = ears.Ears()
+    e.folder = "/x"
+    ears.Ears._model = None
+    made = []
+    orig = hear.Recognizer
+    hear.Recognizer = lambda folder: (made.append(folder) or (lambda audio: "привет"))
+    try:
+        assert e.recognize(None) == "привет"
+        e.forget()
+        assert ears.Ears._model is None
+        assert e.recognize(None) == "привет" and len(made) == 2
+    finally:
+        hear.Recognizer = orig
+        ears.Ears._model = None
