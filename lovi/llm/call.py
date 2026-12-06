@@ -49,7 +49,7 @@ class CallView(QWidget):
     def __init__(self, page):
         super().__init__(page.stack)
         self.page = page
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.veil = 1.0            # проявление: созвон вырастает на месте чата, а не отдельным окном
         self.setFocusPolicy(Qt.StrongFocus)
         page.stack.installEventFilter(self)
         self.dots = [[random.random(), random.random(), random.random() * 6.28] for _ in range(DOTS)]
@@ -60,6 +60,7 @@ class CallView(QWidget):
         self.turn = 0              # номер реплики: опоздавшее от прошлой не звучит
         self.cancel = threading.Event()
         self.voicer = None
+        self.voicer_lock = threading.RLock()
         self.player = self.output = None
         self.players, self.queued = None, None   # два плеера: следующая фраза грузится заранее
         self.last_tick, self.k = time.monotonic(), 1.0
@@ -116,7 +117,7 @@ class CallView(QWidget):
         self.page.set_voice(number)
         if self.voicer:
             self.voicer.sid = number
-        if self.phase not in ("listen", "talk", "stuck") or self.writing:
+        if self.phase in ("off", "closing") or self.writing:
             return  # идёт ответ: следующая фраза прозвучит уже новым голосом
         self.ears.cancel()
         self.halt_audio()
@@ -138,7 +139,7 @@ class CallView(QWidget):
 
         def work():
             try:
-                self.spoken.emit(turn, self.speak(text))
+                self.spoken.emit(turn, self.speak(text, lambda: turn != self.turn))
                 self.spoken.emit(turn, "")
             except Exception as error:
                 self.spoken.emit(turn, "!" + str(error))
@@ -172,14 +173,31 @@ class CallView(QWidget):
                              self.page.emotion)
         self.since = time.monotonic()
         self.mini = getattr(self, "mini", None) or MiniCall(self)
+        self.veil = 0.0
         self.show()
         self.raise_()
         self.setFocus()
         self.clock.start()
         self.page.forget_ears.stop()
+        threading.Thread(target=self.warm_voice, daemon=True).start()
         if self.page.persona.calling():  # знакомство: первым спрашиваю я
             return self.say(self.page.persona.meeting.question())
         self.listen()
+
+    def warm_voice(self):
+        key = self.voice_key()
+        if not key:
+            return
+        self.voicer_for(key).warm()
+
+    def voicer_for(self, key):
+        folder = str(self.page.models.place(key))
+        with self.voicer_lock:
+            if not self.voicer or self.voicer.folder != folder:
+                if self.voicer:
+                    self.voicer.close()
+                self.voicer = Voicer(folder, self.page.voice_no, self.page.speech)
+            return self.voicer
 
     def finish(self):
         if not self.clock.isActive():
@@ -200,9 +218,10 @@ class CallView(QWidget):
 
     def stop_voice(self):
         self.halt_audio()
-        if self.voicer:
-            self.voicer.close()
-            self.voicer = None
+        with self.voicer_lock:
+            if self.voicer:
+                self.voicer.close()
+                self.voicer = None
 
     # --- слушаю ------------------------------------------------------------------------
     def listen(self):
@@ -300,7 +319,7 @@ class CallView(QWidget):
                 if phrase is None:
                     return self.spoken.emit(turn, "")
                 try:
-                    self.spoken.emit(turn, self.speak(phrase))
+                    self.spoken.emit(turn, self.speak(phrase, stale))
                 except Exception as error:
                     return self.spoken.emit(turn, "!" + str(error))
 
@@ -308,18 +327,15 @@ class CallView(QWidget):
         for job in (write, voice):
             threading.Thread(target=job, daemon=True).start()
 
-    def speak(self, phrase):
+    def speak(self, phrase, stale=None):
         key = self.voice_key(phrase)
         if not key:
             raise RuntimeError("нет голоса с казахским: скачай «Қазақша»")
-        folder = self.page.models.place(key)
-        if not self.voicer or self.voicer.folder != str(folder):
-            if self.voicer:
-                self.voicer.close()
-            self.voicer = Voicer(folder, self.page.voice_no, self.page.speech)
+        voicer = self.voicer_for(key)
         if key == "supertonic":
             phrase = voices.tone(voices.pronounce(phrase), self.page.emotion)
-        return self.voicer.say(phrase)
+        voicer.sid, voicer.speed = self.page.voice_no, self.page.speech
+        return voicer.say(phrase, stale)
 
     def on_piece(self, packed):
         turn, _, piece = packed.partition(":")
@@ -464,6 +480,8 @@ class CallView(QWidget):
             self.ears.stop()
         now = time.monotonic()
         dt, self.last_tick = min(.1, now - self.last_tick), now
+        if self.veil < 1:
+            self.veil = min(1.0, self.veil + dt / .22)
         self.k = k = max(.5, dt / .016)   # 30 кадров вместо 60: шаги растягиваем на пропущенное время
         mix = lambda rate: 1 - (1 - rate) ** k
         goal = self.volume
@@ -484,7 +502,9 @@ class CallView(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(T["bg"]))
+        p.setClipPath(lens.outline(self))   # скруглённые углы окна не закрашиваем
+        p.setOpacity(self.veil)
+        lens.backdrop(p, self.rect())       # тот же фон, что у чата: не «другое окно»
         t = time.monotonic()
         centre = self.centre()
         radius = (self.ball or self.room())[1]

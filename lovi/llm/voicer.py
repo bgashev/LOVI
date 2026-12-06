@@ -30,9 +30,12 @@ class Voicer:
             cwd=None if media.frozen() else root,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
-    def say(self, text):
-        """Фраза → путь к WAV. Зовётся из фонового потока."""
+    def say(self, text, stale=None):
+        """Фраза → путь к WAV. Зовётся из фонового потока.
+        stale: если к очереди на голос фраза уже не нужна (нажали другой голос) — пропускаем."""
         with self.lock:
+            if stale and stale():
+                return ""
             if not self.process or self.process.poll() is not None:
                 self.start()
             self.count += 1
@@ -49,6 +52,13 @@ class Voicer:
                         raise Failed(answer[1:] or "голос остановился")
             except OSError as error:
                 raise Failed("голос остановился") from error
+
+    def warm(self):
+        """Открыть модель заранее, чтобы первое нажатие на голос не ждало загрузки."""
+        try:
+            self.say("Да.")
+        except Exception:
+            pass
 
     def close(self):
         process, self.process = self.process, None

@@ -158,3 +158,12 @@ class MusicFallback(unittest.TestCase):
             media.make_music(None, "k", "jazz", 30, out, lambda *_: None, lambda: False, binary="b")
         self.assertEqual(len(calls), 2)
         self.assertIn("GGML_VK_VISIBLE_DEVICES", calls[1])
+
+
+def test_voicer_skips_stale_phrase():
+    from lovi.llm.voicer import Voicer
+    v = Voicer("/x")
+    started = []
+    v.start = lambda: started.append(1)
+    assert v.say("привет", lambda: True) == ""
+    assert not started
