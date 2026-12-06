@@ -171,6 +171,11 @@ class ViewerWindow(QWidget):
             return host.take_files(1 if key == "convert" else 2, [path])
         if key == "phone":
             return host.to_phone([path])
+        if key == "ai":   # файл ложится во вложения чата LOVI AI
+            host.open_target("llm")
+            if host.tools.page is not None and hasattr(host.tools.page, "send_files"):
+                host.tools.page.send_files([path])
+            return
         host.open_target(key)
         if host.tools.page is not None:
             host.tools.page.add([path])
@@ -186,7 +191,8 @@ class ViewerWindow(QWidget):
         menu = round_menu(QMenu(self))
         entries = [*self.lovi_entries()] if self.path else []
         if self.path:
-            entries += [None, ("Отправить на телефон (Мост)", lambda: self.to_tool("phone")),
+            entries += [None, ("✦ Спросить LOVI AI про файл", lambda: self.to_tool("ai")),
+                        ("Отправить на телефон (Мост)", lambda: self.to_tool("phone")),
                         ("Показать в папке", self.reveal)]
         entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
                     ("Окно LOVI Studio", self.main_window)]

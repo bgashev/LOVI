@@ -315,3 +315,18 @@ class BridgeChat(unittest.TestCase):
             self.assertFalse(card.add_btn.isHidden())
             self.assertFalse(card.folder_btn.isHidden())
             card.close()
+
+
+class ViewerToChat(unittest.TestCase):
+    def test_send_files_attaches(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.jpg")
+            open(path, "wb").write(b"x")
+            page.send_files([path])
+            self.assertIn(path, page.paths + page.loose)
+        w.close()

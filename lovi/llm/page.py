@@ -1620,6 +1620,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.panel.hide()
         self.sync()
 
+    def send_files(self, paths):
+        """Файл из просмотрщика: прикрепить к полю ввода и подсказать, что с ним можно сделать."""
+        self.add([p for p in paths if os.path.isfile(p)])
+        self.input.setFocus()
+        self.status_line.setText("Файл прикреплён: напиши, что с ним сделать, или просто отправь")
+
     def detach(self, index=None):
         if index is None:
             self.attached, self.paths, self.loose = [], [], []
