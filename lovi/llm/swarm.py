@@ -76,12 +76,12 @@ class Cloud:
             depth = min(1.0, max(0.0, (z + 130) / 260))
             yield 0 if r < .5 else 1 if r < .8 else 2, x * near * scale, y * near * scale, depth
 
-    def paint(self, p, centre, radius, size=1.0):
+    def paint(self, p, centre, radius, size=1.0, colours=None):
         bins = {}
         for kind, x, y, depth in self.spots(radius):
             bins.setdefault((kind, int(depth * 4.99)), []).append(
                 QPointF(centre.x() + x, centre.y() + y))
-        colours = spark_colours()
+        colours = colours or spark_colours()
         for (kind, level), points in sorted(bins.items(), key=lambda item: item[0][1]):
             depth = (level + .5) / 5
             colour = QColor(colours[kind])

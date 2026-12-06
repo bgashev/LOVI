@@ -44,6 +44,7 @@ from .after import After
 from .portal import Portal
 from .shot import ShotCard
 from . import stats
+from . import dictate
 from .toolbox import Toolbox
 from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
 from .frame import Drops, Edge, make_grips, place_grips
@@ -440,6 +441,8 @@ class Window(QWidget):
         self.compressor.emptied.connect(self.show_sections)
         self.compressor.busy.connect(self.show_sections)
         self.tools = Toolbox(self)
+        self.dictate = dictate.Service(self)
+        QTimer.singleShot(1500, self.dictate.start)
         self.island = Island(self)
         self.island.retired = True  # вместо капсулы снизу — переключатель в шапке
         self.switch = Switch(self)

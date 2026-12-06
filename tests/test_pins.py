@@ -19,7 +19,7 @@ class Pins(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)))
         self.assertEqual(set(keys), {t[0] for t in (*SECTIONS, *TOOLS)})
         self.assertTrue(set(keys) <= set(SHORT))
-        self.assertTrue(all(len(group) <= 6 for _, group in pinsheet.GROUPS))
+        self.assertTrue(all(len(group) <= 7 for _, group in pinsheet.GROUPS))
 
 class Drag(unittest.TestCase):
     def test_pins_swap_while_choosing(self):

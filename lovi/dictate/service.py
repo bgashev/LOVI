@@ -1,0 +1,214 @@
+"""«Диктовка везде»: хоткей → микрофон → распознавание → печать в чужое поле."""
+import time
+
+from PySide6.QtCore import QObject, QTimer
+from PySide6.QtWidgets import QApplication
+
+from ..llm import ears, hear
+from ..llm import store as model_store
+from . import keys, overlay, typer
+
+DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
+            "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_type": "swarm",
+            "dictate_speed": "normal", "dictate_call": "pause"}
+SPEEDS = {"calm": .75, "normal": 1.0, "fast": 1.6}
+SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
+
+
+class Service(QObject):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.hotkey = keys.Hotkey(self)
+        self.hotkey.pressed.connect(self.on_press)
+        self.hotkey.released.connect(self.on_release)
+        self.ears = ears.Ears(self)
+        self.ears.level.connect(self.on_level)
+        self.ears.finished.connect(self.on_text)
+        self.screen = None
+        self.state, self.where, self.pressed_at = "idle", "world", 0.0
+        self.resume = None
+        self.words, self.demo_run = [], False
+
+    # --- настройки ----------------------------------------------------------------------
+    def get(self, name):
+        return self.window.settings.get(name, DEFAULTS[name])
+
+    def put(self, name, value):
+        self.window.set_option(name, value)
+        if name == "dictate_key":
+            self.hotkey.choose(value)
+
+    def apply(self):
+        screen = self.overlay()
+        screen.view, screen.appear = self.get("dictate_view"), self.get("dictate_appear")
+        screen.speed = SPEEDS.get(self.get("dictate_speed"), 1.0)
+
+    def overlay(self):
+        if self.screen is None:
+            self.screen = overlay.Overlay()
+        return self.screen
+
+    def start(self):
+        """Включить, если так сохранено; True, если клавиша слушается."""
+        self.hotkey.choose(self.get("dictate_key"))
+        return self.hotkey.start() if self.get("dictate_on") else False
+
+    def enable(self, on):
+        self.put("dictate_on", bool(on))
+        if on:
+            self.hotkey.choose(self.get("dictate_key"))
+            return self.hotkey.start()
+        self.hotkey.stop()
+        self.cancel()
+        return False
+
+    def cancel(self):
+        self.ears.cancel()
+        self.state = "idle"
+        self.words = []
+        self.give_back()
+        if self.screen:
+            self.screen.leave()
+
+    # --- где мы -------------------------------------------------------------------------
+    def llm_page(self):
+        tools = getattr(self.window, "tools", None)
+        page = getattr(tools, "pages", {}).get("llm") if tools else None
+        return page if page is not None and page.isVisible() else None
+
+    def calling(self):
+        page = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
+        call = getattr(page, "call", None)
+        return call if call is not None and call.isVisible() and call.clock.isActive() else None
+
+    # --- клавиша ------------------------------------------------------------------------
+    def on_press(self):
+        self.pressed_at = time.monotonic()
+        page = self.llm_page()
+        if page is not None and QApplication.activeWindow() is not None:
+            self.where = "app"           # внутри LOVI AI: своя диктовка с индиго-полем
+            if self.calling():
+                return
+            if page.ears.listening:
+                if self.get("dictate_mode") == "tap" or self.state == "app-tap":
+                    page.listen()
+                return
+            self.state = "app"
+            return page.listen()
+        self.where = "world"
+        if self.state == "listen":       # режим «нажал и нажал»
+            return self.finish()
+        if self.state != "idle":
+            return
+        chat = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
+        if chat is not None and chat.ears.listening:
+            return self.overlay().notice("Уже слушаю в чате", True)
+        call = self.calling()
+        if call is not None:
+            if self.get("dictate_call") == "guard":
+                return self.overlay().notice("Идёт созвон · микрофон занят", True)
+            self.resume = (call, call.muted)
+            if not call.muted:
+                call.toggle_mute()
+        folder = model_store.Store(self.window.settings.get("llm_folder") or None).path(hear.KEY)
+        if not folder:
+            self.give_back()
+            return self.overlay().notice("Нужна модель речи: нажми микрофон в LOVI AI", True)
+        ears.allowed(self, lambda ok: self.go(ok, folder))
+
+    def go(self, granted, folder):
+        if not granted:
+            self.give_back()
+            return self.overlay().notice("Нет доступа к микрофону", True)
+        self.apply()
+        self.state = "listen"
+        self.ears.start(folder)
+        self.overlay().begin()
+
+    def on_release(self):
+        if self.where == "app":
+            page = self.llm_page()
+            if page is not None and page.ears.listening and self.get("dictate_mode") == "hold":
+                if time.monotonic() - self.pressed_at < .35:
+                    self.state = "app-tap"       # короткое касание: говори, пока не нажмёшь снова
+                else:
+                    page.listen()
+            return
+        if self.state == "listen" and self.get("dictate_mode") == "hold":
+            if time.monotonic() - self.pressed_at < .35:
+                return                           # короткое касание: ждём второго нажатия
+            self.finish()
+
+    def finish(self):
+        self.state = "work"
+        self.ears.stop()
+        self.overlay().work()
+
+    def on_level(self, level):
+        if self.screen and self.state == "listen":
+            self.screen.hear(level)
+
+    def give_back(self):
+        """Вернуть созвону микрофон, если мы его забирали."""
+        if self.resume:
+            call, was_muted = self.resume
+            self.resume = None
+            if not was_muted and call.muted:
+                call.toggle_mute()
+
+    # --- печать -------------------------------------------------------------------------
+    def on_text(self, text, error):
+        self.ears.close_microphone()
+        if self.where == "app" or self.state not in ("work", "listen"):
+            return
+        self.give_back()
+        text = (text or "").strip()
+        if error or not text:
+            self.state = "idle"
+            self.overlay().leave()
+            if error:
+                self.overlay().notice(error, True)
+            return
+        self.type_out(text, True)
+
+    def type_out(self, text, real):
+        self.state = "type"
+        self.demo_run = not real
+        self.words = text.split(" ")
+        self.overlay().typing()
+        self.next_word(0)
+
+    def next_word(self, tries):
+        if not self.words:
+            self.state = "idle"
+            return self.screen.leave()
+        if self.demo_run is False and not self.hotkey.modifiers_up() and tries < 60:
+            return QTimer.singleShot(30, lambda: self.next_word(tries + 1))
+        word = self.words.pop(0)
+        tail = " " if self.words else ""
+        style = self.get("dictate_type")
+        if len(self.words) > 60:           # длинное: не мучаем анимацией
+            style = "blur"
+        point = typer.caret()
+        delay = self.screen.effect(style, point, word)
+
+        def land():
+            if self.state != "type":
+                return
+            if not self.demo_run:
+                typer.put(word + tail)
+            self.next_word(0)
+
+        QTimer.singleShot(delay, land)
+
+    def demo(self):
+        """Показать всё как есть, но ничего не печатать."""
+        if self.state != "idle":
+            return
+        self.apply()
+        screen = self.overlay()
+        screen.begin()
+        self.state = "demo"
+        QTimer.singleShot(1600, lambda: screen.work())
+        QTimer.singleShot(2400, lambda: self.state == "demo" and self.type_out(SAMPLE, False))
