@@ -66,6 +66,7 @@ from . import account
 from .account import later as account_later, session as account_session
 from .account.api import online as account_online
 from .account.gate import PassGate
+from .llm.swarm import Swarm
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
 from .rail import GearButton
@@ -3324,10 +3325,32 @@ class Window(QWidget):
         stats.held = False
 
     def account_entered(self):
+        """Вошли: открываем под окном LOVI AI, и рой перелетает на своё место в чате."""
         self.agreed_at_gate()
         self.set_option("id_seen", True)
-        self.drop_gate()
-        self.gates_passed()
+        gate = self.gate
+
+        def landed():
+            if self.gate is gate:
+                self.drop_gate()
+                self.gates_passed()
+
+        if self.pending_view or self.state != "home":  # ждёт файл или идёт дело: не уводим
+            return landed()
+        self.skip_intro()
+        gate.hold()
+        self.set_section(TOOLS)
+        self.tools.open("llm", start=True)
+        self.sync_switch()
+        self.raise_chrome()
+
+        def take_off():
+            if self.gate is gate:
+                page = self.chat_page()
+                spots = [s for s in page.findChildren(Swarm) if s.isVisible()] if page else []
+                gate.fly(spots[0] if spots else None, landed)
+
+        QTimer.singleShot(450, take_off)  # чату и окну нужно встать на место
 
     def account_skipped(self):
         """Нет сети: пускаем, а когда она вернётся, спросим снова."""

@@ -1,12 +1,12 @@
-"""Шрифты программы: Onest для интерфейса, Unbounded для крупных надписей.
+"""Шрифты программы: Onest для интерфейса, Unbounded для крупных надписей, Geologica для входа.
 
-Лежат в lovi/fonts под именами «LOVI Text» и «LOVI Display», чтобы не путаться
+Лежат в lovi/fonts под именами «LOVI Text», «LOVI Display» и «LOVI Head», чтобы не путаться
 с установленными в системе. Лицензия SIL OFL, тексты рядом."""
 import os
 
 from PySide6.QtGui import QFont, QFontDatabase
 
-TEXT, DISPLAY = "LOVI Text", "LOVI Display"
+TEXT, DISPLAY, HEAD = "LOVI Text", "LOVI Display", "LOVI Head"
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _loaded = None
 
@@ -29,4 +29,14 @@ def display(size, weight=QFont.ExtraBold):
     font.setFamilies([DISPLAY, TEXT])
     font.setPixelSize(size)
     font.setWeight(weight)
+    return font
+
+
+def head(size):
+    """Заголовки и крупный ввод на экране входа."""
+    load()
+    font = QFont()
+    font.setFamilies([HEAD, TEXT])
+    font.setPixelSize(size)
+    font.setWeight(QFont.ExtraBold)
     return font

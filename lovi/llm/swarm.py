@@ -86,6 +86,18 @@ class Cloud:
             p.drawPoints(QPolygonF(points))
 
 
+def paint_halo(p, centre, radius):
+    halo = QRadialGradient(centre, radius)
+    near, far = QColor(T["ac"]), QColor(T["ac"])
+    near.setAlphaF(.2)
+    far.setAlphaF(0)
+    halo.setColorAt(0, near)
+    halo.setColorAt(1, far)
+    p.setPen(Qt.NoPen)
+    p.setBrush(halo)
+    p.drawEllipse(centre, radius, radius)
+
+
 class Swarm(QWidget):
     """Крупный рой на пустом экране. mood() подсказывает, что сейчас происходит.
 
@@ -94,6 +106,7 @@ class Swarm(QWidget):
     def __init__(self, mood=None, kind=None, zoom=1.0):
         super().__init__()
         self.zoom = zoom
+        self.ghost = False
         self.mood = mood or (lambda: "idle")
         self.kind = kind or (lambda: "swarm")
         self.setFixedSize(round(240 * zoom), round(210 * zoom))
@@ -119,15 +132,9 @@ class Swarm(QWidget):
         p.scale(self.zoom, self.zoom)
         centre = QPointF(120, 105)
         radius = 72.0
-        halo = QRadialGradient(centre, 104)
-        near, far = QColor(T["ac"]), QColor(T["ac"])
-        near.setAlphaF(.2)
-        far.setAlphaF(0)
-        halo.setColorAt(0, near)
-        halo.setColorAt(1, far)
-        p.setPen(Qt.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(centre, 104, 104)
+        if self.ghost:  # рой ещё летит с экрана входа
+            return p.end()
+        paint_halo(p, centre, 104.0)
         from . import orbs
         kind = self.kind()
         if kind in orbs.DRAW:
