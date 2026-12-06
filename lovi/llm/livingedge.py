@@ -210,7 +210,7 @@ class LivingEdge(QWidget):
             before = old.width() / old.devicePixelRatio()
             wide = before + (wide - before) * ease
         main = self.colour(self.now[2])
-        plate = QRectF(SIDE + 24, TOP - 11, wide + 31, 22)
+        plate = QRectF((self.width() - (wide + 31)) / 2, TOP - 11, wide + 31, 22)
         self.plate(p, plate, outline=True)
         self.rect_now = plate
         centre = QPointF(plate.x() + 12, plate.center().y())
