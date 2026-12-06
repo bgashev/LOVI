@@ -39,6 +39,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
+         ("metro", "Метроном", "Темп, доли, 10 звуков", "tool.metro"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
@@ -68,7 +69,7 @@ WORDS = {"webcam": "веб камера вебка микрофон телефо
          "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
          "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры",
          "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
-         "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке",
+         "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
          "record": "скринкаст запись видео микрофон", "upscale": "апскейл качество резкость увеличить",
          "vector": "трассировка svg вектор логотип corel", "split": "pdf листы разрезать",
          "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
@@ -86,7 +87,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
     ("video", "Видео", "Редактор, формат, вес", "video", ("viewplayer", "editor", "video", "record", "webcam", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "audio", "voice", "webcam", "convert", "compress")),
+    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "metro", "audio", "voice", "webcam", "convert", "compress")),
     ("photo", "Фото", "Редактор, фон, формат", "photo", ("viewphoto", "photo", "cutout", "upscale", "vector", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
     ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
@@ -95,7 +96,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro"):  # файлы с витрины не берут
         return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
@@ -2452,7 +2453,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage")}
+        "disk": ("disk.page", "DiskPage"), "metro": ("metro.page", "MetroPage")}
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 

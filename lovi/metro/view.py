@@ -39,7 +39,7 @@ class MetroView(QWidget):
         self.compact = compact
         self.hits, self.over, self.drag, self.taps = [], None, None, []
         self.setMouseTracking(True)
-        self.setMinimumSize(430, 330) if compact else self.setMinimumSize(720, 520)
+        self.setMinimumSize(430, 330) if compact else self.setMinimumSize(720, 500)
         if compact:
             self.setFixedSize(430, 346)
         self.clock = QTimer(self)
@@ -207,15 +207,15 @@ class MetroView(QWidget):
         self.dots(p, QRectF(26, 168, w - 52, 38), time.monotonic())
         x = 22
         for beats, unit in QUICK:
-            rect = QRectF(x, 228, 52, 28)
+            rect = QRectF(x, 228, 48, 28)
             self.pill(p, rect, f"{beats}/{unit}", lambda b=beats, u=unit: self.set_signature(b, u),
                       (e.beats, e.unit) == (beats, unit))
-            x += 58
+            x += 52
         x = w - 22
         for key, label, value in reversed(eng.SUBS):
             short = {"1": "♩", "2": "♪♪", "3": "♪³", "4": "♬"}[key]
-            x -= 38
-            self.pill(p, QRectF(x, 228, 36, 28), short, lambda v=value: self.set_sub(v), e.sub == value)
+            x -= 32
+            self.pill(p, QRectF(x, 228, 32, 28), short, lambda v=value: self.set_sub(v), e.sub == value)
             x -= 4
         self.pill(p, QRectF(22, 270, 190, 34), "Звук: " + eng.NAMES[e.sound], self.pick_sound,
                   size=12)
@@ -239,29 +239,37 @@ class MetroView(QWidget):
         w, h = self.width(), self.height()
         col = min(w, 860)
         x0 = (w - col) / 2
-        # верх: темп
-        top = QRectF(x0, 0, col, 232)
+        top = QRectF(x0, 0, col, 172)
         p.setPen(QPen(QColor(T["line"]), 1))
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(top.adjusted(.5, .5, -.5, -.5), 26, 26)
-        self.round_button(p, QRectF(x0 + 26, 62, 56, 56), "−5", lambda: self.nudge(-5), 15)
-        self.round_button(p, QRectF(x0 + 90, 62, 56, 56), "−1", lambda: self.nudge(-1), 15)
-        self.round_button(p, QRectF(x0 + col - 146, 62, 56, 56), "+1", lambda: self.nudge(1), 15)
-        self.round_button(p, QRectF(x0 + col - 82, 62, 56, 56), "+5", lambda: self.nudge(5), 15)
-        self.hero(p, QRectF(x0 + 150, 26, col - 300, 130), 104)
-        self.slider(p, QRectF(x0 + 36, 176, col - 72, 6), e.bpm, eng.LOW, eng.HIGH, self.bpm)
-        put(p, QRectF(x0 + 30, 190, 80, 18), str(eng.LOW), 10, T["mu"], 600, Qt.AlignLeft)
-        put(p, QRectF(x0 + col - 110, 190, 80, 18), str(eng.HIGH), 10, T["mu"], 600, Qt.AlignRight)
-        self.pill(p, QRectF(x0 + 26, 22, 70, 30), "Тап", self.tap)
-        # доли
+        self.round_button(p, QRectF(x0 + 26, 44, 52, 52), "−5", lambda: self.nudge(-5), 15)
+        self.round_button(p, QRectF(x0 + 86, 44, 52, 52), "−1", lambda: self.nudge(-1), 15)
+        self.round_button(p, QRectF(x0 + col - 138, 44, 52, 52), "+1", lambda: self.nudge(1), 15)
+        self.round_button(p, QRectF(x0 + col - 78, 44, 52, 52), "+5", lambda: self.nudge(5), 15)
+        self.hero(p, QRectF(x0 + 150, 10, col - 300, 104), 84)
+        self.slider(p, QRectF(x0 + 36, 134, col - 72, 6), e.bpm, eng.LOW, eng.HIGH, self.bpm)
+        put(p, QRectF(x0 + 30, 146, 80, 18), str(eng.LOW), 10, T["mu"], 600, Qt.AlignLeft)
+        put(p, QRectF(x0 + col - 110, 146, 80, 18), str(eng.HIGH), 10, T["mu"], 600, Qt.AlignRight)
+        self.pill(p, QRectF(x0 + 26, 14, 70, 28), "Тап", self.tap)
         p.setPen(QPen(QColor(T["line"]), 1))
         p.setBrush(QColor(T["card"]))
-        beats = QRectF(x0, 244, col, 96)
+        beats = QRectF(x0, 182, col, 84)
         p.drawRoundedRect(beats.adjusted(.5, .5, -.5, -.5), 22, 22)
-        self.dots(p, QRectF(x0 + 20, 256, col - 40, 52), time.monotonic())
-        put(p, QRectF(x0, 318, col, 18), "Щёлкни по доле: сильная · средняя · слабая · тишина", 11, T["mu"], 500)
-        # размер и подразделение
-        y = 352
+        self.dots(p, QRectF(x0 + 20, 190, col - 270, 40), time.monotonic())
+        put(p, QRectF(x0 + 20, 246, col - 270, 16),
+            "Щёлкни по доле: сильная · средняя · слабая · тишина", 11, T["mu"], 500)
+        label = "Стоп" if self.player.on else "Старт"
+        rect = QRectF(x0 + col - 226, 198, 200, 52)
+        self.hit(rect, self.play)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if self.player.on else QColor(T["fg"]))
+        p.drawRoundedRect(rect, 26, 26)
+        put(p, rect, label, 16, T["on"] if self.player.on else T["bg"], 900)
+        if self.player.problem and not self.player.on:
+            put(p, QRectF(x0 + col - 270, 252, 250, 14), self.player.problem, 10, T["ac"], 600,
+                Qt.AlignRight)
+        y = 280
         put(p, QRectF(x0, y, 80, 28), "РАЗМЕР", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
         x = x0 + 84
         for beats_, unit in eng.SIGNATURES:
@@ -271,55 +279,47 @@ class MetroView(QWidget):
         self.round_button(p, QRectF(x + 8, y, 28, 28), "−", lambda: self.step_attr_beats(-1), 15)
         put(p, QRectF(x + 38, y, 34, 28), str(e.beats), 13, T["fg"], 800)
         self.round_button(p, QRectF(x + 74, y, 28, 28), "+", lambda: self.step_attr_beats(1), 15)
-        y += 40
+        y += 36
         put(p, QRectF(x0, y, 80, 28), "ДЕЛЕНИЕ", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
         x = x0 + 84
         for key, label, value in eng.SUBS:
-            self.pill(p, QRectF(x, y, 104, 28), label, lambda v=value: self.set_sub(v), e.sub == value)
-            x += 110
-        y += 40
+            self.pill(p, QRectF(x, y, 120, 28), label, lambda v=value: self.set_sub(v), e.sub == value)
+            x += 126
+        y += 36
         put(p, QRectF(x0, y, 80, 28), "ЗВУК", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
         x = x0 + 84
         for n, (key, label) in enumerate(eng.SOUNDS):
             row, column = divmod(n, 5)
-            self.pill(p, QRectF(x + column * 116, y + row * 34, 108, 28), label,
+            self.pill(p, QRectF(x + column * 116, y + row * 32, 108, 28), label,
                       lambda k=key: self.set_sound(k), e.sound == key)
-        y += 78
-        put(p, QRectF(x0, y, 80, 28), "ГРОМКОСТЬ", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
-        self.slider(p, QRectF(x0 + 100, y + 12, 260, 5), e.volume, 0.0, 1.0, self.set_volume)
-        put(p, QRectF(x0 + 376, y, 50, 28), f"{e.volume * 100:.0f}%", 12, T["mu"], 700, Qt.AlignLeft | Qt.AlignVCenter)
-        # тренажёр справа от громкости
-        tx = x0 + 450
-        self.trainer(p, tx, y - 4, x0 + col - tx)
-        # старт
-        label = "Стоп" if self.player.on else "Старт"
-        rect = QRectF(x0 + col / 2 - 110, max(y + 52, h - 70), 220, 52)
-        self.hit(rect, self.play)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]) if self.player.on else QColor(T["fg"]))
-        p.drawRoundedRect(rect, 26, 26)
-        put(p, rect, label + ("  ·  Пробел" if not self.player.on else ""), 16,
-            T["on"] if self.player.on else T["bg"], 900)
-        if self.player.problem and not self.player.on:
-            put(p, QRectF(x0, rect.bottom() + 6, col, 20), self.player.problem, 12, T["ac"])
+        y += 76
+        put(p, QRectF(x0, y, 90, 28), "ГРОМКОСТЬ", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
+        self.slider(p, QRectF(x0 + 92, y + 12, 220, 5), e.volume, 0.0, 1.0, self.set_volume)
+        put(p, QRectF(x0 + 330, y, 50, 28), f"{e.volume * 100:.0f}%", 12, T["mu"], 700,
+            Qt.AlignLeft | Qt.AlignVCenter)
+        self.trainer(p, x0, y + 40, col)
 
     def trainer(self, p, x, y, wide):
         e = self.engine
-        def row(offset, label, value, down, up):
-            put(p, QRectF(x, y + offset, wide - 110, 26), label, 11, T["mu"], 700, Qt.AlignLeft | Qt.AlignVCenter)
-            self.round_button(p, QRectF(x + wide - 104, y + offset, 26, 26), "−", down, 14)
-            put(p, QRectF(x + wide - 76, y + offset, 44, 26), value, 12, T["fg"], 800)
-            self.round_button(p, QRectF(x + wide - 30, y + offset, 26, 26), "+", up, 14)
+        put(p, QRectF(x, y, 84, 26), "ТРЕНАЖЁР", 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
+        third = (wide - 84) / 3
 
-        row(0, "Играть тактов (0 — всегда)", str(e.play_bars) if e.mute_bars else "всегда",
-            lambda: self.step_attr("play_bars", -1, 0, 16), lambda: self.step_attr("play_bars", 1, 0, 16))
-        row(30, "Молчать тактов", str(e.mute_bars),
-            lambda: self.step_attr("mute_bars", -1, 0, 16), lambda: self.step_attr("mute_bars", 1, 0, 16))
-        row(60, "Ускорять каждые (тактов)", str(e.climb_bars) if e.climb_bars else "нет",
-            lambda: self.step_attr("climb_bars", -1, 0, 32), lambda: self.step_attr("climb_bars", 1, 0, 32))
-        if e.climb_bars:
-            row(90, f"Шаг BPM · до {e.climb_to}", f"+{e.climb_step}",
-                lambda: self.step_attr("climb_step", -1, 1, 20), lambda: self.step_attr("climb_step", 1, 1, 20))
+        def item(column, line, label, value, name, step, low, high):
+            left = x + 84 + column * third
+            top = y + line * 32
+            put(p, QRectF(left + 6, top, third - 114, 26), label, 11, T["mu"], 700,
+                Qt.AlignLeft | Qt.AlignVCenter)
+            self.round_button(p, QRectF(left + third - 104, top, 26, 26), "−",
+                              lambda: self.step_attr(name, -step, low, high), 14)
+            put(p, QRectF(left + third - 76, top, 46, 26), value, 12, T["fg"], 800)
+            self.round_button(p, QRectF(left + third - 28, top, 26, 26), "+",
+                              lambda: self.step_attr(name, step, low, high), 14)
+
+        item(0, 0, "Играть, тактов", str(e.play_bars) if e.mute_bars else "всегда", "play_bars", 1, 0, 16)
+        item(1, 0, "Молчать, тактов", str(e.mute_bars), "mute_bars", 1, 0, 16)
+        item(2, 0, "Ускорять каждые", f"{e.climb_bars}" if e.climb_bars else "нет", "climb_bars", 1, 0, 32)
+        item(0, 1, "Шаг, BPM", f"+{e.climb_step}", "climb_step", 1, 1, 20)
+        item(1, 1, "Не быстрее, BPM", str(e.climb_to), "climb_to", 5, eng.LOW, eng.HIGH)
 
     def step_attr_beats(self, step):
         self.engine.set_beats(self.engine.beats + step)

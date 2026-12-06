@@ -359,3 +359,56 @@ class TypeAnywhere(unittest.TestCase):
         finally:
             pg.QApplication.activeWindow = real
         w.close()
+
+
+class MetroChat(unittest.TestCase):
+    def test_phrases(self):
+        from lovi.llm import skills
+        self.assertEqual(skills.understand("включи метроном на 120bpm")[0],
+                         ("metronome", {"bpm": 120}))
+        got = skills.understand("поставь метроном 90 в 3/4 звук дерево")[0][1]
+        self.assertEqual((got["bpm"], got["signature"], got["sound"]), (90, "3/4", "wood"))
+        self.assertEqual(skills.understand("выключи метроном")[0][1], {"action": "stop"})
+        self.assertEqual(skills.understand("сделай метроном быстрее")[0][1], {"action": "faster"})
+        self.assertEqual(skills.understand("открой метроном")[0][0], "open_tool")
+
+    def test_engine_ticks_exact(self):
+        from lovi.metro import engine as eng
+        e = eng.Engine()
+        e.set_bpm(120)
+        e.pcm(eng.SR * 2)
+        self.assertEqual([ev[0] for ev in e.events], [0, 22050, 44100, 66150])
+        e.set_signature(3, 4)
+        self.assertEqual(e.accents, [3, 1, 1])
+        e.cycle(1)
+        self.assertEqual(e.accents[1], 0)
+
+    def test_trainer_and_silent_bars(self):
+        from lovi.metro import engine as eng
+        e = eng.Engine()
+        e.set_bpm(240)
+        e.beats, e.accents, e.play_bars, e.mute_bars = 4, [3, 1, 1, 1], 1, 1
+        pcm = e.pcm(eng.SR * 8 // 4)   # 8 долей: такт играет, такт молчит
+        half = len(pcm) // 2
+        self.assertGreater(abs(pcm[:half]).max(), 1000)
+        self.assertEqual(int(abs(pcm[half + 200:]).max()), 0)
+        e = eng.Engine()
+        e.set_bpm(100)
+        e.climb_bars, e.climb_step, e.climb_to = 1, 10, 120
+        e.pcm(eng.SR * 20)
+        self.assertEqual(e.bpm, 120)
+
+    def test_chat_card_and_page(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        page.metro_here({"bpm": 132, "signature": "6/8", "sound": "bell"})
+        from lovi.metro import player as sound
+        engine = sound.shared().engine
+        self.assertEqual((engine.bpm, engine.beats, engine.unit, engine.sound), (132, 6, 8, "bell"))
+        self.assertEqual(page.chat["messages"][-1]["media"]["kind"], "metro")
+        sound.shared().stop()
+        w.open_target("metro")
+        w.close()

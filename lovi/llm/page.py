@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
+from . import ears, hear, metrocard, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -476,6 +476,12 @@ class Message(QFrame):
                 self.card = shapecard.ShapeCard(made)
                 box.addWidget(self.card)
                 page.listen_shape(self, made)
+            elif made["kind"] == "metro":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = metrocard.MetroCard(page.box.host)
+                box.addWidget(self.card)
             elif made["kind"] == "erase":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -2321,6 +2327,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                               phone=any(phone))
         if len(steps) == 1 and steps[0][0] == "record_screen":
             return self.record_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "metronome":
+            return self.metro_here(steps[0][1])
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -2423,6 +2431,41 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      if m["role"] == "user"), "")
         found = forms.form(key, args, files, said)
         return (found, files) if found else None
+
+    def metro_here(self, args):
+        """«Включи метроном на 120»: настройки ложатся в общий метроном, звук идёт сразу,
+        а в чате появляется плашка с быстрыми настройками."""
+        from ..metro import engine as meter, player as sound
+        host = self.box.host
+        player = sound.restore(host.settings)
+        engine = player.engine
+        action = args.get("action", "start")
+        if action == "stop":
+            player.stop()
+            self.status_line.setText("Метроном выключен")
+            return
+        if action in ("faster", "slower"):
+            engine.set_bpm(engine.bpm + (10 if action == "faster" else -10))
+        if args.get("bpm"):
+            engine.set_bpm(float(args["bpm"]))
+        found = re.fullmatch(r"(\d{1,2})/(2|4|8|16)", str(args.get("signature") or ""))
+        if found:
+            engine.set_signature(int(found[1]), int(found[2]))
+        if args.get("sound") in meter.NAMES:
+            engine.sound = args["sound"]
+        if str(args.get("sub")) in ("1", "2", "3", "4"):
+            engine.sub = int(args["sub"])
+        sound.remember(host.settings)
+        started = player.start()
+        made = {"kind": "metro", "bpm": engine.bpm}
+        line = f"{engine.bpm} BPM, {engine.beats}/{engine.unit}, звук «{meter.NAMES[engine.sound]}»"
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(метроном: {line}{'' if started else '; звук не пошёл: ' + player.problem})"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("" if started else player.problem)
+        self.save_chats()
+        self.show_history()
 
     def record_here(self, args):
         """«Запиши экран»: настройки из плашки ложатся в «Запись экрана», запись стартует сама,

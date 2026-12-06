@@ -587,7 +587,7 @@ PLACES = {
     "video": "Быстрая обрезка", "audio": "Обрезать звук", "analysis": "Анализ звука",
     "voice": "Удалить голос", "record": "Запись экрана", "upscale": "Увеличить изображение",
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
-    "disk": "LOVI Память", "split": "Разделить PDF", "join": "Соединить PDF",
+    "disk": "LOVI Память", "metro": "Метроном", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном",
@@ -595,6 +595,13 @@ PLACES = {
 
 
 SKILLS = {skill.key: skill for skill in (
+    Skill("metronome", "Метроном", ANY, None,
+          "Включить метроном: темп (bpm), размер, звук щелчка; или выключить / ускорить / замедлить",
+          {"bpm": _number("ударов в минуту, 20–300"), "signature": _text("размер: 4/4, 3/4, 6/8…"),
+           "sound": _text("звук", "click", "wood", "tick", "cowbell", "hat", "sticks", "kick",
+                          "bell", "beep", "marimba"),
+           "sub": _text("деление доли", "1", "2", "3", "4"),
+           "action": _text("что сделать", "start", "stop", "faster", "slower")}, need_files=False),
     Skill("record_screen", "Записываю экран", ANY, None,
           "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
           {"what": _text("что снимать", "screen", "area"),
@@ -838,6 +845,38 @@ def _record_args(text):
     return args
 
 
+METRO_SOUNDS = (("wood", r"дерев"), ("tick", r"механ|маятник|классическ"), ("cowbell", r"колокол|ковбелл|cowbell"),
+                ("hat", r"хэт|хет|hat"), ("sticks", r"палоч"), ("kick", r"бочк|бас[- ]?бараб|кик"),
+                ("bell", r"звоноч|колокольчик"), ("beep", r"электро|бип|писк"), ("marimba", r"маримб"),
+                ("click", r"\bклик"))
+
+
+def _metro_args(text):
+    args = {}
+    if re.search(r"(выключ|останов|отключ|стоп|хватит|заглуш|вырубь)", text):
+        return {"action": "stop"}
+    bpm = re.search(r"(\d{2,3})\s*(bpm|бпм|уд\w*|бит\w*)", text) or re.search(r"\bна\s+(\d{2,3})\b", text) \
+        or re.search(r"\bметроном\w*\s+(\d{2,3})\b", text)
+    if bpm:
+        args["bpm"] = int(bpm[1])
+    meter = re.search(r"\b(\d{1,2})\s*/\s*(2|4|8|16)\b", text)
+    if meter:
+        args["signature"] = f"{meter[1]}/{meter[2]}"
+    for key, pattern in METRO_SOUNDS:
+        if re.search(pattern, text):
+            args["sound"] = key
+            break
+    for value, pattern in (("4", r"шестнадцат"), ("3", r"триол"), ("2", r"восьм")):
+        if re.search(pattern, text):
+            args["sub"] = value
+            break
+    if not bpm and re.search(r"(быстрее|ускор|побыстрее)", text):
+        args["action"] = "faster"
+    elif not bpm and re.search(r"(медленнее|замедл|помедленнее)", text):
+        args["action"] = "slower"
+    return args
+
+
 def _disk_args(text):
     for key, pattern in (("downloads", r"загрузк|downloads"), ("desktop", r"рабоч\w+ стол"),
                          ("documents", r"документ"), ("drive", r"\bдиск[ае]?\b|систем"),
@@ -912,6 +951,8 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
+        return [("metronome", _metro_args(text))]
     if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
                                r"начни запись экрана)", text) \
             and not re.search(r"(открой|запусти) ", text):
