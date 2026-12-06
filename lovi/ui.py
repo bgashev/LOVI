@@ -3473,7 +3473,7 @@ class Window(QWidget):
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
-        self.hue_timer.setInterval(30)
+        self.hue_timer.setInterval(16)
         self.hue_timer.timeout.connect(self.apply_hue)
         if not MAC:
             self.icon_row = IconRow(self.icon_tone)

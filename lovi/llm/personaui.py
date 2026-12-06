@@ -283,11 +283,11 @@ class Hero(QWidget):
             " min-height: 32px; padding: 0 16px; font-size: 12px; font-weight: 800; }"
             "QPushButton#way:hover { background: #1d1b18; color: #ffffff; }")
         self.pulse = QTimer(self)
-        self.pulse.setInterval(40)
+        self.pulse.setInterval(16)
         self.pulse.timeout.connect(self.beat)
 
     def beat(self):
-        self.phase = (self.phase + .018) % 1
+        self.phase = (self.phase + .0072) % 1
         self.update()
 
     def showEvent(self, event):
