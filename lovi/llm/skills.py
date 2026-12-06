@@ -587,7 +587,7 @@ PLACES = {
     "video": "Быстрая обрезка", "audio": "Обрезать звук", "analysis": "Анализ звука",
     "voice": "Удалить голос", "record": "Запись экрана", "upscale": "Увеличить изображение",
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
-    "disk": "LOVI Память", "metro": "Метроном", "split": "Разделить PDF", "join": "Соединить PDF",
+    "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном",
