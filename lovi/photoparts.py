@@ -197,14 +197,21 @@ class PhotoView(QWidget):
         self.pix = pix
         self.update()
 
+    def area(self):
+        """Где на виджете лежит фото (пусто, пока фото нет)."""
+        if self.pix.isNull():
+            return QRectF()
+        k = min(self.width() / self.pix.width(), self.height() / self.pix.height())
+        w, h = self.pix.width() * k, self.pix.height() * k
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
     def paintEvent(self, _):
         if self.pix.isNull():
             return
         p = painter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        k = min(self.width() / self.pix.width(), self.height() / self.pix.height())
-        w, h = self.pix.width() * k, self.pix.height() * k
-        area = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+        area = self.area()
+        w, h = area.width(), area.height()
         shape = QPainterPath()
         shape.addRoundedRect(area, 18, 18)
         p.setClipPath(shape)

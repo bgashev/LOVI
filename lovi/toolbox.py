@@ -17,6 +17,7 @@ from .brushview import Canvas
 from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
+from .genfill import GenFill
 from .parts import ActButton, font
 from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
 from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Section,
@@ -1647,7 +1648,8 @@ class PhotoEdit(Studio):
         self.build_onward(("cutout", "convert", "compress", "phone"))
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
-        self.erase_btn = button("✦  Стереть объект", "acc", self.open_eraser)
+        self.fill = GenFill(self)
+        self.erase_btn = button("✦  Заливка", "acc", self.fill.toggle)
         self.erase_btn.setParent(self)
         self.refresh()
 
@@ -1666,6 +1668,10 @@ class PhotoEdit(Studio):
         self.box.open("photo")
         if picture is None or index >= len(self.paths):
             return
+        self.swap_picture(index, picture)
+
+    def swap_picture(self, index, picture):
+        """Подменяем фото копией (без предмета, с заплаткой): остальные правки на месте."""
         if self.scratch is None:
             self.scratch = tempfile.TemporaryDirectory(prefix="lovi-erase-",
                                                        ignore_cleanup_errors=True)
@@ -1888,6 +1894,8 @@ class PhotoEdit(Studio):
         self.look.update(self.frames.get(path, {}))
         self.floor = self.token
         self.view.show_pix(pil_to_pixmap(self.small))
+        if getattr(self, "fill", None) is not None:
+            self.fill.reset()
         self.thumb = self.small.copy()
         self.thumb.thumbnail((128, 128))
         for tile in self.tiles:
@@ -1965,6 +1973,8 @@ class PhotoEdit(Studio):
             self.grain.blockSignals(False)
 
     def touched(self):
+        if self.fill.on and photo.framed(self.look):
+            self.fill.leave()
         self.menu.hide()
         self.fresh()
         self.sync()
@@ -2119,8 +2129,15 @@ class PhotoEdit(Studio):
                                      "padding: 0 20px;")
         self.erase_btn.ensurePolished()
         wide = self.erase_btn.sizeHint().width()
-        self.erase_btn.setGeometry(area.center().x() - wide // 2, area.bottom() - 52, wide, 44)
+        self.erase_btn.setText("✕  Закрыть" if self.fill.on else "✦  Заливка")
+        self.erase_btn.ensurePolished()
+        wide = self.erase_btn.sizeHint().width()
+        if self.fill.on:  # по центру живёт остров, кнопка уходит в угол
+            self.erase_btn.setGeometry(area.left() + 12, area.bottom() - 52, wide, 44)
+        else:
+            self.erase_btn.setGeometry(area.center().x() - wide // 2, area.bottom() - 52, wide, 44)
         self.erase_btn.raise_()
+        self.fill.arrange()
         middle = area.center().y() - 15
         self.prev.setGeometry(area.left() + 8, middle, 30, 30)
         self.next.setGeometry(area.right() - 37, middle, 30, 30)
