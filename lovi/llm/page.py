@@ -36,6 +36,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
+from . import pipecard, planner
 from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
 from .hints import Hint
 from .smooth import SmoothInput
@@ -605,6 +606,16 @@ class Message(QFrame):
                 # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
                                          made.pop("fresh", False)))
+            elif made["kind"] == "plan":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                if page is not None:
+                    page.plan_fresh(made)
+                self.card = pipecard.PlanCard(made, page)
+                if page is not None:
+                    page.plan_cards[id(made)] = self.card
+                box.addWidget(self.card)
             elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
                                           page.hear_tracks if page else None,
@@ -877,6 +888,7 @@ class LlmPage(FullPage):
         self.paths = []     # пути приложенных документов, в том же порядке
         self.loose = []     # файлы не для чтения: с ними работают инструменты
         self.task = None    # что делает инструмент прямо сейчас
+        self.plan_cards, self.plan_live = {}, None
         self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
         self.chat = self.fresh_chat()
         self.mode = "auto"
@@ -2370,6 +2382,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
                                      "«расшифруй кратко».")
             return
+        if question and not files and not document and not link and self.mode in ("auto", "text") \
+                and self.role in HANDS and planner.wants(question):
+            return self.plan_here(question)
         if question and not document and not link and self.mode in ("auto", "text") \
                 and self.role in HANDS:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
@@ -2655,6 +2670,232 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 if cancelled():
                     raise Cancelled()
             return outputs
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    # --- задача из нескольких этапов ---------------------------------------------------
+    def plan_fresh(self, made):
+        """Старый разговор: то, что шло или ждало правки, уже не идёт."""
+        if made is getattr(self, "plan_live", None):
+            return
+        if made["state"] in ("think", "edit"):
+            made["state"] = "cancel"
+        elif made["state"] == "run":
+            made.update(state="stop", error="Закрыли до конца")
+
+    def plan_has(self, kind):
+        if kind == "voice":
+            return bool(aloud.voice_key(self, ""))
+        if kind == "image":
+            return bool(self.picked.get("image") and self.models.path(self.picked["image"])) \
+                and not media.engine_problem()
+        return True
+
+    def plan_remember(self, made, said):
+        for message in reversed(self.chat["messages"]):
+            if message.get("media") is made:
+                message["content"] = said
+                break
+
+    def plan_here(self, question):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        path = self.models.path(self.model) if self.model else None
+        if not path:
+            self.status_line.setText("Сначала скачай модель для текста.")
+            return self.open_models("text")
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        made = {"kind": "plan", "state": "think", "title": planner.title_of(question),
+                "steps": [], "question": question}
+        self.plan_live = made
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": "(составляю план из нескольких этапов)"})
+        self.answer = self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.task = {"made": made, "began": time.monotonic(), "phone": False, "plan": "make"}
+        self.idle.stop()
+        server, system = self.server, planner.SYSTEM
+
+        def job(progress, cancelled):
+            server.await_warm(path, progress, cancelled)
+            server.start(path, progress, cancelled)
+            progress(1.0, "Составляю план")
+            text = server.chat([{"role": "system", "content": system},
+                                {"role": "user", "content": question}], False,
+                               lambda *_: None, cancelled, temperature=.2)[0]
+            if cancelled():
+                raise Cancelled()
+            return planner.parse(text, question)
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def plan_refresh(self, made):
+        card = self.plan_cards.get(id(made))
+        if card is not None and isValid(card):
+            card.refresh()
+
+    def plan_done(self, task, result, error, stopped):
+        made = task["made"]
+        if task["plan"] == "make":
+            if stopped:
+                made["state"] = "cancel"
+                self.plan_remember(made, "(план отменён)")
+            else:  # модель не ответила — берём план по словам, офлайн всё равно работает
+                plan = result or planner.quick(made["question"])
+                made.update(title=plan["title"], steps=plan["steps"], state="edit")
+                names = ", ".join(planner.TITLES[s["kind"]] for s in plan["steps"])
+                self.plan_remember(made, f"(составил план: {names}; жду правки и запуска)")
+            self.plan_refresh(made)
+            self.answer = None
+            self.save_chats()
+            self.sync()
+            return
+        seconds = time.monotonic() - made.get("began", time.monotonic())
+        made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
+        made["live"] = ""
+        made["text"] = made.get("text", "")[:3000]
+        if stopped:
+            made.update(state="stop", error="Остановил")
+        elif error:
+            made.update(state="fail", error=error)
+        else:
+            made.update(state="done", stage=len(made["steps"]), share=1.0,
+                        sum=f"Готово · файлов: {len(made['files'])}")
+            stats.track("tool.llm")
+        names = ", ".join(os.path.basename(p) for p in made.get("files", []))
+        self.plan_remember(made, {"done": f"(выполнил задачу по плану, получились файлы: {names})",
+                                  "stop": "(остановлено)"}.get(
+            made["state"], f"(задача не получилась: {error})"))
+        self.plan_refresh(made)
+        self.plan_live = None
+        self.save_chats()
+        self.show_history()
+        self.sync()
+
+    def plan_cancel(self, made):
+        made["state"] = "cancel"
+        self.plan_remember(made, "(план отменён)")
+        self.plan_refresh(made)
+        self.save_chats()
+
+    def plan_reopen(self, made):
+        if self.reply.running:
+            return
+        made.update(state="edit", error="")
+        self.plan_live = made
+        self.plan_refresh(made)
+
+    def plan_stop(self):
+        if self.reply.running:
+            self.reply.cancel()
+
+    def plan_go(self, made):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        steps = [dict(s) for s in made["steps"]]
+        if not steps:
+            return
+        made.update(state="run", stage=0, share=0.0, began=time.monotonic(), results=[],
+                    files=[], text="", live="", error="", sum="")
+        self.plan_live = made
+        self.task = {"made": made, "began": time.monotonic(), "phone": False, "plan": "run"}
+        self.idle.stop()
+        self.plan_refresh(made)
+        models, server, speed, shape = self.models, self.server, self.speech, self.shape
+        text_path, who, image_key = self.models.path(self.model), self.voice_no, self.picked.get("image")
+        folder = self.out_folder()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        question = made.get("question", "")
+        system = self.system_prompt() + "\n\nПиши только то, что просят, без вступлений, " \
+                                       "пояснений и вопросов в конце."
+        voice_key = aloud.voice_key(self, "")
+
+        holder = {}
+        stopped = lambda: holder["stop"]()
+
+        def progress(state):
+            return lambda share, caption="": state.update(share=max(0.0, min(1.0, share)))
+
+        def write(prompt, state):
+            server.await_warm(text_path, lambda *_: None, lambda: False)
+            server.start(text_path, lambda *_: None, lambda: False)
+            state["live"] = ""
+
+            def piece(_, part):
+                state["live"] += part
+            wish = prompt or question
+            if state["text"] and prompt:
+                wish = f"{prompt}\n\nЧто уже написано:\n{state['text']}"
+            done = server.chat([{"role": "system", "content": system},
+                                {"role": "user", "content": wish}], False, piece, stopped)[0]
+            done = re.sub(r"<think>.*?</think>", "", done, flags=re.S).strip()
+            if not done:
+                raise Failed("модель ничего не написала")
+            path = os.path.join(folder, f"текст-{stamp}.txt")
+            with open(path, "w", encoding="utf-8") as out:
+                out.write(done)
+            state["files"].append(path)
+            return done
+
+        def speak(prompt, state):
+            wanted = prompt or state["text"]
+            key = aloud.voice_key(self, wanted) or voice_key
+            if not key:
+                raise Failed("нет модели голоса")
+            server.cool()
+            path = os.path.join(folder, f"озвучка-{stamp}.wav")
+            media.speak_apart(models, key, wanted, speed, path, progress(state), stopped,
+                              sid=who)
+            return path
+
+        def draw(prompt, state):
+            wanted = prompt or state["text"][:300] or question
+            if media.forbidden(wanted):
+                raise Failed(media.FORBIDDEN)
+            if not image_key or not models.path(image_key):
+                raise Failed("нет модели картинок")
+            server.stop()
+            path = os.path.join(folder, f"обложка-{stamp}.png")
+            preview = os.path.join(folder, f".обложка-{stamp}-preview.png")
+            try:
+                media.make_picture(models, image_key, wanted, shape, path, preview,
+                                   progress(state), stopped)
+            finally:
+                if os.path.exists(preview):
+                    try:
+                        os.remove(preview)
+                    except OSError:
+                        pass
+            return path
+
+        def pack(_, state):
+            made_files = [p for p in state["files"] if os.path.isfile(p)]
+            if not made_files:
+                raise Failed("в архиве пока нечего")
+            result = skills.pack(made_files, {"format": "zip"},
+                                 lambda share, caption="": state.update(share=share),
+                                 stopped, {"folder": folder})
+            state["files"].append(result[0])
+            return result[0]
+
+        tools = {"text": write, "voice": speak, "image": draw, "pack": pack}
+
+        def job(progress_, cancelled):
+            holder["stop"] = cancelled
+            return planner.execute(steps, tools, made, cancelled)
 
         self.reply.start(job)
         self.save_chats()
@@ -3607,6 +3848,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def task_done(self, error, stopped, result=None):
         task, self.task = self.task, None
         made = task["made"]
+        if task.get("plan"):
+            self.plan_done(task, result, error, stopped)
+            return self.idle.start(IDLE * 1000)
         if task.get("words"):
             self.words_done(task, result, error, stopped)
             return self.idle.start(IDLE * 1000)
@@ -3771,6 +4015,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def reply_progress(self, share, caption):
+        if self.task and self.task.get("plan"):
+            if self.task["plan"] == "run":
+                self.task["made"]["share"] = share
+            return
         if self.task:
             if self.reply.running and self.answer and self.answer.plaque:
                 self.answer.plaque.title.setText(self.task["made"]["title"])
