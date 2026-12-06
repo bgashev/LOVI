@@ -72,7 +72,9 @@ class Sky(QWidget):
 
     def field(self):
         wide = min(self.width() - 60.0, 760.0)
-        return QRectF((self.width() - wide) / 2, self.height() - 190.0, wide, 150.0)
+        high = QFontMetricsF(self.face()).height() * 1.3
+        tall = min(10 * high + 54, self.height() - 60.0)  # вмещает 10 строк
+        return QRectF((self.width() - wide) / 2, self.height() - 40.0 - tall, wide, tall)
 
     def face(self):
         return font(21 if self.width() >= 560 else 18)
@@ -176,7 +178,8 @@ class Sky(QWidget):
             if shown <= 0:
                 continue
             seen, text = 1.0, word["text"][:shown]
-            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 6) / 52))
+            fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8) / 96))
+            blur = 1 - fade  # верхние строки растворяются в размытии
             at = word["at"]
             colour = mix(LIGHT[1], T["fg"], word["ink"])
             measure = QFontMetricsF(self.face())
@@ -186,15 +189,15 @@ class Sky(QWidget):
                 lift = ease(age)
                 x = at.x() + measure.horizontalAdvance(text[:index])
                 where = QPointF(x, at.y() + (1 - lift) * 4)
-                if age < 1 or word["ink"] < .98:
+                if age < 1 or word["ink"] < .98 or blur > .02:
                     halo = QColor(LIGHT[1])
-                    reach = 1.2 + (1 - lift) * 2.2
+                    reach = 1.2 + (1 - lift) * 2.2 + blur * 4
                     for dx, dy in ((-reach, 0), (reach, 0), (0, -reach), (0, reach)):
-                        halo.setAlphaF((.16 * (1 - word["ink"]) + .22 * (1 - lift)) * fade)
+                        halo.setAlphaF((.16 * (1 - word["ink"]) + .22 * (1 - lift)) * fade + .1 * blur * (1 - blur))
                         p.setPen(halo)
                         p.drawText(where + QPointF(dx, dy), char)
                 ink = QColor(colour)
-                ink.setAlphaF(lift * fade * (.8 + .2 * word["ink"]))
+                ink.setAlphaF(lift * (fade ** 1.6) * (.8 + .2 * word["ink"]))
                 p.setPen(ink)
                 p.drawText(where, char)
         if int(now * 2) % 2 == 0 or self.level > .05:
