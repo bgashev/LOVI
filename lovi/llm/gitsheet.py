@@ -315,3 +315,59 @@ class GitSheet(Panel):
         self.dismiss()
         if problem:
             self.host.page.box.say(problem)
+
+
+class WriteSheet(Panel):
+    """Свой навык текстом: название и правила; тот же лист правит уже написанный."""
+
+    def __init__(self, host, wizard):
+        super().__init__(host)
+        self.wizard, self.old, self.name, self.text, self.note = wizard, "", "", "", ""
+
+    def show_for(self, old=""):
+        self.old, self.note = old, ""
+        item = self.wizard.item
+        self.name = old.rsplit(".", 1)[0].replace("-", " ") if old else ""
+        self.text = self.host.book.skill_text(item, old) if old else ""
+        self.open()
+        self.build()
+
+    def closed(self):
+        self.wizard.build()
+
+    def build(self):
+        from PySide6.QtWidgets import QPlainTextEdit
+        column = self.fresh()
+        self.title.setText("Правка навыка" if self.old else "Свой навык")
+        column.addWidget(label("НАЗВАНИЕ"))
+        name = QLineEdit(self.name)
+        name.setObjectName("field")
+        name.setMaxLength(40)
+        name.setPlaceholderText("Например: Радиоролик 30 секунд")
+        name.textChanged.connect(lambda text: setattr(self, "name", text))
+        column.addWidget(name)
+        column.addWidget(label("ЧТО ПЕРСОНА ДОЛЖНА ДЕЛАТЬ"))
+        area = QPlainTextEdit(self.text)
+        area.setObjectName("field")
+        area.setPlaceholderText("Пиши как инструкцию: «Когда просят ролик, сначала уточни...»\n"
+                                "Шаги, формат ответа, чего избегать.")
+        area.setFixedHeight(280)
+        area.setTabChangesFocus(True)
+        area.textChanged.connect(lambda: setattr(self, "text", area.toPlainText()))
+        column.addWidget(area)
+        column.addWidget(label("Навык хранится на этом компьютере обычным текстом. Его можно "
+                               "будет поправить здесь же.", "hint", True))
+        if self.note:
+            column.addWidget(label(self.note, "hint", True))
+        column.addStretch()
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Отмена", "soft", self.dismiss))
+        self.foot.addWidget(lens.capsule("Сохранить", "go", self.save))
+
+    def save(self):
+        try:
+            self.host.book.write(self.wizard.item, self.name, self.text, self.old)
+        except (ValueError, OSError) as problem:
+            self.note = str(problem)
+            return self.build()
+        self.dismiss()

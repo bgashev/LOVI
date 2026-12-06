@@ -946,9 +946,10 @@ class Halo(QWidget):
 class GitButton(QAbstractButton):
     """Тёмная кнопка «Из GitHub» рядом с зоной для файлов."""
 
-    def __init__(self, slot):
+    def __init__(self, slot, text="Из GitHub", icon="link"):
         super().__init__()
-        self.setFixedSize(132, 58)
+        self.text_, self.icon = text, icon
+        self.setFixedSize(132 if icon == "link" else 120, 58)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Найти навыки на GitHub")
         self.hover = False
@@ -970,10 +971,10 @@ class GitButton(QAbstractButton):
         p.setBrush(QColor(T["fg"]))
         p.drawRoundedRect(box, 18, 18)
         ink = QColor(T["bg"])
-        lens.draw(p, "link", QPointF(box.left() + 30, box.center().y()), 20, ink, 1.8)
+        lens.draw(p, self.icon, QPointF(box.left() + 30, box.center().y()), 20, ink, 1.8)
         p.setPen(ink)
         p.setFont(font(13))
-        p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, "Из GitHub")
+        p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text_)
         p.end()
 
 
@@ -1356,7 +1357,9 @@ class Wizard(Panel):
             toggle = Toggle(skill["on"], lambda s=skill: self.toggle_skill(s))
             kb = max(1, skill.get("size", 0) // 1024)
             note = skill.get("src") or f"Свой файл · {kb} КБ"
-            column.addWidget(tile("file", skill["name"], note, toggle,
+            edit = [lens.Round("pencil", "Править навык", lambda s=skill: self.write(s["name"]), 30)] \
+                if skill.get("own") else []
+            column.addWidget(tile("file", skill["name"], note, toggle, *edit,
                                   lens.Round("close", "Убрать навык",
                                              lambda s=skill: self.drop_skill(s), 30),
                                   hot=skill["on"]))
@@ -1370,6 +1373,7 @@ class Wizard(Panel):
         attach.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         drop.addWidget(attach, 1)
         drop.addWidget(GitButton(self.git))
+        drop.addWidget(GitButton(self.write, "Написать", "pencil"))
         column.addLayout(drop)
         column.addSpacing(8)
         column.addLayout(head("think", "Помнит только эта персона", "Факты, которые она запомнила о тебе."))
@@ -1379,6 +1383,12 @@ class Wizard(Panel):
         for fact in item["facts"]:
             column.addWidget(tile("", fact["text"], "",
                                   lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30)))
+
+    def write(self, old=""):
+        from .gitsheet import WriteSheet
+        if getattr(self, "writes", None) is None:
+            self.writes = WriteSheet(self.host, self)
+        self.writes.show_for(old if isinstance(old, str) else "")
 
     def git(self):
         from .gitsheet import GitSheet

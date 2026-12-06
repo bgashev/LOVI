@@ -94,6 +94,29 @@ class Book:
         item["skills"].append({"name": name, "on": True, "size": len(data)})
         self.save()
 
+    def write(self, item, name, text, old=""):
+        """Навык, написанный руками: новый или правка старого (old — прежнее имя)."""
+        stem = "".join(c if c.isalnum() or c in " -_" else "" for c in name).strip()[:40]
+        if not stem:
+            raise ValueError("дай навыку название")
+        if not text.strip():
+            raise ValueError("навык пустой: напиши, что персона должна делать")
+        data = text.strip()[:SKILL_LIMIT * 20].encode("utf-8")
+        if len(data) > 200_000:
+            raise ValueError("текст слишком длинный")
+        file = stem.replace(" ", "-") + ".md"
+        if file != old and any(s["name"] == file for s in item["skills"]):
+            raise ValueError("навык с таким названием уже есть")
+        place = folder() / item["id"]
+        place.mkdir(parents=True, exist_ok=True)
+        (place / file).write_bytes(data)
+        on = next((s["on"] for s in item["skills"] if s["name"] == old), True)
+        if old and old != file:
+            self.detach(item, old)
+        item["skills"] = [s for s in item["skills"] if s["name"] != file]
+        item["skills"].append({"name": file, "on": on, "size": len(data), "own": True})
+        self.save()
+
     def detach(self, item, name):
         item["skills"] = [s for s in item["skills"] if s["name"] != name]
         try:
