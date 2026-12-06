@@ -91,5 +91,48 @@ class Crop(unittest.TestCase):
         self.assertGreater(corner.blue(), corner.red())  # кадр всегда заполнен картинкой
 
 
+class CodeTyping(unittest.TestCase):
+    """Клетки кода принимают набор, стирание и вставку."""
+
+    def test_type_erase_paste(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from lovi.account.codeboxes import CodeBoxes
+        app = QApplication.instance() or QApplication([])
+        boxes = CodeBoxes()
+        QTest.keyClicks(boxes, "123")
+        QTest.keyClick(boxes, Qt.Key_Backspace)
+        self.assertEqual(boxes.code, "12")
+        app.clipboard().setText("код: 654 321")
+        QTest.keyClick(boxes, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(boxes.code, "654321")
+
+
+class GateSteps(unittest.TestCase):
+    """Вход по одному вопросу: шаг не пускает дальше с ошибкой."""
+
+    def test_steps_and_consent(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QWidget
+        from lovi.account.gate import PassGate
+        app = QApplication.instance() or QApplication([])
+        host = QWidget()
+        host.resize(936, 640)
+        gate = PassGate(host, "reg")
+        self.assertEqual(gate.problem(), "Напиши, как тебя зовут.")
+        gate.values.update(name="Влад", email="a@b.kz")
+        gate.submit()
+        app.processEvents()
+        gate.submit()
+        app.processEvents()
+        self.assertEqual(list(gate.fields), ["pass"])
+        gate.values["pass"] = "12345678"
+        self.assertIn("оферту", gate.problem())
+        gate.agreed = True
+        self.assertEqual(gate.problem(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

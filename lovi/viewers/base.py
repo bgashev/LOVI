@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QV
 
 from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
-from ..typeface import DISPLAY
+from ..typeface import DISPLAY, LOGO
 from ..widgets import T, button, label, round_menu
 from . import KINDS, TITLES, kind_of
 
@@ -64,7 +64,9 @@ class ViewerWindow(QWidget):
         row = QHBoxLayout(self.header)
         row.setContentsMargins(16, 6, 100, 6)
         row.setSpacing(4)
-        mark = label(f"LOVI {TITLES[self.kind]}")
+        mark = label("")
+        mark.setTextFormat(Qt.RichText)  # «LOVI» — фирменным шрифтом
+        mark.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> {TITLES[self.kind]}")
         mark.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 13px; font-weight: 800;")
         tag = label("BETA", "accent")
         self.name = label("", "muted")

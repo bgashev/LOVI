@@ -8,7 +8,7 @@ from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImag
 from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
 
 from .parts import font
-from .typeface import DISPLAY
+from .typeface import DISPLAY, logo
 from .widgets import T, animate
 
 # значки в клетке 24×24
@@ -104,6 +104,23 @@ def heading(size):
     face.setFamily(DISPLAY)
     face.setWeight(QFont.ExtraBold)
     return face
+
+
+def draw_name(p, rect, name, size):
+    """Название раздела; слово «LOVI» в нём — логотипным шрифтом. Возвращает ширину."""
+    first, rest = ("LOVI", name[4:]) if name.startswith("LOVI ") else ("", name)
+    if name == "LOVI AI":  # цельный знак
+        first, rest = name, ""
+    x = rect.x()
+    for part, face in ((first, logo(size, QFont.ExtraBold)), (rest, heading(size))):
+        if not part:
+            continue
+        p.setFont(face)
+        room = max(0.0, rect.right() - x)
+        shown = p.fontMetrics().elidedText(part, Qt.ElideRight, int(room))
+        p.drawText(QRectF(x, rect.y(), room, rect.height()), Qt.AlignLeft | Qt.AlignVCenter, shown)
+        x += p.fontMetrics().horizontalAdvance(shown)
+    return x - rect.x()
 
 
 def painter(widget):

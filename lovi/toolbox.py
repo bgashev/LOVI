@@ -23,7 +23,7 @@ from .photoparts import (Capsule, FilterTile, Onward, PhotoView, Renderer, Secti
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
 from .spark import SparkCard, SparkWindow
-from .toolparts import (beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (draw_name, beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .voiceparts import Track
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
@@ -450,12 +450,10 @@ class Page(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setFont(heading(20))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28),
-                   Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        named = draw_name(p, QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28), self.title, 20)
         if self.badge:
-            beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(self.title) + 10, TOP + 19)
+            beta(p, SIDE + 42 + named + 10, TOP + 19)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()

@@ -102,8 +102,17 @@ class SmoothInput(QPlainTextEdit):
         idle = (time.monotonic() if now is None else now) - self.touched - REST
         return 1.0 if idle <= 0 else .58 + .42 * math.cos(idle * math.pi * 1.7)
 
+    hint = None  # живая подсказка (hints.Hint); есть только там, где её поставили
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.hint:
+            self.hint.show()
+
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.hint:
+            self.hint.paint()
         if not self.hasFocus() or self.isReadOnly():
             return
         spot = self.spot or self.goal()
@@ -127,6 +136,8 @@ class SmoothInput(QPlainTextEdit):
 
     def hideEvent(self, event):
         self.clock.stop()
+        if self.hint:
+            self.hint.hide()
         self.fading = []
         self.setExtraSelections([])
         super().hideEvent(event)

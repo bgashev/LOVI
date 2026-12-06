@@ -37,6 +37,7 @@ from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
 from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
+from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -79,10 +80,6 @@ FIT = {"ok": "На этом компьютере пойдёт легко", "tigh
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
          ("voice", "Голос"), ("music", "Музыка"))
-HINTS = {"auto": "Спроси или напиши: «Нарисуй…», «Озвучь…»",
-         "text": "Спроси что-нибудь", "image": "Опиши картинку", "video": "Опиши ролик на пару секунд",
-         "voice": "Текст для озвучки",
-         "music": "Жанр, настроение, инструменты. Слова песни — после строки «Слова:»"}
 ASKS = (
     # «напиши песню» — это про текст, поэтому сюда не входит
     ("music", r"((сгенерируй|создай|сделай) (песню|трек|музыку|мелодию|бит|джингл|минус(овку)?)|"
@@ -787,6 +784,7 @@ class LlmPage(FullPage):
         top.setSpacing(8)
         self.attach_btn = lens.Round("plus", "Приложить файл: текст читаю, с остальными работаю инструментами", self.browse)
         self.input = SmoothInput()
+        self.input.hint = Hint(self.input)
         self.input.setObjectName("ask")
         self.input.setFixedHeight(44)
         self.input.installEventFilter(self)
@@ -1272,7 +1270,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.speech_btn.setText(f"Темп ×{self.speech:g}")
         self.length_btn.setVisible(self.mode == "music")
         self.length_btn.setText(f"Длина {length_text(self.seconds)}")
-        self.input.setPlaceholderText(HINTS[self.mode])
+        self.input.hint.set_mode(self.mode)
         self.role_btn.setVisible(self.mode in ("auto", "text"))
         self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]))
         self.think_btn.set(on=self.think)

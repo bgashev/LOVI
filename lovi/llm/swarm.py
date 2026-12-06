@@ -52,13 +52,13 @@ class Cloud:
         w = self.weight
         self.spin += passed * (.45 * w["idle"] + .6 * w["hear"] + 1.5 * w["think"] + .01)
 
-    def paint(self, p, centre, radius, size=1.0):
+    def spots(self, radius):
+        """Где сейчас каждая искра относительно центра: (номер цвета, x, y, близость 0…1)."""
         t, spin, w = time.monotonic(), self.spin, self.weight
         scale = radius / SPHERE
         calm, think = w["idle"] + w["hear"], w["think"]
         total = (calm + think) or 1.0
         loud = w["hear"] * max(0.0, .35 + .25 * math.sin(t * 7.3) * math.sin(t * 2.1))
-        bins = {}
         for x0, y0, z0, u, r, q in self.sparks:
             x, y, z = turn(x0, y0, z0, .35, spin * .7)
             wave = SPHERE * (1 + loud * .3 * math.sin(y0 * 9 - t * 12)
@@ -74,16 +74,36 @@ class Cloud:
                 z = (z * calm + oz * think) / total
             near = 360 / (360 - z)
             depth = min(1.0, max(0.0, (z + 130) / 260))
-            key = (0 if r < .5 else 1 if r < .8 else 2, int(depth * 4.99))
-            bins.setdefault(key, []).append(QPointF(centre.x() + x * near * scale,
-                                                    centre.y() + y * near * scale))
-        colours = (QColor(T["ac"]), QColor("#8d2a52"), QColor("#ff8c5a"))
+            yield 0 if r < .5 else 1 if r < .8 else 2, x * near * scale, y * near * scale, depth
+
+    def paint(self, p, centre, radius, size=1.0):
+        bins = {}
+        for kind, x, y, depth in self.spots(radius):
+            bins.setdefault((kind, int(depth * 4.99)), []).append(
+                QPointF(centre.x() + x, centre.y() + y))
+        colours = spark_colours()
         for (kind, level), points in sorted(bins.items(), key=lambda item: item[0][1]):
             depth = (level + .5) / 5
             colour = QColor(colours[kind])
             colour.setAlphaF(.25 + .75 * depth)
             p.setPen(QPen(colour, (2 + depth * 3.2) * size, Qt.SolidLine, Qt.RoundCap))
             p.drawPoints(QPolygonF(points))
+
+
+def spark_colours():
+    return QColor(T["ac"]), QColor("#8d2a52"), QColor("#ff8c5a")
+
+
+def paint_halo(p, centre, radius):
+    halo = QRadialGradient(centre, radius)
+    near, far = QColor(T["ac"]), QColor(T["ac"])
+    near.setAlphaF(.2)
+    far.setAlphaF(0)
+    halo.setColorAt(0, near)
+    halo.setColorAt(1, far)
+    p.setPen(Qt.NoPen)
+    p.setBrush(halo)
+    p.drawEllipse(centre, radius, radius)
 
 
 class Swarm(QWidget):
@@ -94,6 +114,7 @@ class Swarm(QWidget):
     def __init__(self, mood=None, kind=None, zoom=1.0):
         super().__init__()
         self.zoom = zoom
+        self.ghost = False
         self.mood = mood or (lambda: "idle")
         self.kind = kind or (lambda: "swarm")
         self.setFixedSize(round(240 * zoom), round(210 * zoom))
@@ -119,15 +140,9 @@ class Swarm(QWidget):
         p.scale(self.zoom, self.zoom)
         centre = QPointF(120, 105)
         radius = 72.0
-        halo = QRadialGradient(centre, 104)
-        near, far = QColor(T["ac"]), QColor(T["ac"])
-        near.setAlphaF(.2)
-        far.setAlphaF(0)
-        halo.setColorAt(0, near)
-        halo.setColorAt(1, far)
-        p.setPen(Qt.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(centre, 104, 104)
+        if self.ghost:  # рой ещё летит с экрана входа
+            return p.end()
+        paint_halo(p, centre, 104.0)
         from . import orbs
         kind = self.kind()
         if kind in orbs.DRAW:

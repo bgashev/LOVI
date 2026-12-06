@@ -203,7 +203,7 @@ def _layout(xml, options):
 
 
 def _font(size, bold=False, italic=False, display=False):
-    font = QFont("LOVI Display" if display else "LOVI Text")
+    font = QFont("LOVI Head" if display else "LOVI Text")
     font.setPixelSize(max(1, int(round(size * 10))))   # крупно и уменьшаем: точные дроби кегля
     font.setBold(bold)
     font.setItalic(italic)

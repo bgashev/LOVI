@@ -9,7 +9,7 @@ button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;bo
 input[type=text],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;outline:0;resize:none}input:focus,textarea:focus{border-color:var(--ac)}
 input[type=range]{width:100%;accent-color:var(--ac)}
 
-header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 22px;height:66px}header b{font:700 17px Unbounded,sans-serif}header em{font:700 10px Unbounded;font-style:normal;background:var(--ac);color:var(--bg);border-radius:99px;padding:3px 8px;margin-left:8px;vertical-align:2px}.dots{justify-self:end;display:flex;gap:10px}.dots i{width:19px;height:19px;border-radius:50%;background:var(--c2)}.dots i:last-child{background:var(--ac)}
+header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px 22px;height:66px}header b{font:700 17px Unbounded,sans-serif}header em{font:700 10px Geologica;font-style:normal;background:var(--ac);color:var(--bg);border-radius:99px;padding:3px 8px;margin-left:8px;vertical-align:2px}.dots{justify-self:end;display:flex;gap:10px}.dots i{width:19px;height:19px;border-radius:50%;background:var(--c2)}.dots i:last-child{background:var(--ac)}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;background:var(--bg);border-radius:14px;padding:3px}.seg button{background:none;border-radius:11px;padding:7px 8px;color:var(--mu);white-space:nowrap}.seg button.on{background:var(--tx);color:var(--bg);font-weight:600}header .seg{background:var(--card);width:300px}
 #body{flex:1;min-height:0;padding:0 18px 18px;display:grid;grid-template-columns:272px 1fr 328px;gap:14px}
 .box{background:var(--card);border-radius:22px;padding:16px;min-height:0;overflow:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:9px}
@@ -117,7 +117,7 @@ const goal=last.res.length?score():0,k=1-Math.exp(-dt*3.6);shown+=(goal-shown)*k
 const lt=V('light')=='1',to=goal>=70?(lt?[28,150,120]:[126,224,200]):goal>=50?(lt?[190,128,20]:[247,198,124]):(lt?[205,60,40]:[255,128,118]);hue=hue.map((v,i)=>v+(to[i]-v)*(1-Math.exp(-dt*4)));
 const W=c.clientWidth,H=c.clientHeight,r=devicePixelRatio||1;if(c.width!=Math.round(W*r)){c.width=Math.round(W*r);c.height=Math.round(H*r)}const x=c.getContext('2d');x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,W,H);
 const t=now/1000,C=a=>`rgba(${hue.map(Math.round)},${a})`,label=!last.res.length?'Проверяю':goal>=90?'Читается отлично':goal>=70?'Читается хорошо':goal>=50?'Рискованно':'Читается плохо';
-x.textBaseline='middle';x.textAlign='left';x.font='600 12px Onest,sans-serif';x.fillStyle=V('mu');x.fillText(label,2,10);x.textAlign='right';x.font='700 14px Unbounded,sans-serif';x.fillStyle=C(1);x.fillText(Math.round(shown)+'%',W-2,10);
+x.textBaseline='middle';x.textAlign='left';x.font='600 12px Onest,sans-serif';x.fillStyle=V('mu');x.fillText(label,2,10);x.textAlign='right';x.font='700 14px Geologica,sans-serif';x.fillStyle=C(1);x.fillText(Math.round(shown)+'%',W-2,10);
 const N=30,step=W/N;for(let i=0;i<N;i++){const lit=Math.max(0,Math.min(1,shown/100*N-i)),w=Math.pow(Math.max(0,Math.sin(t*2.6-i*.28)),8),h=13+lit*(4+w*7);x.beginPath();x.roundRect(i*step+1.5,H-13-h/2,step-3.6,h,3);x.fillStyle=V('c2');x.fill();if(lit){x.fillStyle=C(lit*(.7+w*.3));x.fill()}}}
 requestAnimationFrame(frame);
 let pop=null,timer,run=0,last={n:29,res:[],warn:[]};
