@@ -31,6 +31,7 @@ class Sky(QWidget):
         self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
         self.words = []
+        self.lines = 0
         self.level = self.shown = self.volume = 0.0
         self.leaving = False
         self.note = ""
@@ -94,6 +95,7 @@ class Sky(QWidget):
             line.append((word, long))
         if line:
             lines.append(line)
+        self.lines = len(lines)
         base = box.bottom() - 30  # последняя строка внизу, прежние уходят вверх
         for row, line in enumerate(lines):
             x = box.left() + 28
@@ -173,7 +175,11 @@ class Sky(QWidget):
         # слова; верхние строки гаснут
         p.setClipRect(box.adjusted(2, 2, -2, -2))
         p.setFont(self.face())
-        reach_zone = QFontMetricsF(self.face()).height() * 1.3 * 3
+        line = QFontMetricsF(self.face()).height() * 1.3
+        reach_zone = line * 3
+        # тают только когда текст не помещается: до (вместимость - 2) строк всё чёткое
+        capacity = (box.height() - 54) / line
+        strength = max(0.0, min(1.0, self.lines - (capacity - 2)))
         for word in self.words:
             shown = int(word["typed"])
             if shown <= 0:
@@ -181,6 +187,7 @@ class Sky(QWidget):
             seen, text = 1.0, word["text"][:shown]
             # 13 строк чёткие, 14-я и 15-я уходят в размытие, дальше тают
             fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 8) / reach_zone))
+            fade = 1 - strength * (1 - fade)
             blur = 1 - fade  # верхние строки растворяются в размытии
             at = word["at"]
             colour = mix(LIGHT[1], T["fg"], word["ink"])
