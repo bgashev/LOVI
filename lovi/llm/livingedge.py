@@ -271,5 +271,4 @@ class LivingEdge(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         rect = QRectF(SIDE, TOP, self.dock.width(), self.dock.height())
-        self.beam(p, rect.adjusted(.5, .5, -.5, -.5), self.dock.radius)
         self.label(p)
