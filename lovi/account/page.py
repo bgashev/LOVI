@@ -1,7 +1,7 @@
 """Раздел «LOVI ID» в настройках: пропуск с аватаркой, имя, почта, пароль, выход."""
 from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QFont, QColor, QPainter, QPen
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import typeface
 from ..widgets import T, label
@@ -10,7 +10,50 @@ from .codeboxes import CodeBoxes
 from .crop import CropVeil, load
 from .gate import EMAIL
 
-WIDTH = 420
+WIDTH = 560
+
+
+class StatTile(QWidget):
+    """Плитка с числом: сколько чатов, фактов в памяти и так далее."""
+
+    def __init__(self, value, caption):
+        super().__init__()
+        self.value, self.caption = str(value), caption
+        self.setFixedHeight(74)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 20, 20)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(typeface.display(22, QFont.Black))
+        p.drawText(QRectF(16, 10, box.width() - 24, 34), Qt.AlignVCenter | Qt.AlignLeft, self.value)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(typeface.display(11, QFont.Bold))
+        p.drawText(QRectF(16, 44, box.width() - 24, 20), Qt.AlignVCenter | Qt.AlignLeft,
+                   p.fontMetrics().elidedText(self.caption, Qt.ElideRight, int(box.width() - 28)))
+
+
+def ai_numbers():
+    """Что LOVI AI знает на этом компьютере: чаты, сообщения, факты памяти."""
+    from .. import store as appstore
+    chats = [c for c in appstore._read("llm_chats.json", []) if isinstance(c, dict) and c.get("messages")]
+    memory = appstore._read("llm_memory.json", {})
+    items = [i for i in memory.get("items", []) if isinstance(i, dict) and i.get("text")]
+    return {"chats": len(chats), "messages": sum(len(c["messages"]) for c in chats),
+            "facts": len(items), "auto": bool(memory.get("auto", True)), "smart": bool(memory.get("smart", True))}
+
+
+def set_memory_flag(name, value, live=None):
+    """Тумблеры памяти: если LOVI AI открыта, меняем её живую память, иначе файл."""
+    from ..llm import persona
+    memory = live if live is not None else persona.Memory()
+    setattr(memory, name, bool(value))
+    memory.save()
 
 
 class IdCard(QWidget):
@@ -33,7 +76,7 @@ class IdCard(QWidget):
         self.turn.setEndValue(360.0)
         self.turn.setLoopCount(-1)
         self.turn.valueChanged.connect(lambda _: self.update())
-        self.setFixedHeight(104)
+        self.setFixedHeight(112)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Загрузить фото")
 
@@ -112,11 +155,15 @@ class IdCard(QWidget):
 class AccountPage(QWidget):
     sign_in = Signal()   # открыть окно входа
     left = Signal()      # вышли или удалили аккаунт
+    open_memory = Signal()   # показать «Память» в LOVI AI
+    open_models = Signal()   # перейти к списку моделей
+    live_memory = None       # функция: живая память открытой LOVI AI или None
+    models_size = None       # функция: строка вроде «13,8 ГБ»
 
     def __init__(self):
         super().__init__()
         self.setFixedWidth(WIDTH)
-        self.setFixedHeight(380)
+        self.setFixedHeight(620)
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.body, self.flow, self.busy = None, "", False
@@ -158,6 +205,7 @@ class AccountPage(QWidget):
         self.state.setWordWrap(True)
         box.addWidget(self.state)
         box.addStretch()
+        self.setFixedHeight(max(380, box.sizeHint().height() + 12))
 
     def _row(self, box, *items):
         row = QHBoxLayout()
@@ -178,7 +226,30 @@ class AccountPage(QWidget):
         self.fields[key] = item
         return item
 
+    def _section(self, box, title, gap=10):
+        box.addSpacing(gap)
+        caption = label(title, "muted")
+        caption.setStyleSheet(f"font-size: 11px; font-weight: 800; letter-spacing: 1px; color: {T['mu']};"
+                              " background: transparent;")
+        box.addWidget(caption)
+
+    def _line(self, box, title, value, button_text, slot):
+        """Строка «что · значение · кнопка» для почты и пароля."""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        column.addWidget(label(title, "plain"))
+        column.addWidget(label(value, "muted"))
+        row.addLayout(column)
+        row.addStretch()
+        row.addWidget(self._glass(button_text, slot))
+        box.addWidget(holder)
+
     def _main(self, box, who):
+        from ..prefs.kit import SwitchRow
         self.card = IdCard()
         now = face.picture()
         self.card.show_who(who.get("name") or "", who.get("email") or "", now, self.shown)
@@ -188,13 +259,36 @@ class AccountPage(QWidget):
         drop = self._glass("Удалить фото", lambda: self.picture(None))
         self._row(box, self._glass("Загрузить фото", self.pick), drop, None)
         drop.setVisible(face.picture() is not None)  # только после вставки: без родителя это было бы окно
+        self._section(box, "ПРОФИЛЬ")
         name = face.field("Имя", False, 60)
         name.setText(who.get("name") or "")
         name.returnPressed.connect(self.save_name)
         self.fields["name"] = name
         self._row(box, name, self._glass("Сохранить", self.save_name))
-        self._row(box, self._glass("Сменить почту", lambda: self.go("email")),
-                  self._glass("Сменить пароль", self.start_password), None)
+        self._section(box, "ВХОД И ЗАЩИТА")
+        self._line(box, "Почта", who.get("email") or "", "Сменить", lambda: self.go("email"))
+        self._line(box, "Пароль", "Код придёт на почту", "Сменить", self.start_password)
+        self._section(box, "LOVI AI")
+        data = ai_numbers()
+        size = self.models_size() if callable(self.models_size) else ""
+        tiles = QHBoxLayout()
+        tiles.setSpacing(8)
+        for value, caption in ((data["chats"], "чатов"), (data["messages"], "сообщений"),
+                               (data["facts"], "фактов в памяти"), (size or "—", "модели на диске")):
+            tiles.addWidget(StatTile(value, caption))
+        box.addLayout(tiles)
+        live = self.live_memory() if callable(self.live_memory) else None
+        auto = SwitchRow("memory", "Запоминать из разговоров", "LOVI AI сама сохраняет важное о тебе",
+                         data["auto"], top=False)
+        smart = SwitchRow("brain", "Умная память", "Подбирать факты под вопрос, а не читать всё подряд",
+                          data["smart"])
+        auto.toggled.connect(lambda on: set_memory_flag("auto", on, live))
+        smart.toggled.connect(lambda on: set_memory_flag("smart", on, live))
+        box.addWidget(auto)
+        box.addWidget(smart)
+        self._row(box, self._glass("Открыть память", self.open_memory.emit),
+                  self._glass("Модели", self.open_models.emit), None)
+        box.addSpacing(6)
         self._row(box, face.link("Выйти из аккаунта", self.sign_out),
                   face.link("Удалить аккаунт", lambda: self.go("delete")), None)
 

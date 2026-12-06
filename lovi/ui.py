@@ -3460,6 +3460,17 @@ class Window(QWidget):
             return holder
 
         sheet = self.sheet
+        page = sheet.add_page("LOVI ID")   # первым: это человек, а не настройка
+        self.id_page = AccountPage()
+        self.id_page.sign_in.connect(lambda: self.show_gate("login"))
+        self.id_page.left.connect(self.account_left)
+        self.id_page.open_memory.connect(self.open_ai_memory)
+        self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
+        self.id_page.live_memory = lambda: getattr(getattr(getattr(self.llm_page(), "persona", None),
+                                                           "memory", None), "save", None) and self.llm_page().persona.memory
+        self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
+        page.addWidget(self.id_page)
+
         page = sheet.add_page("Тема")
         self.theme_pick = prefs.ThemeTiles(self.settings["theme"])
         self.theme_pick.changed.connect(self.set_theme)
@@ -3511,12 +3522,6 @@ class Window(QWidget):
             button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
         self.disk_label = label("", "muted")
         page.addWidget(prefs.Row("disk", "Свободно на диске", None, self.disk_label))
-
-        page = sheet.add_page("LOVI ID")
-        self.id_page = AccountPage()
-        self.id_page.sign_in.connect(lambda: self.show_gate("login"))
-        self.id_page.left.connect(self.account_left)
-        page.addWidget(self.id_page)
 
         page = sheet.add_page("Трей")
         self.tray_switch = prefs.SwitchRow(
@@ -3592,6 +3597,14 @@ class Window(QWidget):
         sheet.set_status("AI Модели", self.models_page.status)
         sheet.set_status("Система", lambda: "v" + __version__)
         sheet.resize(self.size())
+
+    def open_ai_memory(self):
+        """Из LOVI ID: закрыть настройки и показать «Память» в LOVI AI."""
+        self.sheet.set_open(False)
+        self.open_target("llm")
+        page = self.llm_page()
+        if page is not None and getattr(page, "persona", None) is not None:
+            page.persona.show_memory()
 
     # --- настройки: папки и модели ----------------------------------------
     def llm_folder(self):
