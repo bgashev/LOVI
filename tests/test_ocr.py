@@ -45,3 +45,12 @@ def test_bass_root_rewards_sounding_root():
     g = next(i for i, c in enumerate(harmony.CHORDS) if c[0] == 7)
     f = next(i for i, c in enumerate(harmony.CHORDS) if c[0] == 5)
     assert table[0, g] > table[0, f] == 0
+
+
+def test_crosscheck_marks_chord_that_notes_contradict():
+    from lovi.analysis import crosscheck, engine
+    good = engine.mark("chord", 0, 2, "C")
+    bad = engine.mark("chord", 2, 4, "C")
+    notes = [[0, 2, 60, 1], [0, 2, 64, 1], [2, 4, 61, 1], [2, 4, 66, 1]]   # до-ми, потом до#-фа#
+    assert crosscheck.check([good, bad], notes) == 1
+    assert good["st"] == "sure" and bad["st"] == "doubt" and bad["why"]

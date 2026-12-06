@@ -11,7 +11,7 @@ import struct
 import numpy as np
 
 from .. import toolwork, voice
-from ..analysis import backing, beatnet, chordnet, dsp, engine, model, pianonet, transcribe
+from ..analysis import backing, beatnet, chordnet, crosscheck, dsp, engine, model, pianonet, transcribe
 from ..analysis.score import arrange, harmony, piano
 
 MEDIA = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".mp4", ".mkv",
@@ -203,6 +203,12 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
             model.save(model.session(home, path), result)
     if cancelled():
         raise toolwork.Cancelled()
+    if ears and result.get(transcribe.slot(pick["net"])):
+        heard = result[transcribe.slot(pick["net"])]
+        try:
+            crosscheck.check(result["chords"], heard.get("back", []))
+        except (KeyError, TypeError, ValueError):
+            pass   # сверка — подсказка: сбой её не должен ронять разбор
     result = transpose(result, pick["shift"])
     score = None
     if pick["task"] in ("notes", "all", "midi"):
