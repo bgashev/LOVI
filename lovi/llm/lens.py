@@ -62,7 +62,7 @@ def slab(p, rect, radius, fill=None):
         p.drawRoundedRect(box, radius, radius)
         shine = QLinearGradient(box.topLeft(), QPointF(box.left() + box.width() * .55,
                                                        box.top() + box.height() * 1.1))
-        shine.setColorAt(0, QColor(255, 255, 255, 52 if night else 128))   # блик по диагонали
+        shine.setColorAt(0, QColor(255, 255, 255, 34 if night else 80))   # блик по диагонали
         shine.setColorAt(.4, QColor(255, 255, 255, 0))
         p.setBrush(shine)
         p.drawRoundedRect(box, radius, radius)
@@ -82,7 +82,7 @@ def frost(night):
     """Плитка матового зерна: светлые и тёмные крупинки, едва заметные."""
     if night not in _frost:
         noise = random.Random(11)
-        side, strength = 96, .07 if night else .11
+        side, strength = 96, .035 if night else .05
         tile = QImage(side, side, QImage.Format_ARGB32)
         for y in range(side):
             for x in range(side):
@@ -140,7 +140,7 @@ def backdrop(p, rect):
     p.restore()
     p.save()
     p.setCompositionMode(QPainter.CompositionMode_Overlay)
-    p.setOpacity(.045)
+    p.setOpacity(.02)
     tile = QPixmap.fromImage(grain())
     p.drawTiledPixmap(rect.toRect(), tile)
     p.restore()
@@ -184,6 +184,8 @@ ICONS = {
     "retry": (((18.5, 9), (16.6, 6.5), (13.8, 5.2), (10.6, 5.2), (7.8, 6.6), (5.8, 9.2),
                (5.1, 12.2), (5.9, 15.4), (7.9, 17.7), (10.7, 18.9), (13.9, 18.8), (16.7, 17.3),
                (18.4, 15)), ((18.8, 4.6), (18.8, 9.3), (14.2, 9.3))),
+    "shape": (((12, 3), (20, 7.5), (20, 16.5), (12, 21), (4, 16.5), (4, 7.5), (12, 3)),
+              ((4, 7.5), (12, 12), (20, 7.5)), ((12, 12), (12, 21))),
     "music": (((9, 17), (9, 5), (19, 3), (19, 15)), ((9, 17), (8.2, 18.8), (6.4, 19.4), (4.8, 18.6),
               (4.6, 17), (5.6, 15.6), (7.4, 15.2), (9, 16)), ((19, 15), (18.2, 16.8),
               (16.4, 17.4), (14.8, 16.6), (14.6, 15), (15.6, 13.6), (17.4, 13.2), (19, 14))),

@@ -79,7 +79,7 @@ ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|ко�
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 MODES = (("auto", "Авто"), ("text", "Текст"), ("image", "Картинка"), ("video", "Видео"),
-         ("voice", "Голос"), ("music", "Музыка"))
+         ("voice", "Голос"), ("music", "Музыка"), ("shape", "3D"))
 ASKS = (
     # «напиши песню» — это про текст, поэтому сюда не входит
     ("music", r"((сгенерируй|создай|сделай) (песню|трек|музыку|мелодию|бит|джингл|минус(овку)?)|"
@@ -831,6 +831,7 @@ class LlmPage(FullPage):
 
         self.chip = lens.Chip(lambda: self.open_models("text"))
         self.chip.setParent(self.stack)
+        self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         self.rail = lens.Glass(27, self.stack)
         rail = QVBoxLayout(self.rail)
@@ -860,7 +861,8 @@ class LlmPage(FullPage):
 
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
-        self.edge_line = LivingEdge(self.dock, self.edge_state)
+        self.edge_line = LivingEdge(self.dock, self.edge_state,
+                                    lambda: self.open_models(self.mode_kind()))
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -909,7 +911,7 @@ class LlmPage(FullPage):
             self.toast.move((wide - self.toast.width()) // 2, high - self.toast.height() - 18)
         badge = self.persona.badge if getattr(self, "persona", None) else None
         extra = badge.width() + 8 if badge and not badge.isHidden() else 0
-        start = x + (column - self.chip.width() - extra) // 2
+        start = x + (column - extra) // 2
         if extra:
             badge.move(start, 0)
         self.chip.move(start + extra, 0)
@@ -1003,17 +1005,6 @@ class LlmPage(FullPage):
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)
         column.addWidget(note)
-        ideas = QHBoxLayout()
-        ideas.setSpacing(8)
-        ideas.addStretch()
-        for name, mode, words in (("Придумай слоган", "text", "Придумай три слогана для "),
-                                  ("Нарисуй афишу", "image", "Афиша в стиле 90-х: "),
-                                  ("Озвучь ролик", "voice", "")):
-            ideas.addWidget(button(name, "idea",
-                                   lambda mode=mode, words=words: self.use_idea(mode, words)))
-        ideas.addStretch()
-        column.addSpacing(8)
-        column.addLayout(ideas)
         column.addStretch()
         return card
 
@@ -1867,7 +1858,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def hearing(self, on):
         self.mic_btn.set(on=on)
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
-        self.chip.setVisible(not on)
         self.persona.refresh()
         if on:
             self.sky.setGeometry(self.center.geometry().x(), 0, self.center.width(),
@@ -1942,6 +1932,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.rewind(question)
         if question.lower().startswith("/3d"):
             return self.make_shape(question[3:].strip())
+        if self.mode == "shape" and question:
+            return self.make_shape(question)
         if not files and self.persona.take(question):
             return
         if self.mode in ("auto", "text") and self.wants_words(question, files):
