@@ -294,39 +294,108 @@ class MetroView(QWidget):
     SUBS_FULL = tuple((label, value) for _, label, value in eng.SUBS)
     SUBS_SHORT = tuple((f"{value}×", value) for _, _, value in eng.SUBS)
 
+    # --- маятник ---
+    def swing(self):
+        """Угол маятника: на щелчке он в крайней точке, к следующему доле — в противоположной."""
+        now = self.player.position()
+        if now is None:
+            return 0.0
+        beat, sub, bar, since = now
+        e = self.engine
+        since += sub * (60 / e.bpm) / max(1, e.sub)
+        phase = max(0.0, min(1.0, since / (60 / e.bpm)))
+        side = 1 if (bar * e.beats + beat) % 2 == 0 else -1
+        return side * math.cos(math.pi * phase) * .5
+
+    def pendulum(self, p, pivot, length, wide=1.0):
+        """Штанга с красным грузиком: грузик тянется мышью, как на механическом метрономе."""
+        e = self.engine
+        angle = self.swing()
+        # дуга-шкала
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(tint("fg", 22), 1.5 * wide))
+        p.drawArc(QRectF(pivot.x() - length - 14, pivot.y() - length - 14, 2 * length + 28, 2 * length + 28),
+                  int((90 - 35) * 16), int(70 * 16))
+        for i in range(-6, 7):
+            a = i * .1
+            near = length + 14
+            far = length + (30 if i % 3 == 0 else 22) * wide
+            p.setPen(QPen(tint("fg", 46 if i % 3 == 0 else 30), (2 if i % 3 == 0 else 1.2) * wide, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(pivot.x() + math.sin(a) * near, pivot.y() - math.cos(a) * near),
+                       QPointF(pivot.x() + math.sin(a) * far, pivot.y() - math.cos(a) * far))
+        # подставка
+        p.setPen(Qt.NoPen)
+        p.setBrush(tint("fg", 16))
+        p.drawRoundedRect(QRectF(pivot.x() - length * .55, pivot.y() + 18 * wide, length * 1.1, 9 * wide), 4.5, 4.5)
+        share = (e.bpm - eng.LOW) / (eng.HIGH - eng.LOW)
+        low, spread = length * .27, length * .5
+        along = low + (1 - share) * spread        # высокий темп — грузик ниже
+        p.save()
+        p.translate(pivot)
+        p.rotate(math.degrees(angle))
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(QRectF(-3.5 * wide, -length, 7 * wide, length + 20 * wide), 3.5 * wide, 3.5 * wide)
+        weight = QRectF(-22 * wide, -along - 17 * wide, 44 * wide, 34 * wide)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(weight, 13 * wide, 13 * wide)
+        p.setPen(QPen(QColor("#ffffff"), 2.6 * wide, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(-11 * wide, -along), QPointF(11 * wide, -along))
+        p.restore()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawEllipse(pivot, 15 * wide, 15 * wide)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(pivot, 5.5 * wide, 5.5 * wide)
+        # зона хвата грузика: в покое она на штанге, при качании идёт за ним
+        centre = QPointF(pivot.x() + math.sin(angle) * (along), pivot.y() - math.cos(angle) * along)
+        grab = QRectF(centre.x() - 30 * wide, centre.y() - 26 * wide, 60 * wide, 52 * wide)
+        self.hit(grab, lambda point: self.pull(point, pivot, length), "dragxy")
+
+    def pull(self, point, pivot, length):
+        """Грузик следует за мышью вдоль штанги."""
+        angle = self.swing()
+        dx, dy = point.x() - pivot.x(), pivot.y() - point.y()
+        along = dx * math.sin(angle) + dy * math.cos(angle)
+        low, spread = length * .27, length * .5
+        share = 1 - (along - low) / spread
+        self.bpm(round(eng.LOW + max(0.0, min(1.0, share)) * (eng.HIGH - eng.LOW)))
+
     def paint_compact(self, p):
         e, w = self.engine, self.width()
         self.card(p, QRectF(self.rect()), 26)
-        put(p, QRectF(20, 14, 200, 26), "Метроном", 15, T["fg"], 800, Qt.AlignLeft | Qt.AlignVCenter)
-        self.pill(p, QRectF(w - 20 - 68, 14, 68, 26), "Тап", self.tap, size=12)
-        self.round_sign(p, QRectF(22, 64, 44, 44), "minus", lambda: self.nudge(-1))
-        self.round_sign(p, QRectF(w - 22 - 44, 64, 44, 44), "plus", lambda: self.nudge(1))
-        self.hero(p, QRectF(80, 40, w - 160, 84), 58)
-        self.slider(p, QRectF(26, 144, w - 52, 5), e.bpm, eng.LOW, eng.HIGH, self.bpm)
-        self.dots(p, QRectF(26, 168, w - 52, 38), time.monotonic())
+        put(p, QRectF(20, 12, 200, 26), "Метроном", 15, T["fg"], 800, Qt.AlignLeft | Qt.AlignVCenter)
+        self.pill(p, QRectF(w - 20 - 68, 12, 68, 26), "Тап", self.tap, size=12)
+        self.dots(p, QRectF(26, 46, w - 52, 26), time.monotonic())
+        # слева темп, справа маятник
+        put(p, QRectF(18, 92, 190, 64), str(e.bpm), 56, T["fg"], 900, Qt.AlignLeft | Qt.AlignVCenter)
+        put(p, QRectF(22, 156, 190, 18), f"{eng.tempo_name(e.bpm)} · {e.beats}/{e.unit}", 12, T["mu"], 700,
+            Qt.AlignLeft | Qt.AlignVCenter)
+        self.round_sign(p, QRectF(22, 180, 36, 36), "minus", lambda: self.nudge(-1))
+        self.round_sign(p, QRectF(66, 180, 36, 36), "plus", lambda: self.nudge(1))
+        self.pendulum(p, QPointF(w - 112, 210), 96, .72)
         quick = tuple((f"{b}/{u}", (b, u)) for b, u in QUICK)
-        self.segment(p, QRectF(22, 226, 196, 32), quick, (e.beats, e.unit),
+        self.segment(p, QRectF(22, 234, 196, 32), quick, (e.beats, e.unit),
                      lambda v: self.set_signature(*v), 12)
-        self.segment(p, QRectF(w - 22 - 152, 226, 152, 32), self.SUBS_SHORT, e.sub, self.set_sub, 12)
-        chip = QRectF(22, 270, 176, 38)
+        self.segment(p, QRectF(w - 22 - 152, 234, 152, 32), self.SUBS_SHORT, e.sub, self.set_sub, 12)
+        chip = QRectF(22, 278, 176, 38)
         self.pill(p, chip, "", self.pick_sound)
         put(p, QRectF(chip.left() + 16, chip.top(), chip.width() - 44, chip.height()),
             eng.NAMES[e.sound], 12, T["fg"], 700, Qt.AlignLeft | Qt.AlignVCenter)
         self.sign(p, QRectF(chip.right() - 34, chip.top(), 26, chip.height()), "down", T["mu"], 2.0)
-        self.sound_pos = QPointF(22, 310).toPoint()
-        self.start_button(p, QRectF(w - 22 - 150, 268, 150, 42), 14)
+        self.sound_pos = QPointF(22, 318).toPoint()
+        self.start_button(p, QRectF(w - 22 - 150, 276, 150, 42), 14)
         if self.player.problem and not self.player.on:
-            put(p, QRectF(22, 316, w - 44, 20), self.player.problem, 11, T["ac"], 600,
+            put(p, QRectF(22, 322, w - 44, 18), self.player.problem, 11, T["ac"], 600,
                 Qt.AlignLeft | Qt.AlignVCenter)
         else:
-            put(p, QRectF(22, 316, w - 44, 20), "Щёлкни по доле: сильная, средняя, слабая, тишина", 11,
+            put(p, QRectF(22, 322, w - 44, 18), "Щёлкни по доле: сильная, средняя, слабая, тишина", 11,
                 T["mu"], 500, Qt.AlignLeft | Qt.AlignVCenter)
 
     trainer_open = False
     offset = 0
 
     def need(self):
-        return 592 + (118 if self.trainer_open else 0)
+        return 596
 
     def paint_full(self, p):
         e = self.engine
@@ -335,65 +404,71 @@ class MetroView(QWidget):
         x0 = (w - col) / 2
         self.offset = max(0, min(self.offset, self.need() - self.height()))
         p.translate(0, -self.offset)
-        # темп
-        self.card(p, QRectF(x0, 0, col, 176), 26)
-        self.caption(p, x0 + 28, 12, "ТЕМП", 28)
-        self.pill(p, QRectF(x0 + col - 28 - 76, 12, 76, 28), "Тап", self.tap)
-        self.segment(p, QRectF(x0 + 28, 56, 124, 48), (("−5", -5), ("−1", -1)), None, self.nudge, 15)
-        self.segment(p, QRectF(x0 + col - 28 - 124, 56, 124, 48), (("+1", 1), ("+5", 5)), None,
-                     self.nudge, 15)
-        self.hero(p, QRectF(x0 + 170, 10, col - 340, 104), 84)
-        self.slider(p, QRectF(x0 + 36, 134, col - 72, 6), e.bpm, eng.LOW, eng.HIGH, self.bpm)
-        put(p, QRectF(x0 + 30, 148, 80, 18), str(eng.LOW), 10, T["mu"], 600, Qt.AlignLeft)
-        put(p, QRectF(x0 + col - 110, 148, 80, 18), str(eng.HIGH), 10, T["mu"], 600, Qt.AlignRight)
-        # доли и старт
-        self.card(p, QRectF(x0, 188, col, 86), 24)
-        self.dots(p, QRectF(x0 + 24, 198, col - 290, 38), time.monotonic())
-        put(p, QRectF(x0 + 24, 250, col - 290, 16),
-            "Щёлкни по доле: сильная · средняя · слабая · тишина", 11, T["mu"], 500)
-        self.start_button(p, QRectF(x0 + col - 28 - 204, 202, 204, 56), 16)
-        if self.player.problem and not self.player.on:
-            put(p, QRectF(x0 + col - 28 - 260, 260, 260, 14), self.player.problem, 10, T["ac"], 600,
-                Qt.AlignRight)
-        # настройки
-        top, row = 286, 52
-        height = 24 + row * 3 + 30 + (row + (118 if self.trainer_open else 0))
-        self.card(p, QRectF(x0, top, col, height), 24)
-        left, field = x0 + 28, x0 + 134
-        y = top + 14
-        self.caption(p, left, y + 4, "РАЗМЕР")
-        self.segment(p, QRectF(field, y + 4, 8 * 58, 32), self.SIGS, (e.beats, e.unit),
-                     lambda v: self.set_signature(*v), 12)
-        self.stepper(p, QRectF(field + 8 * 58 + 18, y + 4, 112, 32), f"{e.beats}",
-                     lambda: self.step_attr_beats(-1), lambda: self.step_attr_beats(1), 13)
-        y += row
-        self.rule(p, left, y - 6, col - 56)
-        self.caption(p, left, y + 4, "ДЕЛЕНИЕ")
-        self.segment(p, QRectF(field, y + 4, 4 * 104, 32), self.SUBS_FULL, e.sub, self.set_sub, 12)
-        vx = field + 4 * 104 + 24
-        self.caption(p, vx, y + 4, "ГРОМКОСТЬ")
-        self.slider(p, QRectF(vx + 84, y + 18, max(80, x0 + col - 28 - vx - 84 - 48), 5), e.volume,
-                    0.0, 1.0, self.set_volume)
-        put(p, QRectF(x0 + col - 28 - 44, y + 4, 44, 32), f"{e.volume * 100:.0f}%", 12, T["mu"], 700,
+        high = 576
+        left = QRectF(x0, 0, col * .46, high)
+        right = QRectF(left.right() + 16, 0, col - left.width() - 16, high)
+        # левая карточка: доли, маятник, темп, кнопки
+        self.card(p, left, 28)
+        self.pill(p, QRectF(left.right() - 24 - 70, 18, 70, 28), "Тап", self.tap)
+        self.caption(p, left.left() + 26, 18, "ТЕМП", 28)
+        self.dots(p, QRectF(left.left() + 30, 62, left.width() - 60, 30), time.monotonic())
+        self.pendulum(p, QPointF(left.center().x(), 352), 212)
+        put(p, QRectF(left.left() + 10, 396, left.width() * .5 - 14, 70), str(e.bpm), 64, T["fg"], 900,
             Qt.AlignRight | Qt.AlignVCenter)
-        y += row
-        self.rule(p, left, y - 6, col - 56)
-        self.caption(p, left, y + 4, "ЗВУК")
+        put(p, QRectF(left.center().x() + left.width() * .02 + 12, 402, left.width() * .46, 24),
+            eng.tempo_name(e.bpm), 14, T["fg"], 800, Qt.AlignLeft | Qt.AlignVCenter)
+        put(p, QRectF(left.center().x() + left.width() * .02 + 12, 426, left.width() * .46, 20),
+            f"BPM · {e.beats}/{e.unit}", 11, T["mu"], 700, Qt.AlignLeft | Qt.AlignVCenter)
+        row = 496
+        mid = left.center().x()
+        self.segment(p, QRectF(mid - 170, row, 104, 44), (("−5", -5), ("−1", -1)), None, self.nudge, 14)
+        self.start_button(p, QRectF(mid - 56, row - 2, 112, 48), 14)
+        self.segment(p, QRectF(mid + 66, row, 104, 44), (("+1", 1), ("+5", 5)), None, self.nudge, 14)
+        if self.player.problem and not self.player.on:
+            put(p, QRectF(left.left() + 16, 552, left.width() - 32, 16), self.player.problem, 10, T["ac"], 600)
+        # правая карточка: настройки
+        self.card(p, right, 28)
+        lx, wide = right.left() + 26, right.width() - 52
+        y = 20
+
+        def head(text, extra=""):
+            put(p, QRectF(lx, y, 140, 20), text, 10, T["mu"], 800, Qt.AlignLeft | Qt.AlignVCenter)
+            if extra:
+                put(p, QRectF(lx + 100, y, wide - 100, 20), extra, 11, T["mu"], 600, Qt.AlignRight | Qt.AlignVCenter)
+
+        head("РАЗМЕР")
+        self.stepper(p, QRectF(right.right() - 26 - 104, y - 4, 104, 28), f"{e.beats} доли",
+                     lambda: self.step_attr_beats(-1), lambda: self.step_attr_beats(1), 11)
+        y += 26
+        self.segment(p, QRectF(lx, y, wide, 34), self.SIGS, (e.beats, e.unit),
+                     lambda v: self.set_signature(*v), 11)
+        y += 52
+        head("ДЕЛЕНИЕ")
+        y += 26
+        self.segment(p, QRectF(lx, y, wide, 34), self.SUBS_FULL, e.sub, self.set_sub, 11)
+        y += 52
+        head("ЗВУК")
+        y += 26
         for n, chunk in enumerate((eng.SOUNDS[:5], eng.SOUNDS[5:])):
             items = tuple((label, key) for key, label in chunk)
-            self.segment(p, QRectF(field, y + 4 + n * 38, 5 * 112, 32), items,
-                         e.sound if any(k == e.sound for _, k in items) else None, self.set_sound, 12)
-        y += row + 30
-        self.rule(p, left, y - 6, col - 56)
-        self.caption(p, left, y + 4, "ТРЕНАЖЁР")
-        self.pill(p, QRectF(field, y + 4, 130, 32), "Настроить", self.toggle_trainer,
-                  self.trainer_open)
-        self.sign(p, QRectF(field + 100, y + 4, 28, 32), "down",
-                  T["on"] if self.trainer_open else T["mu"], 2.0)
-        put(p, QRectF(field + 146, y + 4, col - 134 - 28 - 146, 32), self.trainer_summary(), 11, T["mu"],
-            600, Qt.AlignLeft | Qt.AlignVCenter)
+            self.segment(p, QRectF(lx, y + n * 40, wide, 34), items,
+                         e.sound if any(k == e.sound for _, k in items) else None, self.set_sound, 11)
+        y += 92
+        head("ГРОМКОСТЬ", f"{e.volume * 100:.0f}%")
+        y += 26
+        self.slider(p, QRectF(lx + 4, y + 8, wide - 8, 5), e.volume, 0.0, 1.0, self.set_volume)
+        y += 40
+        self.rule(p, lx, y, wide)
+        y += 14
+        head("ТРЕНАЖЁР")
+        self.pill(p, QRectF(right.right() - 26 - 118, y - 6, 118, 30), "Настроить", self.toggle_trainer,
+                  self.trainer_open, 12)
+        y += 26
         if self.trainer_open:
-            self.trainer(p, field, y + 48, x0 + col - 28 - field)
+            self.trainer(p, lx, y + 4, wide)
+        else:
+            put(p, QRectF(lx, y + 8, wide, 30), self.trainer_summary(), 11, T["mu"], 600,
+                Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap)
 
     def trainer_summary(self):
         e = self.engine
@@ -410,21 +485,21 @@ class MetroView(QWidget):
 
     def trainer(self, p, x, y, wide):
         e = self.engine
-        third = wide / 3
+        half = wide / 2
 
         def item(column, line, label, value, name, step, low, high):
-            left = x + column * third
-            top = y + line * 58
-            put(p, QRectF(left, top, third - 16, 18), label, 10, T["mu"], 700, Qt.AlignLeft | Qt.AlignVCenter)
-            self.stepper(p, QRectF(left, top + 20, min(150, third - 16), 30), value,
+            left = x + column * half
+            top = y + line * 52
+            put(p, QRectF(left, top, half - 10, 16), label, 10, T["mu"], 700, Qt.AlignLeft | Qt.AlignVCenter)
+            self.stepper(p, QRectF(left, top + 18, min(130, half - 12), 28), value,
                          lambda: self.step_attr(name, -step, low, high),
                          lambda: self.step_attr(name, step, low, high), 12)
 
         item(0, 0, "Играть, тактов", str(e.play_bars) if e.mute_bars else "всегда", "play_bars", 1, 0, 16)
         item(1, 0, "Молчать, тактов", str(e.mute_bars), "mute_bars", 1, 0, 16)
-        item(2, 0, "Ускорять каждые", f"{e.climb_bars}" if e.climb_bars else "нет", "climb_bars", 1, 0, 32)
-        item(0, 1, "Шаг, BPM", f"+{e.climb_step}", "climb_step", 1, 1, 20)
-        item(1, 1, "Не быстрее, BPM", str(e.climb_to), "climb_to", 5, eng.LOW, eng.HIGH)
+        item(0, 1, "Ускорять каждые", f"{e.climb_bars}" if e.climb_bars else "нет", "climb_bars", 1, 0, 32)
+        item(1, 1, "Шаг, BPM", f"+{e.climb_step}", "climb_step", 1, 1, 20)
+        item(0, 2, "Не быстрее, BPM", str(e.climb_to), "climb_to", 5, eng.LOW, eng.HIGH)
 
     def step_attr_beats(self, step):
         self.engine.set_beats(self.engine.beats + step)
@@ -450,6 +525,10 @@ class MetroView(QWidget):
         if kind == "drag":
             self.drag = action
             action(event.position().x())
+        elif kind == "dragxy":
+            self.drag = None
+            self.drag_xy = action
+            action(self.where(event))
         else:
             action()
         self.update()
@@ -458,13 +537,16 @@ class MetroView(QWidget):
         if self.drag:
             self.drag(event.position().x())
             return
+        if getattr(self, "drag_xy", None):
+            self.drag_xy(self.where(event))
+            return
         i = self.at(self.where(event))
         if i != self.over:
             self.over = i
             self.setCursor(Qt.PointingHandCursor if i is not None else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
-        self.drag = None
+        self.drag = self.drag_xy = None
 
     def leaveEvent(self, _):
         self.over = None
