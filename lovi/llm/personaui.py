@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout,
                                QWidget)
 
@@ -551,6 +551,7 @@ QLabel#sample {{ color: {T['fg']}; background: {lens.rgba('fg', .06)}; border-ra
 QPushButton#pick {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
   border-radius: 17px; min-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 800; }}
 QPushButton#pick:hover {{ border-color: {T['fg']}; }}
+QPushButton#pick[faded="true"] {{ color: {T['mu']}; border-style: dashed; }}
 QPushButton#pick:checked {{ background: {T['fg']}; color: {T['bg']}; border-color: {T['fg']}; }}
 QPushButton#go, QPushButton#soft {{ min-height: 34px; border-radius: 17px; font-size: 13px;
   font-weight: 800; padding: 0 18px; }}
@@ -841,6 +842,105 @@ class WayCard(QAbstractButton):
         p.end()
 
 
+class Halo(QWidget):
+    """Кольцо вокруг аватарки: на старте волна, пока рисуется — дуга хода и бегущая искра,
+    готово — кольцо замыкается и разлетаются искры, ошибка — встряска."""
+    PAD = 20
+
+    def __init__(self, inner, side, tint, mode):
+        super().__init__()
+        self.inner, self.side, self.tint, self.mode = inner, side, QColor(tint or T["ac"]), mode
+        self.setFixedSize(side + self.PAD * 2, side + self.PAD * 2)
+        inner.setParent(self)
+        inner.move(self.PAD, self.PAD)
+        self.share = 0.0
+        self.shown = 0.0
+        self.born = time.monotonic()
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.timeout.connect(self.step)
+        if mode != "idle":
+            self.clock.start()
+
+    def set_share(self, share):
+        self.share = max(self.share, share)
+
+    def step(self):
+        age = time.monotonic() - self.born
+        self.shown += (self.share - self.shown) * .12
+        if self.mode == "fail":
+            shake = math.sin(age * 46) * 7 * max(0.0, 1 - age / .5)
+            self.inner.move(round(self.PAD + shake), self.PAD)
+        if self.mode in ("done", "fail") and age > 1.5:
+            self.inner.move(self.PAD, self.PAD)
+            self.clock.stop()
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        age = time.monotonic() - self.born
+        c = QPointF(self.width() / 2, self.height() / 2)
+        r = self.side / 2 + 8
+        tint = QColor(T["bad"]) if self.mode == "fail" else self.tint
+        if self.mode == "work":
+            glow = QColor(tint)
+            glow.setAlphaF(.10 + .06 * math.sin(age * 3))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(c, r + 5, r + 5)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(lens.tint("fg", .12), 3))
+            p.drawEllipse(c, r, r)
+            arc = QColor(tint)
+            p.setPen(QPen(arc, 3.4, Qt.SolidLine, Qt.RoundCap))
+            span = max(.04, self.shown) * 360
+            p.drawArc(QRectF(c.x() - r, c.y() - r, r * 2, r * 2), 90 * 16, -int(span * 16))
+            spark = age * 2.4
+            p.setPen(Qt.NoPen)
+            for k in range(7):   # хвост бегущей искры
+                a = spark - k * .13
+                dot = QColor(tint)
+                dot.setAlphaF(.9 - k * .12)
+                p.setBrush(dot)
+                p.drawEllipse(QPointF(c.x() + math.cos(a) * (r + 9), c.y() + math.sin(a) * (r + 9)),
+                              3.2 - k * .3, 3.2 - k * .3)
+        if self.mode in ("work", "done", "fail"):   # волна от кромки: старт, финал, сбой
+            for k in range(2 if self.mode != "work" else 1):
+                t = (age - k * .22) / .9
+                if 0 < t < 1:
+                    ring = QColor(tint)
+                    ring.setAlphaF((1 - t) * .55)
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(ring, 2.4))
+                    grow = r + 3 + t * 15
+                    p.drawEllipse(c, grow, grow)
+        if self.mode == "done" and age < 1.2:
+            t = age / 1.2
+            ring = QColor(tint)
+            ring.setAlphaF(max(0.0, 1 - t * 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ring, 3.4))
+            p.drawEllipse(c, r, r)
+            for k in range(12):   # искры разлетаются от кромки
+                a = k / 12 * math.tau + .3
+                far = r + 4 + 20 * (1 - (1 - t) ** 3)
+                dot = QColor(tint)
+                dot.setAlphaF(max(0.0, 1 - t))
+                p.setPen(Qt.NoPen)
+                p.setBrush(dot)
+                p.drawEllipse(QPointF(c.x() + math.cos(a) * far, c.y() + math.sin(a) * far),
+                              3.4 * (1 - t) + .6, 3.4 * (1 - t) + .6)
+        if self.mode == "fail" and age < .9:
+            ring = QColor(tint)
+            ring.setAlphaF(max(0.0, 1 - age / .9))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ring, 3))
+            p.drawEllipse(c, r, r)
+        p.end()
+
+
 class Waves(voicedock.Dock):
     """Те же ползунки «Волна», что в «Созвоне», без панели голосов."""
     HIGH = 2 * voicedock.PACE + 8
@@ -894,6 +994,8 @@ class Wizard(Panel):
         self.key, self.step, self.new, self.reached = "", 0, False, 4
         self.note = self.canvas = None
         self.reveal = ""  # только что нарисованная: проявить её в кадре
+        self.failed = False
+        self.halo = None
         self.setAcceptDrops(True)
 
     @property
@@ -1017,6 +1119,7 @@ class Wizard(Panel):
         top = QHBoxLayout(frame)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(18)
+        fail, self.failed = self.failed, False
         if drawing or reveal:  # та же «проявка», что у картинок в чате
             self.canvas = parts.Develop(side_, side_, "")  # ход виден строкой рядом
             self.canvas.corner = side_ // 2
@@ -1025,9 +1128,13 @@ class Wizard(Panel):
                 self.canvas.start()
             else:
                 self.canvas.finish(QImage(reveal))
-            top.addWidget(self.canvas, 0, Qt.AlignTop)
+            inner, mode = self.canvas, "work" if drawing else "done"
         else:
-            top.addWidget(Portrait(item, side_), 0, Qt.AlignTop)
+            inner, mode = Portrait(item, side_), "fail" if fail else "idle"
+        self.halo = Halo(inner, side_, item.get("tint", ""), mode)
+        if drawing:
+            self.halo.set_share(self.host.art.share)
+        top.addWidget(self.halo, 0, Qt.AlignTop)
         side = QVBoxLayout()
         side.setSpacing(8)
         side.setContentsMargins(0, 0, 0, 0)
@@ -1049,19 +1156,49 @@ class Wizard(Panel):
         side.addWidget(self.note)
         side.addStretch()
         top.addLayout(side, 1)
-        frame.setFixedHeight(max(side_, side.sizeHint().height()))  # без дыры под подписями
+        frame.setFixedHeight(max(side_ + Halo.PAD * 2, side.sizeHint().height()))  # без дыры под подписями
         column.addWidget(frame)
         column.addSpacing(6)
+        column.addWidget(label("МОДЕЛЬ, КОТОРАЯ РИСУЕТ"))
+        column.addWidget(self.art_models(item))
+        column.addSpacing(6)
         column.addWidget(label("АНИМАЦИЯ В ЦЕНТРЕ ЧАТА"))
-        chips = {key: pick(title, key == item["orb"], lambda key=key: self.orb(key))
-                 for key, title in orbs.KINDS}
-        self.orb_chips = chips
-        column.addLayout(row_of(*chips.values()))
-        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=.6), 0, Qt.AlignHCenter)
+        self.orb_pills = lens.Pills(orbs.KINDS, item["orb"], icons=False, frost=True)
+        self.orb_pills.picked.connect(self.orb)
+        column.addWidget(self.orb_pills, 0, Qt.AlignLeft)
+        column.addWidget(Swarm(kind=lambda: item["orb"], zoom=1.0), 0, Qt.AlignHCenter)
+
+    def art_models(self, item):
+        """Какой моделью рисуется аватарка: скачанные выбираются, остальные ведут в загрузку."""
+        page = self.host.page
+        ready = dict(page.ready("image"))
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        now = item.get("art") if item.get("art") in ready else \
+            (page.picked.get("image") if page.picked.get("image") in ready else next(iter(ready), ""))
+        self.model_chips = {}
+        for i, model in enumerate(media.KINDS["image"]):
+            key = model["key"]
+            have = key in ready
+            chip = pick(model["name"] if have else model["name"] + " · скачать", have and key == now,
+                        (lambda key=key: self.art(key)) if have else self.get_model)
+            chip.setEnabled(True)
+            chip.setProperty("faded", not have)
+            self.model_chips[key] = chip
+            grid.addWidget(chip, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        return box
+
+    def art(self, key):
+        for other, chip in self.model_chips.items():
+            chip.setChecked(other == key)
+        self.put("art", key)
 
     def orb(self, key):
-        for other, chip in self.orb_chips.items():
-            chip.setChecked(other == key)
+        self.orb_pills.select(key)
         self.put("orb", key)
 
     def silhouette(self):
@@ -2045,7 +2182,8 @@ class Host(QObject):
         problem = media.engine_problem()
         if problem:
             return "Не получится: " + problem
-        model = page.picked.get("image") if page.picked.get("image") in ready else ready[0]
+        model = item.get("art") if item.get("art") in ready else \
+            (page.picked.get("image") if page.picked.get("image") in ready else ready[0])
         place = persona.folder() / item["id"]
         place.mkdir(parents=True, exist_ok=True)
         output = str(place / f"avatar-{int(time.time())}.png")
@@ -2070,11 +2208,14 @@ class Host(QObject):
         if not (self.art.running and wizard and wizard.step == 1 and wizard.canvas):
             return
         wizard.canvas.progress(share)
+        if wizard.halo:
+            wizard.halo.set_share(share)
         draft = os.path.join(os.path.dirname(self.art_for[1]), "preview.png")
         if os.path.isfile(draft):
             wizard.canvas.preview(QImage(draft))
         if wizard.note:
-            wizard.note.setText(f"Рисую… {share:.0%}")
+            wizard.note.setText("Готовлю модель…" if share < .04 else
+                                "Проявляю лицо…" if share > .9 else f"Рисую… {share:.0%}")
 
     def drawn(self, path, error, stopped):
         key, output = self.art_for
@@ -2090,6 +2231,7 @@ class Host(QObject):
         if self.wizard and self.wizard.isVisible() and self.wizard.step == 1:
             if path and self.wizard.key == key:
                 self.wizard.reveal = path
+            self.wizard.failed = bool(error and not stopped)
             self.wizard.build()
             if error and not stopped:
                 self.wizard.note.setText("Не получилось: " + error)
