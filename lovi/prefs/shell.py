@@ -8,7 +8,6 @@ from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadia
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QScrollArea, QVBoxLayout, QWidget)
 
-from ..depth import IconButton
 from ..parts import font
 from ..signature import Signature
 from ..widgets import T, animate, button, window_shape
@@ -64,6 +63,58 @@ class NavItem(QAbstractButton):
             p.drawText(QPointF(39, 37), status)
 
 
+class BackButton(QAbstractButton):
+    """«Назад к программе» над списком разделов: единственный выход из настроек."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setText("Назад к программе")
+        self.setAccessibleName("Назад к программе")
+        self.setToolTip("Esc")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.nudge = 0.0
+        self.move_to = QVariantAnimation(self)
+        self.move_to.setDuration(220)
+        self.move_to.setEasingCurve(QEasingCurve.OutCubic)
+        self.move_to.valueChanged.connect(self.step)
+
+    def step(self, value):
+        self.nudge = value
+        self.update()
+
+    def enterEvent(self, event):
+        self.move_to.stop()
+        self.move_to.setStartValue(self.nudge)
+        self.move_to.setEndValue(1.0)
+        self.move_to.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.move_to.stop()
+        self.move_to.setStartValue(self.nudge)
+        self.move_to.setEndValue(0.0)
+        self.move_to.start()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(kit.ink("fg", .12 if self.underMouse() else .07))
+        p.drawRoundedRect(box, 12, 12)
+        x = 18 - 3 * self.nudge
+        p.setPen(QPen(QColor(T["fg"]), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(x + 5, self.height() / 2 - 6), QPointF(x, self.height() / 2),
+                        QPointF(x + 5, self.height() / 2 + 6)])
+        p.drawLine(QPointF(x, self.height() / 2), QPointF(x + 12, self.height() / 2))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QRectF(42, 0, self.width() - 46, self.height()), Qt.AlignVCenter, self.text())
+
+
 class PrefsWindow(QWidget):
     """Настройки на всё окно программы, раскрываются кругом из шестерёнки."""
 
@@ -82,8 +133,7 @@ class PrefsWindow(QWidget):
         self.under.setObjectName("muted")
         self.under.setWordWrap(True)
         self.under.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.close_btn = IconButton("close", "Закрыть настройки", 32, True)
-        self.close_btn.setParent(self)
+        self.close_btn = BackButton(self)
         self.close_btn.clicked.connect(lambda: self.set_open(False))
         self.version = Signature(self)  # внизу колонки
         self.clock = QTimer(self)
@@ -287,12 +337,12 @@ class PrefsWindow(QWidget):
     def layout_all(self):
         high = self.height()
         for i, item in enumerate(self.items):
-            item.setGeometry(22, 66 + i * 50, NAV - 20, 48)
+            item.setGeometry(22, 116 + i * 50, NAV - 20, 48)
         self.version.move(28, high - 22 - self.version.height())
         room = self.width() - LEFT - self.right()
         self.heading.setGeometry(LEFT, 54, room, 34)
         self.under.setGeometry(LEFT, 94, max(200, room - art.WIDE - 12), 40)
-        self.close_btn.move(self.width() - 46, 44)
+        self.close_btn.setGeometry(22, 62, NAV - 20, 40)
         for page in self.pages:
             page.setGeometry(self.stage())
 
