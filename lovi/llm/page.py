@@ -39,6 +39,7 @@ from ..analysis.score import engrave, musicxml
 from . import ctxring, github, pipecard, planner
 from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
 from .hints import Hint
+from . import promptfix
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .sky import Sky
@@ -2183,8 +2184,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Человек печатает вопрос: модель грузим сразу, чтобы потом не ждать."""
         text = self.input.toPlainText().strip()
         if (not text or not self.isVisible() or not self.model or self.reply.running
-                or self.work.running or self.mode not in ("auto", "text")
-                or intent(text, self.mode)[0] != "text"
+                or self.work.running or self.mode not in ("auto", "text", "image", "video", "music")
+                or intent(text, self.mode)[0] not in ("text", *promptfix.KINDS)
                 or skills.understand(text, self.paths + self.loose)):
             return
         path = self.models.path(self.model)
@@ -4131,8 +4132,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         models, server, speed, shape = self.models, self.server, self.speech, self.shape
 
         who, seconds = self.voice_no, self.seconds
+        text_path = self.models.path(self.model) if self.model else ""
+        adapting = kind in promptfix.KINDS and bool(text_path) and promptfix.enabled(self.box.host.settings)
 
         def work(progress, cancelled):
+            nonlocal wanted
+            adapted = ""
+            if adapting:   # скрытый шаг: текстовая модель переписывает просьбу под нейросеть
+                progress(.0, promptfix.ADAPTING)
+                try:
+                    server.await_warm(text_path, lambda *_: None, cancelled)
+                    server.start(text_path, lambda *_: None, cancelled)
+                    adapted = promptfix.adapt(server, kind, wanted, cancelled)
+                except Cancelled:
+                    raise
+                except Exception:
+                    adapted = ""
+                if cancelled():
+                    raise Cancelled()
+                if adapted:
+                    wanted = adapted
+                progress(.02, "Готовлю")
             if clone or kind != "voice":
                 server.cool()  # память нужна этой модели
             if clone:
@@ -4146,10 +4166,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             server.stop()  # языковая модель освобождает память
             if kind == "music":
                 media.make_music(models, model, wanted, seconds, output, progress, cancelled)
-                return {"path": output}
+                return {"path": output, "adapted": adapted}
             run = media.make_picture if kind == "image" else media.make_video
             path = run(models, model, wanted, shape, output, preview, progress, cancelled)
-            return {"path": path, "poster": poster(path) if kind == "video" else ""}
+            return {"path": path, "poster": poster(path) if kind == "video" else "",
+                    "adapted": adapted}
 
         if self.answer.canvas:
             self.answer.canvas.start()
@@ -4219,9 +4240,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         if self.job:
             if self.reply.running:
+                canvas = self.answer.canvas if self.answer else None
+                if caption == promptfix.ADAPTING:   # короткая анимация, пока промт переписывается
+                    self.status_line.setText(caption + "…")
+                    if canvas:
+                        canvas.adapting = True
+                        canvas.caption = caption
+                    return
+                if canvas and getattr(canvas, "adapting", False):
+                    canvas.adapting, canvas.caption = False, canvas.base
                 self.status_line.setText(f"{caption} · {share * 100:.0f}%")
-                if self.answer and self.answer.canvas:
-                    self.answer.canvas.progress(share)
+                if canvas:
+                    canvas.progress(share)
             return
         if self.reply.running and not any(self.buffer):
             if self.answer and self.answer.wait:

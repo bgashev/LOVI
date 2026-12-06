@@ -80,7 +80,8 @@ class Develop(QWidget):
     def __init__(self, wide, high, caption="Собираю свет"):
         super().__init__()
         self.setFixedSize(wide, high)
-        self.caption = caption
+        self.caption = self.base = caption
+        self.adapting = False   # идёт переписывание промта: подпись «дышит» точками
         self.corner = 16  # половина стороны — кадр круглый
         self.share = self.aim = 0.0
         self.picture = QImage()    # черновик от движка или готовая картинка
@@ -136,8 +137,9 @@ class Develop(QWidget):
         p.setClipPath(clip)
         since = None if self.done_at is None else time.monotonic() - self.done_at
         if since is None or since < .9:
-            dots.paint(p, QRectF(self.rect()), self.share, time.monotonic() - self.born,
-                         self.caption, self.corner)
+            now = time.monotonic()
+            shown = self.caption + "." * (int(now * 2.5) % 4) if self.adapting else self.caption
+            dots.paint(p, QRectF(self.rect()), self.share, now - self.born, shown, self.corner)
             if since is None and not self.picture.isNull():  # черновик едва проступает
                 p.setOpacity(.38 * smooth((self.share - .45) / .45))
                 p.drawImage(0, 0, self.source())
