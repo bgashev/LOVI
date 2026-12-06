@@ -59,6 +59,7 @@ class Server:
         self.model = None
         self.port = 0
         self.key = ""
+        self.eyes = ""
         self.log = None
         self.lock = threading.Lock()
         self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
@@ -68,18 +69,21 @@ class Server:
     def alive(self):
         return bool(self.process) and self.process.poll() is None
 
-    def start(self, model, progress, cancelled):
-        """Загрузить модель в память (если ещё не загружена эта же)."""
+    def start(self, model, progress, cancelled, mmproj=""):
+        """Загрузить модель в память (если ещё не загружена эта же).
+
+        mmproj: файл «глаз» для моделей, которые читают картинки."""
         with self.lock:
-            if self.alive and self.model == model:
+            if self.alive and self.model == model and getattr(self, "eyes", "") == mmproj:
                 return
             self.stop()
             binary = server_path()
             if not binary:
                 raise Failed("в этой сборке нет движка нейросетей")
             for extra in ([], ["-ngl", "0"]):  # не вышло на видеокарте — на процессоре
-                if self._try(binary, model, extra, progress, cancelled):
-                    self.model = model
+                if self._try(binary, model, [*extra, *(["--mmproj", mmproj] if mmproj else [])],
+                             progress, cancelled):
+                    self.model, self.eyes = model, mmproj
                     return
                 reason = self.tail()
                 self.stop()

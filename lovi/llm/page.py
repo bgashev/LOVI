@@ -930,6 +930,7 @@ class LlmPage(FullPage):
         if self.seconds not in media.LENGTHS:
             self.seconds = 60
         self.model = settings.get("llm_model", "")
+        self.ocr = settings.get("ocr_model", "")
         self.role = settings.get("llm_role", "plain")
         self.think = bool(settings.get("llm_think", False))
         self.web_on = bool(settings.get("llm_online", False))   # в интернет — только если включили
@@ -1492,7 +1493,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def choose(self, key):
         kind = media.kind_of(key)
-        if kind:
+        if media.is_ocr(key):
+            self.ocr = key
+            self.remember_setting("ocr_model", key)
+        elif kind:
             self.picked[kind] = key
             self.remember_setting("media_" + kind, key)
         else:
@@ -1540,6 +1544,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                  line="свой файл", about="Файл с этого компьютера.",
                                  tip="Что умеет, зависит от самой модели.", facts=(),
                                  works=("Текст",), rate=(), weight="свой"))
+        rows += [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
+                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"], tip=m["tip"],
+                      facts=(f"Вес ≈ {size_text(m['gb'])}", f"Память от {m['ram']} ГБ"),
+                      works=("Картинка → текст",), rate=m["rate"], weight=size_text(m["gb"]),
+                      new=m.get("new", False), group="ocr")
+                 for m in media.OCR]
         return rows
 
     def shape_state(self):
@@ -1574,7 +1584,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return dict(have=have, busy=busy, mark=mark, news=news.strip(),
                     partial=0 if own else self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
-                    chosen=self.chosen(media.kind_of(key) or "text") == key,
+                    chosen=(self.ocr == key) if media.is_ocr(key)
+                    else self.chosen(media.kind_of(key) or "text") == key,
                     fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)])
 
     def toggle_models(self, kind):
@@ -2541,6 +2552,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
                                          "«сожми», «конвертируй в mp3»…")
             return
+        if question and files and self.mode in ("auto", "text") and self.wants_ocr(question, files):
+            return
         self.panel.hide()
         document = docs.wanted(question, bool(files)) \
             if question and self.mode in ("auto", "text") else None
@@ -2682,6 +2695,77 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if cancelled():
                 raise Cancelled()
             return (*result, list(getattr(server, "calls", ())) if tools else [])
+
+        self.reply.start(job)
+        self.save_chats()
+        self.show_history()
+        self.flush.setInterval(90)
+        self.flush.start()
+        self.status_line.setText("")
+        self.sync()
+
+    # --- текст с картинки ------------------------------------------------------------
+    OCR_ASK = re.compile(r"текст|распозна|\bocr\b|оцр|транскриб|перепиш|списа|прочита|"
+                         r"что написано|вытащи|скопируй|text|transcri|extract", re.I)
+    PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+    def wants_ocr(self, question, files):
+        images = [p for p in files if p.lower().endswith(self.PICTURE) and os.path.isfile(p)]
+        if not images or not self.OCR_ASK.search(question):
+            return False
+        key = self.ocr if self.models.path(self.ocr or "") else next(
+            (m["key"] for m in media.OCR if self.models.path(m["key"])), "")
+        if not key:
+            self.status_line.setText("Скачай модель распознавания текста: список моделей, блок справа.")
+            self.open_models("text")
+            return True
+        if self.reply.running:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return True
+        self.read_image(question, images[0], key)
+        return True
+
+    def read_image(self, question, image, key):
+        import base64
+        model = media.find(key)
+        path = self.models.path(key)
+        eyes = media.mmproj_of(path)
+        name = os.path.basename(image)
+        self.panel.hide()
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      "files": "📎 " + name, "paths": [image]})
+        self.place(Message("user", question, "", "📎 " + name))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        self.answer = self.place(Message("assistant"))
+        self.answer.live()
+        self.feed.setAlignment(self.answer, Qt.AlignLeft)
+        self.answer.wait.say(LOADING)
+        self.buffer = ["", ""]
+        self.stick = True
+        self.idle.stop()
+        server, emit = self.server, self.stream.piece.emit
+
+        def job(progress, cancelled):
+            server.cool()
+            server.start(path, progress, cancelled, mmproj=eyes)
+            progress(1.0, "Читаю картинку")
+            with open(image, "rb") as handle:
+                data = base64.b64encode(handle.read()).decode()
+            mime = "image/jpeg" if image.lower().endswith((".jpg", ".jpeg")) else \
+                "image/" + image.rsplit(".", 1)[-1].lower()
+            ask = model["prompt"] or "Transcribe all text in this image exactly as written."
+            messages = [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
+                {"type": "text", "text": ask}]}]
+            result = server.chat(messages, False, emit, cancelled, temperature=0)
+            if cancelled():
+                raise Cancelled()
+            return (*result, [])
 
         self.reply.start(job)
         self.save_chats()

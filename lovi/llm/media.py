@@ -174,6 +174,49 @@ MUSIC = (
          rate=(("Вокал", 4), ("Русский вокал", 1), ("Скорость", 2), ("Слабый ПК", 1)),
          new=True),
 )
+# Распознавание текста с картинок: те же GGUF-части, но вторая — mmproj (глаза модели).
+# В списке моделей они стоят отдельной группой после чатовых.
+OCR = (
+    dict(key="ocr-paddle", name="PaddleOCR-VL 1.6", gb=1.8, ram=4, license="Apache 2.0",
+         tag="Точная и лёгкая", about="Создана именно для текста: таблицы, формулы, 100+ языков",
+         tip="Лучший выбор по умолчанию. Если движок в сборке старый, модель может не запуститься.",
+         prompt="OCR:", rate=(("Точность", 5), ("Скорость", 5), ("Русский", 4), ("Слабый ПК", 4)),
+         parts=(("PaddlePaddle/PaddleOCR-VL-1.6-GGUF", "PaddleOCR-VL-1.6-GGUF.gguf", "-m"),
+                ("PaddlePaddle/PaddleOCR-VL-1.6-GGUF", "PaddleOCR-VL-1.6-GGUF-mmproj.gguf",
+                 "--mmproj")), new=True),
+    dict(key="ocr-glm", name="GLM-OCR", gb=1.4, ram=4, license="MIT",
+         tag="Документы и таблицы", about="Маленькая модель для сканов, счетов и вёрстки с таблицами",
+         tip="Хороша на документах. Рукописный текст читает хуже.",
+         prompt="Text Recognition:",
+         rate=(("Точность", 5), ("Скорость", 5), ("Русский", 3), ("Слабый ПК", 5)),
+         parts=(("ggml-org/GLM-OCR-GGUF", "GLM-OCR-Q8_0.gguf", "-m"),
+                ("ggml-org/GLM-OCR-GGUF", "mmproj-GLM-OCR-Q8_0.gguf", "--mmproj")), new=True),
+    dict(key="ocr-lighton", name="LightOnOCR-2 1B", gb=1.3, ram=4, license="Apache 2.0",
+         tag="Быстрая", about="Быстро читает страницы и скриншоты, выдаёт чистый текст",
+         tip="Латиницу читает отлично, с кириллицей бывают промахи.",
+         prompt="", rate=(("Точность", 4), ("Скорость", 5), ("Русский", 2), ("Слабый ПК", 5)),
+         parts=(("SandLogicTechnologies/LightOnOCR-2-1B-GGUF", "LightOnOCR-2-1B-Q6_K.gguf", "-m"),
+                ("SandLogicTechnologies/LightOnOCR-2-1B-GGUF", "LightOnOCR-2-1B.mmproj-f16.gguf",
+                 "--mmproj"))),
+    dict(key="ocr-qwen3b", name="Qwen2.5-VL 3B", gb=2.8, ram=6, license="Qwen Research",
+         tag="Универсальная", about="Читает текст и понимает, что на картинке; русский хороший",
+         tip="Самый проверенный вариант: движок поддерживает её точно.",
+         prompt="Transcribe all text in this image exactly as written, keeping line breaks. "
+                "Output only the text.",
+         rate=(("Точность", 4), ("Скорость", 3), ("Русский", 4), ("Слабый ПК", 3)),
+         parts=(("ggml-org/Qwen2.5-VL-3B-Instruct-GGUF", "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", "-m"),
+                ("ggml-org/Qwen2.5-VL-3B-Instruct-GGUF", "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf",
+                 "--mmproj"))),
+    dict(key="ocr-qwen7b", name="Qwen2.5-VL 7B", gb=5.5, ram=10, license="Apache 2.0",
+         tag="Самая сильная", about="Лучше всех на мелком шрифте, рукописи и сложной вёрстке",
+         tip="Тяжёлая: нужна видеокарта или терпение. Русский и казахский читает уверенно.",
+         prompt="Transcribe all text in this image exactly as written, keeping line breaks. "
+                "Output only the text.",
+         rate=(("Точность", 5), ("Скорость", 2), ("Русский", 5), ("Слабый ПК", 1)),
+         parts=(("ggml-org/Qwen2.5-VL-7B-Instruct-GGUF", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "-m"),
+                ("ggml-org/Qwen2.5-VL-7B-Instruct-GGUF", "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+                 "--mmproj"))),
+)
 LENGTHS = (30, 60, 120, 180)
 LYRICS = re.compile(r"^[ \t]*(слова|текст(?: песни)?|lyrics)[ \t]*:[ \t]*", re.I | re.M)
 KINDS = {"image": IMAGE, "video": VIDEO, "voice": VOICE, "music": MUSIC}
@@ -203,7 +246,19 @@ def kind_of(key):
 
 
 def find(key):
-    return next((m for items in KINDS.values() for m in items if m["key"] == key), None)
+    return next((m for items in (*KINDS.values(), OCR) for m in items if m["key"] == key), None)
+
+
+def is_ocr(key):
+    return any(m["key"] == key for m in OCR)
+
+
+def mmproj_of(path):
+    """Файл «глаз» лежит рядом с основным: по имени из второй части модели."""
+    for model in OCR:
+        if os.path.basename(path) == model["parts"][0][1].rsplit("/", 1)[-1]:
+            return os.path.join(os.path.dirname(path), model["parts"][1][1].rsplit("/", 1)[-1])
+    return ""
 
 
 def size_for(shape, side, step=64):

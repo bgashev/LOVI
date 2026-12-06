@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import (QBrush, QColor, QFontMetrics, QImage, QLinearGradient, QPainter,
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QRadialGradient, QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -1140,6 +1140,34 @@ class Card(QAbstractButton):
         p.end()
 
 
+class Divider(QWidget):
+    """Тонкая черта с подписью между группами карточек."""
+
+    def __init__(self, label):
+        super().__init__()
+        self.label = label
+        self.setFixedWidth(34)
+        self.setMinimumHeight(300)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        x = self.width() / 2
+        p.setPen(QPen(tint("fg", .16), 1))
+        p.drawLine(QPointF(x, 10), QPointF(x, self.height() - 10))
+        font = p.font()
+        font.setPixelSize(11)
+        font.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
+        p.setFont(font)
+        p.setPen(tint("fg", .55))
+        p.translate(x, self.height() / 2)
+        p.rotate(-90)
+        width = p.fontMetrics().horizontalAdvance(self.label)
+        # подложка под надпись, чтобы черта её не пересекала
+        p.fillRect(QRectF(-width / 2 - 8, -10, width + 16, 20), QColor(T["bg"]))
+        p.drawText(QRectF(-width / 2 - 8, -10, width + 16, 20), Qt.AlignCenter, self.label)
+
+
 class Cards(QScrollArea):
     """Карточки в один ряд; колесо крутит вбок."""
 
@@ -1344,7 +1372,11 @@ class ModelSheet(QWidget):
         line.setSpacing(12)
         line.setAlignment(Qt.AlignLeft)
         self.cards = {}
+        grouped = False
         for row in rows:
+            if row.get("group") == "ocr" and not grouped:
+                grouped = True
+                line.addWidget(Divider("РАСПОЗНАВАНИЕ ТЕКСТА С КАРТИНОК"))
             card = Card(row, self.page.state(row["key"]), row["key"] == self.peek,
                         lambda key=row["key"]: self.look(key))
             self.cards[row["key"]] = card
