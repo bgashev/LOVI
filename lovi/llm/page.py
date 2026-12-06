@@ -36,7 +36,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import github, pipecard, planner
+from . import ctxring, github, pipecard, planner
 from . import aloud, docs, history, modelhint, office, personaui, recap, slash, web, widetable
 from .hints import Hint
 from .smooth import SmoothInput
@@ -996,6 +996,8 @@ class LlmPage(FullPage):
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
         self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
                                     self.toggle_think)
+        self.ctx_ring = ctxring.CtxRing(self.compress_now)
+        top.addWidget(self.ctx_ring, 0, Qt.AlignBottom)
         self.net_btn = lens.Round("globe", "", self.toggle_web)
         self.net_btn.on = self.web_on
         self.net_btn.slash = 0.0 if self.web_on else 1.0
@@ -1572,6 +1574,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.role_btn.setVisible(self.mode in ("auto", "text"))
         self.role_btn.setText(next((r[1] for r in ROLES if r[0] == self.role), ROLES[0][1]))
         self.think_btn.set(on=self.think)
+        self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
         self.show_files()
@@ -1858,6 +1861,41 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Просьба, которой нужна сеть, а глобус выключен: подсказываем, не лезем в интернет сами."""
         self.status_line.setText("Для этого нужен интернет: включи глобус рядом с микрофоном")
         self.net_btn.setFocus()
+
+    def compress_now(self):
+        """Нажали на кольцо памяти: начало разговора сжимается в конспект."""
+        if self.reply.running or not self.model or not self.models.path(self.model):
+            return
+        upto = recap.cut(self.chat, force=True)
+        if not upto:
+            return self.status_line.setText("Сжимать пока нечего: разговор ещё короткий")
+        if getattr(self, "squeezer", None) is None:
+            self.squeezer = Work(self)
+
+            def got(result, error, stopped):
+                if result and not error and not stopped:
+                    chat, upto_, text = self.squeezing
+                    recap.keep(chat, upto_, text)
+                    self.save_chats()
+                    self.status_line.setText("Начало разговора сжато в конспект")
+                else:
+                    self.status_line.setText("Не получилось сжать: " + (error or "остановлено"))
+                self.sync()
+
+            self.squeezer.finished.connect(lambda r, e, s: got(r, e, s))
+        chat, server, path = self.chat, self.server, self.models.path(self.model)
+        self.status_line.setText("Сжимаю начало разговора…")
+
+        def job(progress, cancelled):
+            server.await_warm(path, progress, cancelled)
+            server.start(path, progress, cancelled)
+            text = server.chat(recap.request(chat, upto), False, lambda *_: None, cancelled,
+                               temperature=.2)[0]
+            self.squeezing = (chat, upto, text)
+            return text
+
+        self.squeezing = (chat, upto, "")
+        self.squeezer.start(job)
 
     def toggle_think(self):
         self.think = not self.think

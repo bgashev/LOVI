@@ -49,3 +49,10 @@ def test_execute_passes_text_and_stops():
         assert False
     except planner.Cancelled:
         pass
+
+
+def test_context_usage():
+    from lovi.llm import recap
+    chat = {"messages": [{"role": "user", "content": "a" * 4000}, {"role": "assistant", "content": "b" * 2000}]}
+    assert abs(recap.usage(chat) - 6000 / recap.LONG) < 1e-6
+    assert recap.cut(chat) is None

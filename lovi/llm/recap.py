@@ -21,11 +21,16 @@ def start(chat):
     return upto if 0 < upto <= len(chat["messages"]) else 0
 
 
-def cut(chat):
-    """Докуда пора сжать (номер сообщения) или None."""
+def usage(chat):
+    """Сколько памяти разговора занято: 0…1, на 1 пора сжимать."""
+    return sum(len(m["content"]) for m in chat["messages"][start(chat):]) / LONG
+
+
+def cut(chat, force=False):
+    """Докуда пора сжать (номер сообщения) или None. force — сжать по просьбе человека."""
     messages, first = chat["messages"], start(chat)
     sizes = [len(m["content"]) for m in messages]
-    if sum(sizes[first:]) <= LONG:
+    if not force and sum(sizes[first:]) <= LONG:
         return None
     size, at = 0, len(messages)
     while at > first and size + sizes[at - 1] <= KEEP:
