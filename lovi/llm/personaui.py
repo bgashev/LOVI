@@ -360,7 +360,8 @@ class MeetBar(QWidget):
         self.step = step
         self.glide.stop()
         self.glide.setStartValue(float(self.at))
-        self.glide.setEndValue(step / len(persona.QUESTIONS))
+        meeting = self.host.meeting
+        self.glide.setEndValue(step / len(meeting.questions if meeting else persona.QUESTIONS))
         self.glide.start()
         self.update()
 
@@ -372,7 +373,7 @@ class MeetBar(QWidget):
         p.drawText(QRectF(10, 0, 200, 18), Qt.AlignVCenter, "Знакомство")
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(self.width() - 210, 0, 200, 18), Qt.AlignVCenter | Qt.AlignRight,
-                   f"{self.step} из {len(persona.QUESTIONS)}")
+                   f"{self.step} из {len(self.host.meeting.questions) if self.host.meeting else len(persona.QUESTIONS)}")
         track = QRectF(10, 20, self.width() - 20, 7)
         p.setPen(Qt.NoPen)
         p.setBrush(lens.tint("fg", .1))
@@ -449,6 +450,27 @@ def pick(text, on, slot):
     return item
 
 
+def tile(icon, title, note, *actions, hot=False):
+    """Карточка: значок, заголовок с пояснением и кнопки справа."""
+    frame = QFrame()
+    frame.setObjectName("tile")
+    frame.setProperty("hot", hot)
+    row = QHBoxLayout(frame)
+    row.setContentsMargins(14, 12, 14, 12)
+    row.setSpacing(12)
+    if icon:
+        row.addWidget(lens.Round(icon, "", None, 42, "glass"), 0, Qt.AlignTop)
+    words_ = QVBoxLayout()
+    words_.setSpacing(2)
+    words_.addWidget(label(title, "tiletitle", True))
+    if note:
+        words_.addWidget(label(note, "hint", True))
+    row.addLayout(words_, 1)
+    for action in actions:
+        row.addWidget(action, 0, Qt.AlignVCenter)
+    return frame
+
+
 def row_of(*widgets, stretch=True):
     row = QHBoxLayout()
     row.setSpacing(8)
@@ -508,6 +530,13 @@ QLabel#badge {{ color: #ffffff; background: {T['ac']}; border-radius: 8px; paddi
 QLineEdit#field, QPlainTextEdit#field {{ background: {T['card']}; color: {T['fg']};
   border: 1px solid {T['line']}; border-radius: 14px; padding: 8px 12px; font-size: 13px; }}
 QLineEdit#field:focus, QPlainTextEdit#field:focus {{ border: 1px solid {T['fg']}; }}
+QFrame#tile {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; }}
+QFrame#tile[hot="true"] {{ border: 1px solid {T['ac']}; }}
+QFrame#tile QLabel {{ background: transparent; }}
+QLabel#tiletitle {{ color: {T['fg']}; font-size: 14px; font-weight: 800; }}
+QLabel#hint {{ color: {T['mu']}; font-size: 12px; }}
+QLabel#sample {{ color: {T['fg']}; background: {lens.rgba('fg', .06)}; border-radius: 12px;
+  padding: 4px 10px; font-size: 12px; }}
 QPushButton#pick {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
   border-radius: 17px; min-height: 32px; padding: 0 12px; font-size: 12px; font-weight: 800; }}
 QPushButton#pick:hover {{ border-color: {T['fg']}; }}
@@ -531,6 +560,7 @@ QPushButton#mini:hover {{ color: {T['fg']}; background: {lens.rgba('fg', .07)}; 
 
     def fresh(self):
         """Пустое содержимое и подвал под новую сборку."""
+        self.restyle()   # стиль заново при каждой сборке: не зависит от того, как лист открыли
         for layout in (self.top, self.foot):
             while layout.count():
                 widget = layout.takeAt(0).widget()
@@ -961,14 +991,16 @@ class MemoryPanel(Panel):
         if self.flash:
             column.addWidget(label(self.flash, "plain", True))
             self.flash = ""
-        column.addWidget(label("Что LOVI AI знает о тебе. Хранится только на этом компьютере. "
-                               "Из разговоров запоминаются прямые фразы о себе: «меня зовут…», "
-                               "«я люблю…», «у меня есть…», по слову «запомни», а если включено — модель "
-                               "после ответа сама выделяет остальное.",
-                               "muted", True))
-        column.addLayout(row_of(pick("Пополнять из разговоров", memory.auto, self.toggle),
-                                pick("Модель сама выделяет факты", memory.smart,
-                                     self.toggle_smart)))
+        column.addWidget(tile("text", "Что LOVI AI знает о тебе",
+                              "Хранится только на этом компьютере. Прямые фразы о себе запоминаются сами: "
+                              "«меня зовут…», «я люблю…», «у меня есть…», а ещё по слову «запомни»."))
+        column.addWidget(tile("auto", "Пополнять из разговоров", "Ловить такие фразы по ходу чата",
+                              pick("Включено" if memory.auto else "Выключено", memory.auto,
+                                   lambda: (self.toggle(), self.build()))))
+        column.addWidget(tile("think", "Модель сама выделяет факты",
+                              "После ответа модель дочитывает сообщение и сохраняет важное. Дольше, но полнее",
+                              pick("Включено" if memory.smart else "Выключено", memory.smart,
+                                   lambda: (self.toggle_smart(), self.build()))))
         for category, items in memory.grouped():
             if not items:
                 continue
@@ -986,7 +1018,16 @@ class MemoryPanel(Panel):
                 row.addWidget(lens.Round("close", "Забыть", lambda k=entry["id"]: self.forget(k), 30))
                 column.addLayout(row)
         if not memory.items:
-            column.addWidget(label("Пока пусто.", "plain"))
+            column.addSpacing(6)
+            column.addWidget(tile("plus", "Пока я о тебе ничего не знаю",
+                                  "Скажи это в любом чате, и я запомню:"))
+            for phrase in ("«Запомни, что я пианист»", "«Меня зовут Влад, я живу в Павлодаре»",
+                           "«Я не люблю длинные ответы»"):
+                column.addWidget(label(phrase, "sample"), 0, Qt.AlignLeft)
+            column.addSpacing(4)
+            column.addLayout(row_of(lens.capsule("Познакомиться", "go", lambda: self.show_tab("meet")),
+                                    lens.capsule("Импортировать из другой нейросети", "soft",
+                                                 lambda: self.show_tab("import"))))
         if memory.items:
             self.foot.addWidget(lens.capsule("Стереть всё", "mini", self.wipe))
         self.foot.addStretch()
@@ -997,37 +1038,29 @@ class MemoryPanel(Panel):
         self.build()
 
     def meeting(self, column):
-        """Познакомиться: те же вопросы, что и у персоны, на выбор — созвоном, голосом, текстом."""
+        """Познакомиться: вопросы про самого человека (не про персону), три способа."""
         column.addWidget(label("Познакомимся?", "title"))
-        column.addWidget(label("LOVI AI задаст около 30 вопросов — открытых и закрытых, и "
-                               "запомнит главное о тебе. Можно сказать «пропусти», «назад» или "
-                               "«хватит».", "plain", True))
-        if not self.host.book.active:
-            column.addWidget(label("Сначала выбери персону в списке слева: вопросы задаёт она.",
-                                   "muted", True))
-        for way, title, note in (
-                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
-                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
-                ("text", "Текстом", "Обычная переписка.")):
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            words_ = QVBoxLayout()
-            words_.setSpacing(1)
-            words_.addWidget(label(title, "plain"))
-            words_.addWidget(label(note, "muted", True))
-            row.addLayout(words_, 1)
+        column.addWidget(label("Несколько живых вопросов о тебе, без анкеты и допроса: чем живёшь, "
+                               "что любишь, что бесит. Из ответов получится память, и обычный чат "
+                               "станет дружелюднее. Можно «пропусти», «назад» или «хватит».",
+                               "hint", True))
+        column.addWidget(label("КАК ЗНАКОМИТЬСЯ"))
+        for way, icon, title, note in (
+                ("call", "call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "mic", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "text", "Текстом", "Обычная переписка.")):
             start = lens.capsule("Начать", "go" if way == "call" else "soft",
                                  lambda way=way: self.start_meeting(way))
-            start.setEnabled(bool(self.host.book.active))
-            row.addWidget(start)
-            column.addSpacing(6)
-            column.addLayout(row)
+            column.addWidget(tile(icon, title, note, start, hot=way == "call"))
+        column.addWidget(label("Персону для задач настраивают отдельно, в её собственном "
+                               "знакомстве: там спрашивают про работу, навыки и поведение.",
+                               "hint", True))
         self.foot.addStretch()
         self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
 
     def start_meeting(self, way):
         self.dismiss()
-        self.host.meet(way)
+        self.host.meet(way, me=True)
 
     def importing(self, column):
         """Импортировать: запрос для другой нейросети и поле для её ответа."""
@@ -1430,16 +1463,18 @@ class Host(QObject):
     def calling(self):
         return self.meeting is not None and self.meeting.way == "call"
 
-    def meet(self, way):
+    def meet(self, way, me=False):
+        """me — знакомство из «Памяти»: персона не нужна, вопросы про самого человека."""
         page, item = self.page, self.book.active
-        if not item:
+        if not item and not me:
             return
         if page.reply.running:
             return page.box.say("Дождись ответа или нажми «Стоп»")
-        if self.meeting and self.meeting.key == item["id"]:
+        key = "me" if me else item["id"]
+        if self.meeting and self.meeting.key == key:
             self.meeting.way = way  # продолжаем с того же вопроса, только иначе
         else:
-            self.meeting = persona.Interview(item["id"], way)
+            self.meeting = persona.Interview(key, way, persona.ME_QUESTIONS if me else None)
         self.meeting_chat = page.chat["id"]
         self.notice.hide()
         if way == "call":
@@ -1457,15 +1492,19 @@ class Host(QObject):
             page.open_call()
 
     def question(self):
-        part, text = persona.QUESTIONS[self.meeting.step]
-        return f"**{self.meeting.step + 1} из {len(persona.QUESTIONS)} · {part}**\n\n{text}"
+        part, text = self.meeting.questions[self.meeting.step][:2]
+        return f"**{self.meeting.step + 1} из {len(self.meeting.questions)} · {part}**\n\n{text}"
 
     def ask(self, first=False, said=None):
         """Показать очередной вопрос в чате (и ответ перед ним)."""
         text = self.question()
         if first and not self.meeting.step:
-            text = ("Давай знакомиться. Отвечай как удобно; можно «пропусти», «назад» или "
-                    "«хватит».\n\n" + text)
+            text = (("Давай знакомиться по-человечески: без анкеты, несколько вопросов "
+                     "разговором. Отвечай как хочешь, хоть одним словом. Скучное можно "
+                     "«пропусти», вернуться «назад», закончить «хватит».\n\n")
+                    if self.meeting.me else
+                    ("Давай знакомиться. Отвечай как удобно; можно «пропусти», «назад» или "
+                     "«хватит».\n\n")) + text
         self.page.echo(said, text, meet=True)
         self.refresh()
         if self.meeting.way == "voice" and self.page.models.path(hear.KEY):
@@ -1487,13 +1526,18 @@ class Host(QObject):
         meeting.hear(said)
         if not meeting.done:
             return self.ask(said=said)
-        self.page.echo(said, "Спасибо, всё записал." if meeting.answers else "Хорошо, в другой раз.",
-                       meet=True)
+        saved = 0
+        if meeting.me:
+            saved = sum(bool(self.memory.add(cat, text)) for cat, text in meeting.facts())
+        thanks = ("Хорошо, в другой раз." if not meeting.answers else
+                  f"Готово, запомнил {saved}. Всё лежит в «Памяти», там же можно поправить."
+                  if meeting.me else "Спасибо, всё записал.")
+        self.page.echo(said, thanks, meet=True)
         self.meeting = None
         if meeting.way == "call" and self.page.call is not None:
             self.page.call.finish()
         self.refresh()
-        if meeting.answers:
+        if meeting.answers and not meeting.me:
             self.conclude(meeting)
 
     def conclude(self, meeting):

@@ -491,7 +491,7 @@ class CallView(QWidget):
                    Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap, self.line)
 
     def paint_meet(self, p, track):
-        step, total = self.page.persona.meeting.step, len(persona.QUESTIONS)
+        step, total = self.page.persona.meeting.step, len(self.page.persona.meeting.questions)
         p.setFont(font(11))
         p.setPen(QColor(T["mu"]))
         p.drawText(track.translated(0, -18).adjusted(0, 0, 0, 10), Qt.AlignHCenter,

@@ -2338,6 +2338,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 said = next((m.get("shown", "") for m in reversed(self.chat["messages"])
                              if m["role"] == "user"), "")
                 pick = notesjob.asked(said) or notesjob.asked("разбор трека")
+                if pick["task"] in ("info", "chords"):   # «анализ песни» — сразу анализ, без вопросов
+                    return self.notes_run(pick, sound[0])
                 return self.add_note_step("task", pick, sound[0])
         ask = self.wants_choice(steps)
         if ask:

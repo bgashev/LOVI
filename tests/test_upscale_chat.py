@@ -469,3 +469,55 @@ class PhotoZoomGlide(unittest.TestCase):
             app.processEvents()
         self.assertIsNone(c.zoom)
         c.close()
+
+
+class AnalysisStraightAway(unittest.TestCase):
+    def test_analysis_runs_without_card(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        calls = []
+        page.notes_run = lambda pick, path: calls.append(("run", pick["task"]))
+        page.add_note_step = lambda step, pick, path: calls.append(("card", pick["task"]))
+        with tempfile.TemporaryDirectory() as folder:
+            song = os.path.join(folder, "song.mp3")
+            open(song, "wb").write(b"0")
+            for words, want in (("сделай анализ песни", ("run", "info")),
+                                ("какие аккорды в песне", ("run", "chords")),
+                                ("сделай ноты песни", ("card", "notes"))):
+                calls.clear()
+                page.paths = [song]
+                page.run_steps(words, [("analyze_audio", {})])
+                self.assertEqual(calls, [want], words)
+        w.close()
+
+
+class MemoryPanelMeet(unittest.TestCase):
+    def test_memory_interview_needs_no_persona_and_fills_memory(self):
+        from lovi import ui
+        from lovi.llm import persona, personaui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        host = w.findChild(LlmPage).persona
+        host.book.items.clear()
+        host.book.active_id = ""
+        host.memory.items.clear()
+        panel = personaui.MemoryPanel(host)
+        for tab in ("about", "meet", "import", "commands"):
+            panel.tab = tab
+            panel.build()
+        host.meet("text", me=True)
+        self.assertTrue(host.meeting.me)
+        host.answer("Влад")
+        host.answer("пропусти")
+        host.answer("Павлодар")
+        host.answer("хватит")
+        self.assertIsNone(host.meeting)
+        texts = [i["text"] for i in host.memory.items]
+        self.assertIn("Зовут: Влад", texts)
+        self.assertEqual(len(texts), 2)
+        self.assertEqual(len(persona.ME_QUESTIONS), 14)
+        w.close()
