@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, shape3d, shapecard, speechask, triposg, viewer3d
+from . import ears, hear, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -498,7 +498,9 @@ class Message(QFrame):
                                          made.pop("fresh", False)))
             elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
-                                          page.hear_tracks if page else None)
+                                          page.hear_tracks if page else None,
+                                            (lambda: page.open_place({"tool": "disk"}, []))
+                                            if page else None)
                 box.addWidget(self.plaque)
             else:
                 self.show_made(box)
@@ -2021,6 +2023,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.rewind(question)
         if question.lower().startswith("/3d"):
             return self.make_shape(question[3:].strip())
+        if question and self.mode in ("shape", "auto", "text") and self.edit_shape(question):
+            return
         if self.mode == "shape" and question:
             return self.make_shape(question)
         if not files and self.persona.take(question):
@@ -2306,6 +2310,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 made["files"] = outputs
                 if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
                     made["compare"] = list(context["pairs"][-1])
+                if context.get("disk"):    # карточка «что занимает место»
+                    made["disk"] = context["disk"]
                 if context.get("tracks"):   # разделённая песня: окно «Послушать»
                     made["listen"] = list(context["tracks"])
                 if cancelled():
@@ -2767,6 +2773,62 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.shaping.start(lambda progress, cancelled: shape3d.generate(prompt, progress, cancelled, plan))
         self.save_chats()
         self.show_history()
+
+    def last_shape(self):
+        """Свежий готовый объект разговора (в последних сообщениях): его и правим словами."""
+        for message in reversed(self.chat["messages"][-8:]):
+            made = message.get("media") or {}
+            if made.get("kind") == "shape" and made.get("state") == "done":
+                return made if os.path.isfile(made.get("file", "")) else None
+        return None
+
+    def edit_shape(self, question):
+        """«Сделай выше», «поверни», «сгладь»: правка готового объекта на месте, без новой генерации.
+        True — это была правка (или честный отказ), дальше разговор не идёт."""
+        if self.reply.running or self.shaping.running or question.lower().startswith("/3d"):
+            return False
+        base = self.last_shape()
+        ops = shapeedit.understand(question) if base else []
+        if not ops:
+            return False
+        shown = question
+        self.chat["messages"].append({"role": "user", "content": shown, "shown": shown})
+        self.place(Message("user", shown))
+        self.input.clear()
+        if ops[0][0] == "undo":
+            path, done = base.get("parent", ""), ["вернул как было"]
+            if not os.path.isfile(path):
+                self.status_line.setText("Это первая версия: возвращаться некуда.")
+                return True
+            mesh = None
+        else:
+            try:
+                mesh, done = shapeedit.apply(shape3d.mesh3d.load(base["file"]), ops)
+                path = str(shape3d.file_name(base.get("prompt", "объект") + " правка"))
+                shape3d.mesh3d.save(mesh, path)
+            except (OSError, ValueError, KeyError) as problem:
+                self.status_line.setText(f"Не получилось поправить объект: {problem}")
+                return True
+        made = {"kind": "shape", "prompt": base.get("prompt", "объект"), "state": "done",
+                "file": path, "edit": ", ".join(done),
+                "parent": base["file"] if mesh is not None else next(
+                    ((m.get("media") or {}).get("parent", "") for m in self.chat["messages"]
+                     if (m.get("media") or {}).get("file") == path), "")}
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(поправил 3D-объект: {made['edit']})"})
+        message = Message("assistant", made=made, page=self)
+        self.place(message)
+        self.stick = True
+        self.status_line.setText("Поправил: " + made["edit"] + ". Можно ещё: «выше», «поверни», «сгладь»")
+        viewer = getattr(self, "viewer", None)
+        if viewer is not None and isValid(viewer) and viewer.isVisible():
+            try:   # окно открыто: показываем правку сразу, а «Отменить правку» в нём тоже работает
+                viewer.edit(shape3d.mesh3d.load(path).centred(1.0))
+            except (OSError, ValueError, KeyError):
+                pass
+        self.save_chats()
+        self.show_history()
+        return True
 
     def shape_plan(self, prompt):
         """Чем делать объект: настоящим движком (картинка → 3D) или пробным. None — не делать."""

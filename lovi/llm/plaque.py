@@ -3,7 +3,7 @@ import os
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QPainter
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import chips, dots, lens
@@ -35,9 +35,82 @@ class Field(QWidget):
         dots.paint(p, QRectF(self.rect()), self.value, time.monotonic() - self.born)
 
 
-class Plaque(QFrame):
-    def __init__(self, made, compare=None, listen=None):
+class SizeBar(QWidget):
+    """Полоса «из чего состоит»: цветные куски по видам файлов."""
+
+    def __init__(self, kinds):
         super().__init__()
+        self.kinds = kinds
+        self.setFixedHeight(10)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        total = sum(k[2] for k in self.kinds) or 1
+        full = QRectF(self.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(full, 5, 5)
+        p.setClipPath(clip)
+        x = 0.0
+        for _, color, size, _ in self.kinds:
+            w = full.width() * size / total
+            p.fillRect(QRectF(x, 0, max(w - 1, 1), full.height()), QColor(color))
+            x += w
+
+
+def disk_card(data, open_tool=None):
+    from ..disk import scan as disk
+    box = QWidget()
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    head = QLabel(f"{os.path.basename(data['path'].rstrip(chr(92) + '/')) or data['path']} · "
+                  f"{disk.human(data['size'])}, {data['files']} файлов")
+    head.setStyleSheet("font-weight: 600;")
+    head.setToolTip(data["path"])
+    lay.addWidget(head)
+    if data["kinds"]:
+        lay.addWidget(SizeBar(data["kinds"]))
+    for name, color, size, count in data["kinds"]:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        dot = QLabel("●")
+        dot.setStyleSheet(f"color: {color};")
+        row.addWidget(dot)
+        row.addWidget(QLabel(name), 1)
+        row.addWidget(QLabel(disk.human(size)))
+        lay.addLayout(row)
+    for title, items in (("Тяжёлые папки", data.get("folders", [])),
+                         ("Тяжёлые файлы", data.get("big", []))):
+        if not items:
+            continue
+        cap = QLabel(title)
+        cap.setObjectName("muted")
+        lay.addWidget(cap)
+        for path, size in items:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            name = QLabel()
+            name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 250))
+            name.setToolTip(path)
+            row.addWidget(name, 1)
+            row.addWidget(QLabel(disk.human(size)))
+            row.addWidget(lens.Round("folder", "Показать в папке",
+                                     lambda _=False, p=path: QDesktopServices.openUrl(
+                                         QUrl.fromLocalFile(p if os.path.isdir(p) else os.path.dirname(p))),
+                                     28, "glass"))
+            lay.addLayout(row)
+    if data.get("denied"):
+        lay.addWidget(QLabel(f"Не пустили в {data['denied']} мест: цифры могут быть чуть меньше"))
+    if open_tool:
+        lay.addWidget(lens.Capsule("Открыть LOVI Память", open_tool, "soft", "open"))
+    return box
+
+
+class Plaque(QFrame):
+    def __init__(self, made, compare=None, listen=None, disk_open=None):
+        super().__init__()
+        self.disk_open = disk_open
         self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)
         self.setFixedWidth(420)
@@ -89,6 +162,8 @@ class Plaque(QFrame):
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
                                              "open"))
+        if made.get("disk") and state == "done":
+            self.rows.addWidget(disk_card(made["disk"], self.disk_open))
         tracks = [p for p in made.get("listen", []) if os.path.exists(p)]
         if tracks and self.listen and state == "done":
             self.rows.addWidget(lens.Capsule("Послушать", lambda: self.listen(tracks), "soft",

@@ -538,6 +538,48 @@ def photo_filter(files, args, say, cancelled, ctx):
         part(.2, "Обрабатываю"), photo.save(path, ctx["folder"], full, cancelled))[1])
 
 
+def _disk_path(args):
+    from ..disk import scan as disk
+    where = str(args.get("where") or "downloads")
+    home = os.path.expanduser("~")
+    named = {"downloads": "Downloads", "desktop": "Desktop", "documents": "Documents"}
+    if where == "home":
+        return home
+    if where == "drive":
+        found = disk.volumes()
+        return found[0][0] if found else home
+    if where in named:
+        return os.path.join(home, named[where])
+    return where
+
+
+def disk_usage(files, args, say, cancelled, ctx):
+    from ..disk import scan as disk
+    path = _disk_path(args)
+    if not os.path.isdir(path):
+        raise toolwork.Failed(f"нет такой папки: {path}")
+    say(.05, "Считаю")
+
+    def progress(total, count, where):
+        say(.5, f"Считаю · {disk.human(total)}")
+
+    result = disk.scan(path, progress, cancelled)
+    if result.cancelled:
+        raise Cancelled()
+    kinds = sorted(((disk.NAMES[k], disk.COLORS[k], v[0], v[1])
+                    for k, v in result.kinds.items() if v[1]), key=lambda x: -x[2])
+    ctx["disk"] = {
+        "path": path, "size": result.root.size, "files": result.root.files,
+        "kinds": kinds[:6], "denied": result.denied, "seconds": result.seconds,
+        "folders": [(c.path, c.size) for c in result.root.children if c.folder][:4],
+        "big": [(n.path, n.size) for n in result.top()[:4]]}
+    if "notes" in ctx:   # коротко для самой модели: чтобы могла отвечать на вопросы по цифрам
+        top = ", ".join(f"{name} {disk.human(size)}" for name, _, size, _ in kinds[:3])
+        ctx["notes"].append(f"{path}: занято {disk.human(result.root.size)}, "
+                            f"файлов {result.root.files}. Больше всего: {top}")
+    return []
+
+
 # --- открыть инструмент (то, что без окна не делается) ---------------------
 PLACES = {
     "loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор", "qr": "QR-код",
@@ -553,6 +595,10 @@ PLACES = {
 
 
 SKILLS = {skill.key: skill for skill in (
+    Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
+          "Посмотреть, что занимает место на диске или в папке (по видам файлов и самое тяжёлое)",
+          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке")},
+          need_files=False),
     Skill("remove_voice", "Удаляю голос", AUDIO + VIDEO, remove_voice,
           "Разделить песню на минусовку и вокал (убрать голос или музыку)",
           {"keep": _text("что отдать", "minus", "voice", "both"),
@@ -770,6 +816,15 @@ def _link_args(rest):
     return args
 
 
+def _disk_args(text):
+    for key, pattern in (("downloads", r"загрузк|downloads"), ("desktop", r"рабоч\w+ стол"),
+                         ("documents", r"документ"), ("drive", r"\bдиск[ае]?\b|систем"),
+                         ("home", r"домашн|пользовател")):
+        if re.search(pattern, text):
+            return {"where": key}
+    return {}
+
+
 RULES = (
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
@@ -805,7 +860,7 @@ RULES = (
 )
 OPENERS = (
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),
-    ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(что занимает (место|диск)|lovi память)"),
+    ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(lovi память)"),
     ("editor", r"(видеоредактор|смонтир)"), ("viewtorrent", r"(торрент)"),
     ("phone", r"(с телефона|на телефон)"),
 )
@@ -835,6 +890,10 @@ def understand(question, files=()):
         if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **_link_args(rest)})]
         return []
+    if not files and re.search(r"(что (занимает|съедает|жрёт|жрет) (место|диск|память)|чем забит\w*|"
+                               r"куда (делось|пропало|ушло) (место|память)|сколько (места|памяти) (занято|занима))",
+                               text):
+        return [("disk_usage", _disk_args(text))]
     found = []
     exts = {os.path.splitext(p)[1].lower() for p in files}
     for key, pattern, args in RULES:

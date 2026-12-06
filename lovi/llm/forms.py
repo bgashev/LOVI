@@ -140,8 +140,21 @@ def _voice(args, files):
         "note": "После разделения можно послушать дорожки прямо в чате"}
 
 
+def _disk(args):
+    if args.get("where"):
+        return None
+    return {"button": "Посмотреть", "rows": [
+        row("where", "Где", (("downloads", "Загрузки"), ("desktop", "Рабочий стол"),
+                             ("documents", "Документы"), ("home", "Папка пользователя"),
+                             ("drive", "Весь диск")))],
+        "note": "Только считаю и показываю: ничего не удаляю", "title": "Что занимает место",
+        "sub": "LOVI Память"}
+
+
 def form(key, args, files, said):
     """{"rows", "button", "title", "sub"} или None."""
+    if key == "disk_usage":
+        return _disk(args)
     if not files:
         return None
     said = said.lower()

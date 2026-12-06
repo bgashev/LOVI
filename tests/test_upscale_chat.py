@@ -154,3 +154,90 @@ class Calm(unittest.TestCase):
         self.assertFalse(page.is_calm())
         page.loading = ""
         w.close()
+
+
+class ShapeEdit(unittest.TestCase):
+    def test_words_become_ops(self):
+        from lovi.llm import shapeedit
+        self.assertEqual(shapeedit.understand("Сделай объект чуть выше"),
+                         [("stretch", ("y", 1.15))])
+        self.assertEqual(shapeedit.understand("поверни на 45"), [("turn", 45.0)])
+        self.assertEqual(shapeedit.understand("расскажи анекдот"), [])
+        self.assertEqual(shapeedit.understand("верни как было"), [("undo", None)])
+
+    def test_apply_keeps_table_and_height(self):
+        from lovi.llm import mesh3d, shapeedit
+        base = mesh3d.sample("ваза").centred(1.0)
+        taller, said = shapeedit.apply(base, shapeedit.understand("сделай выше"))
+        self.assertAlmostEqual(taller.size()[1], base.size()[1] * 1.3, places=3)
+        self.assertAlmostEqual(float(taller.verts[:, 1].min()), 0.0, places=5)
+        self.assertIn("высоту", said[0])
+        mirrored, _ = shapeedit.apply(base, [("mirror", None)])
+        self.assertEqual(mirrored.size(), base.size())
+
+    def test_chat_edits_last_object_without_generation(self):
+        from lovi.llm import mesh3d
+        from lovi.llm.page import LlmPage
+        import lovi.llm.shape3d as shape3d
+        with tempfile.TemporaryDirectory() as folder:
+            first = os.path.join(folder, "a.glb")
+            mesh3d.save(mesh3d.sample("ваза").centred(1.0), first)
+            page = LlmPage.__new__(LlmPage)
+            page.chat = {"messages": [{"role": "assistant", "content": "x", "media": {
+                "kind": "shape", "state": "done", "file": first, "prompt": "ваза"}}]}
+            self.assertEqual(page.last_shape()["file"], first)
+            page.chat["messages"].append({"role": "user", "content": "привет"})
+            self.assertIsNotNone(page.last_shape())
+            page.chat["messages"] = page.chat["messages"][-1:]
+            self.assertIsNone(page.last_shape())
+
+
+class DiskChat(unittest.TestCase):
+    def test_phrases_and_form(self):
+        from lovi.llm import skills
+        self.assertEqual(skills.understand("что занимает место на диске?")[0][0], "disk_usage")
+        self.assertEqual(skills.understand("чем забиты загрузки")[0], ("disk_usage", {"where": "downloads"}))
+        self.assertIsNotNone(forms.form("disk_usage", {}, [], ""))
+        self.assertIsNone(forms.form("disk_usage", {"where": "home"}, [], ""))
+
+    def test_scan_card(self):
+        from lovi.llm import plaque, skills
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "a.mp4"), "wb") as f:
+                f.write(b"0" * 700_000)
+            with open(os.path.join(folder, "b.txt"), "wb") as f:
+                f.write(b"0" * 600_000)
+            ctx = {"notes": []}
+            skills.SKILLS["disk_usage"].run([], {"where": folder}, lambda *a: None, lambda: False, ctx)
+            data = ctx["disk"]
+            self.assertEqual(data["files"], 2)
+            self.assertEqual(data["kinds"][0][0], "Видео")
+            self.assertTrue(ctx["notes"])
+            card = plaque.disk_card(data, lambda: None)
+            card.show()
+            app.processEvents()
+            self.assertGreater(card.height(), 50)
+
+
+class ShapeEditInChat(unittest.TestCase):
+    def test_edit_in_page(self):
+        from lovi import ui
+        from lovi.llm import mesh3d
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        with tempfile.TemporaryDirectory() as folder:
+            first = os.path.join(folder, "a.glb")
+            mesh3d.save(mesh3d.sample("ваза").centred(1.0), first)
+            page.chat["messages"] = [{"role": "assistant", "content": "x", "media": {
+                "kind": "shape", "state": "done", "file": first, "prompt": "ваза"}}]
+            self.assertFalse(page.edit_shape("расскажи анекдот"))
+            self.assertTrue(page.edit_shape("сделай чуть выше"))
+            made = page.chat["messages"][-1]["media"]
+            self.assertEqual(made["parent"], first)
+            old = mesh3d.load(first).size()[1]
+            self.assertAlmostEqual(mesh3d.load(made["file"]).size()[1], old * 1.15, places=2)
+            self.assertTrue(page.edit_shape("верни как было"))
+            self.assertEqual(page.chat["messages"][-1]["media"]["file"], first)
+        w.close()
