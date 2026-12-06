@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, metrocard, miniplayer, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
+from . import ears, hear, metrocard, tunercard, miniplayer, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -481,6 +481,12 @@ class Message(QFrame):
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = None
                 self.card = metrocard.MetroCard(page.box.host)
+                box.addWidget(self.card)
+            elif made["kind"] == "tuner":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = tunercard.TunerCard(page.box.host, bool(made.pop("fresh", False)))
                 box.addWidget(self.card)
             elif made["kind"] == "erase":
                 self.setObjectName("bare")
@@ -2393,6 +2399,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.record_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metronome":
             return self.metro_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "tuner":
+            return self.tuner_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "metro_song":
+            songs = skills.inputs("metro_song", (attached, earlier))
+            if songs:
+                return self.metro_song_here(songs[0])
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
@@ -2512,6 +2524,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             engine.set_bpm(engine.bpm + (10 if action == "faster" else -10))
         if args.get("bpm"):
             engine.set_bpm(float(args["bpm"]))
+        for name, low, high in (("play_bars", 1, 16), ("mute_bars", 0, 16), ("climb_step", 1, 20),
+                                ("climb_bars", 0, 32), ("climb_to", meter.LOW, meter.HIGH)):
+            if args.get(name) is not None:
+                setattr(engine, name, int(max(low, min(high, float(args[name])))))
         found = re.fullmatch(r"(\d{1,2})/(2|4|8|16)", str(args.get("signature") or ""))
         if found:
             engine.set_signature(int(found[1]), int(found[2]))
@@ -2530,6 +2546,54 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
         self.show_history()
+
+    def tuner_here(self, args):
+        """«Настрой гитару»: в чате появляется тюнер и сразу слушает микрофон."""
+        from ..tuner import engine as tuned, view as tuning
+        host = self.box.host
+        tuning.restore(host.settings)
+        if args.get("instrument") in tuned.INSTRUMENTS:
+            tuning._state["inst"] = args["instrument"]
+        try:
+            if args.get("a4"):
+                tuning._state["a4"] = max(tuned.LOW_A4, min(tuned.HIGH_A4, float(args["a4"])))
+        except (TypeError, ValueError):
+            pass
+        tuning.remember(host.settings)
+        name, strings = tuned.INSTRUMENTS[tuning._state["inst"]]
+        line = f"{name}, A4 = {tuning._state['a4']:.0f} Гц"
+        made = {"kind": "tuner", "fresh": True}
+        self.chat["messages"].append({"role": "assistant", "media": {"kind": "tuner"},
+                                      "content": f"(тюнер: {line}. Он слушает микрофон: сыграй ноту.)"})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("Играй ноту: тюнер слушает микрофон")
+        self.save_chats()
+        self.show_history()
+
+    def metro_song_here(self, path):
+        """Темп песни: слушаем начало файла и ставим метроном в него."""
+        from .. import voice
+        from ..analysis import dsp, rhythm
+        from ..toolbox import Work
+        self.status_line.setText("Ловлю темп песни…")
+        work = Work(self)
+
+        def job(progress, cancelled):
+            audio = voice.read_audio(path)[:, :90 * dsp.RATE]
+            low = dsp.halve(audio.mean(axis=0))
+            env, _ = dsp.onsets(low)
+            return round(float(rhythm.tempo(env, None)[0]))
+
+        def done(bpm, error, stopped):
+            work.deleteLater()
+            if error or stopped or not bpm:
+                return self.status_line.setText("Темп не поймал: " + (error or "попробуй другой файл"))
+            self.status_line.setText(f"Темп песни: {bpm} BPM")
+            self.metro_here({"bpm": bpm})
+
+        work.finished.connect(done)
+        work.start(job)
 
     def fill_here(self, path, args):
         """«Выдели и залей»: Фоторедактор открывается на этом фото в режиме заливки; если названо,

@@ -32,6 +32,9 @@ def remember(settings):
         save()
 
 
+_active = []   # какой тюнер сейчас слушает: микрофон один, остальные замолкают
+
+
 class TunerView(Kit, QWidget):
     edited = Signal()
 
@@ -72,6 +75,11 @@ class TunerView(Kit, QWidget):
         from ..llm.ears import allowed
         self.want = True
         self.problem = ""
+        for other in list(_active):
+            if other is not self:
+                other.want = False
+                other.mic.stop()
+        _active[:] = [self]
 
         def go(granted):
             if not granted:

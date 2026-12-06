@@ -601,7 +601,19 @@ SKILLS = {skill.key: skill for skill in (
            "sound": _text("звук", "click", "wood", "tick", "cowbell", "hat", "sticks", "kick",
                           "bell", "beep", "marimba"),
            "sub": _text("деление доли", "1", "2", "3", "4"),
-           "action": _text("что сделать", "start", "stop", "faster", "slower")}, need_files=False),
+           "action": _text("что сделать", "start", "stop", "faster", "slower"),
+           "play_bars": _number("тренажёр: сколько тактов играть"),
+           "mute_bars": _number("тренажёр: сколько тактов молчать"),
+           "climb_step": _number("тренажёр: на сколько bpm ускоряться"),
+           "climb_bars": _number("тренажёр: через сколько тактов ускоряться"),
+           "climb_to": _number("тренажёр: до какого темпа ускоряться")}, need_files=False),
+    Skill("tuner", "Открываю тюнер", ANY, None,
+          "Включить тюнер: человек играет или поёт, а он по микрофону показывает ноту, частоту и "
+          "насколько она выше или ниже; можно задать инструмент и эталон A4",
+          {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
+           "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
+    Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
+          "Определить темп приложенной песни и сразу включить метроном в этот темп"),
     Skill("record_screen", "Записываю экран", ANY, None,
           "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
           {"what": _text("что снимать", "screen", "area"),
@@ -886,10 +898,45 @@ def _metro_args(text):
         if re.search(pattern, text):
             args["sub"] = value
             break
+    _trainer_args(text, args)
     if not bpm and re.search(r"(быстрее|ускор|побыстрее)", text):
         args["action"] = "faster"
     elif not bpm and re.search(r"(медленнее|замедл|помедленнее)", text):
         args["action"] = "slower"
+    return args
+
+
+def _trainer_args(text, args):
+    """«Играй 3 такта, молчи 1», «ускоряй на 5 каждые 4 такта до 160»."""
+    said = re.search(r"молч\w*\s+(\d{1,2})\s*такт\w*\s+из\s+(\d{1,2})", text)
+    if said:
+        args["mute_bars"], args["play_bars"] = int(said[1]), max(1, int(said[2]) - int(said[1]))
+    else:
+        play = re.search(r"игра\w*\s+(\d{1,2})\s*такт", text)
+        mute = re.search(r"молч\w*\s+(\d{1,2})(?:\s*такт|\b)", text)
+        if play:
+            args["play_bars"] = int(play[1])
+        if mute:
+            args["mute_bars"] = int(mute[1])
+    climb = re.search(r"ускор\w*\s+на\s+(\d{1,2})(?:\s*(?:bpm|бпм|уд\w*))?\s+кажд\w*\s+(\d{1,2})\s*такт\w*"
+                      r"(?:\s+до\s+(\d{2,3}))?", text)
+    if climb:
+        args["climb_step"], args["climb_bars"] = int(climb[1]), int(climb[2])
+        if climb[3]:
+            args["climb_to"] = int(climb[3])
+    return args
+
+
+def _tuner_args(text):
+    from ..tuner import engine as tuned
+    args = {}
+    for word, key in tuned.WORDS.items():
+        if word in text:
+            args["instrument"] = key
+            break
+    found = re.search(r"(?:\ba4\b|ля)\s*(?:=|по|на)?\s*(4[3-5]\d)", text)
+    if found:
+        args["a4"] = int(found[1])
     return args
 
 
@@ -971,6 +1018,15 @@ def understand(question, files=()):
             r"(заливк|залей\b|залить\b|закрась\w* (област|участ|фрагмент)|замажь\w* (област|участ|фрагмент)|"
             r"выдели\w* (област|участ|объект)|дорисуй\w* (област|участ|фон)|достро\w+ (област|фон))", text):
         return [("fill_photo", _fill_args(text))]
+    if files and any(p.lower().endswith(AUDIO + VIDEO) for p in files) and re.search(
+            r"метроном", text) and re.search(r"(темп|под|как в|по) (эт\w+|мо\w+|песн\w+|трек\w*|файл\w*)|"
+                                            r"темп (песни|трека|файла)", text):
+        return [("metro_song", {})]
+    if not files and re.search(r"(тюнер|настро\w+ (мою |свою |эту )?(гитар|бас|укулеле|скрипк)|"
+                               r"настрой\w* (струн|инструмент)|камертон|какая (это |сейчас )?нота|"
+                               r"определи (мою )?нот|проверь строй)", text) \
+            and not re.search(r"(открой|запусти) (инструмент|окно|тюнер)", text):
+        return [("tuner", _tuner_args(text))]
     if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
         return [("metronome", _metro_args(text))]
     if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
