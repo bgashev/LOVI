@@ -1082,12 +1082,47 @@ class LlmPage(FullPage):
             return "think"
         return "hear" if self.input.toPlainText().strip() else "idle"
 
+    def user_name(self):
+        saved = str(self.box.host.settings.get("user_name", "")).strip()
+        if saved:
+            return saved
+        import getpass
+        try:
+            login = getpass.getuser()
+        except Exception:
+            return ""
+        return login.capitalize() if login.isalpha() and len(login) > 2 and \
+            login.lower() not in ("admin", "user", "root", "owner", "administrator") else ""
+
+    def welcome(self):
+        """Крупное приветствие на пустом экране; пропадает вместе с ним, когда начался разговор."""
+        hour = time.localtime().tm_hour
+        said = ("Доброе утро" if 5 <= hour < 12 else "Добрый день" if 12 <= hour < 18
+                else "Добрый вечер" if 18 <= hour < 23 else "Доброй ночи")
+        name = self.user_name()
+        title = QLabel(f"{said}, {name}" if name else said)
+        title.setObjectName("welcome")
+        title.setAlignment(Qt.AlignHCenter)
+        title.setCursor(Qt.PointingHandCursor)
+        title.setToolTip("Нажми, чтобы поменять имя")
+        title.mousePressEvent = lambda _e: self.ask_name()
+        return title
+
+    def ask_name(self):
+        name, ok = QInputDialog.getText(self, "Как к тебе обращаться?", "Имя:",
+                                        text=self.user_name())
+        if ok:
+            self.box.host.settings["user_name"] = name.strip()
+            appstore.save_settings(self.box.host.settings)
+            self.show_chat()
+
     def hello(self):
         """Пустой экран: рой искр, приглашение и три подсказки."""
         card = QWidget()
         column = QVBoxLayout(card)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
+        column.addWidget(self.welcome(), 0, Qt.AlignHCenter)
         column.addStretch()
         column.addWidget(Swarm(self.mood, self.persona.orb), 0, Qt.AlignHCenter)
         title = QLabel("Что придумаем сегодня?")
@@ -1112,6 +1147,7 @@ QFrame#mine QLabel#note {{ color: {T['bg']}; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
+QLabel#welcome {{ color: {T['fg']}; font-size: 46px; font-weight: 800; padding: 28px 0 0 0; }}
 QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
   min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
 QPushButton#idea:hover {{ border-color: {T['ac']}; }}
