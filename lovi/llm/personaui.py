@@ -17,6 +17,7 @@ from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
 from . import hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
+from . import swarm
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -112,7 +113,7 @@ class Roster(QWidget):
     def fill(self):
         count = len(self.host.book.items)
         rows = count * self.ROW + (8 if count else 0)
-        self.setFixedHeight(self.HEAD + rows + self.ACT * (2 if count < persona.MOST else 1) + 6)
+        self.setFixedHeight(self.HEAD + rows + self.ACT * (3 if count < persona.MOST else 2) + 6)
         self.update()
 
     def zones(self):
@@ -129,6 +130,8 @@ class Roster(QWidget):
             out.append(("new", QRectF(0, y, self.width(), self.ACT)))
             y += self.ACT
         out.append(("memory", QRectF(0, y, self.width(), self.ACT)))
+        y += self.ACT
+        out.append(("skills", QRectF(0, y, self.width(), self.ACT)))
         return out
 
     def under(self, point):
@@ -150,6 +153,8 @@ class Roster(QWidget):
             return self.host.create()
         if key == "memory":
             return self.host.show_memory()
+        if key == "skills":
+            return self.host.show_skills()
         if event.button() == Qt.RightButton or event.position().x() > self.width() - 40:
             return self.menu(key, event.globalPosition().toPoint())
         self.host.select("" if key == self.host.book.active_id else key)
@@ -207,12 +212,18 @@ class Roster(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(T["soft"]))
                 p.drawRoundedRect(box.adjusted(0, 2, 0, -2), 14, 14)
-            lens.draw(p, "plus" if key == "new" else "think", QPointF(24, box.center().y()), 16,
+            lens.draw(p, {"new": "plus", "skills": "file"}.get(key, "think"), QPointF(24, box.center().y()), 16,
                       QColor(T["fg"]), 1.8)
             p.setFont(font(13))
             p.setPen(QColor(T["fg"]))
             p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter,
-                       "Новая персона" if key == "new" else "Память")
+                       {"new": "Новая персона", "skills": "Навыки"}.get(key, "Память"))
+            if key == "skills":
+                active = self.host.book.active
+                count = len([s for s in active["skills"] if s["on"]]) if active else 0
+                p.setFont(font(11, False))
+                p.setPen(QColor(T["mu"]))
+                p.drawText(box.adjusted(0, 0, -12, 0), Qt.AlignVCenter | Qt.AlignRight, str(count))
             if key == "memory":
                 p.setFont(font(11, False))
                 p.setPen(QColor(T["mu"]))
@@ -769,6 +780,14 @@ class Wizard(Panel):
         name.setMaxLength(32)
         name.textChanged.connect(lambda text: self.put("name", text.strip()))
         column.addWidget(name)
+        column.addWidget(label("ЦВЕТ ОФОРМЛЕНИЯ"))
+        self.tints = []
+        swatches = []
+        for hexa in TINTS:
+            dot = Swatch(hexa, item.get("tint", "") == hexa, lambda h=hexa: self.tint(h))
+            self.tints.append(dot)
+            swatches.append(dot)
+        column.addLayout(row_of(*swatches))
         self.voice_chips = {}
         for title, numbers in (("ЖЕНСКИЕ ГОЛОСА", (0, 1, 2, 3, 4)),
                                ("МУЖСКИЕ ГОЛОСА", (7, 5, 6, 8, 9))):
@@ -782,6 +801,13 @@ class Wizard(Panel):
         waves.felt.connect(lambda mood: self.put("mood", mood))
         waves.paced.connect(lambda speed: self.put("speed", speed))
         column.addWidget(waves)
+
+    def tint(self, hexa):
+        for dot in self.tints:
+            dot.setChecked(dot.hexa == hexa)
+            dot.update()
+        self.put("tint", hexa)
+        self.host.refresh()
 
     def voice(self, number):
         for n, chip in self.voice_chips.items():
@@ -967,6 +993,175 @@ class Wizard(Panel):
         self.host.select(self.key)
         self.dismiss()
         self.host.meet(way)
+
+
+TINTS = ("", "#5b7cff", "#14b88a", "#a06bff", "#e5484d", "#f5a524", "#e255a1", "#1d1b18")
+
+
+class Swatch(QAbstractButton):
+    """Кружок цвета оформления; пустой — цвет LOVI по умолчанию."""
+
+    def __init__(self, hexa, on, slot):
+        super().__init__()
+        self.hexa = hexa
+        self.setCheckable(True)
+        self.setChecked(on)
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Цвет " + (hexa or "по умолчанию"))
+        self.clicked.connect(lambda _=False: slot())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.hexa or T["ac"]))
+        p.drawEllipse(QRectF(5, 5, 24, 24))
+        if not self.hexa:
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.drawLine(11, 23, 23, 11)
+        if self.isChecked():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(self.hexa or T["ac"]), 2))
+            p.drawEllipse(QRectF(1.5, 1.5, 31, 31))
+        p.end()
+
+
+class SkillsPanel(Panel):
+    """«Навыки»: свои файлы персоны и поиск готовых навыков на GitHub."""
+    got = Signal(object, str)
+    saved = Signal(str, str)
+    tab = "mine"
+    query, status, results, busy = "", "", [], False
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.got.connect(self.on_found)
+        self.saved.connect(self.on_saved)
+
+    def build(self):
+        column = self.fresh()
+        self.title.setText("Навыки")
+        column.addLayout(row_of(*(pick(name, self.tab == key, lambda key=key: self.show_tab(key))
+                                  for key, name in (("mine", "Мои"), ("web", "Найти на GitHub")))))
+        item = self.host.book.active
+        if not item:
+            column.addWidget(tile("file", "Сначала выбери персону",
+                                  "Навыки живут внутри персоны: у каждой свой набор."))
+        elif self.tab == "mine":
+            self.mine(column, item)
+        else:
+            self.web(column, item)
+        if self.status:
+            column.addWidget(label(self.status, "hint", True))
+        self.foot.addStretch()
+        self.foot.addWidget(lens.capsule("Готово", "go", self.dismiss))
+
+    def show_tab(self, key):
+        self.tab = key
+        self.build()
+
+    def mine(self, column, item):
+        column.addWidget(label(f"НАВЫКИ ПЕРСОНЫ «{item['name']}»".upper()))
+        for skill in item["skills"]:
+            row = QHBoxLayout()
+            row.addWidget(label(skill["name"], "plain"), 1)
+            row.addWidget(pick("Включён" if skill["on"] else "Выключен", skill["on"],
+                               lambda s=skill: self.flip(s)))
+            row.addWidget(lens.Round("close", "Убрать", lambda s=skill: self.drop(s), 30))
+            column.addLayout(row)
+        if not item["skills"]:
+            column.addWidget(tile("file", "Пока пусто",
+                                  "Навык — текстовый файл (.md или .txt) с правилами для модели. "
+                                  "Добавь свой или найди готовый на GitHub."))
+        column.addLayout(row_of(lens.capsule("Добавить файл", "soft", self.add_file),
+                                lens.capsule("Найти на GitHub", "go", lambda: self.show_tab("web"))))
+
+    def flip(self, skill):
+        skill["on"] = not skill["on"]
+        self.host.book.save()
+        self.build()
+
+    def drop(self, skill):
+        self.host.book.detach(self.host.book.active, skill["name"])
+        self.build()
+
+    def add_file(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Навыки", "", "Навыки (*.md *.txt)")
+        for path in paths:
+            try:
+                self.host.book.attach(self.host.book.active, path)
+            except (ValueError, OSError) as problem:
+                self.status = str(problem)
+        self.build()
+
+    def web(self, column, item):
+        field = QLineEdit(self.query)
+        field.setObjectName("field")
+        field.setPlaceholderText("Что нужно: pdf, дизайн, код, перевод…")
+        field.textChanged.connect(lambda text: setattr(self, "query", text))
+        field.returnPressed.connect(self.search)
+        column.addLayout(row_of(field, lens.capsule("Найти", "go", self.search), stretch=False))
+        column.addWidget(label("Навык — это текстовая инструкция для модели, код из репозитория не "
+                               "запускается. Выше в списке самые популярные; смотри на лицензию.",
+                               "hint", True))
+        for r in self.results:
+            column.addWidget(tile("link", f"{r['full']} · ★ {r['stars']:,}".replace(",", " "),
+                                  f"{r['about'][:140]}\nЛицензия: {r['license']}",
+                                  lens.capsule("Добавить", "soft", lambda r=r: self.get(r))))
+
+    def search(self):
+        if self.busy:
+            return
+        self.busy, self.status = True, "Ищу на GitHub…"
+        self.build()
+        import threading
+        from . import github
+
+        def work():
+            try:
+                self.got.emit(github.search(self.query), "")
+            except Exception as problem:
+                self.got.emit(None, f"Не получилось достучаться до GitHub: {problem}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_found(self, results, error):
+        self.busy = False
+        if results is not None:
+            self.results = results
+        self.status = error or ("" if results else "Ничего не нашёл: попробуй другие слова.")
+        self.build()
+
+    def get(self, r):
+        self.status = f"Скачиваю навык из {r['full']}…"
+        self.build()
+        import tempfile
+        import threading
+        from . import github
+
+        def work():
+            try:
+                name, data = github.skill_file(r["full"], r["branch"])
+                folder = tempfile.mkdtemp(prefix="lovi-skill-")
+                path = os.path.join(folder, name)
+                with open(path, "wb") as file:
+                    file.write(data)
+                self.saved.emit(path, "")
+            except Exception as problem:
+                self.saved.emit("", f"Навык не скачался: {problem}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_saved(self, path, error):
+        if path:
+            try:
+                self.host.book.attach(self.host.book.active, path)
+                error = f"Добавил «{os.path.basename(path)}» персоне «{self.host.book.active['name']}»."
+            except (ValueError, OSError) as problem:
+                error = str(problem)
+        self.status = error
+        self.build()
 
 
 class MemoryPanel(Panel):
@@ -1337,6 +1532,12 @@ class Host(QObject):
             self.wizard.hide()
         self.apply()
 
+    def show_skills(self):
+        if getattr(self, "skills_panel", None) is None:
+            self.skills_panel = SkillsPanel(self)
+        self.skills_panel.open()
+        self.skills_panel.build()
+
     def show_memory(self):
         if self.recall is None:
             self.recall = MemoryPanel(self)
@@ -1350,6 +1551,7 @@ class Host(QObject):
         listening = self.page.ears.listening
         meeting = self.meeting is not None and self.meeting_chat == self.page.chat["id"]
         self.roster.fill()
+        swarm.TINT = (item or {}).get("tint", "")
         self.badge.setVisible(item is not None and not listening)
         self.badge.fit()
         self.hero.setVisible(bool(item and not item["met"] and not meeting and not listening))

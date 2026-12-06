@@ -90,7 +90,13 @@ class Cloud:
             p.drawPoints(QPolygonF(points))
 
 
+TINT = ""  # цвет оформления активной персоны; пусто — цвета LOVI
+
+
 def spark_colours():
+    if TINT:
+        base = QColor(TINT)
+        return base, base.darker(160), base.lighter(135)
     return QColor(T["ac"]), QColor("#8d2a52"), QColor("#ff8c5a")
 
 

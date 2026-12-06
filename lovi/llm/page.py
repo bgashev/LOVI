@@ -926,7 +926,7 @@ class LlmPage(FullPage):
         rail.setSpacing(8)
         self.plus_btn = lens.Round("plus", "Новый разговор", self.pick_start)
         rail.addWidget(self.plus_btn)
-        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
+        self.history_btn = lens.Round("panel", "Разговоры, персоны, навыки", self.toggle_history)
         rail.addWidget(self.history_btn)   # выбор модели — плашка у поля ввода
         self.rail.setFixedSize(54, 8 * 2 + 38 * 2 + 8)
 
