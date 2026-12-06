@@ -98,3 +98,41 @@ class FactsPopup(unittest.TestCase):
         second.dismiss()
         self.assertEqual(lens.Facts.DONE, [])
         self.assertEqual(first.sizes(row)[0][0], "500 МБ")
+
+
+class MoreForms(unittest.TestCase):
+    def test_cutout_vector_voice_forms(self):
+        names = {"remove_background": ["background", "edge", "clean"],
+                 "vectorize": ["style", "format"], "remove_voice": ["keep", "format"]}
+        for key, keys in names.items():
+            found = forms.form(key, {}, ["/tmp/a.png"], "")
+            self.assertEqual([r["key"] for r in found["rows"]], keys, key)
+        self.assertIsNone(forms.form("remove_voice", {"keep": "voice"}, ["/tmp/a.mp3"], ""))
+        self.assertIsNone(forms.form("remove_background", {"background": "white"}, ["/tmp/a.png"], ""))
+        args = forms.apply("remove_background", {}, {"background": "white", "edge": "-1", "clean": ""})
+        self.assertEqual((args["background"], args["edge"]), ("white", "-1"))
+
+    def test_vector_compare_and_listen_windows(self):
+        from PIL import Image
+
+        from lovi.llm import beforeafter, listen
+        with tempfile.TemporaryDirectory() as folder:
+            png = os.path.join(folder, "a.png")
+            svg = os.path.join(folder, "a.svg")
+            Image.new("RGB", (40, 30), "red").save(png)
+            with open(svg, "w") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">'
+                        '<rect width="80" height="60" fill="blue"/></svg>')
+            window = beforeafter.BeforeAfter(png, svg)
+            window.show()
+            app.processEvents()
+            self.assertTrue(window.view.comparing())
+            self.assertIn("вектор", window.sizes.text())
+            window.close()
+            wav = os.path.join(folder, "песня — минус.mp3")
+            open(wav, "wb").close()
+            heard = listen.Listen([wav])
+            heard.show()
+            app.processEvents()
+            self.assertIn("Минус", heard.tracks[0].name.text())
+            heard.close()

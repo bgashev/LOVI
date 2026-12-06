@@ -58,7 +58,19 @@ class BeforeAfter(QDialog):
         self.fill()
 
     def fill(self):
-        old, new = load(self.before_path), load(self.after_path)
+        old = load(self.before_path)
+        if self.after_path.lower().endswith(".svg"):   # вектор: справа настоящий SVG, не растр
+            from PySide6.QtSvg import QSvgRenderer
+            drawing = QSvgRenderer(self.after_path)
+            if old is None or not drawing.isValid():
+                self.view.message = "Не получилось открыть картинки"
+                return
+            self.keep = drawing
+            self.view.set_images(old, None, svg=drawing)
+            box = drawing.defaultSize()
+            self.sizes.setText(f"{megapixels(old)}  →  вектор {box.width()}×{box.height()}")
+            return
+        new = load(self.after_path)
         if old is None or new is None:
             self.view.message = "Не получилось открыть картинки"
             return

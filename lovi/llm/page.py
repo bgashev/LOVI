@@ -23,7 +23,7 @@ from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import beforeafter, chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
+from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, hear, shape3d, shapecard, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
@@ -497,7 +497,8 @@ class Message(QFrame):
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
                                          made.pop("fresh", False)))
             elif made["kind"] == "tool":
-                self.plaque = plaque.Plaque(made, page.compare if page else None)
+                self.plaque = plaque.Plaque(made, page.compare if page else None,
+                                          page.hear_tracks if page else None)
                 box.addWidget(self.plaque)
             else:
                 self.show_made(box)
@@ -2299,6 +2300,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 made["files"] = outputs
                 if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
                     made["compare"] = list(context["pairs"][-1])
+                if context.get("tracks"):   # разделённая песня: окно «Послушать»
+                    made["listen"] = list(context["tracks"])
                 if cancelled():
                     raise Cancelled()
             return outputs
@@ -2969,6 +2972,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if fit:
                 host.tools.page.add(fit)
 
+    def hear_tracks(self, paths):
+        old, self.shown_listen = getattr(self, "shown_listen", None), None
+        if old:
+            old.close()
+        window = listen.Listen(paths, self.window())
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        self.shown_listen = window
+        window.show()
+
     def compare(self, before, after):
         """Окно «до / после» поверх чата; прежнее закрываем."""
         old, self.shown_compare = getattr(self, "shown_compare", None), None
@@ -3009,6 +3021,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
         if made.get("compare") and not stopped and not error:
             self.compare(*made["compare"])
+        elif made.get("listen") and not stopped and not error:
+            self.hear_tracks(made["listen"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
             self.bridge_here(made["files"])
         self.idle.start(IDLE * 1000)

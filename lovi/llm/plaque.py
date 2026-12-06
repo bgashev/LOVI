@@ -36,8 +36,9 @@ class Field(QWidget):
 
 
 class Plaque(QFrame):
-    def __init__(self, made, compare=None):
+    def __init__(self, made, compare=None, listen=None):
         super().__init__()
+        self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)
         self.setFixedWidth(420)
         box = QVBoxLayout(self)
@@ -88,6 +89,10 @@ class Plaque(QFrame):
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
                                              "open"))
+        tracks = [p for p in made.get("listen", []) if os.path.exists(p)]
+        if tracks and self.listen and state == "done":
+            self.rows.addWidget(lens.Capsule("Послушать", lambda: self.listen(tracks), "soft",
+                                             "play"))
         text = "\n".join([*made.get("notes", []), made.get("error", "")]).strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))

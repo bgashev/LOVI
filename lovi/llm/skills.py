@@ -86,7 +86,9 @@ def remove_voice(files, args, say, cancelled, ctx):
         for extra, wanted in ((music, ("minus", "both")), (vocal, ("voice", "both"))):
             if keep not in wanted and os.path.exists(extra):
                 os.remove(extra)  # только что созданный, не нужный файл
-        return [p for p in (music, vocal) if os.path.exists(p)]
+        made = [p for p in (music, vocal) if os.path.exists(p)]
+        ctx["tracks"] = list(made)   # их потом можно послушать прямо в чате
+        return made
 
     return _each(files, say, one)
 
@@ -99,8 +101,20 @@ def remove_background(files, args, say, cancelled, ctx):
         toolwork.fetch_model(lambda s: say(s, "Качаю нейросеть фона"), cancelled)
     back = args.get("background", "clear")
     back = back if back in ("clear", "white", "black") else "clear"
-    return _each(files, say, lambda path, part: (
-        part(.1, "Ищу фон"), toolwork.cutout(path, ctx["folder"], back, cancelled=cancelled))[1])
+    def edge(value):
+        try:
+            return max(-4, min(4, int(float(value or 0))))
+        except (TypeError, ValueError):
+            return 0
+
+    def one(path, part):
+        part(.1, "Ищу фон")
+        target = toolwork.cutout(path, ctx["folder"], back, cancelled=cancelled,
+                                 edge=edge(args.get("edge")), clean=bool(args.get("clean")))
+        ctx.setdefault("pairs", []).append((path, target))
+        return target
+
+    return _each(files, say, one)
 
 
 def upscale(files, args, say, cancelled, ctx):
@@ -279,6 +293,9 @@ def vectorize_picture(files, args, say, cancelled, ctx):
             target = convert.free_path(ctx["folder"], stem, "pdf")
             vectorize.write_pdf(svg, target)
             made.append(target)
+        shown = next((m for m in made if m.endswith(".svg")), "")
+        if shown:
+            ctx.setdefault("pairs", []).append((path, shown))
         return made
 
     return _each(files, say, one)
@@ -542,7 +559,8 @@ SKILLS = {skill.key: skill for skill in (
            "format": _text("формат", "mp3", "wav")}),
     Skill("remove_background", "Убираю фон", PHOTO, remove_background,
           "Удалить фон с картинки",
-          {"background": _text("чем заменить", "clear", "white", "black")}),
+          {"background": _text("чем заменить", "clear", "white", "black"),
+           "edge": _number("край: от −4 (уже) до 4 (шире)"), "clean": {"type": "boolean"}}),
     Skill("upscale", "Увеличиваю", PHOTO, upscale, "Увеличить картинку нейросетью",
           {"factor": _number("2, 4 или 8"),
            "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
@@ -571,7 +589,8 @@ SKILLS = {skill.key: skill for skill in (
           {"what": _text("что убрать, словами пользователя")}),
     Skill("vectorize", "Перевожу в вектор", PHOTO, vectorize_picture,
           "Перевести растровую картинку в вектор SVG или PDF",
-          {"format": _text("формат", "svg", "pdf", "both")}),
+          {"format": _text("формат", "svg", "pdf", "both"),
+           "style": _text("режим", "logo", "bw", "art")}),
     Skill("pdf_join", "Склеиваю PDF", PDF, pdf_join, "Соединить несколько PDF в один", many=True),
     Skill("pdf_split", "Разделяю PDF", PDF, pdf_split, "Достать листы из PDF",
           {"pages": _text("например 1-3, 5; пусто — каждый лист отдельно")}),

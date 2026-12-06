@@ -108,6 +108,38 @@ def _upscale(args, files):
     return {"button": "Улучшить", "rows": rows, "note": "Недостающую модель скачаю сам"}
 
 
+def _cutout(args, files):
+    if args.get("background"):
+        return None
+    return {"button": "Убрать фон", "rows": [
+        row("background", "Фон", (("clear", "Прозрачный"), ("white", "Белый"), ("black", "Чёрный"))),
+        row("edge", "Край", (("", "Как есть"), ("-1", "Чуть уже"), ("-2", "Уже")), 0),
+        row("clean", "Кайма", (("", "Оставить"), ("1", "Убрать цветную"))),
+    ], "note": "В конце покажу «до / после»"}
+
+
+def _vector(args, files):
+    if args.get("style") and args.get("format"):
+        return None
+    rows = []
+    if not args.get("style"):
+        rows.append(row("style", "Режим", (("logo", "Логотип"), ("bw", "Чёрно-белый"),
+                                            ("art", "Цветной"))))
+    if not args.get("format"):
+        rows.append(row("format", "Файл", (("svg", "SVG"), ("pdf", "PDF"), ("both", "Оба"))))
+    return {"button": "В вектор", "rows": rows,
+            "note": "Логотип: ровные заливки · Цветной: иллюстрации с оттенками"}
+
+
+def _voice(args, files):
+    if args.get("keep"):
+        return None
+    return {"button": "Разделить", "rows": [
+        row("keep", "Отдать", (("minus", "Минус"), ("voice", "Голос"), ("both", "Оба"))),
+        row("format", "Формат", (("mp3", "MP3"), ("wav", "WAV")))],
+        "note": "После разделения можно послушать дорожки прямо в чате"}
+
+
 def form(key, args, files, said):
     """{"rows", "button", "title", "sub"} или None."""
     if not files:
@@ -121,6 +153,12 @@ def form(key, args, files, said):
         found = _sound(args, files)
     elif key == "upscale":
         found = _upscale(args, files)
+    elif key == "remove_background":
+        found = _cutout(args, files)
+    elif key == "vectorize":
+        found = _vector(args, files)
+    elif key == "remove_voice":
+        found = _voice(args, files)
     elif key == "pdf_rotate":
         found = _rotate(args, files)
     elif key == "pdf_split":
@@ -135,7 +173,9 @@ def form(key, args, files, said):
         found["title"] = _title(files)
         found["sub"] = {"convert": "Конвертер", "compress": "Компрессор", "sound": "Обработка звука",
                         "pdf_rotate": "Повернуть PDF", "pdf_split": "Разделить PDF",
-                        "pdf_pages": "Страницы PDF", "upscale": "Улучшение качества"}[key]
+                        "pdf_pages": "Страницы PDF", "upscale": "Улучшение качества",
+                        "remove_background": "Удаление фона", "vectorize": "Растр в вектор",
+                        "remove_voice": "Удаление голоса"}[key]
     return found
 
 
