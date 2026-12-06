@@ -14,7 +14,7 @@ from .swarm import Cloud
 
 RADIUS = 15.0
 TOP = 62          # под верхней панелью окна
-WIDTH, HIGH = 300, 56
+WIDTH, HIGH = 300, 64
 
 
 def mix(a, b, k):
@@ -51,7 +51,7 @@ class MiniCall(QWidget):
 
     # --- появление и уход --------------------------------------------------------------
     def spot(self):
-        return QPointF(self.window().width() / 2, TOP + HIGH / 2 - 4)
+        return QPointF(self.window().width() / 2, TOP + 24)
 
     def appear(self):
         call, window = self.call, self.window()
@@ -87,7 +87,7 @@ class MiniCall(QWidget):
     def centre(self):
         spot = self.spot()
         if self.width() < self.window().width() - 4:     # уже в шапке
-            return QPointF(WIDTH / 2, HIGH / 2 - 4)
+            return QPointF(WIDTH / 2, 24)
         start = self.start[0]
         k = self.flight
         control = QPointF(spot.x() + 220, start.y() * .35)  # дуга: рой уходит вбок и вверх
@@ -125,8 +125,8 @@ class MiniCall(QWidget):
 
     def targets(self):
         c = self.centre()
-        return {"mute": QPointF(c.x() - 50 * self.fan, c.y() + 2),
-                "end": QPointF(c.x() + 100 * self.fan, c.y() + 2)}
+        return {"mute": QPointF(c.x() - 64 * self.fan, c.y() + 5),
+                "end": QPointF(c.x() + 64 * self.fan, c.y() + 5)}
 
     def mouseMoveEvent(self, event):
         self.near = self.hit(event.position())
@@ -188,22 +188,22 @@ class MiniCall(QWidget):
 
     def paint_pill(self, p, centre):
         card, line = QColor(T["card"]), QColor(T["line"])
-        left, right = centre.x() - 24 - 42 * self.fan, centre.x() + 24 + 98 * self.fan
-        body = QRectF(left, centre.y() - 21, right - left, 42)
+        half = 28 + 58 * self.fan  # симметрично вокруг Роя; таймер под ним
+        body = QRectF(centre.x() - half, centre.y() - 24, half * 2, 58)
         card.setAlphaF(.0 + .93 * min(1.0, .35 + self.fan))
         line.setAlphaF(.7 * min(1.0, self.fan * 1.4))
         p.setBrush(card)
         p.setPen(QPen(line, 1))
         if self.fan > .02:
-            p.drawRoundedRect(body, 21, 21)
+            p.drawRoundedRect(body, 29, 29)
 
     def paint_extras(self, p, centre):
         call = self.call
         seconds = int(time.monotonic() - getattr(call, "since", time.monotonic()))
-        p.setFont(font(13, True))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(centre.x() + 24, centre.y() - 12, 60, 24),
-                   Qt.AlignVCenter, f"{seconds // 60}:{seconds % 60:02d}")
+        p.setFont(font(11, True))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(centre.x() - 30, centre.y() + 16, 60, 16),
+                   Qt.AlignCenter, f"{seconds // 60}:{seconds % 60:02d}")
         if self.fan < .03:
             return
         for name, where in self.targets().items():
