@@ -136,3 +136,21 @@ class MoreForms(unittest.TestCase):
             app.processEvents()
             self.assertIn("Минус", heard.tracks[0].name.text())
             heard.close()
+
+
+class Calm(unittest.TestCase):
+    def test_calm_only_when_idle(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        self.assertTrue(page.is_calm())
+        page.input.setPlainText("привет")
+        self.assertFalse(page.is_calm())
+        page.input.clear()
+        self.assertTrue(page.is_calm())
+        page.loading = "x"
+        self.assertFalse(page.is_calm())
+        page.loading = ""
+        w.close()

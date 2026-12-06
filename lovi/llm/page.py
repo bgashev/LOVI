@@ -861,7 +861,7 @@ class LlmPage(FullPage):
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
         self.edge_line = LivingEdge(self.dock, self.edge_state,
-                                    lambda: self.open_models(self.mode_kind()))
+                                    lambda: self.open_models(self.mode_kind()), self.is_calm)
         self.panel = lens.ModelSheet(self)
         self.sky = Sky(self.stack)
         self.ears = ears.Ears(self)
@@ -972,6 +972,12 @@ class LlmPage(FullPage):
         if not name or not self.models.path(self.chosen(kind)):
             return "Нет модели", "", kind, False, False
         return name, "", kind, False, False
+
+    def is_calm(self):
+        """Чат в покое: ничего не печатают, не говорят, никто не отвечает и не работает."""
+        return not (self.reply.running or self.job or self.task or self.loading
+                    or self.mic_btn.on or self.input.toPlainText().strip()
+                    or self.shaping.running or self.setting_up.running)
 
     def mode_kind(self):
         return self.mode if self.mode in media.KINDS else "text"

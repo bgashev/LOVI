@@ -58,9 +58,10 @@ class Hit(QWidget):
 class LivingEdge(QWidget):
     """state() → (название, что делает, вид модели, занята, в интернете)."""
 
-    def __init__(self, dock, state, click=None):
+    def __init__(self, dock, state, click=None, calm=None):
         super().__init__(dock.parentWidget())
         self.dock, self.state, self.click = dock, state, click
+        self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: тогда кромка светится
         self.hot, self.rect_now = False, QRectF()
         self.hit = Hit(dock.parentWidget(), self)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -117,6 +118,10 @@ class LivingEdge(QWidget):
         busy, web = self.now[3], self.now[4]
         self.angle = (self.angle - 360 * gap / (BUSY if busy else IDLE)) % 360
         self.net += ((1.0 if web else 0.0) - self.net) * min(1.0, gap * 7)
+        quiet = 1.0 if (self.calm is None or self.calm()) and not busy else 0.0
+        self.calm_share += (quiet - self.calm_share) * min(1.0, gap * 4)   # плавно зажигается и гаснет
+        if abs(quiet - self.calm_share) < .004:
+            self.calm_share = quiet
         self.update()
 
     # --- краски ---------------------------------------------------------------
@@ -125,15 +130,18 @@ class LivingEdge(QWidget):
 
     def beam(self, p, rect, radius):
         _, _, kind, busy, _ = self.now
+        k = self.calm_share
+        if k < .01:
+            return
         main = self.colour(kind)
         sweep = QConicalGradient(rect.center(), self.angle)
         clear = tinted(main, 0)
         sweep.setColorAt(0, clear)
-        sweep.setColorAt(.30, tinted(main, 1.0 if busy else .7))
+        sweep.setColorAt(.30, tinted(main, (1.0 if busy else .7) * k))
         sweep.setColorAt(.52, clear)
         if self.net > .02:  # второй, синий луч: пошёл в интернет
             sweep.setColorAt(.66, tinted(NET, 0))
-            sweep.setColorAt(.80, tinted(NET, self.net))
+            sweep.setColorAt(.80, tinted(NET, self.net * k))
             sweep.setColorAt(.94, tinted(NET, 0))
         sweep.setColorAt(1, clear)
         p.setBrush(Qt.NoBrush)
@@ -271,4 +279,5 @@ class LivingEdge(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         rect = QRectF(SIDE, TOP, self.dock.width(), self.dock.height())
+        self.beam(p, rect.adjusted(.5, .5, -.5, -.5), self.dock.radius)
         self.label(p)
