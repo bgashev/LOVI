@@ -127,7 +127,7 @@ jobs:
           $names = Get-ChildItem "$dir\LOVI*.exe" | ForEach-Object { "$($_.Name)=$($_.VersionInfo.FileDescription)" }
           $names
           if ($names.Count -ne 7 -or $names -notcontains 'LOVI.exe=LOVI Studio' -or $names -notcontains 'LOVI-Player.exe=LOVI Плеер') { throw 'names' }
-          $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.player\shell\open\command').'(default)'
+          $command = (Get-ItemProperty 'HKCU:\Software\Classes\LOVI.mp4\shell\open\command').'(default)'
           if ($command -notlike '*LOVI-Player.exe*') { throw "command: $command" }
           Add-Type -AssemblyName System.Drawing
           $picture = "$env:RUNNER_TEMP\проверка фото.png"
