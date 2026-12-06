@@ -16,8 +16,8 @@ from ..parts import font
 from ..toolbox import Work
 from ..typeface import DISPLAY
 from ..widgets import T, button
-from . import ask, hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
-from . import swarm
+from . import hear, lens, media, memport, orbs, parts, persona, slash, voicedock, voices
+from . import sure, swarm
 from .swarm import Swarm
 
 CORAL = ("#ff5c39", "#ff8a5c")
@@ -1383,7 +1383,7 @@ class MemoryPanel(Panel):
         def go():
             self.host.memory.forget()
             self.build()
-        ask.Ask(self.window(), "Стереть память?", "LOVI AI забудет всё, что знает о тебе.",
+        sure.Ask(self.window(), "Стереть память?", "LOVI AI забудет всё, что знает о тебе.",
                 "Стереть", "Оставить", go)
 
     def closed(self):
@@ -1590,7 +1590,7 @@ class Host(QObject):
     def delete(self, key):
         item = self.book.find(key)
         if item:
-            ask.Ask(self.page.window(), f"Удалить «{item['name']}»?",
+            sure.Ask(self.page.window(), f"Удалить «{item['name']}»?",
                     "Вместе с навыками и всем, что она помнит. Вернуть не получится.",
                     "Удалить", "Оставить", lambda: self.remove(key))
 
