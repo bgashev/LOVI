@@ -17,7 +17,8 @@ class Field(QWidget):
         self.born = time.monotonic()
         self.setFixedHeight(104)
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.update)
 
     def showEvent(self, event):

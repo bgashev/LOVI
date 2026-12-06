@@ -36,7 +36,8 @@ class LivingEdge(QWidget):
         self.changed = 0.0
         self.angle, self.last, self.net = 0.0, time.monotonic(), 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(40)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         dock.installEventFilter(self)
         self.place()

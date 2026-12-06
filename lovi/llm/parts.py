@@ -27,7 +27,8 @@ class Fog:
         self.seen = 0
         self.words = []  # (начало, конец, когда)
         self.clock = QTimer(view)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
 
     def reveal(self, now=None):
@@ -88,7 +89,8 @@ class Develop(QWidget):
         self.stamp = 0.0
         self.born = time.monotonic()
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
 
     def start(self):

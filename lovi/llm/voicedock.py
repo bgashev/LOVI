@@ -50,7 +50,8 @@ class Dock(QWidget):
             self.snap[name] = self.motion(380, lambda value, name=name: self.put_at(name, value))
             self.snap[name].setEasingCurve(QEasingCurve.OutBack)  # лёгкий «щелчок» магнита
         self.wave = QTimer(self)
-        self.wave.setInterval(33)
+        self.wave.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.wave.setTimerType(Qt.PreciseTimer)
         self.wave.timeout.connect(self.flow)
         self.place()
 
