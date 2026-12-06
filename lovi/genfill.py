@@ -597,7 +597,7 @@ class Island(QWidget):
         p.scale(grow, grow)
         p.drawEllipse(QPointF(0, 0), 21, 21)
         p.restore()
-        sparkle(p, goer.center(), 24, "#ffffff")
+        lens.draw(p, "send", goer.center(), 22, QColor("#ffffff"), 2.0)
         kill = QRectF(goer.right() + 4, 11, 34, 34)
         self.hits.append((kill, "clear"))
         if self.hover == "clear":
