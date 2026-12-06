@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, metrocard, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
+from . import ears, hear, metrocard, miniplayer, shape3d, shapecard, shapeedit, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -506,7 +506,8 @@ class Message(QFrame):
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
                                           page.hear_tracks if page else None,
                                             (lambda: page.open_place({"tool": "disk"}, []))
-                                            if page else None)
+                                            if page else None,
+                                            page.open_in_player if page else None)
                 box.addWidget(self.plaque)
             else:
                 self.show_made(box)
@@ -617,7 +618,11 @@ class Message(QFrame):
         self.after = QWidget()
         row = QHBoxLayout(self.after)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(False), "ink", "open"))
+        if made["kind"] == "video":   # кино смотрим здесь же, под картинкой
+            row.addWidget(lens.Capsule("Смотреть", self.watch, "ink", "play"))
+            row.addWidget(lens.Capsule("В плеере", lambda: self.reveal(False), "", "open"))
+        else:
+            row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(False), "ink", "open"))
         row.addWidget(lens.Capsule("Папка", lambda: self.reveal(True), "", "folder"))
         row.addWidget(lens.Capsule("Ещё вариант", lambda: self.page.again(self.made), "", "retry"))
         row.addStretch()
@@ -645,8 +650,24 @@ class Message(QFrame):
             self.picture()
         self.after.show()
 
+    def watch(self):
+        path = self.made.get("path", "")
+        if not path or not os.path.isfile(path):
+            return
+        old = getattr(self, "inline", None)
+        if old is not None and isValid(old):
+            old.hide()
+            old.deleteLater()
+            self.inline = None
+            return
+        self.inline = miniplayer.MiniPlayer(path, self.page.open_in_player if self.page else None)
+        self.layout().insertWidget(self.layout().indexOf(self.after), self.inline)
+        self.inline.toggle()
+
     def reveal(self, folder):
         path = self.made.get("path", "")
+        if path and not folder and self.page and self.made.get("kind") == "video":
+            return self.page.open_in_player(path)
         if path:
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path) if folder else path))
 
@@ -3177,6 +3198,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             fit = [p for p in files if suits(key, p)]
             if fit:
                 host.tools.page.add(fit)
+
+    def open_in_player(self, path, position=0):
+        """Из встроенного плеера в окно «LOVI Плеер» с того же места."""
+        window = viewers.open_viewer(self.box.host, "player", path)
+        seek = getattr(getattr(window, "player", None), "setPosition", None)
+        if seek and position:
+            QTimer.singleShot(400, lambda: seek(int(position)))
 
     def hear_tracks(self, paths):
         old, self.shown_listen = getattr(self, "shown_listen", None), None

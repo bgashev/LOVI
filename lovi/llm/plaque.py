@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from . import chips, dots, lens
+from . import chips, dots, lens, miniplayer
 
 class Field(QWidget):
     """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
@@ -108,9 +108,11 @@ def disk_card(data, open_tool=None):
 
 
 class Plaque(QFrame):
-    def __init__(self, made, compare=None, listen=None, disk_open=None):
+    def __init__(self, made, compare=None, listen=None, disk_open=None, in_player=None):
         super().__init__()
         self.disk_open = disk_open
+        self.in_player = in_player   # открыть файл в окне «LOVI Плеер»: in_player(путь, мс)
+        self.players = {}
         self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)
         self.setFixedWidth(420)
@@ -147,6 +149,7 @@ class Plaque(QFrame):
         self.state.setText(f"{caption.rstrip(' ·')} · {text}" if caption else text)
 
     def show_made(self, made):
+        self.last = made
         state = made.get("state", "run")
         self.mark.set(state)
         self.title.setText(made.get("title", ""))
@@ -158,6 +161,8 @@ class Plaque(QFrame):
             self.rows.takeAt(0).widget().deleteLater()
         for path in made.get("files", []):
             self.rows.addWidget(self.row(path))
+            if path in self.players and state == "done":
+                self.rows.addWidget(self.players[path])
         pair = made.get("compare")
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
@@ -183,8 +188,11 @@ class Plaque(QFrame):
         name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 240))
         name.setToolTip(path)
         row.addWidget(name, 1)
+        if there and miniplayer.kind(path):   # слушать и смотреть прямо здесь
+            row.addWidget(lens.Capsule(miniplayer.verb(path), lambda: self.watch(path), "ink", "play"))
         if there:
-            row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
+            if not miniplayer.kind(path):
+                row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
             row.addWidget(lens.Round("folder", "Показать в папке",
                                      lambda: self.reveal(os.path.dirname(path)), 30, "glass"))
         else:
@@ -192,6 +200,18 @@ class Plaque(QFrame):
             gone.setObjectName("muted")
             row.addWidget(gone)
         return widget
+
+    def watch(self, path):
+        """Плеер раскрывается под плашкой; ещё раз нажали — сворачивается."""
+        old = self.players.pop(path, None)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+            return
+        player = miniplayer.MiniPlayer(path, self.in_player)
+        self.players[path] = player
+        self.show_made(self.last)
+        player.toggle()
 
     def reveal(self, path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))

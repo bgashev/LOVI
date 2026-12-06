@@ -412,3 +412,24 @@ class MetroChat(unittest.TestCase):
         sound.shared().stop()
         w.open_target("metro")
         w.close()
+
+
+class InlinePlayer(unittest.TestCase):
+    def test_plaque_shows_watch_and_expands(self):
+        from lovi.llm import miniplayer, plaque
+        with tempfile.TemporaryDirectory() as folder:
+            song = os.path.join(folder, "a.mp3")
+            clip = os.path.join(folder, "b.mp4")
+            for path in (song, clip):
+                open(path, "wb").write(b"0")
+            self.assertEqual((miniplayer.kind(song), miniplayer.kind(clip)), ("audio", "video"))
+            made = {"state": "done", "title": "x", "files": [song, clip], "notes": []}
+            card = plaque.Plaque(made, in_player=lambda p, ms: None)
+            card.show()
+            card.watch(song)
+            card.watch(clip)
+            self.assertEqual(set(card.players), {song, clip})
+            self.assertIsNotNone(card.players[clip].video)
+            card.watch(song)
+            self.assertEqual(set(card.players), {clip})
+            card.close()
