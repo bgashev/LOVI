@@ -13,6 +13,17 @@ from ..widgets import T
 LIGHT = ("#9db8ff", "#5b7cff", "#a98bff")  # индиго: оранжевый занят режимом «чат ждёт»
 
 
+def light():
+    """Цвета поля: индиго или цвет оформления активной персоны."""
+    from . import swarm
+    if not swarm.TINT:
+        return LIGHT
+    base = QColor(swarm.TINT)
+    h, sat, val, _ = base.getHsv()
+    near = QColor.fromHsv((h + 28) % 360, sat, val)
+    return base.lighter(145).name(), base.name(), near.lighter(115).name()
+
+
 def ease(x):
     return 1 - (1 - max(0.0, min(1.0, x))) ** 3
 
@@ -143,7 +154,7 @@ class Sky(QWidget):
         p.translate(0, (1 - self.shown) * 24)
         # свечение под полем дышит с голосом
         glow = QRadialGradient(box.center().x(), box.bottom() + 20, min(box.width() * .7, box.bottom() + 20))
-        tint = QColor(LIGHT[1])
+        tint = QColor(light()[1])
         tint.setAlphaF(.10 + .16 * self.level)
         glow.setColorAt(0, tint)
         tint.setAlphaF(0)
@@ -158,13 +169,13 @@ class Sky(QWidget):
         # бегущий по рамке свет
         angle = -now * 110 % 360
         ring = QConicalGradient(box.center(), angle)
-        clear = QColor(LIGHT[1])
+        clear = QColor(light()[1])
         clear.setAlpha(0)
         ring.setColorAt(0, clear)
         ring.setColorAt(.5, clear)
-        ring.setColorAt(.68, QColor(LIGHT[0]))
-        ring.setColorAt(.8, QColor(LIGHT[1]))
-        ring.setColorAt(.9, QColor(LIGHT[2]))
+        ring.setColorAt(.68, QColor(light()[0]))
+        ring.setColorAt(.8, QColor(light()[1]))
+        ring.setColorAt(.9, QColor(light()[2]))
         ring.setColorAt(1, clear)
         p.setBrush(Qt.NoBrush)
         for width, alpha in ((9, .22), (3.2, 1.0)):
@@ -190,7 +201,7 @@ class Sky(QWidget):
             fade = 1 - strength * (1 - fade)
             blur = 1 - fade  # верхние строки растворяются в размытии
             at = word["at"]
-            colour = mix(LIGHT[1], T["fg"], word["ink"])
+            colour = mix(light()[1], T["fg"], word["ink"])
             measure = QFontMetricsF(self.face())
             # каждая буква проявляется из лёгкого размытия
             for index, char in enumerate(text):
@@ -199,7 +210,7 @@ class Sky(QWidget):
                 x = at.x() + measure.horizontalAdvance(text[:index])
                 where = QPointF(x, at.y() + (1 - lift) * 4)
                 if age < 1 or word["ink"] < .98 or blur > .02:
-                    halo = QColor(LIGHT[1])
+                    halo = QColor(light()[1])
                     reach = 1.2 + (1 - lift) * 2.2 + blur * 4
                     for dx, dy in ((-reach, 0), (reach, 0), (0, -reach), (0, reach)):
                         halo.setAlphaF((.16 * (1 - word["ink"]) + .22 * (1 - lift)) * fade + .1 * blur * (1 - blur))
@@ -214,7 +225,7 @@ class Sky(QWidget):
             last = typing[-1] if typing else None
             spot = (last["at"] + QPointF(QFontMetricsF(self.face()).horizontalAdvance(
                 last["text"][:int(last["typed"])]) + 3, 0)) if last else self.caret
-            p.setPen(QPen(QColor(LIGHT[1]), 2, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(light()[1]), 2, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(spot + QPointF(0, 5), spot + QPointF(0, -20))
         if self.note and not self.words:
             p.setFont(font(15, False))

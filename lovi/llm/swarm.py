@@ -100,9 +100,14 @@ def spark_colours():
     return QColor(T["ac"]), QColor("#8d2a52"), QColor("#ff8c5a")
 
 
+def accent():
+    """Главный цвет: у персоны со своим оформлением — он, иначе фирменный."""
+    return QColor(TINT) if TINT else QColor(T["ac"])
+
+
 def paint_halo(p, centre, radius):
     halo = QRadialGradient(centre, radius)
-    near, far = QColor(T["ac"]), QColor(T["ac"])
+    near, far = accent(), accent()
     near.setAlphaF(.2)
     far.setAlphaF(0)
     halo.setColorAt(0, near)

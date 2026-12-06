@@ -315,7 +315,9 @@ class Round(QAbstractButton):
                 p.drawEllipse(box)
             ink.setAlphaF(1.0 if self.underMouse() else .6)
         elif self.kind == "go":
-            p.setBrush(QColor(T["ac2"] if self.underMouse() else T["ac"]))
+            from . import swarm
+            main = swarm.accent()
+            p.setBrush(main.lighter(112) if self.underMouse() else main)
             p.drawEllipse(box)
             ink = QColor("#ffffff")
         elif self.on:
