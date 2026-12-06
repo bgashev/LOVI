@@ -2721,7 +2721,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.place(Message("user", question, "", names))
         self.input.clear()
         self.attached, self.paths, self.loose = [], [], []
-        tool = {"kind": "tool", "state": "run", "files": [], "notes": [], "title": "Расшифровка"}
+        tool = {"kind": "tool", "state": "run", "files": [], "notes": [], "title": "Расшифровка",
+                "scan": True}
         self.answer = self.place(Message("assistant", made=tool, page=self))
         self.stick = True
         self.idle.stop()

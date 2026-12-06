@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import chips, dots, lens, miniplayer
+from .scan import ScanView
 
 class Field(QWidget):
     """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
@@ -133,6 +134,8 @@ class Plaque(QFrame):
         box.addLayout(head)
         self.line = Field()
         box.addWidget(self.line)
+        self.scan = ScanView()
+        box.addWidget(self.scan)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(6)
         box.addLayout(self.rows)
@@ -144,6 +147,7 @@ class Plaque(QFrame):
 
     def progress(self, share, caption=""):
         self.line.value = max(0.0, min(1.0, share))
+        self.scan.set(self.line.value)
         self.line.update()
         text = f"{self.line.value * 100:.0f}%"
         self.state.setText(f"{caption.rstrip(' ·')} · {text}" if caption else text)
@@ -153,7 +157,9 @@ class Plaque(QFrame):
         state = made.get("state", "run")
         self.mark.set(state)
         self.title.setText(made.get("title", ""))
-        self.line.setVisible(state == "run")
+        scanning = state == "run" and bool(made.get("scan"))
+        self.line.setVisible(state == "run" and not scanning)
+        self.scan.setVisible(scanning)
         if state != "run":
             self.state.setText(made.get("time", "") if state == "done" else
                                "остановил" if state == "stop" else "не вышло")
