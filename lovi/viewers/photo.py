@@ -1,6 +1,8 @@
 """LOVI Фото: листать папку, приближать, крутить, и сразу отдать снимок инструментам LOVI."""
+import math
 import os
 import threading
+import time
 
 from PySide6.QtCore import QFile, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QKeySequence, QMovie, QPainter, QShortcut
@@ -47,9 +49,15 @@ class Canvas(QWidget):
         self.image, self.turns = QImage(), 0
         self.zoom, self.center = None, QPointF()  # zoom None: вписать в окно
         self.grab, self.note = None, ""
+        self.move_ = None        # идущая плавная смена масштаба
+        self.clock = QTimer(self)
+        self.clock.setInterval(8)   # 120 кадров в секунду: на 60 Гц просто не пропускаем ни одного
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.timeout.connect(self.glide)
         self.setMouseTracking(True)
 
     def set(self, image, keep=False):
+        self.stop_glide()
         self.image = image
         if not keep:
             self.turns, self.zoom, self.center = 0, None, QPointF()
@@ -70,21 +78,73 @@ class Canvas(QWidget):
     def scale(self):
         return self.zoom or self.fit_zoom()
 
-    def set_zoom(self, value, at=None):
+    def goal(self):
+        """Масштаб, к которому идёт сейчас (или текущий, если стоим): колесо складывается."""
+        return self.move_["to"] if self.move_ else self.scale()
+
+    def zoom_by(self, factor, at=None):
+        self.set_zoom(self.goal() * factor, at)
+
+    def set_zoom(self, value, at=None, animate=True):
         if self.image.isNull():
             return
-        old = self.scale()
-        new = max(min(self.fit_zoom(), .05), min(32.0, value))
+        start = self.scale()
+        end = max(min(self.fit_zoom(), .05), min(32.0, value))
         at = at if at is not None else QPointF(self.width() / 2, self.height() / 2)
-        middle = QPointF(self.width() / 2, self.height() / 2) + self.center
-        self.center = at - (at - middle) * (new / old) - QPointF(self.width() / 2,
-                                                                self.height() / 2)
-        self.zoom = new
+        if not animate or abs(math.log(end / start)) < 1e-4:
+            self.stop_glide()
+            self.apply(start, end, at, self.center, 1.0)
+            return
+        self.begin(start, end, at, self.center)
+
+    def apply(self, start, end, at, center, share):
+        """Кадр: масштаб растёт по степени, а точка под курсором стоит на месте."""
+        now = start * (end / start) ** share
+        half = QPointF(self.width() / 2, self.height() / 2)
+        middle = half + center
+        self.center = at - (at - middle) * (now / start) - half
+        self.zoom = now
         self.clamp()
         self.update()
         self.changed.emit()
 
-    def fit(self):
+    def begin(self, start, end, at, center, fit=False):
+        self.move_ = {"from": start, "to": end, "at": at, "center": QPointF(center), "fit": fit,
+                      "t0": time.monotonic(), "span": .2}
+        self.zoom = start
+        self.clock.start()
+
+    def glide(self):
+        m = self.move_
+        if not m:
+            return self.clock.stop()
+        share = min(1.0, (time.monotonic() - m["t0"]) / m["span"])
+        eased = 1 - (1 - share) ** 3   # быстро стартует и мягко садится
+        if m["fit"]:   # возврат «вписать»: центр уезжает в ноль вместе с масштабом
+            self.zoom = m["from"] * (m["to"] / m["from"]) ** eased
+            self.center = m["center"] * (1 - eased)
+            self.clamp()
+            self.update()
+            self.changed.emit()
+        else:
+            self.apply(m["from"], m["to"], m["at"], m["center"], eased)
+        if share >= 1.0:
+            self.stop_glide()
+            if m["fit"]:
+                self.zoom, self.center = None, QPointF()
+                self.update()
+                self.changed.emit()
+
+    def stop_glide(self):
+        self.move_ = None
+        self.clock.stop()
+
+    def fit(self, animate=True):
+        start, end = self.scale(), self.fit_zoom()
+        if animate and not self.image.isNull() and abs(math.log(end / start)) > 1e-3 \
+                or (animate and self.center.manhattanLength() > 1):
+            return self.begin(start, end, QPointF(), self.center, fit=True)
+        self.stop_glide()
         self.zoom, self.center = None, QPointF()
         self.update()
         self.changed.emit()
@@ -98,15 +158,16 @@ class Canvas(QWidget):
 
     def turn(self, by):
         self.turns = (self.turns + by) % 4
-        self.fit()
+        self.fit(animate=False)
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
         if delta:
-            self.set_zoom(self.scale() * 1.0016 ** delta, event.position())
+            self.zoom_by(1.0016 ** delta, event.position())
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.stop_glide()   # схватили картинку: масштаб замирает там, где он сейчас
             self.grab = (event.position(), QPointF(self.center))
             self.setCursor(Qt.ClosedHandCursor)
 
@@ -178,8 +239,8 @@ class Viewer(ViewerWindow):
         self.size_real, self.movie = (0, 0), None
         self.action("prev", "Предыдущее", "←", lambda: self.step(-1))
         self.action("next", "Следующее", "→", lambda: self.step(1))
-        self.action("zoom_out", "Дальше", "−", lambda: self.canvas.set_zoom(self.canvas.scale() / 1.25))
-        self.action("zoom_in", "Ближе", "+", lambda: self.canvas.set_zoom(self.canvas.scale() * 1.25))
+        self.action("zoom_out", "Дальше", "−", lambda: self.canvas.zoom_by(1 / 1.25))
+        self.action("zoom_in", "Ближе", "+", lambda: self.canvas.zoom_by(1.25))
         self.action("fit", "Вписать", "0", self.canvas.fit)
         self.action("turn", "Повернуть", "R", lambda: self.canvas.turn(1))
         self.action("play", "Слайд-шоу", "S", self.slideshow)
@@ -196,10 +257,9 @@ class Viewer(ViewerWindow):
         self.info.setFixedHeight(26)
         self.root.addWidget(self.info)
         for keys, slot in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)),
-                           ("Space", lambda: self.step(1)), ("+", lambda: self.canvas.set_zoom(
-                               self.canvas.scale() * 1.25)),
-                           ("=", lambda: self.canvas.set_zoom(self.canvas.scale() * 1.25)),
-                           ("-", lambda: self.canvas.set_zoom(self.canvas.scale() / 1.25)),
+                           ("Space", lambda: self.step(1)), ("+", lambda: self.canvas.zoom_by(1.25)),
+                           ("=", lambda: self.canvas.zoom_by(1.25)),
+                           ("-", lambda: self.canvas.zoom_by(1 / 1.25)),
                            ("0", self.canvas.fit), ("1", lambda: self.canvas.set_zoom(1.0)),
                            ("R", lambda: self.canvas.turn(1)), ("Shift+R", lambda: self.canvas.turn(-1)),
                            ("F", self.toggle_full), ("S", self.slideshow), ("Delete", self.trash),

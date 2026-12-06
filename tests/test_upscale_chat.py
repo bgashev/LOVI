@@ -433,3 +433,39 @@ class InlinePlayer(unittest.TestCase):
             card.watch(song)
             self.assertEqual(set(card.players), {clip})
             card.close()
+
+
+class PhotoZoomGlide(unittest.TestCase):
+    def test_zoom_glides_and_keeps_point(self):
+        import time as clock
+
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QImage
+        from lovi.viewers.photo import Canvas
+        c = Canvas()
+        c.resize(800, 600)
+        c.set(QImage(1600, 1200, QImage.Format_RGB32))
+        c.show()
+        at = QPointF(600, 200)
+        spot = lambda: (at - (QPointF(400, 300) + c.center)) / c.scale()   # точка картинки под курсором
+        before = spot()
+        c.zoom_by(2.0, at)
+        c.zoom_by(2.0, at)            # второе колесо складывается с первым
+        self.assertAlmostEqual(c.goal(), c.scale() * 4, delta=c.scale() * 4 * .01 + 1e-9) \
+            if c.scale() == c.move_["from"] else None
+        mid = []
+        t = clock.monotonic()
+        while clock.monotonic() - t < .6:
+            app.processEvents()
+            if c.move_:
+                mid.append(c.scale())
+        self.assertIsNone(c.move_)
+        self.assertGreater(len(set(round(x, 4) for x in mid)), 5)   # были промежуточные кадры
+        self.assertAlmostEqual(c.scale(), c.fit_zoom() * 4, places=3)
+        self.assertLess((spot() - before).manhattanLength(), 1.5)
+        c.fit()
+        t = clock.monotonic()
+        while clock.monotonic() - t < .6:
+            app.processEvents()
+        self.assertIsNone(c.zoom)
+        c.close()
