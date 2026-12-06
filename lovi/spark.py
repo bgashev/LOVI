@@ -69,6 +69,50 @@ def contour(p, middle, r, turn, strength=1.0):
     p.restore()
 
 
+def _ease(x):
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def line_spark(p, middle, r, t, strength=1.0):
+    """«Линия»: искра рисуется тонкой линией (контур, внутренний контур, ядро),
+    держится и стирается с другого конца; рядом лениво плавают три точки."""
+    cycle = 7.0
+    colors = QLinearGradient(middle.x() - r, middle.y() + r, middle.x() + r, middle.y() - r)
+    for i, hue in enumerate(("#ffb199", "#b79bff", "#6fd6e8")):
+        colors.setColorAt(i / 2, QColor(hue))
+    p.save()
+    p.setBrush(Qt.NoBrush)
+    width = 1.4
+    for n, size in enumerate((1.0, .62, .3)):
+        phase = ((t % cycle) / cycle - n * .05) % 1.0
+        grow = _ease(phase / .5)                     # рисуется
+        erase = _ease((phase - .78) / .22)           # стирается с начала
+        path = star(middle, r * size)
+        whole = path.length()
+        head, tail = grow * whole, erase * whole
+        if head - tail < 1:
+            continue
+        pen = QPen(colors, width, Qt.CustomDashLine, Qt.RoundCap, Qt.RoundJoin)
+        pen.setDashPattern([(head - tail) / width, (whole + 40) / width])
+        pen.setDashOffset(-tail / width)
+        p.setPen(pen)
+        p.setOpacity(strength * min(1.0, (head - tail) / 30))
+        p.drawPath(path)
+    p.setPen(Qt.NoPen)
+    for n, (dx, dy, shade) in enumerate(((.86, -.74, "#b79bff"), (-.78, .82, "#ffb199"), (.82, .8, "#6fd6e8"))):
+        wave = .5 + .5 * __import__("math").sin(t * .9 + n * 2.1)
+        colour = QColor(shade)
+        p.setOpacity(strength * (.2 + .7 * wave))
+        p.setBrush(colour)
+        p.drawEllipse(middle + QPointF(dx * r - 6 * wave, dy * r - 10 * wave), 2.4, 2.4)
+    pulse = .5 + .5 * __import__("math").sin(t * 1.8)
+    p.setOpacity(strength * (.95 - .45 * pulse))
+    p.setBrush(colors)
+    p.drawEllipse(middle, 2.6 + 2.4 * pulse, 2.6 + 2.4 * pulse)
+    p.restore()
+
+
 def caps(p, rect):
     face = font(9)
     face.setLetterSpacing(face.SpacingType.AbsoluteSpacing, 2.4)
@@ -104,10 +148,23 @@ class SparkCard(QAbstractButton):
         super().__init__(parent)
         self.lift, self.anim = 0.0, None
         self.home = None
+        self.born = time.monotonic()
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.timeout.connect(self.update)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(f"{NAME}. {NOTE}. Скоро. Нажми, чтобы узнать, что будет")
         self.setAttribute(Qt.WA_Hover)
+
+    def showEvent(self, event):
+        self.clock.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        super().hideEvent(event)
 
     def go(self, goal):
         if self.anim:
@@ -139,7 +196,8 @@ class SparkCard(QAbstractButton):
         p.save()
         p.setClipPath(clip)
         r = box.height() * .53
-        contour(p, QPointF(box.right() - r * .36, box.top() + r * .26), r * (1 + .06 * k), 28 * k)
+        line_spark(p, QPointF(box.right() - r * .36, box.top() + r * .26), r * (1 + .06 * k),
+                   (time.monotonic() - self.born) * (1 + .8 * k))
         p.restore()
         left = box.left() + min(22.0, box.width() * .11)
         wide = box.right() - left - 8
