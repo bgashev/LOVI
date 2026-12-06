@@ -10,8 +10,8 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QPainterPath, QPen,
                            QTextBlockFormat, QTextCharFormat, QTextCursor,
                            QTextDocument,
-                           QTextLength, QTextTable)
-from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
+                           QKeySequence, QTextLength, QTextTable)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -677,6 +677,47 @@ def spoken(messages):
         else:
             out.append({"role": message["role"], "content": message["content"]})
     return out
+
+
+class TypeThrough(QObject):
+    """Пока чат на виду и окно активно, любая печатная клавиша попадает в поле ввода, даже если
+    курсор в нём не стоял. В другие поля ввода и в диалоги не лезем."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+
+    def eventFilter(self, watched, event):
+        if event.type() != QEvent.KeyPress:
+            return False
+        page = self.page
+        try:
+            if not page.isVisible() or QApplication.activeWindow() is not page.window() \
+                    or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget():
+                return False
+            field = page.input
+            if watched is field or not isinstance(watched, QWidget):
+                return False
+            focus = QApplication.focusWidget()
+            if focus is not None and (isinstance(focus, (QAbstractSpinBox, QComboBox))
+                                      or (hasattr(focus, "isReadOnly") and not focus.isReadOnly())
+                                      or focus is field or field.isAncestorOf(focus)):
+                return False
+            if getattr(page, "call", None) is not None and page.call.isVisible():
+                return False
+            mods = event.modifiers()
+            paste = event.matches(QKeySequence.Paste)
+            plain = event.text() and event.text().isprintable() \
+                and not mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+            if not (plain or paste):
+                return False
+            if plain and event.text() == " " and isinstance(focus, QAbstractButton):
+                return False   # пробел на кнопке — это нажатие кнопки
+            field.setFocus()
+            QApplication.sendEvent(field, event)
+            return True
+        except RuntimeError:   # страницу уже удалили
+            return False
 
 
 class LlmPage(FullPage):
@@ -1999,7 +2040,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             ask.finish(error)
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
+    def showEvent(self, event):
+        if getattr(self, "typer", None) is None:
+            self.typer = TypeThrough(self)
+        QApplication.instance().installEventFilter(self.typer)
+        super().showEvent(event)
+
     def hideEvent(self, event):
+        if getattr(self, "typer", None) is not None:
+            QApplication.instance().removeEventFilter(self.typer)
         if hasattr(self, "reader"):  # прячут и во время сборки страницы
             self.reader.stop()
             self.slash.hide()

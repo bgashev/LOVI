@@ -330,3 +330,32 @@ class ViewerToChat(unittest.TestCase):
             page.send_files([path])
             self.assertIn(path, page.paths + page.loose)
         w.close()
+
+
+class TypeAnywhere(unittest.TestCase):
+    def test_key_goes_to_input(self):
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.resize(900, 700)
+        w.show()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        app.processEvents()
+        filt = page.typer
+        # окно офскрина может не быть «активным»: проверяем сам фильтр напрямую
+        import lovi.llm.page as pg
+        real = pg.QApplication.activeWindow
+        pg.QApplication.activeWindow = staticmethod(lambda: page.window())
+        try:
+            event = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.NoModifier, "h")
+            self.assertTrue(filt.eventFilter(page, event))
+            self.assertIn("h", page.input.toPlainText())
+            ctrl = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.ControlModifier, "h")
+            self.assertFalse(filt.eventFilter(page, ctrl))
+            self.assertFalse(filt.eventFilter(page.input, event))
+        finally:
+            pg.QApplication.activeWindow = real
+        w.close()
