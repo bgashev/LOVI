@@ -2,7 +2,7 @@
 import os
 import threading
 
-from PySide6.QtCore import QBuffer, QByteArray, QSize, Qt, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout
@@ -49,6 +49,120 @@ def render_page(document, page):
     return sheet
 
 
+class VectorCanvas(Canvas):
+    """Лист в чётком виде остаётся векторным: при приближении видимая часть заново
+    рисуется из PDF в нужном разрешении и ложится поверх готовой картинки."""
+    LIMIT = 4200   # пикселей по стороне одной дорисовки
+
+    def __init__(self):
+        super().__init__()
+        self.source = None        # (документ PDF, лист) или None
+        self.detail = None        # (картинка, куда она ложится в координатах листа, масштаб)
+        self.later = QTimer(self)
+        self.later.setSingleShot(True)
+        self.later.setInterval(140)
+        self.later.timeout.connect(self.refine)
+        self.changed.connect(self.schedule)
+
+    def use(self, path, page=0):
+        """path — PDF чёткого вида (или "" — без вектора), page — номер листа."""
+        self.source, self.detail = ((path, page) if path else None), None
+        self.cropper = None
+        self.schedule()
+
+    def schedule(self):
+        if self.source is not None:
+            self.later.start()
+
+    def seen(self):
+        """Что видно сейчас: часть листа в его пикселях (только без поворота)."""
+        if self.turns % 4 or self.image.isNull():
+            return QRectF()
+        scale = self.scale()
+        half = QPointF(self.width() / 2, self.height() / 2)
+        top = (QPointF(0, 0) - half - self.center) / scale
+        low = (QPointF(self.width(), self.height()) - half - self.center) / scale
+        whole = QRectF(-self.image.width() / 2, -self.image.height() / 2,
+                       self.image.width(), self.image.height())
+        return QRectF(top, low).intersected(whole)
+
+    def piece(self, area):
+        """PDF из одного листа, обрезанного по видимой части: Qt сам вырезку не умеет."""
+        import io
+
+        import pikepdf
+        path, number = self.source
+        if self.cropper is None or self.cropper[0] != path:
+            self.cropper = (path, pikepdf.open(path))
+        pdf = self.cropper[1]
+        box = [float(v) for v in pdf.pages[number].MediaBox]
+        wide, high = box[2] - box[0], box[3] - box[1]
+        whole = self.image
+        left = (area.left() + whole.width() / 2) / whole.width()
+        right = (area.right() + whole.width() / 2) / whole.width()
+        top = (area.top() + whole.height() / 2) / whole.height()
+        low = (area.bottom() + whole.height() / 2) / whole.height()
+        crop = [box[0] + left * wide, box[3] - low * high, box[0] + right * wide,
+                box[3] - top * high]
+        out = pikepdf.new()
+        out.pages.append(pdf.pages[number])
+        for name in ("/MediaBox", "/CropBox"):
+            out.pages[0][name] = pikepdf.Array(crop)
+        data = io.BytesIO()
+        out.save(data)
+        return data.getvalue()
+
+    def refine(self):
+        if self.source is None or self.zoom is None or self.scale() <= 1.05:
+            self.detail = None
+            return self.update()
+        area = self.seen()
+        if area.isEmpty():
+            return
+        scale = self.scale()
+        ratio = self.devicePixelRatioF()
+        wide, high = area.width() * scale * ratio, area.height() * scale * ratio
+        factor = min(1.0, self.LIMIT / max(wide, high, 1))
+        size = QSize(max(1, round(wide * factor)), max(1, round(high * factor)))
+        try:
+            data = self.piece(area)
+        except Exception:
+            self.source = None   # PDF не режется: остаёмся на готовой картинке
+            return
+        document = QPdfDocument(self)
+        buffer = QBuffer(document)
+        buffer.setData(QByteArray(data))
+        buffer.open(QBuffer.ReadOnly)
+        document.load(buffer)
+        if document.pageCount() < 1:
+            return
+        drawn = document.render(0, size)
+        if drawn.isNull():
+            return
+        flat = QImage(drawn.size(), QImage.Format_RGB32)
+        flat.fill(QColor("white"))
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, drawn)
+        painter.end()
+        document.deleteLater()
+        self.detail = (flat, area, scale)
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.detail is None or self.turns % 4 or self.image.isNull():
+            return
+        flat, area, made = self.detail
+        if abs(self.scale() / made - 1) > .02:   # масштаб уже другой: ждём свежую дорисовку
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.translate(QPointF(self.width() / 2, self.height() / 2) + self.center)
+        p.scale(self.scale(), self.scale())
+        p.drawImage(area, flat)
+        p.end()
+
+
 class Viewer(ViewerWindow):
     kind = "cdr"
     ready = Signal(str, object, str)
@@ -56,7 +170,7 @@ class Viewer(ViewerWindow):
 
     def __init__(self, host=None):
         super().__init__(host)
-        self.canvas = Canvas()
+        self.canvas = VectorCanvas()
         self.canvas.note = "Брось сюда .cdr или нажми «Открыть»"
         self.root.addWidget(self.canvas, 1)
         self.info = label("", "muted")
@@ -74,6 +188,7 @@ class Viewer(ViewerWindow):
         foot.addWidget(self.sharpen)
         self.root.addLayout(foot)
         self.images, self.page, self.about = [], 0, ""
+        self.pdf_path = ""
         self.document, self.state = None, ""  # PDF чёткого вида; "", "wait", "busy", "failed"
         self.rendered.connect(self.show_sharp)
         self.action("prev", "Лист назад", "←", lambda: self.turn_page(-1))
@@ -100,6 +215,7 @@ class Viewer(ViewerWindow):
         self.opened(path)
         self.images, self.page, self.about = [], 0, ""
         self.document, self.state = None, ""
+        self.canvas.use("")
         self.sharpen.hide()
         self.canvas.note = "Открываю…"
         self.canvas.set(QImage())
@@ -184,9 +300,11 @@ class Viewer(ViewerWindow):
                                     if self.state == "busy" else "CorelDRAW не смог отдать макет")
         else:
             self.document, self.state, self.canvas.note = document, "", ""
+            self.pdf_path = pdf
             self.images = [first] + [None] * (document.pageCount() - 1)
             self.page = 0
             self.canvas.set(first)
+            self.canvas.use(pdf, 0)
         self.update_info()
         self.canvas.update()
 
@@ -200,6 +318,7 @@ class Viewer(ViewerWindow):
         if len(self.images) > 1:
             self.page = (self.page + by) % len(self.images)
             self.canvas.set(self.sheet(self.page))
+            self.canvas.use(self.pdf_path, self.page)
         else:
             self.step(by)  # лист один: листаем файлы папки
 

@@ -189,15 +189,20 @@ class ZoomBar(QWidget):
         from .llm import lens
         p = painter(self)
         body = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(255, 255, 255, 150), 1))
-        p.setBrush(QColor(255, 253, 249, 215))
+        rim, base = QColor(T["fg"]), QColor(T["card"])   # цвета темы, а не вечно светлая плашка
+        rim.setAlphaF(.16)
+        base.setAlphaF(.92)
+        p.setPen(QPen(rim, 1))
+        p.setBrush(base)
         p.drawRoundedRect(body, 19, 19)
         self.hits = [(QRectF(4, 4, 30, 30), "out"), (QRectF(116, 4, 30, 30), "in"),
                      (QRectF(36, 4, 78, 30), "fit")]
         for rect, key in self.hits:
             if self.hover == key:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(28, 25, 23, 22))
+                over = QColor(T["fg"])
+                over.setAlphaF(.12)
+                p.setBrush(over)
                 p.drawRoundedRect(rect, 15, 15)
         ink = QColor(T["fg"])
         lens.draw(p, "minus", self.hits[0][0].center(), 16, ink, 2.0)

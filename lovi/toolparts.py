@@ -770,6 +770,7 @@ class Compare(QWidget):
         super().__init__(parent)
         self.before = self.after = self.subject = None
         self.cut, self.held, self.anim = 1.0, False, None
+        self.zoom, self.pan, self.grab_at = 1.0, QPointF(), None   # колесо — приближение
         self.mode, self.since = "", 0.0   # "", "think" или "flip"
         self.frames = QTimer(self)
         self.frames.setTimerType(Qt.PreciseTimer)
@@ -779,6 +780,8 @@ class Compare(QWidget):
 
     def show_pair(self, before, after=None, reveal=False, subject=None):
         self.halt()
+        if before is None or self.before is None or before.cacheKey() != self.before.cacheKey():
+            self.zoom, self.pan = 1.0, QPointF()   # другое фото: показываем целиком
         self.before, self.after, self.subject = before, after, subject
         self.cut = 1.0 if after is None else .5
         if after is not None and reveal:
@@ -842,12 +845,57 @@ class Compare(QWidget):
                 yield cell, math.hypot(cell.center().x() - eye.x(),
                                        cell.center().y() - eye.y()) / reach
 
-    def place(self):
+    def fitted(self):
         if self.before is None or self.before.isNull():
             return QRectF(self.rect())
         k = min(self.width() / self.before.width(), self.height() / self.before.height())
         w, h = self.before.width() * k, self.before.height() * k
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def place(self):
+        base = self.fitted()
+        if self.zoom <= 1.001:
+            return base
+        size = base.size() * self.zoom
+        centre = base.center() + self.pan
+        return QRectF(centre.x() - size.width() / 2, centre.y() - size.height() / 2,
+                      size.width(), size.height())
+
+    def limit_pan(self):
+        base = self.fitted()
+        room = base.size() * (self.zoom - 1) / 2
+        self.pan = QPointF(min(max(self.pan.x(), -room.width()), room.width()),
+                           min(max(self.pan.y(), -room.height()), room.height()))
+
+    def wheelEvent(self, event):
+        if self.before is None or self.before.isNull():
+            return event.ignore()
+        steps = event.angleDelta().y() / 120
+        if not steps:
+            return
+        before_area = self.place()
+        spot = event.position()
+        fx = (spot.x() - before_area.left()) / max(before_area.width(), 1)
+        fy = (spot.y() - before_area.top()) / max(before_area.height(), 1)
+        self.zoom = min(8.0, max(1.0, self.zoom * 1.18 ** steps))
+        if self.zoom <= 1.001:
+            self.zoom, self.pan = 1.0, QPointF()
+        else:   # точка под курсором остаётся на месте
+            base = self.fitted()
+            size = base.size() * self.zoom
+            left, top = spot.x() - fx * size.width(), spot.y() - fy * size.height()
+            self.pan = QPointF(left + size.width() / 2 - base.center().x(),
+                               top + size.height() / 2 - base.center().y())
+            self.limit_pan()
+        self.setCursor(Qt.SplitHCursor if self.zoom <= 1 and self.after is not None
+                       else Qt.OpenHandCursor if self.zoom > 1 else Qt.ArrowCursor)
+        self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if self.zoom > 1:
+            self.zoom, self.pan = 1.0, QPointF()
+            self.update()
 
     def drag_to(self, x):
         area = self.place()
@@ -856,17 +904,33 @@ class Compare(QWidget):
         self.subject = None
         self.update()
 
+    def near_line(self, x):
+        area = self.place()
+        return self.after is not None and abs(x - (area.left() + area.width() * self.cut)) < 28
+
     def mousePressEvent(self, event):
-        if self.after is not None:
+        x = event.position().x()
+        if self.zoom > 1.001 and not self.near_line(x):   # приближено: тянем кадр
+            self.grab_at = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
+        elif self.after is not None:
             self.held = True
-            self.drag_to(event.position().x())
+            self.drag_to(x)
 
     def mouseMoveEvent(self, event):
-        if self.held:
+        if self.grab_at is not None:
+            self.pan += event.position() - self.grab_at
+            self.grab_at = event.position()
+            self.limit_pan()
+            self.update()
+        elif self.held:
             self.drag_to(event.position().x())
 
     def mouseReleaseEvent(self, _):
         self.held = False
+        if self.grab_at is not None:
+            self.grab_at = None
+            self.setCursor(Qt.OpenHandCursor)
 
     def paintEvent(self, _):
         if self.before is None or self.before.isNull():
@@ -876,6 +940,7 @@ class Compare(QWidget):
         shape = QPainterPath()
         shape.addRoundedRect(area, 18, 18)
         p.setClipPath(shape)
+        p.setClipRect(QRectF(self.rect()), Qt.IntersectClip)
         if self.after is None:
             p.drawPixmap(area, self.before, QRectF(self.before.rect()))
             if self.mode == "think":

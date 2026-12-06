@@ -73,3 +73,57 @@ class Reconnect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareZoom(unittest.TestCase):
+    def test_wheel_zooms_and_resets(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QPixmap, QWheelEvent
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from lovi.toolparts import Compare
+        view = Compare(None)
+        view.resize(400, 300)
+        view.show_pair(QPixmap(200, 100))
+        up = QWheelEvent(QPointF(200, 150), QPointF(200, 150), QPoint(), QPoint(0, 120),
+                         Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        view.wheelEvent(up)
+        self.assertGreater(view.zoom, 1.0)
+        down = QWheelEvent(QPointF(200, 150), QPointF(200, 150), QPoint(), QPoint(0, -2400),
+                           Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        view.wheelEvent(down)
+        self.assertEqual(view.zoom, 1.0)
+
+
+class CdrVector(unittest.TestCase):
+    def test_zoom_redraws_visible_part_from_pdf(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import time
+        from PySide6.QtCore import QPointF, QSizeF
+        from PySide6.QtGui import QColor, QPageSize, QPainter, QPdfWriter
+        from PySide6.QtPdf import QPdfDocument
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from lovi.viewers import cdr
+        path = os.path.join(tempfile.mkdtemp(), "a.pdf")
+        writer = QPdfWriter(path)
+        writer.setPageSize(QPageSize(QSizeF(200, 100), QPageSize.Millimeter))
+        painter = QPainter(writer)
+        painter.setBrush(QColor("red"))
+        painter.drawEllipse(500, 300, 3000, 2000)
+        painter.end()
+        document = QPdfDocument(None)
+        document.load(path)
+        canvas = cdr.VectorCanvas()
+        canvas.resize(800, 600)
+        canvas.show()
+        canvas.set(cdr.render_page(document, 0))
+        canvas.use(path, 0)
+        canvas.zoom_by(8, QPointF(400, 300))
+        end = time.time() + 2
+        while time.time() < end and canvas.detail is None:
+            app.processEvents()
+            time.sleep(.02)
+        self.assertIsNotNone(canvas.detail)
+        self.assertLessEqual(canvas.detail[0].width(), 4200)
