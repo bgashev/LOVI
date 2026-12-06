@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QRectF, QStandardPaths, Qt, QTimer,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRectF, QStandardPaths, Qt, QTimer,
                             QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
@@ -837,7 +837,8 @@ class LlmPage(FullPage):
         rail = QVBoxLayout(self.rail)
         rail.setContentsMargins(8, 8, 8, 8)
         rail.setSpacing(8)
-        rail.addWidget(lens.Round("plus", "Новый разговор", self.new_chat))
+        self.plus_btn = lens.Round("plus", "Новый разговор", self.pick_start)
+        rail.addWidget(self.plus_btn)
         self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
         rail.addWidget(self.history_btn)   # выбор модели — плашка у поля ввода
         self.rail.setFixedSize(54, 8 * 2 + 38 * 2 + 8)
@@ -1567,6 +1568,25 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             appstore._write("llm_chats.json", self.chats)
         except OSError:
             pass
+
+    def pick_start(self):
+        """«+»: новый разговор как есть или сразу с одной из персон."""
+        book = self.persona.book
+        if not book.items:
+            return self.new_chat()
+        rows = [("Новый разговор", self.new_chat)]
+        rows += [(item["name"], lambda key=item["id"]: self.new_with(key), item["id"] == book.active_id)
+                 for item in book.items]
+        if book.active_id:
+            rows.append(("Без персоны", lambda: self.new_with("")))
+        box = lens.Menu(self.window(), rows)
+        box.popup(self.plus_btn.mapToGlobal(QPoint(self.plus_btn.width() + 8, 0)))
+
+    def new_with(self, key):
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        self.persona.select(key)
+        self.new_chat()
 
     def new_chat(self):
         if self.reply.running:

@@ -45,3 +45,17 @@ class UpscaleChat(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlusMenu(unittest.TestCase):
+    def test_plus_without_persons_starts_chat(self):
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        page.persona.book.items.clear()
+        before = page.chat
+        page.pick_start()
+        self.assertIsNot(page.chat, before)
+        w.close()
