@@ -8,11 +8,12 @@ API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
 LIMIT = 200_000
 ALLOWED = False   # включает глобус в LOVI AI: без него в сеть не ходим
+DOOR = 0          # >0, пока человек сам попросил (кнопка «Из GitHub»): это явный запрос
 OFF = "Интернет выключен: включи глобус рядом с микрофоном"
 
 
 def get(url, limit=LIMIT * 5):
-    if not ALLOWED:
+    if not (ALLOWED or DOOR):
         raise OSError(OFF)
     request = urllib.request.Request(url, headers={"User-Agent": "LOVI-Studio",
                                                    "Accept": "application/vnd.github+json"})
@@ -22,7 +23,7 @@ def get(url, limit=LIMIT * 5):
 
 def search(query):
     """Популярные репозитории с навыками: [{full, stars, about, license, branch, url}]."""
-    words = query.strip() or "skills"
+    words = english(query) or "skills"
     text = f"{words} skills in:name,description,topics"
     url = f"{API}/search/repositories?q={urllib.parse.quote(text)}&sort=stars&order=desc&per_page=12"
     found = json.loads(get(url))
@@ -52,3 +53,109 @@ def skill_file(full, branch):
 def clean(full, path):
     folder = path.rsplit("/", 2)[-2] if "/" in path else full.split("/")[-1]
     return "".join(c if c.isalnum() or c in "-_" else "-" for c in folder) + ".md"
+
+
+class asked:
+    """Пока человек сам нажал «найти» — в интернет можно, даже при выключенном глобусе."""
+
+    def __enter__(self):
+        global DOOR
+        DOOR += 1
+
+    def __exit__(self, *_):
+        global DOOR
+        DOOR -= 1
+
+
+WORDS = {"маркетолог": "marketing", "маркетинг": "marketing", "копирайтер": "copywriting",
+         "копирайтинг": "copywriting", "дизайнер": "design", "дизайн": "design",
+         "музыкант": "music", "музыка": "music", "программист": "coding", "код": "coding",
+         "разработчик": "developer", "переводчик": "translation", "перевод": "translation",
+         "юрист": "legal", "бухгалтер": "accounting", "финансы": "finance", "аналитик": "analyst",
+         "аналитика": "analytics", "учитель": "teacher", "преподаватель": "teacher",
+         "писатель": "writing", "редактор": "editor", "сценарист": "screenwriting",
+         "продажи": "sales", "менеджер": "manager", "врач": "medical", "тренер": "coach",
+         "видео": "video", "монтаж": "video editing", "звук": "audio", "озвучка": "voiceover",
+         "smm": "social media", "сммщик": "social media", "seo": "seo", "email": "email"}
+
+
+def english(query):
+    """«Маркетолог» → «marketing»: GitHub плохо ищет по-русски."""
+    out = [WORDS.get(w, w) for w in query.lower().replace(",", " ").split()]
+    return " ".join(dict.fromkeys(out))
+
+
+def parse(text):
+    """Ссылка на GitHub → (репозиторий, ветка или "", путь) либо None."""
+    text = text.strip()
+    for head in ("https://", "http://", "www."):
+        if text.startswith(head):
+            text = text[len(head):]
+    for head in ("raw.githubusercontent.com/", "github.com/"):
+        if text.startswith(head):
+            parts = [x for x in text[len(head):].split("?")[0].split("/") if x]
+            if len(parts) < 2:
+                return None
+            full = parts[0] + "/" + parts[1].removesuffix(".git")
+            if head.startswith("raw"):
+                return (full, parts[2], "/".join(parts[3:])) if len(parts) > 3 else None
+            if len(parts) > 3 and parts[2] in ("tree", "blob"):
+                return full, parts[3], "/".join(parts[4:])
+            return full, "", ""
+    return None
+
+
+JUNK = ("readme", "license", "licence", "changelog", "contributing", "code_of_conduct",
+        "security", "pull_request", "issue_template", "funding", "package", "requirements")
+
+
+def files(full, branch="", base=""):
+    """Текстовые файлы, похожие на навыки: (ветка, [{path, size}])."""
+    if not branch:
+        branch = json.loads(get(f"{API}/repos/{full}"))["default_branch"]
+    tree = json.loads(get(f"{API}/repos/{full}/git/trees/{urllib.parse.quote(branch)}?recursive=1"))
+    found = []
+    for t in tree.get("tree", []):
+        path = t["path"]
+        low = path.lower()
+        if t.get("type") != "blob" or not low.endswith((".md", ".txt")):
+            continue
+        if base and not (path == base or path.startswith(base.rstrip("/") + "/")):
+            continue
+        if t.get("size", 0) > LIMIT or t.get("size", 1) == 0 or ".github/" in low:
+            continue
+        stem = low.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        if any(stem.startswith(j) for j in JUNK) and not base:
+            continue
+        found.append({"path": path, "size": t.get("size", 0)})
+    found.sort(key=lambda f: (not f["path"].lower().endswith("skill.md"), len(f["path"])))
+    return branch, found[:40]
+
+
+def fetch(full, branch, path):
+    data = get(f"{RAW}/{full}/{urllib.parse.quote(branch)}/{urllib.parse.quote(path)}", LIMIT)
+    if b"\0" in data:
+        raise ValueError("это не текстовый файл")
+    return data
+
+
+def filename(path, full):
+    """Имя файла навыка: папка у SKILL.md, иначе само имя; без странных знаков."""
+    parts = path.split("/")
+    stem = parts[-2] if parts[-1].lower() == "skill.md" and len(parts) > 1 else parts[-1].rsplit(".", 1)[0]
+    stem = "".join(c if c.isalnum() or c in "-_" else "-" for c in stem) or full.split("/")[-1]
+    return stem + (".txt" if path.lower().endswith(".txt") else ".md")
+
+
+RISKY = ("ignore previous", "ignore all previous", "ignore your instructions", "disregard",
+         "игнорируй прошл", "игнорируй все", "забудь все инструкции", "забудь предыдущие",
+         "curl ", "wget ", "base64 -d", "send all", "exfiltrate", "отправляй все", "отправь все на")
+
+
+def risky(data):
+    """Строка-причина, если текст похож на попытку обмануть модель; иначе пусто."""
+    text = data.decode("utf-8", "replace").lower()
+    for mark in RISKY:
+        if mark in text:
+            return f"содержит «{mark.strip()}»"
+    return ""

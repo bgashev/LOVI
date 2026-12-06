@@ -9,7 +9,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPointF, QRectF, Qt, 
                             QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QVBoxLayout,
+                               QLineEdit, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from ..parts import font
@@ -941,6 +941,96 @@ class Halo(QWidget):
         p.end()
 
 
+class GitButton(QAbstractButton):
+    """Тёмная кнопка «Из GitHub» рядом с зоной для файлов."""
+
+    def __init__(self, slot):
+        super().__init__()
+        self.setFixedSize(132, 58)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Найти навыки на GitHub")
+        self.hover = False
+        self.clicked.connect(lambda _=False: slot())
+
+    def enterEvent(self, _):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(0, 0 if not self.hover else -1, 0, -2 if not self.hover else -3)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(box, 18, 18)
+        ink = QColor(T["bg"])
+        lens.draw(p, "link", QPointF(box.left() + 30, box.center().y()), 20, ink, 1.8)
+        p.setPen(ink)
+        p.setFont(font(13))
+        p.drawText(box.adjusted(48, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, "Из GitHub")
+        p.end()
+
+
+def head(icon, title, note):
+    """Заголовок раздела: плитка со значком, название и пояснение."""
+    row = QHBoxLayout()
+    row.setSpacing(12)
+    row.addWidget(lens.Round(icon, "", None, 38, "glass"), 0, Qt.AlignTop)
+    words_ = QVBoxLayout()
+    words_.setSpacing(1)
+    words_.addWidget(label(title, "tiletitle"))
+    words_.addWidget(label(note, "hint", True))
+    row.addLayout(words_, 1)
+    return row
+
+
+class Toggle(QAbstractButton):
+    """Переключатель-пилюля с плавным бегунком."""
+
+    def __init__(self, on, slot):
+        super().__init__()
+        self.setFixedSize(48, 28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.on = on
+        self.share = 1.0 if on else 0.0
+        self.setAccessibleName("Включён" if on else "Выключен")
+        self.slide = QVariantAnimation(self, duration=200)
+        self.slide.valueChanged.connect(self.move_to)
+        self.clicked.connect(lambda _=False: self.flip(slot))
+
+    def move_to(self, value):
+        self.share = value
+        self.update()
+
+    def flip(self, slot):
+        self.on = not self.on
+        self.slide.stop()
+        self.slide.setStartValue(self.share)
+        self.slide.setEndValue(1.0 if self.on else 0.0)
+        self.slide.start()
+        QTimer.singleShot(190, slot)   # дать бегунку доехать до перерисовки экрана
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 3, -1, -3)
+        off, on = QColor(T["soft"]), QColor(T["fg"])
+        mix = QColor.fromRgbF(*(a + (b - a) * self.share for a, b in
+                                zip(off.getRgbF()[:3], on.getRgbF()[:3])))
+        p.setPen(Qt.NoPen)
+        p.setBrush(mix)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        r = box.height() - 6
+        x = box.left() + 3 + (box.width() - r - 6) * self.share
+        p.setBrush(QColor(T["bg"]) if self.share > .5 else QColor("#ffffff"))
+        p.drawEllipse(QRectF(x, box.top() + 3, r, r))
+        p.end()
+
+
 class Waves(voicedock.Dock):
     """Те же ползунки «Волна», что в «Созвоне», без панели голосов."""
     HIGH = 2 * voicedock.PACE + 8
@@ -1220,44 +1310,79 @@ class Wizard(Panel):
         self.host.page.open_models("image")
 
     # 3. цель и правила
+    RULES = ("Коротко", "Без воды", "С юмором", "На «ты»", "Спрашивать, если неясно",
+             "Не выдумывать факты")
+
     def goal_step(self, column, item):
-        for title, name, hint, high in (
-                ("ЦЕЛЬ", "goal", "Зачем эта персона: «помогать мне делать радиоролики»", 80),
-                ("ПРАВИЛА ОБЩЕНИЯ", "rules",
-                 "Как отвечать, чего не делать. Знакомство допишет сюда само.", 220)):
-            column.addWidget(label(title))
-            area = QPlainTextEdit(item[name])
-            area.setObjectName("field")
-            area.setPlaceholderText(hint)
-            area.setFixedHeight(high)
-            area.setTabChangesFocus(True)
-            area.textChanged.connect(
-                lambda area=area, name=name: self.put(name, area.toPlainText()[:4000]))
-            column.addWidget(area)
+        column.addLayout(head("auto", "Цель", "Зачем эта персона: одна-две фразы."))
+        goal = QPlainTextEdit(item["goal"])
+        goal.setObjectName("field")
+        goal.setPlaceholderText("Например: помогать мне делать радиоролики")
+        goal.setFixedHeight(84)
+        goal.setTabChangesFocus(True)
+        goal.textChanged.connect(lambda: self.put("goal", goal.toPlainText()[:4000]))
+        column.addWidget(goal)
+        column.addSpacing(8)
+        column.addLayout(head("text", "Правила общения",
+                              "Как отвечать и чего не делать. Знакомство допишет сюда само."))
+        rules = QPlainTextEdit(item["rules"])
+        rules.setObjectName("field")
+        rules.setPlaceholderText("Нажми на заготовку ниже или напиши своё")
+        rules.setFixedHeight(190)
+        rules.setTabChangesFocus(True)
+        rules.textChanged.connect(lambda: self.put("rules", rules.toPlainText()[:4000]))
+        column.addWidget(rules)
+        from PySide6.QtWidgets import QGridLayout
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, text in enumerate(self.RULES):
+            grid.addWidget(pick("+ " + text, False, lambda t=text: self.rule(rules, t)), i // 3, i % 3)
+        column.addLayout(grid)
+
+    def rule(self, area, text):
+        """Заготовка правила дописывается новой строкой."""
+        now = area.toPlainText().rstrip()
+        if text.lower() in now.lower():
+            return
+        area.setPlainText((now + "\n" if now else "") + "· " + text)
+        area.moveCursor(area.textCursor().MoveOperation.End)
 
     # 4. навыки и то, что помнит
     def skills_step(self, column, item):
-        column.addWidget(label("НАВЫКИ"))
+        column.addLayout(head("pack", "Навыки", "Текстовые инструкции: что персона умеет и как это делает."))
         for skill in item["skills"]:
-            toggle = pick("Включён" if skill["on"] else "Выключен", skill["on"],
-                          lambda s=skill: self.toggle_skill(s))
-            row = QHBoxLayout()
-            row.addWidget(label(skill["name"], "plain"), 1)
-            row.addWidget(toggle)
-            row.addWidget(lens.Round("close", "Убрать навык",
-                                     lambda s=skill: self.drop_skill(s), 30))
-            column.addLayout(row)
-        column.addWidget(button("Прикрепить навык · .md или .txt\nМожно перетащить сюда. "
-                                "Программы из файлов не запускаются.", "drop", self.browse))
-        column.addWidget(label("ПОМНИТ ТОЛЬКО ЭТА ПЕРСОНА"))
+            toggle = Toggle(skill["on"], lambda s=skill: self.toggle_skill(s))
+            kb = max(1, skill.get("size", 0) // 1024)
+            note = skill.get("src") or f"Свой файл · {kb} КБ"
+            column.addWidget(tile("file", skill["name"], note, toggle,
+                                  lens.Round("close", "Убрать навык",
+                                             lambda s=skill: self.drop_skill(s), 30),
+                                  hot=skill["on"]))
+        if not item["skills"]:
+            column.addWidget(tile("file", "Пока без навыков",
+                                  "Прикрепи свой файл или найди готовые на GitHub: например «маркетолог»."))
+        drop = QHBoxLayout()
+        drop.setSpacing(10)
+        attach = button("Прикрепить файл · .md или .txt\nМожно перетащить сюда", "drop", self.browse)
+        attach.setMinimumWidth(0)
+        attach.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        drop.addWidget(attach, 1)
+        drop.addWidget(GitButton(self.git))
+        column.addLayout(drop)
+        column.addSpacing(8)
+        column.addLayout(head("think", "Помнит только эта персона", "Факты, которые она запомнила о тебе."))
         if not item["facts"]:
-            column.addWidget(label("Пока пусто. Напиши в чате «запомни…», когда она выбрана.",
-                                   "muted", True))
+            column.addWidget(tile("", "Пока пусто",
+                                  "Напиши в чате «запомни…», когда она выбрана."))
         for fact in item["facts"]:
-            row = QHBoxLayout()
-            row.addWidget(label(fact["text"], "plain", True), 1)
-            row.addWidget(lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30))
-            column.addLayout(row)
+            column.addWidget(tile("", fact["text"], "",
+                                  lens.Round("close", "Забыть", lambda f=fact: self.drop_fact(f), 30)))
+
+    def git(self):
+        from .gitsheet import GitSheet
+        if getattr(self, "gits", None) is None:
+            self.gits = GitSheet(self.host, self)
+        self.gits.show_for()
 
     def browse(self):
         paths, _ = QFileDialog.getOpenFileNames(self.window(), "Файлы навыков", "",
