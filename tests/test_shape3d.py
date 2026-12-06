@@ -74,3 +74,50 @@ class Memport(unittest.TestCase):
         self.assertIn(("Предпочтения: любит", "кофе"), got)
         self.assertIn(("Окружение", "брат Данияр"), got)
         self.assertEqual(memport.parse("   \n"), [])
+
+
+class Engine(unittest.TestCase):
+    def test_command_and_flow(self):
+        from unittest import mock
+        from lovi.llm import triposg
+        os.environ["LOVI_DATA"] = tempfile.mkdtemp()
+        cmd = triposg.command("a.png", "b.glb")
+        self.assertIn("scripts.inference_triposg", cmd)
+        self.assertEqual(cmd[cmd.index("--output-path") + 1], "b.glb")
+        made = []
+
+        def fake_from_image(image, output, progress, cancelled, popen=None):
+            progress(.5, "x")
+            mesh3d.save(mesh3d.sample("ваза"), output)
+            made.append(image)
+
+        with mock.patch.object(triposg, "from_image", fake_from_image), \
+                mock.patch.object(triposg, "install", lambda p, c: p(1.0, "ok")):
+            seen = []
+            plan = {"real": True, "install": True, "image": None,
+                    "make_image": lambda progress, cancelled: "ref.png"}
+            path = shape3d.generate("ваза", lambda s, c: seen.append(s), lambda: False, plan)
+        self.assertEqual(made, ["ref.png"])
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(seen[-1], 1.0)
+        self.assertTrue(all(0 <= s <= 1 for s in seen))
+
+    def test_stream_progress(self):
+        import io
+        from lovi.llm import triposg
+
+        class Fake:
+            def __init__(self, *a, **k):
+                self.stdout = io.StringIO("start\n 10%|#| 5/50 [00:01<00:09, 5.0it/s]\n"
+                                          " 100%|#| 50/50 [00:09<00:00, 5.0it/s]\n")
+
+            def wait(self):
+                return 0
+
+            def poll(self):
+                return 0
+
+        seen = []
+        triposg.stream(["x"], lambda s, c: seen.append(s), lambda: False, .1, .9, "t", popen=Fake)
+        self.assertAlmostEqual(seen[-1], .9, delta=.01)
+        self.assertEqual(seen, sorted(seen))

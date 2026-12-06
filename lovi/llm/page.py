@@ -11,7 +11,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QTextBlockFormat, QTextCharFormat, QTextCursor,
                            QTextDocument,
                            QTextLength, QTextTable)
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import chips, catalog, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, shape3d, shapecard, speechask, viewer3d
+from . import ears, hear, shape3d, shapecard, speechask, triposg, viewer3d
 from .ask import Card
 from .bridgecard import BridgeCard
 from .call import CallView
@@ -849,10 +849,13 @@ class LlmPage(FullPage):
                                     self.rename_chat, self.pin_chat, self.unload_btn)
         self.toast = history.Toast(self.stack)
         self.drawer.hide()
+        self.drawer_fade = QGraphicsOpacityEffect(self.drawer)   # панель тает вместе с ходом
+        self.drawer_fade.setOpacity(0.0)
+        self.drawer.setGraphicsEffect(self.drawer_fade)
         self.drawer_share = 0.0
         self.drawer_move = QVariantAnimation(self)
         self.drawer_move.setDuration(380)
-        self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
+        self.drawer_move.setEasingCurve(QEasingCurve.InOutCubic)
         self.drawer_move.valueChanged.connect(self.drawer_step)
 
         self.slash = slash.Menu(self.stack)
@@ -894,7 +897,7 @@ class LlmPage(FullPage):
         side = history.WIDE
         # в узком окне панель ложится поверх разговора: иначе поле ввода налезло бы на неё
         beside = wide - 66 - side - 12 - 8 >= max(460, self.center.minimumSizeHint().width())
-        self.drawer.setGeometry(int(66 - 20 * (1 - share)), 6, side, high - 12)
+        self.drawer.setGeometry(int(66 - 34 * (1 - share)), 6, side, high - 12)
         self.drawer.solid = not beside
         self.drawer.over = not beside
         push = side + 8 if beside else 0
@@ -914,7 +917,10 @@ class LlmPage(FullPage):
 
     def drawer_step(self, share):
         self.drawer_share = share
-        self.drawer.setVisible(share > .01)
+        # тает быстрее, чем едет: на ходу не видно, как она наезжает на соседние элементы
+        self.drawer_fade.setOpacity(max(0.0, min(1.0, (share - .1) / .9)) ** 3)
+        self.drawer_fade.setEnabled(share < .999)   # открытая панель рисуется напрямую
+        self.drawer.setVisible(share > .002)
         self.place_parts()
 
     def toggle_history(self):
@@ -2654,6 +2660,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.box.say("Дождись конца текущей работы")
         self.panel.hide()
         prompt = prompt or "узел"
+        plan = self.shape_plan(prompt)
+        if plan is None:
+            return
         if not self.chat["messages"]:
             self.clean(self.feed)
             self.feed.setAlignment(Qt.AlignTop)
@@ -2670,9 +2679,44 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.shaping_card = message.card
         message.card.progress(0.0, "Читаю описание")
-        self.shaping.start(lambda progress, cancelled: shape3d.generate(prompt, progress, cancelled))
+        self.shaping.start(lambda progress, cancelled: shape3d.generate(prompt, progress, cancelled, plan))
         self.save_chats()
         self.show_history()
+
+    def shape_plan(self, prompt):
+        """Чем делать объект: настоящим движком (картинка → 3D) или пробным. None — не делать."""
+        problem = triposg.supported()
+        if problem:
+            self.box.say(problem + " Пока делаю пробный объект.")
+            return {}
+        picture = next((f for f in self.paths + self.loose
+                        if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp"))), "")
+        model = self.picked["image"]
+        if not picture and not (model and self.models.path(model)):
+            self.box.say("Для 3D по описанию нужна модель картинок (вкладка «Картинки») — или "
+                         "приложи картинку предмета, и я сделаю по ней.")
+            return None
+        install = not triposg.ready()
+        if install:
+            answer = QMessageBox.question(
+                self.window(), "LOVI AI",
+                f"Для 3D нужен движок TripoSG: {triposg.SIZE_TEXT}. Скачать один раз? Всё ставится "
+                "в отдельную папку программы и стирается одним нажатием.")
+            if answer != QMessageBox.Yes:
+                return None
+        models = self.models
+        shape = "1:1"
+
+        def make_image(progress, cancelled):
+            out = str(shape3d.folder() / f"образец {time.strftime('%H%M%S')}.png")
+            self.server.cool()
+            self.server.stop()
+            return media.make_picture(models, model, prompt + ", single object, centered, plain "
+                                      "white background, studio light", shape, out, "", progress,
+                                      cancelled)
+
+        return {"real": True, "install": install, "image": str(picture) or None,
+                "make_image": make_image}
 
     def shape_step(self, share, caption):
         card = getattr(self, "shaping_card", None)
