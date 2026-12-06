@@ -2450,6 +2450,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.metro_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "tuner":
             return self.tuner_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "find_skill":
+            return self.skills_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metro_song":
             songs = skills.inputs("metro_song", (attached, earlier))
             if songs:
@@ -2595,6 +2597,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
         self.show_history()
+
+    def skills_here(self, args):
+        """«Найди навык про …»: открываю «Навыки» на вкладке GitHub и сразу ищу."""
+        self.status_line.setText("")
+        self.persona.show_skills()
+        panel = self.persona.skills_panel
+        panel.tab, panel.query = "web", args.get("query", "")
+        panel.build()
+        if panel.query and self.persona.book.active:
+            panel.search()
 
     def tuner_here(self, args):
         """«Настрой гитару»: в чате появляется тюнер и сразу слушает микрофон."""
