@@ -768,6 +768,79 @@ class VoiceChip(QAbstractButton):
         p.end()
 
 
+class WayCard(QAbstractButton):
+    """Способ знакомства: стеклянная карточка со значком; главный — тёмный."""
+
+    def __init__(self, icon, title, note, main, slot):
+        super().__init__()
+        self.icon, self.title, self.note, self.main = icon, title, note, main
+        self.hover = 0.0
+        self.setFixedHeight(84)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setAccessibleName(title + ". " + note)
+        self.clicked.connect(lambda _=False: slot())
+        self.glow = QVariantAnimation(self, duration=220)
+        self.glow.valueChanged.connect(self.warm)
+
+    def warm(self, value):
+        self.hover = value
+        self.update()
+
+    def fade(self, end):
+        self.glow.stop()
+        self.glow.setStartValue(self.hover)
+        self.glow.setEndValue(end)
+        self.glow.start()
+
+    def enterEvent(self, _):
+        self.fade(1.0)
+
+    def leaveEvent(self, _):
+        self.fade(0.0)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        lift = -2 * self.hover
+        box = QRectF(self.rect()).adjusted(1, 3, -1, -3).translated(0, lift)
+        if self.main:
+            fill, ink, sub = QColor(T["fg"]), QColor(T["bg"]), QColor(T["bg"])
+            sub.setAlphaF(.7)
+        else:
+            fill = QColor(255, 255, 255, 18 if lens.dark() else 150)
+            ink, sub = QColor(T["fg"]), QColor(T["mu"])
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, int(14 + 16 * self.hover)))
+        p.drawRoundedRect(box.translated(0, 3), 22, 22)
+        p.setPen(QPen(QColor(T["fg"]) if self.hover > .5 and not self.main else lens.tint("fg", .16), 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(box, 22, 22)
+        tile = QRectF(box.left() + 14, box.center().y() - 26, 52, 52)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if self.main else QColor(T["soft"]))
+        p.drawRoundedRect(tile, 17, 17)
+        lens.draw(p, self.icon, tile.center(), 24, QColor("#ffffff" if self.main else T["fg"]), 1.9)
+        p.setPen(ink)
+        p.setFont(font(15))
+        p.drawText(QRectF(tile.right() + 14, box.top() + 14, box.width() - 160, 22),
+                   Qt.AlignVCenter | Qt.AlignLeft, self.title)
+        p.setPen(sub)
+        p.setFont(font(12, False))
+        p.drawText(QRectF(tile.right() + 14, box.top() + 38, box.width() - 170, 34),
+                   Qt.AlignTop | Qt.TextWordWrap, self.note)
+        pill = QRectF(box.right() - 98, box.center().y() - 18, 84, 36)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if self.main else QColor(T["fg"] if self.hover > .5 else T["soft"]))
+        p.drawRoundedRect(pill, 18, 18)
+        p.setPen(QColor("#ffffff") if self.main else QColor(T["bg"] if self.hover > .5 else T["fg"]))
+        p.setFont(font(12))
+        p.drawText(pill.adjusted(0, 0, -12, 0), Qt.AlignCenter, "Начать")
+        lens.draw(p, "arrowr", QPointF(pill.right() - 14, pill.center().y()), 11,
+                  QColor("#ffffff") if self.main else QColor(T["bg"] if self.hover > .5 else T["fg"]), 1.8)
+        p.end()
+
+
 class Waves(voicedock.Dock):
     """Те же ползунки «Волна», что в «Созвоне», без панели голосов."""
     HIGH = 2 * voicedock.PACE + 8
@@ -1093,21 +1166,13 @@ class Wizard(Panel):
         column.addWidget(label("Персона задаст 30 вопросов — открытых и закрытых, потом подведёт "
                                "итог и допишет его в свои правила. Можно сказать «пропусти», "
                                "«назад» или «хватит».", "plain", True))
-        for way, title, note in (
-                ("call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
-                ("voice", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
-                ("text", "Текстом", "Обычная переписка.")):
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            words_ = QVBoxLayout()
-            words_.setSpacing(1)
-            words_.addWidget(label(title, "plain"))
-            words_.addWidget(label(note, "muted", True))
-            row.addLayout(words_, 1)
-            row.addWidget(lens.capsule("Начать", "go" if way == "call" else "soft",
-                                 lambda way=way: self.meet(way)))
-            column.addSpacing(6)
-            column.addLayout(row)
+        column.addSpacing(6)
+        for way, icon, title, note in (
+                ("call", "call", "Созвоном", "Проще всего: вопросы голосом, отвечаешь вслух."),
+                ("voice", "mic", "Голосовыми", "Вопрос в чате, ответ наговариваешь в микрофон."),
+                ("text", "text", "Текстом", "Обычная переписка.")):
+            column.addWidget(WayCard(icon, title, note, way == "call",
+                                     lambda way=way: self.meet(way)))
 
     def meet(self, way):
         self.new = False
