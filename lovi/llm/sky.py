@@ -60,7 +60,7 @@ class Sky(QWidget):
             if old and old["text"] == text:
                 word = old
             else:
-                word = {"text": text, "born": now + fresh * .07, "at": None, "ink": 0.0}
+                word = {"text": text, "born": now + fresh * .07, "at": None, "ink": 0.0, "typed": 0.0}
                 fresh += 1
             word["firm"] = index < len(firm)
             if index < len(self.words):
@@ -112,7 +112,13 @@ class Sky(QWidget):
         self.level += (self.volume - self.level) * .16
         self.volume *= .94
         self.shown += ((0.0 if self.leaving else 1.0) - self.shown) * .12
+        left = sum(len(w["text"]) - w["typed"] for w in self.words)
+        speed = .8 * (1 + left / 30)  # буквы идут по очереди; отстав, печатает быстрее
         for word in self.words:
+            if word["typed"] < len(word["text"]) and speed > 0:
+                take = min(speed, len(word["text"]) - word["typed"])
+                word["typed"] += take
+                speed -= take
             word["at"] += (word["to"] - word["at"]) * .25
             word["ink"] += ((1.0 if word["firm"] else 0.0) - word["ink"]) * .1
         if self.leaving and self.shown < .02:
@@ -164,24 +170,27 @@ class Sky(QWidget):
         p.setClipRect(box.adjusted(2, 2, -2, -2))
         p.setFont(self.face())
         for word in self.words:
-            seen = ease((now - word["born"]) / .45)
-            if seen <= 0:
+            shown = int(word["typed"])
+            if shown <= 0:
                 continue
+            seen, text = 1.0, word["text"][:shown]
             fade = max(0.0, min(1.0, (word["at"].y() - box.top() - 6) / 52))
-            at = word["at"] + QPointF(0, (1 - seen) * 7)
+            at = word["at"]
             if word["ink"] < .98:
                 halo = QColor(LIGHT[1])
                 for dx, dy in ((-1.2, 0), (1.2, 0), (0, -1.2), (0, 1.2)):
                     halo.setAlphaF(.16 * seen * fade * (1 - word["ink"]))
                     p.setPen(halo)
-                    p.drawText(at + QPointF(dx, dy), word["text"])
+                    p.drawText(at + QPointF(dx, dy), text)
             colour = mix(LIGHT[1], T["fg"], word["ink"])
             colour.setAlphaF(seen * fade * (.8 + .2 * word["ink"]))
             p.setPen(colour)
-            p.drawText(at, word["text"])
-        if int(now * 2) % 2 == 0:
-            last = self.words[-1] if self.words else None
-            spot = (last["at"] + QPointF(last["long"] + 4, 0)) if last else self.caret
+            p.drawText(at, text)
+        if int(now * 2) % 2 == 0 or self.level > .05:
+            typing = [w for w in self.words if w["typed"] > 0]
+            last = typing[-1] if typing else None
+            spot = (last["at"] + QPointF(QFontMetricsF(self.face()).horizontalAdvance(
+                last["text"][:int(last["typed"])]) + 3, 0)) if last else self.caret
             p.setPen(QPen(QColor(LIGHT[1]), 2, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(spot + QPointF(0, 5), spot + QPointF(0, -20))
         if self.note and not self.words:
