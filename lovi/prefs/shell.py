@@ -1,7 +1,8 @@
 """Окно настроек: матовая колонка разделов, крупный заголовок с рисунком и прокрутка."""
 import math
+import time
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation)
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation)
 from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                            QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
@@ -86,7 +87,9 @@ class PrefsWindow(QWidget):
         self.close_btn.clicked.connect(lambda: self.set_open(False))
         self.version = Signature(self)  # внизу колонки
         self.clock = QTimer(self)
-        self.clock.setInterval(50)
+        self.clock.setInterval(16)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.last = 0.0
         self.clock.timeout.connect(self.tick)
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
@@ -177,11 +180,24 @@ class PrefsWindow(QWidget):
         self.close_btn.raise_()
 
     def tick(self):
-        self.ticks += 1
-        self.drawn = min(1.0, self.drawn + .045)
-        self.update()
-        if self.ticks % 20 == 0:
+        """Рисунок справа сверху бежит по времени, а не по счёту кадров: ровно при любой нагрузке.
+        Перерисовывается только он; пятна фона плывут медленно, им хватает каждого третьего кадра."""
+        now = time.monotonic()
+        dt = min(.1, now - self.last) if self.last else .016
+        self.last = now
+        before = int(self.ticks / 20)
+        self.ticks += dt * 20
+        self.drawn = min(1.0, self.drawn + .9 * dt)
+        self.frame = getattr(self, "frame", 0) + 1
+        if self.frame % 3 == 0:
+            self.update()
+        else:
+            self.update(self.art_rect())
+        if int(self.ticks / 20) != before:
             self.refresh()
+
+    def art_rect(self):
+        return QRect(self.width() - self.right() - art.WIDE - 8, 28, art.WIDE + 16, art.HIGH + 16)
 
     # --- открыть и закрыть ---
     def chrome(self):
@@ -244,6 +260,7 @@ class PrefsWindow(QWidget):
                 widget.show()
             self.settle()
             self.drawn = 0.0
+            self.last = 0.0
             self.clock.start()
             self.close_btn.raise_()
         else:
