@@ -724,6 +724,11 @@ class Window(QWidget):
         if self.peek:  # экран загрузки закрывает всё окно
             self.painted = (None, QRect())
             return
+        if self.section == TOOLS and self.tools.page is not None:
+            # открыт инструмент (LOVI AI, фоторедактор): он закрывает каплю. Раньше окно под ним
+            # перерисовывалось 60 раз в секунду, а вместе с ним и вся тяжёлая страница сверху.
+            self.painted = (None, QRect())
+            return
         if self.drawer.settled:  # под панелью каплю не шевелим: бережём кадры панели
             self.painted = (None, QRect())
             return

@@ -2,7 +2,7 @@
 import threading
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QVBoxLayout, QWidget
 
 from . import photo
@@ -318,6 +318,8 @@ class PhotoView(QWidget):
         self.calm.setSingleShot(True)
         self.calm.timeout.connect(self.zoomed.emit)
 
+    checks = None   # плитка шахматки под прозрачным фоном: одна на все кадры
+
     def show_pix(self, pix):
         self.pix = pix
         self.update()
@@ -422,15 +424,19 @@ class PhotoView(QWidget):
         window = QPainterPath()
         window.addRoundedRect(QRectF(self.rect()), 18, 18)
         p.setClipPath(shape.intersected(window))
-        if self.pix.hasAlphaChannel():  # под прозрачным фоном шахматка
-            p.fillRect(area, QColor("#FFFFFF"))
-            seen = area.intersected(QRectF(self.rect()))
-            first_row, first_col = int((seen.top() - area.top()) // 12), int((seen.left() - area.left()) // 12)
-            for row in range(first_row, int((seen.bottom() - area.top()) // 12) + 1):
-                for column in range(first_col + (first_col + row) % 2,
-                                    int((seen.right() - area.left()) // 12) + 1, 2):
-                    p.fillRect(QRectF(area.left() + column * 12, area.top() + row * 12, 12, 12),
-                               QColor("#D9D6D2"))
+        if self.pix.hasAlphaChannel():  # под прозрачным фоном шахматка: одной кистью-плиткой
+            tile = PhotoView.checks
+            if tile is None:
+                tile = PhotoView.checks = QPixmap(24, 24)
+                tile.fill(QColor("#FFFFFF"))
+                q = QPainter(tile)
+                q.fillRect(0, 0, 12, 12, QColor("#D9D6D2"))
+                q.fillRect(12, 12, 12, 12, QColor("#D9D6D2"))
+                q.end()
+            p.save()
+            p.setBrushOrigin(area.topLeft())
+            p.fillRect(area, QBrush(tile))
+            p.restore()
         p.drawPixmap(area, self.pix, QRectF(self.pix.rect()))
 
 

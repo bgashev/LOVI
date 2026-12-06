@@ -1931,9 +1931,9 @@ class PhotoEdit(Studio):
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addStretch()
-        for text, name, slot in (("↻  90°", "Повернуть на 90°", self.turn),
-                                 ("⇋  Зеркало", "Отразить слева направо", self.mirror)):
-            item = button(text, "soft", slot)
+        for text, name, slot, icon in (("90°", "Повернуть на 90°", self.turn, "retry"),
+                                       ("Зеркало", "Отразить слева направо", self.mirror, "swap")):
+            item = iconic(button(text, "soft", slot), icon)
             item.setFixedSize((INNER - 8) // 2, 36)
             item.setAccessibleName(name)
             row.addWidget(item)
@@ -2142,7 +2142,9 @@ class PhotoEdit(Studio):
         if not self.later.isActive():
             self.later.start(30)
 
-    def render(self):
+    DRAFT = 1500
+
+    def render(self, final=False):
         if self.small is None:
             return
         self.token += 1
@@ -2154,6 +2156,20 @@ class PhotoEdit(Studio):
         if not photo.changed(look):
             self.floor = self.token
             self.view.show_pix(pil_to_pixmap(self.small))
+        elif max(self.small.size) > self.DRAFT * 1.15 and not final:
+            # крупное превью (после приближения) за ползунком считается долго: пока тянут,
+            # показываем облегчённую копию, а полный кадр дорисовываем, когда движение стихло
+            if getattr(self, "draft", (None, None))[0] is not self.small:
+                copy = self.small.copy()
+                copy.thumbnail((self.DRAFT, self.DRAFT))
+                self.draft = (self.small, copy)
+            self.renderer.ask(self.token, self.draft[1], look)
+            if getattr(self, "settle", None) is None:
+                self.settle = QTimer(self)
+                self.settle.setSingleShot(True)
+                self.settle.setInterval(280)
+                self.settle.timeout.connect(lambda: self.render(final=True))
+            self.settle.start()
         else:
             self.renderer.ask(self.token, self.small, look)
 

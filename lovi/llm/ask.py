@@ -367,7 +367,7 @@ class Card(QWidget):
             lit = i == self.picks[group] or self.hover == (group, i)
             self.write(p, rect, label, 13, T["fg"] if lit else T["mu"], True, Qt.AlignHCenter)
 
-    def paint_button(self, p, label):
+    def paint_button(self, p, label, icon=""):
         rect = self.button()
         if self.hover == ("go", 0):
             rect = rect.translated(0, -2)
@@ -379,7 +379,15 @@ class Card(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(rect, 15, 15)
-        self.write(p, rect, label, 13, T["on"], True, Qt.AlignHCenter)
+        if not icon:
+            return self.write(p, rect, label, 13, T["on"], True, Qt.AlignHCenter)
+        shift = 10   # слово чуть левее, а значок нарисован справа от него
+        self.write(p, rect.translated(-shift, 0), label, 13, T["on"], True, Qt.AlignHCenter)
+        face = font(13, True)
+        wide = QFontMetricsF(face).horizontalAdvance(label)
+        from . import lens
+        lens.draw(p, icon, QPointF(rect.center().x() - shift + wide / 2 + 14, rect.center().y() + 1),
+                  16, T["on"], 2.4)
 
     def paint_chips(self, p, group, rects, labels):
         for i, (rect, label) in enumerate(zip(rects, labels)):
@@ -453,7 +461,7 @@ class Card(QWidget):
                 self.write(p, QRectF(x, self.button().top(), 220, 40), "колесо листает список",
                            11, T["mu"], False)
             if self.ready() and (self.items or self.problem):
-                self.paint_button(p, "Скачать всё" if self.problem else f"Скачать {count}  ↓")
+                self.paint_button(p, "Скачать всё" if self.problem else f"Скачать {count}", "down")
 
     def paint_download(self, p, box):
         x, y = box.left() + 14, box.top() + 14
@@ -497,7 +505,7 @@ class Card(QWidget):
             self.paint_segment(p, "format", groups["format"], [label for _, label in FORMATS])
         if self.ready() and self.row(p, 3):
             self.write(p, QRectF(x, self.button().top(), 200, 40), self.size_text(), 14, T["fg"])
-            self.paint_button(p, "Скачать как есть" if self.problem else "Скачать  ↓")
+            self.paint_button(p, "Скачать как есть" if self.problem else "Скачать", "down")
 
     def paint_qr(self, p, box):
         if self.problem:

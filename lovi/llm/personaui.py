@@ -1566,7 +1566,7 @@ class SkillsPanel(Panel):
                                "запускается. Выше в списке самые популярные; смотри на лицензию.",
                                "hint", True))
         for r in self.results:
-            column.addWidget(tile("link", f"{r['full']} · ★ {r['stars']:,}".replace(",", " "),
+            column.addWidget(tile("link", f"{r['full']} · звёзд: {r['stars']:,}".replace(",", " "),
                                   f"{r['about'][:140]}\nЛицензия: {r['license']}",
                                   lens.capsule("Добавить", "soft", lambda r=r: self.get(r))))
 
@@ -1750,7 +1750,7 @@ class MemoryPanel(Panel):
 
     def copy_prompt(self):
         QApplication.clipboard().setText(memport.PROMPT)
-        self.copied.setText("Скопировано ✓")
+        self.copied.setText("Скопировано")
 
     def take_import(self):
         text = self.reply_box.toPlainText()

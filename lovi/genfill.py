@@ -943,11 +943,17 @@ class GenFill(QObject):
         lama.setEnabled(False)
         menu.addSeparator()
         have = fillgen.installed(self.store())
-        auto = menu.addAction(("✓ " if self.model_key == "auto" else "") + "Авто · лучшая из скачанных")
+        from .toolbox import glyph
+        from .widgets import T
+        tick = glyph("check", T["fg"], 14)
+        auto = menu.addAction("Авто · лучшая из скачанных")
+        if self.model_key == "auto":
+            auto.setIcon(tick)
         auto.triggered.connect(lambda: self.use_model("auto"))
         for m in have:
-            item = menu.addAction(("✓ " if self.model_key == m["key"] else "") + m["name"]
-                                  + f" · {m['tag'].lower()}")
+            item = menu.addAction(m["name"] + f" · {m['tag'].lower()}")
+            if self.model_key == m["key"]:
+                item.setIcon(tick)
             item.setToolTip(m["about"])
             item.triggered.connect(lambda _=False, key=m["key"]: self.use_model(key))
         if not have:

@@ -493,9 +493,18 @@ class Markdown(QTextBrowser):
         # ширина сменилась: таблица могла стать широкой или снова помещаться
         if not self.inner and self.viewport().width() != self.laid \
                 and "|" in self.source:
+            # при растягивании окна пересобираем таблицы один раз, когда движение стихло
+            if getattr(self, "relay", None) is None:
+                self.relay = QTimer(self)
+                self.relay.setSingleShot(True)
+                self.relay.setInterval(120)
+                self.relay.timeout.connect(self.again)
+            self.relay.start()
+        self.fit()
+
+    def again(self):
+        if self.viewport().width() != self.laid:
             self.set(self.source)
-        else:
-            self.fit()
 
     def wheelEvent(self, event):
         event.ignore()  # крутится вся переписка, а не отдельный ответ
@@ -2124,10 +2133,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.editing and self.editing[0] != self.chat["id"]:
             self.cancel_edit()
         self.clean(self.feed)
-        for message in self.chat["messages"]:
-            self.place(Message(message["role"], message.get("shown", message["content"]),
-                               message.get("thought", ""), message.get("files", ""),
-                               message.get("media"), self))
+        self.older = self.older + 1 if hasattr(self, "older") else 1   # новый показ отменяет старую подгрузку
+        everything = self.chat["messages"]
+        recent = len(everything) - self.RECENT if len(everything) > self.RECENT + 6 else 0
+        for message in everything[recent:]:
+            self.place(self.make_message(message))
+        if recent:   # старые реплики достраиваем сверху порциями: длинная переписка открывается сразу
+            QTimer.singleShot(0, lambda: self.fill_older(self.older, everything[:recent], 0))
         self.feed.setAlignment(Qt.AlignTop if self.chat["messages"] else Qt.Alignment())
         if not self.chat["messages"]:
             self.feed.addWidget(self.hello())
@@ -2136,17 +2148,35 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_history()
         self.sync()
 
-    def place(self, message):
-        """Свои реплики справа, ответы слева."""
+    RECENT, BATCH = 24, 6
+
+    def make_message(self, message):
+        return Message(message["role"], message.get("shown", message["content"]),
+                       message.get("thought", ""), message.get("files", ""),
+                       message.get("media"), self)
+
+    def fill_older(self, token, old, done):
+        """Порция старых реплик над уже показанными: от новых к старым."""
+        if token != self.older:
+            return
+        end = len(old) - done
+        start = max(0, end - self.BATCH)
+        for at, message in enumerate(old[start:end]):
+            self.place(self.make_message(message), at)
+        if start > 0:
+            QTimer.singleShot(0, lambda: self.fill_older(token, old, done + end - start))
+
+    def place(self, message, at=-1):
+        """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец)."""
         message.equip(self)
         if message.role == "user":
             message.setMaximumWidth(430)
             message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
-            self.feed.addWidget(message, 0, Qt.AlignRight)
+            self.feed.insertWidget(at, message, 0, Qt.AlignRight)
         elif message.made:
-            self.feed.addWidget(message, 0, Qt.AlignLeft)
+            self.feed.insertWidget(at, message, 0, Qt.AlignLeft)
         else:
-            self.feed.addWidget(message)
+            self.feed.insertWidget(at, message)
         return message
 
     def warm_up(self):
@@ -2655,6 +2685,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reply.start(job)
         self.save_chats()
         self.show_history()
+        self.flush.setInterval(90)
         self.flush.start()
         self.status_line.setText("")
         self.sync()
@@ -4125,6 +4156,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reply.start(work)
         self.save_chats()
         self.show_history()
+        self.flush.setInterval(90)
         self.flush.start()
         self.status_line.setText("")
         self.sync()
@@ -4210,6 +4242,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         text, thought = self.buffer
         if self.answer and (text, thought) != (self.answer.content, self.answer.reason):
             self.answer.show_parts(text, thought)
+            # чем длиннее ответ, тем дороже его пересобирать: обновляем реже, интерфейс не залипает
+            self.flush.setInterval(min(400, 90 + len(text) // 60))
 
     def reply_done(self, result, error, stopped):
         self.flush.stop()

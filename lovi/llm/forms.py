@@ -75,7 +75,7 @@ def _sound(args, files):
 def _rotate(args, files):
     if args.get("degrees"):
         return None
-    rows = [row("degrees", "Поворот", (("90", "↻ 90°"), ("180", "180°"), ("270", "↺ 90°")))]
+    rows = [row("degrees", "Поворот", (("90", "90° вправо"), ("180", "180°"), ("270", "90° влево")))]
     if not args.get("pages"):
         rows.append(row("pages", "Листы", (("", "Все"), ("1", "Только первый"))))
     return {"button": "Повернуть", "rows": rows}

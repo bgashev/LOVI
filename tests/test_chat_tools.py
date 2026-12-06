@@ -163,6 +163,8 @@ class Tables(unittest.TestCase):
         self.assertGreaterEqual(top, strip.geometry().bottom() - 1)
         view.resize(1400, 300)
         APP.processEvents()
+        view.again()   # таблицы пересобираются, когда движение окна стихло
+        APP.processEvents()
         self.assertEqual(view.strips, [])
         view.close()
         said = " ".join(aloud.phrases(self.TEXT))

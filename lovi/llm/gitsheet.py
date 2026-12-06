@@ -183,7 +183,7 @@ class GitSheet(Panel):
             column.addWidget(label("Ничего не нашёл: попробуй другие слова или вставь ссылку.",
                                    "hint", True))
         for i, r in enumerate(self.repos[:6]):
-            note = f"{r['about'][:130]}\n★ {r['stars']:,} · {r['license']}".replace(",", " ")
+            note = f"{r['about'][:130]}\nЗвёзд: {r['stars']:,} · {r['license']}".replace(",", " ")
             column.addWidget(tile("link", f"{i + 1}. {r['full']}", note,
                                   lens.capsule("Открыть", "soft", lambda r=r: self.open_repo(r))))
 
@@ -200,7 +200,7 @@ class GitSheet(Panel):
             e = self.entries[self.view]
             column.addWidget(label(e["preview"], "hint", True))
             if e["warn"]:
-                column.addWidget(label("⚠ Навык " + e["warn"] + ". Лучше не добавлять.", "hint", True))
+                column.addWidget(label("Осторожно: навык " + e["warn"] + ". Лучше не добавлять.", "hint", True))
 
     # --- действия ---
     def go(self):

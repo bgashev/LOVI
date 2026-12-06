@@ -265,7 +265,7 @@ class Viewer(QWidget):
         except OSError as error:
             self.info.setText(f"Не сохранилось: {error}")
             return
-        self.info.setText("Сохранено ✓ " + Path(self.path).name)
+        self.info.setText("Сохранено: " + Path(self.path).name)
         self.folder_btn.setVisible(True)
 
     def show_folder(self):
