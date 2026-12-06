@@ -214,6 +214,7 @@ class Round(QAbstractButton):
     def __init__(self, icon, tip, slot=None, size=38, kind=""):
         super().__init__()
         self.icon_name, self.kind, self.on = icon, kind, False
+        self.ring = None   # 0..1: прогресс по контуру кнопки; None — нет
         self.setFixedSize(size, size)
         self.setToolTip(tip)
         self.setAccessibleName(tip)
@@ -227,6 +228,12 @@ class Round(QAbstractButton):
         self.on = self.on if on is None else on
         self.update()
 
+    def progress(self, share):
+        """Ход по контуру: share 0..1, None убирает кольцо."""
+        self.ring = None if share is None else max(0.0, min(1.0, share))
+        self.setCursor(Qt.ArrowCursor if self.ring is not None else Qt.PointingHandCursor)
+        self.update()
+
     def enterEvent(self, _):
         self.update()
 
@@ -237,6 +244,8 @@ class Round(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.ring is not None:
+            p.setOpacity(.55)
         if self.isDown():
             box = box.adjusted(1.5, 1.5, -1.5, -1.5)
         ink = QColor(T["fg"])
@@ -265,6 +274,16 @@ class Round(QAbstractButton):
                 p.setBrush(tint("fg", .08))
                 p.drawEllipse(box)
         draw(p, self.icon_name, box.center(), 18, ink)
+        if self.ring is not None:
+            p.setOpacity(1)
+            edge = box.adjusted(1, 1, -1, -1)
+            track = QColor(T["fg"])
+            track.setAlphaF(.14)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(track, 2.4))
+            p.drawEllipse(edge)
+            p.setPen(QPen(QColor(T["ac"]), 2.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(edge, 90 * 16, -int(self.ring * 360 * 16))
         p.end()
 
 
@@ -670,6 +689,71 @@ def mark_18(p, box, colour):
 
 
 # --- шторка сравнения моделей -----------------------------------------------------------
+class Facts(QWidget):
+    """Всплывающая справка о модели: что умеет, сильные и слабые стороны, вес, память."""
+    W = 292
+
+    def __init__(self, row, parent):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.row = row
+        self.parts = self.sections(row)
+        self.setFixedSize(self.W, 22 + 30 + sum(14 + 18 * len(items) + 8 for _, items in self.parts))
+        self.fade = QVariantAnimation(self)
+        self.fade.setDuration(160)
+        self.fade.setStartValue(0.0)
+        self.fade.setEndValue(1.0)
+        self.fade.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
+
+    @staticmethod
+    def sections(row):
+        rate = tuple(row.get("rate") or ())
+        strong = [f"{t}" for t, v in rate if v >= 4] or ["Ровная модель без выраженных пиков"]
+        weak = [f"{t}" for t, v in rate if v <= 2] or ["Явных слабых мест нет"]
+        facts = list(row.get("facts") or ())
+        facts.append(f"Лицензия: {row.get('license', '—')}")
+        works = ", ".join(row.get("works") or ()) or "—"
+        return [("Что умеет", [works, row.get("tip", "")] if row.get("tip") else [works]),
+                ("Сильные стороны", strong), ("Слабые стороны", weak), ("Размер и память", facts)]
+
+    def popup(self, anchor):
+        """Показать справа от карточки (или слева, если не влезает)."""
+        screen = anchor.screen().availableGeometry()
+        spot = anchor.mapToGlobal(QPoint(anchor.width() + 8, 0))
+        if spot.x() + self.W > screen.right():
+            spot = anchor.mapToGlobal(QPoint(-self.W - 8, 0))
+        self.move(spot.x(), max(screen.top() + 8, min(spot.y(), screen.bottom() - self.height() - 8)))
+        self.setWindowOpacity(0.0)
+        self.show()
+        self.fade.start()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        p.setPen(QPen(tint("fg", .16), 1))
+        p.setBrush(QColor(T["bg"]))
+        p.drawRoundedRect(box, 18, 18)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(15))
+        p.drawText(QRectF(16, 12, self.W - 32, 26), Qt.AlignLeft | Qt.AlignVCenter, self.row["name"])
+        y = 48
+        for title, items in self.parts:
+            p.setFont(font(10))
+            p.setPen(QColor(T["ac"]))
+            p.drawText(QRectF(16, y, self.W - 32, 14), Qt.AlignLeft | Qt.AlignVCenter, title.upper())
+            y += 16
+            p.setFont(font(12, False))
+            for item in items:
+                p.setPen(QColor(T["fg"]))
+                p.drawText(QRectF(16, y, self.W - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                           QFontMetrics(font(12, False)).elidedText(item, Qt.ElideRight, self.W - 32))
+                y += 18
+            y += 8
+        p.end()
+
+
 class Card(QAbstractButton):
     W = 214
 
@@ -684,29 +768,112 @@ class Card(QAbstractButton):
         self.setToolTip(row.get("tip", "") +
                         ("\n18+: может рисовать эротику." if row.get("adult") else ""))
         self.clicked.connect(lambda _=False: slot())
+        self.setMouseTracking(True)
+        self.facts, self.pinned, self.over = None, False, False
+        self.mix = 1.0 if shown else 0.0   # 1 — карточка выбрана (тёмная), плавно меняется
+        self.glide_to = QVariantAnimation(self)
+        self.glide_to.setDuration(340)
+        self.glide_to.setEasingCurve(QEasingCurve.InOutCubic)
+        self.glide_to.valueChanged.connect(self.stirred)
+        self.later = QTimer(self)
+        self.later.setSingleShot(True)
+        self.later.timeout.connect(self.settle)
 
     def sizeHint(self):
         return QSize(self.W, 312)
+
+    def stirred(self, value):
+        self.mix = float(value)
+        self.update()
+
+    def glide(self, shown):
+        """Выбрать или снять выбор без перестройки карточки: цвет перетекает."""
+        if shown == self.shown:
+            return
+        self.shown = shown
+        self.glide_to.stop()
+        self.glide_to.setStartValue(self.mix)
+        self.glide_to.setEndValue(1.0 if shown else 0.0)
+        self.glide_to.start()
+
+    def dot(self):
+        """Круглая кнопка «i» в правом верхнем углу."""
+        return QRectF(self.width() - 38, 11, 22, 22)
+
+    def settle(self):
+        want = self.pinned or self.over
+        if want and self.facts is None:
+            self.facts = Facts(self.row, self.window())
+            self.facts.popup(self)
+        elif not want and self.facts is not None:
+            self.facts.close()
+            self.facts.deleteLater()
+            self.facts = None
+
+    def mouseMoveEvent(self, event):
+        over = self.dot().contains(event.position())
+        if over != self.over:
+            self.over = over
+            self.setCursor(Qt.WhatsThisCursor if over else Qt.PointingHandCursor)
+            self.later.start(140 if over else 260)
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self.over:
+            self.over = False
+            self.later.start(260)
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self.dot().contains(event.position()):
+            self.pinned = not self.pinned   # щелчок закрепляет справку, повторный — убирает
+            self.later.start(0)
+            self.update()
+            return event.accept()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.dot().contains(event.position()):
+            return event.accept()
+        super().mouseReleaseEvent(event)
+
+    def hideEvent(self, event):
+        self.pinned = self.over = False
+        self.settle()
+        super().hideEvent(event)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         row = self.row
         box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        if self.shown:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["fg"]))
-            p.drawRoundedRect(box, 22, 22)
-            ink, soft = QColor(T["bg"]), QColor(T["bg"])
-            soft.setAlphaF(.66)
-        else:
+        m = self.mix
+        if m < 1.0:
+            p.setOpacity(1.0 - m)
             slab(p, self.rect(), 22)
             if self.underMouse():
                 slab(p, self.rect(), 22)
             p.setPen(QPen(tint("fg", .28 if self.underMouse() else .13), 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 22, 22)
-            ink, soft = QColor(T["fg"]), QColor(T["mu"])
+        if m > 0.0:
+            p.setOpacity(m)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["fg"]))
+            p.drawRoundedRect(box, 22, 22)
+        p.setOpacity(1.0)
+
+        def blend(a, b):
+            a, b = QColor(a), QColor(b)
+            return QColor(round(a.red() + (b.red() - a.red()) * m),
+                          round(a.green() + (b.green() - a.green()) * m),
+                          round(a.blue() + (b.blue() - a.blue()) * m))
+
+        ink = blend(T["fg"], T["bg"])
+        soft = blend(T["mu"], T["bg"])
+        soft.setAlphaF(.66 + .34 * (1 - m) if m < 1 else .66)
         wide = self.width() - 32
         left = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
         mark = self.state.get("mark")
@@ -722,7 +889,15 @@ class Card(QAbstractButton):
             p.setPen(QColor("#ffffff") if badge != "СКАЧАНА" else ink)
             p.drawText(QRectF(16, 14, long, 18), Qt.AlignCenter, badge)
         if row.get("adult"):  # модель не отказывается от эротики: тонкая контурная метка
-            mark_18(p, QRectF(self.width() - 48, 14, 32, 18), soft)
+            mark_18(p, QRectF(self.width() - 76, 14, 32, 18), soft)
+        dot = self.dot()   # «i»: справка о модели
+        lit = self.over or self.pinned
+        p.setPen(QPen(soft if not lit else QColor(T["ac"]), 1.2))
+        p.setBrush(tint("ac", .16) if lit else Qt.NoBrush)
+        p.drawEllipse(dot)
+        p.setFont(font(12))
+        p.setPen(QColor(T["ac"]) if lit else soft)
+        p.drawText(dot, Qt.AlignCenter, "i")
         p.setFont(font(15))
         p.setPen(ink)
         p.drawText(QRectF(16, 40, wide, 40), left, row["name"])
@@ -905,7 +1080,15 @@ class ModelSheet(QWidget):
         self.build()
 
     def look(self, key):
+        """Выбор карточки: если ряд уже построен, цвета перетекают, а не пересобираются."""
         self.peek = key
+        if self.cards and not self.reading and all(k in self.cards for k in
+                                                    (r["key"] for r in self.page.rows(self.kind))):
+            for k, card in self.cards.items():
+                card.glide(k == key)
+            if key in self.cards:
+                self.area.ensureWidgetVisible(self.cards[key], 20, 0)
+            return self.fill_foot(self.page.rows(self.kind))
         self.build()
 
     def build(self):
@@ -924,6 +1107,9 @@ class ModelSheet(QWidget):
             line.addWidget(card)
         self.area.setWidget(holder)
         QTimer.singleShot(0, lambda: self.settle(position))
+        self.fill_foot(rows)
+
+    def fill_foot(self, rows):
         while self.foot.count():
             widget = self.foot.takeAt(0).widget()
             if widget:
@@ -989,7 +1175,7 @@ class ModelSheet(QWidget):
         self.tip.setText(note)
         self.tip.setToolTip(note + "\nОценки на карточках примерные.")
         self.main.setEnabled(state["busy"] or state["have"] or state["mark"] != "gone")
-        self.main.setText("Пауза" if state["busy"] else
+        self.main.setText("Остановить загрузку" if state["busy"] else
                           "Больше не скачать" if state["mark"] == "gone" and not state["have"] else
                           "Выбрана" if state["have"] and state["chosen"] else
                           "Выбрать" if state["have"] else

@@ -19,7 +19,7 @@ from shiboken6 import isValid
 from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import FullPage
+from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
@@ -677,6 +677,8 @@ class LlmPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
+        self.back_btn.hide()   # в LOVI AI нет ни «Назад», ни «Разделы»
+        self.nav_btn.hide()
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
@@ -865,8 +867,7 @@ class LlmPage(FullPage):
         self.rounds.timeout.connect(lambda: self.check_models())
         self.rounds.start()
         QTimer.singleShot(45000, self, lambda: self.check_models())
-        self.fetching.progress.connect(lambda share, caption: self.status_line.setText(
-            f"{caption} · {share:.0%} · микрофон — пауза"))
+        self.fetching.progress.connect(self.fetch_progress)
         self.fetching.finished.connect(self.fetched)
         self.forget_ears = QTimer(self)  # модель речи держим в памяти ещё три минуты
         self.forget_ears.setSingleShot(True)
@@ -1054,7 +1055,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.sync()
 
     def layout_page(self, area):
-        self.head_edge = self.nav_btn.x() - 8
+        self.head_edge = self.width() - SIDE
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
@@ -1809,7 +1810,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.status_line.setText("Дочитываю…")
             return self.ears.stop()
         if self.fetching.running:
-            return self.fetching.cancel()
+            return
         if self.ears.busy:
             return
         if not self.models.path(hear.KEY):
@@ -1819,6 +1820,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 f"Скачать один раз, около {hear.SIZE}? Дальше всё работает без интернета.")
             if answer != QMessageBox.Yes:
                 return
+            self.mic_btn.progress(0)
+            self.mic_btn.setEnabled(False)
             return self.fetching.start(
                 lambda progress, cancelled: self.models.download(hear.KEY, progress, cancelled))
         ears.allowed(self, self.start_listening)
@@ -1866,7 +1869,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("")
         self.forget_ears.start()
 
+    def fetch_progress(self, share, caption):
+        self.mic_btn.progress(share)   # кольцо по контуру микрофона, пока он недоступен
+        self.mic_btn.setEnabled(False)
+        self.status_line.setText(f"{caption} · {share:.0%}")
+
     def fetched(self, _result, error, stopped):
+        self.mic_btn.progress(None)
+        self.mic_btn.setEnabled(True)
         self.status_line.setText("" if stopped else error or "Готово: нажми микрофон и говори.")
 
     def hideEvent(self, event):
@@ -2649,6 +2659,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def listen_hint(self, message, made):
         message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
+        message.card.stop.connect(self.work.cancel)
 
     def hint_picked(self, message, made, key):
         if self.reply.running:
