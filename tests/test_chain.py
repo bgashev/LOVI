@@ -1,6 +1,13 @@
+import os
 import unittest
 
-from lovi.llm import skills
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from lovi.llm import skills  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
 
 
 class Tidy(unittest.TestCase):
@@ -40,3 +47,32 @@ class Tidy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanCard(unittest.TestCase):
+    def test_plan_card_then_run_without_unticked(self):
+        import os
+        import tempfile
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from lovi import ui
+        from lovi.llm.page import LlmPage
+        w = ui.Window()
+        w.open_target("llm")
+        page = w.findChild(LlmPage)
+        ran = []
+        orig = page.run_steps
+        page.run_steps = lambda q, steps, **kw: ran.append(([k for k, _ in steps], kw.get("planned"))) \
+            if kw.get("planned") else orig(q, steps, **kw)
+        with tempfile.TemporaryDirectory() as folder:
+            song = os.path.join(folder, "s.mp3")
+            open(song, "wb").write(b"0")
+            page.paths = [song]
+            page.run_steps("сожми и обрежь", [("compress", {}), ("trim", {"start": 1, "end": 5})])
+            last = page.chat["messages"][-1]["media"]
+            self.assertEqual((last["kind"], last["ask"], last["tool"]), ("ask", "form", "plan"))
+            self.assertEqual(len(last["form"]["rows"][0]["options"]), 2)
+            message = next(page.feed.itemAt(i).widget() for i in range(page.feed.count())
+                           if getattr(page.feed.itemAt(i).widget(), "card", None) is not None)
+            page.picked_choice(message, last, {"steps": ["1"]})
+        self.assertEqual(ran, [(["trim"], True)])
+        w.close()

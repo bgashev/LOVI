@@ -2071,7 +2071,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return found
         return []
 
-    def run_steps(self, question, steps, asked=True, using=None):
+    def run_steps(self, question, steps, asked=True, using=None, planned=False):
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
@@ -2104,6 +2104,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [step for step, mine in zip(steps, phone) if not mine]
         if any(phone) and not steps:
             return self.bridge_here(attached or earlier)
+        if len(steps) > 1 and not planned and all(key in skills.SKILLS for key, _ in steps):
+            return self.plan_offer(steps, attached or earlier, any(phone))
         if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
             photos = skills.inputs("erase_object", (attached, earlier))
             if photos:
@@ -2787,6 +2789,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         message.hide()
         message.deleteLater()
 
+    def plan_offer(self, steps, files, phone):
+        """Цепочка из нескольких шагов: сначала плашка с планом, лишние шаги можно снять."""
+        rows = [forms.row("steps", "Шаги", [(str(i), f"{i + 1}. {skills.SKILLS[key].title}")
+                                             for i, (key, _) in enumerate(steps)], many=True)]
+        rows[0]["pick"] = list(range(len(steps)))
+        form = {"title": "План", "sub": "Сними галочку с лишнего шага", "button": "Запустить", "rows": rows}
+        self.offer("form", {}, form=form, tool="plan", steps=[[key, args] for key, args in steps],
+                   files=list(files), phone=phone)
+
     def offer(self, ask, args, **extra):
         made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
         self.chat["messages"].append({"role": "assistant", "media": made,
@@ -2882,6 +2893,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.drop(message, made)
         if made["ask"] == "qr":
             return self.run_steps("", [("make_qr", args)], asked=False)
+        if made["ask"] == "form" and made.get("tool") == "plan":
+            keep = {int(n) for n in args.get("steps", [])}
+            steps = [(key, arg) for n, (key, arg) in enumerate(made["steps"]) if n in keep]
+            if made.get("phone"):
+                steps.append(("to_phone", {}))
+            if not steps:
+                return self.box.say("Снял все шаги: запускать нечего")
+            return self.run_steps("", steps, asked=False, using=made["files"], planned=True)
         if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
             key = made["tool"]
             filled = dict(forms.apply(key, made["args"], args), chosen=True)
