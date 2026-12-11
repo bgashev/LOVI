@@ -3106,7 +3106,7 @@ class VoiceSplit(Page):
         super().hideEvent(event)
 
 
-PAGES = {"cutout": Cutout, "photo": PhotoEdit, "video": VideoTrim,
+PAGES = {"cutout": Cutout, "photo": PhotoEdit,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
@@ -3150,7 +3150,7 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"),
         "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),

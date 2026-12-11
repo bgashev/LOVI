@@ -76,7 +76,8 @@ class Chip(IconButton):
 
 
 class SaveButton(ActButton):
-    """Главная кнопка: значок сохранения и подпись по центру."""
+    """Главная кнопка: значок и подпись по центру."""
+    kind = "export"
 
     def __init__(self):
         super().__init__()
@@ -94,7 +95,7 @@ class SaveButton(ActButton):
         wide = QFontMetricsF(p.font()).horizontalAdvance(self.text())
         x = (self.width() - wide - 27) / 2
         ink = T["on" if on else "mu"]
-        draw(p, "export", QRectF(x, 15, 18, 18), ink)
+        draw(p, self.kind, QRectF(x, 15, 18, 18), ink)
         p.setPen(QColor(ink))
         p.drawText(QRectF(x + 27, 0, wide + 4, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
                    self.text())

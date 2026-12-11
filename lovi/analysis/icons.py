@@ -134,6 +134,15 @@ def draw(p, kind, box, color):
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(QRectF(9, 9, 11, 11), 2, 2)
         line((15, 5), (5, 5), (4, 6), (4, 15))
+    elif kind == "bolt":
+        fill((13, 3.5), (6, 13.5), (11, 13.5), (10, 20.5), (18, 10), (13, 10))
+    elif kind == "aim":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(5, 5, 14, 14))
+        p.drawEllipse(QRectF(11, 11, 2, 2))
+        for a, b in (((12, 2), (12, 5)), ((12, 19), (12, 22)), ((2, 12), (5, 12)), ((19, 12), (22, 12))):
+            line(a, b)
     elif kind == "check":
         line((5, 13), (10, 18), (19, 7))
     elif kind in ("pdf", "export"):
