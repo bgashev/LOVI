@@ -188,7 +188,7 @@ class Viewer(ViewerWindow):
         foot.addWidget(self.sharpen)
         self.root.addLayout(foot)
         self.images, self.page, self.about = [], 0, ""
-        self.pdf_path = ""
+        self.pdf_path, self.reason = "", ""
         self.document, self.state = None, ""  # PDF чёткого вида; "", "wait", "busy", "failed"
         self.rendered.connect(self.show_sharp)
         self.action("prev", "Лист назад", "←", lambda: self.turn_page(-1))
@@ -271,11 +271,12 @@ class Viewer(ViewerWindow):
         def work():
             pdf, wrong = "", ""
             try:
-                pdf = corel.export(path, folder, force, wanted=lambda: self.path == path)
+                pdf = corel.export(path, folder, force, wanted=lambda: self.path == path,
+                                   log=os.path.join(os.path.dirname(folder), "export.log"))
             except corel.Busy:
                 wrong = "busy"
-            except OSError:
-                wrong = "failed"
+            except OSError as error:
+                wrong = "failed|" + str(error)
             try:
                 self.rendered.emit(path, pdf, wrong)
             except RuntimeError:
@@ -293,8 +294,11 @@ class Viewer(ViewerWindow):
             if document.pageCount() > 0:
                 first = render_page(document, 0)
         if first.isNull():
-            self.state = wrong or "failed"
+            self.state, _, self.reason = (wrong or "failed").partition("|")
             self.sharpen.show()
+            if self.state == "busy":
+                # CorelDRAW закроют — чёткий вид появится сам, без нажатия
+                QTimer.singleShot(6000, lambda: self.retry(path))
             if not self.images:
                 self.canvas.note = ("Нажми «Чёткий вид», чтобы открыть через CorelDRAW"
                                     if self.state == "busy" else "CorelDRAW не смог отдать макет")
@@ -307,6 +311,11 @@ class Viewer(ViewerWindow):
             self.canvas.use(pdf, 0)
         self.update_info()
         self.canvas.update()
+
+    def retry(self, path):
+        if path == self.path and self.state == "busy" and self.document is None:
+            self.state = ""
+            self.make_sharp()
 
     def sheet(self, number):
         """Картинка листа; в чётком виде рисуется при первом заходе."""
@@ -325,7 +334,7 @@ class Viewer(ViewerWindow):
     def update_info(self):
         tail = {"wait": " · делаю чёткий вид в CorelDRAW…",
                 "busy": " · CorelDRAW открыт",
-                "failed": " · чёткий вид не получился"}.get(self.state, "")
+                "failed": " · чёткий вид не получился" + (f" ({self.reason[:90]})" if self.reason else "")}.get(self.state, "")
         if not self.images:
             return self.info.setText(self.about + tail)
         image = self.images[self.page]

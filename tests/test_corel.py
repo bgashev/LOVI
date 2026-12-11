@@ -54,6 +54,25 @@ class Export(unittest.TestCase):
         self.assertEqual(os.listdir(self.folder), [])
 
 
+    def test_retries_once_and_writes_a_log(self):
+        log = os.path.join(self.folder, "..", "export.log")
+        seen = []
+
+        def run(command, env, **_):
+            seen.append(1)
+            if len(seen) == 1:
+                return subprocess.CompletedProcess(command, 1, b"", "COM класс не готов".encode())
+            Path(env["LOVI_PDF"]).write_bytes(b"%PDF")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        pdf = corel.export(self.source, self.folder, run=run, log=log)
+        self.assertTrue(os.path.isfile(pdf))
+        self.assertEqual(len(seen), 2)
+        text = Path(log).read_text(encoding="utf-8")
+        self.assertIn("COM класс не готов", text)
+        self.assertIn("готово", text)
+
+
 class Sharp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
