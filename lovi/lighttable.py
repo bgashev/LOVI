@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QWidget
 
 from . import pdfmaker
 from .parts import font
-from .widgets import T, Segmented, button
+from .showcase import GlassSegmented
+from .widgets import T, button
 
 CELL_W, CELL_H = 136, 134
 HEAVY = 10 * 1048576  # тяжелее этого предлагаем сжать фото
@@ -71,7 +72,7 @@ class Weigh(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.choice = Segmented(MODES, "orig", 80, 28, True)
+        self.choice = GlassSegmented(MODES, "orig", 80, 28, True)
         self.choice.setParent(self)
         self.choice.changed.connect(self.changed.emit)
         self.tip = button("", "", self.lighten)

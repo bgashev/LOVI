@@ -183,6 +183,14 @@ conv.range.move_end("b", 5)
 wait(600)
 assert conv.rows["gif_range"][1].isVisible() and round(conv.range.length) == 14
 shot("2-gif")
+for key, strip in conv.strips.items():  # щелчок по ползунку «Стекло»
+    if strip.isVisible():
+        track = strip.track()
+        for x in (track.right() - 8, track.left() + 8):
+            QTest.mouseClick(strip, Qt.LeftButton, pos=QPoint(round(x), strip.height() // 2))
+            assert conv.option(key) == strip.key()
+conv.set_option("gif_width", "480")
+conv.set_option("gif_fps", "15")
 conv.set_tab("aud")
 conv.set_format("MP3")
 wait(500)

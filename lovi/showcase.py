@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from .loader import card
 from .parts import font
 from .smart import halt
-from .widgets import T, animate, thumb
+from .widgets import T, Segmented, animate, groove, raised
 
 # значок формата: по умолчанию по типу файла
 SIGNS = {"PNG": "layers", "TIFF": "layers", "MKV": "layers", "WEBP": "globe", "WEBM": "globe",
@@ -149,6 +149,37 @@ def glass(key, kind, on, hover):
     return image
 
 
+def glass_lens(p, rect, radius):
+    """Матовая линза ползунка «Стекло»: тень, полупрозрачная заливка и светлая кромка."""
+    dark = QColor(T["bg"]).lightness() < 128
+    p.setPen(Qt.NoPen)
+    for grow, alpha in ((2.5, 10), (1.2, 16)):
+        p.setBrush(QColor(29, 20, 10, alpha))
+        p.drawRoundedRect(rect.adjusted(-grow, -grow + 2, grow, grow + 2), radius + grow, radius + grow)
+    top, bottom = QColor(raised()), QColor(raised())
+    bottom.setAlpha(165)
+    fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    fill.setColorAt(0, top)
+    fill.setColorAt(1, bottom)
+    rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    rim.setColorAt(0, QColor(255, 255, 255, 70 if dark else 255))
+    rim.setColorAt(1, QColor(255, 255, 255, 20 if dark else 130))
+    p.setBrush(fill)
+    p.setPen(QPen(rim, 1.2))
+    p.drawRoundedRect(rect, radius, radius)
+
+
+class GlassSegmented(Segmented):
+    """Обычный переключатель с линзой «Стекло»."""
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        groove(p, QRectF(self.rect()))
+        glass_lens(p, QRectF(self.pos_ * self.cell + 3, 3, self.cell - 6, self.high - 6),
+                   min(11, (self.high - 6) * .4))
+
+
 class Strip(QWidget):
     """Полоса настройки: значок, подпись и ползунок «Стекло» с переезжающей линзой."""
     changed = Signal(str)
@@ -223,8 +254,8 @@ class Strip(QWidget):
         p.setBrush(QColor(T["soft"]))
         p.drawRoundedRect(track, 14, 14)
         wide = track.width() / len(self.keys)
-        thumb(p, QRectF(track.left() + self.place * wide + 3, track.top() + 3, wide - 6,
-                        track.height() - 6))
+        glass_lens(p, QRectF(track.left() + self.place * wide + 3, track.top() + 3, wide - 6,
+                             track.height() - 6), 11)
         for i, text in enumerate(self.texts):
             p.setFont(font(12, i == self.index))
             p.setPen(QColor(T["fg" if i == self.index else "mu"]))

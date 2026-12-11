@@ -20,10 +20,10 @@ from .depth import IconButton
 from .lighttable import Table, Weigh, Weigher
 from .loader import card
 from .parts import font
-from .showcase import AddKey, Strip, glass
+from .showcase import AddKey, GlassSegmented, Strip, glass, glass_lens, sign
 from .sand import COLORS, KIND_NAMES, Stage, Unit
 from .smart import halt
-from .widgets import T, groove, thumb, WINDOW, Segmented, animate, button, label, window_shape
+from .widgets import T, groove, WINDOW, animate, button, label, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ROW, GAP = 60, 8  # высота полки файлов и зазор между карточками
@@ -446,7 +446,7 @@ class PageList(QWidget):
             p.drawRoundedRect(QRectF(at, ROW - 3, long, 3), 1.5, 1.5)
 
 
-class Choice(Segmented):
+class Choice(GlassSegmented):
     """Переключатель, ширина ячеек которого подстраивается под окно."""
 
     def set_cell(self, width):
@@ -557,7 +557,7 @@ class Tabs(Slider):
         groove(p, QRectF(self.rect()))
         lens = self.current()
         if not lens.isEmpty():
-            thumb(p, lens)
+            glass_lens(p, lens, 11)
         p.setFont(font(12))
         for i, key in enumerate(self.keys):
             rect = self.rect_of(i)
@@ -614,7 +614,7 @@ class Tiles(Slider):
 
 
 class Range(QWidget):
-    """Кусок ролика для GIF: две ручки и подпись."""
+    """Кусок ролика для GIF: ползунок «Стекло», линза накрывает выбранное; края тянутся."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -633,10 +633,10 @@ class Range(QWidget):
         return max(self.width() - 118, 60)
 
     def x(self, value):
-        return 9 + (self.track() - 18) * value / self.length
+        return 3 + (self.track() - 6) * value / self.length
 
     def value(self, x):
-        return min(max((x - 9) / (self.track() - 18) * self.length, 0.0), self.length)
+        return min(max((x - 3) / (self.track() - 6) * self.length, 0.0), self.length)
 
     def move_end(self, end, value):
         least = min(.5, self.length)
@@ -646,14 +646,31 @@ class Range(QWidget):
             self.b = max(min(value, self.length), self.a + least)
         self.update()
 
+    def window_rect(self):
+        left, right = self.x(self.a), self.x(self.b)
+        if right - left < 30:  # короткий кусок всё равно можно ухватить
+            left = min(max((left + right) / 2 - 15, 3), self.track() - 33)
+            right = left + 30
+        return QRectF(left, 3, right - left, self.height() - 6)
+
     def mousePressEvent(self, event):
-        value = self.value(event.position().x())
+        x, lens = event.position().x(), self.window_rect()
+        if lens.left() + 14 < x < lens.right() - 14:  # за середину переезжает весь кусок
+            self.grab_end, self.offset = "all", self.value(x) - self.a
+            return
+        value = self.value(x)
         self.grab_end = "a" if abs(value - self.a) < abs(value - self.b) else "b"
         self.move_end(self.grab_end, value)
 
     def mouseMoveEvent(self, event):
-        if self.grab_end:
-            self.move_end(self.grab_end, self.value(event.position().x()))
+        value = self.value(event.position().x())
+        if self.grab_end == "all":
+            long = self.b - self.a
+            self.a = min(max(value - self.offset, 0.0), self.length - long)
+            self.b = self.a + long
+            self.update()
+        elif self.grab_end:
+            self.move_end(self.grab_end, value)
 
     def mouseReleaseEvent(self, _):
         self.grab_end = None
@@ -667,18 +684,23 @@ class Range(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        middle = self.height() / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(0, middle - 2, self.track(), 4), 2, 2)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRect(QRectF(self.x(self.a), middle - 2, self.x(self.b) - self.x(self.a), 4))
-        for value in (self.a, self.b):
-            p.drawEllipse(QPointF(self.x(value), middle), 8, 8)
-        p.setFont(font(11))
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        groove(p, QRectF(0, 0, self.track(), self.height()), 14)
+        lens = self.window_rect()
+        mark = QColor(T["mu"])
+        mark.setAlpha(70)
+        p.setPen(QPen(mark, 1.4, Qt.SolidLine, Qt.RoundCap))
+        for n in range(1, int((self.track() - 12) // 11)):  # засечки-кадры
+            x = 6 + n * 11
+            if not lens.left() - 3 < x < lens.right() + 3:
+                p.drawLine(QPointF(x, self.height() / 2 - 4), QPointF(x, self.height() / 2 + 4))
+        glass_lens(p, lens, 11)
+        p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap))
+        for x in (lens.left() + 7, lens.right() - 7):
+            p.drawLine(QPointF(x, lens.center().y() - 6), QPointF(x, lens.center().y() + 6))
+        p.setFont(font(12))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(self.track() + 8, 0, 112, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(self.track() + 10, 0, 108, self.height()), Qt.AlignRight | Qt.AlignVCenter,
                    f"{clock(self.a)} – {clock(self.b)} · {self.b - self.a:.0f} с")
 
 
@@ -813,7 +835,10 @@ class Converter(QWidget):
     def set_option(self, key, value):
         self.save("conv_" + key, value)
         if key in self.strips:  # обе формы одной настройки держим в согласии
-            self.rows[key][1].select(value)
+            twin = self.rows[key][1]
+            twin.blockSignals(True)  # select() сам шлёт changed: иначе бесконечный круг
+            twin.select(value)
+            twin.blockSignals(False)
             self.strips[key].select(value)
         self.refresh()
 
@@ -824,9 +849,7 @@ class Converter(QWidget):
             action = menu.addAction(text)
             action.setCheckable(True)
             action.setChecked((key == "own") == own)
-            action.triggered.connect(lambda _=False, key=key: (self.dest.select(key),
-                                                               self.pick_destination(key),
-                                                               self.refresh()))
+            action.triggered.connect(lambda _=False, key=key: (self.dest.select(key), self.refresh()))
         menu.exec(self.dest_btn.mapToGlobal(QPoint(0, -76)))
 
     def table_rects(self):
@@ -917,8 +940,7 @@ class Converter(QWidget):
             wide = (w - 8 * (len(line) - 1)) // len(line)
             for n, key in enumerate(line):
                 if key == "gif_range":
-                    self.rows[key][0].setGeometry(x + 18, y + 8, 80, 34)
-                    self.range.setGeometry(x + 108, y + 10, w - 126, 30)
+                    self.range.setGeometry(x + 128, y + 6, w - 138, 34)
                 else:
                     self.strips[key].setGeometry(x + n * (wide + 8), y, wide, 50)
             y += 56
@@ -952,7 +974,12 @@ class Converter(QWidget):
         p.drawLine(QPointF(x, left.center().y() - 11), QPointF(x, left.center().y() + 11))
         for line_key in ("gif_range",):
             if self.rows[line_key][1].isVisible():
-                card(p, QRectF(SIDE, self.range.y() - 10, self.width() - 2 * SIDE, 50), 18)
+                top = self.range.y() - 5
+                card(p, QRectF(SIDE + 3, top, self.width() - 2 * SIDE - 6, 44), 18)
+                sign(p, "film", QRectF(SIDE + 18, top + 13, 18, 18), T["mu"])
+                p.setFont(font(13))
+                p.setPen(QColor(T["fg"]))
+                p.drawText(QRectF(SIDE + 44, top, 90, 44), Qt.AlignLeft | Qt.AlignVCenter, "Фрагмент")
 
     def recolor(self):
         self.stage.recolor()
@@ -1061,7 +1088,7 @@ class Converter(QWidget):
         shown = self.visible_rows()
         for key, (caption, control) in self.rows.items():
             strip = key in self.strips and not self.table_on
-            caption.setVisible(key in shown and not strip and (self.table_on or key == "gif_range"))
+            caption.setVisible(key in shown and not strip and self.table_on)
             control.setVisible(key in shown and not strip and (self.table_on or key == "gif_range"))
         for key, strip in self.strips.items():
             strip.setVisible(key in shown and not self.table_on)
