@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QLineEdit, QWidget
 
 from . import fillgen, stats, toolwork
 from .compare import qimage
+from . import cutoutparts, voiceparts
 from .cutoutparts import Key, Soft
 from .expandpage import MODEL
 from .glide import Glide
@@ -15,8 +16,11 @@ from .shutterpage import ShutterPage
 from .toolparts import painter
 from .upscale import save
 from .upscaleparts import ModelRow
-from .voiceparts import Segments, fill
+from .voiceparts import Icons, Segments, fill
 from .widgets import T
+
+cutoutparts.ICONS.setdefault("f_brush", cutoutparts.ICONS["brush"])   # значок кисти на плашке размера
+voiceparts.EXTRA.setdefault("cut:f_brush", cutoutparts._sign)
 
 WORK = 1600          # маска хранится не крупнее: fillgen сам растянет её до размера фото
 UNDO = 12
@@ -231,12 +235,13 @@ class FillPage(ShutterPage):
         old.hide()
         old.deleteLater()
         self.zoom_btns[0].hide()
-        self.tools = Segments([("brush", "Кисть"), ("rect", "Рамка")], "brush", 92, 34)
+        self.tools = Icons((("brush", "brush", "Кисть: закрашивай нужное"),
+                           ("rect", "marquee", "Рамка: обведи прямоугольник")), "brush")
         self.tools.setParent(self)
         self.tools.changed.connect(self.set_tool)
         self.undo_btn = Key("undo", "Отменить", self)
         self.undo_btn.clicked.connect(lambda _=False: self.view.undo())
-        self.sizer = Glide("brush", "Размер кисти", 8, 160, 40, 40, lambda v: f"{round(v)}")
+        self.sizer = Glide("cut:f_brush", "Размер кисти", 8, 160, 40, 40, lambda v: f"{round(v)}")
         self.sizer.setParent(self)
         self.sizer.changed.connect(self.set_size)
         self.tasks = Segments(list(self.TASKS), self.task, 88, 34)

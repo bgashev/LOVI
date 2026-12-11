@@ -69,7 +69,7 @@ class Plate(QAbstractButton):
         p = painter(self)
         share = self.share if self.move_to.state() == QVariantAnimation.Running else float(self.isChecked())
         self.share = share
-        p.drawImage(QRectF(2, 2, 40, 40), badge(self.glyph))
+        p.drawImage(QRectF(2, 2, 40, 40), badge(self.glyph if ":" in self.glyph else "cut:" + self.glyph))
         p.setFont(face(12, 600))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(52, 4, self.width() - 110, 20), Qt.AlignVCenter, self.title)

@@ -316,7 +316,7 @@ class TouchPadPage(FullPage):
         stack.addWidget(Caption("КУРСОР"))
         usual = server.clean_settings({})
         for (name, title, low, high), glyph in zip(SLIDERS, ("t_speed", "t_scroll")):
-            slider = Glide(glyph, title, low, high, round(self.settings[name] * 10),
+            slider = Glide("cut:" + glyph, title, low, high, round(self.settings[name] * 10),
                            round(usual[name] * 10), lambda v: f"{round(v) / 10:g}×")
             slider.changed.connect(lambda v, name=name: self.set(name, round(v) / 10))
             stack.addWidget(slider)
