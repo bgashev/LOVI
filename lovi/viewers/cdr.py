@@ -5,12 +5,13 @@ import threading
 from PySide6.QtCore import QBuffer, QByteArray, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtPdf import QPdfDocument
-from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout
 
 from ..store import data_dir
-from ..widgets import button, label
+from ..widgets import button
 from . import cdrfile, corel
 from .base import ViewerWindow
+from .cdrparts import Bar, Chip, Desk, Rail, thumb
 from .photo import Canvas
 
 
@@ -30,13 +31,13 @@ def _load_into_memory(document, path):
     document.load(buffer)
 
 
-def render_page(document, page):
-    """Лист PDF в картинку на белом."""
+def render_page(document, page, side=0):
+    """Лист PDF в картинку на белом (side — длинная сторона, по умолчанию крупно)."""
     size = document.pagePointSize(page)
     longest = max(size.width(), size.height())
     if longest <= 0:
         return QImage()
-    scale = SIDE / longest
+    scale = (side or SIDE) / longest
     drawn = document.render(page, QSize(max(1, round(size.width() * scale)),
                                         max(1, round(size.height() * scale))))
     if drawn.isNull():
@@ -172,31 +173,38 @@ class Viewer(ViewerWindow):
         super().__init__(host)
         self.canvas = VectorCanvas()
         self.canvas.note = "Брось сюда .cdr или нажми «Открыть»"
-        self.root.addWidget(self.canvas, 1)
-        self.info = label("", "muted")
-        self.info.setAlignment(Qt.AlignCenter)
-        self.info.setFixedHeight(28)
-        self.info.setMinimumWidth(40)
         self.sharpen = button("Чёткий вид", "acc", lambda: self.make_sharp(True))
         self.sharpen.setFocusPolicy(Qt.NoFocus)
         self.sharpen.setStyleSheet("min-height: 28px; max-height: 28px; border-radius: 14px; "
                                    "padding: 0 14px;")
         self.sharpen.hide()
-        foot = QHBoxLayout()
-        foot.setContentsMargins(14, 2, 14, 8)
-        foot.addWidget(self.info, 1)
-        foot.addWidget(self.sharpen)
-        self.root.addLayout(foot)
+        self.rail = Rail()
+        self.rail.picked.connect(self.pick_page)
+        self.rail.hide()
+        self.desk = Desk()
+        inside = QVBoxLayout(self.desk)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.addWidget(self.canvas)
+        self.chip = Chip(self.desk)
+        self.chip.move(14, 14)
+        self.bar = Bar(lambda: self.canvas.zoom_by(1 / 1.25), lambda: self.canvas.zoom_by(1.25),
+                       self.canvas.fit, lambda: self.canvas.turn(1), self.sharpen)
+        self.info = self.bar.info
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self.desk, 1)
+        right.addWidget(self.bar)
+        body = QHBoxLayout()
+        body.setContentsMargins(22, 6, 22, 10)
+        body.setSpacing(12)
+        body.addWidget(self.rail)
+        body.addLayout(right, 1)
+        self.root.addLayout(body, 1)
         self.images, self.page, self.about = [], 0, ""
         self.pdf_path, self.reason = "", ""
         self.document, self.state = None, ""  # PDF чёткого вида; "", "wait", "busy", "failed"
         self.rendered.connect(self.show_sharp)
-        self.action("prev", "Лист назад", "←", lambda: self.turn_page(-1))
-        self.action("next", "Лист вперёд", "→", lambda: self.turn_page(1))
-        self.action("zoom_out", "Дальше", "−", lambda: self.canvas.zoom_by(1 / 1.25))
-        self.action("zoom_in", "Ближе", "+", lambda: self.canvas.zoom_by(1.25))
-        self.action("fit", "Вписать", "0", self.canvas.fit)
-        self.action("turn", "Повернуть", "R", lambda: self.canvas.turn(1))
         self.action("extract", "Сохранить PNG", "Ctrl+S", self.export)
         self.canvas.changed.connect(self.update_info)
         self.canvas.swipe.connect(self.turn_page)
@@ -217,6 +225,8 @@ class Viewer(ViewerWindow):
         self.document, self.state = None, ""
         self.canvas.use("")
         self.sharpen.hide()
+        self.rail.use([])
+        self.rail.hide()
         self.canvas.note = "Открываю…"
         self.canvas.set(QImage())
         self.info.setText("")
@@ -251,6 +261,8 @@ class Viewer(ViewerWindow):
         else:
             self.images, self.canvas.note = images, ""
             self.canvas.set(images[0])
+            self.rail.use([thumb(i) for i in images])
+            self.rail.setVisible(len(images) > 1)
         self.update_info()
         self.canvas.update()
         if images is not None and corel.available():
@@ -305,12 +317,27 @@ class Viewer(ViewerWindow):
         else:
             self.document, self.state, self.canvas.note = document, "", ""
             self.pdf_path = pdf
+            known = len(self.images)
             self.images = [first] + [None] * (document.pageCount() - 1)
+            if known != document.pageCount():   # в файле нет превью листов: берём из PDF
+                self.rail.use([thumb(first)] + [thumb(render_page(document, n, 240))
+                                                for n in range(1, min(document.pageCount(), 40))])
+            self.rail.setVisible(document.pageCount() > 1)
             self.page = 0
+            self.rail.current = 0
             self.canvas.set(first)
             self.canvas.use(pdf, 0)
         self.update_info()
         self.canvas.update()
+
+    def pick_page(self, number):
+        if 0 <= number < len(self.images) and number != self.page:
+            self.page = number
+            self.rail.current = number
+            self.rail.update()
+            self.canvas.set(self.sheet(number))
+            self.canvas.use(self.pdf_path, number)
+            self.update_info()
 
     def retry(self, path):
         if path == self.path and self.state == "busy" and self.document is None:
@@ -328,20 +355,38 @@ class Viewer(ViewerWindow):
             self.page = (self.page + by) % len(self.images)
             self.canvas.set(self.sheet(self.page))
             self.canvas.use(self.pdf_path, self.page)
+            self.rail.current = self.page
+            self.rail.update()
         else:
             self.step(by)  # лист один: листаем файлы папки
 
     def update_info(self):
-        tail = {"wait": " · делаю чёткий вид в CorelDRAW…",
-                "busy": " · CorelDRAW открыт",
-                "failed": " · чёткий вид не получился" + (f" ({self.reason[:90]})" if self.reason else "")}.get(self.state, "")
+        self.show_state()
+        self.bar.percent.setText(f"{round(self.canvas.scale() * 100)}%" if self.images else "")
         if not self.images:
-            return self.info.setText(self.about + tail)
+            return self.info.setText(self.about)
         image = self.images[self.page]
-        pages = f"лист {self.page + 1} из {len(self.images)} · " if len(self.images) > 1 else ""
-        what = "чёткий вид" if self.document is not None else "эскиз из файла"
-        self.info.setText(f"{pages}{self.about} · {what} {image.width()} × {image.height()} · "
-                          f"{round(self.canvas.scale() * 100)}%{tail}")
+        size = ""
+        if self.document is not None:   # размер листа по PDF: пункты → миллиметры
+            point = self.document.pagePointSize(self.page)
+            size = f"{round(point.width() * 25.4 / 72)} × {round(point.height() * 25.4 / 72)} мм"
+        pixels = f"{image.width()} × {image.height()} px" if self.document is None and image else ""
+        self.info.setText(" · ".join(x for x in (size, self.about, pixels) if x))
+
+    def show_state(self):
+        """Чип над листом: чем сейчас смотрим и почему."""
+        if not self.images and not self.state and self.document is None:
+            return self.chip.show_state("", "")
+        if self.document is not None:
+            return self.chip.show_state("ok", "Вектор", "CorelDRAW · как в макете")
+        if self.state == "wait":
+            return self.chip.show_state("wait", "Готовлю вектор", "CorelDRAW собирает макет")
+        if self.state == "busy":
+            return self.chip.show_state("busy", "Corel открыт", "вектор появится, когда закроешь")
+        if self.state == "failed":
+            return self.chip.show_state("bad", "Не получилось", self.reason[:70])
+        self.chip.show_state("", "Эскиз", "из файла, без вектора" if corel.available()
+                             else "для вектора нужен CorelDRAW")
 
     def preview_file(self):
         """Текущий лист как PNG для инструментов LOVI."""

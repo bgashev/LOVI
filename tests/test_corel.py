@@ -94,13 +94,17 @@ class Sharp(unittest.TestCase):
         window.images = [QImage(256, 147, QImage.Format_RGB32)]
         window.show_sharp("a.cdr", "", "busy")
         self.assertFalse(window.sharpen.isHidden())
-        self.assertIn("эскиз", window.info.text())
+        self.assertEqual(window.chip.title, "Corel открыт")
         window.show_sharp("a.cdr", pdf, "")
         self.assertTrue(window.state == "" and len(window.images) == 2)
         self.assertEqual(max(window.images[0].width(), window.images[0].height()), cdr.SIDE)
         window.turn_page(1)
         self.assertFalse(window.images[1].isNull())
-        self.assertIn("чёткий вид", window.info.text())
+        self.assertEqual(window.chip.title, "Вектор")
+        self.assertIn("мм", window.info.text())
+        self.assertEqual(len(window.rail.pages), 2)
+        window.pick_page(0)
+        self.assertEqual((window.page, window.rail.current), (0, 0))
 
 
 if __name__ == "__main__":
