@@ -6,6 +6,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -45,8 +46,10 @@ from .portal import Portal
 from .shot import ShotCard
 from . import stats
 from . import dictate
+from .radar import Radar
 from .toolbox import Toolbox
-from .depth import (Gauge, IconButton, ModeRow, Poster, RateGauge, Stage, WIDE)
+from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
+from .loader import Capsule, Chips, Choice, Levels, folder as glass_folder
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
 from . import prefs
@@ -56,20 +59,18 @@ from .llm import catalog as llm_catalog, media as llm_media
 from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
-from .playlist import AUDIO, VIDEO, Deck, Flask, VideoList, clock, plural, weight
+from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .taskdock import TaskDock
-from .switch import Slide, Switch
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
-from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title
+from .parts import ActButton, Loader, Phrase, Picture, Tiles, Title, font
 from . import account
 from .account import later as account_later, session as account_session
 from .account.api import online as account_online
 from .account.gate import PassGate
-from .llm.swarm import Swarm
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
 from .rail import BackButton, GearButton
@@ -77,7 +78,7 @@ from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
 from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
-                      restyle, style, window_shape)
+                      style, window_shape)
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
            "Мемы без очереди", "Капля камень точит. И качает", "Ссылка есть? Давай сюда"]
@@ -109,6 +110,7 @@ HANDOVER = 700  # мс тишины, после которых пачка из �
 SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера", "")
 SECTION_NOTES = ("", "Брось сюда фото, видео или звук", "Брось сюда PDF, фото, видео или звук", "")
 
+AUDIO_RANKS = {"orig": 3, "mp3": 2, "m4a": 2, "flac": 3, "wav": 3}
 AUDIO_NOTES = {"orig": "без перекодирования", "mp3": "играет везде", "m4a": "AAC",
                "flac": "без потерь", "wav": "для монтажа"}
 
@@ -444,10 +446,7 @@ class Window(QWidget):
         self.dictate = dictate.Service(self)
         QTimer.singleShot(1500, self.dictate.start)
         self.island = Island(self)
-        self.island.retired = True  # вместо капсулы снизу — переключатель в шапке
-        self.switch = Switch(self)
-        self.switch.picked.connect(self.switch_to)
-        self.switch.hide()
+        self.island.retired = True  # капсулы снизу нет: всё на главном экране
         self.portal = Portal(self, round_path)
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
@@ -470,13 +469,17 @@ class Window(QWidget):
             item.setParent(self)
             item.clicked.connect(lambda _=False, slot=slot: slot())
         self.phone_btn = PhoneButton(self)
-        self.phone_btn.clicked.connect(lambda _=False: self.to_phone())
+        self.phone_btn.clicked.connect(lambda _=False: self.open_radar())
         self.phone_page = BridgePage(self)
         self.phone_page.closed.connect(self.bridge_closed)
         self.phone_page.status.connect(self.phone_btn.set_lamp)
         self.phone_page.arrived.connect(self.phone_arrived)
         self.phone_page.send.connect(self.from_phone)
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
+        self.radar = Radar(self)
+        self.radar.phone.connect(self.to_phone)
+        if self.settings.get("nearby_always", True):
+            QTimer.singleShot(2000, self.radar.wake)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -551,6 +554,8 @@ class Window(QWidget):
         self.field.setParent(self.field_holder)
         self.field.resized.connect(lambda h: self.field_holder.setFixedHeight(h + 2))
         box.addWidget(self.field_holder)
+        self.chips = Chips(["YouTube", "Instagram", "TikTok", "VK", "и другие"])
+        box.addWidget(self.chips)
         self.input.setAcceptDrops(False)  # всё брошенное разбирает окно
         self.soon = Soon()
         self.soon.hide()
@@ -668,6 +673,7 @@ class Window(QWidget):
         self.caption.move(60, 15)
         self.back_btn.move(60 + self.caption.width() + 8, 10)
         self.phone_page.setGeometry(self.rect())
+        self.radar.setGeometry(self.rect())
         self.place_drops()
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
@@ -699,6 +705,7 @@ class Window(QWidget):
 
     def next_phrase(self):
         if (self.state == "home" and not self.section and not self.input.text() and self.isVisible()
+                and self.login_btn.isHidden()
                 and not self.settings.get("smart") and not self.smart_task):
             self.phrase_index = (self.phrase_index + 1) % len(PHRASES)
             self.phrase.show_text(PHRASES[self.phrase_index])
@@ -768,7 +775,10 @@ class Window(QWidget):
             p.drawEllipse(QPointF(x, y), radius, radius)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
-        if self.state != "sheet" and self.drop_scale > .02:
+        if (self.state != "sheet" and self.drop_scale > .02 and self.section == LOADER
+                and abs(self.form) < .001):
+            self.paint_folder(p, cx, cy, now)
+        elif self.state != "sheet" and self.drop_scale > .02:
             t = now - self.t0
             if self.state == "busy":
                 self.orbit.paint(p, cx, cy, now - self.waiting, min(self.drop_y, 1.0),
@@ -814,6 +824,40 @@ class Window(QWidget):
             p.drawRoundedRect(rect, min(rect.width(), rect.height()) / 2,
                               min(rect.width(), rect.height()) / 2)
 
+    def paint_folder(self, p, cx, cy, now):
+        """«Загрузчик»: стеклянная папка вместо капли. Пока смотрю ссылку, стрелка прыгает."""
+        t = now - self.t0
+        busy = self.state == "busy"
+        wave = (1 - math.cos(t * math.pi / 2)) / 2
+        lift = (.5 + .5 * math.sin((now - self.waiting) * 5)) if busy else \
+            (1.1 if self.hot else .25 * wave)
+        size = 200 * self.drop_scale * (1.08 if self.hot else 1)
+        dark = QColor(T["bg"]).lightness() < 128
+        p.drawImage(QRectF(cx - size / 2, cy - size * .55, size, size), glass_folder(lift, dark))
+        if self.bolt_shown > .02:  # умный режим: папка заряжена
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawPath(bolt(cx - 40 * self.drop_scale, cy + 21, 34 * self.bolt_shown * self.drop_scale))
+        if not busy:
+            return
+        p.save()
+        p.setOpacity(min(1.0, (now - self.waiting) * 3))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(20))
+        p.drawText(QRectF(0, cy + 82, self.width(), 30), Qt.AlignCenter, "Смотрю, что там…")
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(12, False))
+        p.drawText(QRectF(0, cy + 112, self.width(), 20), Qt.AlignCenter, self.orbit.name)
+        track = QRectF(cx - 110, cy + 146, 220, 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(track, 3, 3)
+        at = ((now - self.waiting) * .8) % 1.0
+        run = QRectF(track.x() + at * 300 - 80, track.y(), 80, 6).intersected(track)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(run, 3, 3)
+        p.restore()
+
     def mousePressEvent(self, event):
         self.close_drawer()
         top = event.button() == Qt.LeftButton and event.position().y() < 56
@@ -858,6 +902,7 @@ class Window(QWidget):
         target = float(min(index, COMPRESSOR))  # у «Инструментов» своей капли нет
         self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         loader = index == LOADER
+        self.chips.setVisible(loader)
         self.error.setText("")
         self.login_btn.hide()
         self.field_holder.setVisible(loader)
@@ -987,52 +1032,14 @@ class Window(QWidget):
         full = self.drops.height() >= 44
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
-        self.switch.move((self.width() - self.switch.width()) // 2, 14)   # по центру окна
         self.sync_logins()
-
-    def sync_switch(self):
-        """Переключатель виден на «домашних» экранах и в чате, внутри инструментов — нет."""
-        page = self.tools.page if self.section == TOOLS else None
-        shown = self.state == "home" and (page is None or page.key == "llm") \
-            and self.home_shown > .01
-        self.switch.move((self.width() - self.switch.width()) // 2, 14)
-        self.switch.select("chat" if page else "tools")
-        self.switch.setVisible(shown)
-        self.sync_logins()
-        if shown:
-            self.switch.raise_()
-            if self.intro:
-                self.intro.raise_()
-            if self.gate:
-                self.gate.raise_()
-
-    def switch_to(self, key):
-        self.skip_intro()
-        chat = self.chat_page() is not None and self.section == TOOLS
-        if self.state != "home" or (key == "chat") == chat:
-            if key == "tools" and self.section == TOOLS and self.tools.deep():
-                self.tools.home()  # повторное нажатие — на верх витрины
-            return
-        self.close_drawer()
-        top = 48
-        picture = self.grab(QRect(0, top, self.width(), self.height() - top))
-        if key == "chat":
-            self.set_section(TOOLS)
-            self.tools.open("llm", start=True)
-        else:
-            self.set_section(TOOLS)
-            if self.tools.deep():
-                self.tools.home()
-        Slide(self, picture, top, 1 if key == "chat" else -1)
-        self.sync_switch()
-        self.switch.raise_()
 
     def sync_page(self):
         """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
         page = self.tools.page if self.section == TOOLS and self.state == "home" else None
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
-        self.sync_switch()
+        self.sync_logins()
         self.drops.big(full)
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)
@@ -1248,6 +1255,8 @@ class Window(QWidget):
         self.home_to(1)
         self.error.setText(text)
         self.login_btn.setVisible(text.startswith(engine.NEED_LOGIN))
+        if text.startswith(engine.NEED_LOGIN):
+            self.phrase.show_text("Нужен вход")
 
         def shake(v):
             self.field.move(int((self.width() - 500) / 2 + math.sin(v * math.pi * 5) * 11 * (1 - v)), 1)
@@ -1255,8 +1264,41 @@ class Window(QWidget):
         animate(self, 0.0, 1.0, 420, shake, QEasingCurve.Linear, self.place_home)
         self.input.setFocus()
 
+    def paste_here(self, mime):
+        """Ctrl+V принадлежит тому, что открыто. True — загрузчику тут делать нечего."""
+        if not self.radar.isHidden():
+            self.radar.add(local_files(mime) or pasted_picture(mime))
+            return True
+        if not self.phone_page.isHidden():
+            files = local_files(mime)
+            if files:
+                self.phone_page.add(files)
+            return True
+        if self.about.shown or self.logins.shown or self.sheet.opened or self.drawer.opened:
+            return True
+        if self.section == LOADER:
+            return False
+        chat = self.chat_page()
+        if chat:
+            chat.pasted(mime)
+            return True
+        files = local_files(mime) or (pasted_picture(mime) if self.section == TOOLS else [])
+        if files and self.section == TOOLS:
+            if self.tools.page and not self.tools.fits(files):
+                self.tools.say("Этот файл сюда не подходит")  # из инструмента не уводим
+            else:
+                self.tools.take(files)
+        elif self.section == TOOLS and not self.tools.page and mime.hasText():
+            self.tools.search.setText(" ".join(mime.text().split()))  # ссылка встаёт в поле
+            self.tools.search.setFocus()
+        elif files:
+            self.take_files(self.section, files)
+        return True
+
     def paste(self):
         self.skip_intro()
+        if self.paste_here(QApplication.clipboard().mimeData()):
+            return
         if self.state != "home" or self.peek:
             return
         urls = engine.find_urls(QApplication.clipboard().text())
@@ -1374,15 +1416,27 @@ class Window(QWidget):
         if info["kind"] == "playlist":
             return self.build_playlist(panel)
         video = info["kind"] == "video"
-        columns = QHBoxLayout(panel)
-        columns.setContentsMargins(24, 7, 24, 12)
-        columns.setSpacing(24)
+        page = QVBoxLayout(panel)
+        page.setContentsMargins(24, 14, 24, 10)
+        page.setSpacing(12)
+        top = QHBoxLayout()
+        close = IconButton("back", "Новая ссылка", filled=True)
+        close.clicked.connect(self.go_home)
+        self.back_btn = close
+        top.addWidget(close)
+        top.addSpacing(72)  # равновесие с каплями окна справа
+        middle = QVBoxLayout()
+        top.addLayout(middle, 1)
+        top.addSpacing(112)  # место под капли окна
+        page.addLayout(top)
+        columns = QHBoxLayout()
+        columns.setSpacing(18)
 
         # слева: постер и название
         left = QWidget()
-        left.setFixedWidth(310)
+        left.setFixedWidth(330)
         side = QVBoxLayout(left)
-        side.setContentsMargins(0, 17, 0, 8)
+        side.setContentsMargins(0, 0, 0, 0)
         side.setSpacing(6)
         avatar = (info.get("profile") or {}).get("section") == "avatar"
         poster = Poster(1.0 if avatar else info.get("aspect"))
@@ -1407,21 +1461,10 @@ class Window(QWidget):
         panel.poster = poster
         poster.glowed.connect(panel.update)
 
-        # справа: действия
+        # справа: выбор
         box = QVBoxLayout()
-        box.setSpacing(10)
+        box.setSpacing(8)
         columns.addLayout(box, 1)
-        top = QHBoxLayout()
-        top.addStretch()
-        copy = IconButton("link", "Скопировать ссылку")
-        copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
-        close = IconButton("back", "Новая ссылка")
-        close.clicked.connect(self.go_home)
-        self.back_btn = close
-        top.addWidget(copy)
-        top.addWidget(close)
-        top.addSpacing(112)  # место под капли окна
-        box.addLayout(top)
 
         pictures = []
         self.pictures, self.tiles, self.choices, self.picked = [], {}, {}, {}
@@ -1453,30 +1496,18 @@ class Window(QWidget):
                 modes.insert(spot, ("subs", "Субтитры", "Субтитры"))
             self.mode_row = ModeRow(modes, self.choose)
             self.tiles = self.mode_row.buttons
-            box.addWidget(self.mode_row)
-            box.addStretch()
-            self.gauge = Gauge()
+            middle.addWidget(self.mode_row)
+            self.gauge = Levels()
             self.gauge.changed.connect(self.level_picked)
-            self.rate = RateGauge()
-            self.rate.setMinimumHeight(200)
+            self.rate = Choice()
             self.rate.changed.connect(self.rate_picked)
-            tubes = QHBoxLayout()
-            tubes.setSpacing(0)
-            tubes.addStretch()
-            tubes.addWidget(self.gauge)
-            tubes.addWidget(self.rate)
-            tubes.addStretch()
-            box.addLayout(tubes, 20)
-            box.addStretch()
+            box.addWidget(self.gauge, 20)
+            box.addWidget(self.rate)
+            box.addStretch(0)
             if (info.get("duration") or 0) >= 5:  # у эфиров и совсем коротких резать нечего
                 self.trim = Trim(info["duration"])
                 self.trim.changed.connect(lambda: self.choose(self.action))
-                box.addWidget(self.trim)
-            self.weight = label("", "weight")
-            self.weight.setAlignment(Qt.AlignCenter)
-            self.weight.setFixedHeight(58)
-            self.weight.setTextFormat(Qt.RichText)
-            box.addWidget(self.weight)
+                self.trim.hide()
             if tracks:
                 self.sheet_subs = Sheet(tracks)
                 self.sheet_subs.language.connect(self.sub_language)
@@ -1486,12 +1517,12 @@ class Window(QWidget):
                     (t["code"] for t in tracks if subs.base(t["code"]) == saved),
                     tracks[0]["code"]))
                 self.sheet_subs.hide()
-                box.insertWidget(box.count() - 1, self.sheet_subs, 100)
+                box.insertWidget(0, self.sheet_subs, 100)
         else:
             pictures.append((poster, next((i["url"] for i in info["items"] if i["url"]), None)))
             profile = info.get("profile")
             if profile:
-                self.add_sections(box, profile)
+                self.add_sections(middle, profile)
                 if not profile["note"]:
                     self.section_cache[profile["section"]] = info
             content = QWidget()
@@ -1504,32 +1535,59 @@ class Window(QWidget):
             box.addWidget(self.all_btn, 0, Qt.AlignHCenter)
             pictures += self.fill_section(info)
 
-        self.add_actions(box)
-        self.add_receipt(box, 2 if self.mode_row or self.segment else 1)
+        page.addLayout(columns, 1)
+        if self.trim:
+            page.addWidget(self.trim)
+        if video:
+            self.weight = label("", "summary")
+            self.weight.setAlignment(Qt.AlignCenter)
+            self.weight.setFixedHeight(22)
+            self.weight.setTextFormat(Qt.RichText)
+            page.addWidget(self.weight)
+        self.add_actions(page, info["url"])
+        self.add_receipt(page, 1)
         self.choose("video" if video else "photos")
         self.shape_panel()
-        columns.activate()
+        page.activate()
         self.present(panel, pictures)
 
-    def add_actions(self, box):
-        """Кнопка действия и ряд под ней: общие для всех окон действий."""
-        self.act = ActButton()
-        self.act.clicked.connect(self.act_clicked)
-        box.addWidget(self.act)
-        after = QWidget()
-        after.setFixedHeight(32)
-        row = QHBoxLayout(after)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addStretch()
+    def add_actions(self, box, url=None):
+        """Строка ошибки и капсула действий: общие для всех окон действий."""
         self.fail_text = Elided("", "bad")
-        row.addWidget(self.fail_text, 20)
-        self.open_btn = button("Открыть", "main", lambda: self.open_file(self.current))
-        self.dir_btn = button("В папке", "", lambda: self.show_in_folder(self.current))
-        self.new_btn = button("Новая ссылка", "", self.go_home)
-        for item in (self.open_btn, self.dir_btn, self.new_btn):
-            row.addWidget(item)
-        row.addStretch()
-        box.addWidget(after)
+        self.fail_text.setAlignment(Qt.AlignCenter)
+        box.addWidget(self.fail_text)
+        dock = Capsule()
+        self.act = ActButton()
+        self.act.setFixedSize(270 if url else 224, 44)
+        self.act.clicked.connect(self.act_clicked)
+        dock.add(self.act)
+        self.cut_btn = None
+        if url and self.trim:
+            self.cut_btn = IconButton("scissors", "Вырезать фрагмент", 44)
+            self.cut_btn.setCheckable(True)
+            self.cut_btn.toggled.connect(
+                lambda on: self.trim.choice.select("cut" if on else "all"))
+            dock.add(self.cut_btn)
+        self.open_btn = IconButton("open", "Открыть", 44)
+        self.open_btn.clicked.connect(lambda: self.open_file(self.current))
+        self.dir_btn = IconButton("folder", "Показать в папке", 44)
+        self.dir_btn.clicked.connect(lambda: self.show_in_folder(self.current))
+        self.new_btn = IconButton("back", "Новая ссылка", 44)
+        self.new_btn.clicked.connect(self.go_home)
+        dock.add(self.open_btn, self.dir_btn)
+        if url:
+            copy = IconButton("chain", "Скопировать ссылку", 44)
+            copy.clicked.connect(
+                lambda: (QApplication.clipboard().setText(url), copy.flash()))
+            dock.add(copy)
+            dock.divider()
+            folder = IconButton("folder", "Папка загрузок", 44)
+            folder.clicked.connect(self.open_folder)
+            gear = IconButton("gear", "Настройки", 44)
+            gear.clicked.connect(self.toggle_settings)
+            dock.add(folder, gear)
+        dock.add(self.new_btn)
+        box.addWidget(dock, 0, Qt.AlignHCenter)
 
     def add_receipt(self, box, head):
         """Всё под переключателем уезжает в «тело»: после загрузки его сменяет «Квитанция»."""
@@ -1555,6 +1613,9 @@ class Window(QWidget):
         self.receipt.squeeze.connect(lambda: self.squeeze_files(self.current))
         self.receipt.new.connect(self.go_home)
         self.receipt.other.connect(self.other_choice)
+        self.receipt.send.connect(
+            lambda: self.current and self.open_radar([f for f in self.current.files
+                                                      if os.path.isfile(f)]))
         self.receipt.guessed.connect(self.receipt.estimate)
         receipt, poster = self.receipt, self.poster
         poster.glowed.connect(lambda: receipt.isVisible() and receipt.set_thumb(poster.pix))
@@ -1646,29 +1707,26 @@ class Window(QWidget):
                 break
 
     def build_playlist(self, panel):
-        """«Колода»: слева обложки, качество и кнопка, справа ролики."""
+        """Сверху обложки и название, посередине сетка роликов, внизу качество и капсула."""
         info = self.info
-        columns = QHBoxLayout(panel)
-        columns.setContentsMargins(30, 7, 12, 8)
-        columns.setSpacing(18)
-        left = QWidget()
-        left.setFixedWidth(300)
-        side = QVBoxLayout(left)
-        side.setContentsMargins(0, 7, 0, 0)
-        side.setSpacing(8)
+        page = QVBoxLayout(panel)
+        page.setContentsMargins(24, 14, 24, 10)
+        page.setSpacing(8)
         top = QHBoxLayout()
-        close = IconButton("back", "Новая ссылка")
+        close = IconButton("back", "Новая ссылка", filled=True)
         close.clicked.connect(self.go_home)
         self.back_btn = close
-        copy = IconButton("link", "Скопировать ссылку")
-        copy.clicked.connect(lambda: (QApplication.clipboard().setText(info["url"]), copy.flash()))
         top.addWidget(close)
-        top.addWidget(copy)
-        top.addStretch()
-        side.addLayout(top)
+        top.addSpacing(72)
+        self.mode_row = ModeRow([("video", "Видео", "Видео"), ("audio", "Звук", "Только звук")],
+                                self.choose)
+        self.tiles = self.mode_row.buttons
+        top.addWidget(self.mode_row, 1)
+        top.addSpacing(112)
+        page.addLayout(top)
 
-        self.pictures, self.tiles, self.picked = [], {}, {"video": 0, "audio": 0}
-        self.size_label = self.trim = None
+        self.pictures, self.picked = [], {"video": 0, "audio": 0}
+        self.size_label = self.trim = self.rate = None
         self.choices = {"video": [(k, n, "") for k, n in VIDEO],
                         "audio": [(k, n, "") for k, n in AUDIO]}
         self.action, self.weight = None, None
@@ -1678,45 +1736,44 @@ class Window(QWidget):
         deck.behind = self.videos.live()[1:4]
         panel.poster = deck
         deck.glowed.connect(panel.update)
-        side.addWidget(deck, 10)
-        side.addWidget(Title(info["title"]))
-        self.meta = label("", "muted")
-        side.addWidget(self.meta)
-        self.mode_row = ModeRow([("video", "Видео", "Видео"), ("audio", "Звук", "Только звук")],
-                                self.choose)
-        self.tiles = self.mode_row.buttons
-        side.addWidget(self.mode_row)
-        self.rate = None
-        self.gauge = Flask()
-        self.gauge.changed.connect(self.level_picked)
-        side.addWidget(self.gauge, 0, Qt.AlignHCenter)
-        side.addStretch(1)
-        self.add_actions(side)
-        columns.addWidget(left)
 
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 48, 0, 0)
-        right.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        head.addWidget(deck)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addStretch()
+        words.addWidget(Elided(info["title"], "title"))
+        self.meta = label("", "muted")
+        words.addWidget(self.meta)
+        words.addStretch()
+        head.addLayout(words, 1)
+        page.addLayout(head)
         self.tabs = None
         if channel:
             self.tabs = Segmented(engine.CHANNEL_TABS, channel["tab"], width=96, height=34,
                                   track=True)
             self.tabs.changed.connect(self.open_tab)
-            right.addWidget(self.tabs, 0, Qt.AlignHCenter)
-        head = QHBoxLayout()
-        head.setContentsMargins(14, 0, 14, 0)
+            page.addWidget(self.tabs, 0, Qt.AlignHCenter)
+        line = QHBoxLayout()
+        line.setContentsMargins(4, 0, 0, 0)
         self.count = label("", "muted")
-        head.addWidget(self.count)
-        head.addStretch()
+        line.addWidget(self.count)
+        line.addStretch()
         self.all_btn = button("", "soft", self.toggle_all)
         self.all_btn.setMinimumWidth(130)
-        head.addWidget(self.all_btn)
-        right.addLayout(head)
+        line.addWidget(self.all_btn)
+        page.addLayout(line)
         self.lists = QStackedWidget()
         self.lists.addWidget(self.videos)
         self.tab_lists = {channel["tab"]: (info, self.videos)} if channel else {}
-        right.addWidget(self.lists, 1)
-        columns.addLayout(right, 1)
+        page.addWidget(self.lists, 1)
+        self.gauge = Choice()
+        self.gauge.title, self.gauge.most = "Качество", 92.0
+        self.gauge.changed.connect(self.level_picked)
+        self.gauge.reveal(True)
+        page.addWidget(self.gauge)
+        self.add_actions(page, info["url"])
 
         # открыт тот же плейлист, что уже качается: показываем его настройки
         running = self.running_list()
@@ -1736,7 +1793,7 @@ class Window(QWidget):
                 self.picked[name] = keys.index(wanted)
                 action = name if running else action
         self.choose(action)
-        columns.activate()
+        page.activate()
         self.present(panel, [(deck, info.get("thumb"))])
 
     def video_list(self, info):
@@ -1853,9 +1910,10 @@ class Window(QWidget):
     def add_sections(self, box, profile):
         """Разделы профиля: публикации, хайлайты (или истории), аватар."""
         options = [tuple(s) for s in profile["sections"]]
-        self.segment = Segmented(options, profile["section"], width=108, height=36, track=True)
-        self.segment.changed.connect(self.open_section)
-        box.addWidget(self.segment, 0, Qt.AlignHCenter)
+        self.segment = row = ModeRow([(key, name, name) for key, name in options],
+                                     lambda key: (row.select(key), self.open_section(key)))
+        row.select(profile["section"])
+        box.addWidget(row)
 
     def fill_section(self, info):
         """Заполняет середину правой колонки и возвращает, какие превью загрузить."""
@@ -2009,22 +2067,22 @@ class Window(QWidget):
             return
         aspect = self.poster.aspect
         profile = (self.info or {}).get("profile") or {}
+        width = max(280, min(int(self.width() * .4), 400))
+        room = max(150, self.height() - 330)
         if profile.get("section") == "avatar":
-            side = max(310, min(int(self.width() * .4), self.width() - 450, 460))
-            width, height = side, min(side, self.height() - 200)
+            height = min(width, room)
         elif aspect and aspect > WIDE:
-            width = max(310, min(int(self.width() * .46), self.width() - 450, 460))
-            height = max(150, min(round(width / aspect), self.height() - 200))
-        else:  # обычный высокий кадр на всю колонку
-            self.left.setFixedWidth(310)
-            self.poster.setMinimumHeight(200)
+            height = max(150, min(round(width / aspect), room))
+        else:  # высокий кадр на всю высоту колонки
+            self.left.setFixedWidth(width)
+            self.poster.setMinimumHeight(150)
             self.poster.setMaximumHeight(16777215)
             for index, stretch in ((0, 0), (1, 1000), (self.side.count() - 1, 0)):
                 self.side.setStretch(index, stretch)
             return
         self.left.setFixedWidth(width)
         self.poster.setFixedHeight(height)
-        for index, stretch in ((0, 1), (1, 0), (self.side.count() - 1, 1)):
+        for index, stretch in ((0, 0), (1, 0), (self.side.count() - 1, 1)):
             self.side.setStretch(index, stretch)
 
     def level_picked(self, index):
@@ -2226,14 +2284,18 @@ class Window(QWidget):
                 if self.rate.names != names or self.rate.index != spot or not self.rate.level:
                     self.rate.set_levels(names, spot)
                 self.rate.update()
-            small = self.width() < 880
-            self.gauge.compact = self.rate.compact = small and bool(names)
-            if self.rate.shown == 1:
-                self.rate.setFixedWidth(146 if self.rate.compact else self.rate.WIDE)
+            self.rate.title = "Битрейт" if action == "audio" else "Формат"
+            if action == "video" and names:
+                self.rate.notes = notes
+            elif names:
+                self.rate.notes = [{"V0": "переменный", "Авто": "без пережатия"}.get(n, "кбит/с")
+                                   for n in names]
             self.rate.reveal(bool(names))
-            self.gauge.setFixedWidth((190 if small else 264) if names else 310)
         if self.trim:
-            self.trim.setVisible(action in ("video", "audio"))
+            cutting = action in ("video", "audio")
+            self.trim.setVisible(cutting and self.trim.on())
+            self.cut_btn.setVisible(cutting)
+            self.cut_btn.setChecked(self.trim.on())
         share = self.trim.share() if self.trim and action == "video" else 1.0
         if self.gauge and action in self.choices:
             if action == "video" and not self.videos:  # фрагмент весит свою долю ролика
@@ -2243,12 +2305,14 @@ class Window(QWidget):
             names = [c[1] for c in self.choices[action]]
             if self.gauge.names != names or self.gauge.index != index or not self.gauge.level:
                 self.gauge.set_levels(names, index, [c[2] for c in self.choices[action]])
-            # у звука вес виден только крупно: рядом с колбой вторая
-            beside = self.rate and action == "audio"
-            # в узком окне рядом с форматом веса не помещаются: крупный вес есть снизу
-            tight = self.rate and action == "video" and self.gauge.compact
-            self.gauge.sizes = [] if beside or tight else [c[2] for c in self.choices[action]]
-            self.gauge.notes = [AUDIO_NOTES[c[0]] for c in self.choices[action]] if beside else []
+            if isinstance(self.gauge, Levels):
+                self.gauge.sizes = [c[2] for c in self.choices[action]]
+                self.gauge.notes = ([AUDIO_NOTES[c[0]] for c in self.choices[action]]
+                                    if action == "audio" else [])
+                self.gauge.ranks = ([AUDIO_RANKS.get(c[0], 2) for c in self.choices[action]]
+                                    if action == "audio" else [])
+            if self.videos:  # под названием полосы: сколько примерно весит выбранное
+                self.gauge.notes = [c[2] for c in self.choices[action]]
             self.gauge.update()
             if self.weight:
                 size = self.choices[action][index][2]
@@ -2262,8 +2326,14 @@ class Window(QWidget):
                 if action == "thumb":
                     note = ["открывается везде", "без потерь при сохранении", "лёгкий файл",
                             "как отдаёт сайт, без пережатия"][index]
-                self.weight.setText(big_size(size) if size else note or "вес неизвестен")
-                restyle(self.weight, "weight" if size else "muted")
+                head = {"video": "Видео", "audio": "Звук", "thumb": "Обложка"}[action]
+                tail = size or note or "вес неизвестен"
+                cut = self.cut_now()
+                if cut:
+                    tail = f"фрагмент {clock(cut[1] - cut[0])} · {tail}"
+                self.weight.setText(
+                    f"<b>{head} {self.choices[action][index][1]}</b>"
+                    f"<span style='color:{T['mu']}'> · {tail}</span>")
         if action == "photos":
             self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
                                  else "Выбрать все")
@@ -2422,15 +2492,8 @@ class Window(QWidget):
         scene.leave.connect(lambda: self.scene_leaves(scene))
         scene.destroyed.connect(lambda: self.scene_gone(scene))
         self.scene = scene
-        back = self.back_btn
-        if back and back.parentWidget() is not self.panel:  # в плейлисте стрелка внутри колонки
-            twin = IconButton("back", "Новая ссылка")
-            twin.setParent(scene)
-            twin.clicked.connect(self.go_home)
-            twin.move(back.mapTo(self.panel, QPoint()))
-            twin.show()
-        elif back:
-            back.raise_()
+        if self.back_btn:
+            self.back_btn.raise_()
 
     def scene_leaves(self, scene):
         if self.scene is not scene:
@@ -2438,7 +2501,7 @@ class Window(QWidget):
         self.sync()
         self.land_scene(scene)
         scene.raise_()
-        if self.back_btn and self.back_btn.parentWidget() is self.panel:
+        if self.back_btn:
             self.back_btn.raise_()
 
     def scene_gone(self, scene):
@@ -2592,6 +2655,8 @@ class Window(QWidget):
     def escape(self):
         if self.after.escape():
             return
+        if not self.radar.isHidden():
+            return self.radar.tuck()
         if not self.phone_page.isHidden():
             return self.phone_page.tuck()
         if self.logout_veil:
@@ -2833,6 +2898,7 @@ class Window(QWidget):
         self.close_drawer()
         self.sheet.set_open(False)
         self.logins.dismiss()
+        self.radar.tuck()
         self.phone_page.tuck()
         if self.state != "home":
             self.go_home()
@@ -2894,6 +2960,7 @@ class Window(QWidget):
 
     def take_handed(self):
         batches, self.handed = self.handed, {}
+        tucked = not self.isVisible()  # жили в трее: после отправки туда и вернёмся
         self.wake()
         self.skip_intro()
         self.close_drawer()
@@ -2901,6 +2968,7 @@ class Window(QWidget):
         self.logins.dismiss()
         phone = batches.pop(shellmenu.PHONE, None)
         if batches:
+            self.radar.tuck()
             self.phone_page.tuck()
         for section, paths in batches.items():
             if self.section_screen(section).state == "work":
@@ -2911,8 +2979,9 @@ class Window(QWidget):
                 self.go_home()
             order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
             self.take_files(section, list(order.values()))
-        if phone:  # «Отправить через Мост»: «Мост» поверх всего
-            self.to_phone(sorted(dict.fromkeys(phone), key=natural))
+        if phone:  # «LOVI Drop» из меню: радар поверх всего
+            self.open_radar(sorted(dict.fromkeys(phone), key=natural), errand=True,
+                            hide_after=tucked and not batches and bool(self.tray))
 
     def wake(self):
         if self.drop:
@@ -3199,12 +3268,24 @@ class Window(QWidget):
             self.error.setText(text)
 
     # --- мост с телефоном -------------------------------------------------
-    def to_phone(self, paths=()):
-        """Открыть «Мост»; paths — что сразу предложить гостю."""
+    def open_radar(self, paths=(), errand=False, hide_after=False):
+        """LOVI Drop: соседние компьютеры и вход для телефона."""
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
         self.logins.dismiss()
+        self.phone_page.tuck()
+        self.radar.open(paths, errand, hide_after)
+        self.raise_chrome()
+        self.radar.raise_()
+
+    def to_phone(self, paths=()):
+        """Мост с телефоном; paths — что сразу предложить гостю."""
+        self.skip_intro()
+        self.close_drawer()
+        self.sheet.set_open(False)
+        self.logins.dismiss()
+        self.radar.tuck()
         folder = os.path.join(self.settings["folder"], "С телефона")
         self.phone_page.setGeometry(self.rect())
         self.phone_page.start(folder, [str(p) for p in paths])
@@ -3214,13 +3295,14 @@ class Window(QWidget):
         self.setFocus()
 
     def phone_arrived(self, name):
-        text = f"Прилетел файл по «Мосту»: {name}"
+        text = f"Прилетел файл по LOVI Drop: {name}"
         if self.tray and (not self.isVisible() or self.gate):
             self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
         else:
             self.notice(text)
 
     def from_phone(self, paths, where):
+        self.radar.tuck()
         self.phone_page.tuck()
         if self.state != "home":
             self.go_home()
@@ -3256,9 +3338,8 @@ class Window(QWidget):
             prober.warm()
 
     def open_start(self):
-        """Стартовый экран программы — чат LOVI AI; под заставкой он уже на месте."""
+        """Стартовый экран программы — папки и поле; под заставкой он уже на месте."""
         self.set_section(TOOLS)
-        self.tools.open("llm", start=True)
 
     def play_intro(self):
         self.home_shown = 0.0
@@ -3378,15 +3459,13 @@ class Window(QWidget):
         self.skip_intro()
         gate.hold()
         self.set_section(TOOLS)
-        self.tools.open("llm", start=True)
-        self.sync_switch()
+        self.tools.home()
         self.raise_chrome()
 
         def take_off():
             if self.gate is gate:
-                page = self.chat_page()
-                spots = [s for s in page.findChildren(Swarm) if s.isVisible()] if page else []
-                gate.fly(spots[0] if spots else None, landed)
+                sphere = self.tools.sphere
+                gate.fly(sphere if sphere.isVisible() else None, landed)
 
         QTimer.singleShot(450, take_off)  # чату и окну нужно встать на место
 
@@ -3418,7 +3497,7 @@ class Window(QWidget):
     def raise_chrome(self):
         for widget in (self.edge, self.caption, self.gear_btn, self.phone_btn, self.login_pill,
                        self.catcher,
-                       self.switch, self.update_line):
+                       self.update_line):
             widget.raise_()
         if self.peek:
             self.peek.raise_()
@@ -3426,6 +3505,10 @@ class Window(QWidget):
             self.drawer.raise_()
         if not self.phone_page.isHidden():
             self.phone_page.raise_()
+        if not self.radar.isHidden():
+            self.radar.raise_()
+        if self.radar.card and self.radar.card.done:
+            self.radar.card.raise_()
             self.caption.raise_()
         sheet = getattr(self, "sheet", None)
         if sheet is not None and sheet.opened:  # у настроек своя шапка: сверху только окно
@@ -3496,10 +3579,7 @@ class Window(QWidget):
         self.id_page = AccountPage()
         self.id_page.sign_in.connect(lambda: self.show_gate("login"))
         self.id_page.left.connect(self.account_left)
-        self.id_page.open_memory.connect(self.open_ai_memory)
         self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
-        self.id_page.live_memory = lambda: getattr(getattr(getattr(self.llm_page(), "persona", None),
-                                                           "memory", None), "save", None) and self.llm_page().persona.memory
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
         page.addWidget(self.id_page)
 
@@ -3629,14 +3709,6 @@ class Window(QWidget):
         sheet.set_status("AI Модели", self.models_page.status)
         sheet.set_status("Система", lambda: "v" + __version__)
         sheet.resize(self.size())
-
-    def open_ai_memory(self):
-        """Из LOVI ID: закрыть настройки и показать «Память» в LOVI AI."""
-        self.sheet.set_open(False)
-        self.open_target("llm")
-        page = self.llm_page()
-        if page is not None and getattr(page, "persona", None) is not None:
-            page.persona.show_memory()
 
     # --- настройки: папки и модели ----------------------------------------
     def llm_folder(self):
@@ -3871,6 +3943,7 @@ class Window(QWidget):
         self.sync_file_icons()
         self.converter.recolor()
         self.compressor.recolor()
+        self.radar.arrange()
         if self.browser and self.browser.isVisible():
             self.browser.open()
         if self.editor:
@@ -4158,6 +4231,10 @@ class Window(QWidget):
         if self.gate:  # пока условия не приняты, файлы не берём
             return
         data = event.mimeData()
+        if not self.radar.isHidden():
+            if local_files(data):
+                event.acceptProposedAction()
+            return
         if not self.phone_page.isHidden():  # на мосту брошенные файлы едут на телефон
             carried = local_files(data)
             if carried:
@@ -4192,6 +4269,9 @@ class Window(QWidget):
         return page if page and page.key == "llm" and page.isVisible() else None
 
     def dragMoveEvent(self, event):
+        if not self.radar.isHidden():
+            self.radar.drag_at(event.position())
+            return event.acceptProposedAction()
         chat = self.chat_page()
         if chat:
             chat.drop_fx.move_to(chat.mapFrom(self, event.position().toPoint()))
@@ -4206,6 +4286,7 @@ class Window(QWidget):
         if self.chat_page():
             self.chat_page().drop_fx.leave()
         self.phone_page.drag_leave()
+        self.radar.drag_at(None)
         self.portal.close_()
         self.island.set_hunt(False)
 
@@ -4213,6 +4294,9 @@ class Window(QWidget):
         data = event.mimeData()
         self.hot = False
         files = local_files(data)
+        if not self.radar.isHidden():
+            self.radar.dropped(event.position(), files)
+            return event.acceptProposedAction()
         if not self.phone_page.isHidden():
             self.phone_page.dropped(event.position())
             self.phone_page.add(files)
@@ -4280,6 +4364,7 @@ class Window(QWidget):
         if self.torrents:
             self.torrents.stop()
         self.phone_page.shut()
+        self.radar.shutdown()
         self.tools.shutdown()
         if self.editor:
             self.editor.shutdown()
@@ -4332,6 +4417,18 @@ def local_files(data):
     if urls and all(u.isLocalFile() for u in urls):
         return [u.toLocalFile() for u in urls]
     return []
+
+
+def pasted_picture(mime):
+    """Картинка из буфера (скриншот) как файл — чтобы открытый инструмент мог её взять."""
+    if not mime.hasImage() or mime.hasText():
+        return []
+    image = QImage(mime.imageData())
+    if image.isNull():
+        return []
+    path = os.path.join(tempfile.mkdtemp(prefix="lovi-paste-"),
+                        f"вставка-{time.strftime('%Y%m%d-%H%M%S')}.png")
+    return [path] if image.save(path, "PNG") else []
 
 
 def round_path(cx, cy, w, h, k):

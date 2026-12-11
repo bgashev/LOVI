@@ -108,7 +108,7 @@ for tag, size in (("big", (936, 640)), ("small", (720, 620))):
     wait(1500)
     assert w.selection()[0] == "144.mkv" and w.act.text() == "Скачать видео · MKV"
     assert w.rate.isVisible() and w.rate.names == ["MP4", "MKV", "WEBM", "MOV"]
-    assert w.gauge.geometry().right() < w.rate.geometry().left(), "колбы не налезают"
+    assert w.gauge.geometry().bottom() < w.rate.geometry().top(), "список не налезает на полосу"
     if shots:
         w.grab().save(os.path.join(shots, f"{tag}-video.png"))
     w.level_picked(0)

@@ -299,6 +299,9 @@ class Viewer(ViewerWindow):
         self.filter.changed.connect(lambda _: self.refresh())
         row.addWidget(self.filter)
         row.addStretch()
+        if self.host is not None and getattr(self.host, "after", None) is not None:
+            row.addWidget(self.host.after.dock(self))  # «что сделать после загрузки»
+            row.addSpacing(8)
         for icon, title, keys, slot in (("play", "Продолжить", "", self.resume),
                                         ("pause", "Пауза", "Пробел", self.pause),
                                         ("delete", "Убрать", "Del", self.remove),

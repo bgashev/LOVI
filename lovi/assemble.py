@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import comet
 from .mosaic import (H, MID, W, Eased, around, blurred, box, clamp, clock, color, ease,
-                     frac, glow, layer, mix, noise, out, shape, smooth, text, tile, track, weight)
+                     frac, glow, layer, mix, shape, smooth, text, track, weight)
 from .parts import font
 from .widgets import T, WINDOW, button, window_shape
 
@@ -17,8 +17,6 @@ WARM = 1.0    # секунд меряем скорость, прежде чем 
 LONG = 3.0    # сцена нужна, только если качать ещё дольше
 SINGLE = (168, 170, 600, 338, 24)
 LIST = (198, 168, 540, 304, 24)
-CELL = 37.5   # сторона клетки: кадр 600×338 даёт сетку 16×9
-FLY = .085    # доля хода, за которую клетка долетает
 SITES = {"YouTube": "#ff4343", "VK": "#3d8bff", "Instagram": "#c64bd6", "TikTok": "#25d0c8",
          "Pinterest": "#e0404f", "X": "#9aa4b0", "Facebook": "#4a7cff", "Threads": "#b9b2a8",
          "Reddit": "#ff6a2a", "Vimeo": "#2fb9e8", "SoundCloud": "#ff8a1f", "Telegram": "#2fa5e0"}
@@ -65,16 +63,18 @@ def fitted(pix, width, height, ink):
     return image
 
 
-def dimmed(image):
-    """Приглушённая подложка: размытая, почти бесцветная и тёмная."""
-    small = image.scaledToWidth(36, Qt.SmoothTransformation)
+def frosted(image):
+    """Матовое стекло поверх обложки: размыто, почти бесцветно и подсвечено."""
+    small = image.scaledToWidth(28, Qt.SmoothTransformation)
     soft = small.scaled(image.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     grey = soft.convertToFormat(QImage.Format_Grayscale8)
     p = QPainter(soft)
-    p.setOpacity(.45)
+    p.setOpacity(.8)
     p.drawImage(0, 0, grey)
     p.setOpacity(1)
-    p.fillRect(soft.rect(), QColor(0, 0, 0, 115))
+    veil = QColor("#FFFFFF") if QColor(T["bg"]).lightness() > 128 else QColor("#000000")
+    veil.setAlpha(95)
+    p.fillRect(soft.rect(), veil)
     p.end()
     return soft
 
@@ -250,7 +250,7 @@ class Scene(QWidget):
         key = (pix.cacheKey() if pix is not None else 0, wide, high)
         if self.cache.get("key") != key:
             sharp = fitted(pix, wide, high, self.ink)
-            self.cache.update(key=key, pair=(sharp, dimmed(sharp)))
+            self.cache.update(key=key, pair=(sharp, frosted(sharp)))
         return self.cache["pair"]
 
     # --- рисование ---------------------------------------------------------------
@@ -321,60 +321,26 @@ class Scene(QWidget):
         show = self.eased.show
         x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
         glow(p, MID, y + h / 2, 470, self.tone(show), .17)
-        self.mosaic(p, x, y, w, h, show, ratio)
-        if self.t > .5 and show < .96:  # пыль из клеток тянется слева
-            for i in range(26):
-                u = frac(self.flow * (.22 + noise(i) * .2) + noise(i + 3))
-                tile(p, mix(20, x + 20, u), y + h * noise(i + 6) + math.sin(u * 5 + i) * 18,
-                     4 + noise(i) * 8, color(self.ink, math.sin(u * math.pi) * .55), u * 5 + i)
-        box(p, x, y, w, h, 24, None, color(self.tone(show), .75), 2)
+        self.glass(p, x, y, w, h, show, ratio)
         self.chip(p, x + 14, y + 14)
         self.pill(p, x + w, y + h)
         self.head(p)
         if len(self.items) > 1:
             self.queue(p, ratio)
 
-    def mosaic(self, p, x, y, w, h, show, ratio):
-        sharp, dim = self.pictures(QRectF(x, y, w, h), ratio)
-        cols, rows = max(round(w / CELL), 4), max(round(h / CELL), 3)
-        tw, th = w / cols, h / rows
-        sw, sh = sharp.width() / cols, sharp.height() / rows
-        flying = []
+    def glass(self, p, x, y, w, h, show, ratio):
+        """Матовое стекло отъезжает вправо и открывает картинку в цвете."""
+        sharp, soft = self.pictures(QRectF(x, y, w, h), ratio)
+        edge = x + w * clamp(show)
         p.save()
         p.setClipPath(shape(x, y, w, h, 24), Qt.IntersectClip)
-        p.drawImage(QRectF(x, y, w, h), dim)
-        for r in range(rows):
-            for q in range(cols):
-                i = r * cols + q
-                at = (q / cols * .62 + noise(i + 2) * .38) * (1 - FLY)
-                landed = clamp((show - at) / FLY)
-                if landed >= 1:
-                    p.drawImage(QRectF(x + q * tw, y + r * th, tw + .6, th + .6), sharp,
-                                QRectF(q * sw, r * sh, sw, sh))
-                    flash = clamp(1 - (show - at - FLY) / .05)
-                    if flash > 0 and show < 1:
-                        p.fillRect(QRectF(x + q * tw, y + r * th, tw, th), color("ac", flash * .32))
-                elif landed > 0:
-                    flying.append((q, r, i, landed))
+        p.drawImage(QRectF(x, y, w, h), sharp)
+        if show < 1:
+            k = soft.width() / w
+            p.drawImage(QRectF(edge, y, x + w - edge, h), soft,
+                        QRectF((edge - x) * k, 0, (x + w - edge) * k, soft.height()))
+            p.fillRect(QRectF(edge, y, 2, h), QColor(255, 255, 255, 190))
         p.restore()
-        for q, r, i, landed in flying:
-            e = out(landed)
-            tx, ty = x + q * tw + tw / 2, y + r * th + th / 2
-            sx, sy = x - 90 - noise(i) * 60, ty + (noise(i + 5) - .5) * 330
-            px = mix(sx, tx, e)
-            py = mix(sy, ty, e) - math.sin(e * math.pi) * (noise(i + 8) - .5) * 90
-            size = mix(10, tw + .5, e)
-            p.save()
-            p.translate(px, py)
-            p.rotate(math.degrees((1 - e) * (noise(i + 4) - .5) * 5))
-            p.setOpacity(min(landed * 4, 1))
-            box(p, -size / 2, -size / 2, size, size, size * .28 * (1 - e), self.tone(e))
-            piece = smooth((e - .6) / .4)
-            if piece > 0:
-                p.setOpacity(piece)
-                p.drawImage(QRectF(-size / 2, -size / 2, size, size), sharp,
-                            QRectF(q * sw, r * sh, sw, sh))
-            p.restore()
 
     def chip(self, p, x, y):
         wide = QFontMetricsF(font(12, True)).horizontalAdvance(self.site) + 34

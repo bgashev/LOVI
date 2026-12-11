@@ -101,7 +101,7 @@ def local_models(folder):
     roles = {"image": "Картинки", "video": "Видео", "voice": "Озвучка", "music": "Музыка"}
     found += [(m["key"], m["name"], roles[kind]) for kind, items in media.KINDS.items()
               for m in items]
-    found.append((hear.KEY, "Распознавание речи", "Микрофон и «Созвон»"))
+    found.append((hear.KEY, "Распознавание речи", "Микрофон и диктовка"))
     return [(key, name, role, folder_size(shelf.place(key)))
             for key, name, role in found if shelf.path(key)]
 

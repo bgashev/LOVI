@@ -149,6 +149,18 @@ def icon_path(name) -> QPainterPath:
         p.cubicTo(5.5, 10, 9.5, 7, 12, 3)
         line((9, 14.5), (12, 17.5), (15, 14.5))
         line((12, 11), (12, 17))
+    elif name == "scissors":
+        p.addEllipse(QPointF(6, 7), 2.6, 2.6)
+        p.addEllipse(QPointF(6, 17), 2.6, 2.6)
+        line((8.2, 8.5), (20, 17))
+        line((8.2, 15.5), (20, 7))
+    elif name == "chain":
+        p.addRoundedRect(QRectF(2.5, 8.5, 11, 7), 3.5, 3.5)
+        p.addRoundedRect(QRectF(10.5, 8.5, 11, 7), 3.5, 3.5)
+    elif name == "open":
+        line((13, 5), (5, 5), (5, 19), (19, 19), (19, 11))
+        line((14, 4), (20, 4), (20, 10))
+        line((20, 4), (11, 13))
     elif name == "close":
         line((6.5, 6.5), (17.5, 17.5))
         line((17.5, 6.5), (6.5, 17.5))
@@ -354,27 +366,14 @@ class ModeButton(QAbstractButton):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         if self.hasFocus():
-            p.setPen(QPen(QColor(T["fg" if self.heat > .5 else "ac"]), 1.5))
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 19, 19)
-        a, b = QColor(T["fg" if self.underMouse() else "mu"]), QColor(T["on"])
+        a, b = QColor(T["fg" if self.underMouse() else "mu"]), QColor(T["bg"])
         ink = QColor.fromRgbF(*(x + (y - x) * self.heat
                                 for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])))
-        face = font(14)
-        wide = QFontMetricsF(face).horizontalAdvance(self.text())
-        icon = self.width() >= wide + 36  # в узком ряду остаётся только подпись
-        left = (self.width() - 18 - 7 - wide) / 2 if icon else (self.width() - wide) / 2 - 25
-        p.setFont(face)
+        p.setFont(font(13))
         p.setPen(ink)
-        p.drawText(QRectF(left + 25, 0, wide + 2, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.text())
-        if not icon:
-            return
-        grow = 1 + .18 * math.sin(math.pi * self.heat)
-        p.translate(left + 9, self.height() / 2)
-        p.scale(18 / 24 * grow, 18 / 24 * grow)
-        p.translate(-12, -12)
-        p.setPen(QPen(ink, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(icon_path(self.name))
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text())
 
 
 class ModeRow(QWidget):
@@ -400,6 +399,9 @@ class ModeRow(QWidget):
         for i, item in enumerate(self.buttons.values()):
             item.setFixedWidth(cell)
             item.move(left + cell * i, 4)
+
+    def key(self):
+        return self.current
 
     def select(self, key):
         for name, item in self.buttons.items():
@@ -440,10 +442,12 @@ class ModeRow(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
         spots = [item.geometry() for item in self.buttons.values()]
         track = QRectF(spots[0].united(spots[-1])).adjusted(-4, -4, 4, 4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(29, 20, 10, 12))
+        p.drawRoundedRect(track.translated(0, 3), track.height() / 2, track.height() / 2)
+        p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         if self.current is None:
             return
@@ -452,7 +456,7 @@ class ModeRow(QWidget):
         thin = min(10.0, (high - low) * 14)  # растянутая капля становится тоньше
         blob = QRectF(spots[0].x() + step * low, 4 + thin / 2,
                       step * (high - low) + step, ModeButton.HEIGHT - thin)
-        p.setBrush(QColor(T["ac"]))
+        p.setBrush(QColor(T["fg"]))
         p.drawRoundedRect(blob, blob.height() / 2, blob.height() / 2)
 
 

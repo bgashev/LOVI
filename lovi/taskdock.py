@@ -76,15 +76,11 @@ def collect(host):
         return run
 
     for key, tool in list(host.tools.pages.items()):
-        works = [(tool.work, "")]
-        if getattr(tool, "job", None) is not None and hasattr(tool, "reply"):
-            works.append((tool.reply, "gen"))
-        for work, mark in works:
+        for work, mark in ((tool.work, ""),):
             if not work.running:
                 continue
-            name = {"image": "Рисую картинку", "video": "Делаю видео",
-                    "voice": "Озвучиваю"}[tool.job["kind"]] if mark else tool.title.split(" · ")[0]
-            if key == "llm" and not mark:
+            name = tool.title.split(" · ")[0]
+            if key == "llm":
                 name = "Скачиваю модель"
             job = Job((key, mark), name, key, work.share, getattr(work, "caption", ""),
                       work.cancel, open_tool(key), lambda work=work: work.outcome)

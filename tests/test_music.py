@@ -4,7 +4,6 @@ import unittest
 from pathlib import Path
 
 from lovi.llm import catalog, guides, hear, media
-from lovi.llm.page import intent
 from lovi.toolwork import Failed
 
 FILES = {"ace-step-1.5-turbo-bf16.gguf": "/m/a.gguf", "heartmula-q8_0.gguf": "/m/h.gguf"}
@@ -60,11 +59,6 @@ class Music(unittest.TestCase):
             self.assertEqual(media.make_music(Store(), "acestep", "jazz", 30, out,
                                               lambda *_: None, lambda: False,
                                               popen=Process, binary="cli"), out)
-
-    def test_asks(self):
-        self.assertEqual(intent("Сгенерируй музыку для ролика, джаз"),
-                         ("music", "для ролика, джаз"))
-        self.assertEqual(intent("Напиши песню про маму")[0], "text")
 
 
 class Guides(unittest.TestCase):

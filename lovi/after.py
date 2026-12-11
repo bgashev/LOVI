@@ -1,6 +1,6 @@
-"""«Что сделать после»: луна у кнопки, меню действий и отсчёт перед тем, как их выполнить.
+"""«Что сделать после»: луна в шапке, меню действий и отсчёт перед тем, как их выполнить.
 
-Выбор один на загрузки, конвертер и компрессор: действие выполняется, когда закончено всё,
+Выбор один на загрузки, конвертер, компрессор, инструменты и торрент: действие выполняется, когда закончено всё,
 и только один раз. Если всю работу отменили, выбор сбрасывается. Сон, выключение и
 гашение экрана сначала 30 секунд ждут отмены."""
 import math
@@ -12,8 +12,8 @@ import tempfile
 import time
 import wave
 
-from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRectF, Qt, QTimer, QUrl,
-                            Signal)
+from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer,
+                            QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFontMetricsF, QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -137,6 +137,7 @@ class Moon(QAbstractButton):
         super().__init__(parent)
         self.key, self.wide, self.anim = "none", float(HIGH), None
         self.point, self.side = QPoint(), "left"
+        self.compact = False  # тесно: действие показано значком без подписи
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Что сделать после")
         self.setToolTip("Что сделать, когда всё закончится")
@@ -166,7 +167,7 @@ class Moon(QAbstractButton):
         self.fit()
 
     def fit(self):
-        width = max(round(self.wide), HIGH)
+        width = HIGH if self.compact else max(round(self.wide), HIGH)
         x = self.point.x() - (width if self.side == "right" else 0)
         parent = self.parentWidget()
         x = max(8, min(x, parent.width() - width - 8))
@@ -190,14 +191,23 @@ class Moon(QAbstractButton):
         p.setBrush(QColor(T["ac" if armed else "soft"]))
         p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
         color = QColor(T["on" if armed else "fg"])
+        named = armed and self.width() > HIGH
         draw_icon(p, self.key if armed else "sleep",
-                  QPointF(22 if armed else self.width() / 2, self.height() / 2), 20, color)
-        if armed:
+                  QPointF(22 if named else self.width() / 2, self.height() / 2), 20, color)
+        if named:
             p.setClipRect(self.rect().adjusted(0, 0, -8, 0))
             p.setFont(font(13))
             p.setPen(color)
             p.drawText(QRectF(39, 0, 200, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
                        NAMES[self.key])
+
+
+class Docked(Moon):
+    """Та же луна в ряду кнопок другого окна: место ей выделяет раскладка."""
+
+    def fit(self):
+        self.setFixedSize(max(round(self.wide), HIGH), HIGH)
+        self.update()
 
 
 class Menu(QWidget):
@@ -421,10 +431,32 @@ class After(QObject):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
         self.timer.start(120)
+        self.docked = []        # луны в других окнах (торрент)
+        self.leeching = set()   # какие торренты качались
+
+    def dock(self, host):
+        """Луна для отдельного окна: выбор общий с главным."""
+        moon, menu = Docked(host), Menu(host)
+        moon.fit()
+        moon.clicked.connect(lambda: menu.open(
+            QRect(moon.mapTo(host, QPoint()), moon.size()), self.key))
+        menu.picked.connect(self.choose)
+        self.docked.append((moon, menu))
+        return moon
 
     def choose(self, key):
         self.key = key
         self.moon.show_key(key)
+        for moon, _ in self.docked:
+            moon.show_key(key)
+
+    def leeches(self):
+        """Торренты, которые прямо сейчас качаются."""
+        service = getattr(self.window, "torrents", None)
+        if service is None or not service.alive:
+            return []
+        return [i for i in service.items
+                if not (i.finished or i.paused or i.error or i.held)]
 
     # --- ход работы --------------------------------------------------------
     def jobs(self):
@@ -433,11 +465,21 @@ class After(QObject):
         found = [task for task in window.tasks if task.status == "run"]
         found += [screen for screen in (window.converter, window.compressor)
                   if screen.state == "work"]
+        now = self.leeches()
+        if now:  # все торренты вместе — одна работа
+            self.leeching.update(i.key for i in now)
+            found.append(window.torrents)
         return found + window.tools.working()  # и инструменты
 
     def remember(self, job):
         """Работа кончилась: не отмена ли это и куда положен результат."""
         window = self.window
+        if job is getattr(window, "torrents", None):
+            ready = [i for i in job.items if i.key in self.leeching and i.finished]
+            self.leeching = set()
+            if ready:  # паузу и удаление не считаем окончанием
+                self.done, self.folder = True, ready[-1].folder
+            return
         if job is window.converter:
             finished, files = job.state == "done", [p for u in job.stage.units for p in u.outputs]
         elif job is window.compressor:
@@ -468,6 +510,8 @@ class After(QObject):
         elif self.busy:
             self.busy = False
             self.menu.hide()
+            for _, menu in self.docked:
+                menu.hide()
             key, done, self.done = self.key, self.done, False
             self.choose("none")  # выбор одноразовый
             if done and key != "none":
@@ -475,6 +519,8 @@ class After(QObject):
         if self.toast.counting and self.toast.isVisible() and not self.window.isVisible():
             self.toast.stop()  # окно убрали: без видимого отсчёта ничего не делаем
         self.place()
+        for moon, _ in self.docked:
+            moon.setVisible(self.busy and bool(self.leeches()))
 
     # --- выполнение ---------------------------------------------------------
     def fire(self, key):
@@ -514,49 +560,18 @@ class After(QObject):
         return True
 
     # --- где стоит луна --------------------------------------------------------
-    def beside(self, control):
-        window = self.window
-        corner = control.mapTo(window, QPoint(control.width() + 10, control.height() // 2))
-        return corner, "left"
-
     def spot(self):
-        """Точка и сторона для луны на текущем экране; None — прятать."""
+        """Одно постоянное место на всех экранах: в шапке, перед кнопками справа.
+
+        None — прятать: работы нет или всё закрыто настройками и прочими окнами."""
         window = self.window
         if (not self.busy or window.intro or window.sheet.opened or window.drawer.opened
                 or window.about.shown or window.logout_veil):
             return None
-        try:
-            for screen in (window.converter, window.compressor):
-                if screen.isVisible() and screen.state == "work":
-                    button = (screen.stage.cancel_btn if screen is window.converter
-                              else screen.cancel_btn)
-                    return self.beside(button) if button.isVisible() else None
-            page = window.tools.page
-            if window.tools.isVisible() and page is not None and page.work.running:
-                if getattr(page, "full", False):  # в шапке большого инструмента, левее кнопок
-                    nav = page.nav_btn
-                    edge = getattr(page, "head_edge", nav.x())
-                    row = nav.y() + nav.height() // 2  # в один ряд с «Разделами»
-                    return page.mapTo(window, QPoint(int(edge), row)), "right"
-                # на месте кнопки «Другой файл»: пока идёт работа, она спрятана
-                return QPoint(window.width() - 28, 75), "right"
-            if window.peek:
-                return self.beside(window.peek.scene.cancel_btn)
-            task = window.current if window.state == "sheet" else None
-            if task is not None and task.status == "run":
-                scene = window.scene
-                if scene is not None and scene.cancel_btn.isVisible():
-                    return self.beside(scene.cancel_btn)
-                if scene is None and window.act.isVisible():
-                    act = window.act
-                    corner = act.mapTo(window, QPoint(act.width(), act.height()))
-                    return QPoint(corner.x(), min(corner.y() + 28, window.height() - 26)), "right"
-        except (AttributeError, RuntimeError):  # окно действий как раз пересобирается
-            pass
-        smart = window.smart_task is not None and window.smart_task.status == "run"
-        if self.key != "none" or smart:  # в остальных местах луна живёт в шапке
-            return QPoint(window.caption.geometry().right() + 12, 27), "left"
-        return None
+        near = [window.drops, window.phone_btn, window.login_pill,
+                getattr(window, "update_line", None)]
+        edge = min(w.x() for w in near if w is not None and not w.isHidden())
+        return QPoint(edge - 8, 27), "right"
 
     def place(self):
         page = getattr(self.window, "phone_page", None)
@@ -566,6 +581,7 @@ class After(QObject):
             self.moon.hide()
             self.menu.hide()
             return
+        self.moon.compact = self.moon.target() > spot[0].x()
         self.moon.place(*spot)
         if not self.moon.isVisible():
             self.moon.show()

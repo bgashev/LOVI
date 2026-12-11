@@ -4,6 +4,7 @@
 say(доля, подпись) двигает плашку в разговоре. Исходные файлы не меняются."""
 import os
 import re
+import tempfile
 
 from . import qrwords
 from .. import compress as press
@@ -16,21 +17,26 @@ ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cbz",
 ANY = None
 URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 
-# Всё, что есть в программе: по этому модель отвечает на вопросы «а как сделать…»
-ABOUT = """Ты встроен в LOVI Studio и знаешь программу. Если человек просит материал файлом (PDF, Word, Excel, TXT), программа сама сохранит твой ответ в этот формат: не говори, что не умеешь. Её разделы и инструменты:
-Загрузчик (видео, фото, звук по ссылке: YouTube, Instagram, TikTok, Telegram и другие; плейлисты, субтитры, обрезка куска);
-Конвертер (картинки, видео, звук в другие форматы, картинки в PDF); Компрессор (уменьшить вес фото, видео, звука, PDF);
-QR-код (свой стиль); Удалить фон; Фоторедактор (кадр, цвет, зерно, фильтры, стереть объект); Видеоредактор;
-Быстрая обрезка видео; Обрезать звук; Анализ звука (темп, тональность, аккорды, ноты, MIDI); Удалить голос (минус и вокал);
-Запись экрана; Увеличить изображение (×2, ×4, ×8 нейросетью); Растр в вектор (SVG, PDF); LOVI AI (чат, картинки, видео, озвучка, клон голоса);
-LOVI TouchPad (телефон как мышь); LOVI Камера (телефон как вебкамера и микрофон); LOVI Память (что занимает диск);
-Разделить PDF; Соединить PDF; Порядок страниц; просмотрщики LOVI Фото, Плеер, PDF, CDR, Архив, Торрент; Мост (передать файлы с телефона).
-Всё считается на компьютере человека.
-Если не уверен, что функция есть, так и скажи, не выдумывай."""
+# Всё, что есть в программе: по этому модель помогает выбрать инструмент
+ABOUT = """Ты оператор LOVI Studio. Инструменты и когда какой брать:
+Загрузчик — скачать по ссылке видео, звук, фото, субтитры (YouTube, Instagram, TikTok, Telegram и другие), плейлисты, нужный кусок.
+Конвертер — сменить формат картинки, видео, звука; картинки в PDF. Компрессор — уменьшить вес фото, видео, звука, PDF.
+Видеоредактор — монтаж из нескольких кусков. Быстрая обрезка — отрезать начало или конец без монтажа. Запись экрана.
+Обрезать звук. Удалить голос — минусовка и вокал. Анализ звука — темп, тональность, аккорды, MIDI. Ноты для фортепиано в PDF (piano_notes). Метроном. Тюнер. Диктовка везде — голос в любое поле.
+Фоторедактор — кадр, цвет, зерно, фильтры, стереть объект. Удалить фон. Увеличить изображение (×2, ×4, ×8). Растр в вектор (SVG, PDF). QR-код.
+LOVI PDF — читать и править. Разделить PDF. Соединить PDF. Порядок страниц.
+LOVI Drop — передать файлы на соседний компьютер или телефон. LOVI Архив. LOVI Торрент. LOVI TouchPad — телефон как мышь. LOVI Камера — телефон как вебка и микрофон. LOVI Память — что занимает диск.
+Просмотрщики: LOVI Фото, LOVI Плеер, LOVI CDR.
+Нотный редактор ещё не готов.
+
+Правила:
+1. Помогай только с LOVI Studio и с файлами или ссылками человека. На посторонние просьбы (общие вопросы, новости, рецепты, сочинения, код) вежливо откажи одной фразой и предложи, что можешь сделать инструментами.
+2. Спрашивают, чем что-то сделать: назови инструмент и в двух-трёх шагах объясни, как.
+3. Задача из нескольких действий: вызови инструменты по порядку, результат одного идёт в следующий.
+4. Не выдумывай функций и не говори, что сделал, если инструмент не вызывал. Не хватает файла или настройки — спроси."""
 
 IN_CHAT = ("Прямо из чата ты можешь вызывать инструменты. Когда человек просит что-то сделать "
-           "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать. "
-           "Не говори, что сделал, если инструмент не вызывал.")
+           "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать.")
 
 
 class Skill:
@@ -189,6 +195,10 @@ def compress(files, args, say, cancelled, ctx):
     def one(path, part):
         part(0.0, "Читаю файл")
         source = press.load(path, cancelled)
+        if target and source.size <= target:
+            ctx.setdefault("notes", []).append(
+                f"{os.path.basename(path)}: уже легче {target / 1048576:g} МБ, не сжимал.")
+            return path
         k = press.level_for([source], target) if target else level
         result = press.compress(source, k, ctx["folder"], limit=int(target) or None,
                                 progress=lambda v: part(v, "Сжимаю"), cancelled=cancelled)
@@ -339,20 +349,11 @@ def pdf_rotate(files, args, say, cancelled, ctx):
 
 
 def analyze_audio(files, args, say, cancelled, ctx):
-    from .. import voice
-    from ..analysis import beatnet, chordnet, dsp, engine, model
+    from ..analysis import model
+    from . import notesjob
 
     def one(path, part):
-        part(0.0, "Читаю файл")
-        audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
-        try:
-            result = model.prepare(engine.analyze(
-                audio, part, cancelled, grid=beatnet.maker(part, cancelled),
-                chords=chordnet.maker(part, cancelled)))
-        except engine.Cancelled:
-            raise toolwork.Cancelled()
-        except engine.TooShort:
-            raise toolwork.Failed("запись слишком короткая для разбора")
+        _, result = notesjob.analysed(path, _heard(ctx), part, cancelled)
         stem, name = toolwork._stem(path), os.path.basename(path)
         ctx["notes"].append(f"{name}: темп {result['bpm']['val']} BPM, тональность "
                             + ", ".join(dict.fromkeys(model.key_title(p["val"])
@@ -366,6 +367,38 @@ def analyze_audio(files, args, say, cancelled, ctx):
                 file.write(data if isinstance(data, bytes) else data.encode("utf-8"))
             made.append(target)
         return made
+
+    return _each(files, say, one)
+
+
+def _heard(ctx):
+    """Папка сохранённых разборов: общая с «Анализом звука» и карточкой нот."""
+    return ctx.get("analysis_home") or os.path.join(tempfile.gettempdir(), "lovi-analysis")
+
+
+def piano_notes(files, args, say, cancelled, ctx):
+    from ..analysis import scoreview
+    from ..analysis.score import engrave, musicxml
+    from . import notesjob
+    level = int(float(args.get("level") or 4))
+    pick = {"task": "notes", "level": level if level in (1, 2, 3, 4) else 4, "net": "fast",
+            "full": True, "shift": 0, "piano": None}
+
+    def one(path, part):
+        data = notesjob.work(path, _heard(ctx), pick, lambda v, line="": part(v * .95, line),
+                             cancelled)
+        score = data["score"]
+        part(.96, "Раскладываю ноты по листам")
+        title, artist = scoreview.split_name(path)
+        options = engrave.Options(title=title, subtitle=" · ".join(
+            x for x in (artist, dict(notesjob.LEVELS)[pick["level"]]) if x))
+        stem = toolwork._stem(path)
+        sheet = str(convert.free_path(ctx["folder"], f"{stem} — ноты", "pdf"))
+        engrave.pdf(sheet, [(engrave.layout(musicxml.write(score), options), options)])
+        keys = str(convert.free_path(ctx["folder"], f"{stem} — ноты", "mid"))
+        with open(keys, "wb") as file:
+            file.write(notesjob.midi(score))
+        return [sheet, keys]
 
     return _each(files, say, one)
 
@@ -641,7 +674,7 @@ def disk_usage(files, args, say, cancelled, ctx):
 
     result = disk.scan(path, progress, cancelled)
     if result.cancelled:
-        raise Cancelled()
+        raise toolwork.Cancelled()
     kinds = sorted(((disk.NAMES[k], disk.COLORS[k], v[0], v[1])
                     for k, v in result.kinds.items() if v[1]), key=lambda x: -x[2])
     ctx["disk"] = {
@@ -683,9 +716,6 @@ SKILLS = {skill.key: skill for skill in (
            "climb_step": _number("тренажёр: на сколько bpm ускоряться"),
            "climb_bars": _number("тренажёр: через сколько тактов ускоряться"),
            "climb_to": _number("тренажёр: до какого темпа ускоряться")}, need_files=False),
-    Skill("find_skill", "Ищу навыки на GitHub", ANY, None,
-          "Открыть раздел «Навыки» и найти готовые навыки (инструкции для модели) на GitHub по теме",
-          {"query": _text("о чём навык: pdf, дизайн, код, перевод")}, need_files=False),
     Skill("tuner", "Открываю тюнер", ANY, None,
           "Включить тюнер: человек играет или поёт, а он по микрофону показывает ноту, частоту и "
           "насколько она выше или ниже; можно задать инструмент и эталон A4",
@@ -751,6 +781,9 @@ SKILLS = {skill.key: skill for skill in (
           {"degrees": _number("90, 180 или 270"), "pages": _text("какие листы; пусто — все")}),
     Skill("analyze_audio", "Разбираю звук", AUDIO + VIDEO, analyze_audio,
           "Определить темп, тональность и аккорды, сделать MIDI"),
+    Skill("piano_notes", "Пишу ноты", AUDIO + VIDEO, piano_notes,
+          "Фортепианная партия песни: ноты в PDF и MIDI",
+          {"level": _number("1 простой, 2 средний, 3 концертный, 4 по записи")}),
     Skill("make_qr", "Делаю QR-код", ANY, make_qr, "Сделать QR-код из текста или ссылки",
           {"text": _text("что зашить в код"),
            "dots": _text("форма точек", "square", "rounded", "dots", "lines"),
@@ -787,6 +820,83 @@ OPEN = Skill("open_tool", "Открываю", ANY, None,
              "Открыть инструмент LOVI в окне (запись экрана, видеоредактор, тачпад, камера, "
              "память, торрент, фоторедактор и другое, что без человека не сделать)",
              {"tool": _text("какой", *PLACES)}, need_files=False)
+
+
+def _checked(skill, result, last):
+    """Инструмент отчитался — убедиться, что файлы и правда есть."""
+    for path in result:
+        if not os.path.exists(path) or (os.path.isfile(path) and not os.path.getsize(path)):
+            raise toolwork.Failed(f"готовый файл не записался: {os.path.basename(path)}")
+    if not result and (not last or skill.key == "download"):
+        raise toolwork.Failed("инструмент не отдал файл")
+
+
+# после этих шагов исходный файл больше не нужен: есть его новая версия
+REPLACES = ("compress", "trim", "sound", "upscale", "remove_background", "erase_object",
+            "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join")
+LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна песня, а не минусовка
+SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
+
+
+def run_plan(steps, attached, earlier, context, progress, cancelled, made):
+    """Шаги по порядку: результат каждого проверяется и идёт в следующий."""
+    outputs, total = [], len(steps)
+    stages = []        # что отдал каждый шаг, свежие в начале
+    before = {}        # сжатый файл → из чего его сжали
+    for number, (key, args) in enumerate(steps):
+        skill = SKILLS[key]
+        made["title"] = skill.title + (f" · шаг {number + 1} из {total}" if total > 1 else "")
+        if key == "pack":
+            files = inputs(key, (outputs, attached, earlier))
+        elif skill.need_files:
+            pools = [found for kind, found in stages
+                     if not (kind == "remove_voice" and key in LISTENS)]
+            files = inputs(key, (*pools, attached, earlier))
+        else:
+            files = []
+        if key == "convert" and str(args.get("format", "")).upper() in SOUND_FORMATS \
+                and any(p in before for p in files):
+            files = [before.get(p, p) for p in files]
+            context.setdefault("notes", []).append("Звук снял с оригинала, не со сжатой копии: так чище.")
+
+        def say(share, caption="", number=number):
+            progress((number + share) / total, caption)
+
+        try:
+            if skill.need_files and not files:
+                raise toolwork.Failed("для этого шага нет подходящего файла")
+            for attempt in (1, 2):
+                say(0.0, "Пробую ещё раз" if attempt > 1 else "")
+                try:
+                    result = skill.run(files, args, say, cancelled, context)
+                    break
+                except toolwork.Failed:  # сеть моргнула: загрузку стоит повторить
+                    if key != "download" or attempt > 1 or cancelled():
+                        raise
+            if cancelled():
+                raise toolwork.Cancelled()
+            _checked(skill, result, number == total - 1)
+        except toolwork.Failed as problem:
+            if total == 1:
+                raise
+            ready = " Готовое из прошлых шагов лежит в плашке." if outputs else ""
+            raise toolwork.Failed(f"шаг {number + 1} из {total}, «{skill.title.lower()}»: {problem}.{ready}")
+        if key == "compress" and len(result) == len(files):
+            before.update({new: old for old, new in zip(files, result) if new != old})
+        stages.insert(0, (key, result))
+        # заменённое пропадает из итога, а то, из чего сделали новое (звук, ноты), остаётся
+        used = files if key in REPLACES else []
+        outputs = result + [p for p in outputs if p not in used and p not in result]
+        made["files"] = outputs
+        if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
+            made["compare"] = list(context["pairs"][-1])
+        if context.get("disk"):    # карточка «что занимает место»
+            made["disk"] = context["disk"]
+        if context.get("tracks"):   # разделённая песня: окно «Послушать»
+            made["listen"] = list(context["tracks"])
+    if total > 1:
+        made["title"] = " → ".join(SKILLS[key].title for key, _ in steps)
+    return outputs
 
 
 def schemas():
@@ -917,9 +1027,12 @@ def _upscale_args(text):
 
 
 def _link_args(rest):
+    head = re.split(r"\b(?:потом|затем|после|дальше|далее|сожм|анализ|разбор|минус|переведи|конверт|убери|удали)", rest)[0]
     what = "subs" if "субтитр" in rest else \
-        "audio" if re.search(r"(звук|аудио|мп3|mp3|песн|музык)", rest) else \
-        "photos" if re.search(r"(фото|картинк)", rest) else \
+        "audio" if re.search(r"(звук|аудио|мп3|mp3)", head) else \
+        "video" if re.search(r"(клип|видео|ролик)", head) else \
+        "audio" if re.search(r"(песн|музык)", head) else \
+        "photos" if re.search(r"(фото|картинк)", head) else \
         "cover" if re.search(r"обложк|превью", rest) else "video"
     args = {"what": what}
     height = re.search(r"\b(2160|1440|1080|720|480|360)p?\b", rest)
@@ -1064,12 +1177,14 @@ RULES = (
      lambda t: {"degrees": int(m[1])} if (m := re.search(r"\b(90|180|270)\b", t)) else {}),
     ("analyze_audio", r"(тональност|аккорд|темп\b|bpm|бпм|проанализ|анализ\w*\s+(песн|трек|аудио|звук|музык|композиц)|разбор\w*\s+(песн|трек|аудио|звук|музык)|разбери (трек|песню|музыку)|что за песня)",
      lambda t: {}),
+    ("piano_notes", r"(\bнот(ы|ами|ки)?\b|партитур|фортепиан\w+\s+парт|парти\w+\s+(для\s+)?(фортепиано|пианино)|сними на слух)",
+     lambda t: {}),
     ("trim", r"(обреж|обрез|вырежь кусок|вырежи кусок|оставь (кусок|фрагмент)|оставь с )", _trim_args),
     ("compress", r"(сожми|сжать|сожмите|уменьш\w+[^.]{0,12}(вес|размер))", _compress_args),
     ("unpack", r"(распакуй|разархивируй|извлеки из архива)",
      lambda t: {"password": m[1]} if (m := re.search(r"пароль\s+(\S+)", t)) else {}),
     ("pack", r"(запакуй|заархивируй|в архив|в zip|в зип)", lambda t: {"format": "7z"} if "7z" in t else {}),
-    ("convert", r"(конверт|переделай|переведи в|сделай из|сохрани как|преобразуй|формат)", _convert_args),
+    ("convert", r"(конверт|переделай|переведи(?:\s+\w+){0,2}\s+в\b|сделай из|сохрани как|преобразуй|формат)", _convert_args),
     ("to_phone", r"((отправ|скинь|перекинь|передай|кинь)\w*[^.]{0,20}на телефон|на телефон\w* (отправ|скинь|перекинь)\w*)",
      lambda t: {}),
 )
@@ -1081,12 +1196,47 @@ OPENERS = (
 )
 
 
+def _rules(text, files):
+    """Действия над файлами в том порядке, в каком их назвали."""
+    found, rules_text = [], text
+    exts = {os.path.splitext(p)[1].lower() for p in files}
+    for key, pattern, args in RULES:
+        match = re.search(pattern, rules_text)
+        if not match or not files:
+            continue
+        skill = SKILLS[key]
+        if skill.accepts is not ANY and not exts & set(skill.accepts):
+            continue
+        values = args(text)
+        if values is None:  # без обязательной настройки (формат, границы) пусть уточняет модель
+            continue
+        found.append((match.start(), key, values))
+        rules_text = rules_text[:match.start()] + " " * len(match[0]) + rules_text[match.end():]
+    return [(key, values) for _, key, values in sorted(found, key=lambda f: f[0])]
+
+
+# что окажется на диске после загрузки: под это подбираются следующие шаги
+LOADED = {"video": ".mp4", "audio": ".mp3", "photos": ".jpg", "cover": ".jpg"}
+
+
+def _after_link(rest, what):
+    """«…и убери голос», «…потом сожми»: шаги над тем, что скачается."""
+    kind = LOADED.get(what)
+    if not kind:
+        return []
+    steps = []
+    for key, args in _rules(rest, ["скачанное" + kind]):
+        if key == "trim" or (key == "convert" and "." + str(args.get("format", "")).lower() == kind):
+            continue  # кусок и нужный формат загрузчик берёт сам
+        steps.append((key, args))
+    return steps
+
+
 def understand(question, files=()):
     """[(действие, настройки)] по простым правилам. Пустой список — пусть думает модель.
 
     Только явные просьбы: вопрос «как убрать фон?» без файла — это разговор."""
     text = " " + question.lower().replace("ё", "е") + " "
-    rules_text = text
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
     link = URL.search(question)
@@ -1102,8 +1252,10 @@ def understand(question, files=()):
         if re.search(r"\b(qr|кьюар|куар)", text):
             return [("make_qr", {"text": url})]
         rest = text.replace(link[0].lower(), " ").strip(" .,!")
-        if not rest or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
-            return [("download", {"url": url, **_link_args(rest)})]
+        args = _link_args(rest)
+        then = _after_link(rest, args["what"])
+        if not rest or then or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
+            return [("download", {"url": url, **args}), *then]
         return []
     if files and any(os.path.splitext(p)[1].lower() in PHOTO for p in files):
         picked = _adjust_args(text)
@@ -1122,10 +1274,6 @@ def understand(question, files=()):
             r"метроном", text) and re.search(r"(темп|под|как в|по) (эт\w+|мо\w+|песн\w+|трек\w*|файл\w*)|"
                                             r"темп (песни|трека|файла)", text):
         return [("metro_song", {})]
-    found = re.search(r"(найди|поищи|подбери|добавь|скачай|установи|покажи)\s+(мне\s+)?"
-                      r"(\w+\s+)?(навык\w*|скилл\w*|skill\w*)(\s+(про|для|по|на тему|чтобы)\s+(.+))?", text)
-    if not files and found:
-        return [("find_skill", {"query": (found.group(7) or "").strip(" .,!?")[:60]})]
     if not files and re.search(r"(тюнер|настро\w+ (мою |свою |эту )?(гитар|бас|укулеле|скрипк)|"
                                r"настрой\w* (струн|инструмент)|камертон|какая (это |сейчас )?нота|"
                                r"определи (мою )?нот|проверь строй)", text) \
@@ -1141,22 +1289,9 @@ def understand(question, files=()):
                                r"куда (делось|пропало|ушло) (место|память)|сколько (места|памяти) (занято|занима))",
                                text):
         return [("disk_usage", _disk_args(text))]
-    found = []
-    exts = {os.path.splitext(p)[1].lower() for p in files}
-    for key, pattern, args in RULES:
-        match = re.search(pattern, rules_text)
-        if not match or not files:
-            continue
-        skill = SKILLS[key]
-        if skill.accepts is not ANY and not exts & set(skill.accepts):
-            continue
-        values = args(text)
-        if values is None:  # без обязательной настройки (формат, границы) пусть уточняет модель
-            continue
-        found.append((match.start(), key, values))
-        rules_text = rules_text[:match.start()] + " " * len(match[0]) + rules_text[match.end():]
+    found = _rules(text, files)
     if found:
-        return [(key, values) for _, key, values in sorted(found, key=lambda f: f[0])]
+        return found
     for tool, pattern in OPENERS:
         if re.search(pattern, text) and re.search(r"(открой|запусти|включи|начни|запиши|отправ|покажи)", text):
             return [("open_tool", {"tool": tool})]

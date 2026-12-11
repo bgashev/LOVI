@@ -1,6 +1,6 @@
 """«Фрагмент»: скачать не весь ролик, а кусок между двумя отметками.
 
-Переключатель «Весь ролик | Фрагмент», под ним времена «с» и «по» и дорожка с ручками.
+Включается ножницами в капсуле действий: времена «с» и «по» и дорожка с ручками.
 Времена можно вписать руками (130, 2:10, 1:02:03) или подвинуть ручки."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
@@ -68,7 +68,7 @@ class Track(Range):
 
 class Trim(QWidget):
     changed = Signal()
-    HIGH, SHORT = 78, 32
+    HIGH = 34
 
     def __init__(self, length):
         super().__init__()
@@ -78,7 +78,8 @@ class Trim(QWidget):
         box.setSpacing(8)
         self.choice = Segmented([("all", "Весь ролик"), ("cut", "Фрагмент")], "all", 108, 30, True)
         self.choice.changed.connect(self.switched)
-        box.addWidget(self.choice, 0, Qt.AlignHCenter)
+        self.choice.setParent(self)
+        self.choice.hide()  # включают ножницы в капсуле действий
         self.row = QWidget()
         self.row.setMaximumWidth(430)
         line = QHBoxLayout(self.row)
@@ -106,13 +107,15 @@ class Trim(QWidget):
         holder.addStretch()
         box.addLayout(holder)
         self.row.hide()
-        self.setFixedHeight(self.SHORT)
+        self.setFixedHeight(self.HIGH)
         self.show_times(quiet=True)
 
     def switched(self, key):
         self.row.setVisible(key == "cut")
-        self.setFixedHeight(self.HIGH if key == "cut" else self.SHORT)
         self.changed.emit()
+
+    def on(self):
+        return self.choice.key() == "cut"
 
     def cut(self):
         """[начало, конец] в секундах или None, когда нужен весь ролик."""

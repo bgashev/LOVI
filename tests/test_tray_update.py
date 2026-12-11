@@ -30,7 +30,7 @@ class Hints(unittest.TestCase):
         from lovi.llm.smooth import SmoothInput
         field = SmoothInput()
         hint = Hint(field)
-        self.assertEqual((EVERY, len(ALL), len(set(ALL))), (3000, 20, 20))
+        self.assertEqual((EVERY, len(ALL), len(set(ALL))), (3000, 11, 11))
         first = hint.word()
         hint.next()
         self.assertNotEqual(hint.word(), first)

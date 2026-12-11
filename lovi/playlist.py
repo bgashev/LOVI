@@ -1,17 +1,17 @@
-"""Экран плейлиста «Колода»: стопка обложек, список роликов и лежачая колба качества."""
-import math
+"""Экран плейлиста: стопка обложек в шапке и ролики сеткой кадров."""
 import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen,
-                           QPixmap)
-from PySide6.QtWidgets import QAbstractScrollArea, QSizePolicy
+from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
+                           QPen, QPixmap)
+from PySide6.QtWidgets import QAbstractScrollArea
 
-from .depth import Gauge, Poster
+from .depth import Poster
 from .parts import font
 from .widgets import T, animate
 
-ROW = 64
+TILE, GAP = 108, 10   # высота плитки и просвет
+LEAST_WIDE = 168      # уже этого плитку не делаем
 # примерный вес секунды в байтах: в списке плейлиста точных размеров нет
 RATES = {"best": 800e3, "1080": 500e3, "720": 270e3, "480": 140e3, "mp3": 30e3, "m4a": 16e3,
          "orig": 17e3, "flac": 112e3, "wav": 192e3}
@@ -81,7 +81,7 @@ class Row:
 
 
 class VideoList(QAbstractScrollArea):
-    """Список роликов. Рисуются только видимые строки, поэтому тысяча роликов не тормозит."""
+    """Ролики сеткой. Рисуются только видимые ряды, поэтому тысяча роликов не тормозит."""
     toggled = Signal()
     arrived = Signal()  # пришла очередная картинка
 
@@ -138,7 +138,8 @@ class VideoList(QAbstractScrollArea):
         if index is None:
             return
         bar = self.verticalScrollBar()
-        goal = max(0, min(bar.maximum(), index * ROW - self.viewport().height() // 2 + ROW))
+        top = index // self.columns() * (TILE + GAP)
+        goal = max(0, min(bar.maximum(), top - self.viewport().height() // 2 + TILE // 2))
         if self.scroll_anim:
             try:
                 self.scroll_anim.stop()
@@ -162,21 +163,36 @@ class VideoList(QAbstractScrollArea):
         self.shown = value
         self.viewport().update()
 
+    def columns(self):
+        return max(2, (self.viewport().width() - 6 + GAP) // (LEAST_WIDE + GAP))
+
+    def cell(self, index):
+        """Место плитки без учёта прокрутки."""
+        columns = self.columns()
+        wide = (self.viewport().width() - 6 - GAP * (columns - 1)) / columns
+        row, column = divmod(index, columns)
+        return QRectF(column * (wide + GAP), row * (TILE + GAP), wide, TILE)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         bar = self.verticalScrollBar()
         bar.setPageStep(self.viewport().height())
-        bar.setRange(0, max(0, len(self.rows) * ROW - self.viewport().height()))
+        lines = -(-len(self.rows) // self.columns())
+        bar.setRange(0, max(0, lines * (TILE + GAP) - GAP - self.viewport().height()))
 
     def scrollContentsBy(self, dx, dy):
         self.viewport().update()
 
-    def index_at(self, y):
-        index = int((y + self.verticalScrollBar().value()) // ROW)
-        return index if 0 <= index < len(self.rows) else -1
+    def index_at(self, x, y):
+        spot = QPointF(x, y + self.verticalScrollBar().value())
+        line = int(spot.y() // (TILE + GAP)) * self.columns()
+        for index in range(line, min(line + self.columns(), len(self.rows))):
+            if index >= 0 and self.cell(index).contains(spot):
+                return index
+        return -1
 
     def mouseMoveEvent(self, event):
-        index = self.index_at(event.position().y())
+        index = self.index_at(event.position().x(), event.position().y())
         if index != self.hover:
             self.hover = index
             self.viewport().update()
@@ -188,19 +204,20 @@ class VideoList(QAbstractScrollArea):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.keyed = False
-            index = self.index_at(event.position().y())
+            index = self.index_at(event.position().x(), event.position().y())
             if index >= 0:
                 self.cursor_row = index
                 self.toggle(index)
 
     def keyPressEvent(self, event):
         key = event.key()
-        if key in (Qt.Key_Up, Qt.Key_Down):
-            step = -1 if key == Qt.Key_Up else 1
-            self.cursor_row = max(0, min(len(self.rows) - 1, self.cursor_row + step))
+        steps = {Qt.Key_Left: -1, Qt.Key_Right: 1, Qt.Key_Up: -self.columns(),
+                 Qt.Key_Down: self.columns()}
+        if key in steps:
+            self.cursor_row = max(0, min(len(self.rows) - 1, self.cursor_row + steps[key]))
             self.keyed = True
-            bar, top = self.verticalScrollBar(), self.cursor_row * ROW
-            bar.setValue(min(top, max(bar.value(), top + ROW - self.viewport().height())))
+            bar, top = self.verticalScrollBar(), int(self.cell(self.cursor_row).y())
+            bar.setValue(min(top, max(bar.value(), top + TILE - self.viewport().height())))
             self.viewport().update()
         elif key == Qt.Key_Space:
             self.toggle(self.cursor_row)
@@ -212,15 +229,15 @@ class VideoList(QAbstractScrollArea):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform
                          | QPainter.TextAntialiasing)
         offset, height = self.verticalScrollBar().value(), self.viewport().height()
-        wide = self.viewport().width() - 6
-        first = offset // ROW
-        last = min(len(self.rows), (offset + height) // ROW + 1)
+        columns = self.columns()
+        first = offset // (TILE + GAP) * columns
+        last = min(len(self.rows), ((offset + height) // (TILE + GAP) + 1) * columns)
         wanted = []
         if not self.rows:
             p.setPen(QColor(T["mu"]))
             p.setFont(font(13, False))
             p.drawText(self.viewport().rect(), Qt.AlignCenter, self.empty)
-        for index in range(first, min(len(self.rows), last + 4)):
+        for index in range(first, min(len(self.rows), last + columns)):
             row = self.rows[index]
             if not row.asked and row.item["thumb"]:
                 row.asked = True
@@ -228,81 +245,77 @@ class VideoList(QAbstractScrollArea):
         if wanted:
             self.want(wanted)
         for index in range(first, last):
-            # строки въезжают одна за другой
-            k = min(max(self.shown * 2.2 - (index - first) * .12, 0.0), 1.0)
+            # плитки всплывают одна за другой
+            k = min(max(self.shown * 2.2 - (index - first) * .09, 0.0), 1.0)
             k = 1 - (1 - k) ** 3
             p.save()
-            p.translate(0, index * ROW - offset + 16 * (1 - k))
-            self.paint_row(p, index, wide, k)
+            p.translate(0, 16 * (1 - k) - offset)
+            self.paint_tile(p, index, k)
             p.restore()
 
-    def paint_row(self, p, index, wide, alpha):
+    def paint_tile(self, p, index, alpha):
         row = self.rows[index]
         item = row.item
         state, part = self.marks.get(item["n"], (None, 0.0))
-        dim = .35 if item["dead"] else (1.0 if row.on else .5)
-        box = QRectF(1, 2, wide - 2, ROW - 4)
-        p.setPen(Qt.NoPen)
-        if index == self.hover and not self.locked and not item["dead"]:
-            p.setOpacity(alpha)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(box, 16, 16)
-        if state in ("run", "ok"):  # строка наполняется цветом
-            tone = QColor(T["ac"])
-            tone.setAlphaF(.18)
-            shape = QPainterPath()
-            shape.addRoundedRect(box.adjusted(0, 1, 0, -1), 14, 14)
-            p.save()
-            p.setClipPath(shape, Qt.IntersectClip)
-            p.setOpacity(alpha)
-            p.fillRect(QRectF(box.x(), box.y(),
-                              box.width() * (1 if state == "ok" else part), box.height()), tone)
-            p.restore()
-        if self.keyed and self.hasFocus() and index == self.cursor_row:
-            p.setPen(QPen(QColor(T["ac"]), 1.4))
+        box = self.cell(index).adjusted(1, 1, -1, -1)
+        lift = 2 if index == self.hover and not self.locked and not item["dead"] else 0
+        box.translate(0, -lift)
+        p.setOpacity(alpha * (.35 if item["dead"] else 1.0 if row.on else .72))
+        cover(p, box, row.pix if row.on else row.gray, 16)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 16, 16)
+        p.save()
+        p.setClipPath(shape, Qt.IntersectClip)
+        shade = QLinearGradient(0, box.center().y(), 0, box.bottom())
+        shade.setColorAt(0, QColor(0, 0, 0, 0))
+        shade.setColorAt(1, QColor(0, 0, 0, 190))
+        p.fillRect(box, shade)
+        if state == "run":  # ещё не скачанная часть под матовым стеклом
+            edge = box.x() + box.width() * part
+            p.fillRect(QRectF(edge, box.y(), box.right() - edge, box.height()),
+                       QColor(255, 255, 255, 105))
+            p.fillRect(QRectF(edge, box.y(), 2, box.height()), QColor(255, 255, 255, 220))
+        p.restore()
+        if row.on and not item["dead"]:
+            p.setPen(QPen(QColor(T["ok" if state == "ok" else "bad" if state == "fail" else "ac"]), 2.6))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 16, 16)
-        p.setOpacity(alpha * dim)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(12, False))
-        p.drawText(QRectF(4, 0, 32, ROW), Qt.AlignRight | Qt.AlignVCenter, str(item["n"]))
+        if self.keyed and self.hasFocus() and index == self.cursor_row:
+            p.setPen(QPen(QColor(T["fg"]), 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box.adjusted(3, 3, -3, -3), 13, 13)
         if not item["dead"]:
-            spot = QRectF(48, ROW / 2 - 10, 20, 20)
+            spot = QRectF(box.right() - 30, box.y() + 8, 21, 21)
+            p.setPen(QPen(QColor("#FFFFFF"), 1.8))
+            p.setBrush(QColor(T["ac"]) if row.on else QColor(0, 0, 0, 90))
+            p.drawEllipse(spot)
             if row.on:
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["ac"]))
-                p.drawEllipse(spot.adjusted(-.8, -.8, .8, .8))
-                p.setPen(QPen(QColor(T["on"]), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                tick = QPainterPath(QPointF(spot.x() + 5.5, spot.y() + 10.5))
-                tick.lineTo(spot.x() + 8.8, spot.y() + 13.6)
-                tick.lineTo(spot.x() + 14.8, spot.y() + 7.2)
+                p.setPen(QPen(QColor("#FFFFFF"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                tick = QPainterPath(QPointF(spot.x() + 5.8, spot.y() + 11))
+                tick.lineTo(spot.x() + 9, spot.y() + 14)
+                tick.lineTo(spot.x() + 15.4, spot.y() + 7.6)
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(tick)
-            else:
-                p.setPen(QPen(QColor(T["mu"]), 1.6))
-                p.setBrush(Qt.NoBrush)
-                p.drawEllipse(spot)
-        cover(p, QRectF(80, ROW / 2 - 23, 82, 46), row.pix if row.on else row.gray, 9)
-        left, room = 174, max(40, wide - 186)
-        name, small = font(13), font(12, False)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(name)
-        title = item["title"]
-        p.drawText(QRectF(left, 12, room, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   QFontMetricsF(name).elidedText(title, Qt.ElideRight, room))
         if item["dead"]:
-            note, tone = item["note"], "mu"
+            note = item["note"]
         elif state == "run":
-            note, tone = f"качаю {part * 100:.0f}%", "fg"
+            note = f"качаю {part * 100:.0f}%"
         elif state == "ok":
-            note, tone = "готово", "ok"
+            note = "готово"
         elif state == "fail":
-            note, tone = "не скачалось", "bad"
+            note = "не скачалось"
         else:
-            note, tone = clock(item["duration"]) if item["duration"] else "", "mu"
-        p.setFont(small)
-        p.setPen(QColor(T[tone]))
-        p.drawText(QRectF(left, 32, room, 18), Qt.AlignLeft | Qt.AlignVCenter, note)
+            note = clock(item["duration"]) if item["duration"] else ""
+        room = box.width() - 20
+        name = font(12)
+        p.setPen(QColor("#FFFFFF"))
+        p.setFont(name)
+        p.drawText(QRectF(box.x() + 10, box.bottom() - 37, room, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   QFontMetricsF(name).elidedText(item["title"], Qt.ElideRight, room))
+        p.setFont(font(10, False))
+        p.setPen(QColor(255, 255, 255, 200))
+        p.drawText(QRectF(box.x() + 10, box.bottom() - 21, room, 15), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"{item['n']} · {note}" if note else str(item["n"]))
 
 
 class Deck(Poster):
@@ -310,9 +323,7 @@ class Deck(Poster):
 
     def __init__(self):
         super().__init__(16 / 9)
-        self.setMinimumHeight(150)
-        self.setMaximumHeight(190)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFixedSize(118, 84)
         self.behind, self.front = [], None  # строки списка: задние карты и качаемый ролик
         self.born = time.monotonic()
         self.anim = None
@@ -341,7 +352,7 @@ class Deck(Poster):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        width, height = self.width(), self.height() - 28
+        width, height = self.width(), self.height() - 22
         born = self.born if self.anim else 1.0
         curve = QEasingCurve(QEasingCurve.OutBack)
         for depth in (3, 2, 1, 0):
@@ -355,96 +366,12 @@ class Deck(Poster):
                 pix = self.front.pix if self.front and not self.front.pix.isNull() else self.pix
             p.save()
             p.setOpacity(min(k * 1.6, 1.0) * (1 - depth * .2))
-            p.translate(width / 2, 26 + height / 2 - depth * 13 + 55 * (1 - move))
+            p.translate(width / 2, 20 + height / 2 - depth * 6 + 30 * (1 - move))
             p.rotate((0, -3, 3, -5)[depth] * move)
             p.scale(1 - depth * .06, 1 - depth * .06)
-            card = QRectF(-width / 2 + 3, -height / 2, width - 6, height)
+            card = QRectF(-width / 2 + 5, -height / 2, width - 10, height)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 40))
-            p.drawRoundedRect(card.translated(0, 6), 18, 18)
-            cover(p, card, pix, 18)
+            p.drawRoundedRect(card.translated(0, 4), 12, 12)
+            cover(p, card, pix, 12)
             p.restore()
-
-
-class Flask(Gauge):
-    """Колба на боку: чем правее налито, тем выше качество."""
-    WIDE, HIGH = 300, 68
-
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(self.WIDE, self.HIGH)
-
-    def target(self):
-        count = len(self.names)
-        if self.index == 0 or not count:
-            return .985
-        return (10 + (count - self.index) * (self.WIDE - 20) / count) / self.WIDE
-
-    def _at(self, event):
-        count = len(self.names)
-        if count:
-            spot = int(event.position().x() / self.width() * count)
-            self.pick(count - 1 - max(0, min(count - 1, spot)))
-
-    def wheelEvent(self, event):
-        delta = event.angleDelta().y()
-        if delta:
-            self.pick(self.index + (-1 if delta > 0 else 1))
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right):
-            self.pick(self.index + (1 if event.key() == Qt.Key_Left else -1))
-        else:
-            event.ignore()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        tube = QRectF(self.rect())
-        shape = QPainterPath()
-        shape.addRoundedRect(tube, self.HIGH / 2, self.HIGH / 2)
-        p.fillPath(shape, QColor(T["card"]))
-        t = time.monotonic()
-        edge = tube.width() * self.level
-
-        def wave(shift, lead):
-            path = QPainterPath(QPointF(0, 0))
-            for step in range(0, 18):
-                y = step * 4
-                path.lineTo(edge + lead + math.sin(y * .13 + t * 3 + shift) * 4.5, y)
-            path.lineTo(0, self.HIGH)
-            path.closeSubpath()
-            return path
-
-        def words(ink=None):
-            count = len(self.names)
-            for i, name in enumerate(self.names):
-                on = i == self.index
-                span = (self.WIDE - 20) / count
-                box = QRectF(6 + (count - 1 - i) * span - 4, 0, span + 8, self.HIGH)
-                size = self.sizes[i].removeprefix("≈ ") if i < len(self.sizes) else ""
-                p.setFont(font((13 if on else 12) - (count > 3), on))
-                p.setPen(QColor(ink or T["fg" if on else "mu"]))
-                p.drawText(box.adjusted(0, 14 if size else 0, 0, -32 if size else 0),
-                           Qt.AlignCenter, name)
-                if size:
-                    p.setFont(font(11, False))
-                    p.setPen(QColor(ink or T["mu"]))
-                    p.drawText(box.adjusted(0, 34, 0, -14), Qt.AlignCenter, size)
-
-        p.save()
-        p.setClipPath(shape)
-        words()
-        color = QColor(T["ok" if self.done else "ac"])
-        faded = QColor(color)
-        faded.setAlpha(110)
-        p.fillPath(wave(2.1, 6), faded)
-        front = wave(0.0, 0)
-        p.fillPath(front, color)
-        p.setClipPath(front, Qt.IntersectClip)
-        words(T["on"])
-        p.restore()
-        if self.hasFocus() and self.keyed:
-            p.setPen(QPen(QColor(T["fg"]), 1.4))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(shape)
