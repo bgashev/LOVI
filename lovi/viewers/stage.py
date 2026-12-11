@@ -1,17 +1,23 @@
-"""«Воздух»: экран музыки (обложка, сияние, кольца), капсула управления и всплывающие окошки."""
+"""LOVI Плеер в стиле эталона: холст музыки и видео (всё подстраивается под размер окна),
+тонкие полосы с линзой «Стекло», крупные кнопки и боковая панель."""
 import hashlib
 import math
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainterPath, QPen,
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainterPath, QPen, QPixmap,
                            QRadialGradient)
-from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QSlider, QVBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout,
                                QWidget)
 
+from ..loader import card
 from ..parts import font
+from ..playlist import clock
+from ..showcase import glass_lens
 from ..toolparts import painter
 from ..typeface import DISPLAY
 from ..widgets import T, button
+
+NARROW = 840  # уже этого панель музыки ложится поверх плеера
 
 
 def alpha(name, value):
@@ -61,182 +67,191 @@ def tones(image):
     return first, second
 
 
-class Stage(QWidget):
-    clicked = Signal()
+def face(size):
+    item = QFont(DISPLAY)
+    item.setPixelSize(size)
+    item.setWeight(QFont.ExtraBold)
+    return item
 
-    def __init__(self):
+
+class Line(QWidget):
+    """Тонкая полоса перемотки и громкости: под курсором толстеет и появляется линза."""
+    seek = Signal(float)         # доля 0..1, только от руки
+    valueChanged = Signal(int)   # проценты 0..100
+
+    def __init__(self, name):
         super().__init__()
-        self.title, self.line, self.empty = "", "", True
-        self.cover, self.shown, self.colours = None, None, (QColor("#FF8A5C"), QColor("#B86BFF"))
-        self.playing, self.level, self.target, self.clock = False, 0.0, 0.0, 0.0
-        self.shift, self.enter = 0.0, 1.0
-        self.timer = QTimer(self)
-        self.timer.setInterval(33)
-        self.timer.timeout.connect(self.tick)
-        self.slide = QVariantAnimation(self)
-        self.slide.setDuration(620)
-        self.slide.setEasingCurve(QEasingCurve.OutQuint)
-        self.slide.valueChanged.connect(self.slid)
-        self.arrive = QVariantAnimation(self)
-        self.arrive.setDuration(600)
-        self.arrive.setEasingCurve(QEasingCurve.OutCubic)
-        self.arrive.valueChanged.connect(self.arrived)
+        self.share, self.length, self.hover = 0.0, 0.0, False
+        self.setFixedHeight(24)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(name)
 
-    def slid(self, value):
-        self.shift = value
+    def value(self):
+        return round(self.share * 100)
+
+    def setValue(self, value):
+        value = max(0, min(100, int(value)))
+        if value != self.value():
+            self.share = value / 100
+            self.update()
+            self.valueChanged.emit(value)
+
+    def take(self, x):
+        share = max(0.0, min(1.0, x / max(1, self.width())))
+        self.seek.emit(share)
+        self.setValue(round(share * 100))
+
+    def mousePressEvent(self, event):
+        self.take(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        x = event.position().x()
+        if event.buttons() & Qt.LeftButton:
+            self.take(x)
+        if self.length:
+            self.setToolTip(clock(max(0.0, min(1.0, x / max(1, self.width()))) * self.length))
+
+    def wheelEvent(self, event):
+        self.setValue(self.value() + (5 if event.angleDelta().y() > 0 else -5))
+
+    def enterEvent(self, _):
+        self.hover = True
         self.update()
 
-    def arrived(self, value):
-        self.enter = value
+    def leaveEvent(self, _):
+        self.hover = False
         self.update()
-
-    def aside(self, room):
-        """Очередь заняла room пикселей справа: обложка уступает место."""
-        self.slide.stop()
-        self.slide.setStartValue(float(self.shift))
-        self.slide.setEndValue(float(room) / 2)
-        self.slide.start()
-
-    def set_track(self, title, line, cover, empty=False):
-        fresh = title != self.title
-        self.title, self.line, self.empty = title, line, empty
-        self.cover = cover if cover is not None and not cover.isNull() else made_art(title)
-        self.shown = None
-        self.colours = tones(self.cover)
-        if fresh and not empty:
-            self.arrive.stop()
-            self.arrive.setStartValue(0.0)
-            self.arrive.setEndValue(1.0)
-            self.arrive.start()
-        self.update()
-
-    def set_playing(self, playing):
-        self.playing = playing
-        if playing:
-            self.timer.start()
-
-    def tick(self):
-        self.clock += .033
-        wanted = self.target if self.playing else 0.0
-        self.level += (wanted - self.level) * (.35 if wanted > self.level else .12)
-        if not self.playing and self.level < .01:
-            self.level = 0.0
-            self.timer.stop()
-        self.update()
-
-    def mousePressEvent(self, _):
-        self.clicked.emit()
-
-    def place(self):
-        side = max(90.0, min(300.0, self.height() - 122, self.width() * .5))
-        x = self.width() / 2 - self.shift
-        top = max(8.0, (self.height() - side - 92) / 2)
-        return QRectF(x - side / 2, top, side, side)
 
     def paintEvent(self, _):
         p = painter(self)
-        p.fillRect(self.rect(), QColor(T["bg"]))
-        box = self.place()
-        # сияние в цветах обложки
-        reach = max(self.width(), self.height()) * .62
-        for i, colour in enumerate(self.colours):
-            at = QPointF(self.width() * (.3 + .4 * i) + math.sin(self.clock * .31 + i * 3) * 30,
-                         box.center().y() + (i * 2 - 1) * 60 + math.cos(self.clock * .23 + i) * 24)
-            glow = QRadialGradient(at, reach)
-            near, far = QColor(colour), QColor(colour)
-            near.setAlpha(0 if self.empty else 72)
-            far.setAlpha(0)
-            glow.setColorAt(0, near)
-            glow.setColorAt(1, far)
-            p.fillRect(self.rect(), glow)
-        # сверху и снизу сияние тает в фон окна — без видимых стыков с шапкой и капсулой
-        clear = QColor(T["bg"])
-        clear.setAlpha(0)
-        for top, high, first, last in ((0, 56, QColor(T["bg"]), clear),
-                                       (self.height() - 90, 90, clear, QColor(T["bg"]))):
-            fade = QLinearGradient(0, top, 0, top + high)
-            fade.setColorAt(0, first)
-            fade.setColorAt(1, last)
-            p.fillRect(QRectF(0, top, self.width(), high), fade)
-        # дышащие кольца
-        p.setBrush(Qt.NoBrush)
-        middle = box.center()
-        for k in range(3):
-            if self.level <= .01:
-                break
-            radius = box.width() * (.56 + .1 * k) + self.level * 14
-            ring = QPainterPath()
-            for i in range(91):
-                a = i / 90 * math.tau
-                r = radius + math.sin(a * 5 + self.clock * 2 + k) * 5 * self.level
-                point = QPointF(middle.x() + math.cos(a) * r, middle.y() + math.sin(a) * r)
-                ring.moveTo(point) if not i else ring.lineTo(point)
-            colour = QColor(self.colours[1])
-            colour.setAlpha(round((70 - 18 * k) * min(1.0, self.level * 2)))
-            p.setPen(QPen(colour, 1.3))
-            p.drawPath(ring)
-        # обложка
-        k = .94 + .06 * self.enter
-        art = QRectF(middle.x() - box.width() * k / 2, middle.y() - box.height() * k / 2,
-                     box.width() * k, box.height() * k)
         p.setPen(Qt.NoPen)
-        for i in range(12):  # мягкая тень
-            p.setBrush(QColor(0, 0, 0, 5))
-            p.drawRoundedRect(art.adjusted(12 - i * 2.2, 26 - i * 1.4, i * 2.2 - 12, i * 2.6), 26 + i, 26 + i)
+        thick, middle = 10 if self.hover else 6, self.height() / 2
+        groove = QRectF(0, middle - thick / 2, self.width(), thick)
         shape = QPainterPath()
-        shape.addRoundedRect(art, 22, 22)
-        p.setOpacity(.4 + .6 * self.enter)
-        if self.empty:
-            p.fillPath(shape, QColor(T["soft"]))
-            p.setBrush(QColor(T["mu"]))
-            r = art.width() * .09
-            c = art.center()
-            p.drawPolygon([QPointF(c.x() - r * .7, c.y() - r), QPointF(c.x() + r, c.y()),
-                           QPointF(c.x() - r * .7, c.y() + r)])
-        elif self.cover is not None:
-            side = max(1, round(art.width() * self.devicePixelRatioF()))
-            if self.shown is None or abs(self.shown.width() - side) > 24:
-                full = self.cover.scaled(side, side, Qt.KeepAspectRatioByExpanding,
-                                         Qt.SmoothTransformation)
-                self.shown = full.copy((full.width() - side) // 2, (full.height() - side) // 2,
-                                       side, side)
-            p.save()
-            p.setClipPath(shape)
-            p.drawImage(art, self.shown)
-            p.restore()
-        # название и исполнитель
-        y = box.bottom() + 24 + (1 - self.enter) * 10
-        room = min(self.width() - 48.0, (self.width() / 2 - self.shift) * 2 - 32)
-        face = QFont(DISPLAY)
-        face.setPixelSize(23)
-        face.setWeight(QFont.ExtraBold)
-        p.setFont(face)
-        p.setPen(QColor(T["fg"]))
-        title = p.fontMetrics().elidedText(self.title, Qt.ElideRight, round(room))
-        p.drawText(QRectF(middle.x() - room / 2, y, room, 34), Qt.AlignCenter, title)
+        shape.addRoundedRect(groove, thick / 2, thick / 2)
+        p.fillPath(shape, alpha("fg", 30))
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(QRectF(0, groove.top(), self.width() * self.share, thick), alpha("fg", 215))
+        p.restore()
+        if self.hover:
+            x = max(19.0, min(self.width() - 19.0, self.width() * self.share))
+            glass_lens(p, QRectF(x - 17, middle - 10, 34, 20), 10)
+
+
+class Fader(QWidget):
+    """Подпись, значение и ползунок «Стекло» под ними."""
+    valueChanged = Signal(int)
+
+    def __init__(self, title, low, high, value, show, changed):
+        super().__init__()
+        self.title, self.low, self.high, self.show_ = title, low, high, show
+        self.now, self.home = value, value
+        self.setFixedHeight(50)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(title)
+        self.valueChanged.connect(changed)
+
+    def value(self):
+        return self.now
+
+    def setValue(self, value):
+        value = max(self.low, min(self.high, int(value)))
+        if value != self.now:
+            self.now = value
+            self.update()
+            self.valueChanged.emit(value)
+
+    def take(self, x):
+        share = (x - 17) / max(1, self.width() - 34)
+        self.setValue(round(self.low + max(0.0, min(1.0, share)) * (self.high - self.low)))
+
+    def mousePressEvent(self, event):
+        self.take(event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton:
+            self.take(event.position().x())
+
+    def mouseDoubleClickEvent(self, _):
+        self.setValue(self.home)
+
+    def wheelEvent(self, event):
+        self.setValue(self.now + (1 if event.angleDelta().y() > 0 else -1))
+
+    def paintEvent(self, _):
+        p = painter(self)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        line = p.fontMetrics().elidedText(self.line, Qt.ElideRight, round(room))
-        p.drawText(QRectF(middle.x() - room / 2, y + 36, room, 22), Qt.AlignCenter, line)
-        p.setOpacity(1)
+        p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setFont(font(12))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignRight | Qt.AlignVCenter,
+                   self.show_(self.now))
+        groove = QRectF(0, 22, self.width(), 28)
+        shape = QPainterPath()
+        shape.addRoundedRect(groove, 14, 14)
+        p.fillPath(shape, QColor(T["soft"]))
+        x = 17 + (self.width() - 34) * (self.now - self.low) / max(1, self.high - self.low)
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(QRectF(0, 22, x + 17, 28), alpha("ac", 80))
+        p.restore()
+        glass_lens(p, QRectF(x - 17, 24, 34, 24), 12)
 
 
-class Capsule(QWidget):
-    """Стеклянная капсула: на ней всё управление."""
+class Key(QAbstractButton):
+    """Крупная кнопка без подложки: назад, играть, вперёд."""
+
+    def __init__(self, icon, title, slot):
+        super().__init__()
+        self.icon_name, self.hover = icon, False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setToolTip(title)
+        self.setAccessibleName(title)
+        self.clicked.connect(lambda _=False: slot())
+
+    def enterEvent(self, _):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = False
+        self.update()
 
     def paintEvent(self, _):
         p = painter(self)
-        body = QRectF(self.rect()).adjusted(10, 4, -10, -14)
+        c = QPointF(self.width() / 2, self.height() / 2)
+        u = self.height() / 48 * (.86 if self.isDown() else 1.0)
         p.setPen(Qt.NoPen)
-        for i in range(8):
-            p.setBrush(QColor(0, 0, 0, 4))
-            p.drawRoundedRect(body.adjusted(-i, -i + 4, i, i + 3), 30 + i, 30 + i)
-        p.setBrush(QColor(T["card"]))
-        p.setPen(QPen(alpha("line", 150), 1))
-        p.drawRoundedRect(body, 30, 30)
+        if self.hover:
+            p.setBrush(alpha("fg", 16))
+            p.drawEllipse(c, self.height() / 2, self.height() / 2)
+        p.setBrush(QColor(T["fg"]))
+
+        def at(x, y):
+            return QPointF(c.x() + x * u, c.y() + y * u)
+
+        if self.icon_name == "pause":
+            for x in (-10, 3):
+                p.drawRoundedRect(QRectF(at(x, -13), at(x + 7, 13)), 2 * u, 2 * u)
+            return
+        p.setPen(QPen(QColor(T["fg"]), 2.5 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if self.icon_name == "play":
+            p.drawPolygon([at(-8, -13), at(13, 0), at(-8, 13)])
+        elif self.icon_name == "fwd":
+            p.drawPolygon([at(-13, -8), at(0, 0), at(-13, 8)])
+            p.drawPolygon([at(1, -8), at(14, 0), at(1, 8)])
+        else:
+            p.drawPolygon([at(13, -8), at(0, 0), at(13, 8)])
+            p.drawPolygon([at(-1, -8), at(-14, 0), at(-1, 8)])
 
 
 class PlayButton(QAbstractButton):
+    """Круглая кнопка мини-плеера."""
+
     def __init__(self, slot, side=52):
         super().__init__()
         self.icon_name, self.grow = "play", 0.0
@@ -283,105 +298,399 @@ class PlayButton(QAbstractButton):
                            QPointF(c.x() - 6 * u, c.y() + 10 * u)])
 
 
+class Pill(QWidget):
+    """Общая подложка для значков в шапке."""
+
+    def __init__(self, *items):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(9, 2, 9, 6)
+        row.setSpacing(2)
+        for item in items:
+            item.setFixedHeight(32)
+            row.addWidget(item)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        rect = QRectF(self.rect()).adjusted(6, 2, -6, -6)
+        card(p, rect, rect.height() / 2)
+
+
+class Panel(QWidget):
+    """Карточка справа: «Далее», эквалайзер, тон, картинка, субтитры."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NoMousePropagation)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(20, 16, 20, 20)
+        box.setSpacing(10)
+        head = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 15px; font-weight: 800; "
+                                 f"background: transparent;")
+        head.addWidget(self.title)
+        head.addStretch()
+        self.tools = QStackedWidget()
+        self.tools.setFixedHeight(36)
+        self.pages = QStackedWidget()
+        for item in (self.tools, self.pages):
+            item.setStyleSheet("QStackedWidget { background: transparent; }")
+        head.addWidget(self.tools)
+        box.addLayout(head)
+        box.addWidget(self.pages, 1)
+        self.known = {}
+
+    def add(self, key, title, page, *tools):
+        side = QWidget()
+        row = QHBoxLayout(side)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addStretch()
+        for item in tools:
+            row.addWidget(item)
+        self.tools.addWidget(side)
+        self.pages.addWidget(page)
+        self.known[key] = (title, side, page)
+
+    def turn(self, key):
+        title, side, page = self.known[key]
+        self.title.setText(title)
+        self.tools.setCurrentWidget(side)
+        self.pages.setCurrentWidget(page)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        card(p, QRectF(self.rect()).adjusted(8, 4, -8, -10), 20)
+
+
+def link(text, slot):
+    """Тихая текстовая кнопка в шапке панели."""
+    item = button(text, "soft", slot)
+    item.setFocusPolicy(Qt.NoFocus)
+    item.setCursor(Qt.PointingHandCursor)
+    item.setStyleSheet(f"QPushButton {{ background: transparent; border: 0; padding: 0 2px; "
+                       f"min-height: 28px; font-size: 11px; color: {T['mu']}; }}"
+                       f"QPushButton:hover {{ color: {T['ac']}; }}")
+    return item
+
+
 def chip(text, slot=None):
     item = button(text, "soft", slot)
     item.setFocusPolicy(Qt.NoFocus)
     item.setCursor(Qt.PointingHandCursor)
     item.setStyleSheet(
-        f"QPushButton {{ min-height: 28px; max-height: 28px; border-radius: 14px; padding: 0 11px; "
-        f"font-size: 11px; background: transparent; border: 1px solid {T['line']}; color: {T['mu']}; }}"
-        f"QPushButton:hover, QPushButton:checked, QPushButton[lit=\"true\"] "
-        f"{{ border-color: {T['fg']}; color: {T['fg']}; }}")
+        f"QPushButton {{ min-height: 36px; max-height: 36px; border-radius: 18px; padding: 0 14px; "
+        f"font-size: 11px; background: transparent; border: 0; color: {T['fg']}; }}"
+        f"QPushButton:hover, QPushButton:checked {{ background: {T['soft']}; }}"
+        f"QPushButton[lit=\"true\"] {{ color: {T['ac']}; }}")
     return item
 
 
-def slider(low, high, value, name):
-    item = QSlider(Qt.Horizontal)
-    item.setRange(low, high)
-    item.setValue(value)
-    item.setFocusPolicy(Qt.NoFocus)
-    item.setCursor(Qt.PointingHandCursor)
-    item.setAccessibleName(name)
+def pill_button(text, slot):
+    item = chip(text, slot)
     item.setStyleSheet(
-        f"QSlider {{ background: transparent; min-height: 20px; }}"
-        f"QSlider::groove:horizontal {{ height: 3px; border-radius: 1px; background: {T['line']}; }}"
-        f"QSlider::sub-page:horizontal {{ border-radius: 1px; background: {T['fg']}; }}"
-        f"QSlider::handle:horizontal {{ width: 14px; margin: -6px 0; border-radius: 7px; "
-        f"background: {T['fg']}; }}")
+        f"QPushButton {{ min-height: 36px; border-radius: 14px; padding: 0 12px; font-size: 11px; "
+        f"background: {T['soft']}; border: 0; color: {T['fg']}; }}"
+        f"QPushButton:hover {{ background: {T['line']}; }}")
     return item
 
 
-class Pop(QWidget):
-    """Всплывающее окошко над кнопкой. Отдельное окно: ложится и поверх видео."""
+class Stage(QWidget):
+    """Всё тело окна. Музыка: конверт с пластинкой и управление колонкой. Видео: кадр,
+    полоса и ряд кнопок под ним. Размеры считаются от размера окна."""
+    clicked = Signal()
 
-    def __init__(self, parent, title, reset=None, wide=300, reset_name="Сбросить"):
-        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedWidth(wide)
-        self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(18, 15, 18, 17)
-        self.box.setSpacing(6)
-        head = QHBoxLayout()
-        name = QLabel(title)
-        name.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 11px; font-weight: 800; "
-                           f"background: transparent;")
-        head.addWidget(name)
-        head.addStretch()
-        if reset:
-            back = button(reset_name, "soft", reset)
-            back.setFocusPolicy(Qt.NoFocus)
-            back.setStyleSheet(f"QPushButton {{ background: transparent; border: 0; padding: 0; "
-                               f"min-height: 20px; font-size: 11px; color: {T['ac']}; }}")
-            head.addWidget(back)
-        self.box.addLayout(head)
-        self.opening = QVariantAnimation(self)
-        self.opening.setDuration(260)
-        self.opening.setEasingCurve(QEasingCurve.OutCubic)
-        self.home = (0, 0)
-        self.opening.valueChanged.connect(lambda v: self.move(self.home[0], self.home[1] + v))
+    def __init__(self):
+        super().__init__()
+        self.title, self.line, self.mode = "", "", "empty"
+        self.cover, self.colours = None, (QColor("#FF8A5C"), QColor("#B86BFF"))
+        self.shown, self.disc = None, None
+        self.playing, self.out, self.spin, self.clock = False, 0.0, 0.0, 0.0
+        self.elapsed, self.left_ = "0:00", "0:00"
+        self.side, self.bare = False, False  # открыта панель; полный экран без управления
+        self.art, self.texts = QRectF(), QRectF()
+        self.parts = {}
+        self.timer = QTimer(self)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self.tick)
 
-    def row(self, text, low, high, value, show, changed):
-        """Подпись, значение справа и ползунок под ними."""
-        line = QHBoxLayout()
-        name, now = QLabel(text), QLabel(show(value))
-        name.setStyleSheet(f"font-size: 12px; color: {T['mu']}; background: transparent;")
-        now.setStyleSheet("font-size: 12px; font-weight: 700; background: transparent;")
-        line.addWidget(name)
-        line.addStretch()
-        line.addWidget(now)
-        self.box.addLayout(line)
-        item = slider(low, high, value, text)
-        item.valueChanged.connect(lambda v: (now.setText(show(v)), changed(v)))
-        self.box.addWidget(item)
-        return item
+    # --- что показываем ------------------------------------------------------
+    def set_track(self, title, line, cover):
+        self.title, self.line = title, line
+        self.cover = cover if cover is not None and not cover.isNull() else made_art(title)
+        self.shown = self.disc = None
+        self.colours = tones(self.cover)
+        self.update()
 
-    def note(self, text):
-        item = QLabel(text)
-        item.setWordWrap(True)
-        item.setStyleSheet(f"font-size: 11px; color: {T['mu']}; background: transparent;")
-        self.box.addWidget(item)
-        return item
+    def set_playing(self, playing):
+        self.playing = playing
+        self.timer.start()
 
-    def open_at(self, anchor, above=True):
-        if self.isVisible():
-            return self.hide()
-        self.adjustSize()
-        corner = anchor.mapToGlobal(anchor.rect().topLeft() if above else anchor.rect().bottomLeft())
-        room = anchor.screen().availableGeometry()
-        x = corner.x() + anchor.width() // 2 - self.width() // 2
-        owner = anchor.window().frameGeometry()
-        x = max(max(room.left(), owner.left()) + 10, min(x, min(room.right(), owner.right()) - self.width() - 10))
-        y = corner.y() - self.height() - 10 if above else corner.y() + 8
-        self.home = (x, y)
-        self.move(x, y + 12)
-        self.show()
-        self.opening.stop()
-        self.opening.setStartValue(12)
-        self.opening.setEndValue(0)
-        self.opening.start()
+    def set_times(self, elapsed, left):
+        if (elapsed, left) != (self.elapsed, self.left_):
+            self.elapsed, self.left_ = elapsed, left
+            self.update()
 
+    def tick(self):
+        wanted = 1.0 if self.playing else 0.0
+        self.out += (wanted - self.out) * .14
+        if self.playing:
+            self.spin = (self.spin + 3.6) % 360
+            self.clock += .033
+        elif abs(self.out) < .004:
+            self.out = 0.0
+            self.timer.stop()
+        if self.mode == "music" and self.isVisible():
+            self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+    def resizeEvent(self, _):
+        self.arrange()
+
+    # --- расстановка ---------------------------------------------------------
+    def put(self, name, x, y, w, h):
+        item = self.parts[name]
+        item.setGeometry(round(x), round(y), round(w), round(h))
+        item.show()
+
+    def arrange(self):
+        if not self.parts:
+            return
+        if self.mode == "music":
+            used = self.music()
+        elif self.mode == "video":
+            used = self.film()
+        else:
+            used = set()
+        for name, item in self.parts.items():
+            if name not in used:
+                item.hide()
+        if "panel" in used:
+            self.parts["panel"].raise_()
+            if "foot" in used:
+                self.parts["foot"].raise_()
+        self.update()
+
+    def music(self):
+        w, h = self.width(), self.height()
+        narrow, big = w < NARROW, h >= 708
+        pw = max(296, min(416, w * .34))
+        beside = self.side and not narrow
+        side = max(150.0, min(440.0, h - 320, (w - pw) * .56 if beside else w * .55))
+        column = max(300.0, min(480.0, side + 60))
+        gap = max(16.0, min(80.0, w * .05))
+        left = (w - column - (gap + pw if beside else 0)) / 2
+        x, inner = left + column / 2, column - 40
+        key = 62 if big else 50
+        total = side + 18 + 44 + 8 + 38 + key + 8 + 32
+        top = max(2.0, (h - 64 - total) / 2)
+        self.art = QRectF(x - side / 2, top, side, side)
+        y = top + side + 18
+        self.texts = QRectF(x - inner / 2, y, inner, 44)
+        used = {"more", "line", "shuffle", "back", "play", "ahead", "loop", "mute", "volume", "foot"}
+        self.put("more", x + inner / 2 - 32, y + 6, 32, 32)
+        y += 52
+        self.put("line", x - inner / 2, y, inner, 24)
+        y += 38
+        step = (inner - key) / 4
+        for i, name in enumerate(("shuffle", "back", "play", "ahead", "loop")):
+            size = 36 if name in ("shuffle", "loop") else key
+            at = x - inner / 2 + key / 2 + i * step
+            at += -(key - 36) / 2 if name == "shuffle" else (key - 36) / 2 if name == "loop" else 0
+            self.put(name, at - size / 2, y + (key - size) / 2, size, size)
+        y += key + 8
+        self.put("mute", x - inner / 2 - 6, y - 2, 36, 36)
+        self.put("volume", x - inner / 2 + 36, y + 4, inner - 36, 24)
+        foot = self.parts["foot"].sizeHint()
+        self.put("foot", x - foot.width() / 2, h - foot.height() + 2, foot.width(), foot.height())
+        if self.side:
+            if narrow:
+                self.put("panel", 12, 0, w - 24, h - 56)
+            else:
+                self.put("panel", left + column + gap, 0, pw, h - 6)
+            used.add("panel")
+        return used
+
+    def film(self):
+        w, h = self.width(), self.height()
+        if self.bare:
+            self.put("video", 0, 0, w, h)
+            return {"video"}
+        used = {"video", "line", "back", "play", "ahead", "mute", "vcap"}
+        pw = 286 if w < NARROW else max(296, min(376, w * .32))
+        wide = w - 40 - (pw if self.side else 0)
+        low = h - 104
+        self.art = QRectF(20, 2, wide, low)
+        self.put("video", 20, 2, wide, low)
+        self.put("line", 20, low + 8, wide, 24)
+        self.texts = QRectF(20, low + 30, wide, 14)
+        y = low + 46
+        cap = self.parts["vcap"].sizeHint()
+        roomy = wide >= 560
+        self.put("mute", 14, y + 8, 36, 36)
+        if roomy:
+            self.put("volume", 56, y + 14, min(150, wide / 2 - cap.width() / 2 - 120), 24)
+            used.add("volume")
+        key = 46 if wide >= 480 else 38
+        x = 20 + wide / 2 - key * 1.5 - 6 if roomy else 52
+        for i, name in enumerate(("back", "play", "ahead")):
+            self.put(name, x + i * (key + 6), y + 26 - key / 2, key, key)
+        self.put("vcap", 20 + wide - cap.width() + 6, y + 26 - cap.height() / 2, cap.width(),
+                 cap.height())
+        if self.side:
+            self.put("panel", w - pw - 6, 0, pw, h - 4)
+            used.add("panel")
+        return used
+
+    # --- рисование -----------------------------------------------------------
     def paintEvent(self, _):
         p = painter(self)
-        p.setBrush(QColor(T["card"]))
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22, 22)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        if self.mode == "empty":
+            return self.paint_empty(p)
+        if self.mode == "video":
+            if self.bare:
+                return p.fillRect(self.rect(), QColor("#000000"))
+            self.times(p, self.texts)
+            return
+        self.paint_glow(p)
+        self.paint_record(p)
+        box = self.texts.adjusted(0, 0, -40, 0)
+        big = self.height() >= 708
+        p.setFont(face(23 if big else 19))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(box.left(), box.top(), box.width(), 26), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.title, Qt.ElideRight, round(box.width())))
+        p.setFont(font(15 if big else 13, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(box.left(), box.top() + 27, box.width(), 18),
+                   Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(self.line, Qt.ElideRight, round(box.width())))
+        line = self.parts["line"].geometry()
+        self.times(p, QRectF(line.left(), line.bottom() - 1, line.width(), 14))
+
+    def times(self, p, box):
+        p.setFont(font(11, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, self.elapsed)
+        p.drawText(box, Qt.AlignRight | Qt.AlignVCenter, "−" + self.left_)
+
+    def paint_glow(self, p):
+        """Еле заметное сияние в цветах обложки."""
+        reach = max(self.width(), self.height()) * .55
+        for i, colour in enumerate(self.colours):
+            at = QPointF(self.art.center().x() + (i * 2 - 1) * 130 +
+                         math.sin(self.clock * .3 + i * 3) * 30,
+                         self.art.center().y() + math.cos(self.clock * .23 + i) * 24)
+            glow = QRadialGradient(at, reach)
+            near, far = QColor(colour), QColor(colour)
+            near.setAlpha(44)
+            far.setAlpha(0)
+            glow.setColorAt(0, near)
+            glow.setColorAt(1, far)
+            p.fillRect(self.rect(), glow)
+
+    def vinyl(self, side):
+        """Пластинка рисуется один раз, дальше только крутится."""
+        ratio = self.devicePixelRatioF()
+        full = max(1, round(side * ratio))
+        if self.disc is None or self.disc.width() != full:
+            self.disc = QPixmap(full, full)
+            self.disc.fill(Qt.transparent)
+            p = painter(self.disc)
+            p.setPen(Qt.NoPen)
+            c, r = QPointF(full / 2, full / 2), full / 2
+            p.setBrush(QColor("#1D1B19"))
+            p.drawEllipse(c, r, r)
+            p.setBrush(Qt.NoBrush)
+            for k in range(1, 22):
+                p.setPen(QPen(QColor(255, 255, 255, 13), 1))
+                p.drawEllipse(c, r * (.36 + .029 * k), r * (.36 + .029 * k))
+            shape = QPainterPath()
+            shape.addEllipse(c, r * .32, r * .32)
+            p.save()
+            p.setClipPath(shape)
+            p.drawImage(QRectF(c.x() - r * .32, c.y() - r * .32, r * .64, r * .64), self.cover)
+            p.restore()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["bg"]))
+            p.drawEllipse(c, r * .035, r * .035)
+            for angle in (35, 215):  # блики: по ним видно вращение
+                p.setBrush(QColor(255, 255, 255, 20))
+                p.drawPie(QRectF(1, 1, full - 2, full - 2), angle * 16, 28 * 16)
+            p.end()
+            self.disc.setDevicePixelRatio(ratio)
+        return self.disc
+
+    def paint_record(self, p):
+        """На паузе обложка сжимается, а пластинка прячется в конверт."""
+        box, t = self.art, self.out
+        scale = .84 + .16 * t
+        side = box.width() * scale
+        art = QRectF(box.center().x() - side / 2 - box.width() * .13 * t,
+                     box.center().y() - side / 2, side, side)
+        disc = side - 18
+        p.setPen(Qt.NoPen)
+        if t > .01:
+            p.save()
+            p.translate(art.left() + 9 + side * .35 * t + disc / 2, art.center().y())
+            p.rotate(self.spin)
+            p.drawPixmap(QPointF(-disc / 2, -disc / 2), self.vinyl(disc if t > .99 else
+                                                                   box.width() - 18))
+            p.restore()
+        for i in range(10):  # мягкая тень
+            p.setBrush(QColor(29, 20, 10, 5))
+            p.drawRoundedRect(art.adjusted(8 - i * 1.8, 20 - i * 1.2, i * 1.8 - 8, i * 2),
+                              18 + i, 18 + i)
+        full = max(1, round(box.width() * self.devicePixelRatioF()))
+        if self.shown is None or abs(self.shown.width() - full) > 24:
+            big = self.cover.scaled(full, full, Qt.KeepAspectRatioByExpanding,
+                                    Qt.SmoothTransformation)
+            self.shown = big.copy((big.width() - full) // 2, (big.height() - full) // 2, full, full)
+        shape = QPainterPath()
+        shape.addRoundedRect(art, 18, 18)
+        p.save()
+        p.setClipPath(shape)
+        p.drawImage(art, self.shown)
+        p.restore()
+
+    def paint_empty(self, p):
+        """Матовое стекло: пластина, коралловый шар и знак «играть»."""
+        c = QPointF(self.width() / 2, self.height() / 2 - 60)
+        p.setPen(Qt.NoPen)
+        p.save()
+        p.translate(c)
+        p.rotate(-9)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(-60, -52, 94, 98), 22, 22)
+        p.restore()
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(c + QPointF(36, -34), 33, 33)
+        pane = QRectF(c.x() - 50, c.y() - 22, 110, 80)
+        glass_lens(p, pane, 22)
+        p.setPen(QPen(QColor(T["fg"]), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        m = pane.center()
+        p.setBrush(Qt.NoBrush)
+        p.drawPolygon([m + QPointF(-8, -12), m + QPointF(12, 0), m + QPointF(-8, 12)])
+        p.setFont(face(24))
+        p.setPen(QColor(T["fg"]))
+        top = c.y() + 84
+        p.drawText(QRectF(0, top, self.width(), 34), Qt.AlignCenter, "Брось сюда музыку или видео")
+        p.setFont(font(13, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(0, top + 38, self.width(), 22), Qt.AlignCenter,
+                   "или нажми, чтобы выбрать")
+        p.setFont(font(11, False))
+        tags = ("MP3 · FLAC · WAV · M4A", "MP4 · MKV · MOV · WEBM", "M3U")
+        sizes = [p.fontMetrics().horizontalAdvance(t) + 24 for t in tags]
+        x = (self.width() - sum(sizes) - 12) / 2
+        for text, size in zip(tags, sizes):
+            box = QRectF(x, top + 76, size, 30)
+            card(p, box, 12)
+            p.setPen(QColor(T["mu"]))
+            p.drawText(box, Qt.AlignCenter, text)
+            x += size + 6
