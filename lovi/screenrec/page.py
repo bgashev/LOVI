@@ -1,21 +1,22 @@
 """«Запись экрана»: экран, окно или область; звук, курсор, отсчёт, пауза, MP4 и обрезка."""
 import os
-import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPen, QPixmap
 
 from .. import stats, toolwork
-from ..studio import FullPage, card, drop_menu, rounded, text
+from ..loader import card as soft
+from ..studio import FullPage, drop_menu, rounded, text
 from ..toolparts import painter
+from ..viewers.pdfview import Cap
 from ..widgets import T, button
 from . import recorder, sound, system
+from .keys import Chip, Key, ModeSwitch, SourceChip
 from .overlays import AreaPicker, Countdown, RecPanel
-from .tiles import StartButton, Tile
+from .tiles import StartButton, icon
 
-PANEL = 316
 MODES = (("screen", "Экран"), ("window", "Окно"), ("area", "Область"))
 WAITS = (0, 3, 5)
 
@@ -71,33 +72,42 @@ class RecordPage(FullPage):
         self.hotkeys = system.Hotkeys(self)
         self.hotkeys.record.connect(self.toggle)
         self.hotkeys.pause.connect(self.toggle_pause)
-        self.modes = [Tile("tile", n, lambda k=k: self.set_mode(k), k) for k, n in MODES]
-        self.source_btn = Tile("pick", "", self.choose_source)
-        self.system_btn = Tile("row", "", lambda: self.flip("system_sound", "record_system"),
-                               "speaker")
-        self.mic_btn = Tile("row", "", lambda: self.flip("mic_on", "record_mic"), "mic")
-        self.mic_pick = Tile("pick", "", self.choose_mic)
-        self.mic_pick.setToolTip("Выбрать микрофон")
-        self.mic_pick.setAccessibleName("Выбрать микрофон")
-        self.cursor_btn = Tile("row", "Курсор", lambda: self.flip("cursor_on", "record_cursor"),
-                               "cursor")
-        self.hide_btn = Tile("row", "Прятать LOVI",
-                             lambda: self.flip("hide_main", "record_hide"), "hide")
-        self.waits = [Tile("seg", f"{n} с" if n else "Сразу", lambda n=n: self.put("wait", n))
-                      for n in WAITS]
-        self.rates = [Tile("seg", f"{n}", lambda n=n: self.put("fps", n)) for n in (30, 60)]
+        self.modes = ModeSwitch(MODES, self)
+        self.modes.changed.connect(self.set_mode)
+        self.source_btn = SourceChip(self.choose_source)
+        self.system_btn = Key("speaker", "Звук компьютера",
+                              lambda: self.flip("system_sound", "record_system"), True)
+        self.mic_btn = Key("mic", "Микрофон", lambda: self.flip("mic_on", "record_mic"), True)
+        self.mic_pick = Key("down", "Выбрать микрофон", self.choose_mic, wide=26)
+        self.cursor_btn = Key("cursor", "Курсор в записи",
+                              lambda: self.flip("cursor_on", "record_cursor"), True)
+        self.hide_btn = Key("hide", "Прятать LOVI на время записи",
+                            lambda: self.flip("hide_main", "record_hide"), True)
+        self.wait_btn = Chip("timer", "Отсчёт перед записью",
+                             lambda: self.put("wait", WAITS[(WAITS.index(self.wait) + 1)
+                                                            % len(WAITS)] if self.wait in WAITS else 3))
+        self.rate_btn = Chip("fps", "Кадров в секунду",
+                             lambda: self.put("fps", 60 if self.fps == 30 else 30))
         self.start_btn = StartButton(self.toggle)
-        self.pause_btn = button("Пауза", "soft", self.toggle_pause)
-        self.trim_btn = Tile("act", "Обрезать", self.trim, "trim")
-        self.play_btn = Tile("act", "Смотреть", self.play, "play")
-        self.show_btn = Tile("act", "В папке", self.reveal, "folder")
+        self.start_btn.setFixedSize(196, 44)
+        self.pause_btn = Key("pause", "Пауза", self.toggle_pause)
+        self.trim_btn = Key("trim", "Обрезать", self.trim, tall=40, wide=40)
+        self.play_btn = Key("play", "Смотреть", self.play, tall=40, wide=40)
+        self.show_btn = Key("folder", "Показать в папке", self.reveal, tall=40, wide=40)
+        self.close_btn = Key("close", "Убрать", self.dismiss, tall=40, wide=40)
         self.allow_btn = button("Открыть настройки", "go", system.open_screen_settings)
-        self.options = [*self.modes, self.source_btn, self.system_btn, self.mic_btn, self.mic_pick,
-                        self.cursor_btn, self.hide_btn, *self.waits, *self.rates]
-        for item in (*self.options, self.start_btn, self.pause_btn, self.trim_btn, self.play_btn,
-                     self.show_btn, self.allow_btn):
+        self.sound_cap, self.rate_cap, self.go_cap = Cap(self), Cap(self), Cap(self)
+        self.sound_cap.add(self.system_btn, self.mic_btn, self.mic_pick)
+        self.sound_cap.divider()
+        self.sound_cap.add(self.cursor_btn, self.hide_btn)
+        self.rate_cap.add(self.wait_btn, self.rate_btn)
+        self.go_cap.add(self.pause_btn, self.start_btn)
+        self.options = [self.modes, self.source_btn, self.system_btn, self.mic_btn, self.mic_pick,
+                        self.cursor_btn, self.hide_btn, self.wait_btn, self.rate_btn]
+        for item in (self.source_btn, self.trim_btn, self.play_btn, self.show_btn, self.close_btn,
+                     self.allow_btn):
             item.setParent(self)
-        self.panel, self.preview = QRect(), QRect()
+        self.stage, self.shot, self.ready_card = QRectF(), QRectF(), QRectF()
         self.glance = QTimer(self)
         self.glance.timeout.connect(self.look)
         self.watch = QTimer(self)
@@ -216,46 +226,45 @@ class RecordPage(FullPage):
         self.sync()
 
     def sync(self):
-        for item, (key, _) in zip(self.modes, MODES):
-            item.set_on(key == self.mode)
-        self.modes[1].setEnabled(system.WINDOWS)
-        self.modes[1].setToolTip("" if system.WINDOWS else "Запись одного окна — только в Windows")
+        self.modes.blocked = set() if system.WINDOWS else {"window"}
+        self.modes.select(self.mode)
+        self.modes.setToolTip("" if system.WINDOWS else "Запись одного окна — только в Windows")
         if self.mode == "screen":
             label = self.screen_title(self.screen_index, self.screen_now())
         elif self.mode == "window":
             label = self.window_item[1][:40] if self.window_item else "Выбрать окно"
         else:
             ratio = self.screen_now().devicePixelRatio()
-            label = f"{int(self.area.width() * ratio)}×{int(self.area.height() * ratio)} · заново" \
+            label = f"Область {int(self.area.width() * ratio)}×{int(self.area.height() * ratio)}" \
                 if self.area else "Выделить область"
         self.source_btn.setText(label)
         has_system = system.WINDOWS and sound.system_available()
-        self.system_btn.setText("Звук компьютера" if has_system else "Звук ПК: недоступен")
-        self.system_btn.setEnabled(has_system)
-        self.system_btn.set_on(bool(has_system and self.system_sound))
-        self.mic_btn.setText(self.mic[1] if self.mic_on and self.mic else "Микрофон")
-        self.mic_btn.setToolTip(self.mic_btn.text())
-        self.mic_btn.set_on(bool(self.mic_on))
-        self.cursor_btn.set_on(bool(self.cursor_on))
-        self.hide_btn.set_on(bool(self.hide_main))
-        for item, n in zip(self.waits, WAITS):
-            item.set_on(n == self.wait)
-        for item, n in zip(self.rates, (30, 60)):
-            item.set_on(n == self.fps)
+        self.system_btn.name("Звук компьютера" if has_system else "Звук компьютера недоступен")
+        self.system_btn.set_on(has_system and self.system_sound)
+        self.mic_btn.name("Микрофон: " + self.mic[1] if self.mic_on and self.mic else "Микрофон")
+        self.mic_btn.set_on(self.mic_on)
+        self.cursor_btn.set_on(self.cursor_on)
+        self.hide_btn.set_on(self.hide_main)
+        self.wait_btn.setText(f"{self.wait} с")
+        self.rate_btn.setText(f"{self.fps}")
         busy = self.state != "idle"
         for item in self.options:
-            item.setEnabled(not busy and (item is not self.modes[1] or system.WINDOWS)
-                            and (item is not self.system_btn or has_system))
-        self.start_btn.setText({"idle": "Начать запись", "wait": "Отменить",
-                                "rec": "Остановить", "saving": "Собираю видео…"}[self.state])
+            item.setEnabled(not busy and (item is not self.system_btn or has_system))
+        ready = bool(self.result) and self.state == "idle"
+        self.start_btn.setText({"idle": "Новая запись" if ready else "Начать запись",
+                                "wait": "Отменить", "rec": "Остановить",
+                                "saving": "Собираю видео…"}[self.state])
         self.start_btn.mode = self.state
         self.start_btn.setEnabled(self.state != "saving")
+        self.start_btn.update()
         paused = bool(self.recording and self.recording.paused)
-        self.pause_btn.setText("Продолжить" if paused else "Пауза")
+        self.pause_btn.mark = "play" if paused else "pause"
+        self.pause_btn.name("Продолжить" if paused else "Пауза")
         self.pause_btn.setVisible(self.state == "rec")
-        ready = bool(self.result) and self.state == "idle"
-        for item in (self.trim_btn, self.play_btn, self.show_btn):
+        self.pause_btn.update()
+        for item in (self.trim_btn, self.play_btn, self.show_btn, self.close_btn):
             item.setVisible(ready)
+        self.source_btn.setVisible(self.state == "idle" and not ready and not self.denied)
         self.allow_btn.setVisible(self.denied)
         self.arrange()
         self.update()
@@ -313,89 +322,58 @@ class RecordPage(FullPage):
         else:
             shot = screen.grabWindow(0)
         self.thumb = shot
+        self.place()
         self.update()
 
     def layout_page(self, area):
-        x, y, w, h = area.x(), area.y(), area.width(), area.height()
-        self.panel = QRect(x + w - PANEL, y, PANEL, h)
-        left = QRect(x, y, w - PANEL - 12, h)
-        self.preview = QRect(left.x(), left.y(), left.width(), h - 84)
-        px, pw = self.panel.x() + 14, PANEL - 28
-        # ужимаем отступы и высоту плиток, если окно низкое
-        tight = h < 640
-        gap, tall, line = (6, 56, 38) if tight else (14, 70, 46)
-        cy = self.panel.y() + (8 if tight else 14)
-        self.titles, self.tracks = [], []
+        wide = min(380, area.width())
+        self.modes.setGeometry(area.center().x() - wide // 2, area.y(), wide, 40)
+        caps = (self.sound_cap, self.rate_cap, self.go_cap)
+        for cap in caps:
+            cap.fit()
+        low = area.bottom() - caps[0].height() + 13      # тень капсулы заходит на нижнее поле
+        at = area.center().x() - sum(c.width() for c in caps) // 2
+        for cap in caps:
+            cap.move(at, low)
+            at += cap.width()
+        top = area.y() + 52
+        self.stage = QRectF(area.x(), top, area.width(), max(80, low + 12 - top - 14))
+        self.place()
 
-        def title(name):
-            nonlocal cy
-            self.titles.append((cy, name))
-            cy += 18 if tight else 22
-
-        def row(items, high, wides=None, space=6, after=gap):
-            nonlocal cy
-            wides = wides or [(pw - space * (len(items) - 1)) // len(items)] * len(items)
-            at = px
-            for item, wide in zip(items, wides):
-                item.setGeometry(at, cy, wide, high)
-                at += wide + space
-            cy += high + after
-
-        def segments(items):
-            self.tracks.append(QRect(px, cy, pw, line - 6))
-            at = px + 3
-            wide = (pw - 6) // len(items)
-            for item in items:
-                item.setGeometry(at, cy + 3, wide, line - 12)
-                at += wide
-            nonlocal_move(line - 6 + gap)
-
-        def nonlocal_move(by):
-            nonlocal cy
-            cy += by
-
-        title("ЧТО ЗАПИСЫВАТЬ")
-        row(self.modes, tall, after=6)
-        row([self.source_btn], line - 6)
-        title("ЗВУК")
-        row([self.system_btn], line, after=4)
-        row([self.mic_btn, self.mic_pick], line, [pw - 50, 44])
-        title("ОТСЧЁТ")
-        segments(self.waits)
-        title("КАДРОВ В СЕКУНДУ")
-        segments(self.rates)
-        row([self.cursor_btn], line, after=4)
-        row([self.hide_btn], line)
-        low = left.bottom() - 62
-        ready = bool(self.result) and self.state == "idle"
-        narrow = left.width() < 600  # три кнопки готовой записи не лезут в ряд со стартом
-        taken = 140 if self.state == "rec" else 346 if ready and not narrow else 0
-        wide_start = min(260, left.width() - taken)
-        if ready and narrow:
-            self.preview.setHeight(h - 136)
-        self.start_btn.setGeometry(left.x(), low, wide_start, 60)
-        self.pause_btn.setGeometry(left.x() + wide_start + 10, low + 8, 130, 44)
-        right = left.x() + left.width()
-        for item, wide in ((self.show_btn, 92), (self.play_btn, 112), (self.trim_btn, 118)):
-            item.setGeometry(right - wide, low - 46 if ready and narrow else low + 8, wide, 44)
-            right -= wide + 6
-        self.allow_btn.setGeometry(self.preview.center().x() - 110, self.preview.center().y() + 50,
+    def place(self):
+        """Снимок вписан в свободное место; метка и карточка готового файла сидят на нём."""
+        if not hasattr(self, "stage") or self.stage.isNull():
+            return
+        stage = self.stage
+        thumb = self.thumb
+        wide, high = (thumb.width(), thumb.height()) if not thumb.isNull() else (16, 9)
+        ratio = min(stage.width() / wide, stage.height() / high)
+        self.shot = QRectF(stage.center().x() - wide * ratio / 2,
+                           stage.center().y() - high * ratio / 2, wide * ratio, high * ratio)
+        chip = self.source_btn.width_for(int(stage.width()) - 40)
+        self.source_btn.setGeometry(int(stage.center().x() - chip / 2),
+                                    int(min(self.shot.bottom(), stage.bottom()) - 44), chip, 32)
+        room = min(620.0, stage.width() - 24)
+        self.ready_card = QRectF(stage.center().x() - room / 2, stage.bottom() - 74, room, 62)
+        right = int(self.ready_card.right()) - 10
+        for item in (self.close_btn, self.show_btn, self.play_btn, self.trim_btn):
+            item.setGeometry(right - 40, int(self.ready_card.y()) + 11, 40, 40)
+            right -= 44
+        self.allow_btn.setGeometry(int(stage.center().x()) - 110, int(stage.center().y()) + 40,
                                    220, 44)
+
+    def dismiss(self):
+        self.result = None
+        self.sync()
+        self.look()
 
     def paintEvent(self, event):
         super().paintEvent(event)
         p = painter(self)
-        card(p, self.panel, 22)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["bg"]))
-        for track in self.tracks:
-            p.drawRoundedRect(QRectF(track), track.height() / 2, track.height() / 2)
-        for y, name in self.titles:
-            text(p, QRect(self.panel.x() + 16, y, 240, 16), name, 10, T["mu"], 800,
-                 align=Qt.AlignLeft | Qt.AlignVCenter)
-        box = QRectF(self.preview)
-        card(p, box, 22, edge=T["ac"] if self.state == "rec" else None)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.denied:
+            box = self.stage
+            soft(p, box, 22)
             mid = box.center().y()
             text(p, QRectF(box.x(), mid - 62, box.width(), 30), "macOS не разрешает запись экрана",
                  20, None, 900, True)
@@ -403,45 +381,49 @@ class RecordPage(FullPage):
                                       "Включи LOVI и перезапусти программу")):
                 text(p, QRectF(box.x(), mid - 24 + i * 22, box.width(), 20), line, 12, T["mu"], 600)
             return
-        if self.state == "saving" or self.state == "rec":
+        where = self.shot
+        soft(p, where, 16)
+        p.save()
+        p.setClipPath(rounded(where, 16))
+        if not self.thumb.isNull():
+            p.drawPixmap(where, self.thumb, QRectF(self.thumb.rect()))
+        busy = self.state in ("rec", "saving")
+        if busy:
+            p.fillRect(where, QColor(20, 14, 10, 175))
+        p.restore()
+        if busy:
             seconds = self.recording.seconds() if self.recording else 0
             stamp = f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
-            mid = box.center().y()
-            text(p, QRectF(box.x(), mid - 52, box.width(), 70),
-                 stamp if self.state == "rec" else "Собираю…", 52, None, 900, True)
-            text(p, QRectF(box.x(), mid + 30, box.width(), 22),
+            mid = where.center().y()
+            text(p, QRectF(where.x(), mid - 46, where.width(), 66),
+                 stamp if self.state == "rec" else "Собираю…", 48, "#FFFFFF", 900, True)
+            text(p, QRectF(where.x(), mid + 26, where.width(), 22),
                  "на паузе" if self.recording and self.recording.paused else
                  "идёт запись" if self.state == "rec" else "свожу картинку и звук", 13,
-                 T["mu"], 700)
-            return
-        if not self.thumb.isNull():
-            room = box.adjusted(14, 14, -14, -14)
-            ratio = min(room.width() / self.thumb.width(), room.height() / self.thumb.height())
-            wide, high = self.thumb.width() * ratio, self.thumb.height() * ratio
-            where = QRectF(room.center().x() - wide / 2, room.center().y() - high / 2, wide, high)
-            p.save()
-            p.setClipPath(rounded(where, 12))
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            p.drawPixmap(where, self.thumb, QRectF(self.thumb.rect()))
-            p.restore()
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            for cx, cy, dx, dy in ((where.left(), where.top(), 1, 1),
-                                   (where.right(), where.top(), -1, 1),
-                                   (where.left(), where.bottom(), 1, -1),
-                                   (where.right(), where.bottom(), -1, -1)):
-                p.drawLine(int(cx), int(cy), int(cx + 22 * dx), int(cy))
-                p.drawLine(int(cx), int(cy), int(cx), int(cy + 22 * dy))
-        if self.result:
-            path, seconds, size = self.result
-            pill = QRectF(box.x() + 14, box.bottom() - 52, box.width() - 28, 38)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 18, 16, 220))
-            p.drawRoundedRect(pill, 19, 19)
-            weight = f"{size / 1048576:.1f} МБ" if size >= 1048576 else f"{size // 1024} КБ"
-            line = f"Готово · {int(seconds) // 60}:{int(seconds) % 60:02d} · " \
-                   f"{weight} · {os.path.basename(path)}"
-            text(p, pill.adjusted(16, 0, -16, 0), line, 12, "#FFFFFF", 700, elide=True)
+                 "#D8D2CB", 700)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(T["ac"]), 2))
+        p.drawRoundedRect(where.adjusted(1, 1, -1, -1), 15, 15)
+        if self.result and self.state == "idle":
+            self.paint_ready(p)
+
+    def paint_ready(self, p):
+        path, seconds, size = self.result
+        box = self.ready_card
+        soft(p, box, 22)
+        mark = QRectF(box.x() + 11, box.y() + 11, 40, 40)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2F9E6E"))
+        p.drawRoundedRect(mark, 14, 14)
+        icon(p, "check", QPointF(mark.center()), "#FFFFFF", 20)
+        weight = f"{size / 1048576:.1f} МБ" if size >= 1048576 else f"{size // 1024} КБ"
+        room = box.width() - 64 - 4 * 44 - 14
+        for y, line, px, colour, bold in (
+                (12, os.path.basename(path), 13, None, 800),
+                (33, f"{int(seconds) // 60}:{int(seconds) % 60:02d} · {weight} · готово", 11,
+                 T["mu"], 600)):
+            text(p, QRectF(box.x() + 63, box.y() + y, room, 18), line, px, colour, bold,
+                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
 
     # --- запись ----------------------------------------------------------------------
     def capture_options(self):

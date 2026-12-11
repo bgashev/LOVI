@@ -130,6 +130,17 @@ def icon(p, name, c, colour, size=22.0):
         line((4, 15), (7, 15), (4, 20), (7, 20))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
+    elif name == "timer":
+        path.addEllipse(QPointF(12, 13), 8, 8)
+        line((12, 13), (12, 9))
+        line((9, 2.5), (15, 2.5))
+    elif name == "fps":
+        box(3, 5, 18, 14, 3, 3)
+        line((8, 5), (8, 19))
+        line((16, 5), (16, 19))
+    elif name == "close":
+        line((7, 7), (17, 17))
+        line((17, 7), (7, 17))
     p.drawPath(path)
     p.restore()
 
