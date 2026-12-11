@@ -19,7 +19,7 @@ def violet():
 
 def cool():
     """Подложка групп на голом фоне страницы: прохладный серый вместо тёплого бежевого."""
-    return QColor("#2C2E2F" if QColor(T["bg"]).lightness() < 128 else "#E6E7E7")
+    return QColor("#2D2C2B" if QColor(T["bg"]).lightness() < 128 else "#E6E7E7")
 
 
 def fill():
