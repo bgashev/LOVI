@@ -124,7 +124,11 @@ def icon_path(name) -> QPainterPath:
         for point in points[1:]:
             p.lineTo(*point)
 
-    if name == "video":
+    if name == "trash":
+        line((4.5, 7), (19.5, 7))
+        line((9.5, 7), (9.5, 4.5), (14.5, 4.5), (14.5, 7))
+        line((6.5, 7), (7.5, 19.5), (16.5, 19.5), (17.5, 7))
+    elif name == "video":
         p.addRoundedRect(QRectF(3, 6, 13, 12), 2.5, 2.5)
         line((16, 10.5), (21, 7.5), (21, 16.5), (16, 13.5))
     elif name == "audio":

@@ -140,7 +140,7 @@ assert conv.isVisible() and len(view.items) == 11 and "Пропустил: 1" in
 assert conv.tabs.keys == ["img", "vid", "aud"] and conv.tab == "img"
 assert conv.tabs.titles["img"] == "Фото · 9"
 assert conv.sum.text() == "JPG · MP4 · MP3" and conv.go.text() == "Превратить 10 файлов", conv.go.text()
-assert all(not s.isVisible() for s in conv.sorts) and conv.rows["img_quality"][1].isVisible()
+assert all(not s.isVisible() for s in conv.sorts) and conv.strips["img_quality"].isVisible()
 conv.add([photos[0]])
 assert len(view.items) == 11
 shot("1-photo")
@@ -149,15 +149,17 @@ shot("1-photo")
 def inside():
     """Настройки не налезают друг на друга и на кнопку."""
     boxes = [c.geometry() for _, c in conv.rows.values() if c.isVisible()]
-    boxes += [conv.dest.geometry(), conv.go.geometry()]
+    boxes += [c.geometry() for c in conv.strips.values() if c.isVisible()]
+    boxes += [conv.go.geometry()]
     if conv.table_on:  # «Световой стол»: настройки в правой карточке, плитки слева
-        boxes += [conv.weigh.geometry()]
+        boxes += [conv.weigh.geometry(), conv.dest.geometry()]
         panel = conv.table_rects()[1].toRect()
         assert not conv.table.geometry().intersects(panel) and not conv.tiles.isVisible()
         assert conv.weigh.height() >= 118, conv.weigh.height()
     else:
         boxes += [conv.tabs.geometry(), conv.tiles.geometry()]
         panel = conv.panel().toRect()
+        panel.setBottom(conv.height())  # запуск живёт в капсуле под витриной
     for n, a in enumerate(boxes):
         assert panel.contains(a), (conv.tab, a, panel)
         for b in boxes[n + 1:]:
@@ -187,7 +189,7 @@ wait(500)
 shot("3-audio")
 # клик по строке открывает её вкладку, клик по плитке меняет формат
 view.scroll_to(0)
-QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(90, 2 * 60 + 27))
+QTest.mouseClick(view, Qt.LeftButton, pos=QPoint(round(view.top(2)) + 90, 27))
 assert conv.tab == "vid"
 conv.set_tab("img")
 wait(500)
@@ -205,15 +207,15 @@ def mouse(kind, point, buttons=Qt.LeftButton):
                                              pressed, buttons, Qt.NoModifier))
 
 
-mouse(QMouseEvent.MouseButtonPress, QPoint(90, 3 * 60 + 27))
-for y in (150, 80, 20):
-    mouse(QMouseEvent.MouseMove, QPoint(90, y))
+mouse(QMouseEvent.MouseButtonPress, QPoint(round(view.top(3)) + 90, 27))
+for x in (450, 250, 40):
+    mouse(QMouseEvent.MouseMove, QPoint(x, 27))
     wait(60)
-mouse(QMouseEvent.MouseButtonRelease, QPoint(90, 20), Qt.NoButton)
+mouse(QMouseEvent.MouseButtonRelease, QPoint(40, 27), Qt.NoButton)
 wait(500)
 assert view.items[0].name == "IMG_1.jpg", [i.name for i in view.items]
 view.current = 0
-QTest.keyClick(view, Qt.Key_Down, Qt.ControlModifier)
+QTest.keyClick(view, Qt.Key_Right, Qt.ControlModifier)
 assert view.items[1].name == "IMG_1.jpg"
 conv.sorts[0].click()
 order = [i.name for i in view.items if i.name.startswith("IMG")]
