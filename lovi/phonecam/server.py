@@ -28,7 +28,7 @@ SILENT = 5.0  # телефон в режиме POST молчит дольше �
 CHOICES = {"mode": ("both", "video", "audio"), "facing": ("user", "environment"),
            "res": ("480", "720", "1080"), "fps": ("15", "30", "60")}
 DEFAULTS = {"mode": "both", "facing": "environment", "res": "720", "fps": "30", "quality": 6,
-            "noise": True, "echo": False, "auto": True}
+            "noise": True, "echo": False, "auto": True, "zoom": 1.0, "torch": False}
 
 
 def clean_settings(value, base=DEFAULTS):
@@ -39,12 +39,25 @@ def clean_settings(value, base=DEFAULTS):
         if name in CHOICES:
             if got in CHOICES[name]:
                 result[name] = got
+        elif name == "zoom":
+            if isinstance(got, (int, float)) and not isinstance(got, bool) and .5 <= got <= 10:
+                result[name] = float(got)
         elif isinstance(default, bool):
             if isinstance(got, bool):
                 result[name] = got
         elif isinstance(got, (int, float)) and not isinstance(got, bool) and 3 <= got <= 9:
             result[name] = int(got)
     return result
+
+
+def clean_caps(message):
+    """Что телефон разрешает крутить: пределы зума и есть ли фонарик."""
+    zoom = message.get("zoom")
+    good = (isinstance(zoom, list) and len(zoom) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in zoom)
+            and 0 < zoom[0] <= zoom[1] <= 1000)
+    return {"zoom": (float(zoom[0]), float(zoom[1])) if good else None,
+            "torch": message.get("torch") is True}
 
 
 def unmask(data, mask):
@@ -105,6 +118,7 @@ class Hub:
         self.lock = threading.RLock()
         self.approved, self.active, self.asking = set(), None, None
         self.changed = 0
+        self.caps = clean_caps({})
         self.rate, self.rtt = 48000, 0
         self.frames, self.bytes = 0, 0
         self.server = _Server((host, port), _Handler)
@@ -167,6 +181,8 @@ class Hub:
         if self.active and self.active is not client:
             self.active.send({"t": "busy"})
             self.active.drop()
+        if self.active is not client:
+            self.caps = clean_caps({})
         self.active = client
         client.state = "ok"
         client.send({"t": "ok", "settings": self.settings})
@@ -217,6 +233,8 @@ class Hub:
             rate = message.get("v")
             if isinstance(rate, int) and 8000 <= rate <= 96000:
                 self.rate = rate
+        elif kind == "caps":
+            self.caps = clean_caps(message)
         elif kind == "set":
             self.settings = clean_settings(message.get("settings"), self.settings)
             self.changed += 1

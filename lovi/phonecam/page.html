@@ -31,7 +31,7 @@ const view = $("view"), canvas = document.createElement("canvas"), ctx = canvas.
 let id; try { id = localStorage.getItem("lovicam"); } catch (e) {}
 if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); try { localStorage.setItem("lovicam", id); } catch (e) {} }
 const base = location.pathname.replace(/\/$/, "");
-let S = {mode:"both", facing:"environment", res:"720", fps:"30", quality:6, noise:true, echo:false, auto:true};
+let S = {mode:"both", facing:"environment", res:"720", fps:"30", quality:6, noise:true, echo:false, auto:true, zoom:1, torch:false};
 let stream = null, audioCtx = null, node = null, source = null, ws = null, audioWs = null;
 let posting = false, allowed = false, dead = false, muted = false, inflight = 0, encoding = false;
 let lastFrame = 0, pingAt = 0, rtt = 0, soundQueue = [], soundBusy = false, capturing = 0, lock = null;
@@ -51,6 +51,19 @@ async function camera() {
   view.className = S.facing === "user" ? "me" : "";
   view.play().catch(() => {});
   await microphone();
+  lens();
+  setTimeout(lens, 800);  // фонарик у некоторых телефонов виден не сразу
+}
+
+// зум и фонарик: говорим компьютеру, что умеет камера, и выставляем без перезапуска
+function lens() {
+  const track = stream && stream.getVideoTracks()[0];
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  if (allowed) tell({t:"caps", zoom: caps.zoom ? [caps.zoom.min, caps.zoom.max] : null, torch: !!caps.torch});
+  const want = {};
+  if (caps.zoom) want.zoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, S.zoom));
+  if (caps.torch) want.torch = S.torch;
+  if (Object.keys(want).length) track.applyConstraints({advanced:[want]}).catch(() => {});
 }
 
 async function microphone() {
@@ -135,8 +148,9 @@ function got(m) {
   else if (m.t === "ok" || m.t === "settings") {
     const before = [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join();
     S = m.settings;
-    if (m.t === "ok") { allowed = true; inflight = 0; if (!posting) openSound(); tell({t:"rate", v:audioCtx.sampleRate}); say("Идёт передача"); }
+    if (m.t === "ok") { allowed = true; inflight = 0; if (!posting) openSound(); tell({t:"rate", v:audioCtx.sampleRate}); say("Идёт передача"); lens(); }
     if (before !== [S.mode, S.facing, S.res, S.fps, S.noise, S.echo, S.auto].join()) camera().catch(fail);
+    else lens();
   }
   else if (m.t === "a") inflight = Math.max(0, inflight - 1);
   else if (m.t === "pong") { rtt = Math.round(performance.now() - pingAt); if (allowed) say("Идёт передача · " + rtt + " мс"); }
@@ -196,6 +210,7 @@ $("start").onclick = async () => {
 };
 $("flip").onclick = () => {
   S.facing = S.facing === "user" ? "environment" : "user";
+  S.zoom = 1; S.torch = false;
   tell({t:"set", settings:S});
   if (stream) camera().catch(fail);
 };

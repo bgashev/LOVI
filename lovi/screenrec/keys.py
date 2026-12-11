@@ -108,11 +108,11 @@ class ModeSwitch(QWidget):
     def key(self):
         return self.keys[self.index]
 
-    def fit(self, high=38):
+    def fit(self, high=38, pad=None):
         """Ширина по самой длинной подписи: на всё окно переключатель не растягиваем."""
         from PySide6.QtGui import QFontMetrics
         words = QFontMetrics(font(11))
-        cell = max(words.horizontalAdvance(t) for t in self.texts) + (60 if self.marks else 36)
+        cell = max(words.horizontalAdvance(t) for t in self.texts) + (pad or (60 if self.marks else 36))
         self.setFixedSize(cell * len(self.keys), high)
         return self
 

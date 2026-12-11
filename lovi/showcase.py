@@ -14,7 +14,8 @@ SIGNS = {"PNG": "layers", "TIFF": "layers", "MKV": "layers", "WEBP": "globe", "W
          "MP3": "wave", "OPUS": "wave", "M4A": "drop", "MOV": "film", "AVI": "film", "WAV": "film",
          "GIF": "photo", "img_quality": "star", "vid_quality": "star", "img_size": "size",
          "vid_size": "size", "gif_width": "size", "gif_fps": "film", "vid_bitrate": "drop",
-         "aud_bitrate": "drop", "aud_rate": "wave", "torrent": "magnet", "torrent_file": "doc"}
+         "aud_bitrate": "drop", "aud_rate": "wave", "torrent": "magnet", "torrent_file": "doc", "cam_scan": "scan", "cam_tap": "tap",
+         "cam_allow": "check"}
 KIND_SIGNS = {"img": "photo", "vid": "play", "aud": "wave"}
 
 
@@ -69,6 +70,18 @@ def sign(p, name, rect, colour, width=1.8):
         line((20, 15), (20, 20), (15, 20))
         line((4, 4), (10, 10))
         line((20, 20), (14, 14))
+    elif name == "scan":
+        for x, y, dx, dy in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
+            line((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
+        path.addRoundedRect(QRectF(8, 8, 8, 8), 2, 2)
+    elif name == "tap":
+        path.addRoundedRect(QRectF(6, 2, 12, 20), 3, 3)
+        path.addEllipse(QPointF(12, 14), 2.6, 2.6)
+        line((9, 6), (15, 6))
+    elif name == "check":
+        path.addRoundedRect(QRectF(3, 4, 18, 13), 3, 3)
+        line((8, 21), (16, 21))
+        line((8.5, 10.5), (11, 13), (16, 8))
     elif name == "magnet":
         for inset, turn in ((0.0, 1), (4.0, -1)):
             path.moveTo(6 + inset, 4)
