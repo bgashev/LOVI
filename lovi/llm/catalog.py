@@ -48,6 +48,14 @@ RATES = {
 RATE_NAMES = ("Тексты", "Русский язык", "Код", "Рассуждения", "Скорость")
 
 
+DEFAULT, SMALL = "qwen35-9b", "qwen35-4b"   # одна модель «из коробки»; малая — только если памяти совсем мало
+
+
+def starter(ram, fit):
+    """Какую модель качать самой: везде одну, меньшую лишь там, где 9B заведомо не потянет."""
+    return DEFAULT if fit(find(DEFAULT)["gb"], ram) != "no" else SMALL
+
+
 def memory_for(gb):
     """Сколько памяти в компьютере желательно."""
     return 6 if gb < 2 else 8 if gb < 5 else 16 if gb < 8 else 24 if gb < 16 else 32

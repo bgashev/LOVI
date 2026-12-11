@@ -1138,7 +1138,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      # у модели из свежего списка оценок нет: выдумывать их не будем
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
                      weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
-                for m in catalog.models()]
+                for m in catalog.models()
+                if self.all_models() or m["key"] in (self.starter(), self.model)
+                or self.models.path(m["key"])]
         for key, name in self.ready_models():
             if key.startswith("file:"):
                 rows.append(dict(key=key, name=name, tag="Своя модель", license="лицензия неизвестна",
@@ -1191,6 +1193,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         self.open_models("text")
         self.offered = True
+        key = self.starter()   # «из коробки»: нужная модель качается сама, ничего выбирать не надо
+        if not self.models.path(key) and not self.work.running and not self.loading:
+            QTimer.singleShot(500, lambda: None if (self.loading or self.models.path(key))
+                              else self.act(key))
+
+    def starter(self):
+        return catalog.starter(self.ram, store.fit)
+
+    def all_models(self):
+        """Весь каталог показывается только тем, кто сам его включил в настройках."""
+        return bool(self.box.host.settings.get("llm_all", False))
 
     def open_models(self, kind):
         self.offered = False
