@@ -5,6 +5,7 @@ say(доля, подпись) двигает плашку в разговоре.
 import os
 import re
 import tempfile
+import time
 
 from . import qrwords
 from .. import compress as press
@@ -905,12 +906,22 @@ def tidy(steps, files=()):
 
 def run_plan(steps, attached, earlier, context, progress, cancelled, made):
     """Шаги по порядку: результат каждого проверяется и идёт в следующий."""
-    outputs, total = [], len(steps)
+    base = context.get("offset", 0)   # повтор с середины: шаги до него уже сделаны
+    outputs, total = list(context.get("kept", [])), len(steps)
+    chain = made.get("chain")
+    if not chain or len(chain) < base + total:
+        chain = made["chain"] = [{"key": key, "state": "wait"} for key, _ in steps]
+        base = 0
+    whole = len(chain)
     stages = []        # что отдал каждый шаг, свежие в начале
     before = {}        # сжатый файл → из чего его сжали
     for number, (key, args) in enumerate(steps):
         skill = SKILLS[key]
-        made["title"] = skill.title + (f" · шаг {number + 1} из {total}" if total > 1 else "")
+        entry = chain[base + number]
+        entry.update(state="live", error="")
+        made["at"], made["step_share"] = base + number, 0.0
+        began = time.monotonic()
+        made["title"] = skill.title + (f" · шаг {base + number + 1} из {whole}" if whole > 1 else "")
         if key == "pack":
             files = inputs(key, (outputs, attached, earlier))
         elif skill.need_files:
@@ -925,6 +936,7 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             context.setdefault("notes", []).append("Звук снял с оригинала, не со сжатой копии: так чище.")
 
         def say(share, caption="", number=number):
+            made["step_share"] = max(0.0, min(1.0, share))
             progress((number + share) / total, caption)
 
         try:
@@ -941,11 +953,17 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             if cancelled():
                 raise toolwork.Cancelled()
             _checked(skill, result, number == total - 1)
+        except toolwork.Cancelled:
+            entry["state"] = "stop"
+            raise
         except toolwork.Failed as problem:
-            if total == 1:
+            entry.update(state="err", error=str(problem))
+            if whole == 1:
                 raise
             ready = " Готовое из прошлых шагов лежит в плашке." if outputs else ""
-            raise toolwork.Failed(f"шаг {number + 1} из {total}, «{skill.title.lower()}»: {problem}.{ready}")
+            raise toolwork.Failed(f"шаг {base + number + 1} из {whole}, «{skill.title.lower()}»: "
+                                  f"{problem}.{ready}")
+        entry.update(state="done", took=round(time.monotonic() - began), out=_brief(result))
         if key == "compress" and len(result) == len(files):
             before.update({new: old for old, new in zip(files, result) if new != old})
         stages.insert(0, (key, result))
@@ -959,9 +977,25 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             made["disk"] = context["disk"]
         if context.get("tracks"):   # разделённая песня: окно «Послушать»
             made["listen"] = list(context["tracks"])
-    if total > 1:
-        made["title"] = " → ".join(SKILLS[key].title for key, _ in steps)
+    made["at"] = -1
+    if whole > 1:
+        made["title"] = " → ".join(SKILLS[entry["key"]].title for entry in chain if entry["key"] in SKILLS)
     return outputs
+
+
+def _brief(result):
+    """Что отдал шаг — коротко, для строки цепочки."""
+    files = [p for p in result or [] if isinstance(p, str)]
+    if not files:
+        return "Готово"
+    if len(files) == 1:
+        name = os.path.basename(files[0])
+        try:
+            size = os.path.getsize(files[0]) / 1024 / 1024
+        except OSError:
+            return name
+        return f"{name} · " + f"{size:.1f}".replace(".", ",") + " МБ" if size >= .1 else name
+    return f"{len(files)} файлов" if len(files) > 4 else f"{len(files)} файла"
 
 
 def schemas():

@@ -108,34 +108,17 @@ def disk_card(data, open_tool=None):
     return box
 
 
-class Plaque(QFrame):
-    def __init__(self, made, compare=None, listen=None, disk_open=None, in_player=None):
-        super().__init__()
+class Files:
+    """Готовые файлы под плашкой: строки с кнопками, «до и после», «Послушать», заметки."""
+
+    icons = False   # True: вместо капсул с подписью — круглые кнопки со значками
+
+    def files_setup(self, box, compare=None, listen=None, disk_open=None, in_player=None):
         self.disk_open = disk_open
         self.in_player = in_player   # открыть файл в окне «LOVI Плеер»: in_player(путь, мс)
         self.players = {}
         self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)
-        self.setFixedWidth(420)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(6)
-        head = QHBoxLayout()
-        head.setSpacing(8)
-        self.mark = chips.State()
-        self.title = QLabel()
-        self.title.setStyleSheet("font-weight: 700;")
-        self.state = QLabel()
-        self.state.setObjectName("muted")
-        head.addWidget(self.mark)
-        head.addWidget(self.title)
-        head.addStretch()
-        head.addWidget(self.state)
-        box.addLayout(head)
-        self.line = Field()
-        box.addWidget(self.line)
-        self.scan = ScanView()
-        box.addWidget(self.scan)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(6)
         box.addLayout(self.rows)
@@ -143,26 +126,8 @@ class Plaque(QFrame):
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(self.note)
-        self.show_made(made)
 
-    def progress(self, share, caption=""):
-        self.line.value = max(0.0, min(1.0, share))
-        self.scan.set(self.line.value)
-        self.line.update()
-        text = f"{self.line.value * 100:.0f}%"
-        self.state.setText(f"{caption.rstrip(' ·')} · {text}" if caption else text)
-
-    def show_made(self, made):
-        self.last = made
-        state = made.get("state", "run")
-        self.mark.set(state)
-        self.title.setText(made.get("title", ""))
-        scanning = state == "run" and bool(made.get("scan"))
-        self.line.setVisible(state == "run" and not scanning)
-        self.scan.setVisible(scanning)
-        if state != "run":
-            self.state.setText(made.get("time", "") if state == "done" else
-                               "остановил" if state == "stop" else "не вышло")
+    def show_files(self, made, state, error=True):
         while self.rows.count():
             self.rows.takeAt(0).widget().deleteLater()
         for path in made.get("files", []):
@@ -172,14 +137,14 @@ class Plaque(QFrame):
         pair = made.get("compare")
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
-                                             "open"))
+                                             "open"), 0, Qt.AlignLeft)
         if made.get("disk") and state == "done":
             self.rows.addWidget(disk_card(made["disk"], self.disk_open))
         tracks = [p for p in made.get("listen", []) if os.path.exists(p)]
         if tracks and self.listen and state == "done":
             self.rows.addWidget(lens.Capsule("Послушать", lambda: self.listen(tracks), "soft",
-                                             "play"))
-        text = "\n".join([*made.get("notes", []), made.get("error", "")]).strip()
+                                             "play"), 0, Qt.AlignLeft)
+        text = "\n".join([*made.get("notes", []), made.get("error", "") if error else ""]).strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))
 
@@ -191,13 +156,18 @@ class Plaque(QFrame):
         row.setSpacing(6)
         row.addWidget(chips.Badge(path))
         name = QLabel()
-        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 240))
+        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle,
+                                                   210 if self.icons else 240))
         name.setToolTip(path)
         row.addWidget(name, 1)
         if there and miniplayer.kind(path):   # слушать и смотреть прямо здесь
-            row.addWidget(lens.Capsule(miniplayer.verb(path), lambda: self.watch(path), "ink", "play"))
+            row.addWidget(lens.Round("play", miniplayer.verb(path), lambda: self.watch(path), 30, "glass")
+                          if self.icons else
+                          lens.Capsule(miniplayer.verb(path), lambda: self.watch(path), "ink", "play"))
         if there:
-            if not miniplayer.kind(path):
+            if self.icons:
+                row.addWidget(lens.Round("open", "Открыть", lambda: self.reveal(path), 30, "glass"))
+            elif not miniplayer.kind(path):
                 row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
             row.addWidget(lens.Round("folder", "Показать в папке",
                                      lambda: self.reveal(os.path.dirname(path)), 30, "glass"))
@@ -221,3 +191,52 @@ class Plaque(QFrame):
 
     def reveal(self, path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+class Plaque(Files, QFrame):
+    def __init__(self, made, compare=None, listen=None, disk_open=None, in_player=None):
+        super().__init__()
+        self.setFixedWidth(420)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        self.mark = chips.State()
+        self.title = QLabel()
+        self.title.setStyleSheet("font-weight: 700;")
+        self.state = QLabel()
+        self.state.setObjectName("muted")
+        head.addWidget(self.mark)
+        head.addWidget(self.title)
+        head.addStretch()
+        head.addWidget(self.state)
+        box.addLayout(head)
+        self.line = Field()
+        box.addWidget(self.line)
+        self.scan = ScanView()
+        box.addWidget(self.scan)
+        self.files_setup(box, compare, listen, disk_open, in_player)
+        self.show_made(made)
+
+    def progress(self, share, caption="", made=None):
+        if made:
+            self.title.setText(made.get("title", ""))
+        self.line.value = max(0.0, min(1.0, share))
+        self.scan.set(self.line.value)
+        self.line.update()
+        text = f"{self.line.value * 100:.0f}%"
+        self.state.setText(f"{caption.rstrip(' ·')} · {text}" if caption else text)
+
+    def show_made(self, made):
+        self.last = made
+        state = made.get("state", "run")
+        self.mark.set(state)
+        self.title.setText(made.get("title", ""))
+        scanning = state == "run" and bool(made.get("scan"))
+        self.line.setVisible(state == "run" and not scanning)
+        self.scan.setVisible(scanning)
+        if state != "run":
+            self.state.setText(made.get("time", "") if state == "done" else
+                               "остановил" if state == "stop" else "не вышло")
+        self.show_files(made, state)

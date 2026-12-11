@@ -23,7 +23,7 @@ from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
+from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, hear, memos, metrocard, persona, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
@@ -506,6 +506,14 @@ class Message(QFrame):
                 self.card = modelhint.Hint(made)
                 box.addWidget(self.card)
                 page.listen_hint(self, made)
+            elif made["kind"] == "ask" and made.get("tool") == "plan":
+                self.setObjectName("bare")  # план цепочки — карточка «Нить» с тумблерами
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = chain.Thread(made)
+                box.addWidget(self.card)
+                page.listen_card(self, made)
+                self.card.edit.connect(page.plan_words)
             elif made["kind"] == "ask":
                 self.setObjectName("bare")  # у плашки своя карточка и тень
                 box.setContentsMargins(0, 0, 0, 0)
@@ -545,6 +553,17 @@ class Message(QFrame):
                 # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
                                          made.pop("fresh", False)))
+            elif made["kind"] == "tool" and len(made.get("plan") or made.get("chain") or []) > 1:
+                self.setObjectName("bare")  # цепочка из нескольких шагов — «Нить»
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = chain.Thread(made, page.compare if page else None,
+                                           page.hear_tracks if page else None,
+                                           (lambda: page.open_place({"tool": "disk"}, []))
+                                           if page else None,
+                                           page.open_in_player if page else None)
+                if page:
+                    self.plaque.act.connect(lambda mode: page.chain_act(self, made, mode))
+                box.addWidget(self.plaque)
             elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
                                           page.hear_tracks if page else None,
@@ -624,6 +643,7 @@ class Message(QFrame):
         self.text.setVisible(bool(content) or not thought)
         self.think_btn.setVisible(bool(thought))
         self.think_btn.setText("Рассуждение" if content else "Думаю…")
+        self.think_btn.setIcon(chain.icon("think", T["mu"]))
         self.thought.setVisible(bool(thought) and self.open)
         if self.thought.isVisibleTo(self):
             self.thought.set(thought)
@@ -2164,11 +2184,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.task_end(made, "done")
             return self.open_place(args, attached or earlier)
         made["notes"].extend(fixes)
-        if len(steps) > 1:
-            made["notes"].insert(0, "План: " + " → ".join(skills.SKILLS[key].title.lower() for key, _ in steps))
+        if len(steps) > 1:   # цепочка: карточка «Нить» помнит план, чтобы повторить шаг
+            made["plan"] = [[key, args] for key, args in steps]
+            made["inputs"] = list(attached)
+            made["phone"] = any(phone)
+        self.launch(made, steps, attached, earlier, any(phone))
+
+    def launch(self, made, steps, attached, earlier, phone, offset=0):
+        """Запуск шагов в фоне. offset: продолжаем цепочку с этого шага."""
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
-                   "notes": made["notes"], "analysis_home": self.notes_home()}
-        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone),
+                   "notes": made["notes"], "analysis_home": self.notes_home(),
+                   "offset": offset, "kept": list(made.get("files", [])) if offset else []}
+        self.task = {"made": made, "began": time.monotonic(), "phone": phone,
                      "web": any(key == "download" for key, _ in steps)}
         self.idle.stop()
 
@@ -2178,6 +2205,47 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reply.start(job)
         self.save_chats()
         self.sync()
+
+    def chain_act(self, message, made, mode):
+        """Шаг цепочки не вышел: повторить его, пропустить или остановиться на готовом."""
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        chain = made.get("chain") or []
+        plan = made.get("plan") or []
+        broken = next((i for i, entry in enumerate(chain) if entry.get("state") == "err"), -1)
+        if broken < 0 or len(plan) != len(chain):
+            return
+        record = next((m for m in self.chat["messages"] if m.get("media") is made), None)
+        if mode == "stop":
+            chain[broken]["state"] = "stop"
+            made.update(state="stop", error="")
+            if record:
+                record["content"] = "(остановлено, готовое из прошлых шагов в плашке)"
+            message.plaque.show_made(made)
+            self.save_chats()
+            return self.sync()
+        start = broken
+        if mode == "skip":
+            chain[broken]["state"] = "skip"
+            start = broken + 1
+        if record:   # итог допишет task_end, когда цепочка снова закончится
+            self.chat["messages"].remove(record)
+        for entry in chain[start:]:
+            entry.update(state="wait", error="")
+        made.update(state="run", error="")
+        self.answer = message
+        if start >= len(plan):   # пропустили последний шаг: всё, что можно, уже сделано
+            made["time"] = made.get("time", "")
+            return self.task_end(made, "done")
+        message.plaque.show_made(made)
+        inputs = [p for p in made.get("files", []) + made.get("inputs", []) if os.path.isfile(p)]
+        steps = [(key, args) for key, args in plan[start:]]
+        self.launch(made, steps, inputs, self.earlier_files(), bool(made.get("phone")), start)
+
+    def plan_words(self):
+        """Карандаш у плана: план правят обычной просьбой в поле ввода."""
+        self.input.setFocus()
+        self.status_line.setText("Напиши, что поменять в плане, и я соберу его заново")
 
     # --- задача из нескольких этапов ---------------------------------------------------
 
@@ -2981,7 +3049,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if task.get("notes"):
             self.notes_done(task, result, error, stopped)
             return self.idle.start(IDLE * 1000)
-        seconds = time.monotonic() - task["began"]
+        seconds = time.monotonic() - task["began"] + made.get("spent", 0)
+        if made.get("plan"):   # цепочку могли продолжить после ошибки: время складываем
+            made["spent"] = round(seconds)
         made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
         if not stopped and not error:
             stats.track("tool.llm")
@@ -3005,8 +3075,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def reply_progress(self, share, caption):
         if self.task:
             if self.reply.running and self.answer and self.answer.plaque:
-                self.answer.plaque.title.setText(self.task["made"]["title"])
-                self.answer.plaque.progress(share, caption)
+                self.answer.plaque.progress(share, caption, self.task["made"])
             return
         if self.reply.running and not any(self.buffer):
             if self.answer and self.answer.wait:
