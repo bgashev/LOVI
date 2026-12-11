@@ -14,7 +14,7 @@ SIGNS = {"PNG": "layers", "TIFF": "layers", "MKV": "layers", "WEBP": "globe", "W
          "MP3": "wave", "OPUS": "wave", "M4A": "drop", "MOV": "film", "AVI": "film", "WAV": "film",
          "GIF": "photo", "img_quality": "star", "vid_quality": "star", "img_size": "size",
          "vid_size": "size", "gif_width": "size", "gif_fps": "film", "vid_bitrate": "drop",
-         "aud_bitrate": "drop", "aud_rate": "wave"}
+         "aud_bitrate": "drop", "aud_rate": "wave", "torrent": "magnet", "torrent_file": "doc"}
 KIND_SIGNS = {"img": "photo", "vid": "play", "aud": "wave"}
 
 
@@ -69,6 +69,15 @@ def sign(p, name, rect, colour, width=1.8):
         line((20, 15), (20, 20), (15, 20))
         line((4, 4), (10, 10))
         line((20, 20), (14, 14))
+    elif name == "magnet":
+        for inset, turn in ((0.0, 1), (4.0, -1)):
+            path.moveTo(6 + inset, 4)
+            path.lineTo(6 + inset, 12)
+            path.cubicTo(6 + inset, 20 - inset * 1.3, 18 - inset, 20 - inset * 1.3, 18 - inset, 12)
+            path.lineTo(18 - inset, 4)
+        for a, b in ((6, 10), (14, 18)):
+            line((a, 4), (b, 4))
+            line((a, 8), (b, 8))
     p.save()
     p.translate(rect.topLeft())
     p.scale(rect.width() / 24, rect.height() / 24)

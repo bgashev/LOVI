@@ -6,15 +6,17 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView,
                                QLineEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import fileicons
 from ..screenrec.tiles import pixmap_icon
 from ..toolparts import painter
-from ..widgets import T, button, label
+from ..touchpad.page import Switch
+from ..widgets import T, button, label, tick
 from . import kind_of
 from .archive import weight
+from .sheet import Sheet, pill
 
 BARE = 3      # «Добавить без списка»
 DROP = 4      # «Убрать загрузку» у той, что ждала выбора
@@ -82,26 +84,21 @@ class Waiting(QWidget):
         p.drawText(QRectF(text.adjusted(0, 22, 0, 0)), Qt.AlignHCenter | Qt.AlignTop, note)
 
 
-class AddDialog(QDialog):
+class AddDialog(Sheet):
     def __init__(self, parent, name, files, folder, peek=None, held=False):
         """files — [(путь, размер)]; пусто, пока их не пришлют: тогда peek() раз в полсекунды
         возвращает (имя, файлы, участники). held — загрузка уже в списке и ждёт выбора."""
-        super().__init__(parent)
+        super().__init__(parent, name or "magnet-ссылка", 560,
+                         "torrent_file" if files else "torrent",
+                         "Что скачать" if held else "Новая загрузка")
         self.setWindowTitle("Что скачать" if held else "Добавить загрузку")
-        self.resize(560, 560)
-        self.setStyleSheet(
-            f"QDialog {{ background: {T['bg']}; }} QCheckBox, QTreeWidget {{ color: {T['fg']}; }} "
-            f"QTreeWidget, QLineEdit {{ background: {T['card']}; color: {T['fg']}; "
-            f"border: 1px solid {T['line']}; border-radius: 12px; padding: 4px; outline: none; }} "
-            f"QTreeWidget::item {{ height: 28px; }} "
-            f"QTreeWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
+        self.card.setStyleSheet(self.card.styleSheet() +
+            f"QTreeWidget::indicator {{ width: 16px; height: 16px; border-radius: 5px; "
+            f"border: 1px solid {T['line']}; background: {T['card']}; }}"
+            f"QTreeWidget::indicator:checked {{ background: {T['ac']}; border-color: {T['ac']}; "
+            f"image: url({tick()}); }}")
         self.peek, self.files = peek, []
-        box = QVBoxLayout(self)
-        box.setSpacing(8)
-        self.title = label(name or "magnet-ссылка")
-        self.title.setWordWrap(True)
-        self.title.setStyleSheet("font-size: 15px; font-weight: 700;")
-        box.addWidget(self.title)
+        box = self.body
 
         self.waiting = Waiting()
         box.addWidget(self.waiting, 1)
@@ -116,6 +113,7 @@ class AddDialog(QDialog):
         row.addWidget(button("Ничего", "mini", lambda: self.check_all(False)))
         inner.addLayout(row)
         self.tree = QTreeWidget()
+        self.tree.setMinimumHeight(140)
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(2)
         self.tree.header().setStretchLastSection(False)
@@ -134,24 +132,18 @@ class AddDialog(QDialog):
         row.addWidget(self.folder, 1)
         row.addWidget(button("Папка…", "soft", self.choose))
         box.addLayout(row)
-        self.sequential = QCheckBox("Качать по порядку (можно смотреть, пока грузится)")
-        self.start = QCheckBox("Начать сразу")
+        self.sequential = Switch("По порядку (смотреть, пока грузится)")
+        self.start = Switch("Начать сразу")
         self.start.setChecked(True)
         box.addWidget(self.sequential)
         box.addWidget(self.start)
-        row = QHBoxLayout()
-        self.bare = button("Добавить без списка", "soft", lambda: self.done(BARE))
+        self.bare = pill("Добавить без списка", lambda: self.done(BARE))
         self.bare.setToolTip("Встанет в список и спросит про файлы, когда они придут")
-        if held:
-            row.addWidget(button("Убрать загрузку", "soft", lambda: self.done(DROP)))
-        else:
-            row.addWidget(self.bare)
-        row.addStretch()
-        row.addWidget(button("Позже" if held else "Отмена", "soft", self.reject))
-        self.go = button("Скачать", "acc", self.accept)
+        self.go = pill("Скачать", self.accept, "go")
         self.go.setDefault(True)
-        row.addWidget(self.go)
-        box.addLayout(row)
+        later = pill("Позже" if held else "Отмена", self.reject)
+        extra = pill("Убрать загрузку", lambda: self.done(DROP)) if held else self.bare
+        self.foot(later, extra, self.go)
 
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.ask)
@@ -178,6 +170,8 @@ class AddDialog(QDialog):
         self.waiting.hide()
         self.bare.hide()
         self.listing.show()
+        if self.isVisible():
+            QTimer.singleShot(0, self.place)
         icons, folders = {}, {}
         paths = [path.replace("\\", "/") for path, _ in files]
         shown = [i for i, path in enumerate(paths) if "/.pad/" not in "/" + path]

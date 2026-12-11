@@ -138,6 +138,19 @@ def icon(p, name, c, colour, size=22.0):
         box(3, 5, 18, 14, 3, 3)
         line((8, 5), (8, 19))
         line((16, 5), (16, 19))
+    elif name == "magnet":
+        for inset in (0.0, 4.0):
+            path.moveTo(6 + inset, 4)
+            path.lineTo(6 + inset, 12)
+            path.cubicTo(6 + inset, 20 - inset * 1.3, 18 - inset, 20 - inset * 1.3, 18 - inset, 12)
+            path.lineTo(18 - inset, 4)
+        for a, b in ((6, 10), (14, 18)):
+            line((a, 4), (b, 4))
+            line((a, 8), (b, 8))
+    elif name == "gauge":
+        path.moveTo(4, 17)
+        path.arcTo(QRectF(4, 9, 16, 16), 180, -180)
+        line((12, 17), (16, 12))
     elif name == "close":
         line((7, 7), (17, 17))
         line((17, 7), (7, 17))

@@ -1,268 +1,26 @@
 """LOVI Торрент: добавить .torrent или magnet, следить за загрузкой, управлять."""
 import os
 import threading
-import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainterPath, QPen, QShortcut
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
-                               QInputDialog, QMenu, QMessageBox, QScrollArea,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QMenu, QPlainTextEdit, QScrollArea,
+                               QStackedWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from ..editor.controls import ICONS, IconButton
-from ..parts import font
-from ..screenrec.tiles import icon as draw
-from ..touchpad.page import Switch
-from ..toolparts import painter
-from ..widgets import T, Segmented, label, round_menu
+from ..editor.controls import IconButton
+from ..screenrec.keys import Key, ModeSwitch
+from ..widgets import label, round_menu
 from . import kind_of, open_viewer
 from .archive import weight
 from .base import ViewerWindow
 from .dust import Dust
+from .pdfview import Cap
+from .sheet import Sheet, ask, pill, scrollbar
+from .stage import Pill
 from .torrent_add import BARE, DROP, AddDialog
-
-ICONS.update({
-    "magnet": '<path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4"/>',
-    "speed": '<path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/>',
-})
-ROW = 66
-BUSY = ("search", "meta", "wait", "check", "load")  # стадии, где полоса живая
-
-
-def eta(seconds):
-    if seconds is None or seconds > 30 * 86400:
-        return ""
-    seconds = int(seconds)
-    if seconds >= 86400:
-        return f"ещё {seconds // 86400} д {seconds % 86400 // 3600} ч"
-    if seconds >= 3600:
-        return f"ещё {seconds // 3600} ч {seconds % 3600 // 60} мин"
-    return f"ещё {seconds // 60} мин" if seconds >= 60 else f"ещё {seconds} с"
-
-
-class Pulse(QWidget):
-    """Живой график скорости: что качается и что раздаётся."""
-
-    def __init__(self, service):
-        super().__init__()
-        self.service = service
-        self.setFixedHeight(92)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        box = QRectF(self.rect()).adjusted(14, 0, -14, -4)
-        shape = QPainterPath()
-        shape.addRoundedRect(box, 20, 20)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawPath(shape)
-        p.setClipPath(shape)
-        down, up = self.service.down, self.service.up
-        top = max(100 * 1024, max(down), max(up))
-
-        def line(values):
-            path = QPainterPath()
-            step = box.width() / (len(values) - 1)
-            points = [(box.left() + i * step, box.bottom() - 4 - (box.height() - 24) * v / top)
-                      for i, v in enumerate(values)]
-            path.moveTo(*points[0])
-            for (x0, y0), (x1, y1) in zip(points, points[1:]):
-                middle = (x0 + x1) / 2
-                path.cubicTo(middle, y0, middle, y1, x1, y1)
-            return path
-
-        area = line(down)
-        area.lineTo(box.right(), box.bottom())
-        area.lineTo(box.left(), box.bottom())
-        fill = QLinearGradient(0, box.top(), 0, box.bottom())
-        tint = QColor(T["ac"])
-        tint.setAlpha(90)
-        fill.setColorAt(0, tint)
-        tint = QColor(T["ac"])
-        tint.setAlpha(8)
-        fill.setColorAt(1, tint)
-        p.fillPath(area, fill)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["ac"]), 2))
-        p.drawPath(line(down))
-        p.setPen(QPen(QColor(T["mu"]), 1.2, Qt.DotLine))
-        p.drawPath(line(up))
-        p.setClipping(False)
-        for i, (mark, colour, value, word) in enumerate((
-                ("arrow_down", T["ac"], down[-1], "загрузка"), ("up", T["ok"], up[-1], "отдача"))):
-            left = box.left() + 16 + i * 210
-            spot = QPointF(left + 18, box.top() + 30)
-            halo = QColor(colour)
-            halo.setAlpha(40)
-            p.setPen(Qt.NoPen)
-            p.setBrush(halo)
-            p.drawEllipse(spot, 18, 18)
-            draw(p, mark, spot, colour, 19)
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(19))
-            p.drawText(QRectF(left + 46, box.top() + 10, 160, 26), Qt.AlignLeft | Qt.AlignVCenter,
-                       f"{weight(value)}/с")
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(10, False))
-            p.drawText(QRectF(left + 46, box.top() + 36, 160, 16), Qt.AlignLeft, word)
-
-
-class Rows(QWidget):
-    """Список загрузок: рисуем сами, полоса прогресса идёт плавно."""
-    picked = Signal(str)
-    opened = Signal(str)
-    menu = Signal(str, object)
-
-    def __init__(self):
-        super().__init__()
-        self.items, self.current, self.shown = [], "", {}
-        self.note = ""
-        self.coming = ""  # строка, которую пока рисует «пыльца»
-        self.setAccessibleName("Загрузки")
-        self.clock = QTimer(self)
-        self.clock.timeout.connect(self.update)
-
-    def animate(self):
-        """Таймер крутится, только пока что-то происходит и список на экране."""
-        wanted = self.isVisible() and any(i.stage in BUSY for i in self.items)
-        if wanted and not self.clock.isActive():
-            self.clock.start(40)
-        elif not wanted:
-            self.clock.stop()
-
-    def showEvent(self, _):
-        self.animate()
-
-    def hideEvent(self, _):
-        self.clock.stop()
-
-    def set(self, items):
-        self.items = items
-        self.animate()
-        self.setMinimumHeight(max(1, len(items) * ROW))
-        self.update()
-
-    def at(self, y):
-        i = int(y // ROW)
-        return self.items[i] if 0 <= i < len(self.items) else None
-
-    def mousePressEvent(self, event):
-        item = self.at(event.position().y())
-        if item:
-            self.current = item.key
-            self.picked.emit(item.key)
-            self.update()
-            if event.button() == Qt.RightButton:
-                self.menu.emit(item.key, event.globalPosition().toPoint())
-
-    def mouseDoubleClickEvent(self, event):
-        item = self.at(event.position().y())
-        if item:
-            self.opened.emit(item.key)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        if not self.items:
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(14, False))
-            p.drawText(self.rect(), Qt.AlignCenter, self.note)
-            return
-        for number, item in enumerate(self.items):
-            if item.key == self.coming:
-                continue
-            box = QRectF(0, number * ROW, self.width(), ROW - 8)
-            chosen = item.key == self.current
-            p.setPen(QPen(QColor(T["ac"]), 1.5) if chosen else Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 16, 16)
-            side = 170
-            kind = "pause" if item.paused or item.queued else "check" if item.finished \
-                else "arrow_down"
-            colour = T["bad"] if item.error else T["mu"] if kind == "pause" else \
-                T["ok"] if kind == "check" else T["ac"]
-            spot = QPointF(box.left() + 30, box.center().y())
-            halo = QColor(colour)
-            halo.setAlpha(36)
-            p.setPen(Qt.NoPen)
-            p.setBrush(halo)
-            p.drawEllipse(spot, 18, 18)
-            draw(p, kind, spot, colour, 18)
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(13))
-            room = int(box.width() - side - 74)
-            p.drawText(QRectF(box.left() + 58, box.top() + 8, room, 20),
-                       Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, room))
-            p.setFont(font(11, False))
-            p.setPen(QColor(T["bad" if item.error else "mu"]))
-            parts = [item.error or item.label]
-            if item.stage in ("search", "meta", "wait", "check"):
-                parts[0] += "." * (int(time.monotonic() * 2.5) % 4)
-            if item.has_info:
-                parts.append(f"{weight(item.done)} из {weight(item.size)}")
-            if not (item.paused or item.queued or item.stage in ("search", "check")):
-                parts.append(f"пиры {item.peers}, сиды {item.seeds}")
-            p.drawText(QRectF(box.left() + 58, box.top() + 28, room, 16),
-                       Qt.AlignLeft | Qt.AlignVCenter, "  ·  ".join(parts))
-            shown = self.shown.get(item.key, item.progress)
-            shown += (item.progress - shown) * .5
-            self.shown[item.key] = shown
-            track = QRectF(box.left() + 58, box.bottom() - 10, box.width() - 74, 4)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["line"]))
-            p.drawRoundedRect(track, 2, 2)
-            p.setBrush(QColor(T["mu" if item.paused or item.queued else
-                                "ok" if item.finished else "ac"]))
-            filled = QRectF(track.left(), track.top(), max(4, track.width() * shown), 4)
-            p.drawRoundedRect(filled, 2, 2)
-            self.paint_stage(p, item.stage, track, filled)
-            right = QRectF(box.right() - side - 16, box.top() + 8, side, 20)
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(13))
-            p.drawText(right, Qt.AlignRight | Qt.AlignVCenter, f"{item.progress * 100:.1f}%"
-                       .replace(".", ","))
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(11, False))
-            speed = (f"↑ {weight(item.up)}/с" if item.finished else
-                     f"↓ {weight(item.down)}/с  {eta(item.eta)}")
-            p.drawText(right.translated(0, 20), Qt.AlignRight | Qt.AlignVCenter,
-                       "" if item.paused or item.queued else speed)
-
-
-    def paint_stage(self, p, stage, track, filled):
-        """Ищу — бегунок ходит туда-сюда; жду — полоса дышит; качаю — по скачанному бежит блик;
-        проверяю — луч проходит всю дорожку слева направо."""
-        if stage not in BUSY:
-            return
-        now = time.monotonic()
-        glow = QColor(T["ac"])
-        p.save()
-        p.setPen(Qt.NoPen)
-        if stage in ("search", "meta", "check"):
-            share = (now * .6) % 1 if stage == "check" else 1 - abs((now * .8) % 2 - 1)
-            wide = track.width() * .16
-            left = track.left() + (track.width() - wide) * share
-            fade = QLinearGradient(left, 0, left + wide, 0)
-            for stop, alpha in ((0, 0), (.5, 255), (1, 0)):
-                glow.setAlpha(alpha)
-                fade.setColorAt(stop, glow)
-            p.setBrush(fade)
-            p.drawRoundedRect(QRectF(left, track.top(), wide, 4), 2, 2)
-        elif stage == "wait":
-            glow.setAlpha(int(30 + 90 * (1 - abs((now * .9) % 2 - 1))))
-            p.setBrush(glow)
-            p.drawRoundedRect(track, 2, 2)
-        else:
-            clip = QPainterPath()
-            clip.addRoundedRect(filled, 2, 2)
-            p.setClipPath(clip)
-            x = filled.left() - 70 + (now / 1.6 % 1) * (filled.width() + 70)
-            light = QLinearGradient(x, 0, x + 70, 0)
-            for stop, alpha in ((0, 0), (.5, 170), (1, 0)):
-                light.setColorAt(stop, QColor(255, 255, 255, alpha))
-            p.fillRect(QRectF(x, filled.top(), 70, 4), light)
-        p.restore()
+from .torrent_parts import ROW, Empty, Limits, Rows, Side, Speed
 
 
 class Viewer(ViewerWindow):
@@ -289,26 +47,41 @@ class Viewer(ViewerWindow):
             note.setWordWrap(True)
             self.root.addWidget(note, 1)
             return
-        self.pulse = Pulse(self.service)
-        self.root.addWidget(self.pulse)
-        row = QHBoxLayout()
-        row.setContentsMargins(14, 4, 14, 4)
-        row.setSpacing(2)
-        self.filter = Segmented([("all", "Все"), ("down", "Качаются"), ("done", "Готовые"),
-                                 ("pause", "Пауза")], "all", width=82, track=True)
-        self.filter.changed.connect(lambda _: self.refresh())
-        row.addWidget(self.filter)
-        row.addStretch()
-        if self.host is not None and getattr(self.host, "after", None) is not None:
-            row.addWidget(self.host.after.dock(self))  # «что сделать после загрузки»
-            row.addSpacing(8)
-        for icon, title, keys, slot in (("play", "Продолжить", "", self.resume),
-                                        ("pause", "Пауза", "Пробел", self.pause),
-                                        ("delete", "Убрать", "Del", self.remove),
-                                        ("open", "Показать в папке", "", self.show_folder),
-                                        ("speed", "Скорость и раздача", "", self.limits)):
-            row.addWidget(IconButton(icon, title, keys, slot))
-        self.root.addLayout(row)
+        self.build()
+        self.service.updated.connect(self.refresh)
+        self.made.connect(self.created)
+        for keys, slot in (("Ctrl+M", self.add_magnet), ("Delete", self.remove),
+                           ("Space", self.toggle), (QKeySequence.Paste, self.paste)):
+            QShortcut(QKeySequence(keys), self, activated=slot)
+        self.refresh()
+
+    def build(self):
+        for item in self.header.findChildren(IconButton):
+            item.hide()  # «Открыть» переезжает на общую капсулу в шапке
+        self.actions_row.addWidget(Pill(
+            Key("plus", "Открыть .torrent · Ctrl+O", self.browse, wide=36, tall=32),
+            Key("magnet", "Magnet-ссылка · Ctrl+M", self.add_magnet, wide=36, tall=32),
+            Key("box", "Создать торрент", self.create, wide=36, tall=32)))
+
+        self.pages = QStackedWidget()
+        self.pages.setStyleSheet("QStackedWidget { background: transparent; }")
+        self.empty = Empty(self.browse, self.add_magnet)
+        main = QWidget()
+        line = QHBoxLayout(main)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(2)
+        column = QVBoxLayout()
+        column.setSpacing(2)
+        self.pulse = Speed(self.service)
+        column.addWidget(self.pulse)
+        self.filter = ModeSwitch((("all", "Все"), ("down", "Качаются"), ("done", "Готовые"),
+                                  ("pause", "Пауза")), marks=False, name="Какие загрузки").fit()
+        self.filter.changed.connect(lambda key: (self.filter.select(key), self.refresh()))
+        filters = QHBoxLayout()
+        filters.setContentsMargins(6, 0, 6, 6)
+        filters.addWidget(self.filter)
+        filters.addStretch()
+        column.addLayout(filters)
         self.rows = Rows()
         self.rows.picked.connect(self.pick)
         self.rows.opened.connect(self.open_item)
@@ -316,22 +89,48 @@ class Viewer(ViewerWindow):
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.rows)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget "
-                             "{ background: transparent; border: none; }")
-        scroll.setContentsMargins(0, 0, 0, 0)
+                             "{ background: transparent; border: none; }" + scrollbar())
+        column.addWidget(scroll, 1)
+        line.addLayout(column, 1)
+        self.details = Side(self.unpick)
+        self.tab, self.table = self.details.tab, self.details.table
+        self.sequential = self.details.sequential
+        self.tab.changed.connect(lambda key: (self.tab.select(key), self.fill_details(True)))
+        self.sequential.toggled.connect(
+            lambda on: self.act(lambda e, k: e.set_sequential(k, on)))
+        self.table.itemChanged.connect(self.toggle_file)
+        self.table.itemDoubleClicked.connect(lambda item, _: self.open_file(item))
+        self.details.hide()
+        line.addWidget(self.details)
+        self.pages.addWidget(main)
+        self.pages.addWidget(self.empty)
         holder = QVBoxLayout()
-        holder.setContentsMargins(14, 0, 14, 8)
-        holder.addWidget(scroll)
+        holder.setContentsMargins(10, 0, 10, 0)
+        holder.addWidget(self.pages)
         self.root.addLayout(holder, 1)
-        self.build_details()
-        self.action("magnet", "Magnet-ссылка", "Ctrl+M", self.add_magnet)
-        self.action("add", "Создать торрент", "", self.create)
-        self.service.updated.connect(self.refresh)
-        self.made.connect(self.created)
-        for keys, slot in (("Ctrl+M", self.add_magnet), ("Delete", self.remove),
-                           ("Space", self.toggle), (QKeySequence.Paste, self.paste)):
-            QShortcut(QKeySequence(keys), self, activated=slot)
-        self.refresh()
+
+        self.pause_key = Key("pause", "Пауза · Пробел", self.toggle)
+        self.folder_key = Key("folder", "Показать в папке", self.show_folder)
+        self.drop_key = Key("trash", "Убрать · Del", self.remove)
+        self.own_cap, self.all_cap = Cap(self), Cap(self)
+        self.own_cap.add(self.pause_key, self.folder_key, self.drop_key)
+        self.speed_key = Key("gauge", "Скорость и раздача", self.limits)
+        self.all_cap.add(self.speed_key)
+        if self.host is not None and getattr(self.host, "after", None) is not None:
+            self.all_cap.add(self.host.after.dock(self))  # «что сделать после загрузки»
+        dock = QHBoxLayout()
+        dock.setContentsMargins(0, 0, 0, 4)
+        dock.setSpacing(0)
+        dock.addStretch()
+        dock.addWidget(self.own_cap)
+        dock.addWidget(self.all_cap)
+        dock.addStretch()
+        self.root.addLayout(dock)
+        self.popup = Limits(self, self.service.engine, self.service.save_folder, self.choose_folder)
+        for item in (*self.header.findChildren(Key), *self.findChildren(Key), self.sequential):
+            item.setFocusPolicy(Qt.NoFocus)  # иначе пробел «нажимает» кнопку вместо паузы
 
     def make_service(self):
         from ..torrent.service import Service
@@ -342,38 +141,6 @@ class Viewer(ViewerWindow):
         if self.host.torrents is None:
             raise ImportError("libtorrent")
         return self.host.torrents
-
-    def build_details(self):
-        self.details = QWidget()
-        self.details.setFixedHeight(190)
-        box = QVBoxLayout(self.details)
-        box.setContentsMargins(14, 0, 14, 12)
-        box.setSpacing(6)
-        row = QHBoxLayout()
-        self.tab = Segmented([("files", "Файлы"), ("peers", "Пиры"), ("info", "Сведения")],
-                             "files", width=80, track=True)
-        self.tab.changed.connect(lambda _: self.fill_details(True))
-        row.addWidget(self.tab)
-        row.addStretch()
-        self.sequential = Switch("По порядку")
-        self.sequential.setFixedWidth(150)
-        self.sequential.toggled.connect(
-            lambda on: self.act(lambda e, k: e.set_sequential(k, on)))
-        row.addWidget(self.sequential)
-        box.addLayout(row)
-        self.table = QTreeWidget()
-        self.table.setRootIsDecorated(False)
-        self.table.setHeaderHidden(True)
-        self.table.setStyleSheet(
-            f"QTreeWidget {{ background: {T['card']}; color: {T['fg']}; border: none; "
-            f"border-radius: 14px; padding: 4px; outline: none; }}"
-            f"QTreeWidget::item {{ height: 24px; }}"
-            f"QTreeWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
-        self.table.itemChanged.connect(self.toggle_file)
-        self.table.itemDoubleClicked.connect(lambda item, _: self.open_file(item))
-        box.addWidget(self.table)
-        self.root.addWidget(self.details)
-        self.details.hide()
 
     # --- данные ---------------------------------------------------------------
     def item(self, key=None):
@@ -388,9 +155,10 @@ class Viewer(ViewerWindow):
         items = [i for i in self.service.items if mode == "all"
                  or mode == "down" and not (i.finished or i.paused)
                  or mode == "done" and i.finished or mode == "pause" and i.paused]
-        self.rows.note = ("Брось сюда .torrent, вставь magnet-ссылку (Ctrl+V) или нажми «Открыть»"
-                          if mode == "all" else "Здесь пока пусто")
+        self.rows.note = "Здесь пока пусто"
         self.rows.set(items)
+        self.pages.setCurrentIndex(0 if self.service.items else 1)
+        self.own_cap.setVisible(bool(self.service.items))
         ready = next((i.key for i in self.service.items
                       if i.held and i.has_info and i.key not in self.asked), "")
         if ready and not self.asking and self.dust is None:
@@ -404,6 +172,28 @@ class Viewer(ViewerWindow):
             self.details.hide()
         else:
             self.fill_details()
+        self.sync_keys()
+
+    def sync_keys(self):
+        item = self.item()
+        paused = bool(item and (item.paused or item.held))
+        self.pause_key.mark = "play" if paused else "pause"
+        self.pause_key.name("Продолжить · Пробел" if paused else "Пауза · Пробел")
+        for key in (self.pause_key, self.drop_key):
+            key.setEnabled(bool(item))
+        self.pause_key.update()
+
+    def unpick(self):
+        self.rows.current = ""
+        self.details.hide()
+        self.rows.update()
+        self.sync_keys()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "details", None):
+            self.details.setFixedWidth(372 if self.width() >= 1100 else 312)
+            self.popup.hide()
 
     def pick(self, key):
         item = self.item(key)
@@ -413,7 +203,9 @@ class Viewer(ViewerWindow):
         self.sequential.blockSignals(True)
         self.sequential.setChecked(item.sequential)
         self.sequential.blockSignals(False)
+        self.details.name(item.name)
         self.fill_details(True)
+        self.sync_keys()
 
     def fill_details(self, fresh=False):
         item = self.item()
@@ -421,8 +213,13 @@ class Viewer(ViewerWindow):
             return
         engine, tab = self.service.engine, self.tab.key()
         if tab == "files":
-            rows = [([path.replace("\\", "/"), weight(size), f"{done * 100 // max(1, size)}%"],
-                     wanted, path) for path, size, done, wanted in engine.files(item.key)]
+            found = engine.files(item.key)
+            paths = [path.replace("\\", "/") for path, *_ in found]
+            # общая папка раздачи уже в заголовке — в узкой карточке её не повторяем
+            shared = len({p.split("/", 1)[0] for p in paths}) == 1 and all("/" in p for p in paths)
+            rows = [([name.split("/", 1)[1] if shared else name, weight(size),
+                      f"{done * 100 // max(1, size)}%"], wanted, path)
+                    for name, (path, size, done, wanted) in zip(paths, found)]
         elif tab == "peers":
             rows = [([ip, client, f"{progress * 100:.0f}%", f"↓ {weight(down)}/с",
                       f"↑ {weight(up)}/с"], None, None)
@@ -432,7 +229,14 @@ class Viewer(ViewerWindow):
                 ("Папка", item.folder), ("Скачано", weight(item.received)),
                 ("Роздано", weight(item.sent)), ("Рейтинг", f"{item.ratio:.2f}"),
                 ("Хэш", item.key))]
-        columns = {"files": 3, "peers": 5, "info": 2}[tab]
+        self.details.name(item.name)
+        if tab == "files":
+            rows = [([texts[0], f"{texts[1]} · {texts[2]}"], wanted, path)
+                    for texts, wanted, path in rows]
+        elif tab == "peers":
+            rows = [([f"{texts[0]}  {texts[1]}", f"{texts[2]} · {texts[3]}"], wanted, path)
+                    for texts, wanted, path in rows]
+        columns = 2
         same = (not fresh and self.details_for == (item.key, tab)
                 and self.table.topLevelItemCount() == len(rows))
         self.table.blockSignals(True)
@@ -441,16 +245,22 @@ class Viewer(ViewerWindow):
             self.table.setColumnCount(columns)
             for number, (texts, wanted, path) in enumerate(rows):
                 line = QTreeWidgetItem(texts)
+                for column, text in enumerate(texts):
+                    line.setToolTip(column, text)
+                if tab != "info":
+                    line.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
                 if wanted is not None:
                     line.setCheckState(0, Qt.Checked if wanted else Qt.Unchecked)
                     line.setData(0, Qt.UserRole, (number, path))
                 self.table.addTopLevelItem(line)
-            wide = max(200, self.table.width() - 90 * (columns - 1) - 20)
-            self.table.setColumnWidth(0, 90 if tab == "info" else
-                                      150 if tab == "peers" else wide)
-            for column in range(1, columns):
-                self.table.setColumnWidth(column, 600 if tab == "info" else
-                                          160 if tab == "peers" and column == 1 else 90)
+            head = self.table.header()
+            head.setStretchLastSection(tab == "info")
+            head.setSectionResizeMode(0, head.ResizeMode.Interactive if tab == "info"
+                                      else head.ResizeMode.Stretch)
+            head.setSectionResizeMode(1, head.ResizeMode.Stretch if tab == "info"
+                                      else head.ResizeMode.ResizeToContents)
+            if tab == "info":
+                self.table.setColumnWidth(0, 80)
         else:
             for number, (texts, _, _) in enumerate(rows):
                 for column, text in enumerate(texts):
@@ -517,15 +327,10 @@ class Viewer(ViewerWindow):
         item = self.item()
         if not item:
             return
-        box = QMessageBox(self)
-        box.setWindowTitle("Убрать загрузку")
-        box.setText(f"Убрать «{item.name}» из списка?")
-        keep = box.addButton("Убрать, файлы оставить", QMessageBox.AcceptRole)
-        wipe = box.addButton("Убрать и удалить файлы", QMessageBox.DestructiveRole)
-        box.addButton("Отмена", QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() in (keep, wipe):
-            self.service.engine.remove(item.key, box.clickedButton() is wipe)
+        choice = ask(self, "Убрать из списка?", item.name,
+                     [("wipe", "И удалить файлы"), ("keep", "Файлы оставить")], "torrent")
+        if choice:
+            self.service.engine.remove(item.key, choice == "wipe")
             self.rows.current = ""
             self.refresh()
 
@@ -552,27 +357,9 @@ class Viewer(ViewerWindow):
             actions[chosen]()
 
     def limits(self):
-        engine = self.service.engine
-        menu = round_menu(QMenu(self))
-        actions = {}
-        for name, title in (("down_limit", "Лимит скачивания"), ("up_limit", "Лимит раздачи")):
-            now = engine.config[name]
-            actions[menu.addAction(f"{title}: {f'{now} КБ/с' if now else 'без лимита'}…")] = \
-                lambda name=name, title=title: self.ask_limit(name, title)
-        stop = menu.addAction("Останавливать после загрузки (не раздавать)")
-        stop.setCheckable(True)
-        stop.setChecked(engine.config["stop_seeding"])
-        actions[stop] = lambda: engine.set("stop_seeding", stop.isChecked())
-        actions[menu.addAction("Папка для новых загрузок…")] = self.choose_folder
-        chosen = menu.exec(self.cursor().pos())
-        if chosen:
-            actions[chosen]()
-
-    def ask_limit(self, name, title):
-        value, ok = QInputDialog.getInt(self, title, "КБ/с (0 — без лимита):",
-                                        self.service.engine.config[name], 0, 1_000_000)
-        if ok:
-            self.service.engine.set(name, value)
+        if self.popup.isVisible():
+            return self.popup.hide()
+        self.popup.open(QRect(self.speed_key.mapTo(self, QPoint()), self.speed_key.size()))
 
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Куда качать", self.service.save_folder())
@@ -674,7 +461,7 @@ class Viewer(ViewerWindow):
         if number is None or self.rows.coming != key or not self.isVisible():
             return self.arrived()
         self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2)
-        box = QRect(0, number * ROW, self.rows.width(), ROW - 8)
+        box = QRect(6, number * ROW + 3, self.rows.width() - 12, ROW - 12)
         self.rows.coming = ""
         shot = self.rows.grab(box)
         self.rows.coming = key
@@ -691,10 +478,17 @@ class Viewer(ViewerWindow):
 
     def add_magnet(self):
         clip = QApplication.clipboard().text().strip()
-        text, ok = QInputDialog.getText(self, "Magnet-ссылка", "Вставь ссылку:",
-                                        text=clip if clip.startswith("magnet:") else "")
-        if ok and text.strip():
-            self.load(text.strip())
+        box = Sheet(self, "Magnet-ссылка", 460, "torrent")
+        field = QLineEdit(clip if clip.startswith("magnet:") else "")
+        field.setPlaceholderText("magnet:?xt=…")
+        field.setAccessibleName("Ссылка")
+        field.setMinimumHeight(40)
+        field.returnPressed.connect(box.accept)
+        box.body.addWidget(field)
+        box.foot(pill("Отмена", box.reject), pill("Добавить", box.accept, "go"))
+        field.setFocus()
+        if box.exec() == QDialog.Accepted and field.text().strip():
+            self.load(field.text().strip())
 
     def paste(self):
         text = QApplication.clipboard().text().strip()
@@ -709,19 +503,22 @@ class Viewer(ViewerWindow):
 
     def create(self):
         folder = os.path.expanduser("~")
-        box = QMessageBox(self)
-        box.setWindowTitle("Создать торрент")
-        box.setText("Из чего сделать торрент?")
-        one = box.addButton("Из файла", QMessageBox.AcceptRole)
-        many = box.addButton("Из папки", QMessageBox.AcceptRole)
-        box.addButton("Отмена", QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is one:
-            source, _ = QFileDialog.getOpenFileName(self, "Файл", folder)
-        elif box.clickedButton() is many:
-            source = QFileDialog.getExistingDirectory(self, "Папка", folder)
-        else:
+        box = Sheet(self, "Создать торрент", 460, "torrent_file")
+        kind = ModeSwitch((("file", "Из файла"), ("folder", "Из папки")), marks=False,
+                          name="Из чего").fit(36)
+        kind.changed.connect(kind.select)
+        box.body.addWidget(kind, 0, Qt.AlignLeft)
+        field = QPlainTextEdit()
+        field.setPlaceholderText("Адреса трекеров, по одному в строке (можно пусто)")
+        field.setFixedHeight(96)
+        box.body.addWidget(field)
+        box.foot(pill("Отмена", box.reject), pill("Выбрать и создать", box.accept, "go"))
+        if box.exec() != QDialog.Accepted:
             return
+        if kind.key() == "file":
+            source, _ = QFileDialog.getOpenFileName(self, "Файл", folder)
+        else:
+            source = QFileDialog.getExistingDirectory(self, "Папка", folder)
         if not source:
             return
         target, _ = QFileDialog.getSaveFileName(self, "Куда сохранить торрент",
@@ -729,10 +526,7 @@ class Viewer(ViewerWindow):
                                                 "Торрент (*.torrent)")
         if not target:
             return
-        trackers, ok = QInputDialog.getMultiLineText(
-            self, "Трекеры", "Адреса трекеров, по одному в строке (можно пусто):")
-        if not ok:
-            return
+        trackers = field.toPlainText()
         self.say("Считаю контрольные суммы…")
 
         def work():
@@ -791,14 +585,12 @@ class Viewer(ViewerWindow):
         host = self.host
         if (host is not None and self.service and not host.tray and not host.isVisible()
                 and self.service.busy() and not getattr(host, "quitting", False)):
-            box = QMessageBox(self)
-            box.setWindowTitle("Загрузки идут")
-            box.setText("Если закрыть, загрузки остановятся до следующего запуска.")
-            hide = box.addButton("Свернуть и качать", QMessageBox.AcceptRole)
-            box.addButton("Закрыть всё равно", QMessageBox.DestructiveRole)
-            box.exec()
-            if box.clickedButton() is hide:
+            choice = ask(self, "Загрузки идут",
+                         "Если закрыть, они остановятся до следующего запуска.",
+                         [("close", "Закрыть всё равно"), ("hide", "Свернуть и качать")], "torrent")
+            if choice != "close":
                 event.ignore()
-                self.showMinimized()
+                if choice == "hide":
+                    self.showMinimized()
                 return
         super().closeEvent(event)

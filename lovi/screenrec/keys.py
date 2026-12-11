@@ -91,18 +91,30 @@ class ModeSwitch(QWidget):
     """«Экран · Окно · Область»: ползунок «Стекло» со значками."""
     changed = Signal(str)
 
-    def __init__(self, options, parent):
+    def __init__(self, options, parent=None, marks=True, name="Что записывать"):
         super().__init__(parent)
+        self.marks = marks
         self.keys = [k for k, _ in options]
         self.texts = [text for _, text in options]
         self.index, self.place, self.blocked = 0, 0.0, set()
         self.setFocusPolicy(Qt.TabFocus)
         self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName("Что записывать")
+        self.setAccessibleName(name)
         self.slide = QVariantAnimation(self)
         self.slide.setDuration(260)
         self.slide.setEasingCurve(QEasingCurve.OutBack)
         self.slide.valueChanged.connect(self.step)
+
+    def key(self):
+        return self.keys[self.index]
+
+    def fit(self, high=38):
+        """Ширина по самой длинной подписи: на всё окно переключатель не растягиваем."""
+        from PySide6.QtGui import QFontMetrics
+        words = QFontMetrics(font(11))
+        cell = max(words.horizontalAdvance(t) for t in self.texts) + (60 if self.marks else 36)
+        self.setFixedSize(cell * len(self.keys), high)
+        return self
 
     def step(self, value):
         self.place = value
@@ -149,10 +161,12 @@ class ModeSwitch(QWidget):
         for i, (key, name) in enumerate(zip(self.keys, self.texts)):
             ink = T["fg"] if i == self.index else T["mu"]
             p.setOpacity(.35 if key in self.blocked or not self.isEnabled() else 1.0)
-            left = i * cell + (cell - words.horizontalAdvance(name) - 24) / 2
-            icon(p, key, QPointF(left + 8, box.center().y()), ink, 16)
+            extra = 24 if self.marks else 0
+            left = i * cell + (cell - words.horizontalAdvance(name) - extra) / 2
+            if self.marks:
+                icon(p, key, QPointF(left + 8, box.center().y()), ink, 16)
             p.setPen(QColor(ink))
-            p.drawText(QRectF(left + 24, 0, cell, box.height()), Qt.AlignVCenter, name)
+            p.drawText(QRectF(left + extra, 0, cell, box.height()), Qt.AlignVCenter, name)
         if self.hasFocus():
             ring(p, box, box.height() / 2)
 
