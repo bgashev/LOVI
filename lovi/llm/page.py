@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, metrocard, persona, tunercard, speechask
+from . import ears, hear, memos, metrocard, persona, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
@@ -1913,6 +1913,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         memo = guides.context(question, lambda key: bool(self.models.path(key)))
         if memo:
             system += "\n\n" + memo
+        guide = memos.context(question)
+        if guide:
+            system += "\n\n" + guide
         system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
         if document:
             system += docs.instruction(document[0])
