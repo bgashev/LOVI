@@ -29,6 +29,35 @@ class Arc(unittest.TestCase):
         return {os.path.relpath(os.path.join(r, f), folder).replace("\\", "/"):
                 Path(r, f).read_bytes() for r, _, files in os.walk(folder) for f in files}
 
+    def test_edit_inside_the_archive(self):
+        notes, bin_ = "Проект/заметки.txt", "Проект/макеты/a b.bin"
+        for fmt, password in (("zip", ""), ("zip", "тайна1"), ("7z", "тайна1"), ("targz", "")):
+            with self.subTest(fmt=fmt, password=password):
+                out = tempfile.mkdtemp(dir=self.root)
+                made = arc.create([self.source], os.path.join(out, "a" + arc.FORMATS[fmt]), fmt,
+                                  5, password)
+
+                def names():
+                    return {e.name.rstrip("/") + ("/" if e.folder else "")
+                            for e in arc.entries(made, password)}
+
+                arc.rename(made, notes, "письмо.txt", password)
+                self.assertIn("Проект/письмо.txt", names())
+                arc.new_folder(made, "Проект", "новая", password)
+                arc.move(made, [bin_], "Проект/новая", password)
+                self.assertIn("Проект/новая/a b.bin", names())
+                self.assertTrue(any(n.startswith("Проект/макеты") for n in names()), names())
+                with self.assertRaises(arc.ArcError):
+                    arc.move(made, ["Проект"], "Проект/новая", password)
+                with self.assertRaises(arc.ArcError):
+                    arc.rename(made, "Проект/письмо.txt", "новая", password)
+                arc.remove(made, ["Проект/письмо.txt"], password)
+                self.assertNotIn("Проект/письмо.txt", names())
+                got = arc.extract(made, os.path.join(out, "сюда"), password=password)
+                self.assertEqual(self.tree(got), {"новая/a b.bin": Path(
+                    self.source, "макеты", "a b.bin").read_bytes()})
+                self.assertEqual(os.listdir(out).count("a" + arc.FORMATS[fmt] + ".part"), 0)
+
     def test_every_format_comes_back_whole(self):
         for fmt, password in (("zip", ""), ("zip", "тайна1"), ("7z", ""), ("7z", "тайна1"),
                               ("targz", "")):

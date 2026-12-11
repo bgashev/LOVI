@@ -387,7 +387,7 @@ def extract(path, destination, names=None, password="", progress=None, cancel=No
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def pull(path, names, folder, password=""):
+def pull(path, names, folder, password="", progress=None, cancel=None):
     """Достать выбранное в пустую папку folder — для перетаскивания наружу.
 
     Возвращает пути ровно того, что выбрано (без обёртки с именем архива)."""
@@ -396,7 +396,7 @@ def pull(path, names, folder, password=""):
     if total > shutil.disk_usage(folder).free:
         raise ArcError("на диске не хватит места")
     try:
-        meter = _Meter(total or os.path.getsize(path), None, None)
+        meter = _Meter(total or os.path.getsize(path), progress, cancel)
         _unpack_into(path, folder, chosen, password, meter, False)
     except ArcError:
         raise
@@ -405,6 +405,30 @@ def pull(path, names, folder, password=""):
     wanted = (safe(n.rstrip("/")) for n in names)
     found = [os.path.join(folder, *n.split("/")) for n in wanted if n]
     return [p for p in found if os.path.exists(p)]
+
+
+def export(path, names, destination, password="", progress=None, cancel=None):
+    """Выбранное кладётся прямо в destination, без папок из архива. → список того, что появилось.
+
+    Если достались не все выбранные файлы, это ошибка: по этому списку решают, что можно убрать."""
+    chosen = _chosen(entries(path, password), names)
+    if not chosen:
+        raise ArcError("распаковывать нечего")
+    os.makedirs(destination, exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".lovi-unpack-", dir=destination)
+    try:
+        got = pull(path, names, staging, password, progress, cancel)
+        count = sum(1 if os.path.isfile(p) else sum(len(f) for _, _, f in os.walk(p)) for p in got)
+        if not got or count < sum(not e.folder for e in chosen):
+            raise ArcError("достались не все файлы")
+        made = []
+        for item in got:
+            target = free_name(os.path.join(destination, os.path.basename(item)))
+            os.replace(item, target)
+            made.append(target)
+        return made
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _spare(name, taken):
@@ -551,6 +575,220 @@ def _append_tar(path, part, items, meter):
                     box.addfile(info, _Counted(source, meter))
             else:
                 box.addfile(info)
+
+
+# --- правка готового архива: убрать, переименовать, переложить ------------------------
+WRITABLE = ("zip", "7z", "tar")
+
+
+def writable(path):
+    try:
+        return kind(path) in WRITABLE
+    except (ArcError, OSError):
+        return False
+
+
+def _flat(name):
+    return name.replace("\\", "/").strip("/")
+
+
+def _folders(names):
+    """Все папки, которые видны в архиве (и явные записи, и те, что угадываются по путям)."""
+    found = set()
+    for name, is_folder in names:
+        parts = name.split("/")
+        for depth in range(1, len(parts) + (1 if is_folder else 0)):
+            found.add("/".join(parts[:depth]))
+    return found
+
+
+def _target(name, plan):
+    """Новое имя записи; None — запись убирается."""
+    for old, new in plan.items():
+        if name == old or name.startswith(old + "/"):
+            return None if new is None else new + name[len(old):]
+    return name
+
+
+def remove(path, names, password="", progress=None, cancel=None):
+    """Убрать из архива файлы и папки (папку — со всем внутри)."""
+    return _edit(path, lambda found: {_flat(n): None for n in names}, password, progress, cancel)
+
+
+def move(path, names, into, password="", progress=None, cancel=None):
+    """Переложить внутри архива в папку into ("" — корень). Одноимённое не затирается."""
+    into = _flat(into)
+
+    def plan(found):
+        taken = {n.casefold() for n, _ in found} | {f.casefold() for f in _folders(found)}
+        result = {}
+        for name in sorted({_flat(n) for n in names}, key=len):
+            parent, _, base = name.rpartition("/")
+            if parent == into or _target(name, result) != name:
+                continue  # уже на месте или переезжает вместе со своей папкой
+            if into == name or into.startswith(name + "/"):
+                raise ArcError("папку нельзя положить в саму себя")
+            result[name] = _spare((into + "/" if into else "") + base, taken)
+        return result
+
+    return _edit(path, plan, password, progress, cancel)
+
+
+def rename(path, name, fresh, password="", progress=None, cancel=None):
+    name, fresh = _flat(name), fresh.strip()
+    if not fresh or "/" in fresh or "\\" in fresh or safe(fresh) != fresh:
+        raise ArcError("такое имя не подойдёт")
+
+    def plan(found):
+        parent = name.rpartition("/")[0]
+        new = (parent + "/" if parent else "") + fresh
+        if new == name:
+            return {}
+        taken = {n.casefold() for n, _ in found} | {f.casefold() for f in _folders(found)}
+        if new.casefold() in taken and new.casefold() != name.casefold():
+            raise ArcError("такое имя тут уже есть")
+        return {name: new}
+
+    return _edit(path, plan, password, progress, cancel)
+
+
+def new_folder(path, inside, name, password="", progress=None, cancel=None):
+    """Пустая папка в архиве."""
+    name = name.strip()
+    if not name or "/" in name or "\\" in name or safe(name) != name:
+        raise ArcError("такое имя не подойдёт")
+    holder = tempfile.mkdtemp(prefix="lovi-new-")
+    try:
+        made = os.path.join(holder, name)
+        os.mkdir(made)
+        return append(path, [made], _flat(inside), password, progress, cancel)
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+def _edit(path, make_plan, password, progress, cancel):
+    """Собирает архив заново рядом и подменяет им старый только после удачи."""
+    what = kind(path)
+    if what not in WRITABLE:
+        raise ArcError("этот формат менять нельзя: подойдут ZIP, 7z и TAR")
+    found = entries(path, password)
+    locked = any(e.locked for e in found)
+    if locked and not password:
+        raise NeedPassword("нужен пароль")
+    names = [(_flat(e.name), e.folder) for e in found]
+    plan = make_plan(names)
+    if not plan:
+        return path
+    after = [(t, d) for t, d in ((_target(n, plan), d) for n, d in names) if t]
+    still = _folders(after)
+    # папка, из которой забрали всё, не должна исчезнуть сама
+    emptied = sorted({old.rpartition("/")[0] for old in plan if "/" in old
+                      and _target(old.rpartition("/")[0], plan) == old.rpartition("/")[0]
+                      and old.rpartition("/")[0] not in still})
+    if os.path.getsize(path) + sum(e.size for e in found) > shutil.disk_usage(
+            os.path.dirname(os.path.abspath(path))).free:
+        raise ArcError("на диске не хватит места")
+    meter = _Meter(sum(e.size for e in found), progress, cancel)
+    part = path + ".part"
+    try:
+        if what == "zip":
+            _edit_zip(path, part, plan, emptied, password, locked, meter)
+        elif what == "7z":
+            _edit_7z(path, part, found, plan, emptied, password, meter)
+        else:
+            _edit_tar(path, part, plan, emptied, meter)
+        os.replace(part, path)
+        return path
+    except ArcError:
+        raise
+    except RuntimeError as error:  # zip так сообщает о неверном пароле
+        raise NeedPassword("пароль не подошёл") from error
+    except Exception as error:
+        raise ArcError("не получилось изменить архив") from error
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def _edit_zip(path, part, plan, emptied, password, locked, meter):
+    with _zip(path, password) as old, _zip_writer(part, "w", password, locked) as box:
+        made = box.zipinfo_cls if locked else zipfile.ZipInfo
+        for info in old.infolist():
+            name = _russian(info)
+            new = _target(_flat(name), plan)
+            if new is None:
+                meter.add(info.file_size)
+                continue
+            fresh = made(new + "/" if info.is_dir() else new, info.date_time)
+            fresh.external_attr = info.external_attr
+            if info.is_dir():
+                box.writestr(fresh, b"")
+                continue
+            fresh.compress_type = (info.compress_type if info.compress_type == zipfile.ZIP_STORED
+                                   else zipfile.ZIP_DEFLATED)
+            with old.open(info) as source, box.open(fresh, "w", force_zip64=True) as out:
+                meter.pour(source, out)
+        for folder in emptied:
+            box.writestr(made(folder + "/"), b"")
+
+
+def _edit_tar(path, part, plan, emptied, meter):
+    with open(path, "rb") as file:
+        head = file.read(6)
+    how = "gz" if head.startswith(b"\x1f\x8b") else "bz2" if head.startswith(b"BZh") else \
+        "xz" if head.startswith(b"\xfd7zXZ") else ""
+    with tarfile.open(path) as old, tarfile.open(part, "w:" + how) as box:
+        for member in old:
+            new = _target(_flat(member.name), plan)
+            if new is None:
+                meter.add(member.size)
+                continue
+            data = old.extractfile(member) if member.isreg() else None
+            member.name = new
+            member.pax_headers.pop("path", None)
+            box.addfile(member, data)
+            meter.add(member.size)
+        for folder in emptied:
+            info = tarfile.TarInfo(folder)
+            info.type, info.mode, info.mtime = tarfile.DIRTYPE, 0o755, int(time.time())
+            box.addfile(info)
+
+
+def _edit_7z(path, part, found, plan, emptied, password, meter):
+    """7z править на месте нельзя: распаковываем, перекладываем и собираем заново."""
+    import py7zr
+    where = os.path.dirname(os.path.abspath(path))
+    old = tempfile.mkdtemp(prefix=".lovi-old-", dir=where)
+    new = tempfile.mkdtemp(prefix=".lovi-new-", dir=where)
+    try:
+        quiet = _Meter(1, None, meter.cancel)
+        _unpack_into(path, old, found, password, quiet, True)
+        for full, name, size in gather([os.path.join(old, n) for n in os.listdir(old)]):
+            target = _target(_flat(name), plan)
+            if target is None:
+                meter.add(size)
+                continue
+            spot = os.path.join(new, *safe(target).split("/"))
+            if name.endswith("/"):
+                os.makedirs(spot, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(spot), exist_ok=True)
+                os.replace(full, spot)
+        for folder in emptied:
+            os.makedirs(os.path.join(new, *safe(folder).split("/")), exist_ok=True)
+        filters = [{"id": py7zr.FILTER_LZMA2, "preset": 5}]
+        if password:
+            filters.append({"id": py7zr.FILTER_CRYPTO_AES256_SHA256})
+        top = [os.path.join(new, n) for n in sorted(os.listdir(new))]
+        with py7zr.SevenZipFile(part, "w", filters=filters, password=password or None,
+                                header_encryption=bool(password)) as box:
+            for full, name, size in gather(top) if top else []:
+                meter.add(0)
+                box.write(full, name.rstrip("/"))
+                meter.add(size)
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+        shutil.rmtree(new, ignore_errors=True)
 
 
 def test(path, password="", progress=None, cancel=None):

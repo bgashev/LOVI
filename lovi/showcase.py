@@ -15,7 +15,7 @@ SIGNS = {"PNG": "layers", "TIFF": "layers", "MKV": "layers", "WEBP": "globe", "W
          "GIF": "photo", "img_quality": "star", "vid_quality": "star", "img_size": "size",
          "vid_size": "size", "gif_width": "size", "gif_fps": "film", "vid_bitrate": "drop",
          "aud_bitrate": "drop", "aud_rate": "wave", "torrent": "magnet", "torrent_file": "doc", "cam_scan": "scan", "cam_tap": "tap",
-         "cam_allow": "check"}
+         "cam_allow": "check", "arc_box": "box", "arc_lock": "lock"}
 KIND_SIGNS = {"img": "photo", "vid": "play", "aud": "wave"}
 
 
@@ -70,6 +70,13 @@ def sign(p, name, rect, colour, width=1.8):
         line((20, 15), (20, 20), (15, 20))
         line((4, 4), (10, 10))
         line((20, 20), (14, 14))
+    elif name == "box":
+        line((3, 8), (12, 4), (21, 8), (21, 17), (12, 21), (3, 17), (3, 8), (12, 12), (21, 8))
+        line((12, 12), (12, 21))
+    elif name == "lock":
+        path.addRoundedRect(QRectF(5, 11, 14, 10), 3, 3)
+        path.moveTo(8, 11)
+        path.cubicTo(8, 2, 16, 2, 16, 11)
     elif name == "scan":
         for x, y, dx, dy in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
             line((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
