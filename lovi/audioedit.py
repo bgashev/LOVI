@@ -17,7 +17,7 @@ from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolbox import TOP, Page
 from .toolparts import heading, painter, read_stamp, stamp
-from .voiceparts import Empty, Icons, Segments, badge, capsule, flat
+from .voiceparts import Empty, Icons, Segments, badge, capsule, flat, fill
 from .widgets import T
 
 TOO_LOUD = "#C93A1B"
@@ -63,7 +63,7 @@ class Chip(IconButton):
             glass_lens(p, rect, rect.height() / 2)
         elif self.underMouse() and self.isEnabled():
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["soft"]))
+            p.setBrush(fill())
             p.drawEllipse(rect)
         if self.hasFocus():
             p.setBrush(Qt.NoBrush)
@@ -126,7 +126,7 @@ class Glide(Ticks):
         p.drawText(QRectF(64, 33, 100, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
         area = self.track()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
+        p.setBrush(fill())
         p.drawRoundedRect(area, 17, 17)
         share = (self.value - self.low) / max(self.high - self.low, 1e-6)
         x = area.x() + 23 + share * (area.width() - 46)
@@ -790,7 +790,7 @@ class AudioEdit(Page):
         p.drawText(QRectF(edge, TOP - 1, room, 26), Qt.AlignLeft | Qt.AlignVCenter, name)
         tag = QRectF(edge + p.fontMetrics().horizontalAdvance(name) + 8, TOP + 4, 40, 17)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
+        p.setBrush(fill())
         p.drawRoundedRect(tag, 8.5, 8.5)
         p.setFont(plain(10))
         p.setPen(QColor(T["mu"]))

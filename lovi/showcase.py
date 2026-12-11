@@ -28,7 +28,21 @@ def sign(p, name, rect, colour, width=1.8):
         for point in points[1:]:
             path.lineTo(*point)
 
-    if name == "scissors":
+    if name == "keyboard":
+        path.addRoundedRect(QRectF(3, 6, 18, 12), 3, 3)
+        for x in (7, 11, 15):
+            line((x, 10), (x + .2, 10))
+        line((8, 14), (16, 14))
+    elif name == "eye":
+        path.moveTo(2, 12)
+        path.cubicTo(7, 4, 17, 4, 22, 12)
+        path.cubicTo(17, 20, 7, 20, 2, 12)
+        path.addEllipse(QPointF(12, 12), 3, 3)
+    elif name == "letters":
+        line((5, 7), (5, 5), (19, 5), (19, 7))
+        line((12, 5), (12, 19))
+        line((9, 19), (15, 19))
+    elif name == "scissors":
         path.addEllipse(QPointF(6, 7), 2.6, 2.6)
         path.addEllipse(QPointF(6, 17), 2.6, 2.6)
         line((8.2, 8.5), (20, 17))

@@ -17,6 +17,15 @@ def violet():
     return VOICE[QColor(T["bg"]).lightness() < 128]
 
 
+def fill():
+    """Заливка внутри плашек: в светлой теме заметно легче, чем T["soft"]."""
+    soft, card = QColor(T["soft"]), QColor(T["card"])
+    if QColor(T["bg"]).lightness() < 128:
+        return soft
+    return QColor(*(round(a + (b - a) * .55) for a, b in
+                    zip(soft.getRgb()[:3], card.getRgb()[:3])))
+
+
 def flat(p, rect, radius):
     """Плоская плашка с тонкой кромкой, без тени."""
     p.setPen(QPen(QColor(T["line"]), 1))
@@ -84,7 +93,7 @@ class Pill(Cap):
         p = painter(self)
         rect = QRectF(self.rect()).adjusted(8, 8, -8, -8)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
+        p.setBrush(fill())
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
 
 
@@ -99,7 +108,7 @@ class Segments(GlassSegmented):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
+        p.setBrush(fill())
         p.drawRoundedRect(QRectF(self.rect()), self.high / 2, self.high / 2)
         glass_lens(p, QRectF(self.pos_ * self.cell + 4, 4, self.cell - 8, self.high - 8),
                    (self.high - 8) / 2)
