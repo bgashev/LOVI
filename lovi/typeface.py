@@ -1,12 +1,13 @@
-"""Шрифты программы: Onest для интерфейса, Geologica для крупных надписей, Unbounded только для логотипа.
+"""Шрифты программы: Onest для интерфейса, Geologica для крупных надписей и логотипа.
 
-Лежат в lovi/fonts под именами «LOVI Text», «LOVI Head» и «LOVI Display», чтобы не путаться
+Лежат в lovi/fonts под именами «LOVI Text» и «LOVI Head», чтобы не путаться
 с установленными в системе. Лицензия SIL OFL, тексты рядом."""
 import os
 
 from PySide6.QtGui import QFont, QFontDatabase
 
-TEXT, DISPLAY, LOGO = "LOVI Text", "LOVI Head", "LOVI Display"
+TEXT, DISPLAY = "LOVI Text", "LOVI Head"
+LOGO = DISPLAY  # логотип тем же шрифтом, что и крупные надписи
 FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _loaded = None
 

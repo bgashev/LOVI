@@ -9,6 +9,7 @@ from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadia
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLayout, QScrollArea, QSpacerItem, QVBoxLayout, QWidget)
 
+from ..typeface import DISPLAY
 from ..parts import font
 from ..signature import Signature
 from ..widgets import T, animate, button, window_shape
@@ -468,7 +469,7 @@ class PrefsWindow(QWidget):
         p.drawRoundedRect(QRectF(12.5, 12.5, NAV - 1, self.height() - 25), 20, 20)
         p.setPen(QColor(T["fg"]))
         brand = font(16)
-        brand.setFamilies(["Unbounded", *brand.families()])
+        brand.setFamilies([DISPLAY, *brand.families()])
         p.setFont(brand)
         p.drawText(QPointF(32, 48), "LOVI")
         wide = p.fontMetrics().horizontalAdvance("LOVI")

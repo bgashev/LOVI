@@ -15,7 +15,7 @@ from .widgets import T
 
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 FACES = (("Onest", 400, "LOVIText-Regular"), ("Onest", 600, "LOVIText-SemiBold"),
-         ("Onest", 800, "LOVIText-ExtraBold"), ("Unbounded", 700, "LOVIDisplay-Bold"),
+         ("Onest", 800, "LOVIText-ExtraBold"),
          ("Geologica", 700, "LOVIHead-Bold"))
 
 

@@ -28,9 +28,8 @@ from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Render
 from .smart import halt
 from .toolparts import (draw_name, beta, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
-from .showcase import GlassSegmented
 from .depth import IconButton
-from .voiceparts import Empty, Icons, Track, capsule
+from .voiceparts import Empty, Icons, Segments, Track, capsule
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
@@ -2580,11 +2579,11 @@ class VoiceSplit(Page):
         self.made, self.apart, self.anim = [], 0.0, None
         self.player, self.temp, self.playing = Player(), None, None
         self.began, self.offset = 0.0, 0.0
-        self.kind = GlassSegmented((("mp3", "MP3"), ("wav", "WAV")), "mp3", 62, 40, True)
+        self.kind = Segments((("mp3", "MP3"), ("wav", "WAV")), "mp3", 62, 40, True)
         self.kind.setParent(self)
         self.kind.setToolTip("MP3 320 кбит/с весит меньше, WAV без сжатия")
         self.kind.changed.connect(lambda _: self.fresh())
-        self.mode = GlassSegmented((("fast", "Быстро"), ("studio", "Студия")),
+        self.mode = Segments((("fast", "Быстро"), ("studio", "Студия")),
                                    box.host.settings.get("voice_mode", "fast"), 80, 40, True)
         self.mode.setParent(self)
         self.mode.setToolTip("Быстро: одна нейросеть.\nСтудия: две нейросети, минус чище, "

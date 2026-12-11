@@ -28,7 +28,30 @@ def sign(p, name, rect, colour, width=1.8):
         for point in points[1:]:
             path.lineTo(*point)
 
-    if name == "note":
+    if name == "scissors":
+        path.addEllipse(QPointF(6, 7), 2.6, 2.6)
+        path.addEllipse(QPointF(6, 17), 2.6, 2.6)
+        line((8.2, 8.5), (20, 17))
+        line((8.2, 15.5), (20, 7))
+    elif name == "fadein":
+        path.moveTo(4, 19)
+        path.cubicTo(8, 11, 14, 5, 20, 5)
+        line((20, 5), (20, 19), (4, 19))
+    elif name == "fadeout":
+        path.moveTo(20, 19)
+        path.cubicTo(16, 11, 10, 5, 4, 5)
+        line((4, 5), (4, 19), (20, 19))
+    elif name == "volume":
+        line((4, 10), (8, 10), (13, 6), (13, 18), (8, 14), (4, 14), (4, 10))
+        path.moveTo(16, 9)
+        path.cubicTo(18.2, 10.5, 18.2, 13.5, 16, 15)
+        path.moveTo(18.5, 6.5)
+        path.cubicTo(22.5, 9.5, 22.5, 14.5, 18.5, 17.5)
+    elif name == "speed":
+        path.moveTo(4, 17)
+        path.cubicTo(4, 6.5, 20, 6.5, 20, 17)
+        line((12, 17), (16, 12))
+    elif name == "note":
         line((9, 18), (9, 6), (20, 4), (20, 16))
         path.addEllipse(QPointF(6, 18), 3, 3)
         path.addEllipse(QPointF(17, 16), 3, 3)
@@ -127,7 +150,8 @@ _glass = {}
 def glass(key, kind, on, hover, tone=None):
     """Пластинка, шар и матовое стекло со значком (200×200 в двойном размере)."""
     from .mosaic import blurred
-    name = key if key in ("note", "mic", "split") else SIGNS.get(key, KIND_SIGNS[kind])
+    name = key if key in ("note", "mic", "split", "scissors", "fadein", "fadeout", "volume",
+                          "speed") else SIGNS.get(key, KIND_SIGNS[kind])
     cache = (name, on, hover, tone, T["bg"], T["soft"], T["mu"], T["ac"])
     if cache in _glass:
         return _glass[cache]

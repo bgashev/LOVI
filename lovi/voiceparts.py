@@ -1,13 +1,13 @@
 """Дорожки «Удалить голос»: волна с перемоткой, прослушивание с паузой и переход в обрезку."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .blade import VOICE
 from .depth import IconButton, icon_path
-from .loader import card
+from .mosaic import blurred
 from .parts import font
-from .showcase import GlassSegmented, glass
+from .showcase import GlassSegmented, glass_lens, sign
 from .toolparts import DropZone, blend, heading, painter
 from .viewers.pdfview import Cap
 from .widgets import T
@@ -17,7 +17,95 @@ def violet():
     return VOICE[QColor(T["bg"]).lightness() < 128]
 
 
-class Icons(GlassSegmented):
+def flat(p, rect, radius):
+    """Плоская плашка с тонкой кромкой, без тени."""
+    p.setPen(QPen(QColor(T["line"]), 1))
+    p.setBrush(QColor(T["card"]))
+    p.drawRoundedRect(rect, radius, radius)
+
+
+_badges = {}
+
+
+def badge(glyph, tone=None):
+    """Маленькая иллюстрация 52×52: шар и матовое стекло со значком (рисуется вдвое крупнее)."""
+    tone = tone or T["ac"]
+    key = (glyph, tone, T["bg"], T["soft"], T["card"], T["fg"])
+    if key in _badges:
+        return _badges[key]
+    dark = QColor(T["bg"]).lightness() < 128
+
+    def canvas():
+        image = QImage(208, 208, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        p = QPainter(image)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(4, 4)
+        p.setPen(Qt.NoPen)
+        return image, p
+
+    behind, p = canvas()
+    p.setBrush(QColor(tone))
+    p.drawEllipse(QRectF(20, 2, 30, 30))
+    p.end()
+    spot = QRectF(3, 13, 40, 36)
+    pane = QPainterPath()
+    pane.addRoundedRect(spot, 13, 13)
+    image, p = canvas()
+    for grow, alpha in ((4, 5), (2.5, 7), (1, 9)):
+        p.setBrush(QColor(29, 20, 10, alpha))
+        p.drawRoundedRect(spot.adjusted(-grow, -grow + 3, grow, grow + 3), 13 + grow, 13 + grow)
+    p.drawImage(QRectF(0, 0, 52, 52), behind)
+    p.save()
+    p.setClipPath(pane)
+    base = QImage(behind.size(), QImage.Format_RGB32)
+    base.fill(QColor(T["card"]))
+    q = QPainter(base)
+    q.drawImage(0, 0, behind)
+    q.end()
+    p.drawImage(QRectF(0, 0, 52, 52), blurred(base, 14))
+    tint = QColor(T["soft" if dark else "card"])
+    tint.setAlpha(125)
+    p.fillRect(spot, tint)
+    p.restore()
+    p.setPen(QPen(QColor(255, 255, 255, 45 if dark else 230), 1))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(pane)
+    sign(p, glyph, QRectF(spot.center().x() - 10, spot.center().y() - 10, 20, 20), T["fg"])
+    p.end()
+    _badges[key] = image
+    return image
+
+
+class Pill(Cap):
+    """Тихая общая подложка: мягкая капсула без тени."""
+
+    def paintEvent(self, _):
+        p = painter(self)
+        rect = QRectF(self.rect()).adjusted(8, 8, -8, -8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+
+
+class Segments(GlassSegmented):
+    """Переключатель-капсула: полностью круглые края и линза «Стекло»."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        for item in self.buttons:
+            item.setStyleSheet(item.styleSheet() + " QPushButton { font-size: 13px; font-weight: 500; }")
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(self.rect()), self.high / 2, self.high / 2)
+        glass_lens(p, QRectF(self.pos_ * self.cell + 4, 4, self.cell - 8, self.high - 8),
+                   (self.high - 8) / 2)
+
+
+class Icons(Segments):
     """Переключатель «Стекло» из значков вместо слов."""
 
     def __init__(self, options, current):
@@ -43,14 +131,15 @@ class Icons(GlassSegmented):
 
 def capsule(parent, *items):
     """Капсула с кнопками-значками."""
-    cap = Cap(parent)
+    cap = Pill(parent)
     cap.add(*items)
     cap.fit()
     return cap
 
 
 class Empty(DropZone):
-    """Пустой экран: матовое стекло с расходящимися дорожками."""
+    """Пустой экран: матовое стекло со значком инструмента."""
+    glyph = "split"
 
     def paintEvent(self, _):
         p = painter(self)
@@ -62,8 +151,8 @@ class Empty(DropZone):
         p.setBrush(blend(T["bg"], T["card"], k))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 28, 28)
         middle = self.height() / 2
-        p.drawImage(QRectF(self.width() / 2 - 64, middle - 128, 128, 128),
-                    glass("split", "aud", True, self.underMouse()))
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawImage(QRectF(self.width() / 2 - 56, middle - 112, 112, 112), badge(self.glyph))
         p.setFont(heading(19))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(0, middle + 12, self.width(), 30), Qt.AlignCenter, self.title)
@@ -208,11 +297,10 @@ class Track(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        card(p, QRectF(self.rect()).adjusted(1, 1, -1, -3), 24)
+        flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24)
         tone = violet() if self.voice else T["ac"]
-        p.drawImage(QRectF(8, 2, 68, 68),
-                    glass("mic" if self.voice else "note", "aud", True, False,
-                          violet() if self.voice else None))
+        p.drawImage(QRectF(16, 10, 52, 52),
+                    badge("mic" if self.voice else "note", violet() if self.voice else None))
         p.setFont(heading(14))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(80, 17, 220, 22), Qt.AlignLeft | Qt.AlignVCenter, self.title)
