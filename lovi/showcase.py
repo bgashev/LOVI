@@ -28,7 +28,21 @@ def sign(p, name, rect, colour, width=1.8):
         for point in points[1:]:
             path.lineTo(*point)
 
-    if name == "photo":
+    if name == "note":
+        line((9, 18), (9, 6), (20, 4), (20, 16))
+        path.addEllipse(QPointF(6, 18), 3, 3)
+        path.addEllipse(QPointF(17, 16), 3, 3)
+    elif name == "mic":
+        path.addRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
+        path.moveTo(5.5, 11)
+        path.cubicTo(5.5, 19.5, 18.5, 19.5, 18.5, 11)
+        line((12, 17.5), (12, 21))
+    elif name == "split":
+        line((4, 12), (10, 12))
+        path.cubicTo(14.5, 12, 13.5, 6, 20, 6)
+        path.moveTo(10, 12)
+        path.cubicTo(14.5, 12, 13.5, 18, 20, 18)
+    elif name == "photo":
         path.addRoundedRect(QRectF(3, 4, 18, 16), 4, 4)
         path.addEllipse(QPointF(9, 10), 1.5, 1.5)
         line((5, 18), (10, 13), (13, 16), (16, 13), (20, 17))
@@ -110,11 +124,11 @@ def sign(p, name, rect, colour, width=1.8):
 _glass = {}
 
 
-def glass(key, kind, on, hover):
+def glass(key, kind, on, hover, tone=None):
     """Пластинка, шар и матовое стекло со значком (200×200 в двойном размере)."""
     from .mosaic import blurred
-    name = SIGNS.get(key, KIND_SIGNS[kind])
-    cache = (name, on, hover, T["bg"], T["soft"], T["mu"], T["ac"])
+    name = key if key in ("note", "mic", "split") else SIGNS.get(key, KIND_SIGNS[kind])
+    cache = (name, on, hover, tone, T["bg"], T["soft"], T["mu"], T["ac"])
     if cache in _glass:
         return _glass[cache]
 
@@ -135,7 +149,7 @@ def glass(key, kind, on, hover):
     p.setBrush(QColor(T["soft"]))
     p.drawRoundedRect(QRectF(-31, -33, 62, 66), 16, 16)
     p.restore()
-    ball = QColor(T["ac"] if on else T["mu"])
+    ball = QColor((tone or T["ac"]) if on else T["mu"])
     if not on:
         ball.setAlpha(110)
     lift = 8 if on or hover else 0

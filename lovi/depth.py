@@ -153,6 +153,19 @@ def icon_path(name) -> QPainterPath:
         p.cubicTo(5.5, 10, 9.5, 7, 12, 3)
         line((9, 14.5), (12, 17.5), (15, 14.5))
         line((12, 11), (12, 17))
+    elif name == "plus":
+        line((12, 5), (12, 19))
+        line((5, 12), (19, 12))
+    elif name == "phone":
+        p.addRoundedRect(QRectF(7, 3, 10, 18), 2.5, 2.5)
+        line((11, 17.5), (13, 17.5))
+    elif name == "beside":  # лист: «рядом с оригиналом»
+        line((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), (6, 3))
+        line((14, 3), (14, 7), (18, 7))
+    elif name == "inbox":  # «в папку LOVI»
+        line((12, 4), (12, 14))
+        line((8, 10.5), (12, 14.5), (16, 10.5))
+        line((4, 15), (4, 20), (20, 20), (20, 15))
     elif name == "scissors":
         p.addEllipse(QPointF(6, 7), 2.6, 2.6)
         p.addEllipse(QPointF(6, 17), 2.6, 2.6)

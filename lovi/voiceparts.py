@@ -1,11 +1,76 @@
 """Дорожки «Удалить голос»: волна с перемоткой, прослушивание с паузой и переход в обрезку."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from .blade import VOICE
+from .depth import IconButton, icon_path
+from .loader import card
 from .parts import font
-from .toolparts import heading, painter
-from .widgets import T, button
+from .showcase import GlassSegmented, glass
+from .toolparts import DropZone, blend, heading, painter
+from .viewers.pdfview import Cap
+from .widgets import T
+
+
+def violet():
+    return VOICE[QColor(T["bg"]).lightness() < 128]
+
+
+class Icons(GlassSegmented):
+    """Переключатель «Стекло» из значков вместо слов."""
+
+    def __init__(self, options, current):
+        super().__init__([(key, "") for key, _, _ in options], current, 40, 34, True)
+        self.glyphs = [glyph for _, glyph, _ in options]
+        for item, (_, _, tip) in zip(self.buttons, options):
+            item.setToolTip(tip)
+            item.setAccessibleName(tip)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for i, glyph in enumerate(self.glyphs):
+            p.save()
+            p.translate(i * self.cell + (self.cell - 18) / 2, (self.height() - 18) / 2)
+            p.scale(.75, .75)
+            p.setPen(QPen(QColor(T["fg" if i == self.index else "mu"]), 2.1, Qt.SolidLine,
+                          Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(icon_path(glyph))
+            p.restore()
+
+
+def capsule(parent, *items):
+    """Капсула с кнопками-значками."""
+    cap = Cap(parent)
+    cap.add(*items)
+    cap.fit()
+    return cap
+
+
+class Empty(DropZone):
+    """Пустой экран: матовое стекло с расходящимися дорожками."""
+
+    def paintEvent(self, _):
+        p = painter(self)
+        k = self.heat * self.heat * (3 - 2 * self.heat)
+        pen = QPen(blend(T["line"], T["ac"], k), 2)
+        pen.setDashPattern([4, 4])
+        pen.setDashOffset(-self.march)
+        p.setPen(pen)
+        p.setBrush(blend(T["bg"], T["card"], k))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 28, 28)
+        middle = self.height() / 2
+        p.drawImage(QRectF(self.width() / 2 - 64, middle - 128, 128, 128),
+                    glass("split", "aud", True, self.underMouse()))
+        p.setFont(heading(19))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(0, middle + 12, self.width(), 30), Qt.AlignCenter, self.title)
+        p.setFont(font(13, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(0, middle + 44, self.width(), 22), Qt.AlignCenter,
+                   "или нажми, чтобы выбрать")
 
 
 def minutes(seconds):
@@ -13,9 +78,9 @@ def minutes(seconds):
 
 
 class PlayDot(QAbstractButton):
-    def __init__(self, parent):
+    def __init__(self, parent, voice=False):
         super().__init__(parent)
-        self.playing = False
+        self.playing, self.voice = False, voice
         self.setFixedSize(40, 40)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
@@ -28,11 +93,11 @@ class PlayDot(QAbstractButton):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor(T["ac" if self.isEnabled() else "soft"]))
+        p.setBrush(QColor((violet() if self.voice else T["ac"]) if self.isEnabled() else T["soft"]))
         grow = 0 if self.underMouse() else 1.5
         p.drawEllipse(QRectF(self.rect()).adjusted(grow, grow, -grow, -grow))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["on" if self.isEnabled() else "mu"]))
+        p.setBrush(QColor("#FFFFFF" if self.voice else T["on" if self.isEnabled() else "mu"]))
         if self.playing:
             p.drawRoundedRect(QRectF(14, 13, 4, 14), 1.5, 1.5)
             p.drawRoundedRect(QRectF(22, 13, 4, 14), 1.5, 1.5)
@@ -49,19 +114,26 @@ class Track(QWidget):
     play = Signal(float)  # с какой доли начать
     pause = Signal()
     trim = Signal()
+    reveal = Signal()
+    send = Signal()
 
-    def __init__(self, title, note, parent):
+    def __init__(self, title, note, parent, voice=False):
         super().__init__(parent)
-        self.title, self.note = title, note
+        self.title, self.note, self.voice = title, note, voice
         self.peaks, self.fill, self.head, self.ready = [], 0.0, None, False
         self.length, self.drag = 0.0, False
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(title)
-        self.dot = PlayDot(self)
+        self.dot = PlayDot(self, voice)
         self.dot.clicked.connect(lambda _=False: self.toggle())
-        self.cut = button("Обрезать →", "soft", self.trim.emit)
-        self.cut.setParent(self)
-        self.cut.setFixedSize(112, 30)
+        acts = []
+        for glyph, tip, signal in (("scissors", "Обрезать", self.trim),
+                                   ("folder", "Показать в папке", self.reveal),
+                                   ("phone", "Передать на телефон", self.send)):
+            item = IconButton(glyph, tip, 32)
+            item.clicked.connect(lambda _=False, signal=signal: signal.emit())
+            acts.append(item)
+        self.acts = capsule(self, *acts)
         self.show_ready(False)
 
     def toggle(self):
@@ -76,17 +148,17 @@ class Track(QWidget):
         if not on:
             self.head, self.drag = None, False
         self.dot.setVisible(on)
-        self.cut.setVisible(on)
+        self.acts.setVisible(on)
         self.update()
 
     def wave_rect(self):
-        left = 70 if self.ready else 20
-        return QRectF(left, 44, self.width() - left - 20, max(self.height() - 56, 14))
+        left = 72 if self.ready else 20
+        return QRectF(left, 74, self.width() - left - 20, max(self.height() - 88, 14))
 
     def resizeEvent(self, _):
         area = self.wave_rect()
         self.dot.move(18, int(area.center().y() - 20))
-        self.cut.move(self.width() - 126, 9)
+        self.acts.move(self.width() - self.acts.width() - 8, 36 - self.acts.height() // 2)
 
     def show_playing(self, on):
         self.dot.show_playing(on)
@@ -135,23 +207,25 @@ class Track(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        card(p, QRectF(self.rect()).adjusted(1, 1, -1, -3), 24)
+        tone = violet() if self.voice else T["ac"]
+        p.drawImage(QRectF(8, 2, 68, 68),
+                    glass("mic" if self.voice else "note", "aud", True, False,
+                          violet() if self.voice else None))
         p.setFont(heading(14))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(20, 13, 200, 22), Qt.AlignLeft | Qt.AlignVCenter, self.title)
-        wide = p.fontMetrics().horizontalAdvance(self.title)
+        p.drawText(QRectF(80, 17, 220, 22), Qt.AlignLeft | Qt.AlignVCenter, self.title)
         p.setFont(font(11, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(30 + wide, 14, max(self.width() - wide - 290, 0), 22),
+        p.drawText(QRectF(80, 38, max(self.width() - 340, 0), 18),
                    Qt.AlignLeft | Qt.AlignVCenter, self.note)
         area = self.wave_rect()
         if self.ready:
             clock = f"{minutes((self.head or 0) * self.length)} / {minutes(self.length)}"
             p.setFont(font(11))
             p.setPen(QColor(T["fg" if self.head is not None else "mu"]))
-            p.drawText(QRectF(self.width() - 254, 13, 116, 22), Qt.AlignRight | Qt.AlignVCenter,
+            p.drawText(QRectF(self.width() - self.acts.width() - 134, 25, 116, 22), Qt.AlignRight | Qt.AlignVCenter,
                        clock)
             if self.head is not None:  # бегунок: за него и перематывают
                 x = area.x() + self.head * area.width()
@@ -170,6 +244,6 @@ class Track(QWidget):
             high = max(level * area.height(), 3)
             lit = share <= (self.head if self.head is not None else self.fill)
             done = self.ready and self.head is None
-            p.setBrush(QColor(T["ac" if lit or done else "soft" if not self.peaks else "mu"]))
+            p.setBrush(QColor(tone if lit or done else T["soft" if not self.peaks else "mu"]))
             p.drawRoundedRect(QRectF(area.x() + i * 5, area.center().y() - high / 2, 3, high),
                               1.5, 1.5)

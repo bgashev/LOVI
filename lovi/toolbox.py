@@ -28,7 +28,9 @@ from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Render
 from .smart import halt
 from .toolparts import (draw_name, beta, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
-from .voiceparts import Track
+from .showcase import GlassSegmented
+from .depth import IconButton
+from .voiceparts import Empty, Icons, Track, capsule
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
@@ -2578,22 +2580,39 @@ class VoiceSplit(Page):
         self.made, self.apart, self.anim = [], 0.0, None
         self.player, self.temp, self.playing = Player(), None, None
         self.began, self.offset = 0.0, 0.0
-        self.kind = Segmented((("mp3", "MP3"), ("wav", "WAV")), "mp3", 74, 32, True)
+        self.kind = GlassSegmented((("mp3", "MP3"), ("wav", "WAV")), "mp3", 62, 40, True)
         self.kind.setParent(self)
         self.kind.setToolTip("MP3 320 кбит/с весит меньше, WAV без сжатия")
         self.kind.changed.connect(lambda _: self.fresh())
-        self.mode = Segmented((("fast", "Быстро"), ("studio", "Студия")),
-                              box.host.settings.get("voice_mode", "fast"), 84, 32, True)
+        self.mode = GlassSegmented((("fast", "Быстро"), ("studio", "Студия")),
+                                   box.host.settings.get("voice_mode", "fast"), 80, 40, True)
         self.mode.setParent(self)
         self.mode.setToolTip("Быстро: одна нейросеть.\nСтудия: две нейросети, минус чище, "
                              "но примерно в два с половиной раза дольше")
         self.mode.changed.connect(self.pick_mode)
+        self.dest.hide()  # вместо слов значки
+        self.dest = Icons((("near", "beside", "Сохранить рядом с оригиналом"),
+                           ("lovi", "inbox", "Сохранить в папку LOVI"),
+                           ("pick", "folder", "Выбрать папку")),
+                          box.host.settings.get("tool_dest", "near"))
+        self.dest.setParent(self)
+        self.dest_tip()
+        self.dest.changed.connect(self.dest_changed)
+        self.zone.hide()
+        self.zone = Empty(self.key, self.empty, self)
+        self.zone.clicked.connect(lambda _=False: self.browse())
+        self.another.hide()
+        add = IconButton("plus", "Другой файл", 32)
+        add.clicked.connect(lambda _=False: self.clear())
+        self.another = capsule(self, add)
         self.tracks = [Track("Минус", "музыка без голоса", self),
-                       Track("Голос", "только вокал и речь", self)]
+                       Track("Голос", "только вокал и речь", self, voice=True)]
         for number, track in enumerate(self.tracks):
             track.play.connect(lambda share, n=number: self.play(n, share))
             track.pause.connect(self.hush)
             track.trim.connect(lambda n=number: self.to_trim(n))
+            track.reveal.connect(lambda n=number: self.box.host.show_path(self.outputs[n]))
+            track.send.connect(lambda n=number: self.box.send([self.outputs[n]], "phone"))
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
@@ -2672,7 +2691,8 @@ class VoiceSplit(Page):
             return "Из песни получится минус и отдельно голос"
         if self.work.running:
             return "Считаю на этом компьютере, файл никуда не уходит"
-        return f"{os.path.basename(self.path)} · {stamp(self.info['duration'])}"
+        text = f"{os.path.basename(self.path)} · {stamp(self.info['duration'])}"
+        return f"Готово · {text}" if self.outputs else text
 
     def press(self):
         studio = self.studio()
@@ -2735,8 +2755,33 @@ class VoiceSplit(Page):
             self.spread(0.0)
         if not self.work.running and not self.outputs:  # прервали, не вышло или начали заново
             self.scene.end()
+        if ready and not self.work.running:  # готовое открывают значками на дорожках
+            self.go_btn.hide()
+            self.mode.hide()
         if self.loaded():
             self.arrange()
+
+    def show_share(self):
+        self.share.hide()  # «На телефон» есть у каждой дорожки
+
+    def arrange(self):
+        super().arrange()
+        if not hasattr(self, "tracks"):
+            return
+        w, bottom = self.width(), self.height() - BOTTOM - 56
+        self.another.move(w - SIDE - self.another.width() + 6, TOP + 23 - self.another.height() // 2)
+        right = w - SIDE
+        done = bool(self.outputs) and not self.work.running
+        if not done:
+            wide = max(min(w - 2 * SIDE - 400, 270), 190)
+            self.go_btn.setGeometry(right - wide, bottom, wide, 56)
+            right -= wide + 12
+        for item in (self.dest, self.kind, *(() if done else (self.mode,))):
+            right -= item.width()
+            item.move(right, bottom + (56 - item.height()) // 2)
+            right -= 10
+        top = TOP + 60
+        self.layout_body(QRectF(SIDE, top, w - 2 * SIDE, max(bottom - 12 - top, 40)).toRect())
 
     def spread(self, to):
         if abs(self.apart - to) < .001:
@@ -2751,7 +2796,7 @@ class VoiceSplit(Page):
 
     def layout_body(self, area):
         """Пока не разделили, лежит одна дорожка; потом она расходится на две."""
-        high = min((area.height() - 12) // 2, 128)
+        high = min((area.height() - 12) // 2, 200)
         gap = (high + 12) / 2 * self.apart
         middle = area.y() + (area.height() - high) / 2
         for number, track in enumerate(self.tracks):
