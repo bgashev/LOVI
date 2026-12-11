@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QLineEdit, QWidget
 from . import fillgen, stats, toolwork
 from .compare import qimage
 from .cutoutparts import Soft
+from . import cutoutparts, upscaleparts, voiceparts
 from .shutterpage import ShutterPage
 from .toolparts import painter
 from .upscale import save
@@ -15,6 +16,12 @@ from .upscaleparts import ModelRow
 from .voiceparts import Segments, fill
 from .widgets import T
 
+# свой значок нейросети на плашке модели (вместо общей «картинки»)
+cutoutparts.ICONS.setdefault("x_model", '<rect x="6.5" y="6.5" width="11" height="11" rx="3.5"/>'
+                             '<path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>'
+                             '<path d="M12 9.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z"/>')
+voiceparts.EXTRA.setdefault("cut:x_model", cutoutparts._sign)
+upscaleparts.GLYPHS["flux2k"] = "x_model"
 MODEL = "flux2k"          # одна модель на «Расширить» и «Заливку»: лучше всего держит детали, 4 шага
 RATIOS = {"1:1": 1.0, "16:9": 16 / 9, "9:16": 9 / 16}
 LIMIT = 40_000_000        # столько же, сколько разрешает fillgen.expand

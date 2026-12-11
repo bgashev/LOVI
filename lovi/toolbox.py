@@ -468,6 +468,15 @@ class Page(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
+        if getattr(self, "new_head", False):   # общая шапка эталона: «назад», название, подсказка
+            from PySide6.QtGui import QFontMetricsF
+            from .toolparts import heading
+            from .voiceparts import header
+            header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle,
+                                                             int(self.head_width())), TOP, SIDE)
+            if self.badge:
+                beta(p, SIDE + 52 + QFontMetricsF(heading(20)).horizontalAdvance(self.title) + 10, TOP + 12)
+            return
         p.setPen(QColor(T["fg"]))
         named = draw_name(p, QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28), self.title, 20)
         if self.badge:
@@ -1138,6 +1147,9 @@ class Cutout(Studio):
         self.zone = Drop(self.key, self.empty, self)
         self.zone.clicked.connect(lambda _=False: self.browse())
         self.another.hide()
+        self.nav_btn = button("Разделы", "soft", self.sections)   # общая шапка эталона
+        self.nav_btn.setParent(self)
+        self.nav_icon()
         add = IconButton("plus", "Другие фото", 32)
         add.clicked.connect(lambda _=False: self.clear())
         self.another = capsule(self, add)
@@ -1494,12 +1506,27 @@ class Cutout(Studio):
         side = self.column()
         return QRect(SIDE, side.y(), side.x() - 14 - SIDE, side.height())
 
+    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Фото»
+        return max(120, (self.width() - 504) // 2 - SIDE - 64)
+
+    def sections(self):
+        from . import studio
+        studio.FullPage.sections(self)
+
+    def nav_icon(self):
+        from . import studio
+        studio.FullPage.nav_icon(self)
+
     def arrange(self):
         super().arrange()
         if not hasattr(self, "obj"):
             return
         w = self.width()
-        self.another.move(w - SIDE - self.another.width() + 6, TOP + 23 - self.another.height() // 2)
+        from .voiceparts import place_header
+        self.new_head = True
+        self.nav_btn.show()
+        place_header(self, TOP, SIDE)
+        self.another.move(self.nav_btn.x() - self.another.width() - 4, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()
         self.view.setGeometry(area)
         self.zone.setGeometry(area.adjusted(14, 14, -14, -14))
