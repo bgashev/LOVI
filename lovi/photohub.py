@@ -1,5 +1,6 @@
 """«LOVI Фото»: всё про одну картинку в одном месте — увеличить, убрать фон (дальше: расширить кадр,
 заливка). Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
 from . import toolbox
@@ -21,6 +22,8 @@ class PhotoHub(QWidget):
         self.kids, self.mode, self.files = {}, MODES[0][0], []
         self.seg = Segments(MODES, self.mode, 124, 40, True)
         self.seg.setParent(self)
+        for item in (self.seg, *self.seg.buttons):   # без коралловой рамки фокуса вокруг режима
+            item.setFocusPolicy(Qt.NoFocus)
         self.seg.changed.connect(self.pick)
         self.hide()
 
