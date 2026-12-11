@@ -21,7 +21,8 @@ from . import compress, convert, pdfmaker
 from .converter import files, natural, weight
 from .island import faded
 from .parts import font
-from .press import PressStage, Unit
+from .press import Unit
+from .pressrun import RunStage
 from .widgets import T, WINDOW, label, window_shape
 from .cutoutparts import Choice as Glass, Go, Key, Soft, face, icon
 from .cutoutparts import ICONS
@@ -542,14 +543,15 @@ class Mode(Glass):
     """«Обычное / Жёстче / Картинками»; третье есть, только когда в списке одни PDF."""
 
     def __init__(self, options, current):
-        super().__init__(options, current, 92, 284)
+        super().__init__(options, current, 92, 92 * 3 + 8)
         self.three = True
 
     def allow(self, three):
         self.three = three
         self.buttons[2].setVisible(three)
-        self.edge_ = (284 - self.cell * (3 if three else 2)) / 2
-        self.layout().setContentsMargins(int(self.edge_), 0, int(self.edge_), 0)
+        self.edge_ = 4
+        self.setFixedWidth(self.cell * (3 if three else 2) + 8)
+        self.layout().setContentsMargins(4, 0, 4, 0)
         self.update()
 
     def paintEvent(self, event):
@@ -752,9 +754,9 @@ class Compressor(QWidget):
         self.fit_mode()
         self.warn = label("", "muted")
         self.warn.setWordWrap(True)
-        self.dest = Glass((("near", "folder", "Рядом"), ("own", "folder", "Своя папка")),
+        self.dest = Glass((("near", "folder", "Рядом"), ("own", "folder", "Своя")),
                            "own" if self.settings.get("comp_dest") == "own"
-                           and self.settings.get("comp_folder") else "near", 104, 220)
+                           and self.settings.get("comp_folder") else "near", 104, 104 * 2 + 8)
         self.dest.changed.connect(self.pick_destination)
         self.dock = Dock(self, ("plus", "Добавить файлы", self.browse),
                          ("trash", "Убрать из списка", self.remove))
@@ -766,7 +768,7 @@ class Compressor(QWidget):
             item.setParent(self)
         for item in (self.name, self.note, self.about, self.warn):
             item.setAlignment(Qt.AlignCenter)
-        self.report = PressStage(self)
+        self.report = RunStage(self)
         self.report.on_open = self.open_unit
         self.cancel_btn = self.report.cancel_btn
         self.cancel_btn.clicked.connect(self.cancel)
@@ -810,17 +812,24 @@ class Compressor(QWidget):
         go_y = panel.bottom() - 13 - 52
         self.dock.move(x, go_y)
         self.go.setGeometry(x + self.dock.width() + 8, go_y, w - self.dock.width() - 8, 52)
-        self.dest.move(x + (w - self.dest.width()) // 2, go_y - 46)
-        room_top, room_bottom = top + 48, go_y - 56
-        block = 74 + 4 + 28 + 18 + 10 + 38 + 8 + 34 + 6 + 32
+        # сверху вниз: число, потом три подписанные группы, каждая по центру своей ширины
+        block = 74 + 4 + 28 + 18 + 22 + (18 + 38) + 16 + (18 + 38) + 16 + (18 + 38) + 36
+        room_top, room_bottom = top + 48, go_y - 12
         y = room_top + max((room_bottom - room_top - block) // 2, 0)
         self.field_y = y
         self.place_weight()
         self.badge.setGeometry(x, y + 76, w, 28)
         self.about.setGeometry(x, y + 105, w, 18)
-        self.capsule.setGeometry(x, y + 130, w, Capsule.HIGH)
-        self.mode.move(x + (w - self.mode.width()) // 2, y + 178)
-        self.warn.setGeometry(x, y + 218, w, 32)
+        y += 146
+        self.heads = []
+        for title, item in (("КАЧЕСТВО", self.capsule), ("СЖАТИЕ", self.mode), ("КУДА КЛАСТЬ", self.dest)):
+            self.heads.append((y, title))
+            if item is self.capsule:
+                item.setGeometry(x, y + 20, w, Capsule.HIGH)
+            else:
+                item.move(x + (w - item.width()) // 2, y + 20)
+            y += 18 + 38 + 16
+        self.warn.setGeometry(x, y + 2, w, 32)
         self.update()
 
     def place_weight(self):
@@ -840,6 +849,11 @@ class Compressor(QWidget):
                    QColor(T["bg"]))
         if self.state == "setup":
             flat(p, QRectF(self.panel()).adjusted(.5, .5, -.5, -.5), 26)
+            if self.entries:
+                p.setFont(face(10, 800))
+                p.setPen(QColor(T["mu"]))
+                for y, title in getattr(self, "heads", ()):
+                    p.drawText(QRectF(self.panel().left() + 20, y, 200, 16), Qt.AlignLeft | Qt.AlignVCenter, title)
 
     def recolor(self):
         self.weight.setStyleSheet(
