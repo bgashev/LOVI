@@ -49,6 +49,21 @@ def sign(p, name, rect, colour, width=1.8):
     elif name == "trend":
         line((4, 18), (9, 12), (13, 15), (20, 6))
         line((15, 6), (20, 6), (20, 11))
+    elif name == "piano":
+        path.addRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+        line((9, 19), (9, 13))
+        line((15, 19), (15, 13))
+        for x in (8, 14):
+            path.addRect(QRectF(x, 5, 2, 8))
+    elif name == "strings":
+        for x in (5, 10, 15, 20):
+            line((x, 3), (x, 21))
+    elif name == "fork":
+        path.moveTo(8, 3)
+        path.lineTo(8, 11)
+        path.cubicTo(8, 16.5, 16, 16.5, 16, 11)
+        path.lineTo(16, 3)
+        line((12, 15), (12, 21))
     elif name == "scissors":
         path.addEllipse(QPointF(6, 7), 2.6, 2.6)
         path.addEllipse(QPointF(6, 17), 2.6, 2.6)

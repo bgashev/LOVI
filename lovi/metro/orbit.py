@@ -98,14 +98,9 @@ def notes(p, count, box, colour):
     p.restore()
 
 
-class OrbitView(MetroView):
-    trainer_open = False
+class Orbital:
+    """Общее для «орбитных» экранов (метроном и тюнер): макет 996×664, плашки, капсулы."""
 
-    def __init__(self):
-        super().__init__(False)
-        self.spin = None      # (прошлый угол, дуга под нажатием, крутили ли)
-
-    # --- масштаб ---
     def fit(self):
         scale = min(self.width() / W, self.height() / H)
         return scale, QPointF((self.width() - W * scale) / 2, 0)
@@ -113,6 +108,90 @@ class OrbitView(MetroView):
     def where(self, event):
         scale, origin = self.fit()
         return (event.position() - origin) / scale
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        scale, origin = self.fit()
+        p.translate(origin)
+        p.scale(scale, scale)
+        self.hits = []
+        self.draw(p)
+        p.end()
+
+    def over_next(self):
+        return self.over is not None and self.over == len(self.hits)
+
+    def capsule(self, p, rect, items):
+        """Общая подложка с кнопками: items = (подпись, ширина, действие или None)."""
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        x = rect.left() + 4
+        for label, wide, action in items:
+            cell = QRectF(x, rect.top() + 4, wide, rect.height() - 8)
+            if action:
+                if self.over_next():
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(T["card"]))
+                    p.drawRoundedRect(cell, cell.height() / 2, cell.height() / 2)
+                self.hit(cell, action)
+            text(p, cell, label, plain(13 if action else 12, QFont.DemiBold), T["fg"])
+            x += wide + 2
+
+    def pill(self, p, rect, label, action):
+        hover = self.over_next()
+        self.hit(rect, action)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]) if hover else fill())
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        text(p, rect, label, plain(13, QFont.DemiBold), T["fg"])
+
+    def head(self, p, y, high, glyph, title, hint):
+        flat(p, QRectF(CARD_X + .5, y + .5, CARD_W - 1, high - 1), 24)
+        p.drawImage(QRectF(CARD_X + 14, y + 12, 43, 43), badge(glyph))
+        text(p, QRectF(CARD_X + 68, y + 15, 250, 20), title, heading(14), T["fg"],
+             Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, QRectF(CARD_X + 68, y + 35, 250, 16), hint, plain(11), T["mu"],
+             Qt.AlignLeft | Qt.AlignVCenter)
+
+    def lens(self, p, x, y, widths, current, actions, draw):
+        """Капсула выбора: выбранное под матовой линзой."""
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(x, y, sum(widths) + 3 * (len(widths) - 1) + 8, 40), 20, 20)
+        left = x + 4
+        for i, (wide, action) in enumerate(zip(widths, actions)):
+            cell = QRectF(left, y + 4, wide, 32)
+            self.hit(cell, action)
+            if i == current:
+                glass_lens(p, cell, 16)
+            draw(p, i, cell, T["fg" if i == current else "mu"])
+            left += wide + 3
+
+    def tiles(self, p, y, items, current, setter):
+        """Ряды по пять плиток «значок и подпись»: items = (ключ, подпись, контур)."""
+        wide = (CARD_W - 32 - 24) / 5
+        for i, (key, name, path) in enumerate(items):
+            cell = QRectF(CARD_X + 16 + (i % 5) * (wide + 6), y + (i // 5) * 56, wide, 50)
+            on = key == current
+            hover = self.over_next()
+            self.hit(cell, lambda k=key: setter(k))
+            p.setPen(QPen(QColor(T["ac"]), 1.5) if on else Qt.NoPen)
+            p.setBrush(QColor(T["card"]) if on else QColor(T["soft"]) if hover else fill())
+            p.drawRoundedRect(cell, 14, 14)
+            colour = T["fg" if on else "mu"]
+            icon(p, path, QRectF(cell.center().x() - 10, cell.y() + 6, 20, 20), colour)
+            text(p, QRectF(cell.x(), cell.y() + 29, cell.width(), 16), name, plain(10), colour)
+
+
+class OrbitView(Orbital, MetroView):
+    trainer_open = False
+
+    def __init__(self):
+        super().__init__(False)
+        self.spin = None      # (прошлый угол, дуга под нажатием, крутили ли)
 
     # --- действия ---
     def toggle_trainer(self):
@@ -162,49 +241,13 @@ class OrbitView(MetroView):
         self.nudge(1 if event.angleDelta().y() > 0 else -1)
 
     # --- рисование ---
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
-                         | QPainter.SmoothPixmapTransform)
-        scale, origin = self.fit()
-        p.translate(origin)
-        p.scale(scale, scale)
-        self.hits = []
+    def draw(self, p):
         self.stage(p)
         self.signature(p, 0)
         self.division(p, 129)
         if not self.trainer_open:
             self.sounds(p, 258)
         self.trainer(p, 258 if self.trainer_open else 488)
-        p.end()
-
-    def over_next(self):
-        return self.over is not None and self.over == len(self.hits)
-
-    def capsule(self, p, rect, items):
-        """Общая подложка с кнопками: items = (подпись, ширина, действие или None)."""
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        x = rect.left() + 4
-        for label, wide, action in items:
-            cell = QRectF(x, rect.top() + 4, wide, rect.height() - 8)
-            if action:
-                if self.over_next():
-                    p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(T["card"]))
-                    p.drawRoundedRect(cell, cell.height() / 2, cell.height() / 2)
-                self.hit(cell, action)
-            text(p, cell, label, plain(13 if action else 12, QFont.DemiBold), T["fg"])
-            x += wide + 2
-
-    def pill(self, p, rect, label, action):
-        hover = self.over_next()
-        self.hit(rect, action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if hover else fill())
-        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        text(p, rect, label, plain(13, QFont.DemiBold), T["fg"])
 
     def stage(self, p):
         e = self.engine
@@ -279,28 +322,6 @@ class OrbitView(MetroView):
             tri.closeSubpath()
             p.drawPath(tri)
 
-    def head(self, p, y, high, glyph, title, hint):
-        flat(p, QRectF(CARD_X + .5, y + .5, CARD_W - 1, high - 1), 24)
-        p.drawImage(QRectF(CARD_X + 14, y + 12, 43, 43), badge(glyph))
-        text(p, QRectF(CARD_X + 68, y + 15, 250, 20), title, heading(14), T["fg"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-        text(p, QRectF(CARD_X + 68, y + 35, 250, 16), hint, plain(11), T["mu"],
-             Qt.AlignLeft | Qt.AlignVCenter)
-
-    def lens(self, p, x, y, widths, current, actions, draw):
-        """Капсула выбора: выбранное под матовой линзой."""
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(QRectF(x, y, sum(widths) + 3 * (len(widths) - 1) + 8, 40), 20, 20)
-        left = x + 4
-        for i, (wide, action) in enumerate(zip(widths, actions)):
-            cell = QRectF(left, y + 4, wide, 32)
-            self.hit(cell, action)
-            if i == current:
-                glass_lens(p, cell, 16)
-            draw(p, i, cell, T["fg" if i == current else "mu"])
-            left += wide + 3
-
     def signature(self, p, y):
         e = self.engine
         tail = "доля" if e.beats % 10 == 1 and e.beats != 11 else \
@@ -327,18 +348,8 @@ class OrbitView(MetroView):
     def sounds(self, p, y):
         e = self.engine
         self.head(p, y, 218, "volume", "Звук", "10 тембров и громкость")
-        wide = (CARD_W - 32 - 24) / 5
-        for i, (key, name) in enumerate(eng.SOUNDS):
-            cell = QRectF(CARD_X + 16 + (i % 5) * (wide + 6), y + 63 + (i // 5) * 56, wide, 50)
-            on = key == e.sound
-            hover = self.over_next()
-            self.hit(cell, lambda k=key: self.set_sound(k))
-            p.setPen(QPen(QColor(T["ac"]), 1.5) if on else Qt.NoPen)
-            p.setBrush(QColor(T["card"]) if on else QColor(T["soft"]) if hover else fill())
-            p.drawRoundedRect(cell, 14, 14)
-            colour = T["fg" if on else "mu"]
-            icon(p, SOUND_ICONS[key], QRectF(cell.center().x() - 10, cell.y() + 6, 20, 20), colour)
-            text(p, QRectF(cell.x(), cell.y() + 29, cell.width(), 16), name, plain(10), colour)
+        self.tiles(p, y + 63, [(key, name, SOUND_ICONS[key]) for key, name in eng.SOUNDS], e.sound,
+                   self.set_sound)
         line = y + 192
         icon(p, lines(((4, 9), (8, 9), (13, 5), (13, 19), (8, 15), (4, 15), (4, 9)),
                       ((17, 9), (19, 12), (17, 15))), QRectF(CARD_X + 16, line - 9, 18, 18), T["mu"])
