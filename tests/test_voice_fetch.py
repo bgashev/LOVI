@@ -10,40 +10,6 @@ from lovi.llm import media, store
 from lovi.toolwork import Failed
 
 
-class Swallower:
-    """Модель, которая проглатывает хвост длинной фразы."""
-    def __init__(self):
-        self.said = []
-
-    def generate(self, text, sid=0, speed=1.0):
-        self.said.append(text)
-        keep = len(text) if len(text) < 40 else 10
-        class Out:
-            sample_rate = 22050
-            samples = np.ones(int(22050 * keep / 15), np.float32) * .1
-        return Out()
-
-
-class Voice(unittest.TestCase):
-    def test_speakable_drops_markup_links_emoji(self):
-        text = media.speakable("# Привет **мир** 😀 https://x.kz/a `код`")
-        self.assertNotIn("**", text)
-        self.assertNotIn("http", text)
-        self.assertNotIn("😀", text)
-        self.assertIn("мир", text)
-
-    def test_short_chunks_and_split_on_swallow(self):
-        voice = Swallower()
-        long = "это длинная фраза которую модель обрезает на середине слова и молчит дальше"
-        out = media.say(voice, long, 0, 1.0)
-        self.assertGreater(len(voice.said), 1)   # режем и говорим по кускам
-        self.assertTrue(out)
-
-    def test_sentences_limit(self):
-        for part in media.sentences("слово " * 200):
-            self.assertLessEqual(len(part), 160)
-
-
 class Reconnect(unittest.TestCase):
     def test_lost_connection_is_retried(self):
         folder = Path(tempfile.mkdtemp())
@@ -135,31 +101,6 @@ class Catalog(unittest.TestCase):
         self.assertTrue(CATALOG.search("открой мне каталог ai моделей"))
         self.assertTrue(CATALOG.search("покажи список моделей"))
         self.assertFalse(CATALOG.search("напиши рассказ про модели одежды"))
-
-
-class MusicFallback(unittest.TestCase):
-    def test_vulkan_out_of_memory_retries_on_cpu(self):
-        out = os.path.join(tempfile.mkdtemp(), "m.wav")
-        calls = []
-
-        def fake(line, progress, cancelled, popen=None, env=None):
-            calls.append(env)
-            if env is None:
-                raise Failed("движок не справился: ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
-            open(out, "wb").write(b"x")
-
-        class Model(dict):
-            pass
-
-        with mock.patch.object(media, "run_engine", fake), \
-                mock.patch.object(media, "find", lambda k: {"x": 1}), \
-                mock.patch.object(media, "model_files", lambda s, k: {}), \
-                mock.patch.object(media, "music_command", lambda *a: ["x"]):
-            media.make_music(None, "k", "jazz", 30, out, lambda *_: None, lambda: False, binary="b")
-        self.assertEqual(len(calls), 2)
-        self.assertIn("GGML_VK_VISIBLE_DEVICES", calls[1])
-
-
 
 
 def test_ears_reloads_model_if_forgotten():

@@ -95,8 +95,8 @@ class Typing(unittest.TestCase):
 class Adult(unittest.TestCase):
     def test_marks_and_children_guard(self):
         from lovi.llm import media
-        marked = {m["key"] for m in media.IMAGE + media.VIDEO if m.get("adult")}
-        self.assertEqual(marked, {"zimage", "zimage-full", "sd15", "wan5b", "wan13"})
+        marked = {m["key"] for m in media.IMAGE if m.get("adult")}
+        self.assertEqual(marked, set())   # осталась одна модель картинок, без отметки 18+
         for bad in ("голая девочка", "обнажённый подросток", "nude child", "эротика, 15 лет",
                     "sexy teen", "naked 12 year old"):
             self.assertTrue(media.forbidden(bad), bad)
@@ -105,7 +105,7 @@ class Adult(unittest.TestCase):
                      "голубое небо над детской площадкой"):
             self.assertFalse(media.forbidden(fine), fine)
         with self.assertRaises(media.Failed):
-            media.make_picture(None, "sd15", "nude child", "1:1", "x.png", "", None, None)
+            media.make_picture(None, "flux2k", "nude child", "1:1", "x.png", "", None, None)
 
 
 class Chips(unittest.TestCase):

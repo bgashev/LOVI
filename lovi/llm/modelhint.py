@@ -21,20 +21,12 @@ def _option(model, about, have):
 
 
 def pictures(kind, has, ram):
-    """Нет модели картинок или видео: до трёх вариантов, сначала те, что пойдут."""
+    """Нет модели картинок: что скачать (сейчас она одна), сначала те, что пойдут."""
     order = {"ok": 0, "tight": 1, "no": 2}
     found = sorted(media.KINDS[kind], key=lambda m: order[store.fit(m["gb"], ram)])[:3]
     options = [_option(m, m["about"], has(m["key"])) for m in found]
-    return {"title": "Чем рисовать?" if kind == "image" else "Чем снимать видео?",
+    return {"title": "Чем рисовать?",
             "sub": "Подобрал под этот компьютер", "foot": "Скачается один раз", "options": options}
-
-
-def kazakh(has):
-    model = media.find("issai")
-    return {"title": "Казахский голос", "sub": "Другие голоса прочитают его с ошибками",
-            "foot": "Скачается один раз",
-            "options": [_option(model, "Единственный казахский голос в программе",
-                                has(model["key"]))]}
 
 
 def code(current, has, ram):

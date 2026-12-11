@@ -14,7 +14,7 @@ from PIL import Image, ImageFilter
 from .llm import media
 from .toolwork import Failed
 
-ORDER = ("zimage", "flux2k", "zimage-full", "sd15")   # что выбирает «Авто»: лучшая из скачанных
+ORDER = ("flux2k",)   # что выбирает «Авто»: лучшая из скачанных
 SHORT = {"zimage": "Z-Image Turbo", "flux2k": "FLUX.2 klein", "zimage-full": "Z-Image",
          "sd15": "SD 1.5"}
 BACKGROUND = ("empty natural background that seamlessly continues the surrounding scene, "
