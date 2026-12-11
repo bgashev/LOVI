@@ -48,6 +48,7 @@ from . import stats
 from . import dictate
 from .radar import Radar
 from .toolbox import Toolbox
+from . import dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
 from .loader import Capsule, Chips, Choice, Levels, folder as glass_folder
 from .frame import Drops, Edge, make_grips, place_grips
@@ -480,6 +481,8 @@ class Window(QWidget):
         self.radar.phone.connect(self.to_phone)
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(2000, self.radar.wake)
+        self.spot = dropspot.Spot(self)
+        QTimer.singleShot(2500, self.spot.refresh)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -3561,6 +3564,30 @@ class Window(QWidget):
             self.press_at = None
             self.toggle_max()
 
+    def build_drop_settings(self, page):
+        """Точка LOVI Drop поверх системы: где она и чем вызывается."""
+        able = dropspot.supported()
+        place = dropspot.PlacePicker(dropspot.option(self.settings, "drop_place"))
+        place.picked.connect(lambda key: self.set_drop("drop_place", key))
+        page.addWidget(prefs.Row("dot", "Где ждать файлы", "Нажми на точку на экране", place, top=False))
+        for key, icon, name, under in (
+                ("drop_drag", "file", "Тащить файлы к точке", "Потянул файлы к краю — выросла карточка"),
+                ("drop_hover", "link", "Выделить и навести",
+                 f"Выделил в {'Finder' if MAC else 'Проводнике'} и подержал мышь у точки"),
+                ("drop_quiet", "shot", "Молчать в полноэкранном", "Не мешать видео, играм и презентациям")):
+            switch = prefs.SwitchRow(icon, name, under, able and dropspot.option(self.settings, key))
+            switch.setEnabled(able)
+            switch.toggled.connect(lambda on, key=key: self.set_drop(key, on))
+            page.addWidget(switch)
+        delay = voiceparts.Segments([("0.3", "0,3 с"), ("0.5", "0,5 с"), ("1.0", "1 с")],
+                                    dropspot.option(self.settings, "drop_delay"), 62, 34)
+        delay.changed.connect(lambda value: self.set_drop("drop_delay", value))
+        page.addWidget(prefs.Row("load", "Задержка при наведении", None, delay))
+
+    def set_drop(self, key, value):
+        self.set_option(key, value)
+        self.spot.refresh()
+
     def build_settings(self):
         def row(*items, spacing=8):
             line = QHBoxLayout()
@@ -3636,6 +3663,8 @@ class Window(QWidget):
             button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
         self.disk_label = label("", "muted")
         page.addWidget(prefs.Row("disk", "Свободно на диске", None, self.disk_label))
+
+        self.build_drop_settings(sheet.add_page("LOVI Drop"))
 
         page = sheet.add_page("Трей")
         self.tray_switch = prefs.SwitchRow(
@@ -4366,6 +4395,7 @@ class Window(QWidget):
         if self.torrents:
             self.torrents.stop()
         self.phone_page.shut()
+        self.spot.shutdown()
         self.radar.shutdown()
         self.tools.shutdown()
         if self.editor:

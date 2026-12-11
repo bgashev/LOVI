@@ -12,7 +12,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import voiceparts
-from .audioedit import Glide
+from .glide import Glide
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolparts import Compare, Swatches, blend, painter

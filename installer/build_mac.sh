@@ -39,6 +39,7 @@ setkey() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST" 2>/dev/null || /usr/
 setkey CFBundleShortVersionString "$VERSION"
 setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
+setkey NSAppleEventsUsageDescription "LOVI спрашивает у Finder, какие файлы выделены, чтобы отправить их через LOVI Drop."
 setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только для диктовки в LOVI AI и записи экрана с голосом."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \

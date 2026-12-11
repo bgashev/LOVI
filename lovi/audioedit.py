@@ -5,19 +5,19 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from . import depth, toolwork
 from .analysis.icons import IconButton, draw
 from .analysis.scoreview import split_name
 from .compressor import Player
-from .editor.controls import Ticks
+from .glide import Glide, plain
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolbox import TOP, Page
 from .toolparts import heading, painter, read_stamp, stamp
-from .voiceparts import Empty, Icons, Segments, badge, capsule, flat, fill
+from .voiceparts import Empty, Icons, Segments, capsule, flat, fill
 from .widgets import T
 
 TOO_LOUD = "#C93A1B"
@@ -73,74 +73,6 @@ class Chip(IconButton):
         if not self.isEnabled():
             ink.setAlpha(110)
         draw(p, self.icon_name, QRectF(7, 7, 18, 18), ink.name(QColor.HexArgb))
-
-
-class Glide(Ticks):
-    """Настройка на своей плашке: стеклянный значок, число и ползунок «Стекло»."""
-
-    def __init__(self, glyph, *args):
-        super().__init__(*args)
-        self.glyph = glyph
-        self.setFixedHeight(62)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def track(self):
-        return QRectF(166, 14, max(self.width() - 182, 60), 34)
-
-    def at(self, x):
-        area = self.track()
-        share = (x - area.x() - 23) / (area.width() - 46)
-        return self.low + min(max(share, 0.0), 1.0) * (self.high - self.low)
-
-    def mousePressEvent(self, event):
-        x = event.position().x()
-        if event.button() != Qt.LeftButton or x < self.track().x() - 6:
-            return
-        if not event.modifiers() & Qt.ShiftModifier:
-            self.set(self.at(x))
-        self.grab = (x, self.value)
-
-    def mouseMoveEvent(self, event):
-        if self.grab is None:
-            return
-        x = event.position().x()
-        fine = .1 if event.modifiers() & Qt.ShiftModifier else 1.0
-        last, value = self.grab
-        value += (x - last) / (self.track().width() - 46) * (self.high - self.low) * fine
-        value = min(max(value, self.low), self.high)
-        self.grab = (x, value)
-        self.set(value)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
-        p.drawImage(QRectF(10, 9, 43, 43), badge(self.glyph))
-        p.setFont(heading(14))
-        p.setPen(QColor(T["ac" if self.hasFocus() else "fg"]))
-        p.drawText(QRectF(64, 12, 100, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.show_value(self.value))
-        p.setFont(plain(11))
-        p.setPen(QColor(T["mu"]))
-        name, _, limit = self.name.partition(" · ")
-        p.drawText(QRectF(64, 33, 100, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
-        area = self.track()
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(area, 17, 17)
-        share = (self.value - self.low) / max(self.high - self.low, 1e-6)
-        x = area.x() + 23 + share * (area.width() - 46)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(QRectF(area.x() + 17, area.center().y() - 2,
-                                 max(x - area.x() - 17, 4), 4), 2, 2)
-        glass_lens(p, QRectF(x - 23, area.y() + 3, 46, area.height() - 6), 14)
-
-
-def plain(size):
-    face = font(size, False)
-    face.setWeight(QFont.Medium)
-    return face
 
 
 class SaveButton(ActButton):

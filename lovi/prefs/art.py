@@ -84,7 +84,12 @@ def refresh():
             [poly((40, 56), (20, 56)), poly((144, 56), (164, 56))])
 
 
-ART = {"theme": sun, "folder": folder, "user": person, "tray": tray, "box": chip,
+def beacon():
+    return ([ring(92, 56, 10), ring(92, 56, 28), box(140, 40, 20, 32, 6)], [ring(92, 56, 4)],
+            [poly((102, 56), (140, 56)), poly((64, 56), (20, 56)), poly((92, 28), (92, 8), (44, 8))])
+
+
+ART = {"drop": beacon, "theme": sun, "folder": folder, "user": person, "tray": tray, "box": chip,
        "system": refresh}
 
 
