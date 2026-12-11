@@ -38,24 +38,6 @@ class StatTile(QWidget):
                    p.fontMetrics().elidedText(self.caption, Qt.ElideRight, int(box.width() - 28)))
 
 
-def ai_numbers():
-    """Что LOVI AI знает на этом компьютере: чаты, сообщения, факты памяти."""
-    from .. import store as appstore
-    chats = [c for c in appstore._read("llm_chats.json", []) if isinstance(c, dict) and c.get("messages")]
-    memory = appstore._read("llm_memory.json", {})
-    items = [i for i in memory.get("items", []) if isinstance(i, dict) and i.get("text")]
-    return {"chats": len(chats), "messages": sum(len(c["messages"]) for c in chats),
-            "facts": len(items), "auto": bool(memory.get("auto", True)), "smart": bool(memory.get("smart", True))}
-
-
-def set_memory_flag(name, value, live=None):
-    """Тумблеры памяти: если LOVI AI открыта, меняем её живую память, иначе файл."""
-    from ..llm import persona
-    memory = live if live is not None else persona.Memory()
-    setattr(memory, name, bool(value))
-    memory.save()
-
-
 class IdCard(QWidget):
     """Маленький пропуск: аватарка, имя и почта. Щелчок меняет фото."""
     clicked = Signal()
@@ -155,9 +137,7 @@ class IdCard(QWidget):
 class AccountPage(QWidget):
     sign_in = Signal()   # открыть окно входа
     left = Signal()      # вышли или удалили аккаунт
-    open_memory = Signal()   # показать «Память» в LOVI AI
     open_models = Signal()   # перейти к списку моделей
-    live_memory = None       # функция: живая память открытой LOVI AI или None
     models_size = None       # функция: строка вроде «13,8 ГБ»
 
     def __init__(self):
@@ -269,25 +249,8 @@ class AccountPage(QWidget):
         self._line(box, "Почта", who.get("email") or "", "Сменить", lambda: self.go("email"))
         self._line(box, "Пароль", "Код придёт на почту", "Сменить", self.start_password)
         self._section(box, "LOVI AI")
-        data = ai_numbers()
         size = self.models_size() if callable(self.models_size) else ""
-        tiles = QHBoxLayout()
-        tiles.setSpacing(8)
-        for value, caption in ((data["chats"], "чатов"), (data["messages"], "сообщений"),
-                               (data["facts"], "фактов в памяти"), (size or "—", "модели на диске")):
-            tiles.addWidget(StatTile(value, caption))
-        box.addLayout(tiles)
-        live = self.live_memory() if callable(self.live_memory) else None
-        auto = SwitchRow("memory", "Запоминать из разговоров", "LOVI AI сама сохраняет важное о тебе",
-                         data["auto"], top=False)
-        smart = SwitchRow("brain", "Умная память", "Подбирать факты под вопрос, а не читать всё подряд",
-                          data["smart"])
-        auto.toggled.connect(lambda on: set_memory_flag("auto", on, live))
-        smart.toggled.connect(lambda on: set_memory_flag("smart", on, live))
-        box.addWidget(auto)
-        box.addWidget(smart)
-        self._row(box, self._glass("Открыть память", self.open_memory.emit),
-                  self._glass("Модели", self.open_models.emit), None)
+        self._line(box, "Модели на диске", size or "пока нет", "Открыть", self.open_models.emit)
         box.addSpacing(6)
         self._row(box, face.link("Выйти из аккаунта", self.sign_out),
                   face.link("Удалить аккаунт", lambda: self.go("delete")), None)

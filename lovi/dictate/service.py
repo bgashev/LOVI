@@ -10,7 +10,7 @@ from . import keys, overlay, typer
 
 DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
             "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_type": "swarm",
-            "dictate_speed": "normal", "dictate_call": "pause"}
+            "dictate_speed": "normal"}
 SPEEDS = {"calm": .75, "normal": 1.0, "fast": 1.6}
 SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
 
@@ -27,7 +27,6 @@ class Service(QObject):
         self.ears.finished.connect(self.on_text)
         self.screen = None
         self.state, self.where, self.pressed_at = "idle", "world", 0.0
-        self.resume = None
         self.words, self.demo_run, self.run = [], False, 0
 
     # --- настройки ----------------------------------------------------------------------
@@ -67,7 +66,6 @@ class Service(QObject):
         self.ears.cancel()
         self.state = "idle"
         self.words = []
-        self.give_back()
         if self.screen:
             self.screen.leave()
 
@@ -77,19 +75,12 @@ class Service(QObject):
         page = getattr(tools, "pages", {}).get("llm") if tools else None
         return page if page is not None and page.isVisible() else None
 
-    def calling(self):
-        page = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
-        call = getattr(page, "call", None)
-        return call if call is not None and call.isVisible() and call.clock.isActive() else None
-
     # --- клавиша ------------------------------------------------------------------------
     def on_press(self):
         self.pressed_at = time.monotonic()
         page = self.llm_page()
         if page is not None and QApplication.activeWindow() is not None:
             self.where = "app"           # внутри LOVI AI: своя диктовка с индиго-полем
-            if self.calling():
-                return
             if page.ears.listening:
                 if self.get("dictate_mode") == "tap" or self.state == "app-tap":
                     page.listen()
@@ -104,22 +95,13 @@ class Service(QObject):
         chat = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
         if chat is not None and chat.ears.listening:
             return self.overlay().notice("Уже слушаю в чате", True)
-        call = self.calling()
-        if call is not None:
-            if self.get("dictate_call") == "guard":
-                return self.overlay().notice("Идёт созвон · микрофон занят", True)
-            self.resume = (call, call.muted)
-            if not call.muted:
-                call.toggle_mute()
         folder = model_store.Store(self.window.settings.get("llm_folder") or None).path(hear.KEY)
         if not folder:
-            self.give_back()
             return self.overlay().notice("Нужна модель речи: нажми микрофон в LOVI AI", True)
         ears.allowed(self, lambda ok: self.go(ok, folder))
 
     def go(self, granted, folder):
         if not granted:
-            self.give_back()
             return self.overlay().notice("Нет доступа к микрофону", True)
         self.apply()
         self.state = "listen"
@@ -149,20 +131,11 @@ class Service(QObject):
         if self.screen and self.state == "listen":
             self.screen.hear(level)
 
-    def give_back(self):
-        """Вернуть созвону микрофон, если мы его забирали."""
-        if self.resume:
-            call, was_muted = self.resume
-            self.resume = None
-            if not was_muted and call.muted:
-                call.toggle_mute()
-
     # --- печать -------------------------------------------------------------------------
     def on_text(self, text, error):
         self.ears.close_microphone()
         if self.where == "app" or self.state not in ("work", "listen"):
             return
-        self.give_back()
         text = (text or "").strip()
         if error or not text:
             self.state = "idle"

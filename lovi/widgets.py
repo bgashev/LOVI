@@ -78,6 +78,7 @@ QLabel#title {{ font-family: '{DISPLAY}'; font-size: 22px; font-weight: 800; }}
 QLabel#logo {{ font-family: '{LOGO}'; font-size: 13px; font-weight: 900; letter-spacing: 4px; }}
 QLabel#poster {{ font-family: '{DISPLAY}'; font-size: 17px; font-weight: 800; }}
 QLabel#weight {{ font-size: 34px; font-weight: 300; }}
+QLabel#summary {{ font-size: 14px; }}
 QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}
 QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}

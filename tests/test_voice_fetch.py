@@ -160,13 +160,6 @@ class MusicFallback(unittest.TestCase):
         self.assertIn("GGML_VK_VISIBLE_DEVICES", calls[1])
 
 
-def test_voicer_skips_stale_phrase():
-    from lovi.llm.voicer import Voicer
-    v = Voicer("/x")
-    started = []
-    v.start = lambda: started.append(1)
-    assert v.say("привет", lambda: True) == ""
-    assert not started
 
 
 def test_ears_reloads_model_if_forgotten():

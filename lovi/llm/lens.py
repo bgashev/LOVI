@@ -19,7 +19,7 @@ from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
-SHEET_TABS = {**KIND_TITLES, "shape": "3D"}   # вкладки шторки: «3D» живёт отдельно от выбора ответа
+SHEET_TABS = {"text": "Ум", "image": "Для фоторедактора"}   # вкладки шторки моделей
 
 
 def dark():

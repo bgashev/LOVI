@@ -221,8 +221,6 @@ class DictatePage(FullPage):
                  self.picker("dictate_key", [(k, v[0]) for k, v in keys.COMBOS.items()]))
         self.row(column, "Режим", "«Нажать»: одно нажатие начинает, второе заканчивает",
                  self.seg("dictate_mode", [("hold", "Держать"), ("tap", "Нажать")], 90))
-        self.row(column, "Если идёт созвон с ИИ", "Микрофон один, делить его нельзя",
-                 self.seg("dictate_call", [("pause", "Пауза созвона"), ("guard", "Созвон главнее")], 128))
 
         column = card("dlook", "Что видно, пока слушаю")
         self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху",

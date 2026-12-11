@@ -11,7 +11,7 @@ from PySide6.QtCore import QMimeData, Qt  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from lovi.llm import aloud, chips, lens, office, page, slash  # noqa: E402
+from lovi.llm import chips, lens, office, page, slash  # noqa: E402
 from lovi.llm.smooth import SmoothInput  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -89,11 +89,8 @@ class Typing(unittest.TestCase):
         menu.show_for("/пе")
         menu.key(Qt.Key_Down)
         menu.key(Qt.Key_Return)
-        self.assertEqual(got, ["переведи"])
+        self.assertEqual(got, ["перескажи"])
 
-    def test_aloud_skips_markup(self):
-        self.assertEqual(aloud.phrases("**Да.** Смотри [сайт](https://a.kz).\n```\nx=1\n```"),
-                         ["Да.", "Смотри сайт."])
 
 class Adult(unittest.TestCase):
     def test_marks_and_children_guard(self):
@@ -167,9 +164,6 @@ class Tables(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(view.strips, [])
         view.close()
-        said = " ".join(aloud.phrases(self.TEXT))
-        self.assertIn("Кот, 5.", said)
-        self.assertNotIn("---", said)
 
 
 if __name__ == "__main__":

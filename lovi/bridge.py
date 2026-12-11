@@ -74,7 +74,9 @@ def firewall_command(program):
     rule = "netsh advfirewall firewall"
     return (f'{rule} delete rule name=all dir=in program="{program}" & '
             f'{rule} add rule name="{RULE}" dir=in action=allow program="{program}" '
-            'protocol=TCP profile=any remoteip=localsubnet enable=yes')
+            'protocol=TCP profile=any remoteip=localsubnet enable=yes & '
+            f'{rule} add rule name="{RULE}" dir=in action=allow program="{program}" '
+            'protocol=UDP profile=any remoteip=localsubnet enable=yes')
 
 
 def allow_in_firewall(program=None, run=None):

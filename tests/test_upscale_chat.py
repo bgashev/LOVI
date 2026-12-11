@@ -47,22 +47,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class PlusMenu(unittest.TestCase):
-    def test_plus_without_persons_starts_chat(self):
-        from lovi import ui
-        from lovi.llm.page import LlmPage
-        w = ui.Window()
-        w.open_target("llm")
-        page = w.findChild(LlmPage)
-        page.persona.book.items.clear()
-        before = page.chat
-        page.pick_start()
-        self.assertIsNot(page.chat, before)
-        w.close()
 
 
 class SheetShape(unittest.TestCase):
-    def test_shape_tab_and_rise(self):
+    def test_image_tab_and_rise(self):
         from lovi import ui
         from lovi.llm.page import LlmPage
         w = ui.Window()
@@ -71,8 +59,8 @@ class SheetShape(unittest.TestCase):
         w.open_target("llm")
         page = w.findChild(LlmPage)
         page.panel.hide()
-        page.open_models("shape")
-        self.assertEqual([r["key"] for r in page.rows("shape")], ["triposg"])
+        page.open_models("image")
+        self.assertTrue(page.rows("image"))
         self.assertIsNotNone(page.panel.still)   # шторка всплывает снимком
         page.panel.rise_tick()
         for _ in range(40):
@@ -156,40 +144,8 @@ class Calm(unittest.TestCase):
         w.close()
 
 
-class ShapeEdit(unittest.TestCase):
-    def test_words_become_ops(self):
-        from lovi.llm import shapeedit
-        self.assertEqual(shapeedit.understand("Сделай объект чуть выше"),
-                         [("stretch", ("y", 1.15))])
-        self.assertEqual(shapeedit.understand("поверни на 45"), [("turn", 45.0)])
-        self.assertEqual(shapeedit.understand("расскажи анекдот"), [])
-        self.assertEqual(shapeedit.understand("верни как было"), [("undo", None)])
 
-    def test_apply_keeps_table_and_height(self):
-        from lovi.llm import mesh3d, shapeedit
-        base = mesh3d.sample("ваза").centred(1.0)
-        taller, said = shapeedit.apply(base, shapeedit.understand("сделай выше"))
-        self.assertAlmostEqual(taller.size()[1], base.size()[1] * 1.3, places=3)
-        self.assertAlmostEqual(float(taller.verts[:, 1].min()), 0.0, places=5)
-        self.assertIn("высоту", said[0])
-        mirrored, _ = shapeedit.apply(base, [("mirror", None)])
-        self.assertEqual(mirrored.size(), base.size())
 
-    def test_chat_edits_last_object_without_generation(self):
-        from lovi.llm import mesh3d
-        from lovi.llm.page import LlmPage
-        import lovi.llm.shape3d as shape3d
-        with tempfile.TemporaryDirectory() as folder:
-            first = os.path.join(folder, "a.glb")
-            mesh3d.save(mesh3d.sample("ваза").centred(1.0), first)
-            page = LlmPage.__new__(LlmPage)
-            page.chat = {"messages": [{"role": "assistant", "content": "x", "media": {
-                "kind": "shape", "state": "done", "file": first, "prompt": "ваза"}}]}
-            self.assertEqual(page.last_shape()["file"], first)
-            page.chat["messages"].append({"role": "user", "content": "привет"})
-            self.assertIsNotNone(page.last_shape())
-            page.chat["messages"] = page.chat["messages"][-1:]
-            self.assertIsNone(page.last_shape())
 
 
 class DiskChat(unittest.TestCase):
@@ -219,28 +175,6 @@ class DiskChat(unittest.TestCase):
             self.assertGreater(card.height(), 50)
 
 
-class ShapeEditInChat(unittest.TestCase):
-    def test_edit_in_page(self):
-        from lovi import ui
-        from lovi.llm import mesh3d
-        from lovi.llm.page import LlmPage
-        w = ui.Window()
-        w.open_target("llm")
-        page = w.findChild(LlmPage)
-        with tempfile.TemporaryDirectory() as folder:
-            first = os.path.join(folder, "a.glb")
-            mesh3d.save(mesh3d.sample("ваза").centred(1.0), first)
-            page.chat["messages"] = [{"role": "assistant", "content": "x", "media": {
-                "kind": "shape", "state": "done", "file": first, "prompt": "ваза"}}]
-            self.assertFalse(page.edit_shape("расскажи анекдот"))
-            self.assertTrue(page.edit_shape("сделай чуть выше"))
-            made = page.chat["messages"][-1]["media"]
-            self.assertEqual(made["parent"], first)
-            old = mesh3d.load(first).size()[1]
-            self.assertAlmostEqual(mesh3d.load(made["file"]).size()[1], old * 1.15, places=2)
-            self.assertTrue(page.edit_shape("верни как было"))
-            self.assertEqual(page.chat["messages"][-1]["media"]["file"], first)
-        w.close()
 
 
 class RecordChat(unittest.TestCase):
@@ -494,30 +428,5 @@ class AnalysisStraightAway(unittest.TestCase):
         w.close()
 
 
-class MemoryPanelMeet(unittest.TestCase):
-    def test_memory_interview_needs_no_persona_and_fills_memory(self):
-        from lovi import ui
-        from lovi.llm import persona, personaui
-        from lovi.llm.page import LlmPage
-        w = ui.Window()
-        w.open_target("llm")
-        host = w.findChild(LlmPage).persona
-        host.book.items.clear()
-        host.book.active_id = ""
-        host.memory.items.clear()
-        panel = personaui.MemoryPanel(host)
-        for tab in ("about", "meet", "import", "commands"):
-            panel.tab = tab
-            panel.build()
-        host.meet("text", me=True)
-        self.assertTrue(host.meeting.me)
-        host.answer("Влад")
-        host.answer("пропусти")
-        host.answer("Павлодар")
-        host.answer("хватит")
-        self.assertIsNone(host.meeting)
-        texts = [i["text"] for i in host.memory.items]
-        self.assertIn("Зовут: Влад", texts)
-        self.assertEqual(len(texts), 2)
-        self.assertEqual(len(persona.ME_QUESTIONS), 14)
-        w.close()
+if __name__ == "__main__":
+    unittest.main()

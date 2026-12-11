@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from lovi import store as appstore
-from lovi.llm import persona, recap
+from lovi.llm import recap
 
 
 def talk(count, size):
@@ -32,21 +32,6 @@ class Recap(unittest.TestCase):
         self.assertNotIn("recap", chat)
 
 
-class Smart(unittest.TestCase):
-    def test_only_grounded_facts(self):
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(appstore, "data_dir", return_value=__import__("pathlib").Path(folder)):
-            memory = persona.Memory()
-            said = "Вообще я по вечерам монтирую ролики для радио, а мой пароль не спрашивай"
-            self.assertFalse(persona.worth_reading(said))  # про пароль не читаем вовсе
-            said = "Вообще я по вечерам монтирую ролики для радио"
-            self.assertTrue(persona.worth_reading(said))
-            self.assertFalse(persona.worth_reading("Сколько будет два плюс два?"))
-            answer = ("- Интересы | по вечерам монтирует ролики для радио\n"
-                      "Личное | женат, двое детей\nЧушь | монтирует ролики\nНЕТ")
-            found = persona.extracted(memory, said, answer)
-            self.assertEqual([i["cat"] for i in found], ["Интересы"])
-            self.assertFalse(persona.extracted(memory, said, answer))  # повтор не добавляем
 
 
 if __name__ == "__main__":

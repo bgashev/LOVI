@@ -387,6 +387,172 @@ def extract(path, destination, names=None, password="", progress=None, cancel=No
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def pull(path, names, folder, password=""):
+    """Достать выбранное в пустую папку folder — для перетаскивания наружу.
+
+    Возвращает пути ровно того, что выбрано (без обёртки с именем архива)."""
+    chosen = _chosen(entries(path, password), names)
+    total = sum(e.size for e in chosen)
+    if total > shutil.disk_usage(folder).free:
+        raise ArcError("на диске не хватит места")
+    try:
+        meter = _Meter(total or os.path.getsize(path), None, None)
+        _unpack_into(path, folder, chosen, password, meter, False)
+    except ArcError:
+        raise
+    except Exception as error:
+        raise ArcError("не получилось достать из архива") from error
+    wanted = (safe(n.rstrip("/")) for n in names)
+    found = [os.path.join(folder, *n.split("/")) for n in wanted if n]
+    return [p for p in found if os.path.exists(p)]
+
+
+def _spare(name, taken):
+    """Имя в архиве, не занятое ни файлом, ни папкой: «фото.jpg» → «фото (2).jpg»."""
+    head, _, base = name.rpartition("/")
+    stem_, ext = os.path.splitext(base)
+    number = 2
+    while name.casefold() in taken:
+        name = (head + "/" if head else "") + f"{stem_} ({number}){ext}"
+        number += 1
+    taken.add(name.casefold())
+    return name
+
+
+def append(path, sources, inside="", password="", progress=None, cancel=None):
+    """Добавить файлы и папки в готовый архив (в его папку inside). Ничего не затирает.
+
+    Работает с копией: если что-то пойдёт не так, исходный архив останется как был."""
+    what = kind(path)
+    if what not in ("zip", "7z", "tar"):
+        raise ArcError("в этот формат добавить нельзя: подойдут ZIP, 7z и TAR")
+    found = entries(path, password)
+    if any(e.locked for e in found) and not password:
+        raise NeedPassword("нужен пароль")
+    taken = set()
+    for entry in found:
+        parts = entry.name.replace("\\", "/").rstrip("/").split("/")
+        for depth in range(len(parts)):
+            taken.add("/".join(parts[:depth + 1]).casefold())
+    prefix = inside + "/" if inside else ""
+    items, renamed = [], {}
+    own = os.path.abspath(path)
+    for full, name, size in gather([s for s in sources if os.path.abspath(s) != own]):
+        top, slash, rest = name.partition("/")
+        if top not in renamed:
+            renamed[top] = _spare(prefix + top, taken)
+        items.append((full, renamed[top] + slash + rest, size))
+    if not items:
+        raise ArcError("добавлять нечего")
+    total = os.path.getsize(path) + sum(i[2] for i in items)
+    if total > shutil.disk_usage(os.path.dirname(own)).free:
+        raise ArcError("на диске не хватит места")
+    meter = _Meter(sum(i[2] for i in items), progress, cancel)
+    part = path + ".part"
+    try:
+        if what == "zip":
+            _append_zip(path, part, items, password, meter, any(e.locked for e in found))
+        elif what == "7z":
+            _append_7z(path, part, found, items, password, meter)
+        else:
+            _append_tar(path, part, items, meter)
+        os.replace(part, path)
+        return path
+    except ArcError:
+        raise
+    except Exception as error:
+        raise ArcError("не получилось добавить в архив") from error
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def _append_zip(path, part, items, password, meter, locked):
+    with _zip(path) as box:
+        old_names = any(not i.flag_bits & 0x800 and not i.filename.isascii()
+                        for i in box.infolist())
+    if old_names:  # старые русские имена (cp866) при дописывании портятся: собираем заново
+        _rewrite_zip(path, part, password, locked, meter)
+    else:
+        shutil.copy2(path, part)
+    with _zip_writer(part, "a", password, locked) as box:
+        for full, name, size in items:
+            if name.endswith("/"):
+                box.writestr(name, b"")
+                continue
+            made = box.zipinfo_cls if locked else zipfile.ZipInfo
+            info = made.from_file(full, name)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(full, "rb") as source, box.open(info, "w", force_zip64=True) as out:
+                meter.pour(source, out)
+
+
+def _zip_writer(path, mode, password, locked):
+    if not locked:
+        return zipfile.ZipFile(path, mode, zipfile.ZIP_DEFLATED)
+    import pyzipper
+    box = pyzipper.AESZipFile(path, mode, compression=zipfile.ZIP_DEFLATED,
+                              encryption=pyzipper.WZ_AES)
+    box.setpassword(password.encode("utf-8"))
+    return box
+
+
+def _rewrite_zip(path, part, password, locked, meter):
+    quiet = _Meter(1, None, meter.cancel)
+    with _zip(path, password) as old, _zip_writer(part, "w", password, locked) as box:
+        made = box.zipinfo_cls if locked else zipfile.ZipInfo
+        for info in old.infolist():
+            fresh = made(_russian(info), info.date_time)
+            if info.is_dir():
+                box.writestr(fresh, b"")
+                continue
+            fresh.compress_type = zipfile.ZIP_DEFLATED
+            with old.open(info) as source, box.open(fresh, "w", force_zip64=True) as out:
+                quiet.pour(source, out)
+
+
+def _append_7z(path, part, found, items, password, meter):
+    """Дописывать в 7z библиотека не умеет без порчи, поэтому архив собирается заново."""
+    import py7zr
+    old = tempfile.mkdtemp(prefix=".lovi-add-", dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        quiet = _Meter(1, None, meter.cancel)
+        _unpack_into(path, old, found, password, quiet, True)
+        top = [os.path.join(old, n) for n in sorted(os.listdir(old))]
+        filters = [{"id": py7zr.FILTER_LZMA2, "preset": 5}]
+        if password:
+            filters.append({"id": py7zr.FILTER_CRYPTO_AES256_SHA256})
+        with py7zr.SevenZipFile(part, "w", filters=filters, password=password or None,
+                                header_encryption=bool(password)) as box:
+            for full, name, size in gather(top) if top else []:
+                meter.add(0)
+                box.write(full, name.rstrip("/"))
+            for full, name, size in items:
+                meter.add(0)
+                box.write(full, name.rstrip("/"))
+                meter.add(size)
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _append_tar(path, part, items, meter):
+    with open(path, "rb") as file:
+        head = file.read(6)
+    how = "gz" if head.startswith(b"\x1f\x8b") else "bz2" if head.startswith(b"BZh") else \
+        "xz" if head.startswith(b"\xfd7zXZ") else ""
+    with tarfile.open(path) as old, tarfile.open(part, "w:" + how) as box:
+        for member in old:
+            meter.add(0)
+            box.addfile(member, old.extractfile(member) if member.isreg() else None)
+        for full, name, size in items:
+            info = box.gettarinfo(full, name.rstrip("/"))
+            if info.isfile():
+                with open(full, "rb") as source:
+                    box.addfile(info, _Counted(source, meter))
+            else:
+                box.addfile(info)
+
+
 def test(path, password="", progress=None, cancel=None):
     """Проверить целостность: распаковать во временную папку и выбросить."""
     folder = tempfile.mkdtemp(prefix="lovi-check-")

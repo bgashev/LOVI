@@ -15,18 +15,6 @@ from lovi.llm.ask import Card  # noqa: E402
 
 
 class Ask(unittest.TestCase):
-    def test_auto(self):
-        self.assertEqual(page.intent("Нарисуй кота в шляпе"), ("image", "кота в шляпе"))
-        self.assertEqual(page.intent("Сними ролик: волны"), ("video", "волны"))
-        self.assertEqual(page.intent("Озвучь: добрый день"), ("voice", "добрый день"))
-        self.assertEqual(page.intent("озвучь это"), ("voice", ""))
-        self.assertEqual(page.intent("Что умеет нейросеть?")[0], "text")
-        self.assertEqual(page.intent("нарисуйка мне")[0], "text")
-
-    def test_forced_mode(self):
-        self.assertEqual(page.intent("нарисуй кота", "text"), ("text", "нарисуй кота"))
-        self.assertEqual(page.intent("кот в шляпе", "image"), ("image", "кот в шляпе"))
-
     def test_ratings_for_every_model(self):
         for model in catalog.models():
             self.assertEqual(len(catalog.RATES[model["key"]]), len(catalog.RATE_NAMES))
@@ -90,22 +78,6 @@ if __name__ == "__main__":
 
 
 class Shelf(unittest.TestCase):
-    def test_groups_search_and_limit(self):
-        from lovi.llm import history
-        now = 1_800_000_000
-        talk = lambda title, text, **extra: {"title": title, "messages": [{"content": text}], **extra}
-        chats = [talk("Старый", "привет"), talk("Свежий", "сожми ролик", at=now),
-                 talk("Важный", "план", at=now - 9 * 86400, pin=True)]
-        self.assertEqual([head for head, _ in history.arranged(chats, now=now)],
-                         ["Закреплённые", "Сегодня", "Раньше"])
-        self.assertEqual(history.arranged(chats, "ролик", now)[0][1][0]["title"], "Свежий")
-        history.trim(chats, keep=1)
-        self.assertEqual([c["title"] for c in chats], ["Важный"])
-        old = talk("Из прошлой версии", "a")
-        history.stamp(old)
-        before = old["at"] = 5
-        history.stamp(old)  # открыли и сохранили без новых сообщений
-        self.assertEqual(old["at"], before)
 
     def test_typing_has_no_letter_fade(self):
         from PySide6.QtTest import QTest

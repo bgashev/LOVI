@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath,
                            QTextLayout, QTextOption)
-from PySide6.QtWidgets import QHBoxLayout, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMenu, QSizePolicy, QVBoxLayout, QWidget
 
 from . import subs
 from .parts import font
@@ -13,13 +13,7 @@ from .smart import Chips, halt
 from .widgets import T, animate, round_menu
 
 TAB = 36
-DARK = (QColor("#0A0908"), QColor("#E9E4DB"))
-LIGHT = (QColor("#FFFDF6"), QColor("#1D1B18"))
 SHOWN = 80  # реплик на листе: это предпросмотр, в файл идут все
-
-
-def blend(a, b, t):
-    return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])))
 
 
 def mono(size):
@@ -62,7 +56,7 @@ class Paper(QWidget):
         self.index, self.hover = 0, -1
         self.title, self.cues, self.pix = "", None, None
         self.tab_x = self.wide = None
-        self.tab_w = self.tone = 0.0
+        self.tab_w = 0.0
         self.enter, self.scroll, self.limit = 1.0, 0.0, 0.0
         self.since = time.monotonic()
         self.move_anim = self.enter_anim = None
@@ -98,17 +92,15 @@ class Paper(QWidget):
     def settle(self, smooth):
         wide, spots = self.goal()
         x, size = spots[self.index]
-        tone = float(self.kind() in ("txt", "in"))
         halt(self.move_anim)
         if not smooth or self.tab_x is None:
-            self.wide, self.tab_x, self.tab_w, self.tone = wide, x, size, tone
+            self.wide, self.tab_x, self.tab_w = wide, x, size
             return self.update()
-        start = (self.wide, self.tab_x, self.tab_w, self.tone)
+        start = (self.wide, self.tab_x, self.tab_w)
 
         def step(t):
-            self.wide, self.tab_x, self.tab_w, self.tone = (
-                a + (b - a) * t for a, b in zip(start, (wide, x, size, tone)))
-            self.tone = max(0.0, min(1.0, self.tone))
+            self.wide, self.tab_x, self.tab_w = (
+                a + (b - a) * t for a, b in zip(start, (wide, x, size)))
             self.update()
 
         self.move_anim = animate(self, 0.0, 1.0, 520, step)
@@ -214,8 +206,7 @@ class Paper(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                          | QPainter.SmoothPixmapTransform)
-        paper = blend(DARK[0], LIGHT[0], self.tone)
-        ink = blend(DARK[1], LIGHT[1], self.tone)
+        paper, ink = QColor(T["card"]), QColor(T["fg"])  # лист в цветах темы, как все карточки
         left = (self.width() - self.wide) / 2
         drop = 22 * (1 - self.enter)
         sheet = QRectF(left, TAB, self.wide, self.height() - TAB - 1)
@@ -238,14 +229,13 @@ class Paper(QWidget):
         p.fillPath(body, paper)
         p.fillPath(tab, paper)
         p.setFont(font(12))
-        over = LIGHT[1] if paper.lightnessF() > .45 else DARK[1]
         for i, (spot, size) in enumerate(self.goal()[1]):
             place = QRectF(spot, 1, size, TAB - 2)
             outside = QPainterPath()
             outside.addRect(place)
             # одно слово двумя красками: на вкладке всегда контрастное, пока она едет
             for clip, color in ((outside.subtracted(tab), QColor(T["fg" if i == self.hover else "mu"])),
-                                (tab, over)):
+                                (tab, ink)):
                 p.save()
                 p.setClipPath(clip)
                 p.setPen(color)

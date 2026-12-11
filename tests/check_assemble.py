@@ -208,8 +208,7 @@ w.act.click()
 until(lambda: w.scene is not None, 8)
 scene = w.scene
 assert len(scene.items) == 7
-assert any(b.accessibleName() == "Новая ссылка" and b.isVisible()
-           for b in scene.findChildren(ui.IconButton))
+assert w.back_btn.isVisible() and w.back_btn.parentWidget() is w.panel  # стрелка поверх сцены
 until(lambda: scene.current() >= 2, 10)
 wait(900)
 shot("a7-playlist")

@@ -1,5 +1,5 @@
 """Меню по правой кнопке в Проводнике: «Конвертировать в LOVI», «Сжать в LOVI»
-и «Отправить через Мост».
+и «LOVI Drop» (отдать на соседний компьютер или телефон).
 
 Проводник запускает программу отдельно на каждый выделенный файл, поэтому просьбы
 собираются в одну пачку: первая копия становится хозяйкой, остальные отдают ей путь
@@ -9,7 +9,7 @@ import os
 
 from . import convert, fileicons, pdfmaker, viewers
 
-PHONE = 3  # не раздел окна: открывается «Мост»
+PHONE = 3  # не раздел окна: открывается LOVI Drop
 VIEW = 4  # открыть в просмотрщике: главное окно не нужно
 PACK, EXTRACT = 5, 6  # «В архив» и «Распаковать здесь»
 FLAGS = {"--convert": 1, "--compress": 2, "--phone": PHONE, "--view": VIEW,  # номера разделов
@@ -30,10 +30,10 @@ def extensions(flag):
 
 
 def takes(section, path):
-    """Что можно передать разделу: файл, папку (в архив) или magnet-ссылку (посмотреть)."""
+    """Что можно передать разделу: файл, папку (в архив и в Drop) или magnet-ссылку (посмотреть)."""
     if section == VIEW and path.startswith("magnet:?"):
         return True
-    return os.path.isfile(path) or (section == PACK and os.path.isdir(path))
+    return os.path.isfile(path) or (section in (PACK, PHONE) and os.path.isdir(path))
 
 
 def request(argv):
@@ -171,5 +171,6 @@ def registry_lines():
         for ext in extensions(flag):
             key = f"Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\{verb}"
             lines += entry(key, flag, title)
-    key = "Software\\Classes\\*\\shell\\LOVI.Phone"  # «Мосту» годится любой файл
-    return lines + entry(key, "--phone", "Отправить через LOVI Studio") + archive_lines() + viewer_lines()
+    for where in ("*", "Directory"):  # передать можно любой файл и целую папку
+        lines += entry(f"Software\\Classes\\{where}\\shell\\LOVI.Phone", "--phone", "LOVI Drop")
+    return lines + archive_lines() + viewer_lines()

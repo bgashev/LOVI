@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPaint
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
 from .brushview import Canvas
@@ -18,13 +19,14 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .genfill import GenFill
+from .home import Ask, Folder, Row
+from .llm.swarm import Swarm
 from .parts import ActButton, font
 from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
 from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
-from .spark import SparkCard, SparkWindow
-from .toolparts import (draw_name, beta, blend, Card, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (draw_name, beta, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .voiceparts import Track
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
@@ -63,7 +65,8 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
-WORDS = {"webcam": "веб камера вебка микрофон телефон webcam zoom obs",
+WORDS = {"bridge": "мост дроп телефон передать отправить файлы айфон airdrop qr",
+         "webcam": "веб камера вебка микрофон телефон webcam zoom obs",
          "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
@@ -93,11 +96,13 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # витрина: ключ, название, подсказка, значок, что внутри. Конвертер и компрессор
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
-    ("video", "Видео", "Редактор, формат, вес", "video", ("editor", "video", "record", "webcam", "voice", "convert", "compress")),
-    ("audio", "Аудио", "Разбор, обрезка, голос", "audio", ("viewplayer", "analysis", "dictate", "metro", "tuner", "notes", "audio", "voice", "webcam", "convert", "compress")),
-    ("photo", "Фото", "Редактор, фон, формат", "photo", ("photo", "vector", "viewcdr", "convert", "compress")),
-    ("pdf", "PDF", "Листы, порядок, вес", "split", ("viewpdf", "split", "join", "order", "compress")),
-    ("other", "Прочее", "ИИ, тачпад, диски, архивы", "qr", ("llm", "dictate", "loader", "touchpad", "webcam", "disk", "viewtorrent", "viewarchive", "qr", "record")))
+    ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
+    ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
+    ("photo", "Фото", "", "", ("photo", "cutout", "upscale", "vector", "viewphoto", "viewcdr", "convert", "compress")),
+    ("pdf", "PDF", "", "", ("viewpdf", "split", "join", "order", "compress")),
+    ("other", "Прочее", "", "", ("bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk")))
+# не инструменты, но лежат рядом с ними
+EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
 
 
@@ -2908,20 +2913,24 @@ class Toolbox(QWidget):
         self.setAccessibleName("Инструменты")
         self.setFocusPolicy(Qt.ClickFocus)
         self.cards = []
-        for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS)):
-            card = Card(key, name, note, self)
+        for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS), *EXTRA):
+            card = Row(key, name, note, self)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
-        self.tiles = []  # пять категорий; карточки инструментов открываются внутри них
-        for key, name, note, icon, inside in CATEGORIES:
-            tile = Card(icon, name, note, self)
-            tile.count = len(inside)
+        self.tiles = []  # пять папок; инструменты открываются внутри них
+        for key, name, _note, _icon, inside in CATEGORIES:
+            tile = Folder(key, name, len(inside), self)
             tile.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.tiles.append(tile)
+        self.crumbs = []
+        for key, name, *_ in CATEGORIES:
+            crumb = QPushButton(name, self)
+            crumb.key = key
+            crumb.setCursor(Qt.PointingHandCursor)
+            crumb.setFocusPolicy(Qt.TabFocus)
+            crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
+            self.crumbs.append(crumb)
         self.group = None  # открытая категория
-        self.spark = SparkCard(self)  # анонс будущего инструмента, шестая плитка
-        self.spark.clicked.connect(lambda _=False: self.open_spark())
-        self.spark_window = None
         self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
                                   self.pick_pin)
         self.pin_drop = None
@@ -2930,13 +2939,16 @@ class Toolbox(QWidget):
         self.up.setAccessibleName("Назад к категориям")
         self.up.setParent(self)
         self.up.hide()
-        self.search = QLineEdit(self)  # найти инструмент по названию или по делу
-        self.search.setPlaceholderText("Найти инструмент")
-        self.search.setAccessibleName("Найти инструмент")
+        self.ask = Ask(self, self.attach, self.speak, self.search_go)
+        self.search = self.ask.input  # то же поле ищет инструмент
         self.search.setClearButtonEnabled(True)
-        self.search.setFocusPolicy(Qt.ClickFocus)
         self.search.textChanged.connect(self.searched)
         self.search.returnPressed.connect(self.search_go)
+        self.sphere = Swarm(lambda: "hear" if self.search.text() else "idle", zoom=.55)
+        self.sphere.setParent(self)
+        self.resume = QPushButton("Продолжить разговор  →", self)
+        self.resume.setCursor(Qt.PointingHandCursor)
+        self.resume.clicked.connect(lambda _=False: self.open("llm", start=True))
         self.picking = None  # пока выбирают нижние три: список ключей по местам
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
@@ -2980,9 +2992,41 @@ class Toolbox(QWidget):
         self.update()
 
     def search_go(self):
-        if self.query() and self.found():
-            self.press_card(self.found()[0].key)
-            self.search.clear()
+        """Название инструмента открывает его, всё остальное уходит помощнику."""
+        text = self.search.text().strip()
+        words = self.query().split()
+        if words:
+            for card in self.found():
+                name = card.name.lower().replace("ё", "е")
+                if all(word in name for word in words):
+                    self.search.clear()
+                    return self.press_card(card.key)
+        self.to_chat(text)
+
+    def to_chat(self, text=""):
+        files, self.waiting = list(self.waiting), []
+        self.open("llm", start=True)
+        page = self.page
+        if files:
+            page.add(files)
+        if text:
+            page.input.setPlainText(text)
+            page.send()
+        return page
+
+    def attach(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Выбрать файлы")
+        if paths:
+            self.take(paths)
+
+    def speak(self):
+        self.to_chat().listen()
+
+    def talked(self):
+        """Есть начатый разговор, к которому можно вернуться."""
+        page = self.pages.get("llm")
+        chat = page.chat if page else appstore._read("llm_chat.json", {})
+        return bool(chat.get("messages"))
 
     def keyPressEvent(self, event):
         text = event.text()
@@ -3021,19 +3065,15 @@ class Toolbox(QWidget):
         if self.group:
             inside = next(c[4] for c in CATEGORIES if c[0] == self.group)
             return [by_key[k] for k in inside]
-        by_key = {card.key: card for card in self.cards}  # три раздела, что жили в капсуле снизу
-        return [*(by_key[k] for k in KEYS), *self.tiles, self.spark]
-
-    def open_spark(self):
-        if not self.spark_window:
-            self.spark_window = SparkWindow(self.host)
-        self.spark_window.open(QRect(self.mapTo(self.host, self.rect().topLeft()), self.size()))
+        return list(self.tiles)
 
     def press_card(self, key):
         if self.picking is not None:
             return self.pick_pin(key)
         if key in KEYS:
             self.host.open_target(key)
+        elif key == "bridge":
+            self.host.open_radar()
         elif key in ANNOUNCED:   # инструмент ещё в работе: открывать нечего
             self.say("«Нотный редактор» ещё в работе: скоро появится здесь")
         else:
@@ -3196,12 +3236,19 @@ class Toolbox(QWidget):
     def slide(self, item, far):
         animate(item, float(far), 0.0, 320, lambda v: item.move(int(v), 0))
 
+    def fits(self, paths):
+        """Что из файлов берёт открытый инструмент."""
+        if not self.page:
+            return []
+        if self.page.key in ("llm", "disk"):  # ИИ сам скажет, что не текст
+            return list(paths)
+        return [p for p in paths if suits(self.page.key, p)]
+
     def take(self, paths):
         """Файлы бросили в раздел или выбрали в окне."""
         paths = [p for p in paths if os.path.isfile(p)]
         if self.page:
-            fit = paths if self.page.key in ("llm", "disk") else \
-                [p for p in paths if suits(self.page.key, p)]  # ИИ сам скажет, что не текст
+            fit = self.fits(paths)
             if fit:
                 if not self.page.work.running or self.page.key == "llm":
                     self.page.add(fit)
@@ -3287,8 +3334,6 @@ class Toolbox(QWidget):
 
     def escape(self):
         """Esc внутри раздела: сначала закрывает кисть, потом сам инструмент."""
-        if self.spark_window and self.spark_window.isVisible():
-            return self.spark_window.leave()
         if not self.page and self.search.text():
             self.search.clear()
             return self.setFocus()
@@ -3318,48 +3363,68 @@ class Toolbox(QWidget):
     # --- вид ---
     def arrange(self):
         items = self.shown()
-        for card in (*self.cards, *self.tiles, self.spark):
+        for card in (*self.cards, *self.tiles):
             card.setVisible(card in items)
-        self.up.setVisible(bool(self.group or self.waiting) and not self.page
-                           and self.picking is None)
+        showcase = not self.page and self.picking is None
+        root = showcase and not (self.group or self.waiting or self.query())
+        inside = showcase and bool(self.group) and not (self.waiting or self.query())
+        self.up.setVisible(showcase and bool(self.group or self.waiting))
         self.up.setGeometry(SIDE, TOP + 8, 30, 30)
-        self.search.setVisible(not self.page and self.picking is None and not self.waiting)
         if self.picking is not None and not self.page:
             self.pin_sheet.open(self.rect())
             self.pin_sheet.raise_()
         else:
             self.pin_sheet.hide()
-        wide_search = 184 if self.width() >= 800 else 164
-        self.search.setGeometry(self.width() - SIDE - wide_search, 76, wide_search, 32)
-        self.search.setStyleSheet(
-            f"QLineEdit {{ background: {T['card']}; color: {T['fg']}; border: 1px solid "
-            f"{T['line']}; border-radius: 16px; padding: 0 10px; font-size: 12px; }}"
-            f"QLineEdit:focus {{ border-color: {T['ac']}; }}")
+        wide, high = self.width(), self.height()
+        self.ask.setVisible(showcase)
+        column = min(700, wide - 2 * SIDE)
+        self.ask.setGeometry((wide - column) // 2, high - 82, column, 60)
+        self.ask.paint_style()
+        top = self.root_top()
+        self.sphere.setVisible(root)
+        self.sphere.move((wide - self.sphere.width()) // 2, top)
+        self.resume.setVisible(root and self.talked())
+        self.resume.adjustSize()
+        self.resume.move((wide - self.resume.width()) // 2, high - 118)
+        self.resume.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; color: {T['mu']}; "
+            f"font-size: 12px; font-weight: 700; }} QPushButton:hover {{ color: {T['ac']}; }}")
+        x = (wide - sum(c.fontMetrics().horizontalAdvance(c.text()) + 26 for c in self.crumbs)) // 2
+        for crumb in self.crumbs:
+            crumb.setVisible(inside)
+            on = crumb.key == self.group
+            crumb.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; border-bottom: 2px solid "
+                f"{T['ac'] if on else 'transparent'}; color: {T['fg' if on else 'mu']}; "
+                "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
+            width = crumb.fontMetrics().horizontalAdvance(crumb.text()) + 6
+            crumb.setGeometry(x, TOP + 12, width, 28)
+            x += width + 20
         if not items:
             return
-        tiles = any(item in self.tiles for item in items)
-        wide_window = self.width() >= 690
-        across = 3 if tiles else min(4 if wide_window else 3, len(items))
-        if len(items) == 4 and not wide_window:
-            across = 2
-        lines = -(-len(items) // across)
-        wide = min((self.width() - 2 * SIDE - 16 * (across - 1)) / across, 270 if tiles else 232)
-        gap, row_gap = 16, 14
-        room = self.height() - 150 - BOTTOM - row_gap * (lines - 1)
-        high = min(max(room / lines, 108), 176)
-        top = 150 + max((room - lines * high) / 2, 0)
+        if root:
+            gap = 20 if wide >= 780 else 10
+            each = min(126, (wide - 2 * SIDE - gap * (len(items) - 1)) // len(items))
+            left = (wide - each * len(items) - gap * (len(items) - 1)) // 2
+            for i, card in enumerate(items):
+                card.setGeometry(left + i * (each + gap), top + 194, each, 170)
+                card.home = card.pos()
+            return
+        across = min(3, len(items))
+        each = min((wide - 2 * SIDE - 10 * (across - 1)) // across, 262)
         for i, card in enumerate(items):
             line = i // across
-            here = min(len(items) - line * across, across)  # неполный ряд по центру
-            left = (self.width() - here * wide - gap * (here - 1)) / 2
-            card.setGeometry(int(left + (i % across) * (wide + gap)),
-                             int(top + line * (high + row_gap)), int(wide), int(high))
+            here = min(len(items) - line * across, across) if len(items) < 3 else across
+            left = (wide - here * each - 10 * (here - 1)) // 2
+            card.setGeometry(left + (i % across) * (each + 10), 150 + line * 76, each, 66)
             card.home = card.pos()
+
+    def root_top(self):
+        """Верх блока «сфера — заголовок — папки», по центру между шапкой и полем."""
+        return TOP + max(0, (self.height() - TOP - 110 - 364) // 2)
 
     def hideEvent(self, event):
         self.land()
-        if self.spark_window:
-            self.spark_window.hide()
         self.pin_mode(False)
         super().hideEvent(event)
 
@@ -3389,20 +3454,22 @@ class Toolbox(QWidget):
                 p.drawRoundedRect(QRectF(left + (i % 3) * (wide + 16), 150 + (i // 3) * 134,
                                          wide, 118), 28, 28)
             return
-        p.setFont(heading(27))
+        if self.group and not (self.waiting or self.query()):
+            if self.message:
+                p.setFont(font(13, False))
+                p.setPen(QColor(T["ac"]))
+                p.drawText(QRectF(0, 112, self.width(), 22), Qt.AlignCenter, self.message)
+            return
+        root = not (self.waiting or self.query())
+        top = self.root_top() + 122 if root else 72
+        title = ("Что сделаем?" if root else "Что сделать с файлом?" if self.waiting
+                 else "Нашлось" if self.found() else "Спросим LOVI AI")
+        p.setFont(heading(26))
         p.setPen(QColor(T["fg"]))
-        title = next((c[1] for c in CATEGORIES if c[0] == self.group), "Инструменты")
-        if self.waiting:
-            title = "Инструменты"
-        mark = 58 if title == "Инструменты" else 0
-        wide = p.fontMetrics().horizontalAdvance(title)
-        left = (self.width() - wide - mark) / 2  # заголовок и пометка вместе по центру
-        p.drawText(QRectF(left, 72, wide + 4, 40), Qt.AlignLeft | Qt.AlignVCenter, title)
-        if mark:
-            beta(p, left + wide + 10, 93)
-        p.setFont(font(14, False))
+        p.drawText(QRectF(0, top, self.width(), 38), Qt.AlignCenter, title)
+        p.setFont(font(13, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
-        p.drawText(QRectF(0, 114, self.width(), 24), Qt.AlignCenter,
-                   self.message or ("Выбери, что нужно, или брось сюда файл" if not self.query()
-                                    else "Enter открывает первое" if self.found()
-                                    else "Ничего не нашлось — попробуй другое слово"))
+        hint = self.message
+        if not hint and self.query():
+            hint = "Enter открывает первое" if self.found() else "Нажми Enter, и он займётся"
+        p.drawText(QRectF(0, top + 40, self.width(), 22), Qt.AlignCenter, hint)

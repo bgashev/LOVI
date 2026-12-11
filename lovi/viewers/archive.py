@@ -1,14 +1,15 @@
 """LOVI Архив: заглянуть внутрь, распаковать, проверить и запаковать."""
 import math
 import os
+import shutil
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView,
+from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDrag, QKeySequence, QPainterPath, QPen, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QHeaderView,
                                QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QStackedWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -55,6 +56,30 @@ def children(found, folder):
         item[3] += entry.size
         item[4] += entry.packed or 0
     return sorted(inside.values(), key=lambda i: (not i[1], natural(i[0])))
+
+
+DRAG_LIMIT = 1024 ** 3  # больше гигабайта тащить мышью долго: окно бы «зависло»
+
+
+class Contents(QTreeWidget):
+    """Список архива: выбранное можно вытащить мышью на рабочий стол и в папки."""
+
+    def __init__(self, viewer):
+        super().__init__()
+        self.viewer = viewer
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
+
+    def startDrag(self, _):
+        paths = self.viewer.pull_chosen()
+        if not paths:
+            return
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(p) for p in paths])
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.setPixmap(pixmap_icon("file", T["ac"]).pixmap(32, 32))
+        drag.exec(Qt.CopyAction)
 
 
 class Tank(QWidget):
@@ -187,8 +212,10 @@ class Viewer(ViewerWindow):
         super().__init__(host)
         self.found, self.folder, self.password = [], "", ""
         self.stopper, self.thread, self.after = None, None, None
+        self.back_to = ""
         self.sources, self.last_move, self.auto = [], 0.0, False
         self.queue = []  # ждут «Распаковать здесь»
+        self.pulled = []  # временные папки с тем, что вытаскивали мышью
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
         self.root.addWidget(self.stack, 1)
@@ -253,7 +280,7 @@ class Viewer(ViewerWindow):
         self.search.textChanged.connect(self.fill)
         row.addWidget(self.search)
         box.addLayout(row)
-        self.tree = QTreeWidget()
+        self.tree = Contents(self)
         self.tree.setHeaderLabels(["Имя", "Размер", "Сжато", "Изменён"])
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -345,6 +372,7 @@ class Viewer(ViewerWindow):
         self.opened(path)
         self.stack.setCurrentWidget(self.browse_page)
         self.found, self.folder, self.password = [], "", password
+        self.back_to = ""  # папка, в которой остаться после перечитывания
         self.tree.clear()
         self.summary.set("Читаю архив…", None)
 
@@ -378,6 +406,7 @@ class Viewer(ViewerWindow):
             self.auto = False
             return self.summary.set(str(error).capitalize(), None)
         self.found = found
+        self.folder, self.back_to = self.back_to, ""
         files = [e for e in found if not e.folder]
         inside = sum(e.size for e in files)
         outside = os.path.getsize(path)
@@ -447,6 +476,53 @@ class Viewer(ViewerWindow):
 
     def chosen(self):
         return [self.raw_name(i.data(0, Qt.UserRole)[0]) for i in self.tree.selectedItems()]
+
+    def pull_chosen(self):
+        """Достать выделенное во временную папку перед перетаскиванием."""
+        names = self.chosen()
+        if not names or not self.path or self.busy():
+            return []
+        picked = arc._chosen(self.found, names)
+        if any(e.locked for e in picked) and not self.password:
+            self.password = self.ask_password("нужен пароль") or ""
+            if self.password:
+                self.say("Пароль принят: перетащи ещё раз")
+            return []
+        if sum(e.size for e in picked) > DRAG_LIMIT:
+            self.say("Это больше 1 ГБ: распакуй кнопкой «В папку…»")
+            return []
+        where = tempfile.mkdtemp(prefix="lovi-drag-")
+        self.pulled.append(where)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            return arc.pull(self.path, names, where, self.password)
+        except arc.ArcError as problem:
+            if isinstance(problem, arc.NeedPassword):
+                self.password = ""
+            self.say(str(problem).capitalize())
+        except OSError:
+            self.say("Не получилось достать из архива")
+        finally:
+            QApplication.restoreOverrideCursor()
+        return []
+
+    # --- добавление в открытый архив -------------------------------------------
+    def add_inside(self, paths):
+        if self.busy():
+            return self.say("Дождись, пока закончу")
+        if any(e.locked for e in self.found) and not self.password:
+            self.password = self.ask_password("нужен пароль") or ""
+            if not self.password:
+                return
+        path, folder, password = self.path, self.folder, self.password
+
+        def show(result):
+            self.load(result, password)
+            self.back_to = folder
+            self.say("Добавил в архив")
+
+        self.run("Добавляю в архив", lambda p, c: arc.append(
+            path, paths, folder, password, p, c), show)
 
     # --- распаковка ------------------------------------------------------------
     def extract(self, destination, names=None):
@@ -636,7 +712,12 @@ class Viewer(ViewerWindow):
             self.load(path)
 
     def dropEvent(self, event):
+        if event.source() is self.tree:  # своё же, вернули обратно
+            return event.ignore()
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths and self.path and self.stack.currentWidget() is self.browse_page:
+            event.acceptProposedAction()
+            return self.add_inside(paths)
         creating = self.stack.currentWidget() is self.create_page
         if len(paths) == 1 and os.path.isfile(paths[0]) and kind_of(paths[0]) == "archive" \
                 and not (creating and self.sources):
@@ -652,4 +733,7 @@ class Viewer(ViewerWindow):
         if self.busy():
             self.cancel()
             self.thread.join(5)
+        for where in self.pulled:
+            shutil.rmtree(where, ignore_errors=True)
+        self.pulled = []
         super().closeEvent(event)

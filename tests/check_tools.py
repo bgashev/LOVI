@@ -37,17 +37,16 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 4 + len(VIEWERS)
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS)
 
 def fits():
     items = tools.shown()
     assert items and all(c.isVisible() and c.geometry().bottom() <= w.height() - 70 for c in items)
 
 
-# на витрине сначала загрузчик, конвертер и компрессор: капсулы снизу больше нет
+# на главном экране пять папок: капсулы снизу нет
 root = tools.shown()
-assert len(tools.tiles) == 5 and root[3:] == [*tools.tiles, tools.spark], root
-assert [card.key for card in root[:3]] == ["loader", "convert", "compress"]
+assert len(tools.tiles) == 5 and root == [*tools.tiles], root
 assert not w.island.isVisible()
 fits()
 for tile in tools.tiles:
@@ -60,14 +59,14 @@ for tile in tools.tiles:
     assert tools.group is None and tools.shown() == root
 inside = {c.key for c in tools.cards}
 from lovi.toolbox import CATEGORIES
-assert inside == {k for c in CATEGORIES for k in c[4]}, "инструмент без категории"
+assert inside - {"llm"} == {k for c in CATEGORIES for k in c[4]}, "инструмент без категории"
 tools.tiles[1].click()
 wait(500)
 tools.open("voice")
 wait(400)
 w.escape()
 wait(700)
-assert tools.group == "audio" and len(tools.shown()) == 7  # назад в ту же категорию
+assert tools.group == "audio" and len(tools.shown()) == 11  # назад в ту же категорию
 tools.home()
 wait(700)
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:
