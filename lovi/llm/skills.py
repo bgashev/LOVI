@@ -837,6 +837,72 @@ LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна п�
 SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
 
 
+MAX_STEPS = 6
+PDF_OUT = ("pdf_join", "pdf_split", "pdf_pages", "pdf_rotate", "piano_notes")
+
+
+def _gives(key, args):
+    """Какие расширения может отдать шаг; None — неизвестно, считаем, что что угодно."""
+    if key == "download":
+        what = args.get("what", "video")
+        return {"audio": AUDIO, "photos": PHOTO, "cover": PHOTO}.get(what, VIDEO if what == "video" else None)
+    if key in ("convert", "sound") and args.get("format"):
+        return ("." + str(args["format"]).lower().lstrip("."),)
+    if key == "vectorize":
+        return (".svg", ".pdf")
+    if key in PDF_OUT:
+        return (".pdf", ".mid") if key == "piano_notes" else (".pdf",)
+    if key == "remove_voice":
+        return AUDIO
+    return None
+
+
+def tidy(steps, files=()):
+    """Привести цепочку в порядок до запуска: убрать повторы и лишнее, поставить скачивание первым,
+    упаковку последней, проверить, что у каждого шага будет что-то на входе.
+
+    Возвращает (шаги, пояснения): пояснения человеку, что поправлено или почему шаг убран."""
+    notes, out = [], []
+    for key, args in steps:
+        if out and out[-1] == (key, args):          # два раза подряд одно и то же
+            continue
+        out.append((key, args))
+    first = [s for s in out if s[0] == "download"][:1]    # скачивание всегда первое, и одно на цепочку
+    if first and out[0] is not first[0]:
+        notes.append("Скачивание поставил первым: без файла остальное не начать.")
+    last = [s for s in out if s[0] == "pack"][:1]
+    rest = [s for s in out if s[0] not in ("download", "pack")]
+    ordered = first + rest + last
+    if last and out[-1] is not last[0]:
+        notes.append("Упаковку поставил в конец: упаковывать надо готовое.")
+    have = tuple(files)
+    made, kept = None, []         # made: что, возможно, лежит на выходе предыдущих шагов
+    for key, args in ordered:
+        skill = SKILLS.get(key)
+        if skill is None:
+            kept.append((key, args))
+            continue
+        if skill.need_files and skill.accepts is not ANY:
+            fed = (made is None and any(skill.fits(p) for p in have)) or \
+                  (made is not None and (made is True or any(e in skill.accepts for e in made)))
+            if made is None and not have:
+                fed = False
+            if not fed and kept:
+                notes.append(f"Шаг «{skill.title.lower()}» убрал: ему нечего принять, после предыдущих шагов "
+                             "подходящего файла не будет.")
+                continue
+        kept.append((key, args))
+        if key in ("download", "convert", "sound", "vectorize", "remove_voice", *PDF_OUT):
+            gave = _gives(key, args)
+            made = True if gave is None else gave
+        elif key not in REPLACES and made is None:
+            made = None
+    if len(kept) > MAX_STEPS:
+        notes.append(f"В цепочке {len(kept)} шагов, оставил первые {MAX_STEPS}: остальное скажи отдельно.")
+        kept = kept[:MAX_STEPS]
+    return kept, notes
+
+
 def run_plan(steps, attached, earlier, context, progress, cancelled, made):
     """Шаги по порядку: результат каждого проверяется и идёт в следующий."""
     outputs, total = [], len(steps)

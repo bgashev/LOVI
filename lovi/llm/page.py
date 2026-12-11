@@ -2098,6 +2098,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if (key in skills.SKILLS or key == "open_tool")]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        steps, fixes = skills.tidy(steps, attached or earlier)
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]
@@ -2160,6 +2161,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["title"] = f"Открыл: {name}"
             self.task_end(made, "done")
             return self.open_place(args, attached or earlier)
+        made["notes"].extend(fixes)
+        if len(steps) > 1:
+            made["notes"].insert(0, "План: " + " → ".join(skills.SKILLS[key].title.lower() for key, _ in steps))
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
                    "notes": made["notes"], "analysis_home": self.notes_home()}
         self.task = {"made": made, "began": time.monotonic(), "phone": any(phone),
