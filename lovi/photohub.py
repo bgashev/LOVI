@@ -1,13 +1,12 @@
 """«LOVI Фото»: всё про одну картинку в одном месте — увеличить, убрать фон (дальше: расширить кадр,
 заливка). Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
 from . import toolbox
 from .toolbox import TOP
 from .voiceparts import Segments
 
-MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"))
+MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"), ("expand", "Расширить"))
 TITLE = "LOVI Фото"
 
 
