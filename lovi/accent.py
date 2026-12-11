@@ -3,12 +3,15 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QAbstractSlider
+from PySide6.QtWidgets import QAbstractSlider, QSizePolicy
 
 from .widgets import T, THEMES
 
 CORAL = 34  # родной цвет LOVI, берётся из темы без пересчёта
+MONO = 360  # «Монохром»: без цвета, графит на светлой теме и молочный на тёмной
 SNAP = 3
+MONO_TONES = {True: {"ac": "#2B2926", "ac2": "#4A4743", "on": "#FFFFFF"},
+              False: {"ac": "#ECE8E1", "ac2": "#FFFFFF", "on": "#161412"}}
 NAMES = ((12, "Малина"), (28, "Алый"), (45, "Коралл"), (70, "Апельсин"), (95, "Янтарь"),
          (115, "Лимон"), (135, "Лайм"), (162, "Трава"), (185, "Мята"), (210, "Бирюза"),
          (240, "Небо"), (270, "Василёк"), (295, "Ирис"), (320, "Слива"), (345, "Фуксия"),
@@ -17,11 +20,15 @@ NAMES = ((12, "Малина"), (28, "Алый"), (45, "Коралл"), (70, "А�
 
 def clean(value) -> int:
     """Оттенок из настроек; всё непонятное считается кораллом."""
-    return value % 360 if type(value) is int else CORAL
+    if type(value) is not int:
+        return CORAL
+    return MONO if value == MONO else value % 360
 
 
 def name(hue) -> str:
-    return next(title for edge, title in NAMES if hue < edge)
+    if hue == MONO:
+        return "Монохром"
+    return next(title for edge, title in NAMES if hue % 360 < edge)
 
 
 def _linear(light, chroma, hue):
@@ -49,6 +56,8 @@ def _hex(rgb):
 def palette(hue, light) -> dict:
     """Цвета ac, ac2 и on для темы."""
     hue = clean(hue)
+    if hue == MONO:
+        return dict(MONO_TONES[bool(light)])
     if hue == CORAL:
         base = THEMES["light" if light else "dark"]
         return {key: base[key] for key in ("ac", "ac2", "on")}
@@ -57,23 +66,31 @@ def palette(hue, light) -> dict:
     chroma = .21 if light else .19
     rgb = _linear(level, chroma, hue)
     shine = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]
-    white = light and 1.05 / (shine + .05) >= 2.7
+    dark = _linear(.18, .03, hue)
+    deep = .2126 * dark[0] + .7152 * dark[1] + .0722 * dark[2]
+    # текст на акценте: белый или тёмный — какой контрастнее (мелкие подписи вроде «Studio»)
+    white = 1.05 / (shine + .05) >= (shine + .05) / (deep + .05)
     return {"ac": _hex(rgb), "ac2": _hex(_linear(level + .05, chroma, hue)),
-            "on": "#FFFFFF" if white else _hex(_linear(.18, .03, hue))}
+            "on": "#FFFFFF" if white else _hex(dark)}
 
 
 class HueSlider(QAbstractSlider):
-    """Полоса всех оттенков с круглой ручкой. Двойной щелчок возвращает коралл."""
-    KNOB = 34
+    """Ползунок «Стекло» всех оттенков: тонкая радуга в капсуле и матовая линза.
+    Двойной щелчок возвращает коралл; «Монохром» включается кружком под ползунком."""
+    LENS, HIGH = 46, 34
     picked = Signal(int)
 
     def __init__(self, hue, width=336):
         super().__init__()
+        hue = clean(hue)
+        self.mono = hue == MONO
         self.setRange(0, 359)
         self.setSingleStep(5)
         self.setPageStep(30)
-        self.setValue(clean(hue))
-        self.setFixedSize(width, self.KNOB + 8)
+        self.setValue(CORAL if self.mono else hue)
+        self.setMinimumWidth(min(width, 200))
+        self.setFixedHeight(self.HIGH)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Цвет акцента")
@@ -82,15 +99,35 @@ class HueSlider(QAbstractSlider):
         self.tones = {}
         self.valueChanged.connect(self._changed)
 
+    def set_mono(self):
+        """Без цвета: ручка остаётся на месте, программа становится серо-белой."""
+        self.mono = True
+        self.update()
+        self.picked.emit(MONO)
+
+    def colour(self):
+        self.mono = False
+        self.update()
+        self.picked.emit(self.value())
+
     def _changed(self, value):
+        self.mono = False
         self.update()
         self.picked.emit(value)
 
     def _at(self, event):
-        span = self.width() - self.KNOB - 8
-        share = (event.position().x() - 4 - self.KNOB / 2) / span
+        span = self.width() - self.LENS - 6
+        share = (event.position().x() - 3 - self.LENS / 2) / span
         value = round(max(0.0, min(1.0, share)) * 359)
-        self.setValue(CORAL if abs(value - CORAL) <= SNAP else value)
+        value = CORAL if abs(value - CORAL) <= SNAP else value
+        if value == self.value() and self.mono:   # щелчок по месту ручки тоже возвращает цвет
+            self.colour()
+        self.setValue(value)
+
+    def keyPressEvent(self, event):
+        if self.mono and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End):
+            self.colour()
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -107,6 +144,8 @@ class HueSlider(QAbstractSlider):
         self.update()
 
     def mouseDoubleClickEvent(self, _):
+        if self.value() == CORAL:
+            self.colour()
         self.setValue(CORAL)
 
     def focusInEvent(self, event):
@@ -114,28 +153,31 @@ class HueSlider(QAbstractSlider):
         super().focusInEvent(event)
 
     def paintEvent(self, _):
+        from .showcase import glass_lens   # поздно: showcase сам тянет виджеты
+        from .voiceparts import cool
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         light = QColor(T["bg"]).lightness() > 127
         if light not in self.tones:
             self.tones[light] = [palette(min(359, i * 15), light)["ac"] for i in range(25)]
-        bar = QRectF(4, 4, self.width() - 8, self.KNOB)
-        half = self.KNOB / 2
-        fill = QLinearGradient(bar.left() + half, 0, bar.right() - half, 0)
+        track = QRectF(self.rect())
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() and self.keyed else Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(track.adjusted(.5, .5, -.5, -.5), self.HIGH / 2, self.HIGH / 2)
+        line = QRectF(17, self.HIGH / 2 - 2, self.width() - 34, 4)
+        fill = QLinearGradient(line.left(), 0, line.right(), 0)
         for i, tone in enumerate(self.tones[light]):
             fill.setColorAt(i / 24, QColor(tone))
         p.setPen(Qt.NoPen)
+        p.setOpacity(.35 if self.mono else 1.0)
         p.setBrush(fill)
-        p.drawRoundedRect(bar, half, half)
-        center = QPointF(bar.left() + half + (bar.width() - self.KNOB) * self.value() / 359,
-                         bar.center().y())
-        radius = half + (3 if self.isSliderDown() else 0)
-        p.setBrush(QColor(0, 0, 0, 60))
-        p.drawEllipse(center + QPointF(0, 2), radius + 1, radius + 1)
-        p.setBrush(QColor(palette(self.value(), light)["ac"]))
-        p.setPen(QPen(QColor("#FFFFFF"), 4))
-        p.drawEllipse(center, radius - 2, radius - 2)
-        if self.hasFocus() and self.keyed:
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(T["fg"]), 1.5))
-            p.drawEllipse(center, radius + 2.5, radius + 2.5)
+        p.drawRoundedRect(line, 2, 2)
+        p.setOpacity(1.0)
+        x = 3 + (self.width() - self.LENS - 6) * self.value() / 359
+        lens = QRectF(x, 3, self.LENS, self.HIGH - 6)
+        if self.isSliderDown():
+            lens.adjust(-2, -1, 2, 1)
+        glass_lens(p, lens, lens.height() / 2)
+        p.setPen(QPen(QColor(T["card"]), 2))
+        p.setBrush(QColor(T["mu"] if self.mono else palette(self.value(), light)["ac"]))
+        p.drawEllipse(lens.center(), 5, 5)

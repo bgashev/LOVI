@@ -3567,22 +3567,29 @@ class Window(QWidget):
     def build_drop_settings(self, page):
         """Точка LOVI Drop поверх системы: где она и чем вызывается."""
         able = dropspot.supported()
+        tone = prefs.kit.TONES["drop"]
+        where = prefs.Card("dot", "Где ждать файлы", "Нажми на точку на экране", tone)
         place = dropspot.PlacePicker(dropspot.option(self.settings, "drop_place"))
         place.picked.connect(lambda key: self.set_drop("drop_place", key))
-        page.addWidget(prefs.Row("dot", "Где ждать файлы", "Нажми на точку на экране", place, top=False))
-        for key, icon, name, under in (
+        where.add(place, Qt.AlignHCenter)
+        where.gap(10)
+        page.addWidget(where)
+        call = prefs.Card("spark", "Как вызывать", "Точка просыпается сама, когда нужна", tone)
+        for n, (key, icon, name, under) in enumerate((
                 ("drop_drag", "file", "Тащить файлы к точке", "Потянул файлы к краю — выросла карточка"),
                 ("drop_hover", "link", "Выделить и навести",
                  f"Выделил в {'Finder' if MAC else 'Проводнике'} и подержал мышь у точки"),
-                ("drop_quiet", "shot", "Молчать в полноэкранном", "Не мешать видео, играм и презентациям")):
-            switch = prefs.SwitchRow(icon, name, under, able and dropspot.option(self.settings, key))
+                ("drop_quiet", "shot", "Молчать в полноэкранном", "Не мешать видео, играм и презентациям"))):
+            switch = prefs.SwitchRow(icon, name, under, able and dropspot.option(self.settings, key),
+                                     top=n > 0)
             switch.setEnabled(able)
             switch.toggled.connect(lambda on, key=key: self.set_drop(key, on))
-            page.addWidget(switch)
+            call.add(switch)
         delay = voiceparts.Segments([("0.3", "0,3 с"), ("0.5", "0,5 с"), ("1.0", "1 с")],
                                     dropspot.option(self.settings, "drop_delay"), 62, 34)
         delay.changed.connect(lambda value: self.set_drop("drop_delay", value))
-        page.addWidget(prefs.Row("load", "Задержка при наведении", None, delay))
+        call.add(prefs.Row("load", "Задержка при наведении", None, delay))
+        page.addWidget(call)
 
     def set_drop(self, key, value):
         self.set_option(key, value)
@@ -3613,65 +3620,82 @@ class Window(QWidget):
         page.addWidget(self.id_page)
 
         page = sheet.add_page("Тема")
+        tone = prefs.kit.TONES["theme"]
+        card = prefs.Card("moon", "Тема", "Светлая, тёмная или как в системе", tone)
         self.theme_pick = prefs.ThemeTiles(self.settings["theme"])
         self.theme_pick.changed.connect(self.set_theme)
-        page.addWidget(self.theme_pick)
-        page.addSpacing(14)
+        card.add(self.theme_pick)
+        card.gap(10)
+        page.addWidget(card)
         hue = accent.clean(self.settings.get("hue"))
-        self.hue_name = label(accent.name(hue), "accent")
+        card = prefs.Card("drop", "Цвет программы", accent.name(hue), tone)
+        self.hue_name = card.note   # подпись карточки: название цвета
         self.hue_slider = accent.HueSlider(hue, 250)
         self.hue_slider.picked.connect(self.hue_picked)
-        page.addWidget(prefs.Row("drop", "Цвет", self.hue_name, self.hue_slider))
+        card.add(self.hue_slider)
+        card.gap(10)
+        card.add(prefs.Presets(self.hue_slider), Qt.AlignLeft)
+        card.gap(12)
+        page.addWidget(card)
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
         self.hue_timer.setInterval(16)
         self.hue_timer.timeout.connect(self.apply_hue)
         if not MAC:
+            card = prefs.Card("file", "Значки файлов",
+                              "«Программа» и «Система» меняются вместе с темой", tone)
             self.icon_row = IconRow(self.icon_tone)
-            page.addWidget(prefs.Row("file", "Значки файлов",
-                                     "«Программа» и «Система» меняются вместе с темой"))
-            page.addWidget(self.icon_row)
-            page.addSpacing(8)
-            self.icon_pick = Segmented([("dark", "Тёмные"), ("light", "Светлые"),
-                                        ("app", "Программа"), ("system", "Система")],
-                                       self.settings["file_icons"], 92, 34, True)
+            card.add(self.icon_row)
+            card.gap(10)
+            self.icon_pick = voiceparts.Segments([("dark", "Тёмные"), ("light", "Светлые"),
+                                                  ("app", "Программа"), ("system", "Система")],
+                                                 self.settings["file_icons"], 92, 34)
             self.icon_pick.changed.connect(self.set_file_icons)
-            page.addLayout(row(self.icon_pick))
+            card.add(self.icon_pick, Qt.AlignLeft)
+            card.gap(12)
+            page.addWidget(card)
 
         page = sheet.add_page("Папка")
-        page.addWidget(label("Папка загрузок", "muted"))
-        page.addSpacing(4)
+        tone = prefs.kit.TONES["folder"]
+        card = prefs.Card("folder", "Загрузки", "Папка, куда ложится всё скачанное", tone)
         self.folder_label = Elided(self.settings["folder"], "bigPath")
-        page.addWidget(self.folder_label)
-        page.addSpacing(12)
-        page.addLayout(row(button("Выбрать папку…", "go", self.choose_folder),
-                           button("Открыть", "soft", self.open_folder)))
+        card.add(self.folder_label)
+        card.gap(12)
+        card.add_layout(row(button("Выбрать папку…", "go", self.choose_folder),
+                            button("Открыть", "soft", self.open_folder)))
         self.folder_note = label("Сюда складываются загрузки.", "muted")
-        page.addSpacing(6)
-        page.addWidget(self.folder_note)
-        page.addSpacing(12)
+        card.gap(6)
+        card.add(self.folder_note)
+        card.gap(12)
+        page.addWidget(card)
+        card = prefs.Card("box", "Модели", "Где лежат нейросети", tone)
         self.llm_path = prefs.PathRow(
             "box", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
             "При смене папки модели не переезжают",
             button("Сменить…", "soft", self.choose_llm_folder),
-            button("Открыть", "soft", lambda: self.reveal_folder(self.llm_path.path.full)))
-        page.addWidget(self.llm_path)
+            button("Открыть", "soft", lambda: self.reveal_folder(self.llm_path.path.full)), top=False)
+        card.add(self.llm_path)
         tool_models = store.data_dir() / "models"
-        page.addWidget(prefs.PathRow(
+        card.add(prefs.PathRow(
             "tool", "Модели инструментов", str(tool_models), "Фон, звук, апскейл",
             button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
+        page.addWidget(card)
+        card = prefs.Card("disk", "Диск", None, tone, header=False)
         self.disk_label = label("", "muted")
-        page.addWidget(prefs.Row("disk", "Свободно на диске", None, self.disk_label))
+        card.add(prefs.Row("disk", "Свободно на диске", None, self.disk_label, top=False))
+        page.addWidget(card)
 
         self.build_drop_settings(sheet.add_page("LOVI Drop"))
 
         page = sheet.add_page("Трей")
+        tone = prefs.kit.TONES["tray"]
+        clock = prefs.Card("clock", "У часов", "LOVI живёт в трее и ловит ссылки и скриншоты", tone)
         self.tray_switch = prefs.SwitchRow(
             "tray", "Отображать в трее", "Крестик прячет окно, выход через значок у часов",
             bool(self.settings.get("clip")), top=False)
         self.tray_switch.toggled.connect(self.set_catch)
-        page.addWidget(self.tray_switch)
+        clock.add(self.tray_switch)
         self.link_switch = prefs.SwitchRow(
             "link", "Ловить ссылки", "Скопировал ссылку: LOVI предложит скачать",
             bool(self.settings.get("links", True)))
@@ -3682,7 +3706,7 @@ class Window(QWidget):
         self.shot_switch.toggled.connect(self.set_shots)
         for switch in (self.link_switch, self.shot_switch):
             switch.setEnabled(bool(self.settings.get("clip")))
-            page.addWidget(switch)
+            clock.add(switch)
         able = clip.can_autostart()
         self.auto_switch = prefs.SwitchRow(
             "power", f"Запускать вместе с {'macOS' if MAC else 'Windows'}",
@@ -3691,12 +3715,17 @@ class Window(QWidget):
             able and bool(self.settings.get("autostart")))
         self.auto_switch.setEnabled(able)
         self.auto_switch.toggled.connect(self.set_autostart)
-        page.addWidget(self.auto_switch)
+        clock.add(self.auto_switch)
+        page.addWidget(clock)
+        card = prefs.Card("tray", "Значок в трее", "Каким LOVI видно у часов", tone)
         self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"), compact=True)
         self.tray_pick.picked.connect(self.set_tray_icon)
-        page.addWidget(prefs.Row("dot", "Значок в трее", None, self.tray_pick))
+        card.add(self.tray_pick, Qt.AlignLeft)
         self.clip_note = label("", "muted")
-        page.addWidget(self.clip_note)
+        card.gap(8)
+        card.add(self.clip_note)
+        card.gap(10)
+        page.addWidget(card)
 
         page = sheet.add_page("AI Модели")
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
@@ -3708,11 +3737,12 @@ class Window(QWidget):
         self.app_card = VersionCard(__version__)
         self.app_card.clicked.connect(lambda _=False: self.app_button())
         page.addWidget(self.app_card, 0, Qt.AlignLeft)
-        page.addSpacing(10)
+        tone = prefs.kit.TONES["system"]
+        work = prefs.Card("system", "Как работает", "Загрузчики, самолечение и видеокарта", tone)
         self.update_btn = button("Обновить", "soft", self.start_update)
         self.update_label = label(versions(), "muted")
         self.update_label.setWordWrap(True)
-        page.addWidget(prefs.Row("load", "Загрузчики", self.update_label, self.update_btn))
+        work.add(prefs.Row("load", "Загрузчики", self.update_label, self.update_btn, top=False))
         self.heal_switch = prefs.SwitchRow("heart", "Самолечение", "Чинит сама",
                                            bool(self.settings.get("heal")))
         self.heal_switch.toggled.connect(self.set_heal)
@@ -3726,10 +3756,13 @@ class Window(QWidget):
                                             stats_note(stats.enabled()), stats.enabled())
         self.stats_switch.toggled.connect(self.set_stats)
         for switch in (self.heal_switch, self.gpu_switch, self.stats_switch):
-            page.addWidget(switch)
-        page.addWidget(prefs.Row("file", "Оферта и конфиденциальность", "И правила использования",
-                                 button("Открыть", "soft", lambda: legal.LegalSheet(self.sheet)),
-                                 top=False))
+            work.add(switch)
+        page.addWidget(work)
+        card = prefs.Card("doc", "Документы", None, tone, header=False)
+        card.add(prefs.Row("file", "Оферта и конфиденциальность", "И правила использования",
+                           button("Открыть", "soft", lambda: legal.LegalSheet(self.sheet)),
+                           top=False))
+        page.addWidget(card)
 
         sheet.set_status("Тема", lambda: {"light": "Светлая", "dark": "Тёмная",
                                           "system": "Авто"}.get(self.settings["theme"], ""))

@@ -1,11 +1,12 @@
 """Кирпичики настроек: значки, строки с тонкой чертой, тумблер и плитки темы."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
-from .. import clip
+from .. import clip, voiceparts
 from ..parts import font
+from ..showcase import glass_lens
 from ..widgets import T, Elided
 
 
@@ -67,21 +68,70 @@ ICONS = {
     "brain": _path((((12, 3), (14, 10), (21, 12), (14, 14), (12, 21), (10, 14), (3, 12), (10, 10),
                      (12, 3)),)),
     "stats": _path((((5, 20), (5, 12)), ((12, 20), (12, 5)), ((19, 20), (19, 14)))),
+    "moon": _path((((19, 14.5), (16, 15.6), (12.5, 15), (9.6, 12.8), (8.4, 9.4), (8.9, 6.2),
+                    (9.5, 5), (6.5, 6.6), (4.6, 9.6), (4.5, 13.4), (6.2, 16.8), (9.4, 19),
+                    (13.2, 19.4), (16.6, 17.8), (19, 14.5)),)),
+    "clock": _path((((12, 8), (12, 12), (15, 14)),), ((12, 12, 8),)),
+    "spark": _path((((12, 3), (13.8, 8.2), (19, 10), (13.8, 11.8), (12, 17), (10.2, 11.8), (5, 10),
+                     (10.2, 8.2), (12, 3)),)),
+    "doc": _path((((10, 8), (14, 8)), ((10, 12), (14, 12)), ((10, 16), (12, 16))), (),
+                 ((6.5, 3, 11, 18, 2.5),)),
 }
 
 
 def draw_icon(p, key, x, y, side=18, colour="mu"):
+    """colour — имя цвета темы или сам цвет."""
+    ink_ = QColor(T[colour]) if colour in T else QColor(colour)
     p.save()
     p.translate(x, y)
     p.scale(side / 24, side / 24)
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(T[colour]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setPen(QPen(ink_, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPath(ICONS[key])
     if key == "theme":
         half = QPainterPath()
         half.moveTo(12, 4)
         half.arcTo(QRectF(4, 4, 16, 16), 90, -180)
-        p.fillPath(half, QColor(T[colour]))
+        p.fillPath(half, ink_)
+    p.restore()
+
+
+def _badge_sign(p, name, rect, colour):
+    draw_icon(p, name.partition(":")[2], rect.x(), rect.y(), rect.width(), colour)
+
+
+for _key in ICONS:
+    voiceparts.EXTRA["pref:" + _key] = _badge_sign  # свои имена: значки инструментов не меняются
+
+# тон шара у бейджа раздела; None — цвет программы
+TONES = {"user": None, "theme": "#B26CE5", "folder": "#F6AA28", "drop": "#20BFDF",
+         "tray": "#5184EC", "box": "#7D67E9", "system": "#35B675"}
+
+
+def badge(key, tone=None):
+    """Иллюстрация 52×52 эталона: шар и матовое стекло с нашим значком."""
+    return voiceparts.badge("pref:" + key, tone)
+
+
+def tile(p, key, x, y, enabled=True):
+    """Значок строки: светлая плашка 32×32 со значком внутри."""
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(voiceparts.fill())
+    p.drawRoundedRect(QRectF(x, y, 32, 32), 10, 10)
+    draw_icon(p, key, x + 7.5, y + 7.5, 17, "mu" if enabled else "line")
+    p.restore()
+
+
+def glass_switch(p, rect, t, enabled=True, focus=False):
+    """Тумблер 48×28 эталона: подложка светлее плашки, ручка — матовая линза."""
+    p.save()
+    if not enabled:
+        p.setOpacity(.42)
+    p.setPen(QPen(QColor(T["fg"]), 1.5) if focus else Qt.NoPen)
+    p.setBrush(clip.blend(voiceparts.fill().name(), T["ac"], min(max(t, 0.0), 1.0)))
+    p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+    glass_lens(p, QRectF(rect.x() + 3 + (rect.width() - 28) * t, rect.y() + 3, 22, 22), 11)
     p.restore()
 
 
@@ -95,15 +145,17 @@ class Hair(QWidget):
 
 
 class Icon(QWidget):
+    """Значок строки на своей светлой плашке."""
+
     def __init__(self, key):
         super().__init__()
         self.key = key
-        self.setFixedSize(18, 18)
+        self.setFixedSize(32, 32)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        draw_icon(p, self.key, 0, 0)
+        tile(p, self.key, 0, 0, self.isEnabled())
 
 
 def title(text):
@@ -125,10 +177,10 @@ class Row(QWidget):
     def __init__(self, icon, name, under=None, *controls, top=True):
         super().__init__()
         self.top = top
-        self.setMinimumHeight(68)
+        self.setMinimumHeight(58)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 10, 0, 10)
-        row.setSpacing(14)
+        row.setContentsMargins(0, 9, 0, 9)
+        row.setSpacing(12)
         row.addWidget(Icon(icon), 0, Qt.AlignVCenter)
         words = QVBoxLayout()
         words.setSpacing(2)
@@ -152,7 +204,7 @@ class Row(QWidget):
 class PathRow(Row):
     """Строка с настоящим путём на диске."""
 
-    def __init__(self, icon, name, path, under, *controls):
+    def __init__(self, icon, name, path, under, *controls, top=True):
         self.path = Elided(path, "mpath")
         words = QWidget()
         box = QVBoxLayout(words)
@@ -160,7 +212,7 @@ class PathRow(Row):
         box.setSpacing(1)
         box.addWidget(self.path)
         box.addWidget(note(under))
-        super().__init__(icon, name, words, *controls)
+        super().__init__(icon, name, words, *controls, top=top)
 
 
 class SwitchRow(clip.Toggle):
@@ -169,39 +221,43 @@ class SwitchRow(clip.Toggle):
     def __init__(self, icon, name, under, on=False, top=True):
         super().__init__(name, under, on, width=100)
         self.icon_key, self.top = icon, top
-        self.setMinimumSize(300, 68)
-        self.setMaximumSize(16777215, 68)
+        self.setMinimumSize(300, 60)
+        self.setMaximumSize(16777215, 60)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def slide(self, on):
+        """Ручка-линза едет с лёгким перелётом, как во всех инструментах."""
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:
+                pass
+        self.anim = clip.animate(self, self.t, 1.0 if on else 0.0, 380, self.step,
+                                 clip.QEasingCurve.OutBack)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         if self.top:
             p.fillRect(0, 0, self.width(), 1, line())
+        tile(p, self.icon_key, 0, 14, self.isEnabled())
         if not self.isEnabled():
-            p.setOpacity(.4)
-        draw_icon(p, self.icon_key, 0, 25)
-        room = self.width() - 32 - 64
+            p.setOpacity(.42)
+        room = self.width() - 44 - 64
         p.setPen(QColor(T["fg"]))
         p.setFont(font(14))
-        p.drawText(QPointF(32, 31), self.text())
+        p.drawText(QPointF(44, 27), QFontMetricsF(p.font()).elidedText(self.text(), Qt.ElideRight, room))
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
-        p.drawText(QPointF(32, 50),
+        p.drawText(QPointF(44, 45),
                    QFontMetricsF(p.font()).elidedText(self.note, Qt.ElideRight, room))
-        track = QRectF(self.width() - 44, 21.5, 42, 25)
-        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(clip.blend(T["soft"], T["ac"], self.t))
-        p.drawRoundedRect(track, 12.5, 12.5)
-        p.setPen(Qt.NoPen)
-        wide = 19 + 7 * (1 - abs(2 * self.t - 1))  # в пути шарик вытянут
-        p.setBrush(QColor("#ffffff"))
-        p.drawRoundedRect(QRectF(track.x() + 3 + (36 - wide) * self.t, track.y() + 3, wide, 19),
-                          9.5, 9.5)
+        p.setOpacity(1)
+        glass_switch(p, QRectF(self.width() - 50, 16, 48, 28), self.t, self.isEnabled(), self.hasFocus())
 
 
 class _Tile(QAbstractButton):
-    NAMES = {"light": ("#fffdf9", "#1d1b18"), "dark": ("#1b1816", "#f4f0e9")}
+    """Мини-окно темы: фон, колонка, строки и тумблер в цвете программы."""
+    LOOK = {"light": ("#F5F1EA", "#E6E7E7"), "dark": ("#161412", "#2D2C2B")}
 
     def __init__(self, key, name):
         super().__init__()
@@ -211,37 +267,58 @@ class _Tile(QAbstractButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setFixedHeight(112)
-        self.setMinimumWidth(110)
+        self.setFixedSize(124, 104)
         self.setAttribute(Qt.WA_Hover)
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        box = QRectF(2, 2, self.width() - 4, 84)
-        if self.key in self.NAMES:
-            back, mark = self.NAMES[self.key]
-            fill = QColor(back)
-        else:
-            fill = QLinearGradient(box.topLeft(), box.bottomRight())
-            for at, colour in ((.499, "#fffdf9"), (.5, "#1b1816")):
-                fill.setColorAt(at, QColor(colour))
-            mark = "#8a837a"
-        p.setPen(QPen(QColor(T["ac"]), 2) if self.isChecked() else
-                 QPen(ink("fg", .3 if self.underMouse() or self.hasFocus() else .1), 1))
-        p.setBrush(fill)
-        p.drawRoundedRect(box, 14, 14)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        lift = -2 if self.underMouse() else 0
+        box = QRectF(6, 6 + lift, 112, 72)
+        if self.isChecked():   # тонкий контур вполсилы акента и мягкий ореол
+            halo = QColor(T["ac"])
+            halo.setAlphaF(.1)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawRoundedRect(box.adjusted(-5, -5, 5, 5), 19, 19)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 14, 14)
+        p.save()
+        p.setClipPath(shape)
+        back, group = self.LOOK.get(self.key, self.LOOK["light"])
+        p.fillRect(box, QColor(back))
+        if self.key not in self.LOOK:   # «Авто»: косой срез на тёмную половину
+            night = QPainterPath()
+            night.moveTo(box.left() + box.width() * .6, box.top())
+            night.lineTo(box.right(), box.top())
+            night.lineTo(box.right(), box.bottom())
+            night.lineTo(box.left() + box.width() * .4, box.bottom())
+            night.closeSubpath()
+            p.fillPath(night, QColor(self.LOOK["dark"][0]))
         p.setPen(Qt.NoPen)
-        shade = QColor(mark)
-        shade.setAlphaF(.45)
-        p.setBrush(shade)
-        p.drawRoundedRect(QRectF(14, 15, box.width() * .38, 6), 3, 3)
+        p.setBrush(QColor(group))
+        p.drawRoundedRect(QRectF(box.x() + 8, box.y() + 8, 26, 56), 7, 7)
+        p.drawRoundedRect(QRectF(box.x() + 42, box.y() + 12, 44, 7), 3.5, 3.5)
+        if self.key not in self.LOOK:
+            p.setBrush(QColor(self.LOOK["dark"][1]))
+        p.drawRoundedRect(QRectF(box.x() + 42, box.y() + 24, 30, 7), 3.5, 3.5)
         p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(QRectF(box.right() - 29, box.bottom() - 29, 18, 18))
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(12))
-        p.drawText(QRectF(2, 94, self.width() - 4, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.text())
+        if self.key in self.LOOK:
+            p.drawRoundedRect(QRectF(box.x() + 42, box.bottom() - 24, 26, 14), 7, 7)
+        else:
+            p.drawEllipse(QRectF(box.right() - 24, box.bottom() - 24, 14, 14))
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        if self.isChecked():
+            p.setPen(voiceparts.pick())
+        elif self.hasFocus():
+            p.setPen(QPen(QColor(T["fg"]), 1.5))
+        else:
+            p.setPen(QPen(line(), 1))
+        p.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5), 13.5, 13.5)
+        p.setPen(QColor(T["fg" if self.isChecked() else "mu"]))
+        p.setFont(font(13, False))
+        p.drawText(QRectF(0, 84, self.width(), 18), Qt.AlignCenter, self.text())
 
 
 class ThemeTiles(QWidget):
@@ -251,16 +328,17 @@ class ThemeTiles(QWidget):
     def __init__(self, current):
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
+        row.setContentsMargins(0, 2, 0, 8)
+        row.setSpacing(6)
         self.tiles = {}
-        for key, name in (("light", "Светлая"), ("dark", "Тёмная"),
-                          ("system", "Авто, как в системе")):
-            tile = _Tile(key, name)
-            tile.setChecked(key == current)
-            tile.clicked.connect(lambda _=False, k=key: self.pick(k))
-            self.tiles[key] = tile
-            row.addWidget(tile, 1)
+        for key, name in (("light", "Светлая"), ("dark", "Тёмная"), ("system", "Авто")):
+            item = _Tile(key, name)
+            item.setChecked(key == current)
+            item.setToolTip("Как в системе" if key == "system" else "")
+            item.clicked.connect(lambda _=False, k=key: self.pick(k))
+            self.tiles[key] = item
+            row.addWidget(item)
+        row.addStretch()
         self.current = current
 
     def select(self, key):
@@ -278,3 +356,131 @@ class ThemeTiles(QWidget):
     def pick_point(self):
         tile = self.tiles[self.current]
         return tile.mapTo(self, tile.rect().center())
+
+
+class Card(QFrame):
+    """Блок раздела по эталону: плашка с кромкой, бейдж, название и подпись, ниже содержимое."""
+
+    def __init__(self, glyph, name, under="", tone=None, header=True):
+        super().__init__()
+        self.glyph, self.tone, self.header = glyph, tone, header
+        self.setMaximumWidth(660)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(18, 14, 18, 8)
+        box.setSpacing(0)
+        if header:
+            top = QHBoxLayout()
+            top.setContentsMargins(55, 0, 0, 4)   # место под бейдж 43×43
+            words = QVBoxLayout()
+            words.setSpacing(1)
+            self.title = QLabel(name)
+            self.title.setObjectName("cardTitle")
+            self.note = note(under)
+            words.addWidget(self.title)
+            words.addWidget(self.note)
+            self.note.setVisible(bool(under))
+            top.addLayout(words, 1)
+            top.setSizeConstraint(QHBoxLayout.SetMinimumSize)
+            holder = QWidget()
+            holder.setMinimumHeight(47)
+            holder.setLayout(top)
+            box.addWidget(holder)
+        self.body = box
+
+    def set_note(self, text):
+        self.note.setText(text)
+        self.note.setVisible(bool(text))
+
+    def add(self, widget, align=None):
+        if align is None:
+            self.body.addWidget(widget)
+        else:
+            self.body.addWidget(widget, 0, align)
+        return widget
+
+    def add_layout(self, layout):
+        self.body.addLayout(layout)
+
+    def gap(self, size):
+        self.body.addSpacing(size)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        voiceparts.flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
+        if self.header:
+            p.drawImage(QRectF(15, 12, 43, 43), badge(self.glyph, self.tone))
+
+
+class Presets(QWidget):
+    """Шесть готовых цветов под ползунком: кружки на светлой плашке."""
+    HUES = (34, 95, 162, 210, 270, 320, 360)   # коралл … слива и «Монохром» последним
+
+    def __init__(self, slider):
+        super().__init__()
+        self.slider = slider
+        self.setFixedSize(len(self.HUES) * 34, 32)
+        self.setToolTip("Коралл, янтарь, трава, бирюза, василёк, слива и монохром")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.hover = -1
+        slider.picked.connect(lambda _: self.update())
+
+    def at(self, x):
+        index = int(x // 34)
+        return index if 0 <= index < len(self.HUES) else -1
+
+    def mouseMoveEvent(self, event):
+        index = self.at(event.position().x())
+        if index != self.hover:
+            self.hover = index
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
+
+    def mousePressEvent(self, event):
+        index = self.at(event.position().x())
+        if index < 0:
+            return
+        hue = self.HUES[index]
+        if hue == 360:
+            self.slider.set_mono()
+        elif hue == self.slider.value() and self.slider.mono:
+            self.slider.colour()
+        else:
+            self.slider.setValue(hue)
+        self.update()
+
+    def paintEvent(self, _):
+        from ..accent import palette
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        light = QColor(T["bg"]).lightness() > 127
+        now = 360 if self.slider.mono else self.slider.value()
+        for i, hue in enumerate(self.HUES):
+            cell = QRectF(i * 34 + 1, 1, 30, 30)
+            if i == self.hover or hue == now:
+                p.setPen(Qt.NoPen)
+                p.setBrush(voiceparts.fill())
+                p.drawRoundedRect(cell, 15, 15)
+            centre = cell.center()
+            if hue == 360:   # монохром: кружок наполовину графит, наполовину молочный
+                p.setPen(QPen(line(), 1))
+                p.setBrush(QColor("#ECE8E1"))
+                p.drawEllipse(centre, 7, 7)
+                half = QPainterPath()
+                half.moveTo(centre)
+                half.arcTo(QRectF(centre.x() - 7, centre.y() - 7, 14, 14), 90, 180)
+                half.closeSubpath()
+                p.fillPath(half, QColor("#2B2926"))
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(palette(hue, light)["ac"]))
+                p.drawEllipse(centre, 7, 7)
+            if hue == now:
+                p.setPen(voiceparts.pick())
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(centre, 10.5, 10.5)
