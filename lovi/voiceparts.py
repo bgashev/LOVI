@@ -112,17 +112,19 @@ def badge(glyph, tone=None):
 
 class Pill(Cap):
     """Тихая общая подложка: мягкая капсула без тени."""
+    tone = staticmethod(lambda: fill())  # на голом фоне страницы подложке нужен цвет темнее
 
     def paintEvent(self, _):
         p = painter(self)
         rect = QRectF(self.rect()).adjusted(8, 8, -8, -8)
         p.setPen(Qt.NoPen)
-        p.setBrush(fill())
+        p.setBrush(self.tone())
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
 
 
 class Segments(GlassSegmented):
     """Переключатель-капсула: полностью круглые края и линза «Стекло»."""
+    tone = staticmethod(lambda: fill())
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -132,7 +134,7 @@ class Segments(GlassSegmented):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(fill())
+        p.setBrush(self.tone())
         p.drawRoundedRect(QRectF(self.rect()), self.high / 2, self.high / 2)
         glass_lens(p, QRectF(self.pos_ * self.cell + 4, 4, self.cell - 8, self.high - 8),
                    (self.high - 8) / 2)

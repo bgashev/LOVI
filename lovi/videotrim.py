@@ -14,6 +14,12 @@ from .voiceparts import Empty, Icons, Segments, capsule, fill, flat
 from .widgets import T
 
 
+def on_page(item):
+    """Группа лежит прямо на фоне страницы: подложка темнее, чтобы её было видно."""
+    item.tone = lambda: QColor(T["soft"])
+    return item
+
+
 class Strip(Timeline):
     """Дорожка из кадров: выбранный кусок лежит на матовой линзе, ручки как у «Обрезать звук»."""
     paint_handle = Wave.paint_handle
@@ -104,7 +110,7 @@ class VideoTrim(toolbox.VideoTrim):
                             lambda end=end, step=step: self.nudge(end, step))
                 item.setAutoRepeat(True)
                 pair.append(item)
-            self.times[end] = capsule(self, pair[0], field, pair[1])
+            self.times[end] = on_page(capsule(self, pair[0], field, pair[1]))
             field.show()
             self.times[end].fit()
         self.mode.hide()
@@ -112,6 +118,7 @@ class VideoTrim(toolbox.VideoTrim):
         self.mode = Segments((("fast", "Без потерь"), ("exact", "Точно по кадру")), "exact",
                              150, 40, True)
         self.mode.setParent(self)
+        on_page(self.mode)
         self.mode.setToolTip("Без потерь быстрее, но начало может сдвинуться к опорному кадру")
         iconize(self.mode, ("bolt", "aim"))
         self.mode.changed.connect(lambda _: (self.fresh(), self.update()))
@@ -129,6 +136,7 @@ class VideoTrim(toolbox.VideoTrim):
                            ("pick", "folder", "Выбрать папку")),
                           box.host.settings.get("tool_dest", "near"))
         self.dest.setParent(self)
+        on_page(self.dest)
         self.dest_tip()
         self.dest.changed.connect(self.dest_changed)
         self.cards = []
