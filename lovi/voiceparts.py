@@ -56,6 +56,9 @@ def flat(p, rect, radius):
 _badges = {}
 
 
+EXTRA = {}  # значки, которые рисует другой модуль: имя → функция(p, имя, rect, цвет)
+
+
 def badge(glyph, tone=None):
     """Маленькая иллюстрация 52×52: шар и матовое стекло со значком (рисуется вдвое крупнее)."""
     tone = tone or T["ac"]
@@ -100,7 +103,8 @@ def badge(glyph, tone=None):
     p.setPen(QPen(QColor(255, 255, 255, 45 if dark else 230), 1))
     p.setBrush(Qt.NoBrush)
     p.drawPath(pane)
-    sign(p, glyph, QRectF(spot.center().x() - 10, spot.center().y() - 10, 20, 20), T["fg"])
+    (EXTRA.get(glyph) or sign)(p, glyph, QRectF(spot.center().x() - 10, spot.center().y() - 10, 20, 20),
+                               T["fg"])
     p.end()
     _badges[key] = image
     return image

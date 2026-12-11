@@ -30,6 +30,8 @@ from .toolparts import (draw_name, beta, blend, Compare, Dial, DropZone, Grid, P
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .depth import IconButton
 from .voiceparts import Empty, Icons, Segments, Track, capsule
+from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Layer, Menu, Note, Onward as GlassOnward,
+                          Option, Slide, Soft, Stage, Tools, Where)
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
@@ -1116,42 +1118,78 @@ class Studio(Page):
 
 
 class Cutout(Studio):
+    """«Удалить фон»: фото на плашке с линзой «до и после», справа слои «Объект» и «Фон»."""
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
+    WIDE = 320        # колонка «Слои»
+    ONWARD = (("photo", "photo", "Фоторедактор"), ("convert", "conv", "Конвертер"),
+              ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · LOVI Drop"))
+    PLACES = (("near", "image", "Рядом с фото"), ("lovi", "folder", "В папку LOVI"),
+              ("pick", "plus", "Выбрать папку…"))
 
     def __init__(self, box):
         super().__init__(box)
         self.paths, self.index = [], 0
-        self.masks = {}  # исходник → маска нейросети: с ней фон и края меняются сразу
+        self.masks = {}    # исходник → маска нейросети: с ней фон и края меняются сразу
         self.small = None  # (исходник, уменьшенная картинка)
-        self.view = Compare(self)
-        self.prev = iconic(button("", "round", lambda: self.show_at(self.index - 1)), "left")
-        self.next = iconic(button("", "round", lambda: self.show_at(self.index + 1)), "right")
-        for item, name in ((self.prev, "Предыдущее фото"), (self.next, "Следующее фото")):
-            item.setParent(self)
-            item.setAccessibleName(name)
-        self.backs = Swatches(self)
+        self.thumbs, self.cutouts = {}, {}  # миниатюры для ленты и для карточки «Объект»
+        self.zone.hide()
+        self.zone = Drop(self.key, self.empty, self)
+        self.zone.clicked.connect(lambda _=False: self.browse())
+        self.another.hide()
+        add = IconButton("plus", "Другие фото", 32)
+        add.clicked.connect(lambda _=False: self.clear())
+        self.another = capsule(self, add)
+        self.dest.hide()  # выбор папки теперь в капсуле над кнопкой, сам переключатель служит памятью
+        self.where = Where(self)
+        self.where.show_key(self.dest.key())
+        self.where.clicked.connect(self.open_places)
+        self.places = Menu(self.PLACES, self)
+        self.places.picked.connect(self.dest.select)
+        self.go_btn.hide()
+        self.go_btn.deleteLater()
+        self.go_btn = Go()
+        self.go_btn.setParent(self)
+        self.go_btn.clicked.connect(lambda _=False: self.press())
+        # плашка с фото и стекло поверх
+        self.view = Stage(self)
+        self.view.touched.connect(self.hide_menus)
+        self.tools = Tools(self.view)
+        self.tools.layers.connect(self.toggle_layers)
+        self.tools.hold.connect(self.view.hold)
+        self.onward_btn = GlassOnward(self.view)
+        self.onward_btn.clicked.connect(self.open_onward)
+        self.film = Film(self.view)
+        self.film.picked.connect(self.pick_photo)
+        self.menu = Menu(self.ONWARD, self.view)
+        self.menu.picked.connect(self.onward)
+        # слои
+        self.obj = Layer("Объект", self)
+        self.obj.thumb = self.paint_object
+        self.obj.opened.connect(lambda: self.open_layer(self.obj))
+        self.bg = Layer("Фон", self)
+        self.bg.thumb = self.paint_back
+        self.bg.opened.connect(lambda: self.open_layer(self.bg))
+        self.obj.set_open(True, False)
+        self.edge = Slide("edge", "Край", -4, 4, 0)
+        self.edge.setToolTip("Минус поджимает край и убирает кайму, плюс расширяет")
+        self.soft = Slide("soft", "Мягкость", -5, 5, 0)
+        self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
+        for slide in (self.edge, self.soft):
+            slide.setParent(self.obj)
+            slide.changed.connect(lambda _: self.relook())
+        self.clean = Option("halo", "Без каймы", "Убирает цвет старого фона", self.obj)
+        self.clean.setToolTip("Убирает с края цвет старого фона")
+        self.clean.switch.setChecked(True)
+        self.clean.switch.toggled.connect(self.toggle_clean)
+        self.cleaning = True
+        self.backs = Backs(self.bg)
         self.backs.changed.connect(
             lambda _: self.relook(self.backs.KEYS[self.backs.index] == "color"))
         self.backs.asked.connect(self.ask)
-        self.edge = Dial("Край", -4, 4, self, 0, INNER)
-        self.edge.setToolTip("Минус поджимает край и убирает кайму, плюс расширяет")
-        self.soft = Dial("Мягкость", -5, 5, self, 0, INNER)
-        self.soft.setToolTip("Минус делает край жёстче, плюс мягче")
-        for dial in (self.edge, self.soft):
-            dial.changed.connect(lambda _: self.relook())
-        self.clean = button("Без каймы", "chipon", self.toggle_clean)
-        self.clean.setParent(self)
-        self.clean.setFixedSize(INNER, 32)
-        self.clean.setToolTip("Убирает с края цвет старого фона")
-        self.cleaning = True
         self.palette_ = Palette(self)
         self.palette_.picked.connect(self.color_picked)
         self.build_brush()
-        self.dest.set_cell(INNER // 3)
-        self.next_btn = iconic(button("Дальше", "acc", self.open_onward), "arrowr", end=True)
-        self.next_btn.setParent(self)
-        self.build_onward(("photo", "convert", "compress", "phone"))
         self.later = QTimer(self)  # пока тянут ползунок, не пересчитываем на каждый пиксель
         self.later.setSingleShot(True)
         self.later.timeout.connect(lambda: self.show_at(self.index))
@@ -1166,31 +1204,32 @@ class Cutout(Studio):
         self.clickers = {}  # исходник → разобранная картинка для ИИ-кисти
         self.thinking = ""  # что сейчас делает ИИ-кисть
         self.canvas = Canvas(self)
+        self.canvas.RADIUS = 16
         self.canvas.edited.connect(self.brushed)
         self.canvas.clicked.connect(self.ai_click)
-        self.brush_btn = button("Кисть", "acc", self.open_brush)
-        self.brush_btn.setParent(self)
-        self.brush_btn.setFixedSize(INNER, 40)
+        self.brush_btn = Soft("brush", "Подправить кистью", self.obj)
         self.brush_btn.setToolTip("Подправить вручную: стереть или вернуть")
-        self.kind = Segmented((("plain", "Простая"), ("smart", "Умная"), ("ai", "ИИ")), "smart",
-                              INNER // 3, 32, True)
+        self.brush_btn.clicked.connect(lambda _=False: self.open_brush())
+        self.kind = Choice((("plain", "dot", "Простая"), ("smart", "magnet", "Умная"), ("ai", "spark", "ИИ")),
+                           "smart", 98)
         self.kind.changed.connect(lambda _: self.tune_brush())
-        self.action_ = Segmented((("erase", "Стереть"), ("keep", "Вернуть")), "erase", INNER // 2, 32, True)
+        self.action_ = Choice((("erase", "eraser", "Стереть"), ("keep", "restore", "Вернуть")), "erase", 147)
         self.action_.changed.connect(lambda _: self.tune_brush())
-        self.thick = Dial("Размер", 1, 100, self, 35, INNER)
-        self.feather = Dial("Мягкость", 0, 10, self, 3, INNER)
-        self.grip = Dial("Захват", 1, 10, self, 5, INNER)
-        for item in (self.kind, self.action_):
-            item.setParent(self)
-        for dial in (self.thick, self.feather, self.grip):
-            dial.changed.connect(lambda _: self.apply_brush())
         self.action_.setToolTip("Клавиша X")
-        self.undo_btn = button("↶  Отменить", "soft", self.canvas.undo)
-        self.wipe_btn = button("Сбросить кисть", "soft", self.canvas.clear)
-        for item in (self.undo_btn, self.wipe_btn):
-            item.setParent(self)
-            item.setFixedSize(INNER, 32)
+        self.thick = Slide("dot", "Размер", 1, 100, 35)
+        self.feather = Slide("soft", "Мягкость", 0, 10, 3)
+        self.grip = Slide("magnet", "Захват", 1, 10, 5)
+        for item in (self.kind, self.action_, self.thick, self.feather, self.grip):
+            item.setParent(self.obj)
+        for slide in (self.thick, self.feather, self.grip):
+            slide.changed.connect(lambda _: self.apply_brush())
+        self.undo_btn = Soft("undo", "Отменить", self.obj)
         self.undo_btn.setToolTip("Ctrl+Z")
+        self.undo_btn.clicked.connect(lambda _=False: self.canvas.undo())
+        self.wipe_btn = Soft("reset", "Сбросить", self.obj)
+        self.wipe_btn.setToolTip("Убрать все правки кистью")
+        self.wipe_btn.clicked.connect(lambda _=False: self.canvas.clear())
+        self.hint_note = Note(self.obj)
         for keys, slot in ((QKeySequence.Undo, self.canvas.undo),
                            (QKeySequence("["), lambda: self.thick.set(self.thick.value - 5)),
                            (QKeySequence("]"), lambda: self.thick.set(self.thick.value + 5)),
@@ -1236,8 +1275,11 @@ class Cutout(Studio):
         except Exception as problem:
             self.box.say(str(problem).capitalize())
             return
+        self.view.collapse()
         self.brushing, self.shot = True, image
         self.palette_.hide()
+        self.hide_menus()
+        self.open_layer(self.obj, True)
         self.refresh()
         self.canvas.setFocus()
         if self.kind.key() == "ai":
@@ -1292,7 +1334,7 @@ class Cutout(Studio):
     def on_thought(self, visit, text):
         if visit == self.visit:
             self.thinking = text
-            self.update()
+            self.hint_note.set_text(self.hint())
 
     def on_clicker(self, visit, path, clicker, error):
         if visit != self.visit:
@@ -1320,100 +1362,213 @@ class Cutout(Studio):
             self.canvas.refresh(box)
             self.brushed()
 
-    def parts(self):
-        many = [self.prev, self.next] if len(self.paths) > 1 else []
-        for item in (self.prev, self.next):
-            item.setVisible(False)
-        return [self.view, *many]
-
-    def controls(self):
-        if self.brushing:
-            return self.brush_parts()
-        return [self.backs, self.edge, self.soft, self.clean]
+    # --- что видно ---
+    def ready_here(self):
+        return bool(self.paths) and self.paths[self.index] in self.masks
 
     def refresh(self):
-        # чужой набор прячем, а нужный не трогаем: спрятанный ползунок отпустил бы мышь
-        wanted = self.controls()
-        for item in (self.backs, self.edge, self.soft, self.clean, self.kind, self.action_,
-                     self.thick, self.feather, self.grip):
-            if item not in wanted:
-                item.setVisible(False)
         super().refresh()
-        for item in (self.edge, self.soft, self.clean):
-            item.setEnabled(bool(self.masks) and not self.work.running)
-        if not self.loaded():
-            self.palette_.hide()
-        on = self.brushing
-        self.canvas.setVisible(on)
-        for item in (self.undo_btn, self.wipe_btn):
+        has, on, running = self.loaded(), self.brushing, self.work.running
+        here = self.ready_here()
+        self.dest.hide()
+        self.view.show()
+        self.zone.setVisible(not has)
+        self.zone.raise_()
+        self.go_btn.show()
+        self.where.setVisible(not on)
+        self.where.setEnabled(has and not running)
+        go = self.go_btn
+        go.glyph = None
+        if not has:
+            go.setEnabled(False)
+            go.set_state("ready", "Убрать фон")
+            go.glyph = "wand"
+        elif on:
+            go.setEnabled(True)
+            go.set_state("ready", "Готово")
+            go.setToolTip("Закончить с кистью")
+            go.glyph = "check"
+        elif not running and self.outputs:
+            go.set_state("done", "Сохранено")
+            go.setToolTip("Показать в папке")
+            go.glyph = "check"
+        elif not running and not self.error and not all(p in self.masks for p in self.paths):
+            go.glyph = "wand"
+        go.update()
+        for layer in (self.obj, self.bg):
+            layer.setEnabled(has)
+            layer.can_open = not on
+        for item in (self.edge, self.soft, self.clean, self.brush_btn):
+            item.setEnabled(here and not running)
+        self.backs.setEnabled(has and not running)
+        for item in (self.edge, self.soft, self.clean, self.brush_btn):
+            item.setVisible(not on)
+        wanted = self.brush_parts() if on else []
+        for item in (self.kind, self.action_, self.thick, self.feather, self.grip):
+            item.setVisible(item in wanted)
+        for item in (self.undo_btn, self.wipe_btn, self.hint_note):
             item.setVisible(on)
-        self.next_btn.setVisible(bool(self.outputs) and not on)
+        self.hint_note.set_text(self.hint())
+        self.canvas.setVisible(on)
+        if not has:
+            self.palette_.hide()
+        self.tools.setVisible(here and not on and not running)
+        self.onward_btn.setVisible(bool(self.outputs) and here and not on)
         if not self.outputs:
             self.menu.hide()
-        has = bool(self.paths) and self.paths[self.index] in self.masks
-        self.brush_btn.setIcon(brush_icon(T["on"]))
-        self.brush_btn.setIconSize(QSize(18, 18))
-        self.brush_btn.setVisible(self.loaded() and not on)
-        self.brush_btn.setEnabled(has and not self.work.running)
-        self.brush_btn.setIcon(brush_icon(T["on" if self.brush_btn.isEnabled() else "mu"]))
-        if on:
-            for item in (self.view, self.prev, self.next, self.dest, self.another):
-                item.hide()
-            self.go_btn.setEnabled(True)
-            self.go_btn.set_state("ready", "Готово")
+        self.film.setVisible(has and not on)
+        self.show_film()
+        self.write_notes()
         self.arrange()
 
-    def arrange(self):
-        super().arrange()  # пустое состояние и «назад» как у всех
+    def show_film(self):
+        done = [p in self.masks for p in self.paths] if self.work.running else []
+        self.film.show_list([self.thumbs.get(p) for p in self.paths], done, self.index)
+        self.place_glass()
+
+    def write_notes(self):
+        if self.brushing:
+            self.obj.note = "Кисть · " + {"plain": "простая", "smart": "умная", "ai": "ИИ"}[self.kind.key()]
+        elif self.ready_here():
+            sign = lambda v: f"{v:+d}" if v else "0"
+            self.obj.note = (f"Край {sign(int(self.edge.value))} · Мягкость {sign(int(self.soft.value))} · "
+                             + ("без каймы" if self.cleaning else "с каймой"))
+        else:
+            self.obj.note = "Появится после «Убрать фон»"
+        self.bg.note = BACK_NAMES[self.backs.index]
+        self.obj.update()
+        self.bg.update()
+
+    def open_layer(self, layer, force=False):
+        if self.brushing and not force:
+            return
+        other = self.bg if layer is self.obj else self.obj
+        other.set_open(False)
+        layer.set_open(True)
+        if layer is self.obj:
+            self.palette_.hide()
+        self.place_layers()
+
+    def paint_object(self, p, rect):
+        """Миниатюра «Объект»: предмет на шахматке."""
+        self.view.checker(p, rect)
+        pix = self.cutouts.get(self.paths[self.index]) if self.paths else None
+        if pix is None and self.paths:
+            pix = self.thumbs.get(self.paths[self.index])
+            p.setOpacity(.5)
+        if pix is not None:
+            k = max(rect.width() / pix.width(), rect.height() / pix.height())
+            w, h = pix.width() * k, pix.height() * k
+            p.drawPixmap(QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h), pix,
+                         QRectF(pix.rect()))
+        p.setOpacity(1)
+
+    def paint_back(self, p, rect):
+        """Миниатюра «Фон»: выбранный цвет, картинка или шахматка."""
+        back = self.back_layer(160)
+        if isinstance(back, QPixmap) and not back.isNull():
+            k = max(rect.width() / back.width(), rect.height() / back.height())
+            w, h = back.width() * k, back.height() * k
+            p.drawPixmap(QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h), back,
+                         QRectF(back.rect()))
+        elif isinstance(back, QColor):
+            p.fillRect(rect, back)
+        else:
+            self.view.checker(p, rect)
+
+    def back_layer(self, side=1100):
+        key = self.backs.KEYS[self.backs.index]
+        if key == "clear":
+            return None
+        if key == "image":
+            return pil_pixmap(self.backs.picture, side) if self.backs.picture else None
+        return QColor(self.backs.value())
+
+    # --- геометрия ---
+    def column(self):
+        return QRect(self.width() - SIDE - self.WIDE, TOP + 60, self.WIDE,
+                     self.height() - BOTTOM - TOP - 60)
+
+    def photo_area(self):
         side = self.column()
-        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
-        self.brush_btn.move(x, top + 16)
-        self.backs.move(x + (INNER - self.backs.width()) // 2, top + 82)
-        self.edge.move(x, top + 130)
-        self.soft.move(x, top + 168)
-        self.clean.move(x, top + 232)
-        self.another.setFixedSize(INNER, 32)
-        self.another.move(x, top + 272)
-        self.kind.move(x, top + 34)
-        self.action_.move(x, top + 74)
-        self.thick.move(x, top + 118)
-        self.feather.move(x, top + 156)
-        self.grip.move(x, top + 156)
-        self.undo_btn.move(x, top + 202)
-        self.wipe_btn.move(x, top + 240)
-        low = side.y() + side.height() - 16 - 52
-        self.go_btn.setFixedHeight(52)
-        self.go_btn.setGeometry(x, low, INNER, 52)
-        self.dest.move(x + (INNER - self.dest.width()) // 2, low - 44)
-        self.layout_body(self.photo_area())
-        self.next_btn.adjustSize()
-        self.next_btn.setFixedHeight(32)
-        area = self.photo_area()
-        self.next_btn.move(area.right() - 9 - self.next_btn.width(), area.top() + 10)
-        self.next_btn.raise_()
+        return QRect(SIDE, side.y(), side.x() - 14 - SIDE, side.height())
+
+    def arrange(self):
+        super().arrange()
+        if not hasattr(self, "obj"):
+            return
+        w = self.width()
+        self.another.move(w - SIDE - self.another.width() + 6, TOP + 23 - self.another.height() // 2)
+        side, area = self.column(), self.photo_area()
+        self.view.setGeometry(area)
+        self.zone.setGeometry(area.adjusted(14, 14, -14, -14))
+        self.canvas.setGeometry(area.adjusted(14, 14, -14, -14))
+        self.canvas.raise_()
+        low = side.bottom() + 1 - 52
+        self.go_btn.setGeometry(side.x(), low, self.WIDE, 52)
+        self.where.setGeometry(side.x(), low - 10 - 44, self.WIDE, 44)
+        self.fill_layers()
+        self.place_layers()
+        self.place_glass()
+
+    def fill_layers(self):
+        """Что лежит внутри карточек и сколько места оно занимает."""
+        x, top, wide = 2 + 11, Layer.RING + Layer.HEAD, self.WIDE - 22
+        y = top
+        if not self.brushing:
+            for slide in (self.edge, self.soft):
+                slide.setGeometry(x, y, wide, 56)
+                y += 64
+            self.clean.setGeometry(x, y, wide, 44)
+            y += 52
+            self.brush_btn.setGeometry(x, y, wide, 40)
+            y += 40
+        else:
+            for item in (self.kind, self.action_):
+                item.move(x, y)
+                y += 42
+            for slide in self.brush_parts()[2:]:
+                slide.setGeometry(x, y, wide, 56)
+                y += 64
+            half = (wide - 8) // 2
+            self.undo_btn.setGeometry(x, y, half, 40)
+            self.wipe_btn.setGeometry(x + half + 8, y, wide - half - 8, 40)
+            y += 48
+            need = self.hint_note.need(wide - 12)
+            self.hint_note.setGeometry(x + 6, y, wide - 12, need)
+            y += need
+        self.obj.body = y + 12 - top
+        self.backs.move(x + (wide - self.backs.width()) // 2, top)
+        self.bg.body = self.backs.height() + 12
+
+    def place_layers(self):
+        side = self.column()
+        y = side.y() + 17 + 10 - Layer.RING
+        for layer in (self.obj, self.bg):
+            layer.setGeometry(side.x() - Layer.RING, y, self.WIDE + 2 * Layer.RING, layer.outer())
+            y += layer.outer() - 2 * Layer.RING + 10
+        if self.palette_.isVisible():
+            self.palette_.move(side.x() - self.palette_.width() - 10, self.bg.y() + Layer.RING)
+            self.palette_.raise_()
+
+    def place_glass(self):
+        if not hasattr(self, "film"):
+            return
+        w, h, m = self.view.width(), self.view.height(), Glass.MARGIN
+        self.tools.place(w - 14 - (self.tools.width() - 2 * m), 14)
+        self.onward_btn.place(w - 14 - (self.onward_btn.width() - 2 * m), 60)
+        self.film.place((w - (self.film.width() - 2 * m)) / 2, h - 14 - 45)
+        for item in (self.tools, self.onward_btn, self.film):
+            item.raise_()
+        self.menu.raise_()
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if not self.loaded():
-            return
+        p = painter(self)
         side = self.column()
-        p = self.paint_column()
-        p.setFont(font(11))
+        p.setFont(font(11, False))
         p.setPen(QColor(T["mu"]))
-        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
-
-        def label(y, text):
-            p.drawText(QRectF(x + 2, y, INNER, 16), Qt.AlignLeft | Qt.AlignVCenter, text)
-
-        if self.brushing:
-            label(top + 12, "КИСТЬ")
-            p.setFont(font(11, False))
-            room = QRectF(x + 2, top + 282, INNER - 4, self.go_btn.y() - top - 290)
-            p.drawText(room, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.hint())
-        else:
-            label(top + 62, "ФОН")
-            label(top + 212, "КАЙМА")
-            label(self.dest.y() - 22, "КУДА СОХРАНИТЬ")
+        p.drawText(QRectF(side.x() + 4, side.y() + 2, 200, 15), Qt.AlignLeft | Qt.AlignVCenter, "СЛОИ")
 
     def hint(self):
         if self.thinking:
@@ -1423,6 +1578,46 @@ class Cutout(Studio):
         how = "Берёт похожий цвет" if self.kind.key() == "smart" else "Красит всё под собой"
         return f"{how}. Колесо: зум, правая кнопка: двигать."
 
+    # --- меню ---
+    def hide_menus(self):
+        self.menu.hide()
+        self.places.hide()
+
+    def open_onward(self):
+        right, bottom = self.onward_btn.corner()
+        self.places.hide()
+        self.menu.toggle(right, bottom + 8)
+
+    def open_places(self):
+        self.menu.hide()
+        self.places.toggle(self.where.geometry().right() + 1, self.where.y() - 8, True)
+
+    def dest_changed(self, key):
+        super().dest_changed(key)
+        if hasattr(self, "where"):
+            self.where.show_key(self.dest.key())
+
+    def mousePressEvent(self, event):
+        self.places.hide()
+        super().mousePressEvent(event)
+
+    def escape(self):
+        if self.places.isVisible():
+            self.places.hide()
+            return True
+        if super().escape():
+            return True
+        if self.palette_.isVisible():
+            self.palette_.hide()
+        elif self.view.exploding:
+            self.toggle_layers()
+        elif self.brushing:
+            self.close_brush()
+        else:
+            return False
+        return True
+
+    # --- работа ---
     def press(self):
         if self.brushing:
             self.close_brush()
@@ -1437,36 +1632,42 @@ class Cutout(Studio):
             return
         super().press()
 
-    def open_onward(self):
-        corner = self.next_btn.geometry()
-        self.menu.toggle(corner.right() + 1, corner.bottom() + 8)
-
-    def escape(self):
-        if super().escape():
-            return True
-        if self.palette_.isVisible():
-            self.palette_.hide()
-        elif self.brushing:
-            self.close_brush()
-        else:
-            return False
-        return True
-
     def add(self, paths):
         self.close_brush()
         if self.outputs:  # прошлая пачка готова: начинаем новую
             self.forget()
         fresh = [p for p in paths if p not in self.paths]
+        for path in fresh:
+            self.thumbs[path] = pil_pixmap(path, 120)
         first = not self.paths
         self.paths += fresh
         self.outputs, self.error = [], ""
         self.show_at(0 if first else self.index)
         self.refresh()
 
-    def toggle_clean(self):
-        self.cleaning = not self.cleaning
-        restyle(self.clean, "chipon" if self.cleaning else "chip")
+    def pick_photo(self, index):
+        if self.paths and not self.brushing:
+            self.show_at(index)
+            self.refresh()
+
+    def toggle_clean(self, on=None):
+        self.cleaning = self.clean.switch.isChecked() if on is None else on
         self.relook()
+
+    def toggle_layers(self):
+        """Разобрать на слои и собрать обратно."""
+        if not self.ready_here() or self.view.after is None:
+            return
+        if not self.view.exploding:
+            self.fill_stack()
+        self.tools.split.set_on(self.view.toggle_layers())
+
+    def fill_stack(self):
+        path = self.paths[self.index]
+        image = self.small[1]
+        self.view.cut_out = qpixmap(toolwork.compose(
+            image, self.masks[path], **{**self.look(), "back": "clear"}, edits=self.edits.get(path)))
+        self.view.back_fill = self.back_layer()
 
     def ask(self, what):
         if what == "color":
@@ -1474,7 +1675,8 @@ class Cutout(Studio):
                 self.palette_.hide()
                 return
             self.palette_.open(self.backs.custom)
-            self.arrange()
+            self.palette_.show()
+            self.place_layers()
             return
         self.palette_.hide()
         mask = " ".join("*" + e for e in PHOTO)
@@ -1485,14 +1687,15 @@ class Cutout(Studio):
             self.set_picture(path)
 
     def set_picture(self, path):
-        if pil_pixmap(path, 64).isNull():
+        pix = pil_pixmap(path, 64)
+        if pix.isNull():
             self.box.say("Не получается открыть эту картинку")
             return
-        self.backs.picture = path
+        self.backs.picture, self.backs.picture_pix = path, pix
         self.backs.choose(self.backs.KEYS.index("image"))
 
     def color_picked(self, color):
-        self.backs.custom = color
+        self.backs.custom, self.backs.tinted = color, True
         self.backs.choose(self.backs.KEYS.index("color"))
 
     def relook(self, keep_palette=False):
@@ -1500,52 +1703,76 @@ class Cutout(Studio):
         if not keep_palette:
             self.palette_.hide()
         self.fresh()
+        self.write_notes()
         self.later.start(40)
 
     def look(self):
-        return {"back": self.backs.value(), "edge": self.edge.value, "soft": self.soft.value,
+        return {"back": self.backs.value(), "edge": int(self.edge.value), "soft": int(self.soft.value),
                 "clean": self.cleaning}
 
     def show_at(self, index, reveal=False):
         if not self.paths:
             return
-        self.index = index % len(self.paths)
+        index %= len(self.paths)
+        moved = index != self.index
+        self.index = index
         path = self.paths[self.index]
         try:
             if not self.small or self.small[0] != path:
                 self.small = (path, toolwork.load_picture(path, self.SIDE_VIEW)[0])
             image = self.small[1]
-            after = None
+            after = subject = shape = None
             if path in self.masks:
                 after = qpixmap(toolwork.compose(image, self.masks[path], **self.look(),
                                                  edits=self.edits.get(path)))
+                if path not in self.cutouts:
+                    self.cutouts[path] = self.object_thumb(image, self.masks[path])
+            if after is not None and reveal:  # предмет: по нему идёт свет и пробегает блик
+                clear = toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
+                                         edits=self.edits.get(path))
+                subject, shape = qpixmap(clear), clear.getchannel("A")
         except Exception as problem:
             self.view.show_pair(None)
             self.box.say(str(problem).capitalize())
             return
-        subject = None
-        if after is not None and reveal:  # то, что останется на месте, пока крутятся плитки
-            subject = qpixmap(toolwork.compose(
-                image, self.masks[path], **{**self.look(), "back": "clear"},
-                edits=self.edits.get(path)))
-        self.view.show_pair(qpixmap(image), after, reveal, subject)
+        if self.view.exploding and not moved and after is not None and not reveal:
+            self.view.after = after
+            self.fill_stack()
+            self.view.update()
+        else:
+            self.view.collapse()
+            self.tools.split.set_on(False)
+            self.view.show_pair(qpixmap(image), after, reveal, subject, shape)
         self.view.think(self.work.running and after is None)
+        self.show_film()
+        self.write_notes()
         self.update()
+
+    @staticmethod
+    def object_thumb(image, mask):
+        from PIL import Image
+        small = image.convert("RGBA")
+        small.thumbnail((160, 160))
+        small.putalpha(mask.resize(small.size, Image.BILINEAR))
+        return qpixmap(small)
 
     def status(self):
         if not self.loaded():
-            return toolwork.unsupported() or (
-                "Считается на этом компьютере · нейросеть IS-Net (Apache 2.0)")
+            return toolwork.unsupported() or "Считается на этом компьютере · нейросеть IS-Net"
         name = os.path.basename(self.paths[self.index])
+        if self.work.running:
+            return "Убираю фон · " + name
+        if self.brushing:
+            return "Кисть · " + name
         count = f" · {self.index + 1} из {len(self.paths)}" if len(self.paths) > 1 else ""
         if not self.masks and not toolwork.model_ready():
             return f"{name}{count} · в первый раз скачаю нейросеть, 179 МБ"
         return name + count
 
     def action(self):
-        many = f" · фото: {len(self.paths)}" if len(self.paths) > 1 else ""
+        many = f" · {len(self.paths)} фото"
         if all(p in self.masks for p in self.paths):
-            return "Сохранить изменения" + many, True
+            return "Сохранить" + many, True
         return "Убрать фон" + many, True
 
     def job(self):
@@ -1556,6 +1783,7 @@ class Cutout(Studio):
         folders = [self.folder(p) for p in paths]
         masks, edits = self.masks, dict(self.edits)
         self.palette_.hide()
+        self.hide_menus()
 
         def work(progress, cancelled):
             word = "Сохраняю"
@@ -1582,9 +1810,13 @@ class Cutout(Studio):
         return work
 
     def on_progress(self, share, caption):
-        super().on_progress(share, caption)
-        if self.paths and self.paths[self.index] in self.masks and self.view.after is None:
+        if self.work.running:
+            word = "Убираю…" if caption == "Убираю фон" else caption
+            self.go_btn.run(share, caption=f"{word} {share * 100:.0f}%")
+        if self.ready_here() and self.view.after is None:
             self.show_at(self.index, True)
+        else:
+            self.show_film()
 
     def done(self):
         if self.paths[self.index] not in self.masks:
@@ -1593,29 +1825,25 @@ class Cutout(Studio):
             self.show_at(self.index, True)
 
     def lock(self, on):
-        for item in self.controls():
+        here = self.ready_here()
+        for item in (self.edge, self.soft, self.clean, self.brush_btn):
+            item.setEnabled(not on and here)
+        for item in (self.backs, self.where):
             item.setEnabled(not on)
-        self.brush_btn.setEnabled(not on and bool(self.paths)
-                                  and self.paths[self.index] in self.masks)
-        self.view.think(on and bool(self.paths) and self.paths[self.index] not in self.masks)
+        self.tools.setVisible(not on and here and not self.brushing)
+        self.view.think(on and bool(self.paths) and not here)
 
     def forget(self):
         self.close_brush()
         self.paths, self.index, self.masks, self.small = [], 0, {}, None
-        self.edits, self.clickers = {}, {}
+        self.edits, self.clickers, self.thumbs, self.cutouts = {}, {}, {}, {}
         self.palette_.hide()
+        self.hide_menus()
+        self.view.collapse()
         self.view.show_pair(None)
 
     def layout_body(self, area):
-        many = len(self.paths) > 1
-        inset = 42 if many else 0
-        self.view.setGeometry(area.adjusted(inset, 0, -inset, 0))
-        self.canvas.setGeometry(area)
-        middle = area.center().y() - 15
-        self.prev.setGeometry(area.left(), middle, 30, 30)
-        self.next.setGeometry(area.right() - 29, middle, 30, 30)
-        self.palette_.move(area.right() - self.palette_.width() - 4, area.top() + 40)
-        self.palette_.raise_()
+        pass
 
 
 _GLYPHS = {}
