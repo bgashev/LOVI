@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, metrocard, tunercard, speechask
+from . import ears, hear, metrocard, persona, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
@@ -660,8 +660,7 @@ class Message(QFrame):
         QTimer.singleShot(1400, self.copy_btn, back)
 
 
-SYSTEM = ("Ты LOVI AI, помощник внутри программы LOVI Studio и только по ней. "
-          "Отвечай коротко, по делу и на языке собеседника.")
+SYSTEM = persona.PERSONA
 
 
 class Generation(QObject):
