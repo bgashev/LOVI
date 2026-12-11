@@ -4431,6 +4431,9 @@ class Window(QWidget):
         self.spot.shutdown()
         self.radar.shutdown()
         self.tools.shutdown()
+        from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
+        if timer._shared:
+            timer._shared.shutdown()
         if self.editor:
             self.editor.shutdown()
         if self.tray:

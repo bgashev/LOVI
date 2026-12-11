@@ -17,7 +17,7 @@ GROUPS = (
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
     ("PDF", ("viewpdf", "viewcdr")),
-    ("Прочее", ("llm", "touchpad", "webcam", "disk", "viewarchive", "viewtorrent")),
+    ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
 )
 WIDE, HIGH = 660, 336
 GAP = 88          # от низа окна: капсула и воздух над ней
