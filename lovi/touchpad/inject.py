@@ -36,6 +36,10 @@ class Base:
     def allowed(self):
         return True
 
+    def ask(self):
+        """Попросить у системы нужное разрешение; True, если оно уже есть."""
+        return self.allowed()
+
     def move(self, dx, dy):
         self.rest[0] += dx
         self.rest[1] += dy
@@ -214,6 +218,36 @@ class Mac(Base):
     def allowed(self):
         self.ax.AXIsProcessTrusted.restype = ctypes.c_bool
         return bool(self.ax.AXIsProcessTrusted())
+
+    def ask(self):
+        """Без этого вызова LOVI не появляется в списке «Универсальный доступ» и включить нечего:
+        обычная проверка только читает состояние. Системное окно показывается один раз."""
+        if self.allowed():
+            return True
+        try:
+            ref, cf = ctypes.c_void_p, self.cf
+            key = ref.in_dll(self.ax, "kAXTrustedCheckOptionPrompt")
+            yes = ref.in_dll(cf, "kCFBooleanTrue")
+            cf.CFDictionaryCreate.restype = ref
+            cf.CFDictionaryCreate.argtypes = [ref, ctypes.POINTER(ref), ctypes.POINTER(ref),
+                                              ctypes.c_long, ref, ref]
+            options = cf.CFDictionaryCreate(
+                None, (ref * 1)(key.value), (ref * 1)(yes.value), 1,
+                ctypes.addressof(ctypes.c_char.in_dll(cf, "kCFTypeDictionaryKeyCallBacks")),
+                ctypes.addressof(ctypes.c_char.in_dll(cf, "kCFTypeDictionaryValueCallBacks")))
+            self.ax.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
+            self.ax.AXIsProcessTrustedWithOptions.argtypes = [ref]
+            ok = bool(self.ax.AXIsProcessTrustedWithOptions(options))
+            cf.CFRelease(options)
+            return ok
+        except (AttributeError, ValueError, OSError):
+            self.open_settings()
+            return False
+
+    def open_settings(self):
+        import subprocess
+        subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security"
+                          "?Privacy_Accessibility"])
 
     def _post(self, event):
         if event:

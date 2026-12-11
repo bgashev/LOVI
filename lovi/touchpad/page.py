@@ -4,16 +4,19 @@ import time
 
 from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation)
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QScrollArea, QToolTip, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .. import bridge, stats, store
-from ..editor.controls import Ticks
+from ..cutoutparts import Go
+from ..glide import Glide
+from ..shutterpage import Dock
 from ..parts import font
 from ..studio import FullPage, drop_menu
 from ..widgets import T, button
 from . import inject, server
+from .parts import SWITCH_TEXT, Caption, Plate
 
 IDLE = 45 * 60  # без дела дольше — выключаемся сами
 SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Скорость прокрутки", 3, 30))
@@ -125,6 +128,33 @@ class Phone(QWidget):
         p.end()
 
 
+class Chip(QWidget):
+    """Пилюля состояния над настройками."""
+
+    def __init__(self):
+        super().__init__()
+        self.text, self.warn = "", False
+        self.setFixedHeight(28)
+
+    def show_text(self, text, warn=True):
+        self.text, self.warn = text, warn
+        self.setFixedWidth(int(QFontMetricsF(font(10, True)).horizontalAdvance(text)) + 46)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
+        p.setBrush(QColor(T["ac"] if self.warn else T["ok"]))
+        p.drawEllipse(QPointF(15, 14), 4, 4)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(10, True))
+        p.drawText(QRectF(28, 0, self.width() - 34, 28), Qt.AlignVCenter, self.text)
+        p.end()
+
+
 class Switch(QAbstractButton):
     """Строка с переключателем-пилюлей."""
 
@@ -219,6 +249,7 @@ class TouchPadPage(FullPage):
         self.consent.hide()
         self.hub = None
         self.mouse = None
+        self.blocked = False
         self.problem = ""
         self.ips, self.ip = [], ""
         self.asked = None
@@ -255,11 +286,9 @@ class TouchPadPage(FullPage):
         row.addWidget(button("Разрешить", "go", lambda: self.answer(True)))
         self.address_btn = button("", "chip", self.pick_address)
         self.kick_btn = button("Отключить телефон", "soft", self.kick)
-        self.power = button("", "soft", self.toggle)
 
         left = QFrame()
         left.setObjectName("panel")
-        left.setFixedWidth(320)
         column = QVBoxLayout(left)
         column.setContentsMargins(20, 16, 20, 16)
         column.setSpacing(6)
@@ -267,83 +296,63 @@ class TouchPadPage(FullPage):
         column.addWidget(self.state)
         column.addWidget(self.hint)
         column.addWidget(self.ask_row)
-        column.addWidget(self.kick_btn)
-        column.addSpacing(6)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.address_btn)
-        bottom.addStretch()
-        bottom.addWidget(self.power)
-        column.addLayout(bottom)
-        pair.addWidget(left)
+        column.addWidget(self.kick_btn, 0, Qt.AlignHCenter)
+        column.addWidget(self.address_btn, 0, Qt.AlignHCenter)
+        pair.addWidget(left, 1)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("panel")
+        right.setFixedWidth(430)
         stack = QVBoxLayout(right)
-        stack.setContentsMargins(0, 0, 0, 0)
-        stack.setSpacing(12)
-
-        def card():
-            frame = QFrame()
-            frame.setObjectName("panel")
-            inner = QVBoxLayout(frame)
-            inner.setContentsMargins(20, 14, 20, 14)
-            inner.setSpacing(8)
-            stack.addWidget(frame)
-            return inner
+        stack.setContentsMargins(18, 12, 18, 14)
+        stack.setSpacing(3)
+        self.chip = Chip()
+        stack.addWidget(self.chip, 0, Qt.AlignHCenter)
+        self.note = self.label("")
+        self.note.setContentsMargins(12, 8, 12, 8)
+        stack.addWidget(self.note)
 
         self.sliders, self.switches = {}, {}
-        column = card()
-        column.setSpacing(14)
+        stack.addWidget(Caption("КУРСОР"))
         usual = server.clean_settings({})
-        for name, title, low, high in SLIDERS:  # те же «деления», что в видеоредакторе
-            slider = Ticks(title, low, high, round(self.settings[name] * 10),
+        for (name, title, low, high), glyph in zip(SLIDERS, ("t_speed", "t_scroll")):
+            slider = Glide(glyph, title, low, high, round(self.settings[name] * 10),
                            round(usual[name] * 10), lambda v: f"{round(v) / 10:g}×")
             slider.changed.connect(lambda v, name=name: self.set(name, round(v) / 10))
-            column.addWidget(slider)
+            stack.addWidget(slider)
             self.sliders[name] = slider
 
-        column = card()
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(22)
-        grid.setVerticalSpacing(2)
-        for i, (name, title) in enumerate(SWITCHES):
-            item = Switch(title)
+        stack.addWidget(Caption("ЖЕСТЫ"))
+        for name, _ in SWITCHES:
+            glyph, title, hint = SWITCH_TEXT[name]
+            item = Plate(glyph, title, hint)
             item.setChecked(self.settings[name])
             item.toggled.connect(lambda v, name=name: self.set(name, v))
-            grid.addWidget(item, i // 2, i % 2)
+            stack.addWidget(item)
             self.switches[name] = item
-        column.addLayout(grid)
 
-        column = card()
-        column.addWidget(Gestures())
-        column.addWidget(self.label("На телефоне есть ещё клавиатура с диктовкой, звук, плеер и "
-                                    "перелистывание слайдов."))
-
-        self.system_note = self.label(
+        system_note = self.label(
             "macOS спросит доступ: «Системные настройки → Конфиденциальность и безопасность → "
             "Универсальный доступ» — включи LOVI. После обновления LOVI это придётся повторить."
             if inject.MAC else
             "Окнами, запущенными от администратора, телефон управлять не сможет.")
-        stack.addWidget(self.system_note)
-        stack.addWidget(self.label(
-            "Только в своей сети: связь между телефоном и компьютером не шифруется."))
-        row = QHBoxLayout()
-        ways = button("Без Wi-Fi: по Bluetooth", "chip", lambda: QToolTip.showText(
-            QCursor.pos(), "<p>" + BLUETOOTH + "</p>", ways, ways.rect(), 15000))
-        ways.setToolTip("<p>" + BLUETOOTH + "</p>")
-        row.addWidget(ways)
+        stack.addStretch()
+
+        self.power = Go()
+        self.power.clicked.connect(self.toggle)
+        self.power.setToolTip(system_note.text())
+        self.dock = Dock(self, ("t_wifi", "Адрес в сети", self.pick_address),
+                         ("t_phone", "Как без Wi-Fi: по Bluetooth",
+                          lambda: QToolTip.showText(QCursor.pos(), BLUETOOTH, self)))
         self.firewall_btn = button("Открыть доступ в брандмауэре", "chip", self.firewall)
         self.firewall_btn.setVisible(inject.WINDOWS)
-        row.addWidget(self.firewall_btn)
-        row.addStretch()
-        stack.addLayout(row)
-        stack.addStretch()
-        scroll.setWidget(right)
-        pair.addWidget(scroll, 1)
+        base = QHBoxLayout()
+        base.setSpacing(8)
+        base.addWidget(self.dock)
+        base.addWidget(self.power, 1)
+        stack.addWidget(self.firewall_btn)
+        stack.addLayout(base)
+        pair.addWidget(right)
         self.paint_style()
 
     def paint_style(self):
@@ -381,6 +390,8 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
             self.ip = self.ips[0]
         try:
             self.mouse = self.mouse or inject.system()
+            if not self.mouse.allowed():
+                self.mouse.ask()          # на Mac покажет системное окно доступа
             self.hub = server.Hub(self.mouse, self.ip, self.settings)
             import segno
             code = segno.make(self.hub.url, error="m", micro=False)
@@ -404,6 +415,9 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.code.update()
 
     def toggle(self):
+        if getattr(self, "blocked", False) and self.mouse:
+            self.mouse.ask()
+            return self.sync()
         if self.hub:
             self.stop()
             self.problem = "Выключен"
@@ -426,15 +440,25 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         else:
             self.state.setText("Наведи камеру телефона")
             self.hint.setText("Телефон и компьютер должны быть в одной сети")
-        if hub and self.mouse and not self.mouse.allowed():
-            self.hint.setText("Сначала разреши «Универсальный доступ» для LOVI (см. подсказку справа)")
+        blocked = bool(hub and self.mouse and not self.mouse.allowed())
+        if blocked:
+            self.hint.setText("Без доступа курсор не будет двигаться")
+        self.chip.show_text(self.state.text() if len(self.state.text()) < 34 else "Телефон подключается",
+                            warn=not active)
+        self.note.setStyleSheet(f"background: {T['soft']}; border-radius: 16px; color: {T['fg']};")
+        self.note.setVisible(blocked)
+        self.chip.setVisible(not blocked)
+        self.note.setText("Нужен доступ к управлению: нажми «Дать доступ», включи LOVI в разделе "
+                          "«Универсальный доступ». После обновления LOVI это нужно повторить.")
+        self.blocked = blocked
         self.phone.show_mode("off" if not hub else "ask" if asking else "on" if active else "wait")
         self.ask_row.setVisible(bool(asking))
         self.code.setVisible(bool(hub) and not active)
         self.kick_btn.setVisible(bool(active))
         self.address_btn.setVisible(bool(hub))
         self.address_btn.setText(f"Адрес {self.ip} ▾")
-        self.power.setText("Выключить" if hub else "Включить")
+        self.power.glyph = "t_lock" if blocked else "t_power"
+        self.power.set_state("ready", "Дать доступ" if blocked else "Выключить" if hub else "Включить")
         self.code.update()
 
     def tick(self):
