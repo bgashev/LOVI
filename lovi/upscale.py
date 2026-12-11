@@ -7,12 +7,10 @@ from PySide6.QtCore import QRect, Qt
 from . import stats, toolwork
 from .compare import qimage
 from .neural import upscaler
-from .picturebatch import PicturePage
-from .upscaleparts import (PANEL, Empty, ModelRow, Shutter, clear_capsule, zoom_capsule)
-from .cutoutparts import Choice, Go, Soft
-from .studio import SIDE, TOP
-from .toolparts import painter
-from .voiceparts import Segments, flat, header, place_header
+from .shutterpage import ShutterPage
+from .upscaleparts import ModelRow
+from .cutoutparts import Choice, Soft
+from .voiceparts import Segments
 from .widgets import T
 
 GROUPS = (("base", "Обычные"), ("max", "Максимум"))
@@ -59,7 +57,7 @@ def save(picture, path, quality=95):
     os.replace(part, path)
 
 
-class UpscalePage(PicturePage):
+class UpscalePage(ShutterPage):
     key, title, empty = "upscale", "Увеличить изображение", "Картинки"
     invite_text = ("Увеличим изображение", "Перетащи сюда фото, рисунки или логотипы",
                    "×2 или ×4 нейросетью, прямо на этом компьютере")
@@ -79,25 +77,11 @@ class UpscalePage(PicturePage):
         self.sync()
         self.show_state()
 
+    def extra_key(self):
+        return ("eye", "Показать готовое", self.show_done)
+
     def dress(self):
-        """Заменить общие виджеты пачки на детали эталона."""
-        for old in (self.invite, self.view, self.run_btn, self.folder_btn, self.open_btn,
-                    self.clear_btn, *self.zoom_btns):
-            old.hide()
-            old.deleteLater()
-        self.actions.remove(self.clear_btn)
-        self.invite = Empty("Брось сюда картинки", self)
-        self.invite.clicked.connect(lambda _=False: self.browse())
-        self.view = Shutter(self, ("БЫЛО", "СТАНЕТ"))
-        self.clear_btn = clear_capsule(self, self.browse, self.clear)
-        self.run_btn = Go()
-        self.run_btn.setParent(self)
-        self.run_btn.clicked.connect(lambda _=False: self.press())
-        self.folder_btn = Soft("folder", "", self)
-        self.folder_btn.clicked.connect(lambda _=False: self.choose_folder())
-        self.open_btn = Soft("eye", "Показать", self)
-        self.open_btn.clicked.connect(lambda _=False: self.show_done())
-        self.zoom_btns = [zoom_capsule(self, self.view)]
+        super().dress()
         self.groups = Choice([("base", "spark", "Обычные"), ("max", "wand", "Максимум")],
                              self.group, 118, 244)
         self.groups.setParent(self)
@@ -117,9 +101,6 @@ class UpscalePage(PicturePage):
         self.whole_btn.clicked.connect(lambda _=False: self.whole())
         self.whole_btn.hide()
         self.controls_list = [self.groups, *self.cards, self.factors, self.formats, self.probe_btn]
-
-    def press(self):
-        self.work.cancel() if self.work.running else self.run()
 
     # --- настройки -------------------------------------------------------------------
     def set_model(self, key):
@@ -166,10 +147,10 @@ class UpscalePage(PicturePage):
             words = "Увеличить"
         elif len(self.items) == 1:
             times = "раз" if self.factor > 4 else "раза"
-            words = f"Увеличить в {self.factor} {times}"
+            words = f"В {self.factor} {times}"
         else:
-            words = (f"Увеличить все ({waiting})" if waiting
-                     else f"Увеличить заново ({len(self.items)})")
+            words = (f"Увеличить ({waiting})" if waiting
+                     else f"Заново ({len(self.items)})")
         if not self.work.running:
             self.run_btn.set_state("ready", words)
 
@@ -178,15 +159,8 @@ class UpscalePage(PicturePage):
         if not hasattr(self, "whole_btn"):
             return
         self.sync()
-        full, busy = bool(self.items), self.work.running
-        self.stop_btn.hide()                      # отмена — на главной кнопке
-        if not busy:
-            self.view.set_sweep(None)
-        self.run_btn.setVisible(full)
-        self.folder_btn.setVisible(full)
-        self.folder_btn.setEnabled(not busy)
-        self.open_btn.setVisible(full and not busy and any(i["out"] for i in self.items))
-        self.arrange()
+        full = bool(self.items)
+        self.extra_btn.setEnabled(any(i["out"] for i in self.items))
         self.whole_btn.setVisible(full and self.probing)
         self.whole_btn.raise_()
 
@@ -224,28 +198,8 @@ class UpscalePage(PicturePage):
         return left, top, left + side_x, top + side_y
 
     # --- расстановка -----------------------------------------------------------------
-    def arrange(self):
-        super().arrange()
-        place_header(self, TOP, SIDE)
-        cap = getattr(self, "clear_btn", None)
-        if cap is not None:
-            cap.move(self.nav_btn.x() - cap.width() - 4, TOP + 20 - cap.height() // 2)
-
-    def layout_page(self, area):
-        self.invite.setGeometry(area)
-        if not hasattr(self, "whole_btn"):
-            return
-        x, y, w, h = area.x(), area.y(), area.width(), area.height()
-        self.panel = QRect(x + w - PANEL, y, PANEL, h)
-        left = w - PANEL - 14
-        self.view.setGeometry(x, y, left, h - 76)
-        self.strip.setGeometry(x, y + h - 64, max(160, left - 216), 64)
-        zoom = self.zoom_btns[0]
-        zoom.move(x + left - zoom.width() - 4, y + h - 76 - zoom.height() - 4)
-        zoom.raise_()
-        self.whole_btn.setGeometry(x + 14, y + h - 76 - 54, 170, 40)
-        px, pw = self.panel.x() + 14, PANEL - 28
-        top = y + 14
+    def place_controls(self, px, top, pw):
+        self.whole_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 54, 170, 40)
         self.groups.move(px + (pw - self.groups.width()) // 2, top)
         top += 44
         for card in self.cards:
@@ -261,20 +215,8 @@ class UpscalePage(PicturePage):
         self.formats.move(px + (pw - self.formats.width()) // 2, top + 26)
         top += 26 + 34
         self.probe_btn.setGeometry(px, top + 12, pw, 40)
-        bottom = self.panel.bottom() - 13
-        self.run_btn.setGeometry(px, bottom - 52, pw, 52)
-        shown = not self.open_btn.isHidden()
-        half = (pw - 8) // 2
-        self.folder_btn.setText(self.folder_label(True))
-        self.folder_btn.setGeometry(px, bottom - 102, half if shown else pw, 40)
-        self.open_btn.setGeometry(px + half + 8, bottom - 102, half, 40)
 
-    def paintEvent(self, _):
-        p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE)
-        if not self.items:
-            return
-        flat(p, self.panel, 26)
+    def paint_extra(self, p):
         self.heading_line(p, self.factor_title, "ВО СКОЛЬКО РАЗ")
         self.heading_line(p, self.format_title, "СОХРАНИТЬ КАК")
         self.paint_info(p)
@@ -292,12 +234,6 @@ class UpscalePage(PicturePage):
         for i, line in enumerate((f"{wide}×{high} → {wide * self.factor}×{high * self.factor}", when)):
             text(p, QRect(right - 200, base + i * 20, 200, 18), line, 11 if i else 13,
                  T["mu"] if i else T["fg"], 500 if i else 700, align=Qt.AlignRight | Qt.AlignVCenter)
-
-    def on_progress(self, share, caption):
-        super().on_progress(share, caption)
-        self.run_btn.set_state("run", f"{caption} · {share * 100:.0f}%", share)
-        self.run_btn.caption = f"{caption} · {share * 100:.0f}%"
-        self.view.set_sweep(share)
 
     # --- работа ----------------------------------------------------------------------
     def timed(self, picture, model, factor, progress, cancelled):
@@ -326,7 +262,6 @@ class UpscalePage(PicturePage):
             return ("probe", qimage(piece), qimage(made), model, rate)
 
         self.start_job(job, "Готовлюсь")
-        self.run_btn.set_state("run", "Готовлюсь", 0.0)
 
     def run(self):
         if self.work.running or not self.items:
@@ -365,7 +300,6 @@ class UpscalePage(PicturePage):
             return ("run", done, failed, model, rate)
 
         self.start_job(job, "Готовлюсь")
-        self.run_btn.set_state("run", "Готовлюсь", 0.0)
 
     def finished_job(self, result, error, stopped):
         if error:
