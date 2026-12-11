@@ -5,11 +5,15 @@ import time
 from PySide6.QtCore import QRect, Qt
 
 from . import stats, toolwork
-from .compare import Choice, qimage
-from .screenrec.tiles import Tile
+from .compare import qimage
 from .neural import upscaler
 from .picturebatch import PicturePage
-from .widgets import T, button
+from .upscaleparts import (PANEL, Empty, ModelRow, Shutter, clear_capsule, zoom_capsule)
+from .cutoutparts import Choice, Go, Soft
+from .studio import SIDE, TOP
+from .toolparts import painter
+from .voiceparts import Segments, flat, header, place_header
+from .widgets import T
 
 GROUPS = (("base", "Обычные"), ("max", "Максимум"))
 FORMATS = (("same", "Как был"), ("png", "PNG"), ("jpg", "JPG"))
@@ -68,25 +72,54 @@ class UpscalePage(PicturePage):
             self.factor = 2
         self.format = self.setting("format", "same")
         self.probing = False
-        self.cards = [Choice(self, key, m["title"], m["note"], self.set_model)
-                      for key, m in upscaler.MODELS.items()]
         if self.model not in upscaler.MODELS:
             self.model = "photo"
         self.group = upscaler.MODELS[self.model].get("group", "base")
-        self.groups = [Tile("seg", name, lambda k=k: self.set_group(k)) for k, name in GROUPS]
-        self.factors = [Tile("seg", f"×{n}", lambda n=n: self.set_factor(n))
-                        for n in upscaler.FACTORS]
-        self.formats = [Tile("seg", name, lambda k=k: self.set_format(k)) for k, name in FORMATS]
-        self.probe_btn = Tile("act", "Проба на кусочке", self.probe, "probe")
-        self.tracks = []
-        self.whole_btn = button("← Вся картинка", "soft", self.whole)
-        for item in (*self.groups, *self.factors, *self.formats, self.probe_btn, self.whole_btn):
-            item.setParent(self)
-        self.whole_btn.hide()
-        self.controls_list = [*self.groups, *self.cards, *self.factors, *self.formats, self.probe_btn]
-        self.marks = {}
+        self.dress()
         self.sync()
         self.show_state()
+
+    def dress(self):
+        """Заменить общие виджеты пачки на детали эталона."""
+        for old in (self.invite, self.view, self.run_btn, self.folder_btn, self.open_btn,
+                    self.clear_btn, *self.zoom_btns):
+            old.hide()
+            old.deleteLater()
+        self.actions.remove(self.clear_btn)
+        self.invite = Empty("Брось сюда картинки", self)
+        self.invite.clicked.connect(lambda _=False: self.browse())
+        self.view = Shutter(self, ("БЫЛО", "СТАНЕТ"))
+        self.clear_btn = clear_capsule(self, self.browse, self.clear)
+        self.run_btn = Go()
+        self.run_btn.setParent(self)
+        self.run_btn.clicked.connect(lambda _=False: self.press())
+        self.folder_btn = Soft("folder", "", self)
+        self.folder_btn.clicked.connect(lambda _=False: self.choose_folder())
+        self.open_btn = Soft("eye", "Показать", self)
+        self.open_btn.clicked.connect(lambda _=False: self.show_done())
+        self.zoom_btns = [zoom_capsule(self, self.view)]
+        self.groups = Choice([("base", "spark", "Обычные"), ("max", "wand", "Максимум")],
+                             self.group, 118, 244)
+        self.groups.setParent(self)
+        self.groups.changed.connect(self.set_group)
+        self.cards = [ModelRow(key, m["title"], m["note"], self) for key, m in upscaler.MODELS.items()]
+        for card in self.cards:
+            card.clicked.connect(lambda _=False, key=card.key: self.set_model(key))
+        self.factors = Segments([(str(n), f"×{n}") for n in upscaler.FACTORS], str(self.factor), 62, 34)
+        self.factors.setParent(self)
+        self.factors.changed.connect(lambda n: self.set_factor(int(n)))
+        self.formats = Segments([(k, name) for k, name in FORMATS], self.format, 78, 34)
+        self.formats.setParent(self)
+        self.formats.changed.connect(self.set_format)
+        self.probe_btn = Soft("image", "Проба на кусочке", self)
+        self.probe_btn.clicked.connect(lambda _=False: self.probe())
+        self.whole_btn = Soft("reset", "Вся картинка", self)
+        self.whole_btn.clicked.connect(lambda _=False: self.whole())
+        self.whole_btn.hide()
+        self.controls_list = [self.groups, *self.cards, self.factors, self.formats, self.probe_btn]
+
+    def press(self):
+        self.work.cancel() if self.work.running else self.run()
 
     # --- настройки -------------------------------------------------------------------
     def set_model(self, key):
@@ -128,28 +161,33 @@ class UpscalePage(PicturePage):
             model = upscaler.MODELS[card.key]
             card.mark = "✓ готова" if upscaler.ready(card.key) else megabytes(model["size"])
             card.update()
-        for item, (k, _) in zip(self.groups, GROUPS):
-            item.set_on(k == self.group)
-        for item, n in zip(self.factors, upscaler.FACTORS):
-            item.set_on(n == self.factor)
-        for item, (k, _) in zip(self.formats, FORMATS):
-            item.set_on(k == self.format)
         waiting = sum(item["state"] != "done" for item in self.items)
         if not self.items:
-            self.run_btn.setText("Увеличить")
+            words = "Увеличить"
         elif len(self.items) == 1:
             times = "раз" if self.factor > 4 else "раза"
-            self.run_btn.setText(f"Увеличить в {self.factor} {times}")
+            words = f"Увеличить в {self.factor} {times}"
         else:
-            self.run_btn.setText(f"Увеличить все ({waiting})" if waiting
-                                 else f"Увеличить заново ({len(self.items)})")
+            words = (f"Увеличить все ({waiting})" if waiting
+                     else f"Увеличить заново ({len(self.items)})")
+        if not self.work.running:
+            self.run_btn.set_state("ready", words)
 
     def show_state(self):
         super().show_state()
         if not hasattr(self, "whole_btn"):
             return
         self.sync()
-        self.whole_btn.setVisible(bool(self.items) and self.probing)
+        full, busy = bool(self.items), self.work.running
+        self.stop_btn.hide()                      # отмена — на главной кнопке
+        if not busy:
+            self.view.set_sweep(None)
+        self.run_btn.setVisible(full)
+        self.folder_btn.setVisible(full)
+        self.folder_btn.setEnabled(not busy)
+        self.open_btn.setVisible(full and not busy and any(i["out"] for i in self.items))
+        self.arrange()
+        self.whole_btn.setVisible(full and self.probing)
         self.whole_btn.raise_()
 
     def changed(self):
@@ -186,78 +224,80 @@ class UpscalePage(PicturePage):
         return left, top, left + side_x, top + side_y
 
     # --- расстановка -----------------------------------------------------------------
-    def layout_panel(self, area):
-        x, y, w = area.x(), area.y(), area.width()
-        tight = area.height() < 490
-        gap = 3 if tight else 6
-        shown = sum(m.get("group", "base") == self.group for m in upscaler.MODELS.values())
-        # карточки ужимаются так, чтобы всё влезло над кнопками при любом их числе
-        high = max(30, min(36 if tight else 54, (area.height() - (232 if tight else 262)) // shown
-                           - gap))
-        self.tracks = []
+    def arrange(self):
+        super().arrange()
+        place_header(self, TOP, SIDE)
+        cap = getattr(self, "clear_btn", None)
+        if cap is not None:
+            cap.move(self.nav_btn.x() - cap.width() - 4, TOP + 20 - cap.height() // 2)
 
-        def segments(items):
-            nonlocal y
-            self.tracks.append(QRect(x, y, w, 38))
-            wide = (w - 6) // len(items)
-            for i, item in enumerate(items):
-                item.setGeometry(x + 3 + i * wide, y + 3, wide, 32)
-            y += 38
-
-        self.model_title = y
-        y += 20
-        if not self.groups[0].isHidden():
-            segments(self.groups)
-            y += gap + 2
+    def layout_page(self, area):
+        self.invite.setGeometry(area)
+        if not hasattr(self, "whole_btn"):
+            return
+        x, y, w, h = area.x(), area.y(), area.width(), area.height()
+        self.panel = QRect(x + w - PANEL, y, PANEL, h)
+        left = w - PANEL - 14
+        self.view.setGeometry(x, y, left, h - 76)
+        self.strip.setGeometry(x, y + h - 64, max(160, left - 216), 64)
+        zoom = self.zoom_btns[0]
+        zoom.move(x + left - zoom.width() - 4, y + h - 76 - zoom.height() - 4)
+        zoom.raise_()
+        self.whole_btn.setGeometry(x + 14, y + h - 76 - 54, 170, 40)
+        px, pw = self.panel.x() + 14, PANEL - 28
+        top = y + 14
+        self.groups.move(px + (pw - self.groups.width()) // 2, top)
+        top += 44
         for card in self.cards:
             own = upscaler.MODELS[card.key].get("group", "base") == self.group
-            card.setVisible(own and not self.groups[0].isHidden())
-            if not own:
-                continue
-            card.setGeometry(x, y, w, high)
-            y += high + gap
-        y += 3 if tight else 10
-        self.factor_title = y
-        y += 20
-        segments(self.factors)
-        y += 5 if tight else 12
-        self.format_title = y
-        y += 20
-        segments(self.formats)
-        y += 6 if tight else 14
-        self.probe_btn.setGeometry(x, y, w, 40 if tight else 44)
-        self.info_top = y + 52
-        self.info_room = area.bottom() - self.info_top
-        self.whole_btn.adjustSize()
-        self.whole_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 58,
-                                   self.whole_btn.sizeHint().width(), 44)
+            card.setVisible(own and bool(self.items))
+            if own:
+                card.setGeometry(px, top, pw, 50)
+                top += 54
+        self.factor_title = top + 6
+        self.factors.move(px + (pw - self.factors.width()) // 2, top + 24)
+        top += 24 + 34
+        self.format_title = top + 8
+        self.formats.move(px + (pw - self.formats.width()) // 2, top + 26)
+        top += 26 + 34
+        self.probe_btn.setGeometry(px, top + 12, pw, 40)
+        bottom = self.panel.bottom() - 13
+        self.run_btn.setGeometry(px, bottom - 52, pw, 52)
+        shown = not self.open_btn.isHidden()
+        half = (pw - 8) // 2
+        self.folder_btn.setText(self.folder_label(True))
+        self.folder_btn.setGeometry(px, bottom - 102, half if shown else pw, 40)
+        self.open_btn.setGeometry(px + half + 8, bottom - 102, half, 40)
 
-    def paint_panel(self, p):
-        self.heading_line(p, self.model_title, "НЕЙРОСЕТЬ")
+    def paintEvent(self, _):
+        p = painter(self)
+        header(p, self.title, self.status(), TOP, SIDE)
+        if not self.items:
+            return
+        flat(p, self.panel, 26)
         self.heading_line(p, self.factor_title, "ВО СКОЛЬКО РАЗ")
         self.heading_line(p, self.format_title, "СОХРАНИТЬ КАК")
-        p.setPen(Qt.NoPen)
-        p.setBrush(self.palette_color("bg"))
-        for track in self.tracks:
-            p.drawRoundedRect(track, track.height() / 2, track.height() / 2)
-        item = self.item()
-        if not item or self.work.running or self.info_room < 18:
-            return
+        self.paint_info(p)
+
+    def paint_info(self, p):
+        """Размер и время — справа под фото, на уровне ленты."""
         from .studio import text
+        item = self.item()
         wide, high = item["size"]
-        lines = [f"{wide}×{high}  →  {wide * self.factor}×{high * self.factor}"]
         rate = self.setting("rate_" + self.model, 0)
-        if rate:
-            count = passes(item["size"], self.factor, self.model)
-            lines.append(f"примерно {duration(rate * count)}")
-        else:
-            lines.append("время подскажу после пробы")
-        lines.append(upscaler.MODELS[self.model]["credit"])
-        for i, line in enumerate(lines):
-            if (i + 1) * 17 <= self.info_room:
-                text(p, QRect(self.panel.x() + 16, self.info_top + i * 17, self.panel.width() - 32,
-                              16), line, 11 if i else 12, T["mu"] if i else T["fg"],
-                     800 if not i else 500, align=Qt.AlignHCenter | Qt.AlignVCenter)
+        when = (f"примерно {duration(rate * passes(item['size'], self.factor, self.model))}"
+                if rate else "время подскажу после пробы")
+        right = self.panel.x() - 18
+        base = self.strip.y() + 14
+        for i, line in enumerate((f"{wide}×{high} → {wide * self.factor}×{high * self.factor}", when)):
+            text(p, QRect(right - 200, base + i * 20, 200, 18), line, 11 if i else 13,
+                 T["mu"] if i else T["fg"], 500 if i else 700, align=Qt.AlignRight | Qt.AlignVCenter)
+
+    def on_progress(self, share, caption):
+        super().on_progress(share, caption)
+        self.run_btn.set_state("run", f"{caption} · {share * 100:.0f}%", share)
+        self.run_btn.caption = f"{caption} · {share * 100:.0f}%"
+        self.view.set_sweep(share)
 
     # --- работа ----------------------------------------------------------------------
     def timed(self, picture, model, factor, progress, cancelled):
@@ -286,6 +326,7 @@ class UpscalePage(PicturePage):
             return ("probe", qimage(piece), qimage(made), model, rate)
 
         self.start_job(job, "Готовлюсь")
+        self.run_btn.set_state("run", "Готовлюсь", 0.0)
 
     def run(self):
         if self.work.running or not self.items:
@@ -324,6 +365,7 @@ class UpscalePage(PicturePage):
             return ("run", done, failed, model, rate)
 
         self.start_job(job, "Готовлюсь")
+        self.run_btn.set_state("run", "Готовлюсь", 0.0)
 
     def finished_job(self, result, error, stopped):
         if error:
