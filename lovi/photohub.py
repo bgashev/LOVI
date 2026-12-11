@@ -6,7 +6,7 @@ from . import toolbox
 from .toolbox import TOP
 from .voiceparts import Segments
 
-MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"), ("expand", "Расширить"))
+MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"), ("expand", "Расширить"), ("fill", "Заливка"))
 TITLE = "LOVI Фото"
 
 

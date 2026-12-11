@@ -116,7 +116,7 @@ def suits(key, path):
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
         return ext in PHOTO
-    if key in ("cutout", "photo", "lphoto", "expand"):
+    if key in ("cutout", "photo", "lphoto", "expand", "fill"):
         return ext in PHOTO or ext == ".gif"
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
@@ -3151,7 +3151,7 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"), "expand": ("expandpage", "ExpandPage"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"), "expand": ("expandpage", "ExpandPage"), "fill": ("fillpage", "FillPage"),
         "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
@@ -3161,7 +3161,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "disk": ("disk.page", "DiskPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
-HIDDEN = ("eraser", "expand")  # режимы внутри других инструментов, не на витрине
+HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
 
 
 def full_page(key):
