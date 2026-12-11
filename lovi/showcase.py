@@ -42,6 +42,13 @@ def sign(p, name, rect, colour, width=1.8):
         line((5, 7), (5, 5), (19, 5), (19, 7))
         line((12, 5), (12, 19))
         line((9, 19), (15, 19))
+    elif name == "bars":
+        line((5, 20), (5, 4))
+        line((12, 20), (12, 9))
+        line((19, 20), (19, 12))
+    elif name == "trend":
+        line((4, 18), (9, 12), (13, 15), (20, 6))
+        line((15, 6), (20, 6), (20, 11))
     elif name == "scissors":
         path.addEllipse(QPointF(6, 7), 2.6, 2.6)
         path.addEllipse(QPointF(6, 17), 2.6, 2.6)

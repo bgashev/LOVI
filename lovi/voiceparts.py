@@ -26,6 +26,26 @@ def fill():
                     zip(soft.getRgb()[:3], card.getRgb()[:3])))
 
 
+def place_header(page, top, side):
+    """Кнопки общей шапки инструмента: круглая «назад» слева, «Разделы» справа."""
+    page.back_btn.setGeometry(side, top, 40, 40)
+    page.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
+                                "border-radius: 20px; }")
+    page.nav_btn.adjustSize()
+    page.nav_btn.setGeometry(page.width() - side - page.nav_btn.width(), top,
+                             page.nav_btn.width(), 40)
+
+
+def header(p, title, hint, top, side):
+    """Название инструмента и строка-подсказка под ним."""
+    p.setFont(heading(20))
+    p.setPen(QColor(T["fg"]))
+    p.drawText(QRectF(side + 52, top - 1, 500, 26), Qt.AlignLeft | Qt.AlignVCenter, title)
+    p.setFont(font(11, False))
+    p.setPen(QColor(T["mu"]))
+    p.drawText(QRectF(side + 52, top + 25, 500, 16), Qt.AlignLeft | Qt.AlignVCenter, hint)
+
+
 def flat(p, rect, radius):
     """Плоская плашка с тонкой кромкой, без тени."""
     p.setPen(QPen(QColor(T["line"]), 1))
