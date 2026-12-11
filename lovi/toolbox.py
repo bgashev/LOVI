@@ -19,7 +19,7 @@ from .compressor import Player
 from .consent import Consent
 from .island import COMPRESSOR, CONVERTER, KEYS
 from .genfill import GenFill
-from .home import Ask, Folder, Row
+from .home import Ask, Folder, Peek, Row
 from .llm.swarm import Swarm
 from .parts import ActButton, font
 from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
@@ -3239,16 +3239,22 @@ class Toolbox(QWidget):
         self.up.setAccessibleName("Назад к категориям")
         self.up.setParent(self)
         self.up.hide()
-        self.ask = Ask(self, self.attach, self.speak, self.search_go)
+        self.ask = Ask(self, self.attach, self.speak, self.search_go, self.fetch_ai, self.hold_ai)
         self.search = self.ask.input  # то же поле ищет инструмент
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.searched)
         self.search.returnPressed.connect(self.search_go)
-        self.sphere = Swarm(lambda: "hear" if self.search.text() else "idle", zoom=.55)
+        self.sphere = Swarm(self.sphere_mood, zoom=.55)
         self.sphere.setParent(self)
-        self.resume = QPushButton("Продолжить разговор  →", self)
-        self.resume.setCursor(Qt.PointingHandCursor)
-        self.resume.clicked.connect(lambda _=False: self.open("llm", start=True))
+        self.peek = Peek(self, lambda: self.open("llm", start=True))   # свёрнутый разговор
+        self.peek.hide()
+        self.ai_line = QLabel(self)   # над полем, пока LOVI AI не скачан: какая модель и сколько весит
+        self.ai_line.setAlignment(Qt.AlignCenter)
+        self.ai_line.linkActivated.connect(self.pick_ai)
+        self.ai_line.hide()
+        self.ai = {"mode": "", "checked": 0.0, "key": "", "samples": [], "paused": False,
+                   "wired": None, "pausing": False}
+        self.waking = 0.0   # до этого времени рой «просыпается» после загрузки
         self.picking = None  # пока выбирают нижние три: список ключей по местам
         self.quiet = QTimer(self)
         self.quiet.setSingleShot(True)
@@ -3304,6 +3310,9 @@ class Toolbox(QWidget):
         self.to_chat(text)
 
     def to_chat(self, text=""):
+        if text and self.ai_mode() != "ready":   # без LOVI AI отвечать некому
+            self.ask.fetch.setFocus()
+            return self.say("Сначала скачай LOVI AI: кнопка «Скачать» справа в поле")
         files, self.waiting = list(self.waiting), []
         self.open("llm", start=True)
         page = self.page
@@ -3320,13 +3329,189 @@ class Toolbox(QWidget):
             self.take(paths)
 
     def speak(self):
+        if self.ai_mode() != "ready":
+            return self.say("Сначала скачай LOVI AI: кнопка «Скачать» справа в поле")
         self.to_chat().listen()
 
     def talked(self):
         """Есть начатый разговор, к которому можно вернуться."""
+        return bool(self.saved_chat().get("messages"))
+
+    def saved_chat(self):
         page = self.pages.get("llm")
-        chat = page.chat if page else appstore._read("llm_chat.json", {})
-        return bool(chat.get("messages"))
+        if page:
+            return page.chat
+        now = time.monotonic()   # с диска — не чаще раза в пару секунд: поле дёргает это на каждой букве
+        if now - getattr(self, "chat_read", (0, None))[0] > 2:
+            self.chat_read = (now, appstore._read("llm_chat.json", {}))
+        return self.chat_read[1] or {}
+
+    def last_answer(self):
+        for message in reversed(self.saved_chat().get("messages", [])):
+            if message.get("role") == "assistant":
+                return message.get("shown") or message.get("content") or ""
+        return ""
+
+    # --- LOVI AI ещё не скачан: поле предлагает скачать и само показывает загрузку ---------
+    def ai_mode(self):
+        """ready — модель есть; offer — нет, предложить; loading — качается."""
+        page = self.pages.get("llm")
+        if page:
+            self.ai_wire(page)
+        now = time.monotonic()
+        if now - self.ai["checked"] > 3 or not self.ai["mode"]:
+            self.ai["checked"], self.ai["mode"] = now, "ready" if self.ai_ready() else "offer"
+        if self.ai["mode"] == "ready":
+            return "ready"
+        key = self.ai["key"]
+        if page and key and (page.loading == key or self.ai["paused"] or self.ai["pausing"]):
+            return "loading"
+        return "offer"
+
+    def ai_ready(self):
+        page = self.pages.get("llm")
+        if page:
+            return bool(page.ready_models())
+        try:
+            from .llm import catalog, shelf, store
+            models = getattr(self, "ai_store", None)
+            if models is None:
+                models = self.ai_store = store.Store(self.host.settings.get("llm_folder") or None)
+                catalog.overlay(shelf.read(models.folder)["list"])
+            if any(models.path(m["key"]) for m in catalog.models()):
+                return True
+        except Exception:
+            return True   # не смогли проверить — не мешаем обычному полю
+        return any(os.path.isfile(p) for p in self.host.settings.get("llm_own", []))
+
+    def ai_wire(self, page):
+        """Ход загрузки модели показываем в поле, откуда бы её ни начали."""
+        if self.ai["wired"] is not page:
+            page.work.progress.connect(self.ai_progress)
+            page.work.finished.connect(self.ai_finished)
+            self.ai["wired"] = page
+
+    def ai_ram(self):
+        from .llm import store
+        if "ram" not in self.ai:
+            self.ai["ram"] = store.memory_gb()
+        return self.ai["ram"]
+
+    def ai_model(self):
+        """Какую модель предлагаем: выбранная человеком или «из коробки» под эту память."""
+        from .llm import catalog, store
+        if not self.ai["key"]:
+            self.ai["key"] = catalog.starter(self.ai_ram(), store.fit)
+        return catalog.find(self.ai["key"]) or catalog.find(catalog.DEFAULT)
+
+    def ai_size(self, gb):
+        return f"{gb:.1f}".replace(".", ",") + " ГБ"
+
+    def ai_offer_line(self):
+        """Строка над полем: модель, что она без интернета, и ссылка на соседнюю по весу."""
+        from .llm import catalog, store
+        model = self.ai_model()
+        other = catalog.find(catalog.SMALL if model["key"] != catalog.SMALL else catalog.DEFAULT)
+        link = ""
+        if other and (other["gb"] < model["gb"] or store.fit(other["gb"], self.ai_ram()) != "no"):
+            word = "полегче" if other["gb"] < model["gb"] else "поумнее"
+            link = (f' · <a href="{other["key"]}" style="color:{T["ac"]}; text-decoration:none">'
+                    f'{word}, {self.ai_size(other["gb"])}</a>')
+        return f'{model["name"]} · работает без интернета{link}'
+
+    def pick_ai(self, key):
+        if self.ai_mode() == "offer":
+            self.ai["key"] = key
+            self.arrange()
+
+    def fetch_ai(self):
+        """«Скачать»: качаем прямо из поля, чат не открываем."""
+        model = self.ai_model()
+        page = self.screen("llm")
+        page.quiet = True   # шторка моделей сама не выскакивает
+        self.ai_wire(page)
+        if not self.ai["paused"]:
+            self.ai["share"] = 0.0
+        self.ai.update(samples=[], paused=False, pausing=False)
+        page.act(model["key"])
+        if page.loading != model["key"]:   # не началось: модель уже есть или занята другая загрузка
+            self.ai["mode"] = ""
+            return self.arrange()
+        self.ask.set_mode("loading")
+        self.ai_show()   # после паузы — с той доли, где остановились
+        self.arrange()
+        self.update()
+
+    def hold_ai(self):
+        """Пауза и продолжение: недокачанный файл остаётся и докачивается с того же места."""
+        page = self.pages.get("llm")
+        if not page or self.ai["pausing"]:
+            return
+        if self.ai["paused"]:
+            return self.fetch_ai()
+        if page.loading == self.ai["key"]:
+            self.ai["pausing"] = True
+            self.ask.hold.setEnabled(False)
+            page.work.cancel()
+
+    def ai_progress(self, share, caption):
+        page = self.pages.get("llm")
+        if not page or page.loading != self.ai["key"]:
+            return
+        self.ai["share"] = share
+        now = time.monotonic()
+        samples = self.ai["samples"]
+        samples.append((now, share))
+        while len(samples) > 2 and now - samples[0][0] > 20:   # скорость по последним секундам
+            samples.pop(0)
+        self.ai_show()
+
+    def ai_show(self):
+        model = self.ai_model()
+        share = self.ai.get("share", 0.0)
+        done, total = self.ai_size(model["gb"] * share)[:-3], self.ai_size(model["gb"])
+        if self.ai["paused"]:
+            caption, left = f"Пауза · {done} из {total}", f"{int(share * 100)}%"
+        else:
+            caption, left = f"Скачиваю LOVI AI · {done} из {total}", f"{int(share * 100)}%"
+            samples = self.ai["samples"]
+            if len(samples) > 1 and samples[-1][0] - samples[0][0] > 3:
+                speed = (samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0])
+                if speed > 0:
+                    rest = (1 - share) / speed
+                    left += (" · ещё меньше минуты" if rest < 60 else
+                             f" · ещё {round(rest / 60)} мин" if rest < 5400 else
+                             f" · ещё {rest / 3600:.0f} ч")
+        self.ask.progress(share, caption, left, self.ai["paused"])
+        self.sphere.cloud.gather = share
+
+    def ai_finished(self, result, error, stopped):
+        page = self.pages.get("llm")
+        if not page or self.ask.mode != "loading":
+            return
+        self.ask.hold.setEnabled(True)
+        if stopped and self.ai["pausing"]:   # пауза: поле остаётся полосой, рой замирает
+            self.ai.update(paused=True, pausing=False, samples=[])
+            self.ai_show()
+            return self.arrange()
+        self.ai.update(paused=False, pausing=False, samples=[], mode="")
+        if result:
+            self.ask.finish()
+            self.sphere.cloud.gather = None
+            self.waking = time.monotonic() + 1.2
+            self.ai["mode"] = "ready"
+            self.say("LOVI AI готов. Спрашивай что угодно, интернет не нужен")
+        else:
+            self.ask.set_mode("offer")
+            if error:
+                self.say("Не получилось скачать: " + error)
+        self.arrange()
+        self.update()
+
+    def sphere_mood(self):
+        if time.monotonic() < self.waking:
+            return "think"   # только что собрался: раскрывается и затихает
+        return "hear" if self.search.text() else "idle"
 
     def keyPressEvent(self, event):
         text = event.text()
@@ -3477,6 +3662,8 @@ class Toolbox(QWidget):
             if self.waiting:
                 self.back(False)
             return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
+        if key == "llm":   # разговор — шторкой поверх главного экрана
+            return self.open_chat(start)
         if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
@@ -3505,6 +3692,40 @@ class Toolbox(QWidget):
             page.add(files)
         self.update()
         self.moved.emit()
+
+    def open_chat(self, start=False):
+        """Разговор поднимается шторкой: главный экран за ней размывается, а не исчезает."""
+        page = self.screen("llm")
+        if start:  # стартовый экран: список моделей сам не выскакивает
+            page.quiet = True
+        if self.page is page and not self.waiting:
+            return page
+        files = [p for p in self.waiting if suits("llm", p)]
+        if self.page:
+            self.back(False)
+        if not getattr(page, "peek_wired", False):   # ответ дописался, пока разговор свёрнут
+            page.peek_wired = True
+            page.reply.finished.connect(lambda *_: None if self.page else self.arrange())
+        self.drop_ghost()
+        self.waiting = []
+        self.sheet_rising = True   # плашку свёрнутого разговора заменяет сама шторка
+        self.arrange()
+        picture = self.grab() if self.isVisible() else None   # что окажется за шторкой
+        self.sheet_rising = False
+        self.page = page
+        self.arrange()
+        page.setGeometry(self.rect())
+        page.sheet_open(picture)
+        page.show()
+        page.raise_()
+        page.refresh()
+        page.setFocus()
+        page.input.setFocus()
+        if files:
+            page.add(files)
+        self.update()
+        self.moved.emit()
+        return page
 
     def back(self, smooth=True):
         """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
@@ -3690,15 +3911,31 @@ class Toolbox(QWidget):
         column = min(700, wide - 2 * SIDE)
         self.ask.setGeometry((wide - column) // 2, high - 82, column, 60)
         self.ask.paint_style()
+        mode = self.ai_mode()
+        if mode != self.ask.mode:
+            self.ask.set_mode(mode, self.ai_size(self.ai_model()["gb"]) if mode == "offer" else "")
+            if mode == "loading":
+                self.ai_show()
+        elif mode == "offer":
+            self.ask.fetch.setText(f"Скачать · {self.ai_size(self.ai_model()['gb'])}")
+        self.sphere.cloud.gather = None if mode == "ready" else self.ai.get("share", 0.0) \
+            if mode == "loading" else 0.0
+        lined = showcase and mode == "offer" and not self.query()
+        self.ai_line.setVisible(lined)
+        above = high - 82
+        if lined:
+            self.ai_line.setText(self.ai_offer_line())
+            self.ai_line.setStyleSheet(f"QLabel {{ color: {T['mu']}; font-size: 12px; }}")
+            self.ai_line.setGeometry((wide - column) // 2, above - 26, column, 20)
+            above -= 28
+        self.peeking = root and self.talked() and not getattr(self, "sheet_rising", False)
+        self.peek.setVisible(self.peeking)
+        if self.peeking:
+            self.peek.say(self.last_answer())
+            self.peek.setGeometry((wide - column) // 2, above - 8 - 48, column, 48)
         top = self.root_top()
         self.sphere.setVisible(root)
         self.sphere.move((wide - self.sphere.width()) // 2, top)
-        self.resume.setVisible(root and self.talked())
-        self.resume.adjustSize()
-        self.resume.move((wide - self.resume.width()) // 2, high - 118)
-        self.resume.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; color: {T['mu']}; "
-            f"font-size: 12px; font-weight: 700; }} QPushButton:hover {{ color: {T['ac']}; }}")
         x = (wide - sum(c.fontMetrics().horizontalAdvance(c.text()) + 26 for c in self.crumbs)) // 2
         for crumb in self.crumbs:
             crumb.setVisible(inside)
@@ -3731,7 +3968,9 @@ class Toolbox(QWidget):
 
     def root_top(self):
         """Верх блока «сфера — заголовок — папки», по центру между шапкой и полем."""
-        return TOP + max(0, (self.height() - TOP - 110 - 364) // 2)
+        below = 110 + (56 if getattr(self, "peeking", False) else 0) + \
+            (28 if getattr(self, "ai_line", None) is not None and self.ai_line.isVisibleTo(self) else 0)
+        return TOP + max(0, (self.height() - TOP - below - 364) // 2)
 
     def hideEvent(self, event):
         self.land()
@@ -3780,6 +4019,13 @@ class Toolbox(QWidget):
         p.setFont(font(13, False))
         p.setPen(QColor(T["ac" if self.message else "mu"]))
         hint = self.message
+        mode = self.ask.mode
         if not hint and self.query():
-            hint = "Enter открывает первое" if self.found() else "Нажми Enter, и он займётся"
+            hint = ("Enter открывает первое" if self.found() else
+                    "Нажми Enter, и он займётся" if mode == "ready" else
+                    "Такого инструмента нет, а LOVI AI ещё не скачан")
+        elif not hint and root and mode == "loading":
+            hint = "Пока можно искать инструменты по названию"
+        elif not hint and root and mode == "offer":
+            hint = "Инструменты ищутся и без него. Скачай LOVI AI, чтобы просто просить словами"
         p.drawText(QRectF(0, top + 40, self.width(), 22), Qt.AlignCenter, hint)

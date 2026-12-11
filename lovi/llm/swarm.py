@@ -2,6 +2,7 @@
 
 idle — сфера дышит; hear — по поверхности идёт волна (человек печатает или говорит);
 think — сфера раскрывается в орбиты (модель грузится или читает вопрос).
+gather — пока LOVI AI качается: искры разбросаны и по одной слетаются в сферу.
 """
 import math
 import random
@@ -42,6 +43,11 @@ class Cloud:
         self.weight = {"idle": 1.0, "hear": 0.0, "think": 0.0}
         self.spin = 0.0
         self.last = time.monotonic()
+        self.gather = None   # None — рой собран; 0…1 — сколько искр уже слетелось (идёт загрузка)
+        self.scatter = []   # где искра ждёт загрузки: рассыпаны облаком вокруг будущей сферы
+        for _ in range(count):
+            a, far = chance.random() * math.tau, .3 + 1.25 * chance.random() ** .6
+            self.scatter.append((math.cos(a) * far, math.sin(a) * far * .82, chance.random()))
 
     def advance(self, state):
         now = time.monotonic()
@@ -59,7 +65,8 @@ class Cloud:
         calm, think = w["idle"] + w["hear"], w["think"]
         total = (calm + think) or 1.0
         loud = w["hear"] * max(0.0, .35 + .25 * math.sin(t * 7.3) * math.sin(t * 2.1))
-        for x0, y0, z0, u, r, q in self.sparks:
+        gather, scatter = self.gather, self.scatter
+        for n, (x0, y0, z0, u, r, q) in enumerate(self.sparks):
             x, y, z = turn(x0, y0, z0, .35, spin * .7)
             wave = SPHERE * (1 + loud * .3 * math.sin(y0 * 9 - t * 12)
                              + .03 * math.sin(t * 2 + q * 7))
@@ -74,7 +81,17 @@ class Cloud:
                 z = (z * calm + oz * think) / total
             near = 360 / (360 - z)
             depth = min(1.0, max(0.0, (z + 130) / 260))
-            yield 0 if r < .5 else 1 if r < .8 else 2, x * near * scale, y * near * scale, depth
+            kind, x, y = 0 if r < .5 else 1 if r < .8 else 2, x * near * scale, y * near * scale
+            if gather is not None:   # загрузка: искра ждёт своей доли и летит на место
+                sx, sy, order = scatter[n]
+                sx = (sx + .03 * math.sin(t * .9 + order * 11)) * radius
+                sy = (sy + .03 * math.cos(t * .7 + order * 13)) * radius
+                k = min(1.0, max(0.0, (gather * 1.12 - order * .92) * 9))
+                e = k * k * (3 - 2 * k)
+                x, y = sx + (x - sx) * e, sy + (y - sy) * e
+                if k <= 0:
+                    kind, depth = 3, .2 + .3 * order
+            yield kind, x, y, depth
 
     def paint(self, p, centre, radius, size=1.0, colours=None):
         bins = {}
@@ -84,8 +101,12 @@ class Cloud:
         colours = colours or spark_colours()
         for (kind, level), points in sorted(bins.items(), key=lambda item: item[0][1]):
             depth = (level + .5) / 5
-            colour = QColor(colours[kind])
-            colour.setAlphaF(.25 + .75 * depth)
+            if kind == 3:   # ещё не прилетела: серая и тусклая
+                colour = QColor(T["mu"])
+                colour.setAlphaF(.16 + .3 * depth)
+            else:
+                colour = QColor(colours[kind])
+                colour.setAlphaF(.25 + .75 * depth)
             p.setPen(QPen(colour, (2 + depth * 3.2) * size, Qt.SolidLine, Qt.RoundCap))
             p.drawPoints(QPolygonF(points))
 
@@ -151,6 +172,10 @@ class Swarm(QWidget):
         radius = 72.0
         if self.ghost:  # рой ещё летит с экрана входа
             return p.end()
+        gather = self.cloud.gather
+        if gather is not None:   # пока рой собирается, свечение разгорается вместе с ним
+            p.setOpacity(.2 + .8 * gather)
         paint_halo(p, centre, 104.0)
+        p.setOpacity(1)
         self.cloud.paint(p, centre, radius)
         p.end()

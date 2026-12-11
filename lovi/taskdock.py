@@ -84,7 +84,10 @@ def collect(host):
                 name = "Скачиваю модель"
             job = Job((key, mark), name, key, work.share, getattr(work, "caption", ""),
                       work.cancel, open_tool(key), lambda work=work: work.outcome)
-            found.append((job, home and page is tool))
+            seen = page is tool
+            if key == "llm" and page is None and section == TOOLS:   # загрузку и так видно в поле
+                seen = getattr(getattr(host.tools, "ask", None), "mode", "") == "loading"
+            found.append((job, home and seen))
 
     editor = getattr(host, "editor", None)
     if editor is not None and getattr(editor, "exporting", None):

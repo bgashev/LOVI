@@ -74,7 +74,7 @@ for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split",
     wait(250)
     assert tools.page.key == key and tools.page.isVisible(), key
     w.escape()
-    wait(250)
+    wait(700 if key == "llm" else 250)   # разговор сворачивается шторкой, это дольше
     assert tools.page is None, key
 assert not errors, errors
 

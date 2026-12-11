@@ -4,10 +4,10 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSizeF, QStandardPaths, Qt, QTimer,
-                            QUrl, QVariantAnimation, Signal)
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSizeF,
+                            QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
-                           QPainterPath, QPen,
+                           QPainterPath, QPen, QPixmap,
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import healer, stats, store as appstore
+from .. import healer, mosaic, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
 from ..studio import SIDE, FullPage
@@ -743,6 +743,55 @@ class TypeThrough(QObject):
             return False
 
 
+class Grip(QWidget):
+    """Ручка шторки разговора: нажать или потянуть вниз — разговор сворачивается к инструментам."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page, self.press = page, None
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Свернуть разговор (Esc)")
+        self.setAccessibleName("Свернуть разговор")
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        ink = QColor(T["fg"])
+        ink.setAlphaF(.45 if self.underMouse() or self.press else .2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawRoundedRect(QRectF(self.width() / 2 - 30, 9, 60, 5), 2.5, 2.5)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.page.glide.stop()
+            self.press = (event.globalPosition().y(), self.page.rim)
+
+    def mouseMoveEvent(self, event):
+        if self.press:   # шторка идёт за рукой, только вниз
+            self.page.rim = self.press[1] + max(0.0, event.globalPosition().y() - self.press[0])
+            self.page.place_sheet()
+            self.page.update()
+
+    def mouseReleaseEvent(self, event):
+        if not self.press:
+            return
+        moved = event.globalPosition().y() - self.press[0]
+        self.press = None
+        self.update()
+        if moved > 60 or abs(moved) < 4:
+            self.page.collapse()
+        else:
+            self.page.sheet_fit(force=True)
+
+
 class LlmPage(FullPage):
     key, title, empty = "llm", "LOVI AI", "Документ"
     badge = False
@@ -791,6 +840,10 @@ class LlmPage(FullPage):
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
         self.editing = None  # (разговор, номер сообщения), которое правят
+        self.sheet = False   # разговор открыт шторкой поверх главного экрана
+        self.folding = False
+        self.rim, self.aim, self.veil = 0.0, None, 0.0   # верх шторки сейчас, куда едет, размытие фона
+        self.picture = self.blur = None
         self.build()
         self.show_chat()
         self.quiet = False  # открыт как стартовый экран
@@ -932,6 +985,19 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
+        if self.sheet:   # в шторке колонка во всю её ширину, рейки нет
+            self.center.setGeometry(0, 0, wide, high)
+            sky = getattr(self, "sky", None)
+            if sky is not None and sky.isVisible():
+                sky.setGeometry(self.stack.rect())
+            column = min(700, wide - 8)
+            left_pad = (wide - column) // 2
+            right_pad = max(0, wide - left_pad - column)
+            if (left_pad, right_pad) != getattr(self, "pads", None):
+                self.pads = (left_pad, right_pad)
+                self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
+                self.feed.setContentsMargins(left_pad, 0, right_pad + 8, 0)
+            return
         self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
         room = wide - 140
         column = min(760, room)
@@ -1041,6 +1107,15 @@ class LlmPage(FullPage):
         column.addStretch()
         return card
 
+    def hello_sheet(self):
+        """Пустой разговор в шторке: рой и «Что сделаем?» уже видны за ней, хватит строки."""
+        note = QLabel("Спрашивай что угодно. Всё считается на этом компьютере.")
+        note.setObjectName("muted")
+        note.setAlignment(Qt.AlignHCenter)
+        note.setWordWrap(True)
+        note.setContentsMargins(0, 14, 0, 14)
+        return note
+
     def paint_style(self):
         base, edge = (lens.css(c) for c in lens.glass())
         style = f"""
@@ -1074,6 +1149,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 """)
 
     def paintEvent(self, event):
+        if self.sheet:
+            return self.paint_sheet()
         p = QPainter(self)
         top = self.body().top() - 14
         p.setRenderHint(QPainter.Antialiasing)
@@ -1097,6 +1174,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def layout_page(self, area):
         self.head_edge = self.width() - SIDE
+        if self.sheet:
+            self.place_sheet()
+            self.panel.setGeometry(area)
+            self.fit_timer.start()
+            return
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
@@ -1537,7 +1619,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             QTimer.singleShot(0, lambda: self.fill_older(self.older, everything[:recent], 0))
         self.feed.setAlignment(Qt.AlignTop if self.chat["messages"] else Qt.Alignment())
         if not self.chat["messages"]:
-            self.feed.addWidget(self.hello())
+            self.feed.addWidget(self.hello_sheet() if self.sheet else self.hello())
         self.status_line.setText("")
         self.stick = True
         self.sync()
@@ -3158,7 +3240,183 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             self.reply.cancel()
             return True
+        if self.sheet:   # разговор сворачивается к инструментам, а не закрывается
+            self.collapse()
+            return True
         return False
+
+    # --- шторка: разговор поверх размытого главного экрана ----------------------------
+    SHEET_HEAD, SHEET_FOOT = 44, 14   # полоса с ручкой сверху и отступ снизу
+
+    def sheet_parts(self):
+        if getattr(self, "grip", None) is not None:
+            return
+        self.grip = Grip(self)
+        self.tools_btn = lens.Capsule("Инструменты", self.collapse, "bare", icon="tiles", height=32)
+        self.tools_btn.setParent(self)
+        self.tools_btn.setToolTip("Свернуть разговор и вернуться к инструментам (Esc)")
+        self.fresh_btn = lens.Round("plus", "Новый разговор", self.new_chat, 34)
+        self.fresh_btn.setParent(self)
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(420)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
+        self.glide.valueChanged.connect(self.glided)
+        self.fade = QVariantAnimation(self)
+        self.fade.setDuration(420)
+        self.fade.setEasingCurve(QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.faded)
+        self.fade.finished.connect(self.fade_done)
+        self.fit_timer = QTimer(self)   # переписка выросла: шторка подтягивается вверх
+        self.fit_timer.setSingleShot(True)
+        self.fit_timer.setInterval(40)
+        self.fit_timer.timeout.connect(self.sheet_fit)
+        self.scroll.verticalScrollBar().rangeChanged.connect(
+            lambda *_: self.sheet and not self.folding and self.fit_timer.start())
+
+    def sheet_open(self, picture):
+        """Открыть шторкой: picture — снимок главного экрана, он размывается и уходит назад."""
+        self.sheet_parts()
+        self.sheet, self.folding = True, False
+        self.full = False   # окно не растёт: разговор живёт на одном экране с инструментами
+        self.picture = self.blur = None
+        if picture is not None and not picture.isNull():
+            sharp = picture.copy()
+            sharp.setDevicePixelRatio(1)
+            self.picture = sharp
+            self.blur = QPixmap.fromImage(mosaic.blurred(sharp.toImage(), 12))
+        self.back_btn.hide()
+        self.rail.hide()
+        for item in (self.grip, self.tools_btn, self.fresh_btn):
+            item.show()
+            item.raise_()
+        self.glide.stop()
+        self.fade.stop()
+        self.rim, self.aim, self.veil = float(max(self.height(), 400)), None, 0.0
+        if not self.chat["messages"]:
+            self.show_chat()
+        self.place_sheet()
+        self.fade.setStartValue(0.0)
+        self.fade.setEndValue(1.0)
+        self.fade.start()
+        QTimer.singleShot(0, self, lambda: self.sheet_fit(force=True))
+
+    def sheet_box(self):
+        """(левый край, ширина) шторки."""
+        wide = min(760, self.width() - 80)
+        return (self.width() - wide) // 2, wide
+
+    def sheet_target(self):
+        """Сколько места нужно переписке: шторка растёт вверх, пока не упрётся в верх окна."""
+        high = self.height()
+        used = 0
+        for i in range(self.feed.count()):
+            item = self.feed.itemAt(i).widget()
+            if item is not None and not item.isHidden():
+                used = max(used, item.geometry().bottom() + 1)
+        bar = self.scroll.verticalScrollBar()
+        if bar.maximum() > 0:
+            used = max(used, self.scroll.viewport().height() + bar.maximum())
+        holder = self.holder.height() or self.holder.sizeHint().height()
+        need = self.SHEET_HEAD + used + 8 + holder + self.SHEET_FOOT
+        least = self.SHEET_HEAD + 56 + holder + self.SHEET_FOOT
+        return float(max(64, min(high - least, high - need)))
+
+    def sheet_fit(self, force=False):
+        if not self.sheet or self.folding or not self.isVisible():
+            return
+        if getattr(self.grip, "press", None):
+            return
+        aim = self.sheet_target()
+        if not force and self.aim is not None and abs(aim - self.aim) < 2:
+            return
+        self.aim = aim
+        self.glide.stop()
+        self.glide.setStartValue(float(self.rim))
+        self.glide.setEndValue(aim)
+        self.glide.start()
+
+    def glided(self, value):
+        self.rim = float(value)
+        self.place_sheet()
+        self.update()
+
+    def faded(self, value):
+        self.veil = float(value)
+        self.update()
+
+    def fade_done(self):
+        if self.folding:
+            self.folding = False
+            self.box.back(False)
+
+    def place_sheet(self):
+        if getattr(self, "grip", None) is None:
+            return
+        left, wide = self.sheet_box()
+        top = int(self.rim)
+        self.grip.setGeometry(left + wide // 2 - 44, top + 2, 88, 24)
+        self.tools_btn.move(left + 14, top + 8)
+        self.fresh_btn.move(left + wide - 14 - self.fresh_btn.width(), top + 7)
+        body_top = top + self.SHEET_HEAD
+        self.stack.setGeometry(QRect(left + 12, body_top, wide - 24,
+                                     max(80, self.height() - self.SHEET_FOOT - body_top)))
+        self.place_parts()
+
+    def collapse(self):
+        """Свернуть к инструментам: шторка уезжает вниз, папки проступают из размытия."""
+        if not self.sheet or self.folding:
+            return
+        self.folding = True
+        self.slash.hide()
+        self.panel.hide()
+        self.glide.stop()
+        self.glide.setStartValue(float(self.rim))
+        self.glide.setEndValue(float(self.height() + 30))
+        self.glide.start()
+        self.fade.stop()
+        self.fade.setStartValue(float(self.veil))
+        self.fade.setEndValue(0.0)
+        self.fade.start()
+
+    def paint_sheet(self):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        shape = lens.outline(self)
+        p.fillPath(shape, QColor(T["bg"]))
+        p.setClipPath(shape)
+        area = QRectF(self.rect())
+        veil = self.veil
+        if self.picture is not None:   # главный экран отъезжает вглубь и тонет в размытии
+            p.save()
+            scale = 1 - .06 * veil
+            centre = QPointF(area.width() / 2, area.height() * .3)
+            p.translate(centre)
+            p.scale(scale, scale)
+            p.translate(-centre)
+            p.drawPixmap(area, self.picture, QRectF(self.picture.rect()))
+            if self.blur is not None:
+                p.setOpacity(veil)
+                p.drawPixmap(area, self.blur, QRectF(self.blur.rect()))
+            p.restore()
+            p.fillRect(area, lens.tint("bg", .45 * veil))
+        else:
+            lens.backdrop(p, area)
+        left, wide = self.sheet_box()
+        sheet = QRectF(left, self.rim, wide, area.height() - self.rim + 40)
+        p.setPen(Qt.NoPen)
+        for grow, alpha in ((14, 10), (7, 16)):   # мягкая тень над шторкой
+            p.setBrush(QColor(0, 0, 0, int(alpha * veil)))
+            p.drawRoundedRect(sheet.adjusted(-grow / 2, -grow / 2, grow / 2, 0), 32 + grow / 2, 32 + grow / 2)
+        under = QPainterPath()
+        under.addRoundedRect(sheet, 32, 32)
+        p.fillPath(under, lens.tint("bg", .6))
+        lens.slab(p, sheet, 32)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if self.sheet and event.position().y() < self.rim and event.button() == Qt.LeftButton:
+            return self.collapse()   # нажали по размытым инструментам над шторкой
+        super().mousePressEvent(event)
 
     def shutdown(self):
         self.ears.cancel()
