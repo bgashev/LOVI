@@ -17,13 +17,18 @@ def violet():
     return VOICE[QColor(T["bg"]).lightness() < 128]
 
 
+def cool():
+    """Подложка групп на голом фоне страницы: прохладный серый вместо тёплого бежевого."""
+    return QColor("#2C2E2F" if QColor(T["bg"]).lightness() < 128 else "#E6E7E7")
+
+
 def fill():
-    """Заливка внутри плашек: в светлой теме заметно легче, чем T["soft"]."""
-    soft, card = QColor(T["soft"]), QColor(T["card"])
+    """Заливка внутри плашек: в светлой теме заметно легче подложки на фоне."""
+    base, card = cool(), QColor(T["card"])
     if QColor(T["bg"]).lightness() < 128:
-        return soft
+        return base
     return QColor(*(round(a + (b - a) * .55) for a, b in
-                    zip(soft.getRgb()[:3], card.getRgb()[:3])))
+                    zip(base.getRgb()[:3], card.getRgb()[:3])))
 
 
 def place_header(page, top, side):
@@ -112,7 +117,7 @@ def badge(glyph, tone=None):
 
 class Pill(Cap):
     """Тихая общая подложка: мягкая капсула без тени."""
-    tone = staticmethod(lambda: fill())  # на голом фоне страницы подложке нужен цвет темнее
+    tone = staticmethod(lambda: cool())  # подложка группы на фоне страницы
 
     def paintEvent(self, _):
         p = painter(self)
@@ -124,7 +129,7 @@ class Pill(Cap):
 
 class Segments(GlassSegmented):
     """Переключатель-капсула: полностью круглые края и линза «Стекло»."""
-    tone = staticmethod(lambda: fill())
+    tone = staticmethod(lambda: cool())
 
     def __init__(self, *args):
         super().__init__(*args)
