@@ -218,11 +218,12 @@ class Choice(QAbstractButton):
 
     def paintEvent(self, _):
         from .screenrec.tiles import icon
+        from .voiceparts import pick
         p = painter(self)
         on = self.isChecked()
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         p.setBrush(QColor(T["soft"] if self.underMouse() and not on else T["bg"]))
-        p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
+        p.setPen(pick(1.5) if on else Qt.NoPen)
         p.drawRoundedRect(box, 16, 16)
         align = Qt.AlignLeft | Qt.AlignVCenter
         two = self.height() >= 48

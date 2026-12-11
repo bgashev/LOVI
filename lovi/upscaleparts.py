@@ -8,7 +8,7 @@ from .compare import CompareView
 from .cutoutparts import Key, face
 from .depth import IconButton
 from .toolparts import painter
-from .voiceparts import badge, capsule, fill
+from .voiceparts import badge, capsule, fill, pick
 from .widgets import T
 
 PANEL = 316
@@ -76,7 +76,7 @@ class ModelRow(QAbstractButton):
         if not self.isEnabled():
             p.setOpacity(.42)
         on = self.isChecked()
-        p.setPen(QPen(QColor(T["ac"]), 1.5) if on or self.hasFocus() else Qt.NoPen)
+        p.setPen(pick() if on or self.hasFocus() else Qt.NoPen)
         p.setBrush(fill() if on or self.underMouse() else Qt.NoBrush)
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 18, 18)
         p.drawImage(QRectF(6, 3.5, 43, 43), badge("cut:" + GLYPHS.get(self.key, "image")))

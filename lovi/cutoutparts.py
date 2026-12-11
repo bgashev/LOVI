@@ -16,7 +16,7 @@ from .glide import Glide
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolparts import Compare, Swatches, blend, painter
-from .voiceparts import Empty, Segments, badge, fill
+from .voiceparts import Empty, Segments, badge, fill, pick
 from .widgets import T, animate
 
 ICONS = {
@@ -918,15 +918,9 @@ class Layer(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         box = self.box()
-        if self.turn > 0:
-            ring = QColor(T["ac"])
-            ring.setAlphaF(.55 * self.turn)
-            p.setPen(Qt.NoPen)
-            p.setBrush(ring)
-            p.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 26, 26)
-        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setPen(pick(1.5, self.turn) if self.turn > .02 else QPen(QColor(T["line"]), 1))
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5), 23.5, 23.5)
+        p.drawRoundedRect(box.adjusted(.75, .75, -.75, -.75), 23.5, 23.5)
         thumb = QRectF(box.left() + 11, box.top() + 11, 52, 39)
         shape = QPainterPath()
         shape.addRoundedRect(thumb, 10, 10)

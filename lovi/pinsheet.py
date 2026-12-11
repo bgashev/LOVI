@@ -66,8 +66,9 @@ class Row(QAbstractButton):
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self.underMouse():
             box.translate(0, -1)
+        from .voiceparts import pick
         picked = self.place is not None
-        p.setPen(QPen(QColor(T["ac"]), 2) if picked or self.hasFocus() else Qt.NoPen)
+        p.setPen(pick() if picked or self.hasFocus() else Qt.NoPen)
         p.setBrush(QColor(T["soft" if self.underMouse() else "bg"]))
         p.drawRoundedRect(box, 18, 18)
         mark(p, self.key, QPointF(box.left() + 28, box.center().y()), 22, QColor(T["ac"]))
