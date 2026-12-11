@@ -16,7 +16,7 @@ errors = []
 sys.excepthook = lambda *a: (errors.append(a), sys.__excepthook__(*a))
 from lovi import ui  # noqa: E402
 from lovi.island import TOOLS  # noqa: E402
-from lovi.toolbox import FULL, HIDDEN, PAGES, VIEWERS  # noqa: E402
+from lovi.toolbox import FULL, HIDDEN, INSIDE_PHOTO, PAGES, VIEWERS  # noqa: E402
 
 
 def wait(ms):
@@ -37,7 +37,7 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3  # PDF-тройка в LOVI PDF
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1  # PDF-тройка в LOVI PDF; режимы «LOVI Фото» без своих карточек; сама «LOVI Фото» открывается карточкой просмотрщика
 
 def fits():
     items = tools.shown()

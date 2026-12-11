@@ -56,12 +56,13 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · BETA", "tool.touchpad"),
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · BETA", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск · BETA", "tool.disk"),
-         ("viewphoto", "LOVI Фото", "Просмотр · BETA", "tool.view_photo"),
+         ("viewphoto", "LOVI Фото", "Увеличить, убрать фон · BETA", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук · BETA", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "Читать, соединить, разделить", "tool.view_pdf"),
          ("viewcdr", "LOVI CDR", "Макеты · BETA", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · BETA", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки · BETA", "tool.view_torrent"))
+INSIDE_PHOTO = ("cutout", "upscale")  # теперь режимы «LOVI Фото», отдельных карточек нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -84,7 +85,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "record": "скринкаст запись видео микрофон", "upscale": "апскейл качество резкость увеличить",
          "vector": "трассировка svg вектор логотип corel", "split": "pdf листы разрезать",
          "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
-         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif",
+         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif увеличить апскейл качество резкость удалить фон вырезать прозрачный png расширить кадр заливка",
          "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
@@ -99,7 +100,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
-    ("photo", "Фото", "", "", ("photo", "cutout", "upscale", "vector", "viewphoto", "viewcdr", "convert", "compress")),
+    ("photo", "Фото", "", "", ("photo", "vector", "viewphoto", "viewcdr", "convert", "compress")),
     ("pdf", "PDF", "", "", ("viewpdf", "compress")),
     ("other", "Прочее", "", "", ("bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk")))
 # не инструменты, но лежат рядом с ними
@@ -115,7 +116,7 @@ def suits(key, path):
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
         return ext in PHOTO
-    if key in ("cutout", "photo"):
+    if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
@@ -3150,7 +3151,7 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"),
         "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
@@ -3184,6 +3185,8 @@ class Toolbox(QWidget):
         self.setFocusPolicy(Qt.ClickFocus)
         self.cards = []
         for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS), *EXTRA):
+            if key in INSIDE_PHOTO:
+                continue
             card = Row(key, name, note, self)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
@@ -3430,6 +3433,8 @@ class Toolbox(QWidget):
         self.update()
 
     def open(self, key, start=False):
+        if key == "viewphoto":  # «LOVI Фото» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
+            key = "lphoto"
         self.pin_mode(False)
         self.search.clear()
         if key == "viewpdf" or key in PDF_OLD:
