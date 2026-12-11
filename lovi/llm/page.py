@@ -2884,6 +2884,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
         if key == "editor":
             return host.open_editor(files)
+        if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
+            from ..viewers import open_viewer
+            window = open_viewer(host, "pdf")
+            window.add_files(list(files or []))
+            return window.set_mode(0 if key == "viewpdf" else 1)
         host.open_target(key)
         if host.tools.page is not None and host.tools.page is not self and files:
             fit = [p for p in files if suits(key, p)]

@@ -938,6 +938,8 @@ class Window(QWidget):
     # --- нижняя капсула: три своих пункта и «Инструменты» -----------------
     def pins(self):
         saved = self.settings.get("pins")
+        if isinstance(saved, list):  # три PDF-инструмента переехали в LOVI PDF
+            saved = ["viewpdf" if key in ("split", "join", "order") else key for key in saved]
         known = [key for key in saved if key in SHORT] if isinstance(saved, list) else []
         known = list(dict.fromkeys(known))
         return (known + [key for key in KEYS if key not in known])[:3]

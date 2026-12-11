@@ -37,7 +37,7 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS)
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3  # PDF-тройка в LOVI PDF
 
 def fits():
     items = tools.shown()
@@ -69,7 +69,7 @@ wait(700)
 assert tools.group == "audio" and len(tools.shown()) == 11  # назад в ту же категорию
 tools.home()
 wait(700)
-for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:
+for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)
     assert tools.page.key == key and tools.page.isVisible(), key
@@ -81,12 +81,12 @@ assert not errors, errors
 cards = {card.key: card for card in tools.cards}
 w.island.choose(4)
 wait(400)
-for key in ("convert", "voice", "compress", "order"):
+for key in ("convert", "voice", "compress", "qr"):
     cards[key].click()
-assert tools.picking == ["loader", "voice", "order"], tools.picking
+assert tools.picking == ["loader", "voice", "qr"], tools.picking
 w.island.choose(4)
 wait(400)
-assert w.settings["pins"] == ["loader", "voice", "order"]
+assert w.settings["pins"] == ["loader", "voice", "qr"]
 w.island.choose(1)
 wait(900)
 assert w.section == TOOLS and tools.page.key == "voice" and w.island.current == 1

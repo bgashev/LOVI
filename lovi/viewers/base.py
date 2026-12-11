@@ -177,7 +177,7 @@ class ViewerWindow(QWidget):
                 host.tools.page.send_files([path])
             return
         host.open_target(key)
-        if host.tools.page is not None:
+        if host.tools.page is not None and key != "viewpdf":
             host.tools.page.add([path])
 
     def tool_entry(self, title, key):

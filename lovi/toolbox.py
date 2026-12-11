@@ -53,15 +53,13 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("touchpad", "LOVI TouchPad", "Мышь в телефоне · BETA", "tool.touchpad"),
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · BETA", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск · BETA", "tool.disk"),
-         ("split", "Разделить PDF", "Достать нужные листы", "tool.pdf_split"),
-         ("join", "Соединить PDF", "Несколько в один", "tool.pdf_merge"),
-         ("order", "Порядок страниц", "Двигать и крутить", "tool.pdf_pages"),
          ("viewphoto", "LOVI Фото", "Просмотр · BETA", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук · BETA", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Читать и править · BETA", "tool.view_pdf"),
+         ("viewpdf", "LOVI PDF", "Читать, соединить, разделить", "tool.view_pdf"),
          ("viewcdr", "LOVI CDR", "Макеты · BETA", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · BETA", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки · BETA", "tool.view_torrent"))
+PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
 # слова, по которым инструмент находится поиском, кроме названия и подсказки
@@ -85,7 +83,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
          "viewphoto": "просмотрщик изображений фото картинки открыть heic gif",
          "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
-         "viewpdf": "просмотрщик пдф документ читать редактор подпись",
+         "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
          "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача"}
@@ -99,7 +97,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("photo", "cutout", "upscale", "vector", "viewphoto", "viewcdr", "convert", "compress")),
-    ("pdf", "PDF", "", "", ("viewpdf", "split", "join", "order", "compress")),
+    ("pdf", "PDF", "", "", ("viewpdf", "compress")),
     ("other", "Прочее", "", "", ("bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
@@ -3162,6 +3160,14 @@ class Toolbox(QWidget):
     def open(self, key, start=False):
         self.pin_mode(False)
         self.search.clear()
+        if key == "viewpdf" or key in PDF_OLD:
+            files = [p for p in self.waiting if p.lower().endswith(".pdf")]
+            if self.waiting:
+                self.back(False)
+            window = viewers.open_viewer(self.host, "pdf")
+            window.add_files([os.path.abspath(p) for p in files])
+            window.set_mode(1 if key in PDF_OLD or len(files) > 1 else 0)
+            return window
         if key in VIEWERS:  # просмотрщики — отдельные лёгкие окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
@@ -3260,9 +3266,9 @@ class Toolbox(QWidget):
         if not keys:
             self.say("Эти файлы мне не подходят: нужны фото, видео, звук или PDF")
             return
-        pdfs = sum(suits("split", p) for p in paths)
+        pdfs = sum(suits("viewpdf", p) for p in paths)
         if pdfs > 1:
-            keys = ["join"]
+            keys = ["viewpdf"]
         self.back(len(keys) > 1)
         self.waiting = paths
         if len(keys) == 1:
