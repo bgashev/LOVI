@@ -3114,6 +3114,8 @@ class VoiceSplit(Page):
         self.tracks[self.playing].update()
 
     def hush(self):
+        if not hasattr(self, "clock"):   # страницу прячут, пока она ещё собирается
+            return
         self.clock.stop()
         if self.playing is not None:
             self.player.stop()

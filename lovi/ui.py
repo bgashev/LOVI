@@ -677,6 +677,7 @@ class Window(QWidget):
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
         self.tools.setGeometry(self.rect())
+        self.switch.place()
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
         self.back_btn.move(60 + self.caption.width() + 8, 10)

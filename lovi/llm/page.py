@@ -20,7 +20,7 @@ from shiboken6 import isValid
 from .. import healer, mosaic, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import EDGE, SIDE, FullPage
+from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
@@ -844,7 +844,7 @@ class LlmPage(FullPage):
         self.model = settings.get("llm_model", "")
         self.ocr = settings.get("ocr_model", "")
         self.image_model = settings.get("media_image", "")   # для фоторедактора
-        self.think = bool(settings.get("llm_think", False))
+        self.think = False   # долгих раздумий перед ответом больше нет: отвечаем сразу
         self.reply = Work(self)
         self.reply.progress.connect(self.reply_progress)
         self.reply.finished.connect(self.reply_done)
@@ -930,13 +930,10 @@ class LlmPage(FullPage):
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
-        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
-                                    self.toggle_think)
         self.ctx_ring = ctxring.CtxRing(self.compress_now)
         top.addWidget(self.ctx_ring, 0, Qt.AlignBottom)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
-        top.addWidget(self.think_btn, 0, Qt.AlignBottom)   # «Думать» — в одном ряду с микрофоном
         self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
@@ -1082,14 +1079,46 @@ class LlmPage(FullPage):
         return login.capitalize() if login.isalpha() and len(login) > 2 and \
             login.lower() not in ("admin", "user", "root", "owner", "administrator") else ""
 
+    def welcome(self):
+        """Крупное приветствие на пустом экране; пропадает вместе с ним, когда начался разговор."""
+        hour = time.localtime().tm_hour
+        said = ("Доброе утро" if 5 <= hour < 12 else "Добрый день" if 12 <= hour < 18
+                else "Добрый вечер" if 18 <= hour < 23 else "Доброй ночи")
+        name = self.user_name()
+        title = QLabel(f"{said}, {name}" if name else said)
+        title.setObjectName("welcome")
+        title.setAlignment(Qt.AlignHCenter)
+        title.setCursor(Qt.PointingHandCursor)
+        title.setToolTip("Нажми, чтобы поменять имя")
+        title.mousePressEvent = lambda _e: self.ask_name()
+        return title
+
+    def ask_name(self):
+        name, ok = QInputDialog.getText(self, "Как к тебе обращаться?", "Имя:",
+                                        text=self.user_name())
+        if ok:
+            self.box.host.settings["user_name"] = name.strip()
+            appstore.save_settings(self.box.host.settings)
+            self.show_chat()
+
+    def fit_hero(self):
+        """Сфера растёт вместе с окном, чтобы приветствие и подписи всегда помещались."""
+        card = getattr(self, "hero", None)
+        if card is not None and isValid(card):
+            low = self.height() < 760   # в низком окне приветствие скромнее, сфере больше места
+            card.welcome.setStyleSheet("font-size: 30px; padding: 0;" if low else "")
+            room = self.scroll.viewport().height()   # всё, кроме сферы: приветствие, подписи, кнопка
+            card.orb.set_zoom(min(1.08, max(.5, (room - (185 if low else 225)) / 210)))
+
     def hello(self):
-        """Пустой экран: сфера, приглашение и подсказки."""
+        """Пустой экран: приветствие, сфера и приглашение."""
         key = self.starter()
         ready = bool(self.ready_models())
         size = f"{catalog.find(key)['gb']:.1f}".replace(".", ",") + " ГБ"
-        card = hero.Hero(self.mood, ready, size, lambda: self.act(self.starter()),
-                         self.hero_ask, self.choose_form)
+        card = hero.Hero(self.welcome(), self.mood, ready, size,
+                         lambda: self.act(self.starter()), self.choose_form)
         self.hero = card
+        QTimer.singleShot(0, self, self.fit_hero)
         if not getattr(self, "hero_wired", False):
             self.hero_wired = True
             self.work.progress.connect(self.hero_progress)
@@ -1121,10 +1150,6 @@ class LlmPage(FullPage):
         return card.orb if card is not None and isValid(card) and not self.chat["messages"] \
             else None
 
-    def hero_ask(self, text):
-        self.input.setPlainText(text)
-        self.send()
-
     def choose_form(self):
         orb = self.chosen_from()
         if orb is None:
@@ -1134,7 +1159,7 @@ class LlmPage(FullPage):
             self.chooser.picked.connect(self.picked_form)
             self.chooser.closed.connect(self.form_closed)
         start = orb.mapTo(self, QPoint(orb.width() // 2, orb.height() // 2))
-        top = 46
+        top = 52
         keep = self.scroll.sizePolicy()
         keep.setRetainSizeWhenHidden(True)   # иначе поле ввода уезжает на место переписки
         self.scroll.setSizePolicy(keep)
@@ -1172,8 +1197,7 @@ QFrame#mine QLabel#note {{ color: {T['bg']}; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
-QLabel#heroTitle {{ color: {T['fg']}; font-size: 26px; font-weight: 800; }}
-QLabel#welcome {{ color: {T['fg']}; font-size: 46px; font-weight: 800; padding: 28px 0 0 0; }}
+QLabel#welcome {{ color: {T['fg']}; font-size: 40px; font-weight: 800; padding: 8px 0 0 0; }}
 QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
   min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
 QPushButton#idea:hover {{ border-color: {T['ac']}; }}
@@ -1200,14 +1224,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
         self.full = False   # окно не растёт и не сжимается при переключении вкладок
         self.back_btn.hide()
-        self.rail.hide()
+        self.rail.show()
         self.chip.hide()
         if getattr(self, "mini", None) is None:   # во время разговора: маленькая сфера и «новый»
             self.mini = hero.Orb(self.mood, zoom=.36)
             self.mini.setParent(self)
             self.mini.pressed.connect(self.choose_form)
-            self.anew = lens.Round("plus", "Новый разговор", self.new_chat, 36, "glass")
-            self.anew.setParent(self)
         if not self.chat["messages"]:
             self.show_chat()
         self.talk_parts()
@@ -1217,28 +1239,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if getattr(self, "mini", None) is None:
             return
         busy = getattr(self, "chooser", None) is not None and self.chooser.isVisible()
-        talking = bool(self.chat["messages"])
-        self.mini.setVisible(talking and not busy)
-        self.anew.setVisible(talking)
-        self.mini.move(8, 48)
-        self.anew.move(self.width() // 2 + 148, 8)
-        self.anew.raise_()
-
-    def arrange(self):
-        self.head_edge = self.width() - SIDE
-        self.layout_page(self.rect().adjusted(SIDE, 46, -SIDE, -EDGE))
-        self.talk_parts()
+        self.mini.setVisible(bool(self.chat["messages"]) and not busy)
+        self.rail.setVisible(not busy)
+        self.mini.move(8, 112)
 
     def paintEvent(self, event):
         if self.sheet:
             return self.paint_sheet()
         p = QPainter(self)
+        top = self.body().top() - 14
         p.setRenderHint(QPainter.Antialiasing)
         shape = lens.outline(self)
         p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)
-        lens.backdrop(p, self.rect())
+        lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
         p.end()
+        super().paintEvent(event)
 
     def retheme(self):
         super().retheme()
@@ -1261,6 +1277,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
+        QTimer.singleShot(0, self, self.fit_hero)   # когда переписка получит свою высоту
+        self.talk_parts()
 
     def refresh(self):
         super().refresh()
@@ -1396,7 +1414,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.loading and not self.models.path(self.loading) and (media.kind_of(self.loading) or "text") == "text":
             name = f"Скачиваю · {int(self.work.share * 100)}%"
         self.chip.set(name)
-        self.think_btn.set(on=self.think)
         self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
@@ -1614,11 +1631,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
         self.squeezing = (chat, upto, "")
         self.squeezer.start(job)
-
-    def toggle_think(self):
-        self.think = not self.think
-        self.remember_setting("llm_think", self.think)
-        self.sync()
 
     def unload(self):
         if not self.reply.running:

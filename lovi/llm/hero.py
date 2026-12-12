@@ -4,14 +4,12 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ..parts import font
-from ..toolparts import heading
 from ..widgets import T
 from . import lens, swarm
 
-CHIPS = ("Что там качается?", "Включи музыку", "Убери фон с фото", "Сожми видео")
 ZOOM = 1.08
 
 
@@ -26,6 +24,10 @@ class Orb(swarm.Swarm):
         self.setToolTip("Выбрать вид сферы")
         self.setAccessibleName("Выбрать вид сферы")
 
+    def set_zoom(self, zoom):
+        self.zoom = zoom
+        self.setFixedSize(round(240 * zoom), round(210 * zoom))
+
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.pressed.emit()
@@ -37,41 +39,33 @@ class Orb(swarm.Swarm):
 
 
 class Hero(QWidget):
-    def __init__(self, mood, ready, size, fetch, ask, choose):
-        """ready — есть ли модель; size — сколько весит предлагаемая; fetch — скачать;
-        ask(текст) — нажали подсказку; choose — нажали на сферу."""
+    def __init__(self, welcome, mood, ready, size, fetch, choose):
+        """welcome — приветствие по имени; ready — есть ли модель; size — сколько весит
+        предлагаемая; fetch — скачать; choose — нажали на сферу."""
         super().__init__()
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
+        self.welcome = welcome
+        column.addWidget(welcome, 0, Qt.AlignHCenter)
         column.addStretch()
         self.orb = Orb(mood)
         self.orb.pressed.connect(choose)
         column.addWidget(self.orb, 0, Qt.AlignHCenter)
-        title = QLabel("Что сделаем?")
-        title.setObjectName("heroTitle")
-        title.setFont(heading(26))
+        title = QLabel("Что придумаем сегодня?")
+        title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)
         column.addWidget(title)
-        note = QLabel("Напиши или скажи. Нажми на сферу, чтобы выбрать её вид" if ready else
+        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — проверяй важное."
+                      if ready else
                       "LOVI AI ещё не скачан. Один раз скачай — дальше работает без интернета")
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)
         column.addWidget(note)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 10, 0, 0)
-        row.setSpacing(8)
-        row.addStretch()
         if not ready:
-            self.load = lens.Capsule(f"Скачать · {size}", fetch, "ink", icon="load", height=36)
-            row.addWidget(self.load)
-        else:
-            for text in CHIPS:
-                chip = lens.Capsule(text, lambda text=text: ask(text), "", height=32)
-                row.addWidget(chip)
-        row.addStretch()
-        column.addLayout(row)
+            self.load = lens.Capsule(f"Скачать · {size}", fetch, "ink", icon="load", height=34)
+            column.addWidget(self.load, 0, Qt.AlignHCenter)
         column.addStretch()
 
 

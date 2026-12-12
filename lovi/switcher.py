@@ -5,16 +5,16 @@
 import math
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from .parts import font
-from .widgets import T
+from .widgets import T, groove, thumb
 
 AI, TOOLS = 0, 1
 NAMES = ("LOVI AI", "Инструменты")
-HIGH, PAD = 36, 3
-WIDE, ICON = 132, 42   # ширина сегмента с подписью и без
+HIGH, PAD = 30, 3
+AIR, ICON = 30, 34   # поля вокруг подписи; ширина сегмента-значка
 
 
 def spark(p, at, size, colour):
@@ -89,21 +89,24 @@ class Switcher(QWidget):
             if folded and i == self.over:
                 self.setToolTip(name)
 
-    def segment(self):
-        return WIDE + (ICON - WIDE) * self.fold
+    def widths(self):
+        """Каждая кнопка занимает ровно столько, сколько нужно её подписи."""
+        metrics = QFontMetricsF(font(11))
+        return [wide + (ICON - wide) * self.fold
+                for wide in (metrics.horizontalAdvance(name) + AIR for name in NAMES)]
 
     def place(self):
-        width = round(self.segment() * 2 + PAD * 2)
+        width = round(sum(self.widths()) + PAD * 2)
         self.setFixedSize(width, HIGH)
         if self.parentWidget():
-            self.move((self.parentWidget().width() - width) // 2, 8)
+            self.move((self.parentWidget().width() - width) // 2, 12)
 
     def box(self, i):
-        each = self.segment()
-        return QRectF(PAD + i * each, PAD, each, HIGH - PAD * 2)
+        wide = self.widths()
+        return QRectF(PAD + sum(wide[:i]), PAD, wide[i], HIGH - PAD * 2)
 
     def index(self, pos):
-        return AI if pos.x() < self.width() / 2 else TOOLS
+        return AI if pos.x() < self.box(1).left() else TOOLS
 
     def mouseMoveEvent(self, event):
         over = self.index(event.position())
@@ -133,32 +136,28 @@ class Switcher(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        whole = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(T["ac"] if self.hasFocus() else T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(whole, whole.height() / 2, whole.height() / 2)
+        groove(p, QRectF(self.rect()), 12)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["ac"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
         first, second = self.box(0), self.box(1)
-        pill = first.translated((second.x() - first.x()) * self.slide, 0)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["fg"]))
-        p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+        k = self.slide
+        pill = QRectF(first.x() + (second.x() - first.x()) * k, first.y(),
+                      first.width() + (second.width() - first.width()) * k, first.height())
+        thumb(p, pill, 9)
         words = max(0.0, 1.0 - self.fold * 1.8)   # подписи гаснут раньше, чем сойдутся значки
         for i, name in enumerate(NAMES):
             here = self.box(i)
-            near = max(0.0, 1.0 - abs(self.slide - i))
-            off = QColor(T["fg" if self.over == i else "mu"])
-            on = QColor(T["bg"])
-            colour = QColor(*(round(a + (b - a) * near) for a, b in
-                              zip(off.getRgb()[:3], on.getRgb()[:3])))
-            p.setFont(font(12, True))
-            wide = p.fontMetrics().horizontalAdvance(name)
-            left = here.center().x() - (15 + 7 + wide) / 2 * words - 7.5 * (1 - words)
-            at = QPointF(left + 7.5, here.center().y())
-            (spark if i == AI else tiles)(p, at, 6.5, colour)
+            near = 1.0 - min(1.0, abs(k - i))
+            colour = QColor(T["fg" if near > .5 or self.over == i else "mu"])
             if words > 0:
                 p.setOpacity(words)
                 p.setPen(colour)
-                p.drawText(QRectF(left + 22, here.y(), wide + 4, here.height()),
-                           Qt.AlignLeft | Qt.AlignVCenter, name)
-                p.setOpacity(1)
+                p.setFont(font(11))
+                p.drawText(here, Qt.AlignCenter, name)
+            if words < 1:   # свёрнут: вместо подписей значки
+                p.setOpacity(1 - words)
+                (spark if i == AI else tiles)(p, here.center(), 6.0, colour)
+            p.setOpacity(1)
         p.end()
