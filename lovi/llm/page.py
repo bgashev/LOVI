@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, memos, metrocard, persona, tunercard, speechask
+from . import ears, hear, memos, metrocard, modelpop, persona, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
@@ -955,7 +955,7 @@ class LlmPage(FullPage):
         self.edge_line.under = self.under_row
         self.under_row.reserve = lambda: 0 if self.edge_line.rect_now.isEmpty() else int(
             self.edge_line.rect_now.right() - 10 + 8 - self.under_row.x())
-        self.panel = lens.ModelSheet(self)
+        self.panel = modelpop.ModelPop(self)
         self.sky = Sky(self.stack)
         self.sky.target = lambda: QRectF(self.dock.mapTo(self.stack, QPoint(0, 0)),
                                          QSizeF(self.dock.size())) if self.dock.isVisible() else None
@@ -1292,8 +1292,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Первый заход без моделей: список открывается сам, а Esc уводит из инструмента."""
         if self.quiet:
             return
-        self.open_models("text")
-        self.offered = True
         key = self.starter()   # «из коробки»: нужная модель качается сама, ничего выбирать не надо
         if not self.models.path(key) and not self.work.running and not self.loading:
             QTimer.singleShot(500, lambda: None if (self.loading or self.models.path(key))
@@ -1315,7 +1313,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         ready = dict(self.ready("text"))
         if self.model not in ready:
             self.model = next(iter(ready), "")
-        self.chip.set(ready.get(self.model, "") or f"{lens.KIND_TITLES['text']}: скачать модель")
+        name = ready.get(self.model, "") or f"{lens.KIND_TITLES['text']}: скачать модель"
+        if self.loading and not self.models.path(self.loading) and (media.kind_of(self.loading) or "text") == "text":
+            name = f"Скачиваю · {int(self.work.share * 100)}%"
+        self.chip.set(name)
         self.think_btn.set(on=self.think)
         self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
