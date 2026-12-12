@@ -680,7 +680,7 @@ class Message(QFrame):
             if self.bar:
                 box.setBottom(self.text.geometry().bottom() + 11)
             p.setPen(Qt.NoPen)
-            p.setBrush(voiceparts.cool())
+            p.setBrush(flow.plate())
             p.drawRoundedRect(box, 22, 22)
             p.end()
         if self.objectName() == "theirs":
