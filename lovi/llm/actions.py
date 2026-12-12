@@ -365,3 +365,21 @@ def cdr_export(files, args, say, cancelled, ctx):
             out.write(source.read())
         made.append(target)
     return made
+
+
+def doc_convert(files, args, say, cancelled, ctx):
+    """Документы и таблицы переводят LOVI Word и LOVI Grid своей командной строкой."""
+    from .. import craft
+    target = str(args.get("format") or "pdf").lower().lstrip(".")
+    made = []
+    for number, path in enumerate(files):
+        if cancelled():
+            break
+        key = craft.converter(path, target)
+        if key is None:
+            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести нечем")
+        say(number / len(files), f"{craft.APPS[key]['name']} переводит")
+        out = convert.free_path(ctx["folder"], toolwork._stem(path), target)
+        craft.run(key, ["convert", path, out])
+        made.append(out)
+    return made

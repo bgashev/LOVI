@@ -24,6 +24,7 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
+from ..craft import manual
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -2402,7 +2403,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
-        memo = guides.context(question, lambda key: bool(self.models.path(key)))
+        memo = "\n\n".join(filter(None, (guides.context(question, lambda key: bool(self.models.path(key))),
+                                        manual.context(question))))
         if memo:
             system += "\n\n" + memo
         guide = memos.context(question)

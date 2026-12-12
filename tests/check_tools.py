@@ -37,7 +37,7 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1  # PDF-тройка в LOVI PDF; режимы «LOVI Фото» без своих карточек; сама «LOVI Фото» открывается карточкой просмотрщика
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1 - 1  # PDF-тройка в LOVI PDF; режимы «LOVI Фото» без своих карточек; сама «LOVI Фото» открывается карточкой просмотрщика; «LOVI PDF» теперь и страница, и просмотрщик
 
 def fits():
     items = tools.shown()
@@ -46,7 +46,7 @@ def fits():
 
 # на главном экране пять папок: капсулы снизу нет
 root = tools.shown()
-assert len(tools.tiles) == 5 and root == [*tools.tiles], root
+assert len(tools.tiles) == 4 and root == [*tools.tiles], root
 assert not w.island.isVisible()
 fits()
 for tile in tools.tiles:
@@ -69,6 +69,8 @@ wait(700)
 assert tools.group == "audio" and len(tools.shown()) == 11  # назад в ту же категорию
 tools.home()
 wait(700)
+from lovi import craft
+craft.supported = lambda: True   # «LOVI PDF» как на Windows и macOS: страницей, а не окном просмотрщика
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)

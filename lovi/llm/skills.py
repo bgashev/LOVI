@@ -24,7 +24,7 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 ВИДЕО: Видеоредактор — полный монтаж в окне. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
 ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
 ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF: LOVI PDF — читать и править; из чата read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+PDF и документы (всё в «Инструменты → Прочее», каждую программу один раз скачать): LOVI PDF (читать, править, страницы, пароль), LOVI Word (DOCX как в Word), LOVI Grid (таблицы как в Excel); открыть — open_tool, перевести формат документа или таблицы — doc_convert. PDF из чата без скачивания: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
@@ -885,6 +885,13 @@ SKILLS = {skill.key: skill for skill in (
           "Плашка обрезки, когда куски видео или звука не названы по времени: человек выберет ручками"),
     Skill("track_card", "Слушаю трек", AUDIO + VIDEO, None,
           "Паспорт трека плашкой: темп, тональность, аккорды, метроном"),
+    Skill("doc_convert", "Перевожу документ",
+          (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex",
+           ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".xlsb"), actions.doc_convert,
+          "Перевести документ (LOVI Word: DOCX, DOC, ODT, RTF, MD, HTML, TXT в PDF и друг в друга) "
+          "или таблицу (LOVI Grid: XLSX, XLS, CSV, ODS в XLSX, CSV, TSV, JSON, HTML)",
+          {"format": _text("во что", "pdf", "docx", "odt", "rtf", "md", "html", "txt", "xlsx", "csv",
+                           "tsv", "json")}),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
           "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
     Skill("app_settings", "Меняю настройки", ANY, None,
@@ -1007,7 +1014,7 @@ def tidy(steps, files=()):
                 continue
         kept.append((key, args))
         if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
-                   "cdr_export", "read_aloud", *PDF_OUT):
+                   "cdr_export", "doc_convert", "read_aloud", *PDF_OUT):
             gave = _gives(key, args)
             made = True if gave is None else gave
         elif key not in REPLACES and made is None:
@@ -1552,7 +1559,25 @@ RULES = (
     ("to_phone", r"((отправ|скинь|перекинь|передай|кинь)\w*[^.]{0,20}на телефон|на телефон\w* (отправ|скинь|перекинь)\w*)",
      lambda t: {}),
 )
+DOC_WORDS = (("pdf", r"пдф|pdf"), ("docx", r"docx|ворд|word"), ("xlsx", r"xlsx|эксел|excel"),
+             ("csv", r"csv"), ("tsv", r"tsv"), ("json", r"json"), ("html", r"html"),
+             ("md", r"markdown|маркдаун|\bmd\b"), ("odt", r"odt"), ("rtf", r"rtf"), ("txt", r"txt|простой текст"))
+
+
+def _doc_target(text, files):
+    """«Переведи в PDF» про документ или таблицу: во что, или пусто."""
+    kinds = SKILLS["doc_convert"]
+    if not files or not all(kinds.fits(p) for p in files):
+        return ""
+    found = re.search(r"(конверт\w*|переведи|переделай|преобразуй|сохрани|сделай)\b[^.]*?\b(?:в|как|из него)\s+(\S+)", text)
+    if not found:
+        return ""
+    return next((key for key, pattern in DOC_WORDS if re.match(pattern, found[2])), "")
+
+
 OPENERS = (
+    ("viewpdf", r"(lovi pdf|pdfcraft)"), ("wordcraft", r"(lovi word|wordcraft|\bворд)"),
+    ("gridcraft", r"(lovi grid|gridcraft|эксель|excel)"),
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),
     ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(lovi память)"),
     ("editor", r"(видеоредактор|смонтир)"), ("viewtorrent", r"(торрент)"),
@@ -1657,6 +1682,9 @@ def understand(question, files=()):
         return [("photo_show", {"action": "compare"})]
     if pictures and re.search(r"(подправ|поправ|доработ)\w*[^.]{0,20}(кист|фон\w* вручную)|разбер\w* на слои", text):
         return [("open_tool", {"tool": "cutout", "brush": True})]
+    wanted = _doc_target(text, files)
+    if wanted:
+        return [("doc_convert", {"format": wanted})]
     link = URL.search(question)
     code = qrwords.parse(question)
     if code:
