@@ -58,7 +58,8 @@ class Torrent(unittest.TestCase):
         self.assertTrue(item.finished, (item.state, item.progress, item.error))
         until = time.monotonic() + 30  # движок дописывает на диск чуть позже, чем «готово»
         while time.monotonic() < until and any(
-                Path(out, "Папка", name).read_bytes() != body for name, body in data.items()):
+                not Path(out, "Папка", name).is_file() or Path(out, "Папка", name).read_bytes() != body
+                for name, body in data.items()):
             seeder.tick()
             leecher.tick()
             time.sleep(.2)
