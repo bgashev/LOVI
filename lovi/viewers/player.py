@@ -1,30 +1,27 @@
-"""LOVI Плеер: «Воздух». Обложка и сияние для музыки, чистый кадр для видео,
-всё управление в одной капсуле."""
+"""LOVI Плеер: у музыки конверт с пластинкой, у видео кадр и ряд кнопок под ним.
+Очередь и настройки живут в боковой панели."""
 import json
 import os
-import threading
 import time
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QCursor, QImage, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QCursor, QImage, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMenu, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
-from ..editor import media
 from ..editor.controls import ICONS, IconButton
 from ..playlist import clock
 from ..store import data_dir
-from ..toolparts import painter
-from ..widgets import T, label, round_menu
+from ..widgets import round_menu
 from . import KINDS, queuelist, subs, tags
 from .base import ViewerWindow
 from .canvas import NEUTRAL, Canvas
 from .eqpanel import EqPanel, Pipe
 from .mini import Mini
-from .queuepanel import WIDE, QueuePanel
-from .stage import Capsule, PlayButton, Pop, Stage, chip, slider
+from .pdfview import Cap
+from .queuepanel import QueuePanel
+from .stage import (NARROW, Fader, Key, Line, Panel, Pill, Stage, chip, link, pill_button)
 
 AUDIO = (".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma", ".aif", ".aiff")
 LISTS = (".m3u", ".m3u8")
@@ -32,6 +29,7 @@ RATES = (.5, .75, 1.0, 1.25, 1.5, 2.0)
 KEEP = 200  # стольким файлам помним место остановки
 
 ICONS.update({
+    "plus": '<path d="M12 5v14M5 12h14"/>',
     "track_back": '<path d="M18 6l-9 6 9 6zM6 6v12"/>',
     "track_next": '<path d="M6 6l9 6-9 6zM18 6v12"/>',
     "shuffle": '<path d="M3 6h3l12 12h3M3 18h3L18 6h3M18 3l3 3-3 3M18 15l3 3-3 3"/>',
@@ -39,61 +37,6 @@ ICONS.update({
     "sub": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h4M13 14h4M7 11h2"/>',
     "pic": '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 8h6M12 12h8M12 16h6"/>',
 })
-
-
-class Wave(QWidget):
-    """Полоса перемотки: у звука с настоящей волной, у видео ровная."""
-    seek = Signal(float)  # доля 0..1
-
-    def __init__(self, tall=30):
-        super().__init__()
-        self.share, self.levels, self.hover = 0.0, [], None
-        self.setFixedHeight(tall)
-        self.setMouseTracking(True)
-        self.setCursor(Qt.PointingHandCursor)
-        self.length = 0.0
-        self.setAccessibleName("Перемотка")
-
-    def at(self, x):
-        return max(0.0, min(1.0, (x - 8) / max(1, self.width() - 16)))
-
-    def mousePressEvent(self, event):
-        self.seek.emit(self.at(event.position().x()))
-
-    def mouseMoveEvent(self, event):
-        self.hover = self.at(event.position().x())
-        if event.buttons() & Qt.LeftButton:
-            self.seek.emit(self.hover)
-        if self.length:
-            self.setToolTip(clock(self.hover * self.length))
-        self.update()
-
-    def leaveEvent(self, _):
-        self.hover = None
-        self.update()
-
-    def paintEvent(self, _):
-        p = painter(self)
-        p.setPen(Qt.NoPen)
-        wide, middle = self.width() - 16, self.height() / 2
-        done, rest = QColor(T["fg"]), QColor(T["fg"])
-        rest.setAlpha(48)
-        if self.levels:
-            count = max(1, int(wide / 4))
-            for i in range(count):
-                a, b = i * len(self.levels) // count, (i + 1) * len(self.levels) // count
-                level = max(self.levels[a:max(b, a + 1)] or [0])
-                high = max(2.0, min(1.0, level) * (self.height() - 4))
-                p.setBrush(done if i / count <= self.share else rest)
-                p.drawRoundedRect(QRectF(8 + i * 4, middle - high / 2, 2, high), 1, 1)
-        else:
-            thick = 4 if self.hover is not None else 2
-            p.setBrush(rest)
-            p.drawRoundedRect(QRectF(8, middle - thick / 2, wide, thick), thick / 2, thick / 2)
-            p.setBrush(done)
-            p.drawRoundedRect(QRectF(8, middle - thick / 2, wide * self.share, thick),
-                              thick / 2, thick / 2)
-            p.drawEllipse(QRectF(8 + wide * self.share - 5, middle - 5, 10, 10))
 
 
 class Screen(QVideoWidget):
@@ -110,7 +53,6 @@ class Screen(QVideoWidget):
 
 class Viewer(ViewerWindow):
     kind = "player"
-    waved = Signal(str, object)
     least = (700, 540)
     usual = (960, 640)
 
@@ -131,39 +73,20 @@ class Viewer(ViewerWindow):
         self.queue, self.mini, self.subs = queuelist.Queue(), None, None
         self.key, self.shift_ms, self.look = 0, 0, dict(NEUTRAL)
         self.sound = True
+        self.page = None  # что открыто в боковой панели
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
         self.screen_, self.canvas, self.stage = Screen(), Canvas(), Stage()
         self.player.setVideoOutput(self.screen_)
         if hasattr(self.player, "setPitchCompensation"):
             self.player.setPitchCompensation(True)
-        for item in (self.stage, self.screen_, self.canvas):
+        for item in (self.screen_, self.canvas):
             self.stack.addWidget(item)
-        self.stage.set_track("Брось сюда видео или музыку", "или нажми Ctrl+O", None, empty=True)
-        self.root.addWidget(self.stack, 1)
-        self.queue_panel = QueuePanel(self.stage, self.shuffle_queue, self.save_queue,
-                                      self.add_files, self.open_list)
-        self.queue_panel.chosen.connect(self.load)
-        self.queue_panel.list.dropped.connect(self.queue_add)
-        self.queue_panel.list.reordered.connect(self.reordered)
-        self.queue_panel.list.removed.connect(self.queue_remove)
-        self.stage.installEventFilter(self)
+        self.root.addWidget(self.stage, 1)
 
         self.pipe = Pipe(self.player, self.audio)
-        saved = self.memory.get("eq")
-        self.eq = EqPanel(saved if isinstance(saved, list) and len(saved) == 7 and
-                          all(isinstance(g, (int, float)) for g in saved) else (0,) * 7)
-        self.eq.changed.connect(self.apply_eq)
-        self.eq.hide()
-        holder = QHBoxLayout()
-        holder.setContentsMargins(14, 0, 14, 0)
-        holder.addStretch()
-        self.eq.setMaximumWidth(640)
-        holder.addWidget(self.eq, 100)
-        holder.addStretch()
-        self.root.addLayout(holder)
-        self.build_pops()
-        self.build_dock()
+        self.build_panel()
+        self.build_controls()
         self.build_header()
 
         self.screen_.clicked.connect(self.toggle)
@@ -177,7 +100,6 @@ class Viewer(ViewerWindow):
         self.player.mediaStatusChanged.connect(self.status)
         self.player.errorOccurred.connect(self.failed)
         self.volume.valueChanged.connect(lambda _: self.pipe.volume())
-        self.waved.connect(self.got_wave)
         self.idle, self.pointer = time.monotonic(), None
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.hide_panel)
@@ -193,130 +115,158 @@ class Viewer(ViewerWindow):
                            ("[", lambda: self.rate_step(-1)), ("]", lambda: self.rate_step(1)),
                            (",", lambda: self.frame(-1)), (".", lambda: self.frame(1))):
             QShortcut(QKeySequence(keys), self, activated=slot)
-        self.show_kind()
+        self.arrange()
 
     def build_header(self):
         for item in self.header.findChildren(IconButton):
-            item.hide()  # «Открыть» и «В LOVI» переехали в «Ещё»
+            item.hide()  # «Открыть» и «В LOVI» переехали на общую подложку
         self.lovi.hide()
-        self.eq_button = self.action("eq", "Эквалайзер", "E", self.toggle_eq)
-        self.sub_button = self.action("sub", "Субтитры", "", lambda: self.sub_pop.open_at(
-            self.sub_button, above=False))
-        self.pic_button = self.action("pic", "Настройка картинки", "", lambda: self.pic_pop.open_at(
-            self.pic_button, above=False))
-        self.action("mini", "Мини-плеер", "I", self.enter_mini)
-        self.more_button = self.action("more", "Ещё", "", self.more_menu)
+        self.more_button = IconButton("more", "Ещё", "", lambda: self.more_menu(), still=True)
+        self.actions_row.addWidget(Pill(
+            IconButton("open", "Открыть", "Ctrl+O", self.browse, still=True),
+            IconButton("mini", "Мини-плеер", "I", self.enter_mini, still=True), self.more_button))
 
-    def build_dock(self):
-        self.panel = QWidget()
-        outer = QHBoxLayout(self.panel)
-        outer.setContentsMargins(10, 0, 10, 0)
-        capsule = Capsule()
-        capsule.setMaximumWidth(680)
-        capsule.setFixedHeight(132)
-        outer.addStretch()
-        outer.addWidget(capsule, 100)
-        outer.addStretch()
-        box = QVBoxLayout(capsule)
-        box.setContentsMargins(28, 14, 28, 22)
-        box.setSpacing(4)
-        top = QHBoxLayout()
-        top.setSpacing(6)
-        self.time, self.total = label("0:00", "muted"), label("0:00", "muted")
-        for item in (self.time, self.total):
-            item.setStyleSheet(f"font-size: 11px; color: {T['mu']};")
-            item.setMinimumWidth(38)
-        self.total.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.wave = Wave()
-        self.wave.seek.connect(self.seek_share)
-        top.addWidget(self.time)
-        top.addWidget(self.wave, 1)
-        top.addWidget(self.total)
-        box.addLayout(top)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        left, right = QWidget(), QWidget()
-        near, far = QHBoxLayout(left), QHBoxLayout(right)
-        for side in (near, far):
-            side.setContentsMargins(0, 0, 0, 0)
-            side.setSpacing(2)
-        left.setMinimumWidth(150)
-        right.setMinimumWidth(150)
-        self.tone_chip = chip("Тон 0 · Темп 100%", lambda: self.tone_pop.open_at(self.tone_chip))
-        near.addWidget(self.tone_chip)
-        near.addStretch()
+    def build_controls(self):
+        stage = self.stage
+        self.seek_line, self.volume = Line("Перемотка"), Line("Громкость")
+        self.seek_line.seek.connect(self.seek_share)
+        self.volume.share = self.audio.volume()
+        self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
         self.shuffle_button = IconButton("shuffle", "Перемешать", "", self.shuffle_queue, still=True)
         self.loop_button = IconButton("loop", "Повтор", "L", self.toggle_loop, still=True)
         self.loop_button.setCheckable(True)
-        self.play_button = PlayButton(self.toggle)
-        self.mute_button = IconButton("volume", "Громкость", "M", lambda: self.volume_pop.open_at(
-            self.mute_button), still=True)
-        self.queue_button = IconButton("list", "Очередь", "Q", self.toggle_queue, still=True)
-        self.queue_button.setCheckable(True)
-        self.full_button = IconButton("full", "Во весь экран", "F", self.toggle_full, still=True)
-        far.addStretch()
-        for item in (self.mute_button, self.queue_button, self.full_button):
-            far.addWidget(item)
-        row.addWidget(left, 1)
-        for item in (self.shuffle_button,
-                     IconButton("track_back", "Предыдущий", "P", lambda: self.step(-1), still=True),
-                     self.play_button,
-                     IconButton("track_next", "Следующий", "N", lambda: self.step(1), still=True),
-                     self.loop_button):
-            row.addWidget(item)
-        row.addWidget(right, 1)
-        box.addLayout(row)
-        self.root.addWidget(self.panel)
+        self.back_button = Key("rew", "Назад", lambda: self.step(-1) if self.sound else self.jump(-10))
+        self.play_button = Key("play", "Играть · Пробел", self.toggle)
+        self.ahead_button = Key("fwd", "Вперёд", lambda: self.step(1) if self.sound else self.jump(10))
+        self.mute_button = IconButton("volume", "Без звука", "M", self.toggle_mute, still=True)
+        self.song_more = IconButton("more", "Ещё", "", lambda: self.more_menu(self.song_more),
+                                    still=True)
 
-    def build_pops(self):
+        self.tone_chip = chip("Тон 0 · Темп 100%", lambda: self.open_page("tone"))
+        self.tone_chip.setCheckable(True)
+
+        def key(icon, title, keys, slot, check=True):
+            item = IconButton(icon, title, keys, slot, still=True)
+            item.setCheckable(check)
+            return item
+
+        self.eq_button = key("eq", "Эквалайзер", "E", self.toggle_eq)
+        self.queue_button = key("list", "Далее", "Q", self.toggle_queue)
+        foot = Cap(stage)
+        foot.add(self.tone_chip, self.eq_button)
+        foot.divider()
+        foot.add(self.queue_button)
+        self.sub_button = key("sub", "Субтитры", "", lambda: self.open_page("subs"))
+        self.pic_button = key("pic", "Картинка", "", lambda: self.open_page("pic"))
+        self.full_button = key("full", "Во весь экран", "F", self.toggle_full, False)
+        vcap = Cap(stage)
+        vcap.add(self.sub_button, self.pic_button, key("camera", "Кадр в PNG", "C", self.snapshot, False))
+        vcap.divider()
+        vcap.add(self.full_button)
+        for cap in (foot, vcap):
+            cap.fit()
+        stage.parts = {"video": self.stack, "line": self.seek_line, "volume": self.volume,
+                       "mute": self.mute_button, "shuffle": self.shuffle_button,
+                       "back": self.back_button, "play": self.play_button,
+                       "ahead": self.ahead_button, "loop": self.loop_button,
+                       "more": self.song_more, "foot": foot, "vcap": vcap, "panel": self.panel}
+        for item in stage.parts.values():
+            item.setParent(stage)
+        self.tone_text()
+
+    def build_panel(self):
         percent = lambda v: f"{v}%"
-        self.tone_pop = Pop(self, "ТОН И ТЕМП", self.reset_tone)
-        self.key_slider = self.tone_pop.row("Тон, полутоны", -6, 6, 0,
-                                            lambda v: f"{v:+d}" if v else "0", self.set_key)
-        self.tempo_slider = self.tone_pop.row("Темп", 50, 200, 100, percent,
-                                              lambda v: self.set_rate(v / 100))
-        self.tone_pop.note("Меняются независимо друг от друга. Чем дальше от нуля, тем заметнее "
-                           "обработка.")
-        self.pic_pop = Pop(self, "КАРТИНКА", self.reset_picture)
+        self.panel = Panel(self.stage)
+
+        def page(*items, stretch=True):
+            holder = QWidget()
+            box = QVBoxLayout(holder)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(14)
+            for item in items:
+                box.addLayout(item) if isinstance(item, QHBoxLayout) else box.addWidget(item)
+            if stretch:
+                box.addStretch()
+            return holder
+
+        def pair(*items):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for item in items:
+                row.addWidget(item, 1)
+            return row
+
+        self.queue_panel = QueuePanel()
+        self.queue_panel.chosen.connect(self.load)
+        self.queue_panel.list.dropped.connect(self.queue_add)
+        self.queue_panel.list.reordered.connect(self.reordered)
+        self.queue_panel.list.removed.connect(self.queue_remove)
+        self.panel.add("queue", "Далее", self.queue_panel,
+                       IconButton("plus", "Добавить файлы", "", self.add_files, still=True),
+                       IconButton("open", "Открыть список", "", self.open_list, still=True),
+                       IconButton("save", "Сохранить список", "", self.save_queue, still=True))
+
+        saved = self.memory.get("eq")
+        self.eq = EqPanel(saved if isinstance(saved, list) and len(saved) == 7 and
+                          all(isinstance(g, (int, float)) for g in saved) else (0,) * 7)
+        self.eq.changed.connect(self.apply_eq)
+        self.panel.add("eq", "Эквалайзер", page(self.eq, stretch=False),
+                       link("Сбросить", lambda: self.eq.set((0,) * 7)))
+
+        self.key_slider = Fader("Тон, полутоны", -6, 6, 0,
+                                lambda v: f"{v:+d}" if v else "0", self.set_key)
+        self.tempo_slider = Fader("Темп", 50, 200, 100, percent, lambda v: self.set_rate(v / 100))
+        self.panel.add("tone", "Тон и темп", page(self.key_slider, self.tempo_slider),
+                       link("Сбросить", self.reset_tone))
+
         self.look_sliders = {
-            key: self.pic_pop.row(name, low, high, 100, percent,
-                                  lambda v, key=key: self.set_look(key, v))
+            key: Fader(name, low, high, 100, percent, lambda v, key=key: self.set_look(key, v))
             for key, name, low, high in (("light", "Яркость", 50, 150),
                                          ("contrast", "Контраст", 50, 150),
                                          ("color", "Насыщенность", 0, 200))}
-        chips = QHBoxLayout()
-        chips.addWidget(chip("Повернуть на 90°", lambda: self.set_look(
-            "turn", (self.look["turn"] + 90) % 360)))
-        chips.addWidget(chip("Вписать / заполнить", lambda: self.set_look(
-            "fill", not self.look["fill"])))
-        chips.addStretch()
-        self.pic_pop.box.addLayout(chips)
-        self.sub_pop = Pop(self, "СУБТИТРЫ", self.drop_subs, reset_name="Выключить")
-        line = QHBoxLayout()
-        self.sub_name = chip("Открыть файл…", self.pick_subs)
-        line.addWidget(self.sub_name)
-        line.addStretch()
-        self.sub_pop.box.addLayout(line)
-        self.sub_pop.row("Размер", 14, 40, 22, str, self.sub_size)
-        self.sub_pop.row("Сдвиг по времени", -100, 100, 0,
-                         lambda v: f"{v / 10:+.1f} с".replace(".", ",") if v else "0,0 с",
-                         self.sub_shift)
-        self.sub_pop.note("Файл .srt или .vtt рядом с видео подхватывается сам.")
-        self.volume_pop = Pop(self, "ГРОМКОСТЬ", self.toggle_mute, wide=240, reset_name="Без звука")
-        self.volume = slider(0, 100, round(self.audio.volume() * 100), "Громкость")
-        self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
-        self.volume_pop.box.addWidget(self.volume)
+        self.panel.add("pic", "Картинка", page(*self.look_sliders.values(), pair(
+            pill_button("Повернуть", lambda: self.set_look("turn", (self.look["turn"] + 90) % 360)),
+            pill_button("Заполнить", lambda: self.set_look("fill", not self.look["fill"])))),
+            link("Сбросить", self.reset_picture))
 
-    def show_kind(self):
+        self.sub_name = pill_button("Открыть файл…", self.pick_subs)
+        self.size_slider = Fader("Размер", 14, 40, 22, str, self.sub_size)
+        self.shift_slider = Fader("Сдвиг по времени", -100, 100, 0,
+                                  lambda v: f"{v / 10:+.1f} с".replace(".", ",") if v else "0,0 с",
+                                  self.sub_shift)
+        self.panel.add("subs", "Субтитры",
+                       page(self.sub_name, self.size_slider, self.shift_slider),
+                       link("Выключить", self.drop_subs))
+
+    # --- боковая панель -----------------------------------------------------------
+    def show_page(self, name):
+        self.page = name
+        if name:
+            self.panel.turn(name)
+        if name == "queue":
+            self.queue_panel.fill(self.queue.items, self.path)
+        for item, key in ((self.queue_button, "queue"), (self.eq_button, "eq"),
+                          (self.tone_chip, "tone"), (self.sub_button, "subs"),
+                          (self.pic_button, "pic")):
+            item.setChecked(name == key)
+            item.update()
+        self.stage.side = bool(name)
+        self.stage.arrange()
+
+    def open_page(self, name):
+        self.show_page(None if self.page == name else name)
+
+    def arrange(self):
         """Что показывать для музыки, а что для видео."""
-        for item in (self.shuffle_button, self.loop_button, self.queue_button, self.eq_button):
-            item.setVisible(self.sound)
-        for item in (self.sub_button, self.pic_button, self.full_button):
-            item.setVisible(not self.sound)
-        if not self.sound:
-            self.queue_button.setChecked(False)
-            self.queue_panel.reveal(False)
-            self.stage.aside(0)
+        self.stage.mode = "empty" if not self.path else "music" if self.sound else "video"
+        self.back_button.setToolTip("Предыдущий · P" if self.sound else "Назад на 10 секунд · J")
+        self.ahead_button.setToolTip("Следующий · N" if self.sound else "Вперёд на 10 секунд")
+        allowed = ("queue", "eq", "tone") if self.sound else ("pic", "subs", "tone")
+        page = self.page if self.page in allowed else None
+        if (not page and self.path and self.sound and self.width() >= NARROW
+                and self.memory.get("queue", True)):
+            page = "queue"
+        self.show_page(page)
 
     # --- файл ---------------------------------------------------------------
     def load(self, path):
@@ -343,8 +293,7 @@ class Viewer(ViewerWindow):
         self.look["turn"] = 0
         self.key = 0  # тон подбирают под конкретную песню
         self.key_slider.setValue(0)
-        self.wave.levels, self.wave.share = [], 0.0
-        self.wave.setFixedHeight(30 if self.sound else 18)
+        self.seek_line.share = 0.0
         self.resume_at = self.memory.get("places", {}).get(path, 0)
         if self.pipe.eq.flat:
             self.pipe.stop()  # новый файл на ровном эквалайзере — обычным путём
@@ -354,16 +303,14 @@ class Viewer(ViewerWindow):
             beside = subs.beside(path)
             if beside:
                 self.load_subs(beside, quiet=True)
-        self.show_kind()
         self.surface()
+        self.arrange()
         self.player.setSource(QUrl.fromLocalFile(path))
         self.pipe.clear()
         self.apply_eq(tuple(self.eq.gains))
         self.tone_text()
         self.queue_panel.fill(self.queue.items, path)
         self.player.play()
-        if self.sound:
-            threading.Thread(target=self.make_wave, args=(path,), daemon=True).start()
         if self.mini:
             self.mini.update()
 
@@ -375,22 +322,6 @@ class Viewer(ViewerWindow):
         title = data["title"] or os.path.splitext(os.path.basename(path))[0]
         line = data["artist"] or os.path.basename(os.path.dirname(path))
         self.stage.set_track(title, line, cover)
-
-    def make_wave(self, path):
-        try:
-            levels = media.peaks(path)
-        except Exception:
-            levels = []
-        try:
-            self.waved.emit(path, levels)
-        except RuntimeError:
-            pass
-
-    def got_wave(self, path, levels):
-        if path == self.path and levels:
-            top = max(levels) or 1
-            self.wave.levels = [v / top for v in levels]
-            self.wave.update()
 
     def status(self, status):
         if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self.resume_at:
@@ -431,7 +362,8 @@ class Viewer(ViewerWindow):
 
     # --- эквалайзер -------------------------------------------------------------
     def toggle_eq(self):
-        self.eq.setVisible(not self.eq.isVisible())
+        if self.sound:
+            self.open_page("eq")
 
     def apply_eq(self, gains):
         """Пока эквалайзер ровный и тон не сдвинут, звук идёт обычным путём, без обработки."""
@@ -463,21 +395,17 @@ class Viewer(ViewerWindow):
         self.tone_chip.setText(f"Тон {key} · Темп {tempo}%")
         self.tone_chip.setProperty("lit", bool(self.key) or tempo != 100)
         self.tone_chip.style().polish(self.tone_chip)
+        if self.stage.parts:  # подпись стала длиннее — подложка подрастает
+            self.stage.parts["foot"].fit()
+            self.stage.arrange()
 
     # --- очередь -----------------------------------------------------------------
-    def eventFilter(self, source, event):
-        if source is self.stage and event.type() == QEvent.Resize:
-            self.queue_panel.place()
-        return super().eventFilter(source, event)
-
     def toggle_queue(self):
-        if not self.sound:
+        if not self.sound or not self.path:
             return
-        open_ = not self.queue_panel.open
-        self.queue_button.setChecked(open_)
-        self.queue_panel.fill(self.queue.items, self.path)
-        self.queue_panel.reveal(open_)
-        self.stage.aside(WIDE + 12 if open_ else 0)
+        if self.width() >= NARROW:
+            self.memory["queue"] = self.page != "queue"
+        self.open_page("queue")
 
     def step(self, direction):
         path = self.queue.step(direction)
@@ -582,7 +510,6 @@ class Viewer(ViewerWindow):
     def surface(self):
         """Куда идёт картинка: обычный быстрый вывод, свой холст или мини-окошко."""
         if self.sound:
-            self.stack.setCurrentWidget(self.stage)
             return
         if self.mini and self.mini.canvas:
             target = self.mini.canvas
@@ -631,7 +558,6 @@ class Viewer(ViewerWindow):
         self.moved()
 
     def pick_subs(self):
-        self.sub_pop.hide()
         path, _ = QFileDialog.getOpenFileName(self, "Субтитры", self.start_folder(),
                                               "Субтитры (*.srt *.vtt)")
         if path:
@@ -661,8 +587,6 @@ class Viewer(ViewerWindow):
             return
         if self.isFullScreen():
             self.showNormal()
-        for pop in (self.tone_pop, self.pic_pop, self.sub_pop, self.volume_pop):
-            pop.hide()
         self.mini = Mini(self, video=not self.sound)
         self.mini.play_button.icon_name = self.play_button.icon_name
         self.surface()
@@ -704,17 +628,14 @@ class Viewer(ViewerWindow):
                 item.icon_name = "pause" if playing else "play"
                 item.update()
         self.stage.set_playing(playing and self.sound)
+        self.play_button.update()
 
     def moved(self, *_):
         length, at = self.player.duration(), self.player.position()
-        self.wave.length = length / 1000
-        self.wave.share = at / length if length else 0.0
-        self.wave.update()
-        self.time.setText(clock(at / 1000))
-        self.total.setText(clock(length / 1000))
-        levels = self.wave.levels
-        self.stage.target = .25 + .75 * levels[min(len(levels) - 1, int(self.wave.share * len(levels)))] \
-            if levels else .5
+        self.seek_line.length = length / 1000
+        self.seek_line.share = at / length if length else 0.0
+        self.seek_line.update()
+        self.stage.set_times(clock(at / 1000), clock(max(0, length - at) / 1000))
         if self.subs:
             words = self.subs.at(at, self.shift_ms)
             self.canvas.say(words)
@@ -773,7 +694,8 @@ class Viewer(ViewerWindow):
         if chosen:
             actions[chosen]()
 
-    def more_menu(self):
+    def more_menu(self, anchor=None):
+        anchor = anchor or self.more_button
         menu = round_menu(QMenu(self))
         actions = {menu.addAction("Открыть файл…"): self.browse}
         if self.path and not self.sound:
@@ -792,7 +714,7 @@ class Viewer(ViewerWindow):
                 tools.addSeparator()
             else:
                 actions[tools.addAction(entry[0])] = entry[1]
-        chosen = menu.exec(self.more_button.mapToGlobal(self.more_button.rect().bottomLeft()))
+        chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
         if chosen in actions:
             actions[chosen]()
 
@@ -827,34 +749,39 @@ class Viewer(ViewerWindow):
     # --- полный экран ------------------------------------------------------------
     def full_changed(self, full):
         super().full_changed(full)
-        self.panel.setVisible(True)
-        if full:
-            self.eq.hide()
+        full = full and not self.sound
+        self.stage.bare = False
+        self.stage.arrange()
         self.canvas.unsetCursor()
         self.unsetCursor()
         if full:
+            self.show_page(None)
             self.idle = time.monotonic()
             self.watch.start(300)
         else:
             self.watch.stop()
 
+    def bare(self, on):
+        if self.stage.bare != on:
+            self.stage.bare = on
+            self.stage.arrange()
+            for item in (self.screen_, self.canvas):
+                item.setCursor(Qt.BlankCursor) if on else item.unsetCursor()
+
     def hide_panel(self):
-        """Во весь экран: мышь замерла — панель и курсор прячутся."""
+        """Во весь экран: мышь замерла — управление и курсор прячутся."""
         pointer = QCursor.pos()
         if pointer != self.pointer:
             self.pointer, self.idle = pointer, time.monotonic()
-            self.panel.show()
-            self.screen_.unsetCursor()
-            self.canvas.unsetCursor()
-        elif time.monotonic() - self.idle > 2.5 and \
+            self.bare(False)
+        elif time.monotonic() - self.idle > 2.5 and not self.page and \
                 self.player.playbackState() == QMediaPlayer.PlayingState:
-            self.panel.hide()
-            self.screen_.setCursor(Qt.BlankCursor)
-            self.canvas.setCursor(Qt.BlankCursor)
+            self.bare(True)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape and self.queue_panel.open and not self.isFullScreen():
-            return self.toggle_queue()
+        if event.key() == Qt.Key_Escape and self.page and not self.isFullScreen() \
+                and (self.page != "queue" or self.width() < NARROW):
+            return self.show_page(None)
         super().keyPressEvent(event)
 
     # --- «В LOVI» -----------------------------------------------------------------
@@ -883,5 +810,6 @@ class Viewer(ViewerWindow):
         self.player.setSource(QUrl())  # отпустить файл: на Windows иначе не удалить
         self.path = None
         self.queue.set([])
+        self.arrange()
         self.stage.timer.stop()
         self.watch.stop()

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 WAIT, KEEP = 150, 20
 BUSY = 3  # код выхода: CorelDRAW уже открыт, без разрешения в него не лезем
@@ -61,9 +62,25 @@ def _tidy(folder):
         pass
 
 
-def export(path, folder, force=False, wanted=lambda: True, run=subprocess.run):
+def _log(log, text):
+    """Строка в журнал выгрузок: по нему видно, почему чёткий вид не получился."""
+    if not log:
+        return
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        if os.path.isfile(log) and os.path.getsize(log) > 200_000:
+            os.replace(log, log + ".old")
+        with open(log, "a", encoding="utf-8") as file:
+            file.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
+def export(path, folder, force=False, wanted=lambda: True, run=subprocess.run, log="",
+           tries=2):
     """Путь к PDF со всеми листами. Busy, если CorelDRAW открыт и force=False;
-    OSError, если не получилось. Готовое берётся из памяти."""
+    OSError, если не получилось (одна повторная попытка: сразу после запуска COM-класс
+    CorelDRAW иногда ещё не готов). Готовое берётся из памяти."""
     os.makedirs(folder, exist_ok=True)
     stem = os.path.join(folder, cache_name(path))
     target = stem + ".pdf"
@@ -77,16 +94,38 @@ def export(path, folder, force=False, wanted=lambda: True, run=subprocess.run):
         try:
             shutil.copyfile(path, copy)
             env = dict(os.environ, LOVI_CDR=copy, LOVI_PDF=part, LOVI_FORCE="1" if force else "")
-            done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
-                       env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=WAIT,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            if done.returncode == BUSY:
-                raise Busy()
-            if done.returncode or not os.path.isfile(part) or not os.path.getsize(part):
-                raise OSError("CorelDRAW не отдал PDF")
-            os.replace(part, target)
-        except subprocess.SubprocessError as error:
-            raise OSError("CorelDRAW не ответил") from error
+            reason = ""
+            for attempt in range(max(1, tries)):
+                begun = time.time()
+                try:
+                    done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
+                               env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=WAIT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                except subprocess.TimeoutExpired:
+                    reason = f"CorelDRAW не ответил за {WAIT} с"
+                    _log(log, f"{os.path.basename(path)}: {reason} (попытка {attempt + 1})")
+                    continue
+                except subprocess.SubprocessError as error:
+                    reason = f"CorelDRAW не ответил: {error}"
+                    _log(log, f"{os.path.basename(path)}: {reason}")
+                    continue
+                if done.returncode == BUSY:
+                    _log(log, f"{os.path.basename(path)}: CorelDRAW открыт, жду")
+                    raise Busy()
+                if not done.returncode and os.path.isfile(part) and os.path.getsize(part):
+                    os.replace(part, target)
+                    _log(log, f"{os.path.basename(path)}: готово за {time.time() - begun:.1f} с")
+                    break
+                text = (getattr(done, "stderr", b"") or b"")
+                text = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+                reason = " ".join(text.split())[:300] or f"код {done.returncode}"
+                _log(log, f"{os.path.basename(path)}: сбой, {reason} (попытка {attempt + 1})")
+                if not wanted():
+                    break
+            else:
+                raise OSError("CorelDRAW не отдал PDF: " + reason)
+            if not os.path.isfile(target):
+                raise OSError("CorelDRAW не отдал PDF: " + reason)
         finally:
             for name in (copy, part):
                 if os.path.exists(name):

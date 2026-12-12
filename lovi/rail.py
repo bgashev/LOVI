@@ -1,6 +1,7 @@
 """Кнопка настроек в шапке окна."""
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QPushButton
 
 from .livebutton import LiveButton
 from .widgets import T
@@ -44,3 +45,48 @@ class BackButton(LiveButton):
         p.drawLine(QPointF(-1.5, -5.5), QPointF(-7, 0))
         p.drawLine(QPointF(-1.5, 5.5), QPointF(-7, 0))
         p.restore()
+
+
+SPOT = (22, 62, 36, 36)   # одно место «←» на всех страницах программы
+
+
+class HomeBack(BackButton):
+    """Общая «←»: круг на подложке, всегда в одной точке и одного размера,
+    где бы страница ни пыталась её поставить."""
+
+    def __init__(self, tip="Назад · Esc"):
+        super().__init__(tip, SPOT[2])
+        self.setFixedSize(SPOT[2], SPOT[3])
+        super().setGeometry(*SPOT)
+
+    def setGeometry(self, *_):
+        super().setGeometry(*SPOT)
+
+    def move(self, *_):
+        super().setGeometry(*SPOT)
+
+    def setFixedSize(self, *_):
+        super().setFixedSize(SPOT[2], SPOT[3])
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawEllipse(self.rect())
+        p.end()
+        super().paintEvent(event)
+
+
+class NoNav(QPushButton):
+    """Бывшая кнопка «Разделы»: по разделам ходят переключатель и «←». Места не занимает,
+    но остаётся точкой у правого края, от которой страницы отсчитывают свои кнопки."""
+
+    def setVisible(self, _):
+        super().setVisible(False)
+
+    def adjustSize(self):
+        pass
+
+    def setGeometry(self, x, y, w, h):
+        super().setGeometry(x + w, y, 0, 0)

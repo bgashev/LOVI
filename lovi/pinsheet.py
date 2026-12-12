@@ -13,11 +13,11 @@ from .widgets import T, animate, thumb
 
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
-    ("Фото", ("cutout", "photo", "upscale", "vector", "viewphoto")),
+    ("Фото", ("cutout", "photo", "upscale", "vector", "screentext", "viewphoto")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
-    ("PDF", ("split", "join", "order", "viewpdf", "viewcdr")),
-    ("Прочее", ("llm", "touchpad", "webcam", "disk", "viewarchive", "viewtorrent")),
+    ("PDF", ("viewpdf", "viewcdr")),
+    ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
 )
 WIDE, HIGH = 660, 336
 GAP = 88          # от низа окна: капсула и воздух над ней
@@ -66,8 +66,9 @@ class Row(QAbstractButton):
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self.underMouse():
             box.translate(0, -1)
+        from .voiceparts import pick
         picked = self.place is not None
-        p.setPen(QPen(QColor(T["ac"]), 2) if picked or self.hasFocus() else Qt.NoPen)
+        p.setPen(pick() if picked or self.hasFocus() else Qt.NoPen)
         p.setBrush(QColor(T["soft" if self.underMouse() else "bg"]))
         p.drawRoundedRect(box, 18, 18)
         mark(p, self.key, QPointF(box.left() + 28, box.center().y()), 22, QColor(T["ac"]))

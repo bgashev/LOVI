@@ -6,6 +6,8 @@ Pillow>=11.3
 pi-heif
 pikepdf
 segno
+tesserocr>=2.13
+zxing-cpp
 numpy
 mutagen
 cryptography

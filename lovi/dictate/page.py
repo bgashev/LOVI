@@ -1,18 +1,20 @@
-"""Страница «Диктовка везде»: включить, выбрать клавишу, вид плашки и анимации ввода."""
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QRegion
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+"""Страница «Диктовка везде»: слева тренажёр с большой клавишей, справа настройки."""
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen,
+                           QRadialGradient, QRegion)
+from PySide6.QtWidgets import QAbstractButton, QFrame, QScrollArea, QVBoxLayout, QWidget
 
 from .. import stats
 from ..llm import hear
 from ..llm import store as model_store
 from ..parts import font
-from ..studio import FullPage, drop_menu
-from ..toolparts import draw_icon
-from ..touchpad.page import Switch
-from ..widgets import Segmented, T, button
+from ..showcase import glass_lens
+from ..studio import TOP, FullPage
+from ..toolparts import heading, painter
+from ..voiceparts import badge, fill, flat, violet
+from ..widgets import T
 from . import keys, overlay
-from .service import SAMPLE, SPEEDS
+from .service import SAMPLE, SPEEDS, TYPING
 
 SHOWN = ("dictate_view", "dictate_appear", "dictate_type", "dictate_speed")  # их выбор сразу показывается
 NOTE = ("Работает в любом окне, пока запущен LOVI. Внутри LOVI AI клавиша включает обычную "
@@ -20,228 +22,433 @@ NOTE = ("Работает в любом окне, пока запущен LOVI. 
         "туда, где мигает курсор.")
 
 
-class Head(QWidget):
-    """Заголовок раздела: значок в плитке и название."""
+SIDE = 22
+LEFT = 350
+SHORT = {"Ctrl + Alt + Пробел": "Ctrl+Alt+Пробел", "Круг в капсулу": "Круг",
+         "Печать с размытием": "Размытие", "Пиксельная пыль": "Пыль", "Вспышка цвета": "Вспышка"}
 
-    def __init__(self, icon, text):
+
+def plain(size):
+    face = font(size, False)
+    face.setWeight(QFont.Medium)
+    return face
+
+
+class Chips(QWidget):
+    """Выбор одного из нескольких: мягкая капсула, выбранное под матовой линзой."""
+    changed = Signal(str)
+
+    def __init__(self, options, current, room=462):
         super().__init__()
-        self.icon, self.text = icon, text
-        self.setFixedHeight(34)
+        self.options = [(key, SHORT.get(text, text)) for key, text in options]
+        self.current = current
+        metrics = QFontMetricsF(plain(13))
+        self.rects, x, y, wide = [], 4, 4, 0
+        for _, text in self.options:
+            w = round(metrics.horizontalAdvance(text)) + 24
+            if x + w + 4 > room and x > 4:
+                x, y = 4, y + 36
+            self.rects.append(QRectF(x, y, w, 32))
+            x += w + 4
+            wide = max(wide, x)
+        self.setFixedSize(wide, y + 36)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+
+    def pick(self, index):
+        key = self.options[index % len(self.options)][0]
+        self.current = key
+        self.setAccessibleName(dict(self.options)[key])
+        self.update()
+        self.changed.emit(key)
+
+    def mousePressEvent(self, event):
+        for i, rect in enumerate(self.rects):
+            if event.button() == Qt.LeftButton and rect.contains(event.position()):
+                self.pick(i)
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if not step:
+            return super().keyPressEvent(event)
+        keys_ = [key for key, _ in self.options]
+        self.pick((keys_.index(self.current) if self.current in keys_ else 0) + step)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(0, 2, 30, 30), 10, 10)
-        draw_icon(p, self.icon, QPointF(15, 17), 18, QColor(T["ac"]))
+        p = painter(self)
+        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(fill())
+        radius = min(self.height() / 2, 22)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+        p.setFont(plain(13))
+        for (key, text), rect in zip(self.options, self.rects):
+            on = key == self.current
+            if on:
+                glass_lens(p, rect, 16)
+            p.setPen(QColor(T["fg" if on else "mu"]))
+            p.drawText(rect, Qt.AlignCenter, text)
+
+
+class Views(QWidget):
+    """Три маленьких экрана: как выглядит, пока слушаю."""
+    changed = Signal(str)
+    NAMES = (("plaque", "Плашка"), ("edges", "Края экрана"), ("aurora", "Аврора"))
+
+    def __init__(self, current):
+        super().__init__()
+        self.current = current
+        self.setFixedSize(332, 82)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName("Что видно, пока слушаю")
+
+    def pick(self, index):
+        self.current = self.NAMES[index % 3][0]
+        self.update()
+        self.changed.emit(self.current)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.pick(min(int(event.position().x() // 114), 2))
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        if not step:
+            return super().keyPressEvent(event)
+        self.pick([k for k, _ in self.NAMES].index(self.current) + step)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        accent = QColor(T["ac"])
+        clear = QColor(accent)
+        clear.setAlpha(0)
+        for i, (key, text) in enumerate(self.NAMES):
+            box = QRectF(i * 114 + 1, 1, 102, 60)
+            shape = QPainterPath()
+            shape.addRoundedRect(box, 14, 14)
+            p.fillPath(shape, fill())
+            p.save()
+            p.setClipPath(shape)
+            p.setPen(Qt.NoPen)
+            if key == "plaque":
+                p.setBrush(accent)
+                p.drawRoundedRect(QRectF(box.x() + 28, box.bottom() - 21, 46, 12), 6, 6)
+            elif key == "edges":
+                for width, alpha in ((16, 40), (10, 60), (5, 90)):
+                    ink = QColor(accent)
+                    ink.setAlpha(alpha)
+                    p.setPen(QPen(ink, width))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(box, 14, 14)
+            else:
+                for share, colour in ((.1, accent), (.9, accent), (.5, QColor(violet()))):
+                    center = QPointF(box.x() + share * box.width(), box.top() - 4)
+                    glow = QRadialGradient(center, 50)
+                    ink = QColor(colour)
+                    ink.setAlpha(200)
+                    glow.setColorAt(0, ink)
+                    ink.setAlpha(0)
+                    glow.setColorAt(1, ink)
+                    p.fillRect(box, glow)
+            p.restore()
+            on = key == self.current
+            if on:
+                p.setPen(QPen(accent, 1.5))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(shape)
+            p.setFont(plain(11))
+            p.setPen(QColor(T["fg" if on else "mu"]))
+            p.drawText(QRectF(box.x(), 64, box.width(), 18), Qt.AlignCenter, text)
+
+
+class Card(QWidget):
+    """Плашка настроек: иллюстрация, название, пояснение и выбор под ними."""
+
+    def __init__(self, glyph, title, hint, *items):
+        super().__init__()
+        self.glyph, self.title, self.hint = glyph, title, hint
+        column = QVBoxLayout(self)
+        column.setContentsMargins(16, 66, 16, 14)
+        column.setSpacing(8)
+        for item in items:
+            column.addWidget(item, 0, Qt.AlignLeft)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24)
+        p.drawImage(QRectF(14, 12, 43, 43), badge(self.glyph))
+        p.setFont(heading(14))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(68, 16, self.width() - 80, 20), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setFont(plain(11))
         p.setPen(QColor(T["mu"]))
-        face = font(11)
-        face.setLetterSpacing(face.SpacingType.PercentageSpacing, 108)
-        p.setFont(face)
-        p.drawText(QRectF(42, 0, self.width() - 42, 34), Qt.AlignVCenter, self.text.upper())
-        p.end()
+        p.drawText(QRectF(68, 36, self.width() - 80, 16), Qt.AlignLeft | Qt.AlignVCenter, self.hint)
+
+
+class Toggle(QAbstractButton):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(46, 28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Диктовка везде включена")
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["fg"]), 1) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(T["ac" if self.isChecked() else "soft"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
+        p.setPen(Qt.NoPen)
+        x = 21 if self.isChecked() else 3
+        p.setBrush(QColor(29, 20, 10, 50))
+        p.drawEllipse(QRectF(x, 5, 22, 22))
+        p.setBrush(QColor("#FFFDF9"))
+        p.drawEllipse(QRectF(x, 3, 22, 22))
+
+
+class Keycaps(QWidget):
+    """Большие клавиши выбранного сочетания: зажми мышкой и увидишь, как всё будет."""
+    pressed = Signal()
+    released = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.names, self.down = [], False
+        self.setFixedHeight(72)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Зажми, чтобы попробовать")
+
+    def show_combo(self, text):
+        self.names = [name.strip() for name in text.split("+")]
+        self.update()
+
+    def hold(self, on):
+        self.down = on
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.hold(True)
+            self.pressed.emit()
+
+    def mouseReleaseEvent(self, _):
+        if self.down:
+            self.hold(False)
+            self.released.emit()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setFont(heading(17))
+        metrics = QFontMetricsF(p.font())
+        widths = [max(70, metrics.horizontalAdvance(name) + 40) for name in self.names]
+        gap = 10
+        if sum(widths) + gap * (len(widths) - 1) > self.width():
+            p.setFont(heading(14))
+            metrics = QFontMetricsF(p.font())
+            widths = [max(52, metrics.horizontalAdvance(name) + 24) for name in self.names]
+        x = (self.width() - sum(widths) - gap * (len(widths) - 1)) / 2
+        for name, wide in zip(self.names, widths):
+            top = 6 if self.down else 1
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac" if self.down else "line"]))
+            p.drawRoundedRect(QRectF(x, top + (2 if self.down else 7), wide, 58), 16, 16)
+            p.setPen(QPen(QColor(T["ac" if self.down else "line"]), 1))
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(QRectF(x, top, wide, 58), 16, 16)
+            p.setPen(QColor(T["ac" if self.down else "fg"]))
+            p.drawText(QRectF(x, top, wide, 58), Qt.AlignCenter, name)
+            x += wide + gap
 
 
 class Stage(QWidget):
     """Живой пример: окно с заметкой, плашка и ввод слов с выбранными настройками."""
 
-    def __init__(self, service):
-        super().__init__()
-        self.service, self.typed, self.words, self.run = service, "", [], 0
-        self.setFixedHeight(250)
+    def __init__(self, service, parent):
+        super().__init__(parent)
+        self.service, self.typed, self.words, self.run, self.total = service, [], [], 0, 1
         self.screen = overlay.Overlay(self)
-        self.loop = QTimer(self)
-        self.loop.setSingleShot(True)
-        self.loop.timeout.connect(self.play)
 
     def resizeEvent(self, _):
         self.screen.setGeometry(self.rect())
         shape = QPainterPath()
-        shape.addRoundedRect(QRectF(self.rect()), 22, 22)
+        shape.addRoundedRect(QRectF(self.rect()), 24, 24)
         self.screen.setMask(QRegion(shape.toFillPolygon().toPolygon()))   # свечение не вылезает за углы
-
-    def showEvent(self, _):
-        QTimer.singleShot(250, self.play)
 
     def hideEvent(self, _):
         self.run += 1
-        self.loop.stop()
         self.screen.leave()
 
-    def window_rect(self):
-        return QRectF(36, 14, self.width() - 72, 138)
-
-    def caret(self):
-        box = self.window_rect()
-        face = font(15, False)
-        return QPointF(box.left() + 22 + QFontMetrics(face).horizontalAdvance("Заметка: " + self.typed),
-                       box.top() + 73)
+    def spots(self):
+        """Где стоит каждое слово заметки; последнее место — курсор."""
+        metrics = QFontMetricsF(plain(15))
+        left, right = 40.0, self.width() - 40.0
+        x, y, places = left + metrics.horizontalAdvance("Заметка: "), 80.0, []
+        for word in [*self.typed, ""]:
+            wide = metrics.horizontalAdvance(word + " ")
+            if x + wide > right and x > left:
+                x, y = left, y + 24
+            places.append(QPointF(x, y))
+            x += wide
+        return places
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(self.rect()), 22, 22)
-        box = self.window_rect()
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(self.rect()), 24, 24)
+        places = self.spots()
+        box = QRectF(20, 18, self.width() - 40, max(120, places[-1].y() + 6))
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 14, 14)
+        p.drawRoundedRect(box, 16, 16)
         p.setBrush(QColor(T["line"]))
         for i in range(3):
-            p.drawEllipse(QPointF(box.left() + 18 + i * 16, box.top() + 16), 4.5, 4.5)
-        p.setFont(font(15, False))
+            p.drawEllipse(QPointF(box.left() + 20 + i * 15, box.top() + 18), 4.5, 4.5)
+        p.setFont(plain(15))
         p.setPen(QColor(T["mu"]))
-        left = box.left() + 22
-        p.drawText(QPointF(left, box.top() + 68), "Заметка: ")
-        shift = QFontMetrics(font(15, False)).horizontalAdvance("Заметка: ")
+        p.drawText(QPointF(40, 80), "Заметка:")
         p.setPen(QColor(T["fg"]))
-        p.drawText(QPointF(left + shift, box.top() + 68), self.typed)
-        p.end()
+        for word, spot in zip(self.typed, places):
+            p.drawText(spot, word)
 
-    def play(self):
-        """Показать всё сначала с тем, что выбрано сейчас."""
+    def begin(self):
         self.run += 1
-        mine = self.run
-        service = self.service
-        self.typed, self.words = "", SAMPLE.split(" ")[:7]
-        screen = self.screen
+        screen, service = self.screen, self.service
+        self.typed, self.words = [], []
         screen.view, screen.appear = service.get("dictate_view"), service.get("dictate_appear")
         screen.speed = SPEEDS.get(service.get("dictate_speed"), 1.0)
         screen.bits.clear()
         screen.begin()
         self.update()
-        QTimer.singleShot(1500, lambda: mine == self.run and screen.work())
-        QTimer.singleShot(2100, lambda: mine == self.run and (screen.typing(), self.next(mine)))
+
+    def release(self):
+        mine = self.run
+        self.screen.work()
+
+        def start():
+            if mine == self.run:
+                self.words = SAMPLE.split(" ")[:8]
+                self.total = len(self.words)
+                self.screen.typing()
+                self.next(mine)
+
+        QTimer.singleShot(350, start)
+
+    def play(self):
+        """Сам себе показал: «нажал», подержал, отпустил."""
+        self.begin()
+        mine = self.run
+        QTimer.singleShot(1500, lambda: mine == self.run and self.release())
 
     def next(self, mine):
         if mine != self.run:
             return
         if not self.words:
-            self.screen.leave()
-            return self.loop.start(2200)
+            return self.screen.leave()
         word = self.words.pop(0)
-        delay = self.screen.effect(self.service.get("dictate_type"), self.caret().toPoint(), word)
+        delay = self.screen.effect(self.service.get("dictate_type"),
+                                   self.spots()[-1].toPoint(), word)
 
         def land():
             if mine == self.run:
-                self.typed += word + " "
+                self.typed.append(word)
                 self.update()
                 self.next(mine)
 
-        QTimer.singleShot(delay, land)
+        QTimer.singleShot(min(delay, TYPING // self.total), land)
+
+
+class Pill(QAbstractButton):
+    """«На весь экран»: тихая капсула со значком."""
+
+    def __init__(self, text, parent):
+        super().__init__(parent)
+        self.setText(text)
+        self.setFixedSize(round(QFontMetricsF(plain(13)).horizontalAdvance(text)) + 56, 40)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(T["soft"]) if self.underMouse() else fill())
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 19.5, 19.5)
+        p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):   # четыре уголка «на весь экран»
+            x, y = 18 + dx * 13, 14 + dy * 12
+            p.drawLine(QPointF(x, y), QPointF(x + (-4 if dx else 4), y))
+            p.drawLine(QPointF(x, y), QPointF(x, y + (-4 if dy else 4)))
+        p.setFont(plain(13))
+        p.drawText(QRectF(40, 0, self.width() - 40, 40), Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
 
 class DictatePage(FullPage):
     key, title, empty = "dictate", "Диктовка везде", ""
-    want, least = (900, 720), (780, 620)
+    want, least = (900, 760), (900, 660)
 
     def __init__(self, box):
         super().__init__(box)
         self.consent.hide()
         self.service = box.host.dictate
-        self.body_widget = QWidget(self)
+        self.note_text = ""
         self.build()
+        self.arrange()
 
-    def label(self, text, name="muted"):
-        item = QLabel(text)
-        item.setObjectName(name)
-        item.setWordWrap(True)
-        return item
+    def choose(self, name, key):
+        self.service.put(name, key)
+        self.service.apply()
+        if name == "dictate_key":
+            self.keycaps.show_combo(keys.COMBOS[key][0])
+            self.sync()
+        if name in SHOWN:
+            self.stage.play()
 
-    def row(self, column, title, hint, control):
-        line = QHBoxLayout()
-        text = QVBoxLayout()
-        text.setSpacing(1)
-        text.addWidget(self.label(title, "head"))
-        if hint:
-            text.addWidget(self.label(hint))
-        line.addLayout(text, 1)
-        line.addWidget(control, 0, Qt.AlignRight | Qt.AlignVCenter)
-        column.addLayout(line)
-
-    def picker(self, name, options):
-        """Выпадающий список из нескольких вариантов."""
-        names = dict(options)
-        item = button(names.get(self.service.get(name), options[0][1]), "chip", lambda: None)
-
-        def choose(key):
-            self.service.put(name, key)
-            item.setText(names[key])
-            self.service.apply()
-            if name in SHOWN:
-                self.stage.play()
-
-        item.clicked.disconnect()
-        item.clicked.connect(lambda: drop_menu(item, [(text, lambda key=key: choose(key))
-                                                      for key, text in options]))
-        return item
-
-    def seg(self, name, options, width):
-        item = Segmented(options, self.service.get(name), width)
-        item.changed.connect(lambda key: (self.service.put(name, key), self.service.apply(),
-                                      self.stage.play() if name in SHOWN else None))
+    def chips(self, name, options):
+        item = Chips(options, self.service.get(name))
+        item.changed.connect(lambda key: self.choose(name, key))
         return item
 
     def build(self):
-        scroll = QScrollArea(self.body_widget)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        holder = QWidget()
-        stack = QVBoxLayout(holder)
-        stack.setContentsMargins(0, 0, 8, 0)
-        stack.setSpacing(12)
-        outer = QVBoxLayout(self.body_widget)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(scroll)
-
-        def card(icon, name):
-            frame = QFrame()
-            frame.setObjectName("panel")
-            inner = QVBoxLayout(frame)
-            inner.setContentsMargins(20, 14, 20, 16)
-            inner.setSpacing(12)
-            inner.addWidget(Head(icon, name))
-            stack.addWidget(frame)
-            return inner
-
-        self.stage = Stage(self.service)
-        stack.addWidget(self.stage)
-
-        column = card("dkeys", "Запуск")
-        self.power = Switch("Диктовка везде включена")
+        self.power = Toggle(self)
         self.power.setChecked(bool(self.service.get("dictate_on")))
         self.power.toggled.connect(self.toggle)
-        column.addWidget(self.power)
-        self.state = self.label("")
-        column.addWidget(self.state)
-        self.row(column, "Клавиша", "Зажми и говори, отпусти: текст напечатается",
-                 self.picker("dictate_key", [(k, v[0]) for k, v in keys.COMBOS.items()]))
-        self.row(column, "Режим", "«Нажать»: одно нажатие начинает, второе заканчивает",
-                 self.seg("dictate_mode", [("hold", "Держать"), ("tap", "Нажать")], 90))
+        self.stage = Stage(self.service, self)
+        self.keycaps = Keycaps(self)
+        self.keycaps.show_combo(keys.COMBOS[self.service.get("dictate_key")][0])
+        self.keycaps.pressed.connect(self.stage.begin)
+        self.keycaps.released.connect(self.stage.release)
+        self.full_btn = Pill("На весь экран", self)
+        self.full_btn.setToolTip("Показать на всём экране, ничего не печатая\n\n" + NOTE)
+        self.full_btn.clicked.connect(lambda _=False: self.service.demo())
 
-        column = card("dlook", "Что видно, пока слушаю")
-        self.row(column, "Вид", "Плашка, свечение по краям экрана или аврора сверху",
-                 self.picker("dictate_view", list(overlay.VIEWS)))
-        self.row(column, "Как появляется плашка", "Только для вида «Плашка»",
-                 self.picker("dictate_appear", list(overlay.APPEARS)))
-
-        column = card("dtype", "Как печатается текст")
-        self.row(column, "Анимация ввода", "Слова прилетают к курсору в любом приложении",
-                 self.picker("dictate_type", list(overlay.TYPES)))
-        self.row(column, "Скорость", "", self.seg(
-            "dictate_speed", [("calm", "Спокойно"), ("normal", "Обычно"), ("fast", "Быстро")], 92))
-        row = QHBoxLayout()
-        row.addWidget(button("Показать на всём экране", "soft", self.service.demo))
-        row.addStretch()
-        column.addLayout(row)
-
-        stack.addWidget(self.label(NOTE))
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet(
+            "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        holder = QWidget()
+        stack = QVBoxLayout(holder)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(12)
+        views = Views(self.service.get("dictate_view"))
+        views.changed.connect(lambda key: self.choose("dictate_view", key))
+        appear = self.chips("dictate_appear", overlay.APPEARS)
+        appear.setToolTip("Как появляется плашка: только для вида «Плашка»")
+        stack.addWidget(Card("keyboard", "Запуск", "клавиша и режим",
+                             self.chips("dictate_key", [(k, v[0]) for k, v in keys.COMBOS.items()]),
+                             self.chips("dictate_mode", [("hold", "Держать"), ("tap", "Нажать")])))
+        stack.addWidget(Card("eye", "Что видно", "пока слушаю", views, appear))
+        stack.addWidget(Card("letters", "Как печатается", "анимация и скорость",
+                             self.chips("dictate_type", overlay.TYPES),
+                             self.chips("dictate_speed", [("calm", "Спокойно"), ("normal", "Обычно"),
+                                                          ("fast", "Быстро")])))
         stack.addStretch()
-        scroll.setWidget(holder)
-        self.paint_style()
+        self.scroll.setWidget(holder)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(400, self, lambda: self.isVisible() and self.stage.play())
 
     def toggle(self, on):
         stats.track("tool.dictate")
@@ -252,37 +459,73 @@ class DictatePage(FullPage):
         on = bool(self.service.get("dictate_on"))
         model = bool(model_store.Store(self.window_settings().get("llm_folder") or None).path(hear.KEY))
         if not on:
-            text = "Выключена"
+            text = "Включи, чтобы говорить в любом окне"
         elif not self.service.hotkey.working:
             text = "Клавиша не запустилась: на Mac нужен доступ в «Универсальный доступ»"
         elif not model:
             text = "Не хватает модели речи: нажми микрофон в LOVI AI и согласись скачать"
         else:
             text = "Готова: " + keys.COMBOS[self.service.get("dictate_key")][0]
-        self.state.setText(text)
+        self.note_text = text
+        self.update()
 
     def window_settings(self):
         return self.box.host.settings
 
-    def paint_style(self):
-        self.body_widget.setStyleSheet(f"""
-QFrame#panel {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; }}
-QFrame#panel QLabel {{ border: none; background: transparent; }}
-""")
+    def arrange(self):
+        if not hasattr(self, "scroll"):
+            return
+        w, h = self.width(), self.height()
+        self.back_btn.setGeometry(SIDE, TOP, 40, 40)
+        self.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
+                                    "border-radius: 20px; }")
+        self.nav_btn.adjustSize()
+        self.nav_btn.setGeometry(w - SIDE - self.nav_btn.width(), TOP, self.nav_btn.width(), 40)
+        top, foot = TOP + 56, h - 20 - 40
+        self.left_card = QRectF(SIDE, top, LEFT, foot - 12 - top)
+        x, wide = SIDE + 16, LEFT - 32
+        bottom = round(self.left_card.bottom())
+        self.power.move(x, top + 20)
+        self.keycaps.setGeometry(x, bottom - 108, wide, 72)
+        self.stage.setGeometry(x, top + 66, wide, max(bottom - 122 - top - 66, 120))
+        self.scroll.setGeometry(SIDE + LEFT + 12, top, w - 2 * SIDE - LEFT - 12, foot - 12 - top)
+        self.full_btn.move(w - SIDE - self.full_btn.width(), foot)
+        self.update()
 
-    def retheme(self):
-        super().retheme()
-        self.paint_style()
-
-    def layout_page(self, area):
-        self.body_widget.setGeometry(area)
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setFont(heading(20))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(SIDE + 52, TOP - 1, 400, 26), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setFont(plain(11))
+        p.drawText(QRectF(SIDE + 52, TOP + 25, 400, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.status())
+        if not hasattr(self, "left_card"):
+            return
+        box = self.left_card
+        flat(p, box, 24)
+        p.setFont(heading(14))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(box.x() + 74, box.y() + 14, 260, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   "Диктовка включена" if self.power.isChecked() else "Диктовка выключена")
+        p.setFont(plain(10))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(box.x() + 74, box.y() + 34, LEFT - 90, 30),
+                   Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.note_text)
+        p.setFont(plain(11))
+        p.drawText(QRectF(box.x(), box.bottom() - 30, box.width(), 18), Qt.AlignCenter,
+                   "Зажми клавишу здесь и попробуй")
+        p.drawText(QRectF(SIDE, self.full_btn.y(), self.full_btn.x() - SIDE - 12, 40),
+                   Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
+                   "Работает в любом окне, пока запущен LOVI. Текст уйдёт туда, где мигает курсор.")
 
     def status(self):
         return "Говори в любое поле: клавиша, голос, текст"
 
     def refresh(self):
         super().refresh()
-        self.sync()
+        if hasattr(self, "scroll"):
+            self.sync()
 
     def add(self, paths):
         pass

@@ -14,6 +14,8 @@ from . import fillgen, stats, toolwork
 from .llm import lens
 from .neural import inpaint
 from .parts import font
+from .widgets import T
+from .viewers import sheet
 
 RAINBOW = ("#ff5fa2", "#ff9a3c", "#ffd23f", "#43e0a4", "#3fa9ff", "#8a5bff", "#ff5fa2")
 GLOW_SIDE = 360          # по какой стороне считаем свечение: хватает для мягкого ореола
@@ -804,7 +806,7 @@ class Tools(QWidget):
             p.drawLine(QPointF(mid, self.track.top() + 6), QPointF(mid, self.track.bottom() - 6))
             share = (self.size - 10) / 110
             y = self.track.bottom() - 6 - share * (self.SLIDER - 12)
-            p.setPen(QPen(QColor(255, 92, 57), 4, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(T["ac"]), 4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(mid, self.track.bottom() - 6), QPointF(mid, y))
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(28, 25, 23))
@@ -944,7 +946,6 @@ class GenFill(QObject):
         menu.addSeparator()
         have = fillgen.installed(self.store())
         from .toolbox import glyph
-        from .widgets import T
         tick = glyph("check", T["fg"], 14)
         auto = menu.addAction("Авто · лучшая из скачанных")
         if self.model_key == "auto":
@@ -1001,8 +1002,7 @@ class GenFill(QObject):
         self.layer.update()
 
     def ask_words(self):
-        from PySide6.QtWidgets import QInputDialog
-        text, ok = QInputDialog.getText(self.editor, "Выделить словами", "Что выделить на фото?")
+        text, ok = sheet.text(self.editor, "Выделить словами", "Что выделить на фото?")
         if ok and text.strip():
             self.select_words(text.strip())
 

@@ -61,12 +61,8 @@ class SheetShape(unittest.TestCase):
         page.panel.hide()
         page.open_models("image")
         self.assertTrue(page.rows("image"))
-        self.assertIsNotNone(page.panel.still)   # шторка всплывает снимком
-        page.panel.rise_tick()
-        for _ in range(40):
-            page.panel.rise_began -= 0.05
-            page.panel.rise_tick()
-        self.assertIsNone(page.panel.still)
+        self.assertTrue(page.panel.isVisible())   # меню моделей из поля
+        self.assertEqual([r.kind for r in page.panel.rows], ["text", "image"])
         self.assertTrue(page.panel.body.isVisible())
         w.close()
 
@@ -278,6 +274,14 @@ class TypeAnywhere(unittest.TestCase):
         w.open_target("llm")
         page = w.findChild(LlmPage)
         app.processEvents()
+        if page.gate.locked:   # без модели поля ввода нет: сначала проверяем замок
+            shut = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.NoModifier, "h")
+            self.assertFalse(page.typer.eventFilter(page, shut))
+            page.gate.unlock()
+            page.gate.locked = False
+            app.processEvents()
+        page.input.clearFocus()
+        page.setFocus()
         filt = page.typer
         # окно офскрина может не быть «активным»: проверяем сам фильтр напрямую
         import lovi.llm.page as pg

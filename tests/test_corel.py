@@ -54,6 +54,25 @@ class Export(unittest.TestCase):
         self.assertEqual(os.listdir(self.folder), [])
 
 
+    def test_retries_once_and_writes_a_log(self):
+        log = os.path.join(self.folder, "..", "export.log")
+        seen = []
+
+        def run(command, env, **_):
+            seen.append(1)
+            if len(seen) == 1:
+                return subprocess.CompletedProcess(command, 1, b"", "COM класс не готов".encode())
+            Path(env["LOVI_PDF"]).write_bytes(b"%PDF")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        pdf = corel.export(self.source, self.folder, run=run, log=log)
+        self.assertTrue(os.path.isfile(pdf))
+        self.assertEqual(len(seen), 2)
+        text = Path(log).read_text(encoding="utf-8")
+        self.assertIn("COM класс не готов", text)
+        self.assertIn("готово", text)
+
+
 class Sharp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -75,13 +94,17 @@ class Sharp(unittest.TestCase):
         window.images = [QImage(256, 147, QImage.Format_RGB32)]
         window.show_sharp("a.cdr", "", "busy")
         self.assertFalse(window.sharpen.isHidden())
-        self.assertIn("эскиз", window.info.text())
+        self.assertEqual(window.chip.title, "Corel открыт")
         window.show_sharp("a.cdr", pdf, "")
         self.assertTrue(window.state == "" and len(window.images) == 2)
         self.assertEqual(max(window.images[0].width(), window.images[0].height()), cdr.SIDE)
         window.turn_page(1)
         self.assertFalse(window.images[1].isNull())
-        self.assertIn("чёткий вид", window.info.text())
+        self.assertEqual(window.chip.title, "Вектор")
+        self.assertIn("мм", window.info.text())
+        self.assertEqual(len(window.rail.pages), 2)
+        window.pick_page(0)
+        self.assertEqual((window.page, window.rail.current), (0, 0))
 
 
 if __name__ == "__main__":

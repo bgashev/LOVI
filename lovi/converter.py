@@ -1,4 +1,4 @@
-"""Конвертер «Мост»: файлы слева, формат и настройки справа.
+"""Конвертер «Витрина»: полка файлов сверху, форматы стеклянными объектами, внизу капсулы.
 
 Фото, видео и звук живут в своих вкладках. Фото можно собрать в один PDF в порядке
 списка. Ход работы и отчёт показывает «Мозаика»."""
@@ -8,21 +8,26 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen)
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
+from PySide6.QtWidgets import QFileDialog, QLineEdit, QMenu, QWidget
 
 from . import stats
 from . import convert, farewell, pdfmaker
+from .clip import round_menu
+from .depth import IconButton
 from .lighttable import Table, Weigh, Weigher
+from .loader import card
 from .parts import font
+from .showcase import AddKey, GlassSegmented, Strip, glass, glass_lens, sign
 from .sand import COLORS, KIND_NAMES, Stage, Unit
 from .smart import halt
-from .widgets import T, groove, thumb, WINDOW, Segmented, animate, button, label, window_shape
+from .widgets import T, groove, WINDOW, animate, button, label, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 24
-ROW, GAP = 54, 6
+ROW, GAP = 60, 8  # высота полки файлов и зазор между карточками
+CARD = 206  # уже этого карточка не бывает: полка начинает прокручиваться
 TABS = {"img": "Фото", "vid": "Видео", "aud": "Звук"}
 DEFAULTS = {"img": "JPG", "vid": "MP4", "aud": "MP3"}
 QUALITY = (("max", "Максимум"), ("great", "Отличное"), ("light", "Лёгкое"))
@@ -159,7 +164,7 @@ class PageList(QWidget):
         super().__init__(parent)
         self.owner = parent
         self.items, self.scroll, self.over, self.current = [], 0.0, -1, -1
-        self.press, self.drag, self.drag_y, self.grab_dy = None, None, 0.0, 0.0
+        self.press, self.drag, self.drag_x, self.grab_dx = None, None, 0.0, 0.0
         self.locked, self.hold = False, 0.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -173,11 +178,16 @@ class PageList(QWidget):
             self.timer.start(16)
         self.update()
 
+    def card_width(self):
+        count = max(len(self.items), 1)
+        return max(CARD, min(290, (self.width() - GAP * (count - 1)) / count))
+
     def top(self, index):
-        return index * (ROW + GAP)
+        """Место карточки на полке (по горизонтали)."""
+        return index * (self.card_width() + GAP)
 
     def room(self):
-        return max(len(self.items) * (ROW + GAP) - GAP - self.height(), 0)
+        return max(round(len(self.items) * (self.card_width() + GAP) - GAP - self.width()), 0)
 
     def scroll_to(self, value):
         self.scroll = min(max(value, 0.0), float(self.room()))
@@ -186,8 +196,8 @@ class PageList(QWidget):
     def reveal(self, index):
         if self.top(index) < self.scroll:
             self.scroll_to(self.top(index))
-        elif self.top(index) + ROW > self.scroll + self.height():
-            self.scroll_to(self.top(index) + ROW - self.height())
+        elif self.top(index) + self.card_width() > self.scroll + self.width():
+            self.scroll_to(self.top(index) + self.card_width() - self.width())
 
     def move_item(self, old, new):
         new = min(max(new, 0), len(self.items) - 1)
@@ -213,13 +223,18 @@ class PageList(QWidget):
     def crumble(self, index):
         """Строка осыпается песком; соседи съезжаются чуть позже."""
         item = self.items[index]
-        y = round((self.top(index) if item.y is None else item.y) - self.scroll)
-        row = QRect(0, y, self.width(), ROW).intersected(self.rect())
+        row = self.spot(index).intersected(self.rect())
         if row.isEmpty():
             return
         image = farewell.snapshot(self, row)
         self.owner.dust.add(image, self.mapTo(self.owner, row.topLeft()), item.id)
         self.hold = time.monotonic() + farewell.SAND_TIME * .55
+
+    def spot(self, index):
+        """Прямоугольник карточки в координатах полки; item.y — её место с учётом анимации."""
+        item = self.items[index]
+        x = (self.top(index) if item.y is None else item.y) - self.scroll
+        return QRect(round(x), 0, round(self.card_width()), ROW)
 
     def sort(self, kind):
         if self.locked:
@@ -238,19 +253,19 @@ class PageList(QWidget):
     def step(self):
         moving = False
         if self.drag is not None:
-            edge = 34
-            if self.drag_y < edge:
-                self.scroll_to(self.scroll - (edge - self.drag_y) / 3)
+            edge = 40
+            if self.drag_x < edge:
+                self.scroll_to(self.scroll - (edge - self.drag_x) / 3)
                 self.follow()
-            elif self.drag_y > self.height() - edge:
-                self.scroll_to(self.scroll + (self.drag_y - self.height() + edge) / 3)
+            elif self.drag_x > self.width() - edge:
+                self.scroll_to(self.scroll + (self.drag_x - self.width() + edge) / 3)
                 self.follow()
             moving = True
         now = time.monotonic()
         for index, item in enumerate(self.items):
             goal = self.top(index)
             if item is self.drag:
-                item.y = self.drag_y - self.grab_dy + self.scroll
+                item.y = self.drag_x - self.grab_dx + self.scroll
             elif item.y is None:
                 item.y = goal
             elif now < self.hold:
@@ -266,26 +281,27 @@ class PageList(QWidget):
             self.timer.stop()
 
     # --- мышь и клавиши ---
-    def index_at(self, y):
-        place = y + self.scroll
-        index = int(place // (ROW + GAP))
-        return index if 0 <= index < len(self.items) and place - self.top(index) <= ROW else -1
+    def index_at(self, x):
+        place, wide = x + self.scroll, self.card_width()
+        index = int(place // (wide + GAP))
+        return index if 0 <= index < len(self.items) and place - self.top(index) <= wide else -1
 
     def cross(self, index):
-        return QRectF(self.width() - 44, self.top(index) - self.scroll + 11, 32, 32)
+        return QRectF(self.top(index) - self.scroll + self.card_width() - 34, ROW / 2 - 18, 30, 30)
 
     def follow(self):
-        """Перетаскиваемая строка занимает место, над которым она сейчас."""
-        middle = self.drag_y - self.grab_dy + self.scroll + ROW / 2
+        """Перетаскиваемая карточка занимает место, над которым она сейчас."""
+        wide = self.card_width()
+        middle = self.drag_x - self.grab_dx + self.scroll + wide / 2
         old = self.items.index(self.drag)
-        new = min(max(int(middle // (ROW + GAP)), 0), len(self.items) - 1)
+        new = min(max(int(middle // (wide + GAP)), 0), len(self.items) - 1)
         if new != old:
             self.items.insert(new, self.items.pop(old))
             self.current = new
             self.changed.emit()
 
     def mousePressEvent(self, event):
-        index = self.index_at(event.position().y())
+        index = self.index_at(event.position().x())
         if event.button() != Qt.LeftButton or index < 0 or self.locked:
             return
         self.setFocus()
@@ -297,15 +313,15 @@ class PageList(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event):
-        y = event.position().y()
-        self.over = self.index_at(y)
+        x = event.position().x()
+        self.over = self.index_at(x)
         if self.drag is None and self.press and (event.position() - self.press[0]).manhattanLength() > 6:
             self.drag = self.press[1]
             row = self.items.index(self.drag)
-            self.grab_dy = self.press[0].y() - (self.top(row) - self.scroll)
+            self.grab_dx = self.press[0].x() - (self.top(row) - self.scroll)
             self.setCursor(Qt.ClosedHandCursor)
         if self.drag is not None:
-            self.drag_y = y
+            self.drag_x = x
             self.follow()
             self.wake()
         else:
@@ -324,14 +340,15 @@ class PageList(QWidget):
         self.update()
 
     def wheelEvent(self, event):
-        self.scroll_to(self.scroll - event.angleDelta().y() / 2)
+        delta = event.angleDelta()
+        self.scroll_to(self.scroll - (delta.y() or delta.x()) / 2)
         if self.drag is not None:
             self.follow()
 
     def keyPressEvent(self, event):
         key, ctrl = event.key(), event.modifiers() & Qt.ControlModifier
-        if key in (Qt.Key_Up, Qt.Key_Down) and self.items:
-            step = -1 if key == Qt.Key_Up else 1
+        if key in (Qt.Key_Left, Qt.Key_Right) and self.items:
+            step = -1 if key == Qt.Key_Left else 1
             if ctrl and self.current >= 0:
                 self.move_item(self.current, self.current + step)
             else:
@@ -359,10 +376,11 @@ class PageList(QWidget):
             if item.kind == "img":
                 number[item.id] = start
                 start += 0 if item.bad else item.pages
+        wide = self.card_width()
         for item in order:
             index = self.items.index(item)
-            y = (self.top(index) if item.y is None else item.y) - self.scroll
-            if y > self.height() or y + ROW < 0:
+            x = (self.top(index) if item.y is None else item.y) - self.scroll
+            if x > self.width() or x + wide < 0:
                 continue
             age = min(max(time.monotonic() - item.born, 0) / .4, 1.0)
             eased = 1 - (1 - age) ** 3
@@ -370,31 +388,13 @@ class PageList(QWidget):
             p.setOpacity(eased)
             lifted = item is self.drag
             numbered = item.kind == "img" and self.owner.fmt("img") == "PDF"
-            chosen = item.kind == self.owner.tab
-            slide = 5 if chosen else 0
-            rect = QRectF(1.5 + slide + (1 - eased) * -26, y + .75, self.width() - 15, ROW - 1.5)
-            if lifted:
-                p.setPen(Qt.NoPen)
-                for spread in (6, 4, 2):
-                    p.setBrush(QColor(0, 0, 0, 12))
-                    p.drawRoundedRect(rect.adjusted(-spread / 2, spread / 2, spread / 2, spread), 16, 16)
-            outline = QColor(T["ac"])
-            if not (lifted or (index == self.current and self.hasFocus())):
-                outline.setAlphaF(.55)
-            p.setPen(QPen(outline, 1.5) if chosen or lifted else Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(rect, 17, 17)
-            left = rect.left() + 8
-            if numbered:  # номер страницы будущего PDF
-                badge = QRectF(left, rect.center().y() - 11, 24, 22)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["soft" if item.bad else "ac"]))
-                p.drawRoundedRect(badge, 11, 11)
-                p.setPen(QColor(T["bad" if item.bad else "on"]))
-                p.setFont(font(10 if number[item.id] > 99 else 11))
-                p.drawText(badge, Qt.AlignCenter, "!" if item.bad else str(number[item.id]))
-                left += 32
-            art = QRectF(left, rect.center().y() - 20, 40, 40)
+            rect = QRectF(x + 1, 1 + (1 - eased) * 14 - (1 if lifted else 0), wide - 2, ROW - 9)
+            card(p, rect, 17)
+            if lifted or (index == self.current and self.hasFocus()):
+                p.setPen(QPen(QColor(T["ac"]), 1.5))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(rect, 17, 17)
+            art = QRectF(rect.left() + 8, rect.center().y() - 18, 36, 36)
             clip = QPainterPath()
             clip.addRoundedRect(art, 11, 11)
             if item.thumb is not None:
@@ -410,53 +410,43 @@ class PageList(QWidget):
                 p.setPen(QColor("#fff"))
                 p.setFont(font(10))
                 p.drawText(art, Qt.AlignCenter, item.ext)
-            text_left = art.right() + 9
-            show_badge = not numbered and not item.bad
-            room = rect.right() - text_left - (64 if show_badge else 30)
+            if numbered:  # номер страницы будущего PDF
+                badge = QRectF(art.right() - 12, art.bottom() - 11, 18, 15)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft" if item.bad else "ac"]))
+                p.drawRoundedRect(badge, 7, 7)
+                p.setPen(QColor(T["bad" if item.bad else "on"]))
+                p.setFont(font(8))
+                p.drawText(badge, Qt.AlignCenter, "!" if item.bad else str(number[item.id]))
+            left = art.right() + 10
+            room = rect.right() - left - 32
             p.setFont(font(12))
             p.setPen(QColor(T["fg"]))
             name = QFontMetricsF(p.font()).elidedText(item.name, Qt.ElideMiddle, room)
-            p.drawText(QRectF(text_left, rect.top() + 8, room, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
+            p.drawText(QRectF(left, rect.top() + 8, room, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
             p.setFont(font(11, False))
             p.setPen(QColor(T["bad" if item.bad else "mu"]))
-            wide = rect.right() - text_left - 28
-            meta = QFontMetricsF(p.font()).elidedText(item.bad or item.meta, Qt.ElideRight,
-                                                      wide if not show_badge else room)
-            p.drawText(QRectF(text_left, rect.top() + 26, wide, 18), Qt.AlignLeft | Qt.AlignVCenter, meta)
-            end = rect.right() - 17
-            show_cross = index == self.over and self.drag is None and not self.locked
-            if show_cross:
-                p.setPen(QPen(QColor(T["ac"]), 2, Qt.SolidLine, Qt.RoundCap))
-                middle = QPointF(self.cross(index).center())
-                for a, b in (((-4, -4), (4, 4)), ((4, -4), (-4, 4))):
+            meta = QFontMetricsF(p.font()).elidedText(item.bad or item.meta, Qt.ElideRight, room)
+            p.drawText(QRectF(left, rect.top() + 26, room, 18), Qt.AlignLeft | Qt.AlignVCenter, meta)
+            if not self.locked and self.drag is None:
+                tone = QColor(T["ac" if index == self.over else "mu"])
+                if index != self.over:
+                    tone.setAlpha(130)
+                p.setPen(QPen(tone, 1.7, Qt.SolidLine, Qt.RoundCap))
+                middle = self.cross(index).center()
+                for a, b in (((-3.5, -3.5), (3.5, 3.5)), ((3.5, -3.5), (-3.5, 3.5))):
                     p.drawLine(middle + QPointF(*a), middle + QPointF(*b))
-            elif numbered and not self.locked:  # ручка «потяни меня»
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["ac" if lifted else "line"]))
-                for dx in (-3, 3):
-                    for dy in (-6, 0, 6):
-                        p.drawEllipse(QPointF(end + dx, rect.center().y() + dy), 1.7, 1.7)
-            if show_badge and not show_cross and not numbered:
-                code = "→ " + self.owner.fmt(item.kind)
-                p.setFont(font(10))
-                width = QFontMetricsF(p.font()).horizontalAdvance(code) + 14
-                tag = QRectF(rect.right() - width - 9, rect.center().y() - 10, width, 20)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(T["ac"]))
-                p.drawRoundedRect(tag, 10, 10)
-                p.setPen(QColor(T["on"]))
-                p.drawText(tag, Qt.AlignCenter, code)
             p.restore()
         if self.room():
-            total = self.room() + self.height()
-            high = max(self.height() * self.height() / total, 30)
-            at = (self.height() - high) * self.scroll / self.room()
+            total = self.room() + self.width()
+            long = max(self.width() * self.width() / total, 40)
+            at = (self.width() - long) * self.scroll / self.room()
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(QRectF(self.width() - 5, at, 4, high), 2, 2)
+            p.setBrush(QColor(T["line"]))
+            p.drawRoundedRect(QRectF(at, ROW - 3, long, 3), 1.5, 1.5)
 
 
-class Choice(Segmented):
+class Choice(GlassSegmented):
     """Переключатель, ширина ячеек которого подстраивается под окно."""
 
     def set_cell(self, width):
@@ -567,7 +557,7 @@ class Tabs(Slider):
         groove(p, QRectF(self.rect()))
         lens = self.current()
         if not lens.isEmpty():
-            thumb(p, lens)
+            glass_lens(p, lens, 11)
         p.setFont(font(12))
         for i, key in enumerate(self.keys):
             rect = self.rect_of(i)
@@ -577,48 +567,54 @@ class Tabs(Slider):
 
 
 class Tiles(Slider):
-    columns = 2
+    """Витрина форматов: стеклянный объект, код и подсказка; у выбранного шар загорается."""
+    columns = 4
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.notes, self.tile = {}, 44
+        self.notes, self.kind = {}, "img"
+
+    def show_items(self, keys, key):
+        self.columns = 3 if len(keys) == 6 else 4
+        super().show_items(keys, key)
 
     def rect_of(self, i):
-        width = (self.width() - 8) / 2
-        return QRectF((i % 2) * (width + 8), (i // 2) * (self.tile + 6), width, self.tile)
+        lines = max((len(self.keys) + self.columns - 1) // self.columns, 1)
+        wide = (self.width() - 10 * (self.columns - 1)) / self.columns
+        high = (self.height() - 10 * (lines - 1) - 6) / lines
+        return QRectF((i % self.columns) * (wide + 10), (i // self.columns) * (high + 10), wide, high)
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.TextAntialiasing)
-        lens, radius = self.current(), min(self.tile / 2.4, 17)
-        p.setPen(Qt.NoPen)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        lens = self.current()
         for i in range(len(self.keys)):
-            p.setBrush(QColor(T["soft"]))
-            p.setOpacity(1.0 if i == self.over else .6)
-            p.drawRoundedRect(self.rect_of(i), radius, radius)
-        p.setOpacity(1.0)
+            rect = self.rect_of(i).adjusted(1, 1, -1, -1)
+            card(p, rect.adjusted(2, 0, -2, -2).translated(0, -1 if i == self.over else 0), 22)
         if not lens.isEmpty():
-            thumb(p, lens, radius)
             p.setPen(QPen(QColor(T["ac"]), 1.5))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(lens, radius, radius)
+            p.drawRoundedRect(lens.adjusted(3, 1, -3, -3), 22, 22)
         for i, key in enumerate(self.keys):
-            rect = self.rect_of(i)
-            inside = lens.contains(rect.center())
+            rect = self.rect_of(i).translated(0, -1 if i == self.over else 0)
+            on = lens.contains(rect.center())
+            note = self.notes.get(key, "")
+            side = min(max(rect.height() - 46, 34), 92)
+            top = rect.top() + (rect.height() - side - 36) / 2
+            p.drawImage(QRectF(rect.center().x() - side / 2, top, side, side),
+                        glass(key, self.kind, on, i == self.over))
             p.setFont(font(14))
             p.setPen(QColor(T["fg"]))
-            p.drawText(rect.adjusted(14, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, key)
+            p.drawText(QRectF(rect.left(), top + side, rect.width(), 20), Qt.AlignCenter, key)
             p.setFont(font(11, False))
-            ink = QColor(T["ac" if inside else "mu"])
-            p.setPen(ink)
-            room = rect.adjusted(68, 0, -8, 0)
-            note = QFontMetricsF(p.font()).elidedText(self.notes.get(key, ""), Qt.ElideRight, room.width())
-            p.drawText(room, Qt.AlignLeft | Qt.AlignVCenter, note)
+            p.setPen(QColor(T["mu"]))
+            short = QFontMetricsF(p.font()).elidedText(note, Qt.ElideRight, rect.width() - 12)
+            p.drawText(QRectF(rect.left(), top + side + 19, rect.width(), 16), Qt.AlignCenter, short)
 
 
 class Range(QWidget):
-    """Кусок ролика для GIF: две ручки и подпись."""
+    """Кусок ролика для GIF: ползунок «Стекло», линза накрывает выбранное; края тянутся."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -637,10 +633,10 @@ class Range(QWidget):
         return max(self.width() - 118, 60)
 
     def x(self, value):
-        return 9 + (self.track() - 18) * value / self.length
+        return 3 + (self.track() - 6) * value / self.length
 
     def value(self, x):
-        return min(max((x - 9) / (self.track() - 18) * self.length, 0.0), self.length)
+        return min(max((x - 3) / (self.track() - 6) * self.length, 0.0), self.length)
 
     def move_end(self, end, value):
         least = min(.5, self.length)
@@ -650,14 +646,31 @@ class Range(QWidget):
             self.b = max(min(value, self.length), self.a + least)
         self.update()
 
+    def window_rect(self):
+        left, right = self.x(self.a), self.x(self.b)
+        if right - left < 30:  # короткий кусок всё равно можно ухватить
+            left = min(max((left + right) / 2 - 15, 3), self.track() - 33)
+            right = left + 30
+        return QRectF(left, 3, right - left, self.height() - 6)
+
     def mousePressEvent(self, event):
-        value = self.value(event.position().x())
+        x, lens = event.position().x(), self.window_rect()
+        if lens.left() + 14 < x < lens.right() - 14:  # за середину переезжает весь кусок
+            self.grab_end, self.offset = "all", self.value(x) - self.a
+            return
+        value = self.value(x)
         self.grab_end = "a" if abs(value - self.a) < abs(value - self.b) else "b"
         self.move_end(self.grab_end, value)
 
     def mouseMoveEvent(self, event):
-        if self.grab_end:
-            self.move_end(self.grab_end, self.value(event.position().x()))
+        value = self.value(event.position().x())
+        if self.grab_end == "all":
+            long = self.b - self.a
+            self.a = min(max(value - self.offset, 0.0), self.length - long)
+            self.b = self.a + long
+            self.update()
+        elif self.grab_end:
+            self.move_end(self.grab_end, value)
 
     def mouseReleaseEvent(self, _):
         self.grab_end = None
@@ -671,18 +684,23 @@ class Range(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        middle = self.height() / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(0, middle - 2, self.track(), 4), 2, 2)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRect(QRectF(self.x(self.a), middle - 2, self.x(self.b) - self.x(self.a), 4))
-        for value in (self.a, self.b):
-            p.drawEllipse(QPointF(self.x(value), middle), 8, 8)
-        p.setFont(font(11))
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        groove(p, QRectF(0, 0, self.track(), self.height()), 14)
+        lens = self.window_rect()
+        mark = QColor(T["mu"])
+        mark.setAlpha(70)
+        p.setPen(QPen(mark, 1.4, Qt.SolidLine, Qt.RoundCap))
+        for n in range(1, int((self.track() - 12) // 11)):  # засечки-кадры
+            x = 6 + n * 11
+            if not lens.left() - 3 < x < lens.right() + 3:
+                p.drawLine(QPointF(x, self.height() / 2 - 4), QPointF(x, self.height() / 2 + 4))
+        glass_lens(p, lens, 11)
+        p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap))
+        for x in (lens.left() + 7, lens.right() - 7):
+            p.drawLine(QPointF(x, lens.center().y() - 6), QPointF(x, lens.center().y() + 6))
+        p.setFont(font(12))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(self.track() + 8, 0, 112, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(self.track() + 10, 0, 108, self.height()), Qt.AlignRight | Qt.AlignVCenter,
                    f"{clock(self.a)} – {clock(self.b)} · {self.b - self.a:.0f} с")
 
 
@@ -712,7 +730,8 @@ class Converter(QWidget):
     def build(self):
         self.title = label("", "head")
         self.title.setParent(self)
-        self.clear_btn = button("Очистить", "main", self.clear)
+        self.clear_btn = IconButton("trash", "Очистить", 44)
+        self.clear_btn.clicked.connect(lambda _=False: self.clear())
         self.clear_btn.setParent(self)
         self.sorts = []
         for key, text in (("name", "По имени"), ("date", "По дате"), ("flip", "Наоборот")):
@@ -722,22 +741,31 @@ class Converter(QWidget):
         self.list = PageList(self)
         self.list.changed.connect(self.refresh)
         self.list.picked.connect(lambda item: self.set_tab(item.kind))
-        self.add_btn = button("+ Добавить файлы", "soft", self.browse)
+        self.add_btn = AddKey("Добавить")
+        self.add_btn.clicked.connect(lambda _=False: self.browse())
         self.add_btn.setParent(self)
+        self.dest_btn = IconButton("folder", "Куда сохранить", 44)
+        self.dest_btn.clicked.connect(lambda _=False: self.dest_menu())
+        self.dest_btn.setParent(self)
 
         self.tabs = Tabs(self)
         self.tabs.chosen.connect(self.set_tab)
         self.tiles = Tiles(self)
         self.tiles.chosen.connect(self.set_format)
-        self.rows = {}
+        self.rows, self.strips = {}, {}
         for key, (text, options, default) in OPTIONS.items():
             caption = label(text, "muted")
             caption.setParent(self)
             value = self.settings.get("conv_" + key)
-            control = Choice(options, value if value in dict(options) else default, 70, 30, True)
+            value = value if value in dict(options) else default
+            control = Choice(options, value, 70, 30, True)  # он же стоит на «Световом столе»
             control.setParent(self)
-            control.changed.connect(lambda v, key=key: (self.save("conv_" + key, v), self.refresh()))
+            control.changed.connect(lambda v, key=key: self.set_option(key, v))
             self.rows[key] = (caption, control)
+            if not key.startswith("pdf_"):
+                strip = Strip(key, text, options, value, self)
+                strip.changed.connect(lambda v, key=key: self.set_option(key, v))
+                self.strips[key] = strip
         caption = label("Фрагмент", "muted")
         caption.setParent(self)
         self.range = Range(self)
@@ -763,6 +791,8 @@ class Converter(QWidget):
         self.sum = label("", "name")
         for item in (self.note, self.sum_title, self.sum):
             item.setParent(self)
+        for item in (self.sum_title, self.sum, self.dest, self.dest_label):
+            item.hide()
         self.go = button("", "go", self.start)
         self.go.setParent(self)
 
@@ -791,9 +821,36 @@ class Converter(QWidget):
         self.stage.on_open = self.open_unit
 
     def panel(self):
-        left = min(max(int(self.width() * .32), 262), 310)
-        return QRectF(SIDE + left + 14, TOP, self.width() - 2 * SIDE - left - 14,
-                      self.height() - TOP - BOTTOM)
+        """Всё между заголовком и нижними капсулами."""
+        return QRectF(SIDE, TOP - 4, self.width() - 2 * SIDE, self.height() - TOP - 68)
+
+    def docks(self):
+        """Две капсулы внизу: действия и запуск."""
+        high, y = 56, self.height() - 68
+        tools = 124 + 13 + 44 * 2 + 12
+        wide = min(max(self.go.sizeHint().width() + 40, 230), self.width() - 2 * SIDE - tools - 24)
+        x = (self.width() - tools - 12 - wide - 12) / 2
+        return (QRect(round(x), y, tools, high), QRect(round(x) + tools + 12, y, round(wide) + 12, high))
+
+    def set_option(self, key, value):
+        self.save("conv_" + key, value)
+        if key in self.strips:  # обе формы одной настройки держим в согласии
+            twin = self.rows[key][1]
+            twin.blockSignals(True)  # select() сам шлёт changed: иначе бесконечный круг
+            twin.select(value)
+            twin.blockSignals(False)
+            self.strips[key].select(value)
+        self.refresh()
+
+    def dest_menu(self):
+        menu = round_menu(QMenu(self))
+        own = self.dest.key() == "own"
+        for key, text in (("near", "Рядом с оригиналом"), ("own", "Своя папка…")):
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked((key == "own") == own)
+            action.triggered.connect(lambda _=False, key=key: (self.dest.select(key), self.refresh()))
+        menu.exec(self.dest_btn.mapToGlobal(QPoint(0, -76)))
 
     def table_rects(self):
         side = QRectF(self.width() - SIDE - 290, TOP + 38, 290, self.height() - TOP - BOTTOM - 38)
@@ -848,49 +905,54 @@ class Converter(QWidget):
             self.place_table()
             return
         panel = self.panel().toRect()
-        left = panel.left() - 14 - SIDE
-        bottom = panel.bottom() + 1
-        self.title.setGeometry(SIDE, TOP, left - 100, 30)
-        self.clear_btn.setGeometry(SIDE + left - 96, TOP, 96, 30)
-        ordering = not self.sorts[0].isHidden()
-        x = SIDE
-        for item in self.sorts:
+        x, w = panel.left(), panel.width()
+        count = len(self.tabs.keys) or 1
+        tabs = min(104 * count, w - 150)
+        self.tabs.setGeometry(x + w - tabs, TOP - 3, tabs, 34)
+        right = x + w - tabs - 10
+        for item in reversed(self.sorts):
+            if item.isHidden():
+                continue
             width = item.sizeHint().width()
-            item.setGeometry(x, TOP + 34, width, 28)
-            x += width + 6
-        top = TOP + (70 if ordering else 38)
-        self.list.setGeometry(SIDE, top, left, bottom - top - 48)
-        self.add_btn.setGeometry(SIDE, bottom - 40, left, 40)
+            right -= width
+            item.setGeometry(right, TOP, width, 28)
+            right -= 6
+        self.title.setGeometry(x, TOP - 3, max(right - x - 6, 60), 32)
+        self.list.setGeometry(x, TOP + 40, w, ROW)
 
-        inner = panel.adjusted(16, 12, -16, -12)
-        x, w = inner.left(), inner.width()
-        self.tabs.setGeometry(x, inner.top(), w, 38)
-        top = inner.top() + 46
-        foot = inner.bottom() + 1 - 44
-        dest_y = foot - 52
-        rows = [k for k, (c, _) in self.rows.items() if not c.isHidden()]
-        lines = (len(self.tiles.keys) + 1) // 2 or 1
-        free = dest_y - top - len(rows) * 36 - 10
-        self.tiles.tile = int(min(max((free - 6 * (lines - 1)) / lines, 30), 46))
-        high = lines * (self.tiles.tile + 6) - 6
-        self.tiles.setGeometry(x, top, w, high)
-        y = top + high + 10
-        for key in rows:
-            caption, control = self.rows[key]
-            caption.setGeometry(x + 4, y, 76, 30)
-            if isinstance(control, Choice):
-                control.set_cell(min(96, (w - 82) // len(control.buttons)))
-                control.move(x + 82, y)
-            else:
-                control.setGeometry(x + 82, y, min(w - 82, 384), 30)
-            y += 36
-        self.dest_label.setGeometry(x + 4, dest_y, 76, 30)
-        self.dest.set_cell(min(150, (w - 82) // 2))
-        self.dest.move(x + 82, dest_y)
-        self.note.setGeometry(x + 4, foot - 19, w - 8, 17)
-        self.sum_title.setGeometry(x + 4, foot + 3, 132, 17)
-        self.sum.setGeometry(x + 4, foot + 21, 132, 19)
-        self.go.setGeometry(x + 144, foot, w - 144, 44)
+        # настройки полосами: по две в ряд, одиночная и «Фрагмент» на всю ширину
+        lines, pair = [], []
+        for key in self.visible_rows():
+            if key == "gif_range":
+                lines.append([key])
+            elif key in self.strips:
+                pair.append(key)
+                if len(pair) == 2:
+                    lines.append(pair)
+                    pair = []
+        if pair:
+            lines.append(pair)
+        bottom = panel.bottom() + 1
+        y = bottom - len(lines) * 56 - 2
+        top = TOP + 40 + ROW + 8
+        self.tiles.setGeometry(x, top, w, max(y - top - 8, 80))
+        for line in lines:
+            wide = (w - 8 * (len(line) - 1)) // len(line)
+            for n, key in enumerate(line):
+                if key == "gif_range":
+                    self.range.setGeometry(x + 128, y + 6, w - 138, 34)
+                else:
+                    self.strips[key].setGeometry(x + n * (wide + 8), y, wide, 50)
+            y += 56
+        left, right = self.docks()
+        cx = left.left() + 6
+        self.add_btn.setGeometry(cx, left.top() + 6, 124, 44)
+        cx += 124 + 13
+        for item in (self.dest_btn, self.clear_btn):
+            item.setGeometry(cx, left.top() + 6, 44, 44)
+            cx += 44
+        self.go.setGeometry(right.adjusted(6, 6, -6, -6))
+        self.note.setGeometry(x, self.height() - 17, w, 16)
         self.update()
 
     def paintEvent(self, _):
@@ -899,9 +961,25 @@ class Converter(QWidget):
         p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
                    QColor(T["bg"]))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        for panel in self.table_rects() if self.table_on else (self.panel(),):
-            p.drawRoundedRect(panel, 26, 26)
+        if self.table_on:
+            p.setBrush(QColor(T["card"]))
+            for panel in self.table_rects():
+                p.drawRoundedRect(panel, 26, 26)
+            return
+        left, right = self.docks()
+        card(p, QRectF(left), 28)
+        card(p, QRectF(right), 28)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        x = left.left() + 6 + 124 + 6.5
+        p.drawLine(QPointF(x, left.center().y() - 11), QPointF(x, left.center().y() + 11))
+        for line_key in ("gif_range",):
+            if self.rows[line_key][1].isVisible():
+                top = self.range.y() - 5
+                card(p, QRectF(SIDE + 3, top, self.width() - 2 * SIDE - 6, 44), 18)
+                sign(p, "film", QRectF(SIDE + 18, top + 13, 18, 18), T["mu"])
+                p.setFont(font(13))
+                p.setPen(QColor(T["fg"]))
+                p.drawText(QRectF(SIDE + 44, top, 90, 44), Qt.AlignLeft | Qt.AlignVCenter, "Фрагмент")
 
     def recolor(self):
         self.stage.recolor()
@@ -946,9 +1024,10 @@ class Converter(QWidget):
         if on == self.table_on:
             return
         self.table_on = on
-        for item in (self.list, self.add_btn, self.tiles, self.tabs, self.clear_btn,
-                     self.sum_title, self.sum):
+        for item in (self.list, self.add_btn, self.tiles, self.tabs, self.clear_btn, self.dest_btn):
             item.setVisible(not on)
+        for item in (self.dest, self.dest_label):
+            item.setVisible(on)
         for item in (self.table, self.weigh, self.back_btn, self.restore_btn, self.wipe_btn):
             item.setVisible(on)
         self.dest.buttons[0].setText("Рядом" if on else "Рядом с оригиналом")
@@ -1003,13 +1082,16 @@ class Converter(QWidget):
         self.title.setText(files(len(items)))
         self.tabs.titles = {k: f"{TABS[k]} · {sum(i.kind == k for i in items)}" for k in kinds}
         self.tabs.show_items(kinds, self.tab)
-        self.tiles.notes = dict(convert.FORMATS[self.tab])
+        self.tiles.notes, self.tiles.kind = dict(convert.FORMATS[self.tab]), self.tab
         self.tiles.show_items([f for f, _ in convert.FORMATS[self.tab]], self.fmt(self.tab))
         self.set_table(self.tab == "img" and self.fmt("img") == "PDF" and bool(self.good("img")))
         shown = self.visible_rows()
         for key, (caption, control) in self.rows.items():
-            caption.setVisible(key in shown)
-            control.setVisible(key in shown)
+            strip = key in self.strips and not self.table_on
+            caption.setVisible(key in shown and not strip and self.table_on)
+            control.setVisible(key in shown and not strip and (self.table_on or key == "gif_range"))
+        for key, strip in self.strips.items():
+            strip.setVisible(key in shown and not self.table_on)
         videos = self.good("vid")
         if videos:
             self.range.set_length(max(i.duration for i in videos) or 10.0)
@@ -1026,6 +1108,8 @@ class Converter(QWidget):
         if only_pdf:
             pages = sum(i.pages for i in photos)
             self.go.setText(f"Собрать PDF · {plural(pages, 'страница', 'страницы', 'страниц')}")
+        elif len(codes) == 1 and good:
+            self.go.setText(f"{files(len(good))} в {codes[0]}")
         else:
             self.go.setText(f"Превратить {files(len(good))}")
         others = len(good) - len(photos)
@@ -1120,12 +1204,13 @@ class Converter(QWidget):
             for item in self.list.items:
                 if item.y is None:
                     continue
-                rect = QRect(0, round(item.y - self.list.scroll), self.list.width(), ROW)
+                rect = QRect(round(item.y - self.list.scroll), 0, round(self.list.card_width()), ROW)
                 if rect.intersects(self.list.rect()):
                     image = farewell.snapshot(self.list, rect)
                     loose.append((image, rect.translated(self.list.pos()), item.id))
-            panel = self.panel().toRect()
-            flat = [self.title, self.clear_btn, *self.sorts, self.add_btn]
+            panel = self.tiles.geometry()
+            flat = [self.title, self.clear_btn, self.dest_btn, *self.sorts, self.add_btn,
+                    self.tabs, self.go, *self.strips.values()]
         found += [piece(w, falls=False) for w in flat if w.isVisible()]
         card = farewell.snapshot(self, panel, True, 26)
         found.append(farewell.Piece(card, panel, .22, .28))

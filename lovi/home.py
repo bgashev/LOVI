@@ -1,9 +1,14 @@
 """Главный экран: пять папок с предметами, инструменты строками и поле «что сделать»."""
-from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter
+import math
+import re
+import time
+
+from PySide6.QtCore import QByteArray, QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
+from .accent import shades
 from .parts import font
 from .widgets import T
 
@@ -22,14 +27,16 @@ def _shape(d, fill):
     return f'<path d="{d}" fill="{fill}"/>'
 
 
-def _line(d, colour=CORAL, width=3):
+def _line(d, colour=None, width=3):
+    colour = colour or shades()[0]
     return (f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" '
             'stroke-linecap="round" stroke-linejoin="round"/>')
 
 
 def things(dark, paper, hole):
     """Предмет каждого инструмента на поле 48×48 в цветах темы."""
-    D, K, Q = dark, CORAL, PEACH
+    D = dark
+    K, Q = shades()[:2]
     sheet = f'fill="{paper}" stroke="#9b9388" stroke-width="1.5"'
 
     def page(x, y):
@@ -89,12 +96,17 @@ def things(dark, paper, hole):
         "touchpad": _box(10, 4, 28, 40, 8, D) + _dot(24, 24, 9, Q) + _dot(24, 24, 4, K),
         "disk": _dot(24, 24, 18, D) + _shape("M24 24V6a18 18 0 0 1 17 24z", K) + _dot(24, 24, 6, hole),
         "llm": _dot(24, 24, 18, Q) + _dot(24, 24, 11, K) + _dot(36, 10, 4, D),
+        "screentext": _line("M9 16V9h7M32 9h7v7M39 32v7h-7M16 39H9v-7", D, 4)
+        + _box(15, 17, 18, 3.5, 1.75, K) + _box(15, 23, 18, 3.5, 1.75, Q) + _box(15, 29, 11, 3.5, 1.75, Q),
+        "timer": _box(19, 2, 10, 5, 2.5, Q) + _dot(24, 26, 17, D)
+        + _shape("M24 26V9a17 17 0 0 1 14.7 25.5z", K) + _dot(24, 26, 5, hole),
     }
 
 
 def folder_thing(key, dark):
     """То, что выглядывает из папки (поле 100×66)."""
-    K, Q, W = CORAL, PEACH, "#fffdf9"
+    K, Q = shades()[:2]
+    W = "#fffdf9"
     return {
         "video": _box(18, 6, 64, 48, 8, dark) + _shape("M43 19l18 11-18 11z", K),
         "audio": _dot(50, 34, 30, dark) + '<circle cx="50" cy="34" r="21" fill="none" stroke="#ffffff" '
@@ -246,9 +258,12 @@ class Row(Lively):
 
 
 class Ask(QWidget):
-    """Поле внизу: найти инструмент или попросить LOVI AI."""
+    """Поле внизу: найти инструмент или попросить LOVI AI.
 
-    def __init__(self, parent, attach, speak, send):
+    Пока LOVI AI не скачан, то же поле предлагает скачать его (mode "offer"), а во время
+    загрузки само становится полосой: заливка светом, пауза и свечение в конце ("loading")."""
+
+    def __init__(self, parent, attach, speak, send, fetch=None, hold=None):
         super().__init__(parent)
         from .llm import lens
         row = QHBoxLayout(self)
@@ -256,14 +271,95 @@ class Ask(QWidget):
         row.setSpacing(8)
         self.attach = lens.Round("plus", "Выбрать файл", attach)
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Вставь ссылку, брось файл или напиши, что сделать")
+        self.input.setPlaceholderText(self.READY)
         self.input.setAccessibleName("Что сделать")
         self.input.setFocusPolicy(Qt.ClickFocus)
         self.input.setAcceptDrops(False)
+        self.input.textChanged.connect(lambda _text: self.update())
         self.mic = lens.Round("mic", "Сказать голосом", speak)
         self.go = lens.Round("send", "Отправить", send, 44, "go")
-        for item, stretch in ((self.attach, 0), (self.input, 1), (self.mic, 0), (self.go, 0)):
+        self.fetch = lens.Capsule("Скачать", fetch, "ink", icon="load", height=40)
+        self.fetch.setToolTip("Скачать LOVI AI: дальше он работает без интернета")
+        self.hold = lens.Round("pause", "Пауза", hold, 40, "glass")
+        for item, stretch in ((self.attach, 0), (self.input, 1), (self.mic, 0), (self.go, 0),
+                              (self.fetch, 0), (self.hold, 0)):
             row.addWidget(item, stretch)
+        self.mode = "ready"
+        self.share, self.caption, self.left = 0.0, "", ""
+        self.paused = False
+        self.phase = 0.0
+        self.shine = None   # 0…1: свечение по контуру, когда загрузка закончилась
+        self.tick = QTimer(self)   # перелив света в заливке
+        self.tick.setInterval(33)
+        self.tick.timeout.connect(self.flow)
+        self.glow = QVariantAnimation(self)
+        self.glow.setDuration(1400)
+        self.glow.setEasingCurve(QEasingCurve.OutCubic)
+        self.glow.valueChanged.connect(self.glowing)
+        self.glow.finished.connect(lambda: self.glowing(None))
+        self.set_mode("ready")
+
+    READY = "Вставь ссылку, брось файл или напиши, что сделать"
+    OFFER = "LOVI AI ещё не скачан · найди инструмент по названию"
+
+    FIND = "Найти инструмент, вставить ссылку или бросить файл"
+
+    def set_mode(self, mode, size=""):
+        """ready — всё как обычно; offer — предложить скачать; loading — идёт загрузка;
+        find — только поиск инструмента (витрина: LOVI AI живёт на своей вкладке)."""
+        self.mode = mode
+        self.mic.setVisible(mode == "ready")
+        self.go.setVisible(mode == "ready")
+        self.fetch.setVisible(mode == "offer")
+        self.hold.setVisible(mode == "loading")
+        if size:
+            self.fetch.setText(f"Скачать · {size}")
+        self.input.setPlaceholderText({"ready": self.READY, "offer": self.OFFER,
+                                       "find": self.FIND}.get(mode, ""))
+        self.input.setAccessibleName("Найти инструмент" if mode != "ready" else "Что сделать")
+        if mode == "loading" and not self.paused:
+            self.tick.start()
+        else:
+            self.tick.stop()
+        self.update()
+
+    def progress(self, share, caption, left, paused=False):
+        self.share, self.caption, self.left = max(0.0, min(1.0, share)), caption, left
+        if paused != self.paused:
+            self.paused = paused
+            self.hold.set("play" if paused else "pause")
+            tip = "Продолжить" if paused else "Пауза"
+            self.hold.setToolTip(tip)
+            self.hold.setAccessibleName(tip)
+            self.set_mode(self.mode)
+        self.update()
+
+    def finish(self):
+        """Скачалось: поле вспыхивает по контуру и становится обычным."""
+        self.paused = False
+        self.hold.set("pause")
+        self.set_mode("ready")
+        self.glow.stop()
+        self.glow.setStartValue(0.0)
+        self.glow.setEndValue(1.0)
+        self.glow.start()
+
+    def glowing(self, value):
+        self.shine = None if value is None else float(value)
+        self.update()
+
+    def flow(self):
+        self.phase = (self.phase + .033 * .55) % 1.6
+        self.update()
+
+    def hideEvent(self, event):
+        self.tick.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        if self.mode == "loading" and not self.paused:
+            self.tick.start()
+        super().showEvent(event)
 
     def paint_style(self):
         self.input.setStyleSheet(
@@ -271,8 +367,141 @@ class Ask(QWidget):
             "font-size: 15px; padding: 0 4px; }")
 
     def paintEvent(self, _):
+        from .llm import swarm
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        radius = box.height() / 2
         p.setPen(QColor(T["ac"] if self.input.hasFocus() else T["line"]))
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 30, 30)
+        p.drawRoundedRect(box, radius, radius)
+        main = swarm.accent()
+        if self.mode == "loading":
+            shape = QPainterPath()
+            shape.addRoundedRect(box, radius, radius)
+            p.save()
+            p.setClipPath(shape)
+            typing = bool(self.input.text())
+            edge = box.left() + box.width() * self.share
+            if typing:   # человек ищет инструмент: загрузка уходит тонкой линией вниз
+                fill = QRectF(box.left(), box.bottom() - 4, edge - box.left(), 4)
+            else:
+                fill = QRectF(box.left(), box.top(), edge - box.left(), box.height())
+            light = QLinearGradient(fill.topLeft(), fill.topRight())
+            for at, alpha in ((0, .08), (.7, .2), (1, .34)):
+                colour = QColor(main)
+                colour.setAlphaF(alpha * (.6 if self.paused else 1))
+                light.setColorAt(at, colour)
+            p.fillRect(fill, light)
+            if not self.paused and fill.width() > 8 and not typing:   # блик бежит по жидкости
+                x = fill.left() + (self.phase - .3) * fill.width()
+                sheen = QLinearGradient(QPointF(x - 60, 0), QPointF(x + 60, 0))
+                sheen.setColorAt(0, QColor(255, 255, 255, 0))
+                sheen.setColorAt(.5, QColor(255, 255, 255, 70))
+                sheen.setColorAt(1, QColor(255, 255, 255, 0))
+                p.fillRect(fill, sheen)
+            if fill.width() > 2 and not typing:   # тёплое свечение на кромке
+                breath = .75 + .25 * math.sin(time.monotonic() * 3)
+                halo = QRadialGradient(QPointF(edge, box.center().y()), 30)
+                colour = QColor(main)
+                colour.setAlphaF(.55 * (breath if not self.paused else .5))
+                halo.setColorAt(0, colour)
+                colour = QColor(main)
+                colour.setAlphaF(0)
+                halo.setColorAt(1, colour)
+                p.fillRect(QRectF(edge - 30, box.top(), 60, box.height()), halo)
+                p.setPen(QPen(main, 2))
+                p.drawLine(QPointF(edge, box.top() + 10), QPointF(edge, box.bottom() - 10))
+            p.restore()
+            if not typing:   # подпись поверх заливки, там же, где текст поля
+                spot = QRectF(self.input.geometry()).adjusted(6, 0, -4, 0)
+                p.setFont(font(12, True))
+                p.setPen(QColor(T["mu"]))
+                right = p.fontMetrics().horizontalAdvance(self.left) + 12 if self.left else 0
+                p.drawText(spot, Qt.AlignRight | Qt.AlignVCenter, self.left)
+                p.setFont(font(14, True))
+                p.setPen(QColor(T["fg"]))
+                words = p.fontMetrics().elidedText(self.caption, Qt.ElideRight,
+                                                   int(spot.width() - right))
+                p.drawText(spot, Qt.AlignLeft | Qt.AlignVCenter, words)
+        if self.shine is not None:   # загрузка закончилась: контур вспыхивает и гаснет
+            fade = math.sin(math.pi * min(1.0, self.shine * 1.2)) if self.shine < .84 else \
+                max(0.0, 1 - (self.shine - .84) / .16) * .5
+            colour = QColor(main)
+            colour.setAlphaF(max(0.0, min(1.0, fade)))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(colour, 2.5))
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), radius - 1, radius - 1)
+            wash = QColor(main)
+            wash.setAlphaF(.12 * max(0.0, fade))
+            p.setPen(Qt.NoPen)
+            p.setBrush(wash)
+            p.drawRoundedRect(box, radius, radius)
+        p.end()
+
+
+def plain(text):
+    """Последний ответ одной строкой: без разметки и лишних пробелов."""
+    text = re.sub(r"```.*?```", " ", str(text or ""), flags=re.S)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)   # ссылка — только её слова
+    text = re.sub(r"[*_`#>|\[\]]+", "", text)
+    return " ".join(text.split())
+
+
+class Peek(QAbstractButton):
+    """Свёрнутый разговор над полем: последний ответ LOVI AI и «Развернуть»."""
+
+    def __init__(self, parent, slot):
+        super().__init__(parent)
+        self.text_now = ""
+        self.setFixedHeight(48)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName("Развернуть разговор с LOVI AI")
+        self.setToolTip("Развернуть разговор")
+        self.clicked.connect(lambda _=False: slot())
+
+    def say(self, text):
+        text = plain(text)
+        if text != self.text_now:
+            self.text_now = text
+            self.update()
+
+    def enterEvent(self, _):
+        self.update()
+
+    def leaveEvent(self, _):
+        self.update()
+
+    def paintEvent(self, _):
+        from .llm import lens
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        box = QRectF(self.rect())
+        lens.slab(p, box, box.height() / 2)
+        hot = self.underMouse() or self.hasFocus()
+        if hot:
+            p.setPen(QPen(QColor(T["ac"]), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box.adjusted(.5, .5, -.5, -.5), box.height() / 2, box.height() / 2)
+        draw_thing(p, "llm", QRectF(14, box.center().y() - 12, 24, 24))
+        p.setFont(font(12, True))
+        tail = "Развернуть"
+        tail_w = p.fontMetrics().horizontalAdvance(tail) + 34
+        ink = QColor(T["ac"] if hot else T["mu"])
+        p.setPen(ink)
+        right = QRectF(box.right() - tail_w - 12, 0, tail_w, box.height())
+        p.drawText(right.adjusted(0, 0, -20, 0), Qt.AlignRight | Qt.AlignVCenter, tail)
+        lens.draw(p, "up", QPointF(right.right() - 8, box.center().y()), 14, ink, 2)
+        words = QRectF(48, 0, right.left() - 48 - 12, box.height())
+        name = "LOVI AI: "
+        p.setPen(QColor(T["fg"]))
+        p.drawText(words, Qt.AlignLeft | Qt.AlignVCenter, name)
+        shift = p.fontMetrics().horizontalAdvance(name)
+        p.setFont(font(12, False))
+        p.setPen(QColor(T["mu"]))
+        rest = words.adjusted(shift, 0, 0, 0)
+        line = p.fontMetrics().elidedText(self.text_now or "разговор свёрнут", Qt.ElideRight,
+                                          int(rest.width()))
+        p.drawText(rest, Qt.AlignLeft | Qt.AlignVCenter, line)
+        p.end()

@@ -5,22 +5,23 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from . import toolwork
+from . import depth, toolwork
 from .analysis.icons import IconButton, draw
 from .analysis.scoreview import split_name
 from .compressor import Player
-from .editor.controls import Ticks
+from .glide import Glide, plain
 from .parts import ActButton, font
-from .studio import face
-from .toolbox import SIDE, TOP, Page
-from .toolparts import beta, heading, painter, read_stamp, stamp
-from .widgets import T, Segmented, raised
+from .showcase import glass_lens
+from .toolbox import TOP, Page
+from .toolparts import heading, painter, read_stamp, stamp
+from .voiceparts import Empty, Icons, Segments, capsule, flat, fill
+from .widgets import T
 
-TINT, GREY, TOO_LOUD = "#FFE6DF", "#CFC8BC", "#C93A1B"
-GAP, PAD = 8, 14
+TOO_LOUD = "#C93A1B"
+SIDE, PAD = 22, 18
 RULER = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800)
 
 
@@ -47,38 +48,57 @@ def number(value, digits=1):
 
 
 class Chip(IconButton):
-    """Кнопка-переключатель пульта: включённая — на светлой плашке."""
+    """Значок в общей капсуле: включённый лежит на матовой линзе."""
 
-    def paintEvent(self, event):
-        if not self.on:
-            return super().paintEvent(event)
+    def __init__(self, icon, tip, slot, parent=None):
+        super().__init__(icon, "", slot, "ghost", parent)
+        self.setFixedSize(32, 32)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+
+    def paintEvent(self, _):
         p = painter(self)
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setPen(QPen(QColor(T["ac" if self.hasFocus() else "mu"]), 1.2))
-        p.setBrush(raised())
-        p.drawRoundedRect(rect, 11, 11)
-        left = 15 if self.text() and not self.compact else (self.width() - 18) / 2
-        draw(p, self.icon_name, QRectF(left, (self.height() - 18) / 2, 18, 18), T["fg"])
-        if self.text() and not self.compact:
-            p.setPen(QColor(T["fg"]))
-            p.setFont(face(13, 700))
-            p.drawText(QRectF(40, 0, self.width() - 44, self.height()),
-                       Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        if self.on:
+            glass_lens(p, rect, rect.height() / 2)
+        elif self.underMouse() and self.isEnabled():
+            p.setPen(Qt.NoPen)
+            p.setBrush(fill())
+            p.drawEllipse(rect)
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(T["ac"]), 1.5))
+            p.drawEllipse(rect)
+        ink = QColor(T["fg" if self.on or (self.underMouse() and self.isEnabled()) else "mu"])
+        if not self.isEnabled():
+            ink.setAlpha(110)
+        draw(p, self.icon_name, QRectF(7, 7, 18, 18), ink.name(QColor.HexArgb))
 
 
 class SaveButton(ActButton):
-    """Главная кнопка со значком сохранения перед подписью."""
+    """Главная кнопка: значок и подпись по центру."""
+    kind = "export"
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(48)
 
     def paintEvent(self, event):
-        super().paintEvent(event)
         if self.mode != "ready":
-            return
+            return super().paintEvent(event)
         p = painter(self)
-        p.setFont(font(16))
+        on = self.isEnabled()
+        p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(T["ac2" if on and self.underMouse() else "ac" if on else "soft"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 23, 23)
+        p.setFont(heading(14))
         wide = QFontMetricsF(p.font()).horizontalAdvance(self.text())
-        x = max((self.width() - wide) / 2 - 32, 12)
-        draw(p, "export", QRectF(x, (self.height() - 20) / 2, 20, 20),
-             T["on" if self.isEnabled() else "mu"])
+        x = (self.width() - wide - 27) / 2
+        ink = T["on" if on else "mu"]
+        draw(p, self.kind, QRectF(x, 15, 18, 18), ink)
+        p.setPen(QColor(ink))
+        p.drawText(QRectF(x + 27, 0, wide + 4, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.text())
 
 
 class Wave(QWidget):
@@ -167,16 +187,14 @@ class Wave(QWidget):
         p = painter(self)
         area = self.track()
         edit = self.edit
-        pieces = toolwork.edit_pieces(self.length, edit)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(TINT))
-        for start, end in pieces:
-            p.drawRect(QRectF(self.x(start), 0, self.x(end) - self.x(start), area.height()))
         length = toolwork.edit_length(self.length, edit)
         soft_in, soft_out = toolwork.edit_fades(length, edit)
         top = max(self.peaks, default=0) or 1
         gain = edit["vol"] * (.89 / top if edit["norm"] else 1)
-        middle = area.center().y() + 8
+        middle = area.center().y()
+        quiet = QColor(T["mu"])
+        quiet.setAlpha(75)
         count = max(int(area.width() // 5), 1)
         for i in range(count):
             x = area.left() + (i + .5) * area.width() / count
@@ -195,44 +213,47 @@ class Wave(QWidget):
                     scale *= min(max(length - spot, 0) / soft_out, 1.0)
             tall = min(max(level / top * scale * (area.height() - 46), 2), area.height() - 36)
             loud = spot is not None and level * gain > 1.0
-            p.setBrush(QColor(GREY if spot is None else TOO_LOUD if loud else T["ac"]))
+            p.setBrush(quiet if spot is None else QColor(TOO_LOUD if loud else T["ac"]))
             p.drawRoundedRect(QRectF(x - 1.5, middle - tall / 2, 3, tall), 1.5, 1.5)
-        self.paint_ramps(p, pieces, soft_in * edit["speed"], soft_out * edit["speed"])
+        self.paint_lens(p, area)
         if self.head is not None:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["fg"]))
-            p.drawRect(QRectF(self.x(self.head) - 1, 24, 2, area.height() - 24))
+            p.drawRoundedRect(QRectF(self.x(self.head) - 1, 4, 2, area.height() - 8), 1, 1)
         for second in (self.a, self.b):
             self.paint_handle(p, second, area, middle)
         self.paint_ruler(p, area)
 
-    def paint_ramps(self, p, pieces, soft_in, soft_out):
-        if not pieces:
-            return
-        p.setPen(QPen(QColor(T["fg"]), 1.6, Qt.SolidLine, Qt.RoundCap))
-        low, high = self.track().height() - 4, 28
-        if soft_in:
-            start = pieces[0][0]
-            p.drawLine(QPointF(self.x(start), low), QPointF(self.x(start + soft_in), high))
-        if soft_out:
-            end = pieces[-1][1]
-            p.drawLine(QPointF(self.x(end - soft_out), high), QPointF(self.x(end), low))
+    def paint_lens(self, p, area):
+        dark = QColor(T["bg"]).lightness() < 128
+        spot = QRectF(self.x(self.a), 1, max(self.x(self.b) - self.x(self.a), 2), area.height() - 2)
+        fill = QLinearGradient(spot.topLeft(), spot.bottomLeft())
+        for at, alpha in ((0, (40, 150)), (.5, (8, 35)), (1, (24, 110))):
+            fill.setColorAt(at, QColor(255, 255, 255, alpha[0 if dark else 1]))
+        p.setPen(Qt.NoPen)
+        p.save()
+        outside, inside = QPainterPath(), QPainterPath()
+        outside.addRect(spot.adjusted(-12, -12, 12, 12))
+        inside.addRoundedRect(spot, 18, 18)
+        p.setClipPath(outside - inside)  # тень только снаружи, внутри цвет плашки не сереет
+        for grow, alpha in ((5, 4), (3, 6), (1.5, 8)):  # мягкая тень под линзой
+            p.setBrush(QColor(29, 20, 10, alpha))
+            p.drawRoundedRect(spot.adjusted(-grow, -grow + 4, grow, grow + 1), 18 + grow, 18 + grow)
+        p.restore()
+        p.setBrush(fill)
+        edge = QColor(T["mu" if self.edit["cut"] else "ac"])
+        edge.setAlpha(175)
+        p.setPen(QPen(edge, 1.4))
+        p.drawRoundedRect(spot, 18, 18)
 
     def paint_handle(self, p, second, area, middle):
         x = self.x(second)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
-        p.drawRect(QRectF(x - 1.5, 0, 3, area.height()))
-        grip = QRectF(min(max(x - 7, 0), self.width() - 14), middle - 22, 14, 44)
-        p.drawRoundedRect(grip, 7, 7)
-        p.setBrush(QColor(T["on"]))
-        p.drawRoundedRect(QRectF(grip.center().x() - 1, grip.center().y() - 9, 2, 18), 1, 1)
-        bubble = QRectF(min(max(x - 29, 0), self.width() - 58), 2, 58, 20)
-        p.setBrush(QColor(T["fg"]))
-        p.drawRoundedRect(bubble, 10, 10)
-        p.setPen(QColor(T["bg"]))
-        p.setFont(font(11))
-        p.drawText(bubble, Qt.AlignCenter, stamp(second))
+        grip = QRectF(min(max(x - 6, 0), self.width() - 12), middle - 24, 12, 48)
+        p.drawRoundedRect(grip, 6, 6)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(grip.center().x() - 1, grip.center().y() - 10, 2, 20), 1, 1)
 
     def paint_ruler(self, p, area):
         room = max(area.width() / 70, 1)
@@ -264,71 +285,79 @@ class AudioEdit(Page):
         self.go_btn = SaveButton()
         self.go_btn.setParent(self)
         self.go_btn.clicked.connect(lambda _=False: self.press())
-        self.another.setIcon(icon_of("file"))
-        self.undo = Chip("undo", "Отменить", self.step_back, "soft", self)
-        self.redo = Chip("redo", "Вернуть", self.step_forward, "soft", self)
-        self.undo.setToolTip("Ctrl+Z")
-        self.redo.setToolTip("Ctrl+Y")
+        self.zone.hide()
+        self.zone = Empty(self.key, self.empty, self)
+        self.zone.glyph = "scissors"
+        self.zone.clicked.connect(lambda _=False: self.browse())
+        self.another.hide()
+        add = depth.IconButton("plus", "Другой файл", 32)
+        add.clicked.connect(lambda _=False: self.clear())
+        self.another = capsule(self, add)
+        self.undo = Chip("undo", "Отменить (Ctrl+Z)", self.step_back)
+        self.redo = Chip("redo", "Вернуть (Ctrl+Y)", self.step_forward)
+        self.past_cap = capsule(self, self.undo, self.redo)
         self.wave = Wave(self)
         self.wave.changed.connect(self.edges_moved)
         self.wave.settled.connect(self.commit)
         self.settle = QTimer(self)  # частые щелчки «−/+» отменяются одним разом
         self.settle.setSingleShot(True)
         self.settle.timeout.connect(self.commit)
-        self.fields, self.steps = {}, {}
+        self.fields, self.steps, self.times = {}, {}, {}
         for end, hint in (("a", "Начало"), ("b", "Конец")):
-            field = QLineEdit(self)
-            field.setObjectName("time")
+            field = QLineEdit()
             field.setAlignment(Qt.AlignCenter)
-            field.setFixedSize(92, 32)
+            field.setFixedSize(70, 32)
+            field.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0; font-size: 13px; }")
             field.setAccessibleName(hint)
+            field.setToolTip(hint)
             field.editingFinished.connect(lambda end=end: self.typed(end))
             self.fields[end] = field
             pair = []
             for kind, step, word in (("out", -.1, "раньше"), ("in", .1, "позже")):
-                item = Chip(kind, "", lambda end=end, step=step: self.nudge(end, step),
-                            "soft", self)
+                item = Chip(kind, f"{hint} {word} на 0,1 с",
+                            lambda end=end, step=step: self.nudge(end, step))
                 item.setAutoRepeat(True)
-                item.setFixedSize(36, 36)
-                item.setAccessibleName(f"{hint} {word} на 0,1 с")
                 pair.append(item)
             self.steps[end] = pair
-        self.mode = Segmented((("keep", "Оставить выделенное"), ("cut", "Вырезать выделенное")),
-                              "keep", 188, 38, True)
+            self.times[end] = capsule(self, pair[0], field, pair[1])
+        self.mode = Segments((("keep", "Оставить"), ("cut", "Вырезать")), "keep", 112, 40, True)
         self.mode.setParent(self)
+        self.mode.setToolTip("Оставить выделенное или вырезать его")
         iconize(self.mode, ("keep", "cut"))
         self.mode.changed.connect(lambda key: self.set_value("cut", key == "cut"))
-        self.silence = Chip("silence", "Убрать тишину по краям", self.trim_silence, "soft", self)
-        self.norm = Chip("level", "Выровнять громкость",
-                         lambda: self.set_value("norm", not self.wave.edit["norm"]), "soft", self)
-        self.mono = Chip("mono", "Моно",
-                         lambda: self.set_value("mono", not self.wave.edit["mono"]), "soft", self)
-        for item, hint in ((self.silence, "Сдвинуть границы мимо тихих мест"),
-                           (self.norm, "Привести к обычной громкости для соцсетей и радио"),
-                           (self.mono, "Сохранить в один канал")):
-            item.setToolTip(hint)
+        self.silence = Chip("silence", "Убрать тишину по краям", self.trim_silence)
+        self.norm = Chip("level", "Выровнять громкость: как для соцсетей и радио",
+                         lambda: self.set_value("norm", not self.wave.edit["norm"]))
+        self.mono = Chip("mono", "Моно: сохранить в один канал",
+                         lambda: self.set_value("mono", not self.wave.edit["mono"]))
+        self.toggles = capsule(self, self.silence, self.norm, self.mono)
         self.sliders = {
-            "fi": Ticks("Плавный вход", 0, 10, 0, 0, lambda v: number(v) + " с"),
-            "fo": Ticks("Плавный выход", 0, 10, 0, 0, lambda v: number(v) + " с"),
-            "vol": Ticks("Громкость", 0, 200, 100, 100, lambda v: f"{v:.0f}%"),
-            "speed": Ticks("Скорость", 50, 150, 100, 100, lambda v: "×" + number(v / 100, 2))}
+            "fi": Glide("fadein", "Плавный вход", 0, 10, 0, 0, lambda v: number(v) + " с"),
+            "fo": Glide("fadeout", "Плавный выход", 0, 10, 0, 0, lambda v: number(v) + " с"),
+            "vol": Glide("volume", "Громкость", 0, 200, 100, 100, lambda v: f"{v:.0f}%"),
+            "speed": Glide("speed", "Скорость", 50, 150, 100, 100, lambda v: "×" + number(v / 100, 2))}
         for name, slider in self.sliders.items():
             slider.setParent(self)
             slider.setToolTip("Двойной щелчок — как было")
             slider.changed.connect(lambda v, name=name: self.slid(name, v))
             slider.released.connect(self.commit)
         self.sliders["speed"].setToolTip("Высота голоса не меняется. Двойной щелчок — как было")
-        self.listen = Chip("play", "", self.toggle_play, "go", self)
-        self.listen.setFixedSize(52, 52)
+        self.listen = IconButton("play", "", self.toggle_play, "go", self)
+        self.listen.setFixedSize(42, 42)
         self.listen.setAccessibleName("Прослушать")
         self.listen.setToolTip("Прослушать то, что получится (пробел)")
-        self.format = Segmented((("mp3", "MP3"), ("wav", "WAV"), ("m4a", "M4A")), "mp3",
-                                78, 36, True)
+        self.format = Segments((("mp3", "MP3"), ("wav", "WAV"), ("m4a", "M4A")), "mp3",
+                                     58, 40, True)
         self.format.setParent(self)
-        iconize(self.format, ("notes", "wave", "phone"))
         self.format.changed.connect(lambda _: self.fresh())
-        self.dest.set_cell(108)
-        iconize(self.dest, ("near", "export", "file"))
+        self.dest.hide()
+        self.dest = Icons((("near", "beside", "Сохранить рядом с оригиналом"),
+                           ("lovi", "inbox", "Сохранить в папку LOVI"),
+                           ("pick", "folder", "Выбрать папку")),
+                          box.host.settings.get("tool_dest", "near"))
+        self.dest.setParent(self)
+        self.dest_tip()
+        self.dest.changed.connect(self.dest_changed)
         self.player = Player()
         self.token, self.started, self.playing_edit, self.on_air = 0, 0.0, None, False
         self.temp = None
@@ -345,9 +374,8 @@ class AudioEdit(Page):
         return self.info is not None
 
     def parts(self):
-        return [self.wave, *self.fields.values(), *self.steps["a"], *self.steps["b"], self.mode,
-                self.silence, self.norm, self.mono, *self.sliders.values(), self.listen,
-                self.format, self.undo, self.redo]
+        return [self.wave, *self.times.values(), self.mode, self.toggles,
+                *self.sliders.values(), self.listen, self.format, self.past_cap]
 
     def add(self, paths):
         path = paths[0]
@@ -534,7 +562,7 @@ class AudioEdit(Page):
         same = os.path.splitext(self.path)[1].lower() == "." + self.format.key()
         if whole and same and not toolwork.edit_changes(edit):
             return "Пока без изменений", False
-        return f"Сохранить {stamp(length)}", True
+        return "Сохранить", True
 
     def job(self):
         path, edit, out = self.path, self.edit(), self.format.key()
@@ -637,130 +665,85 @@ class AudioEdit(Page):
         if not hasattr(self, "cards"):
             return
         w, h = self.width(), self.height()
-        self.back_btn.setGeometry(SIDE, TOP + 8, 30, 30)
-        self.zone.setGeometry(SIDE, TOP + 60, w - 2 * SIDE, max(h - TOP - 60 - 28, 40))
-        self.another.adjustSize()
-        self.another.resize(self.another.width() + 12, 40)
-        self.another.move(w - SIDE - self.another.width(), TOP + 6)
-        x = self.another.x()
-        narrow = w < 1000
-        for item in (self.redo, self.undo):
-            item.compact = narrow
-            size = QSize(44, 40) if narrow else QSize(item.sizeHint().width(), 40)
-            x -= size.width() + 6
-            item.setGeometry(x, TOP + 4, size.width(), size.height())
+        self.back_btn.setGeometry(SIDE, TOP, 40, 40)
+        self.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
+                                    "border-radius: 20px; }")
+        self.zone.setGeometry(SIDE, TOP + 56, w - 2 * SIDE, max(h - TOP - 56 - 20, 40))
+        right = w - SIDE + 8
+        for item in (self.another, self.past_cap):
+            right -= item.width()
+            item.move(right, TOP + 20 - item.height() // 2)
+            right += 4
         left, wide = SIDE, w - 2 * SIDE
-        bottom = h - 16
-        play_card = QRectF(left, bottom - 76, wide, 76)
-        fx_card = QRectF(left, play_card.top() - GAP - 180, wide, 180)
-        time_card = QRectF(left, fx_card.top() - GAP - 76, wide, 76)
-        wave_card = QRectF(left, TOP + 58, wide, max(time_card.top() - GAP - TOP - 58, 90))
-        self.cards = [wave_card, time_card, fx_card, play_card]
-        self.wave.setGeometry(wave_card.adjusted(PAD, 10, -PAD, -6).toRect())
-        self.place_times(time_card)
-        self.place_tools(fx_card)
-        self.place_bottom(play_card)
-        self.update()
-
-    def place_times(self, card):
-        y = int(card.top()) + 28
-        for end, x in (("a", int(card.left()) + PAD),
-                       ("b", int(card.right()) - PAD - (36 + 4 + 92 + 4 + 36))):
-            minus, plus = self.steps[end]
-            minus.move(x, y + 2)
-            self.fields[end].move(x + 40, y + 4)
-            plus.move(x + 136, y + 2)
-
-    def place_tools(self, card):
-        left, top = int(card.left()) + PAD, int(card.top()) + 12
-        room = int(card.width()) - 2 * PAD
-        chips = (self.silence, self.norm, self.mono)
-        words = (("Убрать тишину по краям", "Выровнять громкость", "Моно"),
-                 ("Тишина", "Выровнять", "Моно"))
-        for long in (True, False):  # в узком окне подписи короче
-            for item, text in zip(chips, words[0 if long else 1]):
-                item.setText(text)
-            full = sum(c.sizeHint().width() for c in chips) + 12
-            if 2 * 188 + full + 12 <= room:
-                break
-        cell = 188 if 2 * 188 + full + 12 <= room else 172
-        self.mode.set_cell(cell)
-        self.mode.move(left, top)
-        x = left + room
-        for item in reversed(chips):
-            wide = item.sizeHint().width()
-            x -= wide
-            item.setGeometry(x, top, wide, 38)
-            x -= 6
-        half = (room - 32) // 2
+        foot = h - 20 - 48
+        grid = foot - 16 - 136
+        row = grid - 12 - 40
+        wave_card = QRectF(left, TOP + 56, wide, max(row - 12 - TOP - 56, 90))
+        self.cards = [wave_card]
+        self.wave.setGeometry(wave_card.adjusted(PAD, 12, -PAD, -8).toRect())
+        middle = row + 20
+        a, b = self.times["a"], self.times["b"]
+        # четыре группы с равными промежутками, края капсул ровно по краям окна
+        seen = [a.width() - 16, self.mode.width(), self.toggles.width() - 16, b.width() - 16]
+        gap = (wide - sum(seen)) / 3
+        x = left
+        for item, width in zip((a, self.mode, self.toggles, b), seen):
+            shadow = (item.width() - width) // 2
+            item.move(round(x) - shadow, middle - item.height() // 2)
+            x += width + gap
+        half = (wide - 12) // 2
         for i, name in enumerate(("fi", "fo", "vol", "speed")):
-            self.sliders[name].setGeometry(left + (i % 2) * (half + 32),
-                                           top + 50 + (i // 2) * 56, half, 48)
-
-    def place_bottom(self, card):
-        middle = int(card.center().y())
-        x = int(card.left()) + 12
-        self.listen.move(x, middle - 26)
-        x += 62
-        self.format.move(x, middle - self.format.height() // 2)
-        narrow = card.width() < 900
-        save = 224 if narrow else 256
-        self.format.set_cell(66 if narrow else 78)
-        self.dest.set_cell(98 if narrow else 108)
-        right = int(card.right()) - 10
-        self.go_btn.setGeometry(right - save, middle - 28, save, 56)
-        self.dest.move(right - save - 10 - self.dest.width(), middle - self.dest.height() // 2)
+            self.sliders[name].setGeometry(left + (i % 2) * (half + 12), grid + (i // 2) * 74,
+                                           half, 62)
+        center = foot + 24
+        self.listen.move(left, center - 21)
+        self.go_btn.setGeometry(left + wide - 174, foot, 174, 48)
+        x = left + wide - 174 - 12
+        for item in (self.dest, self.format):
+            x -= item.width()
+            item.move(x, center - item.height() // 2)
+            x -= 12
+        self.update()
 
     def show_share(self):
         super().show_share()
         if self.share.isVisible():
-            self.share.move(self.undo.x() - self.share.width() - 8, TOP + 6)
+            self.share.move(self.past_cap.x() - self.share.width() - 4, TOP + 6)
 
     def paintEvent(self, _):
         p = painter(self)
         name, artist = split_name(self.path) if self.loaded() else (self.title, "")
-        room = (self.undo.x() - 16 if self.loaded() else self.width() - SIDE) - SIDE - 42
+        edge = SIDE + 52
+        room = (self.past_cap.x() - 16 if self.loaded() else self.width() - SIDE) - edge
         if self.share.isVisible():
-            room = self.share.x() - 12 - SIDE - 42
+            room = self.share.x() - 12 - edge
         p.setFont(heading(20))
         p.setPen(QColor(T["fg"]))
         name = p.fontMetrics().elidedText(name, Qt.ElideRight, max(int(room) - 60, 60))
-        p.drawText(QRectF(SIDE + 42, TOP + 4, room, 28), Qt.AlignLeft | Qt.AlignVCenter, name)
-        beta(p, SIDE + 42 + p.fontMetrics().horizontalAdvance(name) + 10, TOP + 19)
+        p.drawText(QRectF(edge, TOP - 1, room, 26), Qt.AlignLeft | Qt.AlignVCenter, name)
         if self.loaded():
             words = [artist, os.path.splitext(self.path)[1][1:].upper(),
-                     stamp(self.wave.length)[:-2], "стрелки двигают границу по 0,1 с"]
+                     stamp(self.wave.length)[:-2]]
             line = " · ".join(word for word in words if word)
         else:
             line = "Рингтон, припев, кусок интервью"
-        p.setFont(font(12, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(SIDE + 42, TOP + 32, room, 20), Qt.AlignLeft | Qt.AlignVCenter,
+        p.setFont(plain(11))
+        p.drawText(QRectF(edge, TOP + 25, room, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(line, Qt.ElideRight, int(room)))
         if not self.loaded():
             return
-        for card in self.cards:
-            p.setPen(QPen(QColor(T["line"]), 1))
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(card, 22, 22)
-        self.paint_times(p, self.cards[1])
+        for item in self.cards:
+            flat(p, item, 24)
+        self.paint_length(p)
 
-    def paint_times(self, p, card):
-        top = card.top() + 8
-        p.setFont(font(11))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(card.left() + PAD, top, 200, 16), Qt.AlignLeft, "НАЧАЛО")
-        p.drawText(QRectF(card.right() - PAD - 200, top, 200, 16), Qt.AlignRight, "КОНЕЦ")
-        p.drawText(QRectF(card.center().x() - 100, top, 200, 16), Qt.AlignCenter, "ПОЛУЧИТСЯ")
+    def paint_length(self, p):
         length = stamp(toolwork.edit_length(self.wave.length, self.wave.edit))
-        tail = f"из {stamp(self.wave.length)[:-2]}"
-        big, small = heading(24), font(11, False)
-        a = QFontMetricsF(big).horizontalAdvance(length)
-        b = QFontMetricsF(small).horizontalAdvance(tail)
-        x = card.center().x() - (a + 8 + b) / 2
+        big = heading(24)
+        wide = QFontMetricsF(big).horizontalAdvance(length)
+        base = self.listen.y() + 30
         p.setFont(big)
         p.setPen(QColor(T["fg"]))
-        p.drawText(QPointF(x, card.top() + 56), length)
-        p.setFont(small)
+        p.drawText(QPointF(SIDE + 54, base), length)
+        p.setFont(plain(11))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QPointF(x + a + 8, card.top() + 56), tail)
+        p.drawText(QPointF(SIDE + 60 + wide, base), f"из {stamp(self.wave.length)[:-2]}")

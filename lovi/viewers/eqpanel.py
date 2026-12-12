@@ -1,11 +1,12 @@
 """Эквалайзер плеера: семь ручек, соединённых живой линией, и вывод звука через фильтр."""
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import QMenu, QWidget
 
 from ..parts import font
+from ..showcase import glass_lens
 from ..toolparts import painter
 from ..widgets import T, button, round_menu
 from .eqdsp import BANDS, LIMIT, NAMES, PRESETS, Equalizer
@@ -107,35 +108,43 @@ class Pipe(QObject):
 
 
 class EqPanel(QWidget):
+    """Семь вертикальных ползунков «Стекло» на всю высоту панели и пресеты под ними."""
     changed = Signal(tuple)
 
     def __init__(self, gains=(0,) * 7):
         super().__init__()
         self.gains = list(gains)
         self.grab_band = None
-        self.setFixedHeight(148)
+        self.setMinimumHeight(190)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Эквалайзер")
         self.presets = button("Пресеты ▾", "soft", self.menu)
         self.presets.setParent(self)
         self.presets.setFocusPolicy(Qt.NoFocus)
-        self.presets.setStyleSheet("min-height: 28px; max-height: 28px; border-radius: 14px; "
-                                   "padding: 0 10px;")
-        self.presets.setFixedWidth(112)
+        self.presets.setStyleSheet("min-height: 32px; max-height: 32px; border-radius: 14px; "
+                                   "padding: 0 12px;")
+        self.presets.setFixedWidth(130)
         self.note = ""
 
     def resizeEvent(self, _):
-        self.presets.move(self.width() - 128, 8)
+        self.presets.move((self.width() - 130) // 2, self.height() - 34)
 
     def set(self, gains):
         self.gains = [float(g) for g in gains]
         self.update()
         self.changed.emit(tuple(self.gains))
 
+    def track(self):
+        """Верх и низ хода ручки."""
+        return 36.0, min(self.height() - 74.0, 340.0)
+
     def spot(self, i):
-        left, right = 40, self.width() - 150
-        x = left + (right - left) * i / (len(BANDS) - 1)
-        return QPointF(x, 70 - self.gains[i] / LIMIT * 50)
+        cell = self.width() / len(BANDS)
+        top, low = self.track()
+        return QPointF(cell * (i + .5), (top + low) / 2 - self.gains[i] / LIMIT * (low - top) / 2)
+
+    def band(self, x):
+        return max(0, min(len(BANDS) - 1, int(x / max(1, self.width() / len(BANDS)))))
 
     def menu(self):
         menu = round_menu(QMenu(self))
@@ -146,17 +155,15 @@ class EqPanel(QWidget):
 
     def drag(self, point):
         if self.grab_band is not None:
-            value = (70 - point.y()) / 50 * LIMIT
+            top, low = self.track()
+            value = ((top + low) / 2 - point.y()) / ((low - top) / 2) * LIMIT
             self.gains[self.grab_band] = float(round(max(-LIMIT, min(LIMIT, value))))
             self.update()
             self.changed.emit(tuple(self.gains))
 
     def mousePressEvent(self, event):
-        x = event.position().x()
-        near = min(range(len(BANDS)), key=lambda i: abs(self.spot(i).x() - x))
-        if abs(self.spot(near).x() - x) < 30:
-            self.grab_band = near
-            self.drag(event.position())
+        self.grab_band = self.band(event.position().x())
+        self.drag(event.position())
 
     def mouseMoveEvent(self, event):
         self.drag(event.position())
@@ -165,39 +172,25 @@ class EqPanel(QWidget):
         self.grab_band = None
 
     def mouseDoubleClickEvent(self, event):
-        x = event.position().x()
-        near = min(range(len(BANDS)), key=lambda i: abs(self.spot(i).x() - x))
-        self.gains[near] = 0.0
+        self.gains[self.band(event.position().x())] = 0.0
         self.set(self.gains)
 
     def paintEvent(self, _):
         p = painter(self)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0, 0, 0, -4), 18, 18)
-        points = [self.spot(i) for i in range(len(BANDS))]
-        for i, point in enumerate(points):
-            p.setPen(QPen(QColor(T["line"]), 3, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QPointF(point.x(), 20), QPointF(point.x(), 120))
-        path = QPainterPath(points[0])
-        for a, b in zip(points, points[1:]):
-            middle = (a.x() + b.x()) / 2
-            path.cubicTo(middle, a.y(), middle, b.y(), b.x(), b.y())
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["ac"]), 2.5))
-        p.drawPath(path)
-        p.setFont(font(11, False))
-        for i, point in enumerate(points):
+        top, low = self.track()
+        for i in range(len(BANDS)):
+            point = self.spot(i)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"]))
-            p.drawEllipse(point, 7, 7)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(QRectF(point.x() - 11, top - 14, 22, low - top + 28), 11, 11)
+            glass_lens(p, QRectF(point.x() - 9, point.y() - 14, 18, 28), 9)
+            p.setFont(font(11, False))
             p.setPen(QColor(T["mu"]))
-            p.drawText(QRectF(point.x() - 30, 124, 60, 16), Qt.AlignCenter, NAMES[i])
-            if self.gains[i]:
-                p.setPen(QColor(T["fg"]))
-                p.drawText(QRectF(point.x() + 8, point.y() - 18, 34, 14), Qt.AlignLeft,
-                           f"{self.gains[i]:+.0f}")
+            p.drawText(QRectF(point.x() - 24, low + 18, 48, 16), Qt.AlignCenter, NAMES[i])
+            p.setPen(QColor(T["fg"] if self.gains[i] else T["mu"]))
+            p.drawText(QRectF(point.x() - 24, 0, 48, 16), Qt.AlignCenter,
+                       f"{self.gains[i]:+.0f}" if self.gains[i] else "0")
         if self.note:
             p.setPen(QColor(T["mu"]))
-            p.drawText(QRectF(self.width() - 132, 46, 120, 70), Qt.TextWordWrap | Qt.AlignHCenter,
+            p.drawText(QRectF(0, low + 38, self.width(), 34), Qt.TextWordWrap | Qt.AlignHCenter,
                        self.note)

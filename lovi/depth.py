@@ -124,7 +124,11 @@ def icon_path(name) -> QPainterPath:
         for point in points[1:]:
             p.lineTo(*point)
 
-    if name == "video":
+    if name == "trash":
+        line((4.5, 7), (19.5, 7))
+        line((9.5, 7), (9.5, 4.5), (14.5, 4.5), (14.5, 7))
+        line((6.5, 7), (7.5, 19.5), (16.5, 19.5), (17.5, 7))
+    elif name == "video":
         p.addRoundedRect(QRectF(3, 6, 13, 12), 2.5, 2.5)
         line((16, 10.5), (21, 7.5), (21, 16.5), (16, 13.5))
     elif name == "audio":
@@ -149,6 +153,19 @@ def icon_path(name) -> QPainterPath:
         p.cubicTo(5.5, 10, 9.5, 7, 12, 3)
         line((9, 14.5), (12, 17.5), (15, 14.5))
         line((12, 11), (12, 17))
+    elif name == "plus":
+        line((12, 5), (12, 19))
+        line((5, 12), (19, 12))
+    elif name == "phone":
+        p.addRoundedRect(QRectF(7, 3, 10, 18), 2.5, 2.5)
+        line((11, 17.5), (13, 17.5))
+    elif name == "beside":  # лист: «рядом с оригиналом»
+        line((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), (6, 3))
+        line((14, 3), (14, 7), (18, 7))
+    elif name == "inbox":  # «в папку LOVI»
+        line((12, 4), (12, 14))
+        line((8, 10.5), (12, 14.5), (16, 10.5))
+        line((4, 15), (4, 20), (20, 20), (20, 15))
     elif name == "scissors":
         p.addEllipse(QPointF(6, 7), 2.6, 2.6)
         p.addEllipse(QPointF(6, 17), 2.6, 2.6)
@@ -175,6 +192,12 @@ def icon_path(name) -> QPainterPath:
     elif name == "folder":
         line((3, 17), (3, 6), (4.5, 5), (9, 5), (11, 7.5), (19.5, 7.5), (21, 9), (21, 17.5),
              (19.5, 19), (4.5, 19), (3, 17))
+    elif name == "brush":  # кисть для заливки
+        line((14.5, 4.5), (19.5, 9.5), (11, 18), (6, 13), (14.5, 4.5))
+        line((6, 13), (4.5, 13.5), (3.5, 16), (3.5, 20), (7.5, 20), (10, 18.5), (10, 17))
+    elif name == "marquee":  # рамка выделения: четыре угла
+        for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1), (20, 20, -1, -1), (4, 20, 1, -1)):
+            line((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
     elif name == "badge":  # пропуск: карточка с лицом
         p.addRoundedRect(QRectF(5, 4, 14, 17), 3, 3)
         p.addEllipse(QPointF(12, 11), 2.4, 2.4)

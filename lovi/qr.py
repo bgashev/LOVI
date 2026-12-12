@@ -11,11 +11,12 @@ from PySide6.QtWidgets import QFileDialog
 
 from .qrlib import DATA
 from .qrpage import PAGE
+from .voiceparts import fill
 from .widgets import T
 
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 FACES = (("Onest", 400, "LOVIText-Regular"), ("Onest", 600, "LOVIText-SemiBold"),
-         ("Onest", 800, "LOVIText-ExtraBold"), ("Unbounded", 700, "LOVIDisplay-Bold"),
+         ("Onest", 800, "LOVIText-ExtraBold"),
          ("Geologica", 700, "LOVIHead-Bold"))
 
 
@@ -34,7 +35,12 @@ def theme_css():
     light = QColor(T["bg"]).lightness() > 128
     pairs = dict(bg="bg", card="card", c2="soft", line="line", ac="ac", tx="fg", mu="mu", on="on")
     colors = "".join(f"--{css}:{T[key]};" for css, key in pairs.items())
-    return f":root{{{colors}--light:{int(light)};color-scheme:{'light' if light else 'dark'}}}"
+    glass = ("--glass:linear-gradient(#fff,#ffffffb0);--knob:linear-gradient(#fffffff2,#ffffffa0);"
+             "--rim:#ffffff;--pane:#ffffffa8;" if light else
+             "--glass:linear-gradient(#ffffff2b,#ffffff17);--knob:linear-gradient(#ffffffd0,#ffffff90);"
+             "--rim:#ffffff22;--pane:#ffffff1f;")
+    return (f":root{{{colors}--fill:{fill().name()};{glass}--light:{int(light)};"
+            f"color-scheme:{'light' if light else 'dark'}}}")
 
 
 def html():

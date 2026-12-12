@@ -11,7 +11,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..widgets import T, groove, thumb
-from . import lens, notesjob
+from . import lens, notesjob, glasscard
 from .ask import SHADOW, WIDE, Card
 
 
@@ -170,11 +170,7 @@ class Panel(QFrame):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(rect, 22, 22)
-        lens.matte(p, self.rect(), 22)
+        glasscard.frame(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24)
         p.end()
 
 
@@ -255,6 +251,11 @@ class ResultCard(QWidget):
                 link.setToolTip(f"Лежит в папке «LOVI AI»: {os.path.basename(path)}")
                 row.addWidget(link)
         row.addStretch()
+        xml = out.get("xml", "")
+        if os.path.isfile(xml):
+            edit = pill("Править", lambda: self.opened.emit(xml))
+            edit.setToolTip("Открыть ноты в редакторе (MuseScore и другие)")
+            row.addWidget(edit)
         row.addWidget(pill("В «Анализ звука»", lambda: self.opened.emit("analysis"), soft=True))
         panel.box.addLayout(row)
         offers = follow_ups(pick)

@@ -4,15 +4,16 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSizeF, QStandardPaths, Qt, QTimer,
-                            QUrl, QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, QSize, QSizeF,
+                            QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
+from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
-                               QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
+from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+                               QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
@@ -23,9 +24,11 @@ from ..studio import SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from . import beforeafter, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, metrocard, tunercard, speechask
+from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
+from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
+from .. import photo
+from . import cards
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
 from .edges import Edges
@@ -39,11 +42,18 @@ from . import docs, modelhint, office, recap, slash, widetable
 from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
+from .gate import Gate
+from . import flow, history, web
+from .. import voiceparts
+from ..screentext import service as screentext
+from ..screentext import engine as screenengine
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
+from . import hero, swarm
 from .swarm import Swarm
 from .wait import LOADING, Wait
+from ..viewers import sheet
 
 TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", ".html", ".css",
          ".xml", ".yml", ".yaml", ".ini", ".pdf", ".xlsx", ".xlsm", ".pptx")
@@ -52,10 +62,11 @@ BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".ti
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
 IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
 # роли, в которых ассистент знает программу и берётся за инструменты
-ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
-                       r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи)", re.I)
+ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|напиши на|диктовк|тему|трей|слайд|сравни|сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
+                       r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи|включи|поставь|проиграй|нарежь|порежь|паспорт|тональност|темп\b|торрент|раздач)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
+FRESH = re.compile(r"(?i)^\s*/?(нов(ый|ого)\s+(разговор|чат)|новый)\s*[.!]?\s*$")
 CATALOG = re.compile(
     r"(открой|покажи|хочу|дай|где|зайти|перейти|как).{0,30}(каталог|список|выбор|раздел|менеджер|"
     r"полк).{0,25}(модел|нейросет|ии\b|ai\b)|(каталог|список) (ai |ии |нейро)?модел", re.I)
@@ -239,6 +250,16 @@ class Markdown(QTextBrowser):
                 break
             line = line.next()
         return box, "\n".join(lines)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() != Qt.LeftButton:
+            return
+        owner = self.parentWidget()
+        while owner is not None and not isinstance(owner, Message):
+            owner = owner.parentWidget()
+        if owner is not None and owner.role != "user" and owner.page is not None:
+            owner.page.offer_quote(self, event.globalPosition().toPoint())
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
@@ -457,14 +478,16 @@ class Message(QFrame):
     def __init__(self, role, content="", thought="", attached="", made=None, page=None):
         super().__init__()
         self.role, self.made, self.page = role, made, page
-        self.setObjectName("mine" if role == "user" else "theirs")
+        self.setObjectName("mine" if role == "user" else "theirs" if made else "flow")
+        self.latest = False   # последний ответ: значки под ним видны без наведения
+        self.pill = None
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         box = QVBoxLayout(self)
         box.setContentsMargins(16, 11, 16, 11)
         box.setSpacing(5)
         self.think_btn = button("", "chip", self.toggle)
         self.thought = Markdown("mu")
-        self.text = Markdown("bg" if role == "user" else "fg")
+        self.text = Markdown("fg")
         found = chips.parse(attached) if role == "user" else []
         for row in found:
             box.addWidget(chips.Chip(*row))
@@ -484,13 +507,18 @@ class Message(QFrame):
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
         self.copy_btn = lens.Round("copy", "Копировать", self.copy, 28)
-        row.addWidget(self.copy_btn)
+        self.again_btn = lens.Round("retry", "Другой вариант", self.again_answer, 28)
+        self.pill = flow.Pill(self.copy_btn, self.again_btn)
+        row.addWidget(self.pill)
         self.say_btn = None
         self.speed = QLabel()
         self.speed.setObjectName("muted")
         row.addWidget(self.speed)
         row.addStretch()
         box.addWidget(self.tools)
+        flow.keep_room(self.tools)
+        if role != "user" and not made:
+            box.setContentsMargins(0, 4, 24, 2)
         self.open = False
         self.fog = None
         self.content = self.reason = ""
@@ -506,6 +534,14 @@ class Message(QFrame):
                 self.card = modelhint.Hint(made)
                 box.addWidget(self.card)
                 page.listen_hint(self, made)
+            elif made["kind"] == "ask" and made.get("tool") == "plan":
+                self.setObjectName("bare")  # план цепочки — карточка «Нить» с тумблерами
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = chain.Thread(made)
+                box.addWidget(self.card)
+                page.listen_card(self, made)
+                self.card.edit.connect(page.plan_words)
             elif made["kind"] == "ask":
                 self.setObjectName("bare")  # у плашки своя карточка и тень
                 box.setContentsMargins(0, 0, 0, 0)
@@ -513,11 +549,23 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "lens":   # живые плашки: плеер, торрент, запись и другие
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = cards.build(made["card"], made, page)
+                box.addWidget(self.card)
             elif made["kind"] == "metro":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = None
                 self.card = metrocard.MetroCard(page.box.host)
+                box.addWidget(self.card)
+            elif made["kind"] == "timer":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = glasscard.TimerCard(page.box.host)
                 box.addWidget(self.card)
             elif made["kind"] == "tuner":
                 self.setObjectName("bare")
@@ -544,7 +592,18 @@ class Message(QFrame):
                 self.plaque = None
                 # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
-                                         made.pop("fresh", False)))
+                                         made.pop("fresh", False), page.add))
+            elif made["kind"] == "tool" and len(made.get("plan") or made.get("chain") or []) > 1:
+                self.setObjectName("bare")  # цепочка из нескольких шагов — «Нить»
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = chain.Thread(made, page.compare if page else None,
+                                           page.hear_tracks if page else None,
+                                           (lambda: page.open_place({"tool": "disk"}, []))
+                                           if page else None,
+                                           page.open_in_player if page else None)
+                if page:
+                    self.plaque.act.connect(lambda mode: page.chain_act(self, made, mode))
+                box.addWidget(self.plaque)
             elif made["kind"] == "tool":
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
                                           page.hear_tracks if page else None,
@@ -554,7 +613,7 @@ class Message(QFrame):
                 box.addWidget(self.plaque)
         else:
             self.show_parts(content, thought)
-            self.tools.setVisible(role != "user" and bool(content))
+            self.tools.setVisible(False)
 
     def equip(self, page):
         """Значки у своего сообщения: изменить и переспросить."""
@@ -573,7 +632,42 @@ class Message(QFrame):
         row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26))
         self.layout().setContentsMargins(16, 11, 16, 0)
         self.layout().addSpacing(2)
+        flow.keep_room(self.bar)
         self.layout().addWidget(self.bar)
+        self.bar.hide()   # свои значки показываются при наведении
+
+    def again_answer(self):
+        if self.page:
+            self.page.answer_again(self)
+
+    def show_tools(self, over=False):
+        """Значки: у ответа — при наведении и всегда у последнего, у своей реплики — при наведении."""
+        if self.made:
+            return
+        if self.role == "user":
+            if self.bar:
+                self.bar.setVisible(over)
+        elif self.pill:
+            self.again_btn.setVisible(self.page is not None)
+            self.tools.setVisible(bool(self.content) and not self.wait and (over or self.latest))
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if self.role != "user" and self.latest and self.page:
+            self.page.marks_soon()   # ответ переехал: рой следом
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.role != "user" and self.page:
+            self.page.marks_soon()
+
+    def enterEvent(self, event):
+        self.show_tools(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.show_tools(False)
+        super().leaveEvent(event)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -582,10 +676,10 @@ class Message(QFrame):
             p.setRenderHint(QPainter.Antialiasing)
             box = QRectF(self.rect())
             if self.bar:
-                box.setBottom(self.bar.y() - 2)
+                box.setBottom(self.text.geometry().bottom() + 11)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["fg"]))
-            p.drawRoundedRect(box, 20, 20)
+            p.setBrush(voiceparts.cool())
+            p.drawRoundedRect(box, 22, 22)
             p.end()
         if self.objectName() == "theirs":
             p = QPainter(self)
@@ -597,6 +691,7 @@ class Message(QFrame):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
         self.wait = Wait(self)
+        self.wait.bare = True
         self.layout().insertWidget(self.layout().indexOf(self.text), self.wait)
         self.text.hide()
         self.setMaximumWidth(430)
@@ -607,6 +702,7 @@ class Message(QFrame):
         wait, self.wait = self.wait, None
         wait.hide()
         wait.deleteLater()
+        QTimer.singleShot(0, self, self.show_tools)
         self.setMinimumWidth(0)
         self.setMaximumWidth(16777215)
         if self.parentWidget() and self.parentWidget().layout():
@@ -624,6 +720,7 @@ class Message(QFrame):
         self.text.setVisible(bool(content) or not thought)
         self.think_btn.setVisible(bool(thought))
         self.think_btn.setText("Рассуждение" if content else "Думаю…")
+        self.think_btn.setIcon(chain.icon("think", T["mu"]))
         self.thought.setVisible(bool(thought) and self.open)
         if self.thought.isVisibleTo(self):
             self.thought.set(thought)
@@ -660,8 +757,8 @@ class Message(QFrame):
         QTimer.singleShot(1400, self.copy_btn, back)
 
 
-SYSTEM = ("Ты LOVI AI, помощник внутри программы LOVI Studio и только по ней. "
-          "Отвечай коротко, по делу и на языке собеседника.")
+RAIL_X = 162      # сразу за «LOVI Studio» в шапке
+SYSTEM = persona.PERSONA
 
 
 class Generation(QObject):
@@ -685,7 +782,10 @@ def spoken(messages):
 
 class TypeThrough(QObject):
     """Пока чат на виду и окно активно, любая печатная клавиша попадает в поле ввода, даже если
-    курсор в нём не стоял. В другие поля ввода и в диалоги не лезем."""
+    курсор в нём не стоял. В другие поля ввода и в диалоги не лезем.
+
+    Слушаем только своё окно, а не всё приложение: фильтр на всё приложение прогонял через
+    Python каждый служебный объект браузерных вкладок и ронял программу."""
 
     def __init__(self, page):
         super().__init__(page)
@@ -700,7 +800,9 @@ class TypeThrough(QObject):
                     or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget():
                 return False
             field = page.input
-            if watched is field or not isinstance(watched, QWidget):
+            if not field.isVisible():
+                return False   # поле закрыто замком
+            if watched is field or not isinstance(watched, (QWidget, QWindow)):
                 return False
             focus = QApplication.focusWidget()
             if focus is not None and getattr(focus, "takes_keys", False):
@@ -751,13 +853,21 @@ class LlmPage(FullPage):
         self.paths = []     # пути приложенных документов, в том же порядке
         self.loose = []     # файлы не для чтения: с ними работают инструменты
         self.task = None    # что делает инструмент прямо сейчас
-        saved = appstore._read("llm_chat.json", {})
+        self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
+        saved = appstore._read("llm_chat.json", {})   # открытый в прошлый раз разговор
         self.chat = saved if saved.get("messages") else self.fresh_chat()
+        if saved.get("messages"):
+            at = next((i for i, c in enumerate(self.chats) if c["id"] == saved.get("id")), None)
+            if at is None:
+                self.chats.insert(0, self.chat)
+            else:
+                self.chats[at] = self.chat
+        self.online = False   # читаю страницу по ссылке
         self.offered = False
         self.model = settings.get("llm_model", "")
         self.ocr = settings.get("ocr_model", "")
         self.image_model = settings.get("media_image", "")   # для фоторедактора
-        self.think = bool(settings.get("llm_think", False))
+        self.think = False   # долгих раздумий перед ответом больше нет: отвечаем сразу
         self.reply = Work(self)
         self.reply.progress.connect(self.reply_progress)
         self.reply.finished.connect(self.reply_done)
@@ -790,7 +900,7 @@ class LlmPage(FullPage):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        feed = QWidget()
+        feed = flow.Gutter(self)
         self.feed = QVBoxLayout(feed)
         self.feed.setContentsMargins(0, 0, 8, 0)
         self.feed.setSpacing(10)
@@ -801,6 +911,12 @@ class LlmPage(FullPage):
         self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
         self.scroll.viewport().setGraphicsEffect(Edges(self.scroll))
         main.addWidget(self.scroll, 1)
+        self.launched = 0.0
+        self.float = flow.Float(self, self.quote_ask, self.quote_copy)
+        self.down = flow.Down(self, self.to_end)
+        self.picked_text = ""
+        self.scroll.verticalScrollBar().valueChanged.connect(self.marks_soon)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self.marks_soon)
         self.status_line = QLabel()
         self.status_line.setObjectName("muted")
         self.status_line.setWordWrap(True)
@@ -821,6 +937,8 @@ class LlmPage(FullPage):
         self.tray.setContentsMargins(2, 0, 2, 0)
         self.tray.setSpacing(8)
         self.tray.setAlignment(Qt.AlignLeft)
+        self.cite = flow.Cite(self.set_quote)
+        dock.addWidget(self.cite)
         dock.addWidget(self.files_btn)
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -839,13 +957,10 @@ class LlmPage(FullPage):
         self.warm_timer.timeout.connect(self.warm_up)
         self.input.textChanged.connect(lambda: self.warm_timer.start(700))
         self.send_btn = lens.Round("send", "Отправить", self.press_send, 44, "go")
-        self.think_btn = lens.Round("think", "Думать перед ответом: умнее, но дольше",
-                                    self.toggle_think)
         self.ctx_ring = ctxring.CtxRing(self.compress_now)
         top.addWidget(self.ctx_ring, 0, Qt.AlignBottom)
         top.addWidget(self.attach_btn, 0, Qt.AlignVCenter)
         top.addWidget(self.input, 1)
-        top.addWidget(self.think_btn, 0, Qt.AlignBottom)   # «Думать» — в одном ряду с микрофоном
         self.mic_btn = lens.Round("mic", "Сказать голосом", self.listen)
         top.addWidget(self.mic_btn, 0, Qt.AlignBottom)
         top.addWidget(self.send_btn, 0, Qt.AlignBottom)
@@ -859,21 +974,35 @@ class LlmPage(FullPage):
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
         self.drop_fx = DropField(self, self.dock, self.files_btn)
+        # пока модели нет, поля ввода нет: вместо него капсула «Скачать»
+        self.gate = Gate(self.dock, self.starter_size,
+                         lambda: self.act(self.loading or self.starter()),
+                         lambda: self.open_models("text"))
+        self.work.progress.connect(lambda *_: self.gate_sync())
+        self.work.finished.connect(lambda *_: QTimer.singleShot(0, self, self.gate_sync))
 
         self.chip = lens.Chip(lambda: self.open_models("text"))
         self.chip.setParent(self.stack)
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
-        self.rail = lens.Glass(27, self.stack)
-        self.rail.black = True
-        rail = QVBoxLayout(self.rail)
-        rail.setContentsMargins(8, 8, 8, 8)
-        rail.setSpacing(8)
-        self.plus_btn = lens.Round("plus", "Новый разговор", self.new_chat)
-        rail.addWidget(self.plus_btn)
-        self.rail.setFixedSize(54, 8 * 2 + 38)
+        # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
+        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history, 30)
+        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat, 30)
+        self.rail = flow.Pill(self.history_btn, self.plus_btn)
+        self.rail.setParent(self)
+        self.rail.setFixedSize(36, 36)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
+        self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
+                                    self.rename_chat, self.pin_chat, self.unload_btn)
+        self.drawer.solid = True
+        self.drawer.hide()
+        self.toast = history.Toast(self.stack)
+        self.drawer_open, self.drawer_share = False, 0.0
+        self.drawer_move = QVariantAnimation(self)
+        self.drawer_move.setDuration(340)
+        self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
+        self.drawer_move.valueChanged.connect(self.drawer_step)
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
         self.net_down = False   # сети нет: плашка модели становится янтарной
@@ -883,7 +1012,7 @@ class LlmPage(FullPage):
         self.edge_line.under = self.under_row
         self.under_row.reserve = lambda: 0 if self.edge_line.rect_now.isEmpty() else int(
             self.edge_line.rect_now.right() - 10 + 8 - self.under_row.x())
-        self.panel = lens.ModelSheet(self)
+        self.panel = modelpop.ModelPop(self)
         self.sky = Sky(self.stack)
         self.sky.target = lambda: QRectF(self.dock.mapTo(self.stack, QPoint(0, 0)),
                                          QSizeF(self.dock.size())) if self.dock.isVisible() else None
@@ -913,7 +1042,9 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
-        self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
+        self.rail.move(RAIL_X, 9)
+        self.rail.raise_()
+        self.place_drawer()
         room = wide - 140
         column = min(760, room)
         x = 70 + (room - column) // 2
@@ -926,7 +1057,7 @@ class LlmPage(FullPage):
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
-            self.feed.setContentsMargins(left_pad, 0, right_pad + 8, 0)
+            self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
 
     def grow_input(self):
         lines = self.input.document().size().height()  # строк, не пикселей
@@ -942,7 +1073,7 @@ class LlmPage(FullPage):
     def edge_state(self):
         """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
         if self.reply.running and not self.task:
-            return self.model_name(self.model), "пишет", "text", True, False
+            return self.model_name(self.model), "пишет", "text", True, self.online
         if self.task:
             web = bool(self.task.get("web"))
             return "Инструменты", "скачивают" if web else "работают", "text", True, web
@@ -989,49 +1120,131 @@ class LlmPage(FullPage):
         title.setAlignment(Qt.AlignHCenter)
         title.setCursor(Qt.PointingHandCursor)
         title.setToolTip("Нажми, чтобы поменять имя")
-        title.mousePressEvent = lambda _e: self.ask_name()
+        title.mousePressEvent = lambda _e: self.ask_name(title)
         return title
 
-    def ask_name(self):
-        name, ok = QInputDialog.getText(self, "Как к тебе обращаться?", "Имя:",
-                                        text=self.user_name())
-        if ok:
-            self.box.host.settings["user_name"] = name.strip()
-            appstore.save_settings(self.box.host.settings)
-            self.show_chat()
+    def ask_name(self, title):
+        """Имя правится прямо на месте приветствия, без отдельного окна.
+        Enter или щелчок мимо сохраняют, Esc оставляет как было."""
+        if title.findChild(QLineEdit) is not None:
+            return
+        edit = QLineEdit(self.user_name(), title)
+        edit.setPlaceholderText("Как к тебе обращаться?")
+        edit.setMaxLength(32)
+        edit.setAlignment(Qt.AlignHCenter)
+        edit.setAccessibleName("Твоё имя")
+        title.ensurePolished()
+        edit.setStyleSheet(
+            f"QLineEdit {{ background: {T['bg']}; color: {T['fg']}; border: none; "
+            f"border-bottom: 2px solid {T['ac']}; border-radius: 0; padding: 0; "
+            f"font-size: {title.fontInfo().pixelSize()}px; font-weight: 800; }}")
+        edit.setGeometry(title.rect())
+        state = {"done": False}
+
+        def close(keep):
+            if state["done"]:
+                return
+            state["done"] = True
+            if keep:
+                self.box.host.settings["user_name"] = edit.text().strip()
+                appstore.save_settings(self.box.host.settings)
+            edit.hide()
+            QTimer.singleShot(0, self.show_chat)   # поле внутри заголовка: перестраиваем потом
+
+        def keys(event):
+            if event.key() == Qt.Key_Escape:
+                return close(False)
+            QLineEdit.keyPressEvent(edit, event)
+
+        edit.keyPressEvent = keys
+        edit.editingFinished.connect(lambda: close(True))
+        edit.show()
+        edit.setFocus()
+        edit.selectAll()
+
+    def fit_hero(self):
+        """Сфера растёт вместе с окном, чтобы приветствие и подписи всегда помещались."""
+        card = getattr(self, "hero", None)
+        if card is not None and isValid(card):
+            low = self.height() < 760   # в низком окне приветствие скромнее, сфере больше места
+            card.welcome.setStyleSheet("font-size: 30px; padding: 0;" if low else "")
+            room = self.scroll.viewport().height()   # всё, кроме сферы: приветствие, подписи, кнопка
+            card.orb.set_zoom(min(1.08, max(.5, (room - (185 if low else 225)) / 210)))
 
     def hello(self):
-        """Пустой экран: рой искр, приглашение и три подсказки."""
-        card = QWidget()
-        column = QVBoxLayout(card)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(10)
-        column.addWidget(self.welcome(), 0, Qt.AlignHCenter)
-        column.addStretch()
-        column.addWidget(Swarm(self.mood, zoom=.62), 0, Qt.AlignHCenter)
-        title = QLabel("Что сделаем?")
-        title.setObjectName("hello")
-        title.setAlignment(Qt.AlignHCenter)
-        column.addWidget(title)
-        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — "
-                      "проверяй важное.")
-        note.setObjectName("muted")
-        note.setAlignment(Qt.AlignHCenter)
-        note.setWordWrap(True)
-        column.addWidget(note)
-        column.addStretch()
+        """Пустой экран: приветствие, сфера и приглашение."""
+        ready = bool(self.ready_models())
+        card = hero.Hero(self.welcome(), self.mood, ready, self.choose_form)
+        self.hero = card
+        QTimer.singleShot(0, self, self.fit_hero)
+        if not getattr(self, "hero_wired", False):
+            self.hero_wired = True
+            self.work.progress.connect(self.hero_progress)
+            self.work.finished.connect(self.hero_fetched)
         return card
+
+    def hero_progress(self, share, _caption):
+        """Модель качается: искры слетаются в сферу."""
+        orb = self.hero_sphere()
+        if orb is None or not self.loading or media.find(self.loading):
+            return
+        orb.cloud.gather = share
+
+    def hero_fetched(self, *_):
+        if self.hero_sphere() is not None:
+            QTimer.singleShot(0, self, lambda: self.chat["messages"] or self.show_chat())
+
+    def chosen_from(self):
+        """Откуда выезжает сфера при выборе: большая на пустом экране или маленькая в разговоре."""
+        big = self.hero_sphere()
+        return big or (self.mini if getattr(self, "mini", None) is not None else None)
+
+    def hero_sphere(self):
+        """Сфера пустого экрана (туда садится рой с экрана входа); None — идёт разговор."""
+        card = getattr(self, "hero", None)
+        return card.orb if card is not None and isValid(card) and not self.chat["messages"] \
+            else None
+
+    def choose_form(self):
+        orb = self.chosen_from()
+        if orb is None:
+            return
+        if getattr(self, "chooser", None) is None:
+            self.chooser = hero.Chooser(self)
+            self.chooser.picked.connect(self.picked_form)
+            self.chooser.closed.connect(self.form_closed)
+        start = orb.mapTo(self, QPoint(orb.width() // 2, orb.height() // 2))
+        top = 52
+        keep = self.scroll.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)   # иначе поле ввода уезжает на место переписки
+        self.scroll.setSizePolicy(keep)
+        self.scroll.setVisible(False)
+        self.chooser.open(QRect(0, top, self.width(), self.holder.mapTo(self, QPoint(0, 0)).y() - top),
+                          start)
+        self.talk_parts()
+
+    def picked_form(self, key):
+        swarm.choose(key)
+        self.box.host.settings["sphere_form"] = key
+        appstore.save_settings(self.box.host.settings)
+        self.chooser.update()
+
+    def form_closed(self):
+        self.scroll.setVisible(True)
+        self.talk_parts()
+        self.input.setFocus()
 
     def paint_style(self):
         base, edge = (lens.css(c) for c in lens.glass())
         style = f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QFrame#mine {{ background: transparent; border: none; }}
-QFrame#mine QLabel#note {{ color: {T['bg']}; }}
+QFrame#mine QLabel#note {{ color: {T['mu']}; }}
+QFrame#flow {{ background: transparent; border: none; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
-QLabel#welcome {{ color: {T['fg']}; font-size: 46px; font-weight: 800; padding: 28px 0 0 0; }}
+QLabel#welcome {{ color: {T['fg']}; font-size: 40px; font-weight: 800; padding: 8px 0 0 0; }}
 QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
   min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
 QPushButton#idea:hover {{ border-color: {T['ac']}; }}
@@ -1054,16 +1267,39 @@ QProgressBar {{ background: {T['soft']}; border: none; border-radius: 2px; }}
 QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 """)
 
+    def as_tab(self):
+        """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
+        self.full = False   # окно не растёт и не сжимается при переключении вкладок
+        self.back_btn.hide()
+        self.rail.show()
+        self.chip.hide()
+        if getattr(self, "mini", None) is None:   # во время разговора: маленькая сфера и «новый»
+            self.mini = hero.Orb(self.mood, zoom=.36)
+            self.mini.setParent(self)
+            self.mini.pressed.connect(self.choose_form)
+        if not self.chat["messages"]:
+            self.show_chat()
+        self.talk_parts()
+
+    def talk_parts(self):
+        """Что видно только во время разговора."""
+        if getattr(self, "mini", None) is None:
+            return
+        busy = getattr(self, "chooser", None) is not None and self.chooser.isVisible()
+        talk = bool(self.chat["messages"])
+        self.mini.setVisible(talk and not busy and not self.drawer_open)
+        self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
+        self.rail.setFixedSize(68 if talk else 36, 36)
+        self.rail.setVisible(not busy)
+        self.marks_soon()
+
     def paintEvent(self, event):
-        p = QPainter(self)
-        top = self.body().top() - 14
+        p = QPainter(self)   # заголовка и подписи здесь нет: только фон
         p.setRenderHint(QPainter.Antialiasing)
         shape = lens.outline(self)
         p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)
-        lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
-        p.end()
-        super().paintEvent(event)
+        lens.backdrop(p, self.rect().adjusted(0, self.body().top() - 14, 0, 0))
 
     def retheme(self):
         super().retheme()
@@ -1081,6 +1317,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
+        QTimer.singleShot(0, self, self.fit_hero)   # когда переписка получит свою высоту
+        self.talk_parts()
 
     def refresh(self):
         super().refresh()
@@ -1138,7 +1376,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      # у модели из свежего списка оценок нет: выдумывать их не будем
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
                      weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
-                for m in catalog.models()]
+                for m in catalog.models()
+                if self.all_models() or m["key"] in (self.starter(), self.model)
+                or self.models.path(m["key"])]
         for key, name in self.ready_models():
             if key.startswith("file:"):
                 rows.append(dict(key=key, name=name, tag="Своя модель", license="лицензия неизвестна",
@@ -1189,8 +1429,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Первый заход без моделей: список открывается сам, а Esc уводит из инструмента."""
         if self.quiet:
             return
-        self.open_models("text")
-        self.offered = True
+        key = self.starter()   # «из коробки»: нужная модель качается сама, ничего выбирать не надо
+        if not self.models.path(key) and not self.work.running and not self.loading:
+            QTimer.singleShot(500, lambda: None if (self.loading or self.models.path(key))
+                              else self.act(key))
+
+    def starter(self):
+        return catalog.starter(self.ram, store.fit)
+
+    def all_models(self):
+        """Весь каталог показывается только тем, кто сам его включил в настройках."""
+        return bool(self.box.host.settings.get("llm_all", False))
 
     def open_models(self, kind):
         self.offered = False
@@ -1201,14 +1450,28 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         ready = dict(self.ready("text"))
         if self.model not in ready:
             self.model = next(iter(ready), "")
-        self.chip.set(ready.get(self.model, "") or f"{lens.KIND_TITLES['text']}: скачать модель")
-        self.think_btn.set(on=self.think)
+        name = ready.get(self.model, "") or f"{lens.KIND_TITLES['text']}: скачать модель"
+        if self.loading and not self.models.path(self.loading) and (media.kind_of(self.loading) or "text") == "text":
+            name = f"Скачиваю · {int(self.work.share * 100)}%"
+        self.chip.set(name)
         self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
         self.show_files()
         self.place_parts()
         self.panel.sync()
+        self.talk_parts()
+        self.gate_sync()
+
+    def starter_size(self):
+        return f"{catalog.find(self.starter())['gb']:.1f}".replace(".", ",") + " ГБ"
+
+    def gate_sync(self):
+        """Замок на поле ввода: закрыт, пока нет ни одной текстовой модели."""
+        locked = not self.ready_models()
+        share = self.work.share if locked and self.work.running and self.loading \
+            and not media.find(self.loading) else None
+        self.gate.lock(locked, share)
 
     def send_face(self):
         if not hasattr(self, "ears"):
@@ -1247,11 +1510,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.box.say("Сначала дождись конца другой загрузки")
         model = catalog.find(key) or media.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
-            answer = QMessageBox.question(
-                self.window(), "LOVI AI", f"{model['name']} вряд ли запустится: памяти мало.\n"
-                f"Всё равно скачать {size_text(model['gb'])}?")
-            if answer != QMessageBox.Yes:
-                return
+            sure.Ask(self.window(), "Памяти маловато",
+                     f"{model['name']} вряд ли запустится. Всё равно скачать {size_text(model['gb'])}?",
+                     yes="Скачать", no="Не надо", on_yes=lambda: self.begin_download(key),
+                     danger=False)
+            return
+        self.begin_download(key)
+
+    def begin_download(self, key):
         self.loading, self.problem, self.stage = key, "", ""
         self.work.start(lambda progress, cancelled: self.models.download(key, progress, cancelled))
         self.panel.build()
@@ -1337,10 +1603,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
             if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
-        answer = QMessageBox.question(self.window(), "LOVI AI",
-                                      "Удалить файлы этой модели с диска?" + warning)
-        if answer != QMessageBox.Yes:
-            return
+        sure.Ask(self.window(), "Удалить модель?",
+                 "Файлы этой модели исчезнут с диска." + warning.replace("\n\nОсторожно: ", " Осторожно: "),
+                 on_yes=lambda: self.drop_model(key))
+
+    def drop_model(self, key):
         if self.server.model and self.server.model.startswith(str(self.models.place(key))):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
@@ -1416,11 +1683,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.squeezing = (chat, upto, "")
         self.squeezer.start(job)
 
-    def toggle_think(self):
-        self.think = not self.think
-        self.remember_setting("llm_think", self.think)
-        self.sync()
-
     def unload(self):
         if not self.reply.running:
             self.server.cool()
@@ -1472,18 +1734,120 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return {"id": uuid.uuid4().hex, "title": "Новый разговор", "messages": []}
 
     def save_chats(self):
+        history.stamp(self.chat)
+        if self.chat["messages"] and self.chat not in self.chats:
+            self.chats.insert(0, self.chat)
+        history.trim(self.chats)
         try:
+            appstore._write("llm_chats.json", self.chats)
             appstore._write("llm_chat.json", self.chat)
         except OSError:
             pass
+        if getattr(self, "drawer", None) is not None and self.drawer_open:
+            self.show_history()
+
+    def busy_talk(self):
+        """Пока ответ пишется или инструмент работает, разговор не меняем."""
+        if self.reply.running or self.task:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return True
+        return False
 
     def new_chat(self):
-        if self.reply.running:
-            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if self.busy_talk():
+            return
+        self.close_history()
         self.chat = self.fresh_chat()
         self.save_chats()
         self.show_chat()
         self.input.setFocus()
+
+    def open_chat(self, chat):
+        if chat is not self.chat and self.busy_talk():
+            return
+        self.close_history()
+        if chat is not self.chat:
+            self.chat = chat
+            self.save_chats()
+            self.show_chat()
+
+    def delete_chat(self, chat):
+        if chat is self.chat and self.busy_talk():
+            return
+        at, was = self.chats.index(chat), chat is self.chat
+        self.chats.remove(chat)
+        self.toast.show_for(chat["title"], lambda: self.restore_chat(chat, at, was))
+        if was:
+            self.chat = self.fresh_chat()
+        self.save_chats()
+        if was:
+            self.show_chat()
+
+    def restore_chat(self, chat, at, was):
+        self.chats.insert(at, chat)
+        back = was and not self.chat["messages"] and not self.reply.running and not self.task
+        if back:
+            self.chat = chat
+        self.save_chats()
+        if back:
+            self.show_chat()
+
+    def rename_chat(self, chat, name):
+        if name:
+            chat["title"] = name
+        QTimer.singleShot(0, self, self.save_chats)
+
+    def pin_chat(self, chat):
+        chat["pin"] = not chat.get("pin")
+        self.save_chats()
+
+    def show_history(self):
+        self.drawer.fill(self.chats, self.chat)
+
+    def toggle_history(self):
+        self.slide_history(not self.drawer_open)
+
+    def close_history(self):
+        if self.drawer_open:
+            self.slide_history(False)
+
+    def slide_history(self, opening):
+        self.drawer_open = opening
+        self.history_btn.set(on=opening)
+        self.talk_parts()
+        self.drawer_move.stop()
+        self.drawer_move.setStartValue(float(self.drawer_share))
+        self.drawer_move.setEndValue(1.0 if opening else 0.0)
+        if opening:
+            self.drawer.restyle_shelf()
+            self.show_history()
+            self.drawer.show()
+            self.drawer.raise_()
+        self.drawer_move.start()
+
+    def drawer_step(self, share):
+        self.drawer_share = float(share)
+        self.drawer.setVisible(self.drawer_share > .01)
+        self.place_drawer()
+
+    def place_drawer(self):
+        if getattr(self, "drawer", None) is None:
+            return
+        high = self.stack.height()
+        side = history.WIDE
+        self.drawer.setGeometry(int((side + 24) * (self.drawer_share - 1)), 62, side, high - 68)
+        if self.toast.isVisible():
+            self.toast.move((self.stack.width() - self.toast.width()) // 2,
+                            high - self.toast.height() - 18)
+
+    def mousePressEvent(self, event):
+        self.close_history()   # нажали мимо списка разговоров
+        super().mousePressEvent(event)
+
+    def refuse_files(self):
+        """Принесли файл, а модели нет: капсула дёргается и объясняет."""
+        self.gate.nudge()
+        self.box.say("Сначала скачай модель — тогда приму файл")
 
     def clean(self, layout):
         while layout.count():
@@ -1495,6 +1859,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def show_chat(self):
         if self.editing and self.editing[0] != self.chat["id"]:
             self.cancel_edit()
+        if getattr(self, "chooser", None) is not None:
+            self.chooser.drop()
         self.clean(self.feed)
         self.older = self.older + 1 if hasattr(self, "older") else 1   # новый показ отменяет старую подгрузку
         everything = self.chat["messages"]
@@ -1528,9 +1894,120 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if start > 0:
             QTimer.singleShot(0, lambda: self.fill_older(token, old, done + end - start))
 
+    # --- «Поток» ----------------------------------------------------------------
+    def messages(self):
+        shown = (self.feed.itemAt(i).widget() for i in range(self.feed.count()))
+        return [w for w in shown if isinstance(w, Message)]
+
+    def marks_soon(self, *_):
+        if not getattr(self, "marking", False):
+            self.marking = True
+            QTimer.singleShot(0, self, self.place_marks)
+
+    def place_marks(self):
+        """Рой у последнего ответа, значки у него же и кнопка «вниз»."""
+        self.marking = False
+        self.float.hide()
+        shown = self.messages()
+        answers = [m for m in shown if m.role != "user"]
+        for message in shown:
+            latest = bool(answers) and message is answers[-1]
+            if message.latest != latest:
+                message.latest = latest
+                message.show_tools()
+            elif latest:
+                message.show_tools(message.underMouse())
+        self.scroll.widget().update()
+        bar = self.scroll.verticalScrollBar()
+        view = self.scroll.viewport()
+        low = view.mapTo(self, QPoint(0, view.height())).y()
+        self.down.move(view.mapTo(self, QPoint(view.width() // 2, 0)).x() - 18, low - 44)
+        self.down.setVisible(bool(self.chat["messages"]) and bar.maximum() - bar.value() > 90)
+        self.down.raise_()
+        mini = getattr(self, "mini", None)
+        if mini is None or not mini.isVisible():
+            return
+        park = self.stack.y() + 6
+        if not answers or not answers[-1].isVisible():
+            return mini.move(8, park)
+        spot = answers[-1].mapTo(self, QPoint(0, 0))
+        left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
+        y = spot.y() + 16 - mini.height() // 2
+        mini.move(max(0, left - mini.width() + 6), max(park, min(y, low - mini.height())))
+        mini.raise_()
+
+    def to_end(self):
+        bar = self.scroll.verticalScrollBar()
+        self.stick = True
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(380)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
+        self.glide.setStartValue(bar.value())
+        self.glide.setEndValue(bar.maximum())
+        self.glide.valueChanged.connect(lambda v: bar.setValue(int(v)))
+        self.glide.start()
+
+    def answer_again(self, message):
+        """«Другой вариант»: переспрашиваем реплику, после которой стоит этот ответ."""
+        before = None
+        for other in self.messages():
+            if other is message:
+                break
+            if other.role == "user":
+                before = other
+        if before is not None:
+            self.ask_again(before)
+
+    def offer_quote(self, view, point):
+        self.picked_text = view.textCursor().selectedText().replace("\u2029", "\n").strip()
+        if self.picked_text:
+            self.float.open_at(self.mapFromGlobal(point))
+        else:
+            self.float.hide()
+
+    def quote_ask(self):
+        self.float.hide()
+        self.set_quote(self.picked_text[:600])
+        self.input.setFocus()
+
+    def quote_copy(self):
+        QGuiApplication.clipboard().setText(self.picked_text)
+        self.float.hide()
+
+    def set_quote(self, text=""):
+        self.cite.set(text)
+
+    def fly_in(self, message):
+        """Своя реплика вылетает из поля ввода и встаёт на место."""
+        if not self.isVisible() or not isValid(message) or not self.dock.isVisible():
+            return
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        height = message.text.geometry().bottom() + 12 if message.bar else message.height()
+        target = QRect(message.mapTo(self, QPoint(0, 0)), QSize(message.width(), height))
+        start = QRect(self.dock.mapTo(self, QPoint(0, 0)), QSize(self.dock.width(), 62))
+        if target.width() < 20:
+            return
+        flow.hide_for_flight(message)
+
+        def land():
+            if isValid(message):
+                message.setGraphicsEffect(None)
+
+        field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
+        flow.Fly(self, message.content, start, target, field, land)
+
     def place(self, message, at=-1):
         """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец)."""
         message.equip(self)
+        if message.page is None:
+            message.page = self
+        if at < 0:
+            self.marks_soon()
+            if message.role == "user" and time.monotonic() - self.launched < 1.5:
+                self.launched = 0.0
+                self.set_quote("")
+                QTimer.singleShot(30, self, lambda: self.fly_in(message))
         if message.role == "user":
             message.setMaximumWidth(430)
             message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
@@ -1575,11 +2052,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.type_in(text)
 
     def slash_add(self):
-        name, ok = QInputDialog.getText(self.window(), "Своя заготовка", "Имя без «/»:")
+        name, ok = sheet.text(self.window(), "Своя заготовка", "Имя без «/»", yes="Дальше")
         if not ok or not name.strip():
             return
-        text, ok = QInputDialog.getMultiLineText(self.window(), "Своя заготовка",
-                                                 "Что подставлять в поле:")
+        text, ok = sheet.lines(self.window(), "Своя заготовка",
+                               "Что подставлять в поле")
         if ok:
             try:
                 self.box.say("Готово: набери /" + slash.save(name, text))
@@ -1588,8 +2065,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def slash_drop(self):
         names = [name for name, _ in slash.mine()]
-        name, ok = QInputDialog.getItem(self.window(), "Убрать заготовку", "Какую:", names, 0,
-                                        False)
+        name, ok = sheet.item(self.window(), "Убрать заготовку", "Какую убрать?", names)
         if ok and name:
             slash.remove(name)
 
@@ -1602,6 +2078,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def pasted(self, mime):
         """Ctrl+V: файлы и картинка из буфера становятся вложением. True — забрали."""
+        if self.gate.locked:
+            return False
         paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
         paths = [p for p in paths if os.path.isfile(p)]
         if not paths and mime.hasImage() and not mime.hasText():
@@ -1805,15 +2283,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             QTimer.singleShot(2500, self, lambda: viewers.prepare(self.window(), "photo"))
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
-        QApplication.instance().installEventFilter(self.typer)
+        self.window().winId()   # окну нужен системный двойник, клавиши приходят сначала ему
+        self.window().windowHandle().installEventFilter(self.typer)
         call = getattr(self, "call", None)
         if call is not None and getattr(call, "mini", None) is not None and call.mini.isVisible():
             call.mini.leave()
         super().showEvent(event)
 
     def hideEvent(self, event):
+        if getattr(self, "chooser", None) is not None:
+            self.chooser.drop()
         if getattr(self, "typer", None) is not None:
-            QApplication.instance().removeEventFilter(self.typer)
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.removeEventFilter(self.typer)
             self.slash.hide()
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
         call = getattr(self, "call", None)
@@ -1834,13 +2317,24 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        if question and not files and FRESH.match(question):   # «новый разговор»
+            self.input.clear()
+            return self.new_chat()
         if question and not files and CATALOG.search(question):   # «открой каталог моделей»
             self.input.clear()
             return self.open_models("text")
+        self.launched = time.monotonic()
+        self.float.hide()
+        quoted = bool(self.cite.text and question)
+        if quoted:   # вопрос о выделенном: цитата идёт вместе с ним
+            question = "> " + " ".join(self.cite.text.split()) + "\n\n" + question
         self.rewind(question)
         if self.wants_words(question, files):
             return
         if not question and not self.attached:
+            torrents = [p for p in self.loose if p.lower().endswith(".torrent")]
+            if torrents:     # приложили .torrent без слов — сразу «что скачать»
+                return self.run_steps("Добавь торрент", [("torrent_status", {"source": torrents[0]})])
             if self.loose:
                 self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
                                          "«сожми», «конвертируй в mp3»…")
@@ -1854,11 +2348,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.save_answer(question, document[0])
             if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
                 document = None
-        if question and not document:
+        link = web.wanted(question) if not files and not document else ""
+        if link and web.is_video(link):
+            self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
+                                     "«расшифруй кратко».")
+            return
+        if question and not document and not link:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
-            steps = skills.understand(question, known)
+            steps = [] if quoted else skills.understand(question, known)
             wish = self.wants_notes(question, files, known, steps)
             if wish:
                 return self.notes_here(question, *wish)
@@ -1883,7 +2382,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
         tools = None
-        if not document and (self.loose or skills.URL.search(question) or ACTIONISH.search(question)):
+        if not document and not link and (self.loose or skills.URL.search(question)
+                                          or ACTIONISH.search(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
@@ -1901,6 +2401,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         memo = guides.context(question, lambda key: bool(self.models.path(key)))
         if memo:
             system += "\n\n" + memo
+        guide = memos.context(question)
+        if guide:
+            system += "\n\n" + guide
         system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
         if document:
             system += docs.instruction(document[0])
@@ -1913,6 +2416,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         def job(progress, cancelled):
             server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
+            if link:
+                progress(.9, "Читаю страницу")
+                self.online = True
+                try:
+                    title, page_text = web.read(link)
+                finally:
+                    self.online = False
+                message["content"] = web.message(link, title, page_text,
+                                                 question.replace(link, "").strip() or "Перескажи.")
+                if cancelled():
+                    raise Cancelled()
             upto = recap.cut(chat)
             if upto:
                 progress(.9, "Сжимаю начало разговора в конспект")
@@ -1942,17 +2456,77 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     # --- текст с картинки ------------------------------------------------------------
     OCR_ASK = re.compile(r"текст|распозна|\bocr\b|оцр|транскриб|перепиш|списа|прочита|"
                          r"что написано|вытащи|скопируй|text|transcri|extract", re.I)
+    CODE_ASK = re.compile(r"\bqr\b|кьюар|куар|кюар|зашит", re.I)
     PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+    # --- «Текст с экрана» ---
+    def screen_ask(self, question="Текст с экрана", image=""):
+        """Реплика человека в разговоре перед захватом или чтением картинки."""
+        self.panel.hide()
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        name = "📎 " + os.path.basename(image) if image else ""
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      **({"files": name, "paths": [image]} if image else {})})
+        self.place(Message("user", question, "", name))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        self.stick = True
+        self.screen_for = self.chat["id"]
+        self.save_chats()
+
+    def screen_capture(self):
+        screentext.shared(self.box.host).capture(then=self.screen_reply, hide_app=True)
+
+    def screen_reply(self, text, codes, image=None, error=""):
+        """Прочитанное ложится ответом в разговор: дальше о нём можно спрашивать."""
+        self.status_line.setText("")
+        if self.chat["id"] != getattr(self, "screen_for", None):
+            return   # пока читали, открыли другой разговор: чужой ответ туда не кладём
+        if image is not None and self.chat["messages"]:
+            try:   # сам снимок остаётся при вопросе: его можно сжать, переслать, убрать фон
+                folder = os.path.join(self.out_folder(), "Захваты")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"экран-{time.strftime('%Y%m%d-%H%M%S')}.png")
+                if image.save(path, "PNG"):
+                    self.chat["messages"][-1]["paths"] = [path]
+            except OSError:
+                pass
+        parts = []
+        if error:
+            parts.append(error[:1].upper() + error[1:])
+        elif text is None:
+            parts.append("Отменил, с экрана ничего не брал.")
+        else:
+            if text:
+                parts.append("```\n" + text.replace("```", "ʼʼʼ") + "\n```")
+            for raw in codes:
+                kind, rows, _ = screenengine.explain(raw)
+                lines = "\n".join(f"{a}: {b}" for a, b in rows).replace("```", "ʼʼʼ")
+                parts.append(f"**В QR-коде: {kind}**\n```\n{lines}\n```")
+            if not parts:
+                parts.append("Текста тут не нашёл. Обведи пошире или покрупнее.")
+        answer = "\n\n".join(parts)
+        self.chat["messages"].append({"role": "assistant", "content": answer})
+        self.place(Message("assistant", answer, page=self))
+        self.stick = True
+        self.save_chats()
+        self.sync()
 
     def wants_ocr(self, question, files):
         images = [p for p in files if p.lower().endswith(self.PICTURE) and os.path.isfile(p)]
-        if not images or not self.OCR_ASK.search(question):
+        code = self.CODE_ASK.search(question)
+        if not images or not (code or self.OCR_ASK.search(question)):
             return False
         key = self.ocr if self.models.path(self.ocr or "") else next(
             (m["key"] for m in media.OCR if self.models.path(m["key"])), "")
-        if not key:
-            self.status_line.setText("Скачай модель распознавания текста: список моделей, блок справа.")
-            self.open_models("text")
+        if code or not key:   # QR и обычный текст читает быстрый движок, модель не нужна
+            self.screen_ask(question, images[0])
+            service = screentext.shared(self.box.host)
+            service.then, service.image = self.screen_reply, None
+            service.recognize(images[0])
             return True
         if self.reply.running:
             self.box.say("Дождись ответа или нажми «Стоп»")
@@ -2056,10 +2630,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return found
         return []
 
-    def run_steps(self, question, steps, asked=True, using=None):
+    def run_steps(self, question, steps, asked=True, using=None, planned=False):
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
+        if len(steps) == 1 and steps[0][0] == "screen_text":
+            if asked:
+                self.screen_ask(question)
+            return self.screen_capture()
         if asked:
             attached = self.paths + self.loose
         else:
@@ -2083,11 +2661,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps if (key in skills.SKILLS or key == "open_tool")]
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
+        steps, fixes = skills.tidy(steps, attached or earlier)
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]
         if any(phone) and not steps:
             return self.bridge_here(attached or earlier)
+        if len(steps) > 1:   # плашки, которыми управляет человек, в цепочку не встают
+            plain = [s for s in steps if s[0] not in ("play_music", "torrent_status", "trim_card", "track_card")]
+            steps = plain or steps[:1]
+        if len(steps) > 1 and not planned and all(key in skills.SKILLS for key, _ in steps):
+            return self.plan_offer(steps, attached or earlier, any(phone))
         if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
             photos = skills.inputs("erase_object", (attached, earlier))
             if photos:
@@ -2103,6 +2687,34 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 if pick["task"] in ("info", "chords"):   # «анализ песни» — сразу анализ, без вопросов
                     return self.notes_run(pick, sound[0])
                 return self.add_note_step("task", pick, sound[0])
+        if len(steps) == 1:
+            key, args = steps[0]
+            if key == "play_music":
+                pools = (attached,) if args.get("where") else (attached, earlier)   # «из загрузок» — не прошлые треки
+                return self.music_here(args, skills.inputs("play_music", pools))
+            if key == "torrent_status":
+                return self.torrent_here(args, attached or earlier, said)
+            if key == "card_control":
+                return self.card_control(args)
+            if key == "record_screen":
+                if args:   # что снимать и со звуком ли — сказано: пульт сразу начинает отсчёт
+                    return self.record_here(args)
+                return self.lens_here("record", fresh=False)   # иначе выбирают на самом пульте
+            if key == "open_tool" and args.get("tool") in ("webcam", "touchpad"):
+                return self.lens_here("phone", mode="cam" if args["tool"] == "webcam" else "pad")
+            if key == "trim" and not args.get("start") and not args.get("end"):
+                key = "trim_card"
+            if key in ("trim_card", "track_card", "photo_adjust"):
+                found = skills.inputs(key, (attached, earlier))
+                if found and (key != "photo_adjust" or len(found) == 1):
+                    look = {}
+                    if key == "photo_adjust":
+                        neutral = photo.neutral()
+                        look = {"look": {k: v for k, v in skills.look_from_args(args).items() if v != neutral[k]}}
+                    return self.lens_here({"trim_card": "trim", "track_card": "track",
+                                           "photo_adjust": "develop"}[key], found[:1], **look)
+                if key != "photo_adjust":
+                    return self.note_here("Пришли файл: перетащи его сюда или нажми «+».")
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
@@ -2114,12 +2726,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             photos = skills.inputs("fill_photo", (attached, earlier))
             if photos:
                 return self.fill_here(photos[0], steps[0][1])
-        if len(steps) == 1 and steps[0][0] == "record_screen":
-            return self.record_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metronome":
             return self.metro_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "tuner":
             return self.tuner_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "timer":
+            return self.timer_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] in ("app_settings", "photo_show", "dictation"):
+            key, args = steps[0]
+            if key == "photo_show":
+                return self.photo_show(args, skills.inputs("photo_show", (attached, earlier)))
+            return self.settings_here(args) if key == "app_settings" else self.dictation_here(args)
         if len(steps) == 1 and steps[0][0] == "metro_song":
             songs = skills.inputs("metro_song", (attached, earlier))
             if songs:
@@ -2145,9 +2762,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["title"] = f"Открыл: {name}"
             self.task_end(made, "done")
             return self.open_place(args, attached or earlier)
+        made["notes"].extend(fixes)
+        if len(steps) > 1:   # цепочка: карточка «Нить» помнит план, чтобы повторить шаг
+            made["plan"] = [[key, args] for key, args in steps]
+            made["inputs"] = list(attached)
+            made["phone"] = any(phone)
+        self.launch(made, steps, attached, earlier, any(phone))
+
+    def launch(self, made, steps, attached, earlier, phone, offset=0):
+        """Запуск шагов в фоне. offset: продолжаем цепочку с этого шага."""
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
-                   "notes": made["notes"], "analysis_home": self.notes_home()}
-        self.task = {"made": made, "began": time.monotonic(), "phone": any(phone),
+                   "notes": made["notes"], "analysis_home": self.notes_home(),
+                   "offset": offset, "kept": list(made.get("files", [])) if offset else []}
+        self.task = {"made": made, "began": time.monotonic(), "phone": phone,
                      "web": any(key == "download" for key, _ in steps)}
         self.idle.stop()
 
@@ -2157,6 +2784,47 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.reply.start(job)
         self.save_chats()
         self.sync()
+
+    def chain_act(self, message, made, mode):
+        """Шаг цепочки не вышел: повторить его, пропустить или остановиться на готовом."""
+        if self.reply.running:
+            return self.box.say("Дождись ответа или нажми «Стоп»")
+        chain = made.get("chain") or []
+        plan = made.get("plan") or []
+        broken = next((i for i, entry in enumerate(chain) if entry.get("state") == "err"), -1)
+        if broken < 0 or len(plan) != len(chain):
+            return
+        record = next((m for m in self.chat["messages"] if m.get("media") is made), None)
+        if mode == "stop":
+            chain[broken]["state"] = "stop"
+            made.update(state="stop", error="")
+            if record:
+                record["content"] = "(остановлено, готовое из прошлых шагов в плашке)"
+            message.plaque.show_made(made)
+            self.save_chats()
+            return self.sync()
+        start = broken
+        if mode == "skip":
+            chain[broken]["state"] = "skip"
+            start = broken + 1
+        if record:   # итог допишет task_end, когда цепочка снова закончится
+            self.chat["messages"].remove(record)
+        for entry in chain[start:]:
+            entry.update(state="wait", error="")
+        made.update(state="run", error="")
+        self.answer = message
+        if start >= len(plan):   # пропустили последний шаг: всё, что можно, уже сделано
+            made["time"] = made.get("time", "")
+            return self.task_end(made, "done")
+        message.plaque.show_made(made)
+        inputs = [p for p in made.get("files", []) + made.get("inputs", []) if os.path.isfile(p)]
+        steps = [(key, args) for key, args in plan[start:]]
+        self.launch(made, steps, inputs, self.earlier_files(), bool(made.get("phone")), start)
+
+    def plan_words(self):
+        """Карандаш у плана: план правят обычной просьбой в поле ввода."""
+        self.input.setFocus()
+        self.status_line.setText("Напиши, что поменять в плане, и я соберу его заново")
 
     # --- задача из нескольких этапов ---------------------------------------------------
 
@@ -2242,6 +2910,124 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
 
+    def note_here(self, line):
+        """Короткий ответ без плашки: что сделано или почему не вышло."""
+        self.chat["messages"].append({"role": "assistant", "content": line})
+        self.place(Message("assistant", line, page=self))
+        self.stick = True
+        self.save_chats()
+
+    def settings_here(self, args):
+        host, done = self.box.host, []
+        theme = args.get("theme")
+        if theme in ("light", "dark", "system"):
+            host.set_theme(theme)
+            done.append({"light": "Светлая тема", "dark": "Тёмная тема", "system": "Тема как в системе"}[theme])
+        if args.get("tray") in ("on", "off"):
+            on = args["tray"] == "on"
+            if on and not host.tray_ready():
+                done.append("В этой системе нет трея")
+            else:
+                switch = getattr(host, "tray_switch", None)
+                if switch:
+                    switch.setChecked(on)
+                host.set_catch(on)
+                done.append("Значок в трее включён" if on else "Значок в трее выключен")
+        if args.get("folder") == "open":
+            host.open_folder()
+            done.append("Открыл папку загрузок")
+        elif args.get("folder") == "change":
+            host.open_target("settings")
+            done.append("Открыл настройки: выбери папку в разделе «Загрузки»")
+        self.note_here(". ".join(done) or "Что поменять: тему, значок в трее или папку загрузок?")
+
+    def dictation_here(self, args):
+        from ..dictate import keys
+        host, action = self.box.host, args.get("action")
+        key = args.get("key")
+        done = []
+        if key in keys.COMBOS:
+            host.dictate.put("dictate_key", key)
+            done.append(f"Клавиша диктовки: {keys.COMBOS[key][0]}")
+        if action in ("on", "off"):
+            works = host.dictate.enable(action == "on")
+            done.append("Диктовка выключена" if action == "off" else
+                        "Диктовка включена" if works else
+                        "Диктовку отметил включённой, но клавиша не отвечает: проверь её настройки")
+        if action == "open" or not done:
+            host.open_target("dictate")
+            done.append("Открыл «Диктовку везде»")
+        self.note_here(". ".join(done))
+
+    def photo_show(self, args, photos):
+        action = args.get("action")
+        if action == "compare":
+            if len(photos) < 2:
+                return self.note_here("Для сравнения пришли два фото.")
+            self.compare(photos[0], photos[1])
+            return self.note_here("Открыл сравнение двух фото.")
+        if action == "slideshow" and not photos:
+            folder = QFileDialog.getExistingDirectory(self.window(), "Из какой папки показать фото")
+            if not folder:
+                return self.note_here("Папку не выбрали.")
+            photos = sorted(os.path.join(folder, n) for n in os.listdir(folder)
+                            if os.path.splitext(n)[1].lower() in skills.PHOTO)
+            if not photos:
+                return self.note_here("В этой папке нет фото.")
+        window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
+        if action == "slideshow" and photos and not window.slides.isActive():
+            window.slideshow()
+        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Фото.")
+
+    def timer_here(self, args):
+        """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
+        до отбоя таймер сам предупредит и даст отменить."""
+        from ..timer import engine as clock
+        timer = clock.shared(self.window())
+        act, minutes = args.get("act"), args.get("minutes")
+
+        def say(line, card=False):
+            made = {"kind": "timer"} if card else None
+            self.chat["messages"].append({"role": "assistant", "content": line,
+                                          **({"media": made} if made else {})})
+            self.place(Message("assistant", "" if card else line, made=made, page=self))
+            self.stick = True
+            self.save_chats()
+
+        if act == "awake":
+            from ..timer.dial import span as length
+            wait = 60 if minutes is None else (
+                min(clock.DURATIONS[:-1], key=lambda m: abs(m - minutes)) if minutes else 0)
+            timer.set_awake(True, wait)
+            if timer.problem:
+                return say(timer.problem)
+            return say("(LOVI Timer: компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь")
+                       + ")", True)
+        if act not in clock.ACTS:
+            return say("Что сделать с компьютером: выключить, усыпить или перезагрузить? И через сколько минут?")
+        clock_at = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(args.get("at") or ""))
+        if clock_at or args.get("after"):
+            if timer.running:
+                timer.cancel()
+            if clock_at:
+                now = time.localtime()
+                stamp = time.mktime((now.tm_year, now.tm_mon, now.tm_mday, int(clock_at[1]),
+                                     int(clock_at[2]), 0, 0, 0, -1))
+                timer.set_at(stamp)
+                when, words = "at", f"в {int(clock_at[1]):02d}:{clock_at[2]}"
+            else:
+                when, words = "after", "после текущей задачи"
+            if timer.start(act, when):
+                return say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер {words})", True)
+            return say(timer.problem or "Таймер не запустился.")
+        if not minutes:
+            return say(f"Через сколько минут: {clock.ACTS[act][0].lower()} компьютер? Скажи, например: «через 40 минут».")
+        timer.set_minutes(min(minutes, clock.LIMIT))
+        if timer.start(act, "in"):
+            say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин)", True)
+        else:
+            say(timer.problem or "Таймер не запустился.")
+
     def tuner_here(self, args):
         """«Настрой гитару»: в чате появляется тюнер и сразу слушает микрофон."""
         from ..tuner import engine as tuned, view as tuning
@@ -2314,49 +3100,123 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["notes"].append("Выдели область лассо, рамкой или кистью и нажми на искру.")
         return self.task_end(made, "done")
 
-    def record_here(self, args):
-        """«Запиши экран»: настройки из плашки ложатся в «Запись экрана», запись стартует сама,
-        а готовый файл возвращается сюда карточкой."""
+    def lens_here(self, card, files=(), **extra):
+        """Живая плашка в разговоре. Запоминаются только пути и настройки."""
+        made = {"kind": "lens", "card": card, "fresh": True,
+                "files": [p for p in files if os.path.isfile(p)], **extra}
+        names = ", ".join(map(os.path.basename, made["files"][:5]))
+        words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
+                 "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
+                 "track": "паспорт трека"}[card]
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(плашка: {words}. {names})".replace(". )", ")")})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.sync()
+
+    def torrent_here(self, args, files, said=""):
+        """Плашка торрента под просьбу. Ссылку берём только из слов человека, файл — из приложенных."""
+        source, make = str(args.get("source", "")), str(args.get("make", ""))
+        if source and not (source in said if source.startswith("magnet:") else source in files):
+            source = ""
+        if make not in files:
+            make = ""
+        if "limit" in args:
+            service = self.box.host.start_torrents()
+            if service:
+                kb = max(0, int(args["limit"]))
+                names = ("up_limit",) if args.get("up") else \
+                    ("down_limit",) if kb else ("down_limit", "up_limit")
+                for name in names:
+                    service.engine.set(name, kb)
+                return self.lens_here("torrent", panel="speed")
+        extra = {"source": source} if source else {"make": make} if make else \
+            {"panel": args["panel"]} if args.get("panel") in ("add", "files", "speed", "remove") else {}
+        self.lens_here("torrent", **extra)
+
+    def card_control(self, args):
+        """«Пауза», «следующий трек», «стоп запись»: управляем тем, что уже идёт."""
+        card, action = args.get("card", ""), args.get("action", "pause")
         host = self.box.host
+        if card in ("", "record"):
+            tool = host.tools.pages.get("record")
+            state = tool.state if tool else "idle"
+            if state == "wait" and action == "stop" and tool.overlay is not None:
+                tool.overlay.finish(False)
+                return self.note_here("Отсчёт отменил, запись не начиналась.")
+            if state == "rec":
+                if action == "stop":
+                    tool.finish()
+                    return self.note_here("Останавливаю запись: готовый файл появится на пульте.")
+                paused = tool.reading()[2]
+                if paused != (action == "pause"):
+                    tool.toggle_pause()
+                return self.note_here("Запись на паузе." if action == "pause" else "Пишу дальше.")
+            if card == "record":
+                return self.note_here("Запись сейчас не идёт.")
+        if card == "torrent":
+            service = host.start_torrents()
+            resume = action == "resume"
+            items = [i for i in (service.items if service else []) if not i.finished and bool(i.paused) == resume]
+            for item in items:
+                (service.engine.resume if resume else service.engine.pause)(item.key)
+            if not items:
+                return self.note_here("Нечего продолжать." if resume else "Сейчас ничего не качается.")
+            service.refresh()
+            return self.note_here(("Продолжил загрузки: " if resume else "Поставил на паузу, не удалил: ")
+                                  + str(len(items)) + ".")
+        players = [c for c in self.findChildren(cards.PlayerCard) if not c.isHidden() and c.files]
+        playing = [c for c in players if c.player.playbackState() == QMediaPlayer.PlayingState]
+        if not players:
+            return self.note_here("Сейчас нечем управлять: плеер не открыт.")
+        player = (playing or players)[-1]
+        if action == "pause":
+            player.hush()
+            return self.note_here("Пауза.")
+        if action in ("next", "prev"):
+            player.step(1 if action == "next" else -1)
+        if not playing or action == "resume":
+            player.toggle(True)
+        self.note_here("Играет: " + os.path.splitext(os.path.basename(player.files[player.at]))[0])
+
+    def record_here(self, args):
+        """«Запиши экран»: пульт прямо в чате; запись стартует сама (область выделяют руками)."""
+        keep = self.box.host.settings
         sound = args.get("sound", "system")
-        for key, value in (("record_mode", "area" if args.get("what") == "area" else "screen"),
+        for key, value in (("record_mode", args["what"] if args.get("what") in ("area", "window") else "screen"),
                            ("record_system", sound in ("system", "both")),
                            ("record_mic", sound in ("mic", "both")),
                            ("record_wait", max(0, min(10, int(float(args.get("wait", 3) or 0)))))):
-            host.settings[key] = value
-        made = {"kind": "tool", "title": "Записываю экран", "state": "run", "files": [], "notes": []}
-        self.answer = self.place(Message("assistant", made=made, page=self))
-        self.stick = True
-        self.status_line.setText("")
-        host.open_target("record")
-        page = getattr(host.tools, "page", None)
-        if page is None or not hasattr(page, "begin"):
-            return self.task_end(made, "fail", error="Не получилось открыть «Запись экрана».")
-        if page.state != "idle":
-            return self.task_end(made, "fail", error="Запись уже идёт.")
-        page.mode, page.system_sound = host.settings["record_mode"], host.settings["record_system"]
-        page.mic_on, page.wait = host.settings["record_mic"], host.settings["record_wait"]
-        page.sync()
-        if page.mode == "area":   # область выделяют руками: дальше запись ведёт сама страница
-            page.set_mode("area")
-            made["notes"].append("Выдели область на экране и нажми «Начать запись».")
-            return self.task_end(made, "done")
-        message = self.answer
+            keep[key] = value
+        self.lens_here("record", what=keep["record_mode"])
 
-        def told(path, error):
-            host.open_target("llm")
-            self.answer = message
-            made["files"] = [path] if path else []
-            self.task_end(made, "done" if path else "fail", error=error)
-
-        page.chat_done = told
-        page.begin()
+    def music_here(self, args, files):
+        """«Включи музыку»: приложенные треки, названная папка или выбор папки."""
+        songs = [p for p in files if p.lower().endswith(skills.AUDIO)]
+        if not songs:
+            home = os.path.expanduser("~")
+            folder = {"music": "Music", "downloads": "Downloads", "desktop": "Desktop"}.get(args.get("where"))
+            folder = os.path.join(home, folder) if folder else \
+                QFileDialog.getExistingDirectory(self.window(), "Из какой папки включить музыку")
+            if not folder or not os.path.isdir(folder):
+                return self.note_here("Папку не выбрали.")
+            for base, inner, names in os.walk(folder):
+                inner.sort()
+                songs += [os.path.join(base, n) for n in sorted(names) if n.lower().endswith(skills.AUDIO)]
+                if len(songs) >= 200:
+                    break
+            songs = songs[:200]
+            if not songs:
+                return self.note_here("В этой папке нет музыки.")
+        self.lens_here("player", songs)
 
     def bridge_here(self, files):
         made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
         names = ", ".join(map(os.path.basename, made["files"]))
         self.chat["messages"].append({"role": "assistant", "media": made,
-                                      "content": f"(открыт «Мост» с телефоном в чате. {names})"})
+                                      "content": f"(открыт LOVI Drop в чате. {names})"})
         self.place(Message("assistant", made=made, page=self))
         self.stick = True
         self.status_line.setText("")
@@ -2393,11 +3253,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
         absent = words.missing(self.models, pick["language"])
-        if absent and QMessageBox.question(
-                self.window(), "LOVI AI",
-                "Чтобы расшифровать запись, нужно один раз скачать модели распознавания речи: "
-                f"{' и '.join(words.SIZES[key] for key in absent)}. Скачать?") != QMessageBox.Yes:
+        if absent:
+            sure.Ask(self.window(), "Нужны модели речи",
+                     "Чтобы расшифровать запись, один раз скачаем модели распознавания: "
+                     f"{' и '.join(words.SIZES[key] for key in absent)}.",
+                     yes="Скачать", no="Отмена", on_yes=lambda: self.words_go(question, pick, path, absent),
+                     danger=False)
             return
+        self.words_go(question, pick, path, absent)
+
+    def words_go(self, question, pick, path, absent):
         model = self.models.path(self.model) if self.model else None
         if not self.chat["messages"]:
             self.clean(self.feed)
@@ -2657,8 +3522,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def notes_open(self, made, what):
         if what == "analysis":
             return self.open_place({"tool": "analysis"}, [made["src"]])
-        if os.path.isfile(what):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(what))
+        if os.path.isfile(what) and not QDesktopServices.openUrl(QUrl.fromLocalFile(what)):
+            self.box.say("Нечем открыть этот файл: для правки нот поставь MuseScore")
 
     def notes_run(self, pick, path):
         """Долгая часть идёт обычной плашкой работы, потом на её месте карточка результата."""
@@ -2688,7 +3553,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     level = dict(notesjob.LEVELS)[pick["level"]]
                     data["options"] = engrave.Options(
                         title=title, subtitle=" · ".join(x for x in (artist, level) if x))
-                    data["pages"] = engrave.layout(musicxml.write(score), data["options"])
+                    data["xml"] = musicxml.write(score)
+                    data["pages"] = engrave.layout(data["xml"], data["options"])
                     data["wav"] = notesjob.sound(
                         score, cache, lambda v: progress(.94 + .05 * v, "Настраиваю рояль"),
                         cancelled)
@@ -2723,6 +3589,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             out["png"] = png
         if data.get("midi"):
             write("midi", "ноты", "mid", data["midi"])
+        if data.get("xml"):
+            write("xml", "ноты", "musicxml", data["xml"])
         if task == "chords":
             write("txt", "аккорды", "txt", analysis_model.sheet(result, name))
         elif task in ("info", "all"):
@@ -2767,6 +3635,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.feed.removeWidget(message)
         message.hide()
         message.deleteLater()
+
+    def plan_offer(self, steps, files, phone):
+        """Цепочка из нескольких шагов: сначала плашка с планом, лишние шаги можно снять."""
+        rows = [forms.row("steps", "Шаги", [(str(i), f"{i + 1}. {skills.SKILLS[key].title}")
+                                             for i, (key, _) in enumerate(steps)], many=True)]
+        rows[0]["pick"] = list(range(len(steps)))
+        form = {"title": "План", "sub": "Сними галочку с лишнего шага", "button": "Запустить", "rows": rows}
+        self.offer("form", {}, form=form, tool="plan", steps=[[key, args] for key, args in steps],
+                   files=list(files), phone=phone)
 
     def offer(self, ask, args, **extra):
         made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
@@ -2863,6 +3740,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.drop(message, made)
         if made["ask"] == "qr":
             return self.run_steps("", [("make_qr", args)], asked=False)
+        if made["ask"] == "form" and made.get("tool") == "plan":
+            keep = {int(n) for n in args.get("steps", [])}
+            steps = [(key, arg) for n, (key, arg) in enumerate(made["steps"]) if n in keep]
+            if made.get("phone"):
+                steps.append(("to_phone", {}))
+            if not steps:
+                return self.box.say("Снял все шаги: запускать нечего")
+            return self.run_steps("", steps, asked=False, using=made["files"], planned=True)
         if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
             key = made["tool"]
             filled = dict(forms.apply(key, made["args"], args), chosen=True)
@@ -2877,18 +3762,31 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key == "phone":
             return host.to_phone(files)
         if key == "viewtorrent" and str(args.get("url", "")).startswith("magnet:"):
-            return viewers.open_viewer(host, "torrent", args["url"])
+            link = str(args["url"])
+            said = " ".join(m.get("shown", "") for m in self.chat["messages"] if m["role"] == "user")
+            return self.torrent_here({"source": link}, [], said)
         if key.startswith("view"):
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
         if key == "editor":
             return host.open_editor(files)
+        if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
+            from ..viewers import open_viewer
+            window = open_viewer(host, "pdf")
+            window.add_files(list(files or []))
+            return window.set_mode(0 if key == "viewpdf" else 1)
         host.open_target(key)
         if host.tools.page is not None and host.tools.page is not self and files:
             fit = [p for p in files if suits(key, p)]
             if fit:
                 host.tools.page.add(fit)
+            if key == "cutout" and args.get("brush"):
+                page = host.tools.page
+                if page.ready_here():          # фон уже снят — кисть сразу
+                    page.open_brush()
+                else:
+                    page.want_brush = True     # откроется, как только фон будет снят
 
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «LOVI Плеер» с того же места."""
@@ -2938,7 +3836,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if task.get("notes"):
             self.notes_done(task, result, error, stopped)
             return self.idle.start(IDLE * 1000)
-        seconds = time.monotonic() - task["began"]
+        seconds = time.monotonic() - task["began"] + made.get("spent", 0)
+        if made.get("plan"):   # цепочку могли продолжить после ошибки: время складываем
+            made["spent"] = round(seconds)
         made["time"] = f"{seconds / 60:.0f} мин" if seconds >= 90 else f"{max(1, round(seconds))} с"
         if not stopped and not error:
             stats.track("tool.llm")
@@ -2962,8 +3862,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def reply_progress(self, share, caption):
         if self.task:
             if self.reply.running and self.answer and self.answer.plaque:
-                self.answer.plaque.title.setText(self.task["made"]["title"])
-                self.answer.plaque.progress(share, caption)
+                self.answer.plaque.progress(share, caption, self.task["made"])
             return
         if self.reply.running and not any(self.buffer):
             if self.answer and self.answer.wait:
@@ -3030,8 +3929,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return bool(self.chat["messages"])
 
     def escape(self):
+        if getattr(self, "chooser", None) is not None and self.chooser.isVisible():
+            self.chooser.shut()
+            return True
         if not self.slash.isHidden():
             self.slash.hide()
+            return True
+        if self.drawer_open:
+            self.close_history()
             return True
         if self.editing:
             self.cancel_edit()
@@ -3046,7 +3951,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             self.reply.cancel()
             return True
-        return False
+        return True   # своя вкладка: Esc отсюда никуда не уводит
+
+    # --- шторка: разговор поверх размытого главного экрана ----------------------------
+    SHEET_HEAD, SHEET_FOOT = 44, 14   # полоса с ручкой сверху и отступ снизу
 
     def shutdown(self):
         self.ears.cancel()

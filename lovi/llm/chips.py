@@ -54,7 +54,7 @@ def tile(p, box, icon):
 
 
 class Chip(QWidget):
-    """Файл внутри тёмного своего сообщения: значок, имя, что это."""
+    """Файл внутри своего сообщения: значок, имя, что это."""
 
     def __init__(self, icon, name, title):
         super().__init__()
@@ -69,16 +69,16 @@ class Chip(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        back = QColor(T["bg"])
-        back.setAlphaF(.11)
-        edge = QColor(T["bg"])
+        back = QColor(T["fg"])
+        back.setAlphaF(.07)
+        edge = QColor(T["fg"])
         edge.setAlphaF(.10)
         p.setPen(QPen(edge, 1))
         p.setBrush(back)
         p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
         tile(p, QRectF(7, 7, 32, 32), self.icon)
         room = self.width() - 62
-        ink = QColor(T["bg"])
+        ink = QColor(T["fg"])
         p.setPen(ink)
         p.setFont(font(13, True))
         name = p.fontMetrics().elidedText(self.name, Qt.ElideMiddle, room)

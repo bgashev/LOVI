@@ -1,26 +1,27 @@
-"""«Островок задач» в правом нижнем углу: что сейчас делается в фоне и сколько осталось.
-
-Задачи того экрана, что открыт, не показываются: там ход и так виден, а островок не закрывает
-кнопки. Источники опрашиваются, так что инструментам ничего знать об островке не нужно."""
+"""«Задачи»: кнопка в шапке и панель под ней. Вкладка «Идёт» (что делается в фоне и готовое)
+и «Не закончено» (черновики). Источники опрашиваются, так что инструментам ничего знать о
+задачах не нужно. Задачи открытого экрана не показываются: там ход и так виден."""
 import math
+import os
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainterPath, QPen, QRadialGradient
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from .island import COMPRESSOR, CONVERTER, LOADER, REST, TOOLS
+from . import drafts as keep
+from . import voiceparts
+from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
 from .parts import font
+from .widgets import T
 from .toolparts import draw_icon, heading, painter
 
-INK, LIGHT, DIM = "#1d1b18", "#f4f0e9", "#9b9388"
-ACCENT, OK = "#ff5c39", "#3ddc97"
-SMALL, WIDE = (196, REST[1]), 372  # в покое вровень с капсулой разделов
-HEAD, ROW, MARGIN, PAD = 52, 58, 18, 8
+WIDE, ROW, HEAD = 440, 68, 62
 PATIENCE = .8    # короткие дела не мелькают
-LINGER = 12.0    # столько держится строка «Готово»
+LINGER = 600.0   # готовое ждёт в списке, пока не откроют
 TOAST = 3.2
 MOST = 5
+FOOT = 30
 
 
 class Job:
@@ -84,7 +85,10 @@ def collect(host):
                 name = "Скачиваю модель"
             job = Job((key, mark), name, key, work.share, getattr(work, "caption", ""),
                       work.cancel, open_tool(key), lambda work=work: work.outcome)
-            found.append((job, home and page is tool))
+            seen = page is tool
+            if key == "llm" and page is None and section == TOOLS:   # загрузку и так видно в поле
+                seen = getattr(getattr(host.tools, "ask", None), "mode", "") == "loading"
+            found.append((job, home and seen))
 
     editor = getattr(host, "editor", None)
     if editor is not None and getattr(editor, "exporting", None):
@@ -128,29 +132,130 @@ class Row:
 
     def line(self, now):
         if self.state == "done":
-            return "Готово · открыть"
+            return "Готово"
         if self.state == "error":
-            return "Не получилось · посмотреть"
+            return "Не получилось"
         parts = [f"{self.job.share * 100:.0f}%", short(self.job.info, 26), self.eta(now)]
         return " · ".join(p for p in parts if p)
 
 
+def _sign(p, glyph, rect, colour):
+    draw_icon(p, glyph[5:], rect.center(), rect.width() - 2, QColor(colour))
+
+
+def glyph(p, kind, c, colour):
+    """Крестик и корзина: тонкие, одной толщины."""
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(colour, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    if kind == "close":
+        p.drawLine(c + QPointF(-4, -4), c + QPointF(4, 4))
+        p.drawLine(c + QPointF(-4, 4), c + QPointF(4, -4))
+        return
+    for a, b in (((-6, -4), (6, -4)), ((-2, -4), (-2, -6)), ((-2, -6), (2, -6)), ((2, -6), (2, -4)),
+                 ((-4.5, -4), (-3.5, 6)), ((-3.5, 6), (3.5, 6)), ((3.5, 6), (4.5, -4))):
+        p.drawLine(c + QPointF(*a), c + QPointF(*b))
+
+
+def art(tool):
+    """Иллюстрация по эталону: цветной шар под матовым стеклом со значком инструмента."""
+    name = "task:" + tool
+    voiceparts.EXTRA.setdefault(name, _sign)
+    return voiceparts.badge(name)
+
+
+def ago(when, now):
+    passed = max(0, now - when)
+    if passed < 3600:
+        return f"{max(1, passed // 60):.0f} мин назад"
+    if passed < 86400:
+        return f"{passed // 3600:.0f} ч назад"
+    return "вчера" if passed < 172800 else f"{passed // 86400:.0f} дн. назад"
+
+
+class TaskButton(QAbstractButton):
+    """Капсула в шапке: кольцо общего хода и число дел."""
+
+    def __init__(self, dock):
+        super().__init__(dock.host)
+        self.dock = dock
+        self.setFixedSize(58, 34)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setToolTip("Задачи")
+        self.clicked.connect(lambda _=False: dock.toggle())
+        self.hide()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        now = time.monotonic()
+        rows = self.dock.visible_rows(now)
+        running = [r for r in rows if r.state == "run"]
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(QRectF(self.rect()), 17, 17)
+        ring = QRectF(6, 6, 22, 22)
+        p.setBrush(Qt.NoBrush)
+        if running:
+            p.setPen(QPen(QColor(T["line"]), 2.6))
+            p.drawEllipse(ring.adjusted(1.5, 1.5, -1.5, -1.5))
+            p.setPen(QPen(QColor(T["ac"]), 2.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring.adjusted(1.5, 1.5, -1.5, -1.5), 90 * 16,
+                      -int(360 * 16 * max(.03, self.dock.total(running))))
+        elif rows:   # всё доделано: галочка
+            p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            c = ring.center()
+            p.drawLine(c + QPointF(-6, 0), c + QPointF(-2, 4.5))
+            p.drawLine(c + QPointF(-2, 4.5), c + QPointF(6.5, -4.5))
+        else:        # только черновики: часы
+            p.setPen(QPen(QColor(T["fg"]), 1.7, Qt.SolidLine, Qt.RoundCap))
+            c = ring.center()
+            p.drawEllipse(c, 8, 8)
+            p.drawLine(c, c + QPointF(0, -4.5))
+            p.drawLine(c, c + QPointF(3.5, 2))
+        count = len(running) or len(rows) or len(self.dock.unfinished())
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(12))
+        p.drawText(QRectF(30, 0, 22, 34), Qt.AlignCenter, str(count))
+
+
+class Toast(QWidget):
+    def __init__(self, host):
+        super().__init__(host)
+        self.text = ""
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 17, 17)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(12))
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+
+
 class TaskDock(QWidget):
-    def __init__(self, host, sources=None):
+    """Панель задач: лежит на всё окно прозрачной, щелчок мимо карточки закрывает."""
+
+    def __init__(self, host, sources=None, store=None):
         super().__init__(host)
         self.host = host
         self.sources = sources or (lambda: collect(host))
+        self.store = store
         self.rows = {}       # ключ → Row
         self.opened = False
-        self.grow = 0.0      # 0 — пилюля, 1 — список
-        self.come = 0.0      # появление
+        self.grow = 0.0      # 0 — свёрнута, 1 — раскрыта
+        self.tab = "run"
         self.toast, self.toast_at = "", -10.0
+        self.looked = 0.0
         self.stamp = time.monotonic()
         self.hits = []       # (прямоугольник, действие, ключ)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.hide()
+        self.button = TaskButton(self)
+        self.pill = Toast(host)
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self.poll)
         self.poll_timer.start(200)
@@ -186,7 +291,27 @@ class TaskDock(QWidget):
             if row.state == "run" and not row.told:
                 row.told = True
                 self.say("Задача пошла в фоне — можно заниматься другим", now)
+        if self.store is not None and now - self.looked > 1.5:
+            self.looked = now
+            self.look_drafts()
         self.refresh(now)
+
+    def look_drafts(self):
+        tools = getattr(self.host, "tools", None)
+        if self.store is not None and tools is not None:
+            self.store.look_at(tools.pages)
+
+    def unfinished(self):
+        """Черновики без того, что прямо сейчас открыт на экране."""
+        if self.store is None:
+            return []
+        tools = getattr(self.host, "tools", None)
+        page = tools.page if getattr(self.host, "section", None) == TOOLS and tools else None
+        busy = ""
+        if page is not None and page.key in keep.READ:
+            found = keep.READ[page.key](page)
+            busy = f"{page.key}|{found[0]}" if found else ""
+        return [d for d in self.store.items if d["id"] != busy]
 
     def visible_rows(self, now):
         rows = [r for r in self.rows.values()
@@ -200,102 +325,136 @@ class TaskDock(QWidget):
         return sum(r.shown if r.state == "run" else 1.0 for r in rows) / len(rows) if rows else 1.0
 
     def refresh(self, now):
-        want = bool(self.visible_rows(now)) and getattr(self.host, "state", "home") == "home"
-        if want and not self.isVisible():
-            self.come, self.grow, self.opened = 0.0, 0.0, False
-            self.stamp = now
-            self.place()
-            self.show()
-            self.raise_()
-            above = getattr(self.host, "phone_page", None)
-            if above is not None:  # настройки, история и окна входа остаются поверх
-                self.stackUnder(above)
-        if self.isVisible():
-            self.wanted = want
-            if not self.frames.isActive():
-                self.frames.start()
-            rows = self.visible_rows(now)
-            running = sum(r.state == "run" for r in rows)
+        home = getattr(self.host, "state", "home") == "home"
+        want = home and bool(self.visible_rows(now) or self.unfinished() or self.opened)
+        self.button.setVisible(want)
+        if want:
+            self.place_button()
+            self.button.raise_()
+            running = sum(r.state == "run" for r in self.visible_rows(now))
             self.setAccessibleName(f"Задачи: идёт {running}" if running else "Задачи: всё готово")
+            self.button.setAccessibleName(self.accessibleName())
+            self.button.update()
+        if self.opened and not home:
+            self.close_panel()
+        said = want and now - self.toast_at < TOAST and not self.opened
+        if said:
+            self.pill.text = self.toast
+            wide = min(self.host.width() - 40, self.pill.fontMetrics().horizontalAdvance(
+                self.toast) + 60)
+            self.pill.setGeometry(self.button.geometry().right() - wide, 50, wide, 34)
+            self.pill.raise_()
+            self.pill.update()
+        self.pill.setVisible(said)
+        for row in self.rows.values():
+            if not self.frames.isActive():
+                row.shown = row.job.share
+        if self.opened:
+            self.place()
+            self.update()
 
-    # --- движение ---
+    def place_button(self):
+        phone = getattr(self.host, "phone_btn", None)
+        right = phone.x() if phone is not None else self.host.width() - 100
+        login = getattr(self.host, "login_pill", None)
+        if login is not None and login.isVisible():
+            right = login.x()
+        self.button.move(right - self.button.width() - 8, 10)
+
+    # --- открыть и закрыть ---
+    def toggle(self):
+        if self.opened:
+            return self.close_panel()
+        self.look_drafts()
+        self.opened, self.grow = True, 0.0
+        now = time.monotonic()
+        self.tab = "run" if self.visible_rows(now) or not self.unfinished() else "draft"
+        self.stamp = now
+        self.place()
+        self.show()
+        self.raise_()
+        self.button.raise_()
+        self.pill.hide()
+        self.setFocus()
+        self.frames.start()
+
+    def close_panel(self):
+        self.opened = False
+        self.frames.stop()
+        self.hide()
+
     def step(self, now=None):
         now = time.monotonic() if now is None else now
         passed, self.stamp = min(.05, max(0.0, now - self.stamp)), now
-        pull = 1 - math.exp(-passed * 13)
-        self.come += ((1.0 if self.wanted else 0.0) - self.come) * pull
-        self.grow += ((1.0 if self.opened else 0.0) - self.grow) * pull
+        self.grow += (1.0 - self.grow) * (1 - math.exp(-passed * 15))
         for row in self.rows.values():
             row.shown += (row.job.share - row.shown) * (1 - math.exp(-passed * 3.5))
-        if not self.wanted and self.come < .02:
-            self.frames.stop()
-            self.hide()
-            return
-        self.place()
         self.update()
 
-    def size_now(self):
-        rows = max(1, len(self.visible_rows(time.monotonic())))
-        high = HEAD + rows * ROW + 8
-        return (SMALL[0] + (WIDE - SMALL[0]) * self.grow,
-                SMALL[1] + (high - SMALL[1]) * self.grow)
+    def lines(self):
+        if self.tab == "run":
+            return self.visible_rows(time.monotonic())
+        return self.unfinished()[:MOST]
 
     def place(self):
-        wide, high = self.size_now()
-        toast = 46 if time.monotonic() - self.toast_at < TOAST else 0
-        outer = max(wide, 360 if toast else 0)
-        total_w, total_h = int(outer + 2 * PAD), int(high + toast + 2 * PAD)
-        right_edge = self.host.width() - MARGIN
-        tools = getattr(self.host, "tools", None)
-        page = getattr(tools, "page", None) if getattr(self.host, "section", None) == TOOLS else None
-        panel = getattr(page, "panel", None)
-        if isinstance(panel, QRect) and panel.width() and getattr(page, "full", False):
-            # справа у инструмента панель с кнопками: островок встаёт левее неё
-            right_edge = page.mapTo(self.host, panel.topLeft()).x() - 8
-        x = right_edge - int(outer) - PAD
-        bottom = self.host.height() - MARGIN + PAD
-        capsule = getattr(self.host, "island", None)
-        if capsule is not None and capsule.isVisible():
-            # капсула разделов шире своего вида на мягкую тень — берём только середину
-            right = capsule.geometry().right() - 12
-            if right > self.host.width() - MARGIN - wide - 6:
-                bottom = capsule.geometry().top() + 8
-        self.setGeometry(x, bottom - total_h, total_w, total_h)
+        self.setGeometry(self.host.rect())
 
-    # --- мышь ---
     def body(self):
-        wide, high = self.size_now()
-        return QRectF(self.width() - PAD - wide, self.height() - PAD - high, wide, high)
+        count = max(1, len(self.lines()))
+        high = HEAD + count * ROW + 8 + (FOOT if self.tab == "draft" else 0)
+        right = min(self.width() - 14, self.button.geometry().right() + 70)
+        return QRectF(right - WIDE, 52, WIDE, high)
 
+    # --- мышь и клавиши ---
     def hit(self, point):
         for box, action, key in self.hits:
             if box.contains(point):
                 return action, key
         return None, None
 
+    def mouseMoveEvent(self, event):
+        self.setCursor(Qt.PointingHandCursor if self.hit(event.position())[0] else Qt.ArrowCursor)
+
     def mousePressEvent(self, event):
         if not self.body().contains(event.position()):
-            return event.ignore()
+            return self.close_panel()
         action, key = self.hit(event.position())
+        self.act(action, key)
+
+    def act(self, action, key):
         row = self.rows.get(key)
-        if action == "stop" and row:
+        if action in ("run", "draft"):
+            self.tab = action
+        elif action == "stop" and row:
             if row.state == "run":
                 row.job.cancel()
             del self.rows[key]
         elif action == "open" and row:
+            self.close_panel()
             row.job.open()
             if row.state != "run":
                 del self.rows[key]
-            self.opened = False
-        else:
-            self.opened = not self.opened
+        elif action == "resume":
+            self.close_panel()
+            said = self.store.resume(key, self.open_tool)
+            if said:
+                self.say(said, time.monotonic())
+        elif action == "forget":
+            self.store.drop(key)
         self.poll()
 
+    def open_tool(self, tool):
+        host = self.host
+        host.set_section(TOOLS)
+        host.tools.open(tool)
+        return host.tools.page
+
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            self.opened = not self.opened
-        elif event.key() == Qt.Key_Escape and self.opened:
-            self.opened = False
+        if event.key() == Qt.Key_Escape:
+            self.close_panel()
+        elif event.key() in (Qt.Key_Left, Qt.Key_Right):
+            self.tab = "draft" if self.tab == "run" else "run"
+            self.update()
         else:
             super().keyPressEvent(event)
 
@@ -303,114 +462,141 @@ class TaskDock(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         now = time.monotonic()
-        rows = self.visible_rows(now)
-        come = max(0.0, min(1.0, self.come))
-        p.setOpacity(come)
-        p.translate(0, (1 - come) * 24)
+        come = max(0.0, min(1.0, self.grow if self.frames.isActive() else 1.0))
+        p.setOpacity(.3 + .7 * come)
+        p.translate(0, (come - 1) * 14)
         body = self.body()
-        radius = 26 + 2 * self.grow
         p.setPen(Qt.NoPen)
-        for spread, alpha in ((7, 10), (4, 16), (2, 24)):  # мягкая тень
+        for spread, alpha in ((10, 6), (6, 9), (3, 14)):   # мягкая тень
             p.setBrush(QColor(0, 0, 0, alpha))
-            p.drawRoundedRect(body.adjusted(-spread, -spread + 3, spread, spread + 3),
-                              radius + spread, radius + spread)
-        p.setBrush(QColor(INK))
-        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
-        p.drawRoundedRect(body, radius, radius)
+            p.drawRoundedRect(body.adjusted(-spread, -spread + 5, spread, spread + 5),
+                              28 + spread, 28 + spread)
+        p.setBrush(QColor(T["card"]))
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.drawRoundedRect(body, 28, 28)
+        clip = QPainterPath()
+        clip.addRoundedRect(body, 28, 28)
+        p.save()
+        p.setClipPath(clip)
+        glow = QRadialGradient(body.topRight(), 260)    # акцент светится из угла
+        for at, alpha in ((0, 60), (1, 0)):
+            colour = QColor(T["ac"])
+            colour.setAlpha(alpha)
+            glow.setColorAt(at, colour)
+        p.fillRect(body, glow)
+        p.restore()
         self.hits = []
-        running = [r for r in rows if r.state == "run"]
-        head = QRectF(body.left(), body.top(), body.width(), HEAD)
-        # пилюля ниже шапки списка: в покое всё сидит плотнее и по центру
-        lift = (HEAD - SMALL[1]) / 2 * (1 - max(0.0, min(1.0, self.grow)))
-        ring = QRectF(head.right() - 44, head.top() + 9 - lift, 34, 34)
-        self.ring(p, ring, self.total(rows), bool(running))
-        p.setPen(QColor(LIGHT))
-        p.setFont(heading(13))
-        p.drawText(QRectF(head.left() + 20, head.top() + 8 - lift, 160, 20),
-                   Qt.AlignLeft | Qt.AlignVCenter, "Задачи")
-        p.setPen(QColor(DIM))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(head.left() + 20, head.top() + 27 - lift, 160, 16),
-                   Qt.AlignLeft | Qt.AlignVCenter,
-                   f"Идёт: {len(running)}" if running else "Всё готово")
-        if self.grow > .05:
-            clip = QPainterPath()
-            clip.addRoundedRect(body, radius, radius)
-            p.save()
-            p.setClipPath(clip)
-            p.setOpacity(come * max(0.0, min(1.0, (self.grow - .35) / .6)))
-            for i, row in enumerate(rows):
-                self.row(p, QRectF(body.left() + 10, body.top() + HEAD + i * ROW,
-                                   WIDE - 20, ROW - 4), row, now)
-            p.restore()
-        left = TOAST - (now - self.toast_at)
-        if left > 0 and self.toast:
-            p.setOpacity(come * min(1.0, left / .4, (TOAST - left) / .25))
-            p.setFont(font(12))
-            wide = min(self.width() - 2 * PAD, p.fontMetrics().horizontalAdvance(self.toast) + 34)
-            box = QRectF(self.width() - PAD - wide, body.top() - 42, wide, 34)
-            p.setPen(QPen(QColor(255, 255, 255, 26), 1))
-            p.setBrush(QColor(INK))
-            p.drawRoundedRect(box, 17, 17)
-            p.setPen(QColor(LIGHT))
-            p.drawText(box, Qt.AlignCenter, self.toast)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(heading(16))
+        p.drawText(QRectF(body.left() + 20, body.top(), 120, HEAD), Qt.AlignLeft | Qt.AlignVCenter,
+                   "Задачи")
+        self.tabs(p, body, now)
+        lines = self.lines()
+        for i, item in enumerate(lines):
+            box = QRectF(body.left() + 10, body.top() + HEAD + i * ROW, WIDE - 20, ROW - 6)
+            if self.tab == "run":
+                self.row(p, box, item, now)
+            else:
+                self.draft_row(p, box, item)
+        if not lines:
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(12, False))
+            p.drawText(QRectF(body.left(), body.top() + HEAD, WIDE, ROW - 6), Qt.AlignCenter,
+                       "Тихо. Ничего не делается" if self.tab == "run"
+                       else "Всё доделано. Подозрительно")
+        if self.tab == "draft":
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(11, False))
+            p.drawText(QRectF(body.left(), body.bottom() - FOOT - 4, WIDE, FOOT), Qt.AlignCenter,
+                       "Черновик живёт 7 дней или до сохранения")
 
-    def ring(self, p, box, share, busy):
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 34), 4))
-        p.drawEllipse(box.adjusted(2, 2, -2, -2))
-        p.setPen(QPen(QColor(ACCENT if busy else OK), 4, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(box.adjusted(2, 2, -2, -2), 90 * 16, -int(360 * 16 * max(.01, share)))
-        p.setPen(QColor(LIGHT))
-        p.setFont(font(9))
-        p.drawText(box, Qt.AlignCenter, f"{share * 100:.0f}" if busy else "✓")
+    def tabs(self, p, body, now):
+        names = (("run", f"Идёт · {len(self.visible_rows(now))}"),
+                 ("draft", f"Не закончено · {len(self.unfinished())}"))
+        p.setFont(font(12))
+        wides = [p.fontMetrics().horizontalAdvance(n) + 26 for _, n in names]
+        left = body.right() - 16 - sum(wides) - 8
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(QRectF(left, body.top() + 14, sum(wides) + 8, 34), 17, 17)
+        x = left + 4
+        for (key, name), wide in zip(names, wides):
+            cell = QRectF(x, body.top() + 18, wide, 26)
+            if key == self.tab:
+                p.setPen(QPen(QColor(T["line"]), 1))
+                p.setBrush(QColor(T["card"]))
+                p.drawRoundedRect(cell, 13, 13)
+            p.setPen(QColor(T["fg" if key == self.tab else "mu"]))
+            p.drawText(cell, Qt.AlignCenter, name)
+            self.hits.append((cell, key, None))
+            x += wide
+
+    def plate(self, p, box):
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(box, 20, 20)
+
+    def words(self, p, box, right, name, note):
+        left = box.left() + 62
+        wide = right - left - 8
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(13))
+        p.drawText(QRectF(left, box.top() + 12, wide, 19), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(name, Qt.ElideMiddle, int(wide)))
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11, False))
+        p.drawText(QRectF(left, box.top() + 32, wide, 17), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(note, Qt.ElideRight, int(wide)))
+
+    def buttons(self, p, box, key, items):
+        """Общая капсула действий справа. items = (действие, значок, подпись)."""
+        p.setFont(font(12))
+        wides = [(p.fontMetrics().horizontalAdvance(word) + 24) if word else 32
+                 for _, _, word in items]
+        left = box.right() - 10 - sum(wides) - 6
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(left, box.center().y() - 17, sum(wides) + 6, 34), 17, 17)
+        x = left + 3
+        for (action, icon, word), wide in zip(items, wides):
+            cell = QRectF(x, box.center().y() - 14, wide, 28)
+            if word:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["fg"]))
+                p.drawRoundedRect(cell, 14, 14)
+                p.setPen(QColor(T["card"]))
+                p.drawText(cell, Qt.AlignCenter, word)
+            else:
+                glyph(p, icon, cell.center(), QColor(T["fg"]))
+            self.hits.append((cell, action, key))
+            x += wide
+        return left
 
     def row(self, p, box, row, now):
+        self.plate(p, box)
         done = row.state != "run"
-        icon = QRectF(box.left() + 4, box.center().y() - 18, 36, 36)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(OK if row.state == "done" else ACCENT if done else "#322e29"))
-        p.drawRoundedRect(icon, 12, 12)
-        if row.state == "done":
-            p.setPen(QPen(QColor(INK), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            c = icon.center()
-            p.drawLine(c + QPointF(-6, 0), c + QPointF(-2, 5))
-            p.drawLine(c + QPointF(-2, 5), c + QPointF(7, -5))
-        else:
-            draw_icon(p, row.job.icon, icon.center(), 19, QColor(INK if done else LIGHT))
-        left, wide = icon.right() + 11, box.right() - icon.right() - 48
-        p.setPen(QColor(LIGHT))
-        p.setFont(font(12))
-        name = p.fontMetrics().elidedText(row.job.name, Qt.ElideRight, int(wide))
-        p.drawText(QRectF(left, box.top() + 5, wide, 17), Qt.AlignLeft | Qt.AlignVCenter, name)
-        p.setPen(QColor(OK if row.state == "done" else DIM))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(left, box.top() + 22, wide, 15), Qt.AlignLeft | Qt.AlignVCenter,
-                   row.line(now))
-        if not done:
-            track = QRectF(left, box.top() + 42, wide, 5)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 30))
-            p.drawRoundedRect(track, 2.5, 2.5)
-            fill = QRectF(track.left(), track.top(), max(5.0, track.width() * row.shown), 5)
-            p.setBrush(QColor(ACCENT))
-            p.drawRoundedRect(fill, 2.5, 2.5)
-            # блик идёт по кругу за одно и то же время: при росте полоски он не прыгает
-            x = fill.left() - 60 + (now / 1.7 % 1) * (fill.width() + 60)
-            shine = QLinearGradient(x, 0, x + 60, 0)
-            for at, alpha in ((0, 0), (.5, 140), (1, 0)):
-                shine.setColorAt(at, QColor(255, 255, 255, alpha))
-            p.setBrush(shine)
-            p.drawRoundedRect(fill, 2.5, 2.5)
-        cross = QRectF(box.right() - 30, box.center().y() - 13, 26, 26)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 22))
-        p.drawEllipse(cross)
-        p.setPen(QPen(QColor(DIM), 1.8, Qt.SolidLine, Qt.RoundCap))
-        c = cross.center()
-        p.drawLine(c + QPointF(-4, -4), c + QPointF(4, 4))
-        p.drawLine(c + QPointF(-4, 4), c + QPointF(4, -4))
-        key = row.job.key
-        if self.opened:
-            self.hits.append((cross, "stop", key))
-            self.hits.append((box, "open", key))
+        if not done:   # ход заливает саму плашку, по краю заливки тонкая черта
+            clip = QPainterPath()
+            clip.addRoundedRect(box, 20, 20)
+            p.save()
+            p.setClipPath(clip)
+            edge = box.width() * max(.02, row.shown)
+            tone = QColor(T["ac"])
+            tone.setAlpha(46)
+            p.fillRect(QRectF(box.left(), box.top(), edge, box.height()), tone)
+            p.fillRect(QRectF(box.left() + edge - 2, box.top(), 2, box.height()), QColor(T["ac"]))
+            p.restore()
+        p.drawImage(QRectF(box.left() + 7, box.center().y() - 23, 46, 46), art(row.job.icon))
+        items = ([("open", "", "Открыть" if row.state == "done" else "Посмотреть")] if done else [])
+        left = self.buttons(p, box, row.job.key, items + [("stop", "close", "")])
+        self.words(p, box, left, row.job.name, row.line(now))
+        self.hits.append((box, "open", row.job.key))
+
+    def draft_row(self, p, box, draft):
+        self.plate(p, box)
+        p.drawImage(QRectF(box.left() + 7, box.center().y() - 23, 46, 46), art(draft["tool"]))
+        left = self.buttons(p, box, draft["id"], [("resume", "", "Продолжить"),
+                                                  ("forget", "trash", "")])
+        self.words(p, box, left, os.path.basename(draft["path"]),
+                   f"{keep.NAMES[draft['tool']]} · {ago(draft['when'], time.time())}")
+        self.hits.append((box, "resume", draft["id"]))

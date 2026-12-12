@@ -18,15 +18,22 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
 from . import stats
 from . import compress, convert, pdfmaker
-from .converter import Choice, clock, files, natural, weight
+from .converter import files, natural, weight
 from .island import faded
 from .parts import font
-from .press import PressStage, Unit
-from .widgets import T, WINDOW, button, label, window_shape
+from .press import Unit
+from .pressrun import RunStage
+from .widgets import T, WINDOW, label, window_shape
+from .cutoutparts import Choice as Glass, Go, Key, Soft, face, icon
+from .cutoutparts import ICONS
+from .showcase import glass_lens
+from .voiceparts import fill, flat
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ZOOMS = (2, 3, 4, 6, 8, 12)
 TONES = ("ok", "ac", "bad")
+ICONS.setdefault("play", '<path d="M8 5l11 7-11 7z"/>')
+ICONS.setdefault("trash", '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>')
 LONG = 3200  # длинная сторона страницы PDF для лупы, px
 BROWSE = ("PDF, фото, видео, звук (*.pdf " +
           " ".join("*" + e for e in (*pdfmaker.TYPES, ".gif", *convert.VIDEO_TYPES,
@@ -151,6 +158,8 @@ class Loupe(QWidget):
         self.text, self.busy = "", False
         self.since, self.landed = 0.0, -9.0  # когда начали проявлять и когда проявилось
         self.held, self.draft = False, False  # ползунок держат; показан черновик
+        self.split, self.drag = .5, False     # шторка «было / стало»
+        self.scale, self.focus, self.pan = 1.0, QPointF(.5, .5), None  # приближение колёсиком
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
 
@@ -204,23 +213,81 @@ class Loupe(QWidget):
         return self.cache[key]
 
     # --- мышь ---
+    def pull(self, event):
+        frame = self.frame()
+        if frame.width() > 0:
+            self.split = min(max((event.position().x() - frame.left()) / frame.width(), .02), .98)
+            self.update()
+
+    def mousePressEvent(self, event):
+        frame = self.frame()
+        if event.button() == Qt.LeftButton and not self.locked and frame.contains(event.position()):
+            line = frame.left() + frame.width() * self.split
+            if self.scale > 1 and abs(event.position().x() - line) > 26:
+                self.pan = event.position()      # приблизили: тянем картинку
+                self.setCursor(Qt.ClosedHandCursor)
+                return
+            self.drag = True
+            self.pull(event)
+
     def mouseMoveEvent(self, event):
         inside = self.frame().contains(event.position()) and not self.locked
-        self.point = event.position() if inside else None
-        self.setCursor(Qt.CrossCursor if inside else Qt.ArrowCursor)
-        self.update()
+        if self.pan is not None:
+            frame = self.frame()
+            step = event.position() - self.pan
+            self.pan = event.position()
+            self.focus = QPointF(self.focus.x() - step.x() / frame.width() / self.scale,
+                                 self.focus.y() - step.y() / frame.height() / self.scale)
+            self.clamp()
+            self.update()
+            return
+        line = self.frame().left() + self.frame().width() * self.split
+        hand = self.scale > 1 and abs(event.position().x() - line) > 26
+        self.setCursor(Qt.OpenHandCursor if inside and hand else Qt.SplitHCursor if inside
+                       else Qt.ArrowCursor)
+        if self.drag:
+            self.pull(event)
+
+    def mouseReleaseEvent(self, _):
+        self.drag, self.pan = False, None
 
     def leaveEvent(self, _):
-        self.point = None
         self.update()
+
+    def reset_view(self):
+        self.scale, self.focus, self.pan = 1.0, QPointF(.5, .5), None
+        self.update()
+
+    def clamp(self):
+        half = .5 / self.scale
+        self.focus = QPointF(min(max(self.focus.x(), half), 1 - half),
+                             min(max(self.focus.y(), half), 1 - half))
+
+    def window(self, image):
+        """Какой кусок картинки сейчас на экране."""
+        half = .5 / self.scale
+        return QRectF((self.focus.x() - half) * image.width(), (self.focus.y() - half) * image.height(),
+                      image.width() / self.scale, image.height() / self.scale)
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
-        if delta:
-            index = ZOOMS.index(self.zoom) + (1 if delta > 0 else -1)
-            self.zoom = ZOOMS[min(max(index, 0), len(ZOOMS) - 1)]
+        frame = self.frame()
+        if delta and self.before and frame.width() > 0 and not self.busy:
+            u = min(max((event.position().x() - frame.left()) / frame.width(), 0), 1)
+            v = min(max((event.position().y() - frame.top()) / frame.height(), 0), 1)
+            old = self.scale
+            under = QPointF(self.focus.x() - .5 / old + u / old, self.focus.y() - .5 / old + v / old)
+            self.scale = min(max(old * (1.25 if delta > 0 else .8), 1.0), 16.0)
+            if self.scale < 1.04:
+                self.scale = 1.0
+            self.focus = QPointF(under.x() - u / self.scale + .5 / self.scale,
+                                 under.y() - v / self.scale + .5 / self.scale)
+            self.clamp()
             self.update()
         event.accept()
+
+    def mouseDoubleClickEvent(self, _):
+        self.reset_view()
 
     # --- рисунок ---
     def tag(self, p, text, centre):
@@ -266,7 +333,19 @@ class Loupe(QWidget):
         elif grown < 1:
             p.drawImage(frame, self.mosaic(SHARPEN[int(max(grown, 0) * len(SHARPEN))], size))
         else:
-            p.drawImage(frame, self.fitted(1, size))  # сравнение живёт в лупе под курсором
+            if self.scale == 1:
+                p.drawImage(frame, self.fitted(1, size))
+            else:
+                self.zoomed(p, frame, self.after)
+            edge = frame.left() + frame.width() * self.split
+            p.save()
+            p.setClipRect(QRectF(frame.left(), frame.top(), edge - frame.left(), frame.height()),
+                          Qt.IntersectClip)
+            if self.scale == 1:
+                p.drawImage(frame, self.fitted(0, size))
+            else:
+                self.zoomed(p, frame, self.before)
+            p.restore()
         since = now - self.landed - RESOLVE
         if not self.busy and 0 <= since < .45:
             p.fillRect(frame, QColor(255, 255, 255, int(150 * (1 - since / .45))))
@@ -281,10 +360,8 @@ class Loupe(QWidget):
             self.badge(p, "ЧЕРНОВИК · уточняю", corner, T["ac"], T["on"])
         elif now - self.landed < FRESH:
             self.badge(p, "✓ НОВОЕ", corner, T["ok"], "#FFFFFF")
-        else:
-            self.tag(p, "ПОСЛЕ", corner)
-        if self.point is not None and not self.busy and not self.held:  # в лупе не должно быть старого кадра
-            self.paint_lens(p, frame)
+        if not self.busy and not self.held and grown >= 1:
+            self.curtain(p, frame)
 
     def mosaic(self, level, size):
         key = ("mosaic", level, size.width(), size.height())
@@ -357,45 +434,34 @@ class Loupe(QWidget):
         turn = int(-time.monotonic() * 360 % 360)
         p.drawArc(QRectF(centre.x() - 7, centre.y() - 7, 14, 14), turn * 16, 250 * 16)
 
-    def paint_lens(self, p, frame):
-        radius = min(118.0, self.width() * .27, self.height() * .3)
-        centre = self.point
-        circle = QPainterPath()
-        circle.addEllipse(centre, radius, radius)
-        fx = (centre.x() - frame.left()) / frame.width()
-        fy = (centre.y() - frame.top()) / frame.height()
-        target = QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius)
-        p.save()
-        p.setClipPath(circle)
-        p.fillRect(target, QColor(T["soft"]))
-        for half, image in enumerate((self.before, self.after)):
-            wide = 2 * radius / (frame.width() * self.zoom) * image.width()
-            high = 2 * radius / (frame.height() * self.zoom) * image.height()
-            source = QRectF(fx * image.width() - wide / 2, fy * image.height() - high / 2,
-                            wide, high)
-            p.save()
-            p.setClipRect(QRectF(target.left() + half * radius, target.top(), radius,
-                                 2 * radius), Qt.IntersectClip)
-            # крупнее двух экранных точек на пиксель: показываем пиксели как есть
-            p.setRenderHint(QPainter.SmoothPixmapTransform, 2 * radius / max(wide, 1) < 2)
-            p.drawImage(target, image, source)
-            p.restore()
-        p.restore()
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["ac"]), 3))
-        p.drawEllipse(centre, radius, radius)
-        p.setPen(QPen(QColor(T["ac"]), 1.5))
-        p.drawLine(centre - QPointF(0, radius), centre + QPointF(0, radius))
-        self.tag(p, "ДО", centre + QPointF(-34, radius - 22))
-        self.tag(p, "ПОСЛЕ", centre + QPointF(38, radius - 22))
-        self.tag(p, f"×{self.zoom}", centre - QPointF(0, radius))
+    def zoomed(self, p, frame, image):
+        source = self.window(image)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, frame.width() / max(source.width(), 1) < 2)
+        p.drawImage(frame, image, source)
+
+    def curtain(self, p, frame):
+        x = frame.left() + frame.width() * self.split
+        p.setPen(QPen(QColor("#FFFFFF"), 2))
+        p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
+        mid = QPointF(x, frame.center().y())
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(mid, 22, 22)
+        icon(p, "handle", QRectF(mid.x() - 11, mid.y() - 11, 22, 22), "#FFFFFF")
+        self.tag(p, "БЫЛО", QPointF(frame.left() + 34, frame.top() + 20))
+        if not (self.draft or self.held):
+            self.tag(p, "СТАЛО", QPointF(frame.right() - 34, frame.top() + 20))
+        if self.scale > 1:
+            self.tag(p, f"×{self.scale:.1f}".replace(".0", "") + " · двойной щелчок — сброс",
+                     QPointF(frame.center().x(), frame.bottom() - 18))
 
 
 class Capsule(QWidget):
-    """Ползунок-капсула из загрузчика: чем правее налито, тем чётче и тяжелее."""
+    """Ползунок «Стекло»: на минимуме линза лежит в самом краю, заливка уходит под неё."""
     moved = Signal(float)
     released = Signal()
-    HIGH = 68
+    HIGH = 38
+    LENS = 54
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -403,17 +469,7 @@ class Capsule(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Вес и качество")
         self.setFixedHeight(self.HIGH)
-        self.k, self.level, self.speed, self.wake, self.keyed = .5, 0.0, 0.0, 0.0, False
-        self.held = False
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.step)
-
-    def showEvent(self, _):
-        self.timer.start(33)
-
-    def hideEvent(self, _):
-        self.timer.stop()
-        self.held = False
+        self.k, self.keyed, self.held = .5, False, False
 
     def set(self, k):
         self.k = min(max(k, 0.0), 1.0)
@@ -424,15 +480,14 @@ class Capsule(QWidget):
             self.set(k)
             self.moved.emit(self.k)
 
-    def step(self):
-        goal = .12 + .86 * self.k
-        self.speed = (self.speed + (goal - self.level) * .18) * .66
-        self.level += self.speed
-        self.wake = max(self.wake * .9, min(1.0, abs(self.speed) * 22))
-        self.update()
+    def centre(self):
+        return 3 + self.LENS / 2 + self.k * (self.width() - self.LENS - 6)
 
     def at(self, x):
-        self.move_to((x / max(self.width(), 1) - .12) / .86)
+        self.move_to((x - 3 - self.LENS / 2) / max(self.width() - self.LENS - 6, 1))
+
+    def hideEvent(self, _):
+        self.held = False
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -467,40 +522,68 @@ class Capsule(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        w, h = self.width(), self.HIGH
-        shape = QPainterPath()
-        shape.addRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
-        p.fillPath(shape, QColor(T["bg"]))
-        t, edge, swell = time.monotonic(), w * self.level, 4.5 + self.wake * 5
+        if not self.isEnabled():
+            p.setOpacity(.42)
+        rect = QRectF(self.rect())
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        x = self.centre()
+        p.setBrush(QColor(T["ac"]))
+        if self.k > .03:  # на минимуме заливка целиком под линзой
+            p.drawRoundedRect(QRectF(3 + 14, rect.center().y() - 2, x - 17, 4), 2, 2)
+        lens = QRectF(x - self.LENS / 2, 3, self.LENS, rect.height() - 6)
+        glass_lens(p, lens, lens.height() / 2)
+        p.setFont(face(13, 700))
+        p.setPen(QColor(T["ac"] if self.hasFocus() and self.keyed else T["fg"]))
+        p.drawText(lens, Qt.AlignCenter, str(round(self.k * 100)))
 
-        def wave(shift, lead):
-            path = QPainterPath(QPointF(-2, -2))
-            for y in range(-2, h + 5, 4):
-                path.lineTo(edge + lead + math.sin(y * .13 + t * 3 + shift) * swell, y)
-            path.lineTo(-2, h + 4)
-            path.closeSubpath()
-            return path
 
-        def words(ink=None):
-            p.setFont(font(13))
-            p.setPen(QColor(ink or T["mu"]))
-            box = QRectF(24, 0, w - 48, h)
-            p.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, "Легче")
-            p.drawText(box, Qt.AlignRight | Qt.AlignVCenter, "Чётче")
+class Mode(Glass):
+    """«Обычное / Жёстче / Картинками»; третье есть, только когда в списке одни PDF."""
 
-        p.save()
-        p.setClipPath(shape)
-        words()
-        p.fillPath(wave(2.1, 6), faded("ac", .43))
-        front = wave(0.0, 0)
-        p.fillPath(front, QColor(T["ac"]))
-        p.setClipPath(front, Qt.IntersectClip)
-        words(T["on"])
-        p.restore()
-        if self.hasFocus() and self.keyed:
-            p.setPen(QPen(QColor(T["fg"]), 1.4))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(shape)
+    def __init__(self, options, current):
+        super().__init__(options, current, 92, 92 * 3 + 8)
+        self.three = True
+
+    def allow(self, three):
+        self.three = three
+        self.buttons[2].setVisible(three)
+        self.edge_ = 4
+        self.setFixedWidth(self.cell * (3 if three else 2) + 8)
+        self.layout().setContentsMargins(4, 0, 4, 0)
+        self.update()
+
+    def paintEvent(self, event):
+        if self.three:
+            return super().paintEvent(event)
+        glyphs, words = self.glyphs, self.words
+        self.glyphs, self.words = glyphs[:2], words[:2]
+        try:
+            super().paintEvent(event)
+        finally:
+            self.glyphs, self.words = glyphs, words
+
+
+class Dock(QWidget):
+    """Три значка на общей подложке: файлы, куда класть, убрать."""
+
+    def __init__(self, parent, *keys):
+        super().__init__(parent)
+        self.setFixedSize(4 + 48 * len(keys), 52)
+        self.keys = []
+        for i, (glyph, tip, slot) in enumerate(keys):
+            key = Key(glyph, tip, self, (44, 44), 19)
+            key.move(4 + i * 48, 4)
+            key.clicked.connect(lambda _=False, slot=slot: slot())
+            self.keys.append(key)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill())
+        p.drawRoundedRect(QRectF(self.rect()), 26, 26)
 
 
 class Badge(QWidget):
@@ -627,19 +710,24 @@ class Compressor(QWidget):
 
     def build(self):
         self.loupe = Loupe(self)
-        self.pages = [button(t, "soft", lambda d=d: self.turn(d))
-                      for t, d in (("‹", -1), ("›", 1))]
+        self.pages = [Key(g, t, self, (38, 34)) for g, t in (("left", "Страница назад"),
+                                                             ("right", "Страница вперёд"))]
+        for key, d in zip(self.pages, (-1, 1)):
+            key.clicked.connect(lambda _=False, d=d: self.turn(d))
         self.page_text = label("", "muted")
         self.page_text.setAlignment(Qt.AlignCenter)
         self.scrub = Scrub(self)
         self.scrub.moved.connect(self.move_spot)
-        self.plays = [button(t, "soft", lambda i=i: self.play(i))
-                      for i, t in enumerate(("▶ До", "▶ После"))]
+        self.plays = [Soft("play", t, self) for t in ("До", "После")]
+        for i, item in enumerate(self.plays):
+            item.clicked.connect(lambda _=False, i=i: self.play(i))
         for item in (*self.pages, self.page_text, *self.plays):
             item.setParent(self)
 
-        self.prev_btn = button("‹", "corner", lambda: self.select(self.index - 1))
-        self.next_btn = button("›", "corner", lambda: self.select(self.index + 1))
+        self.prev_btn = Key("left", "Прошлый файл", self, (34, 34))
+        self.prev_btn.clicked.connect(lambda _=False: self.select(self.index - 1))
+        self.next_btn = Key("right", "Следующий файл", self, (34, 34))
+        self.next_btn.clicked.connect(lambda _=False: self.select(self.index + 1))
         self.name = label("", "name")
         self.note = label("", "muted")
         self.about = label("", "muted")
@@ -655,8 +743,9 @@ class Compressor(QWidget):
         self.capsule = Capsule(self)
         self.capsule.moved.connect(self.slid)
         self.capsule.released.connect(self.draw)
-        self.mode = Choice((("soft", "Обычное"), ("hard", "Жёстче"), ("flat", "Картинками")),
-                           "hard" if self.settings.get("comp_hard") else "soft", 90, 28, True)
+        self.mode = Mode((("soft", "soft", "Обычное"), ("hard", "edge", "Жёстче"),
+                          ("flat", "image", "Картинками")),
+                         "hard" if self.settings.get("comp_hard") else "soft")
         self.mode.changed.connect(self.pick_mode)
         self.mode.setToolTip("«Жёстче» жмёт сильнее: качество заметно ниже, "
                              "а служебные данные из копии убираются")
@@ -665,19 +754,21 @@ class Compressor(QWidget):
         self.fit_mode()
         self.warn = label("", "muted")
         self.warn.setWordWrap(True)
-        self.dest = Choice((("near", "Рядом с файлом"), ("own", "Своя папка…")),
+        self.dest = Glass((("near", "folder", "Рядом"), ("own", "folder", "Своя")),
                            "own" if self.settings.get("comp_dest") == "own"
-                           and self.settings.get("comp_folder") else "near", 140, 30, True)
+                           and self.settings.get("comp_folder") else "near", 104, 104 * 2 + 8)
         self.dest.changed.connect(self.pick_destination)
-        self.add_btn = button("+ Файлы", "main", self.browse)
-        self.drop_btn = button("Убрать", "main", self.remove)
-        self.go = button("Сжать", "go", self.start)
+        self.dock = Dock(self, ("plus", "Добавить файлы", self.browse),
+                         ("trash", "Убрать из списка", self.remove))
+        self.add_btn, self.drop_btn = self.dock.keys
+        self.go = Go()
+        self.go.clicked.connect(lambda _=False: self.start())
         for item in (self.prev_btn, self.next_btn, self.name, self.note, self.about, self.unit,
-                     self.mode, self.warn, self.dest, self.add_btn, self.drop_btn, self.go):
+                     self.mode, self.warn, self.dest, self.dock, self.go):
             item.setParent(self)
         for item in (self.name, self.note, self.about, self.warn):
             item.setAlignment(Qt.AlignCenter)
-        self.report = PressStage(self)
+        self.report = RunStage(self)
         self.report.on_open = self.open_unit
         self.cancel_btn = self.report.cancel_btn
         self.cancel_btn.clicked.connect(self.cancel)
@@ -704,39 +795,41 @@ class Compressor(QWidget):
         foot = 42 if paged or kind in ("vid", "aud") else 0
         self.loupe.setGeometry(left.adjusted(0, 0, 0, -foot))
         y, mid = left.bottom() - 33, left.center().x()
-        self.pages[0].setGeometry(mid - 92, y, 38, 32)
+        self.pages[0].move(mid - 92, y)
         self.page_text.setGeometry(mid - 52, y, 104, 32)
-        self.pages[1].setGeometry(mid + 54, y, 38, 32)
+        self.pages[1].move(mid + 54, y)
         play = 178 if kind == "aud" and self.player.available() else 0
         self.scrub.setGeometry(left.left() + 8, y, left.width() - 16 - play, 32)
-        self.plays[0].setGeometry(left.right() - 172, y, 76, 32)
-        self.plays[1].setGeometry(left.right() - 90, y, 90, 32)
+        self.plays[0].setGeometry(left.right() - 190, y - 4, 88, 40)
+        self.plays[1].setGeometry(left.right() - 96, y - 4, 96, 40)
 
         x, w = panel.left() + 20, panel.width() - 40
         top = panel.top() + 14
-        self.prev_btn.setGeometry(panel.left() + 8, top + 4, 34, 34)
-        self.next_btn.setGeometry(panel.right() - 41, top + 4, 34, 34)
-        self.name.setGeometry(x + 26, top, w - 52, 22)
-        self.note.setGeometry(x + 26, top + 22, w - 52, 18)
-        go_y = panel.bottom() + 1 - 20 - 44
-        self.go.setGeometry(x, go_y, w, 44)
-        self.dest.set_cell(min(150, w // 2))
-        self.dest.move(x + (w - self.dest.width()) // 2, go_y - 42)
-        adds = self.add_btn.sizeHint().width()
-        drops = self.drop_btn.sizeHint().width()
-        start = x + (w - adds - drops - 8) // 2
-        self.add_btn.setGeometry(start, go_y - 76, adds, 28)
-        self.drop_btn.setGeometry(start + adds + 8, go_y - 76, drops, 28)
-        room_top, room_bottom = top + 48, go_y - 82
-        block = 74 + 4 + 28 + 18 + 10 + 68 + 6 + 28 + 6 + 32
+        self.prev_btn.move(panel.left() + 12, top + 4)
+        self.next_btn.move(panel.right() - 46, top + 4)
+        self.name.setGeometry(x + 30, top, w - 60, 22)
+        self.note.setGeometry(x + 30, top + 22, w - 60, 18)
+        go_y = panel.bottom() - 13 - 52
+        self.dock.move(x, go_y)
+        self.go.setGeometry(x + self.dock.width() + 8, go_y, w - self.dock.width() - 8, 52)
+        # сверху вниз: число, потом три подписанные группы, каждая по центру своей ширины
+        block = 74 + 4 + 28 + 18 + 22 + (18 + 38) + 16 + (18 + 38) + 16 + (18 + 38) + 36
+        room_top, room_bottom = top + 48, go_y - 12
         y = room_top + max((room_bottom - room_top - block) // 2, 0)
         self.field_y = y
         self.place_weight()
         self.badge.setGeometry(x, y + 76, w, 28)
         self.about.setGeometry(x, y + 105, w, 18)
-        self.capsule.setGeometry(x, y + 130, w, Capsule.HIGH)
-        self.mode.move(x + (w - self.mode.width()) // 2, y + 204)
-        self.warn.setGeometry(x, y + 236, w, 32)
+        y += 146
+        self.heads = []
+        for title, item in (("КАЧЕСТВО", self.capsule), ("СЖАТИЕ", self.mode), ("КУДА КЛАСТЬ", self.dest)):
+            self.heads.append((y, title))
+            if item is self.capsule:
+                item.setGeometry(x, y + 20, w, Capsule.HIGH)
+            else:
+                item.move(x + (w - item.width()) // 2, y + 20)
+            y += 18 + 38 + 16
+        self.warn.setGeometry(x, y + 2, w, 32)
         self.update()
 
     def place_weight(self):
@@ -755,9 +848,12 @@ class Compressor(QWidget):
         p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
                    QColor(T["bg"]))
         if self.state == "setup":
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(QRectF(self.panel()), 28, 28)
+            flat(p, QRectF(self.panel()).adjusted(.5, .5, -.5, -.5), 26)
+            if self.entries:
+                p.setFont(face(10, 800))
+                p.setPen(QColor(T["mu"]))
+                for y, title in getattr(self, "heads", ()):
+                    p.drawText(QRectF(self.panel().left() + 20, y, 200, 16), Qt.AlignLeft | Qt.AlignVCenter, title)
 
     def recolor(self):
         self.weight.setStyleSheet(
@@ -828,8 +924,7 @@ class Compressor(QWidget):
         """«Картинками» есть только когда в списке одни PDF."""
         entries = getattr(self, "entries", [])
         paged = bool(entries) and all(compress.kind_of(e.path) == "pdf" for e in entries)
-        self.mode.buttons[2].setVisible(paged)
-        self.mode.setFixedWidth(self.mode.cell * (3 if paged else 2))
+        self.mode.allow(paged)
         if not paged and self.mode.key() == "flat":
             self.mode.blockSignals(True)
             self.mode.select("hard")
@@ -903,6 +998,7 @@ class Compressor(QWidget):
         entry = self.entry()
         self.player.stop()
         self.sound = ()
+        self.loupe.reset_view()
         self.loupe.show_pair(None, None)
         self.loupe.say(entry.error or "Читаю файл и прикидываю вес…")
         self.loupe.set_busy(not entry.error)
@@ -987,8 +1083,8 @@ class Compressor(QWidget):
         self.warn.setStyleSheet(f"color: {T['bad' if entry.error else 'mu']}; font-size: 12px;")
         self.go.setEnabled(bool(sources) and not busy and self.state == "setup")
         if self.state == "setup":
-            self.go.setText("Читаю…" if busy else "Сжать" if len(sources) < 2
-                            else f"Сжать {files(len(sources))}")
+            self.go.set_state("ready", "Читаю…" if busy else "Сжать" if len(sources) < 2
+                              else f"Сжать ({len(sources)})")
         paged = ready and entry.source.kind == "pdf" and entry.source.pages > 1
         for item in (*self.pages, self.page_text):
             item.setVisible(paged and self.state == "setup")

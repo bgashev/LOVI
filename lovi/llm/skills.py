@@ -5,8 +5,9 @@ say(доля, подпись) двигает плашку в разговоре.
 import os
 import re
 import tempfile
+import time
 
-from . import qrwords
+from . import actions, qrwords
 from .. import compress as press
 from .. import convert, pdfmaker, toolwork
 
@@ -18,22 +19,23 @@ ANY = None
 URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 
 # Всё, что есть в программе: по этому модель помогает выбрать инструмент
-ABOUT = """Ты оператор LOVI Studio. Инструменты и когда какой брать:
-Загрузчик — скачать по ссылке видео, звук, фото, субтитры (YouTube, Instagram, TikTok, Telegram и другие), плейлисты, нужный кусок.
-Конвертер — сменить формат картинки, видео, звука; картинки в PDF. Компрессор — уменьшить вес фото, видео, звука, PDF.
-Видеоредактор — монтаж из нескольких кусков. Быстрая обрезка — отрезать начало или конец без монтажа. Запись экрана.
-Обрезать звук. Удалить голос — минусовка и вокал. Анализ звука — темп, тональность, аккорды, MIDI. Ноты для фортепиано в PDF (piano_notes). Метроном. Тюнер. Диктовка везде — голос в любое поле.
-Фоторедактор — кадр, цвет, зерно, фильтры, стереть объект. Удалить фон. Увеличить изображение (×2, ×4, ×8). Растр в вектор (SVG, PDF). QR-код.
-LOVI PDF — читать и править. Разделить PDF. Соединить PDF. Порядок страниц.
-LOVI Drop — передать файлы на соседний компьютер или телефон. LOVI Архив. LOVI Торрент. LOVI TouchPad — телефон как мышь. LOVI Камера — телефон как вебка и микрофон. LOVI Память — что занимает диск.
-Просмотрщики: LOVI Фото, LOVI Плеер, LOVI CDR.
-Нотный редактор ещё не готов.
+ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
+СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
+ВИДЕО: Видеоредактор — полный монтаж в окне. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
+ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
+ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
+PDF: LOVI PDF — читать и править; из чата read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
+ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
+ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
+LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
 
-Правила:
-1. Помогай только с LOVI Studio и с файлами или ссылками человека. На посторонние просьбы (общие вопросы, новости, рецепты, сочинения, код) вежливо откажи одной фразой и предложи, что можешь сделать инструментами.
-2. Спрашивают, чем что-то сделать: назови инструмент и в двух-трёх шагах объясни, как.
-3. Задача из нескольких действий: вызови инструменты по порядку, результат одного идёт в следующий.
-4. Не выдумывай функций и не говори, что сделал, если инструмент не вызывал. Не хватает файла или настройки — спроси."""
+ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
+
+ПРАВИЛА:
+1. Спрашивают, чем что-то сделать: назови инструмент и в двух-трёх шагах объясни, как.
+2. Не выдумывай функций и не говори, что сделал, если инструмент не вызывал.
+3. Не хватает файла или настройки — спроси."""
 
 IN_CHAT = ("Прямо из чата ты можешь вызывать инструменты. Когда человек просит что-то сделать "
            "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать.")
@@ -154,6 +156,10 @@ def convert_files(files, args, say, cancelled, ctx):
     fmt = {"JPEG": "JPG", "TIF": "TIFF"}.get(fmt, fmt)
 
     def check(path):
+        if path.lower().endswith(".pdf"):
+            if fmt not in ("JPG", "PNG"):
+                raise toolwork.Failed("PDF переделаю в картинки: JPG или PNG")
+            return "pdf"
         kind = convert.kind_of(path)
         allowed = [name for name, _ in convert.FORMATS.get(kind, ())]
         if fmt not in allowed:
@@ -178,6 +184,11 @@ def convert_files(files, args, say, cancelled, ctx):
         return {name: value for name, value in found.items() if value}
 
     kinds = [check(path) for path in files]
+    if "pdf" in kinds:
+        if set(kinds) != {"pdf"}:
+            raise toolwork.Failed("PDF переделываю отдельно от других файлов")
+        return _each(files, say, lambda path, part: actions.pdf_pictures(
+            path, fmt, ctx["folder"], part, cancelled))
     if fmt == "PDF":  # все картинки в один документ
         job = convert.Job(list(files), kinds[0], fmt, ctx["folder"], toolwork._stem(files[0]),
                           options(kinds[0]))
@@ -412,6 +423,8 @@ def make_qr(files, args, say, cancelled, ctx):
         raise toolwork.Failed("не вижу, что положить в QR-код")
     style = args.get("style")
     look = {key: args[key] for key in qrwords.OPTION if args.get(key)}
+    if look.get("logo") is True and ctx.get("images"):
+        look["logo"] = ctx["images"][0]   # приложенная картинка встаёт в центр
     if look.get("logo") is True:
         raise toolwork.Failed("для логотипа приложи картинку к просьбе")
     made = []
@@ -434,12 +447,21 @@ def make_qr(files, args, say, cancelled, ctx):
             if not picture.save(str(target)):
                 raise toolwork.Failed("не смог сохранить картинку")
             made.append(str(target))
+            for ext in ("svg", "pdf"):
+                extra = str(convert.free_path(ctx["folder"], name, ext))
+                qrstyle.render(text, style or "strict", look=look, out=extra)
+                made.append(extra)
             continue
         code = segno.make(text, error="m", micro=False)
-        for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10})):
+        for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10}), ("pdf", {"scale": 10})):
             target = convert.free_path(ctx["folder"], name, ext)
             code.save(target, border=4, **extra)
             made.append(target)
+    if len(items) == 1:   # один код — показываем его карточкой
+        from . import qrstyle
+        ink = str(args.get("color") or "")
+        good = not ink or qrstyle.readable(ink).name().lower() == ink.lower()
+        ctx["qr"] = {**{os.path.splitext(p)[1][1:]: str(p) for p in made}, "good": good}
     return made
 
 
@@ -496,7 +518,11 @@ def download(files, args, say, cancelled, ctx):
             job.stop()
         say(state.get("progress") or 0.0, state.get("state") or "Качаю")
 
-    job = engine.Job(url, quality, settings, update, playlist=playlist, cut=args.get("cut"))
+    cut = args.get("cut")
+    start, end = float(args.get("start") or 0), float(args.get("end") or 0)
+    if not cut and end > start >= 0:
+        cut = [int(start), int(end)]
+    job = engine.Job(url, quality, settings, update, playlist=playlist, cut=cut)
     try:
         made = [str(path) for path in job.run()]
     except engine.Cancelled:
@@ -627,7 +653,8 @@ def _adjust_args(text):
     return args
 
 
-def photo_adjust(files, args, say, cancelled, ctx):
+def look_from_args(args):
+    """Настройки фоторедактора из слов чата (для навыка и для плашки «Проявка»)."""
     from .. import photo
     full = photo.neutral()
     for key in ("te", "ex", "co", "sa", "sh", "hi", "vg", "sp", "g"):
@@ -641,6 +668,12 @@ def photo_adjust(files, args, say, cancelled, ctx):
         for src, key in (("band_hue", "hh"), ("band_sat", "hs"), ("band_light", "hl")):
             if args.get(src) is not None:
                 full[f"{key}{band}"] = int(max(-100, min(100, float(args[src]))))
+    return full
+
+
+def photo_adjust(files, args, say, cancelled, ctx):
+    from .. import photo
+    full = look_from_args(args)
     if not photo.colored(full):
         raise toolwork.Failed("не понял, что поправить: скажи, например, «теплее и ярче»")
     return _each(files, say, lambda path, part: (
@@ -682,6 +715,14 @@ def disk_usage(files, args, say, cancelled, ctx):
         "kinds": kinds[:6], "denied": result.denied, "seconds": result.seconds,
         "folders": [(c.path, c.size) for c in result.root.children if c.folder][:4],
         "big": [(n.path, n.size) for n in result.top()[:4]]}
+    if args.get("find") == "dupes":
+        groups = disk.duplicates(result.root, lambda v: say(.5 + v * .5, "Ищу одинаковые файлы"),
+                                 cancelled)
+        if cancelled():
+            raise toolwork.Cancelled()
+        ctx["disk"]["dupes"] = [(g[0].size, [n.path for n in g]) for g in groups[:30]]
+        if "notes" in ctx:
+            ctx["notes"].append(f"Групп одинаковых файлов: {len(groups)}." )
     if "notes" in ctx:   # коротко для самой модели: чтобы могла отвечать на вопросы по цифрам
         top = ", ".join(f"{name} {disk.human(size)}" for name, _, size, _ in kinds[:3])
         ctx["notes"].append(f"{path}: занято {disk.human(result.root.size)}, "
@@ -699,7 +740,8 @@ PLACES = {
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
-    "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном",
+    "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
+    "screentext": "Текст с экрана",
 }
 
 
@@ -721,16 +763,28 @@ SKILLS = {skill.key: skill for skill in (
           "насколько она выше или ниже; можно задать инструмент и эталон A4",
           {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
            "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
+    Skill("screen_text", "Читаю с экрана", ANY, None,
+          "Дать человеку обвести кусок экрана и прочитать на нём текст и QR-код (что в нём зашито)",
+          {}, need_files=False),
+    Skill("timer", "Ставлю таймер", ANY, None,
+          "Таймер компьютера: выключить, усыпить или перезагрузить через N минут, ко времени или после "
+          "задачи в LOVI, либо не давать компьютеру спать",
+          {"act": _text("что сделать", "off", "sleep", "restart", "awake"),
+           "minutes": _number("через сколько минут (для «awake»: на сколько, 0 — пока не выключат)"),
+           "at": _text("вместо минут: ко времени, ЧЧ:ММ"),
+           "after": {"type": "boolean", "description": "после того как закончится задача в LOVI"}},
+          need_files=False),
     Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
           "Определить темп приложенной песни и сразу включить метроном в этот темп"),
     Skill("record_screen", "Записываю экран", ANY, None,
           "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
-          {"what": _text("что снимать", "screen", "area"),
+          {"what": _text("что снимать", "screen", "area", "window"),
            "sound": _text("звук", "system", "mic", "both", "none"),
            "wait": _number("секунд до начала")}, need_files=False),
     Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
           "Посмотреть, что занимает место на диске или в папке (по видам файлов и самое тяжёлое)",
-          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке")},
+          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке"),
+           "find": _text("dupes — найти одинаковые файлы", "dupes")},
           need_files=False),
     Skill("remove_voice", "Удаляю голос", AUDIO + VIDEO, remove_voice,
           "Разделить песню на минусовку и вокал (убрать голос или музыку)",
@@ -744,8 +798,9 @@ SKILLS = {skill.key: skill for skill in (
           {"factor": _number("2, 4 или 8"),
            "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
                           "hat", "swin")}),
-    Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO, convert_files,
-          "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…)",
+    Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO + PDF, convert_files,
+          "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…); "
+          "листы PDF в картинки JPG или PNG",
           {"format": _text("нужный формат")}, many=True),
     Skill("compress", "Сжимаю", PHOTO + VIDEO + AUDIO + PDF, compress, "Уменьшить вес файла",
           {"strength": _text("насколько", "light", "medium", "strong"),
@@ -761,7 +816,7 @@ SKILLS = {skill.key: skill for skill in (
     Skill("pdf_pages", "Меняю страницы", PDF, pdf_pages, "Удалить или переставить страницы PDF",
           {"delete": _text("какие убрать, например 2, 4-6"), "order": _text("новый порядок: 3,1,2"),
            "reverse": {"type": "boolean"}}),
-    Skill("to_phone", "Мост с телефоном", ANY, to_phone,
+    Skill("to_phone", "LOVI Drop", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
     Skill("fill_photo", "Открываю заливку", PHOTO, None,
           "Открыть Фоторедактор в режиме заливки: человек сам выделяет область лассо, рамкой или кистью "
@@ -794,7 +849,56 @@ SKILLS = {skill.key: skill for skill in (
           {"url": _text("ссылка"), "what": _text("что", "video", "audio", "photos", "cover", "subs"),
            "pick": _text("для плейлиста или канала: all, first:5, 1-3,7"),
            "lang": _text("язык субтитров: ru, en, kk"),
-           "height": _number("качество видео, например 1080")}, need_files=False),
+           "height": _number("качество видео, например 1080"),
+           "start": _number("скачать кусок: начало, секунды"),
+           "end": _number("скачать кусок: конец, секунды")}, need_files=False),
+    Skill("draw", "Рисую", ANY, actions.draw,
+          "Нарисовать картинку по описанию (FLUX.2 klein на этом компьютере)",
+          {"prompt": _text("что нарисовать: подробное описание ПО-АНГЛИЙСКИ"),
+           "shape": _text("формат кадра", *actions.SHAPES)}, need_files=False),
+    Skill("video_edit", "Обрабатываю видео", VIDEO, actions.video_edit,
+          "Простой монтаж: склеить видео по порядку (join), повернуть (rotate), сделать вертикальным "
+          "9:16 (vertical) или квадратным (square), убрать звук (mute)",
+          {"op": _text("что сделать", *actions.VIDEO_OPS),
+           "degrees": _number("для rotate: 90, 180 или 270")}, many=True),
+    Skill("pdf_stamp", "Пишу на странице", PDF, actions.pdf_stamp,
+          "Поставить на страницу PDF надпись текстом или картинку-подпись (приложенную)",
+          {"text": _text("что написать"), "corner": _text("где", *actions.CORNERS),
+           "pages": _text("last, first, all или номера 1-3,5"),
+           "size": _number("размер букв в пунктах"), "color": _text("цвет #rrggbb"),
+           "image": {"type": "boolean", "description": "поставить приложенную картинку-подпись"}}),
+    Skill("read_aloud", "Озвучиваю", (".pdf", ".txt", ".md"), actions.read_aloud,
+          "Прочитать вслух PDF или текстовый файл: получается MP3 системным голосом"),
+    Skill("play_music", "Включаю музыку", AUDIO, None,
+          "Плеер прямо в чате: приложенные треки или папка с музыкой",
+          {"where": _text("папка, если треки не приложены", "music", "downloads", "desktop")}, need_files=False),
+    Skill("torrent_status", "Смотрю загрузки", ANY, None,
+          "LOVI Торрент плашкой в чате: что качается, добавить по magnet или .torrent с выбором "
+          "файлов, файлы раздачи, лимит скорости, убрать или удалить, создать .torrent",
+          {"panel": _text("какой раздел открыть", "add", "files", "speed", "remove"),
+           "source": _text("magnet-ссылка из слов человека")}, need_files=False),
+    Skill("card_control", "Управляю", ANY, None,
+          "Управлять тем, что уже идёт: пауза и треки плеера, стоп записи экрана, пауза торрента",
+          {"card": _text("чем управлять", "player", "record", "torrent"),
+           "action": _text("что сделать", "pause", "resume", "stop", "next", "prev")}, need_files=False),
+    Skill("trim_card", "Открываю обрезку", AUDIO + VIDEO, None,
+          "Плашка обрезки, когда куски видео или звука не названы по времени: человек выберет ручками"),
+    Skill("track_card", "Слушаю трек", AUDIO + VIDEO, None,
+          "Паспорт трека плашкой: темп, тональность, аккорды, метроном"),
+    Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
+          "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
+    Skill("app_settings", "Меняю настройки", ANY, None,
+          "Настройки LOVI Studio: тема, значок в трее, открыть или сменить папку загрузок",
+          {"theme": _text("тема", "light", "dark", "system"), "tray": _text("трей", "on", "off"),
+           "folder": _text("папка загрузок", "open", "change")}, need_files=False),
+    Skill("photo_show", "Открываю фото", PHOTO, None,
+          "LOVI Фото: слайд-шоу приложенных фото или сравнить два фото (до и после)",
+          {"action": _text("что сделать", "open", "slideshow", "compare")}, need_files=False),
+    Skill("dictation", "Диктовка везде", ANY, None,
+          "Диктовка везде: открыть её настройки, включить, выключить или сменить горячую клавишу",
+          {"action": _text("что сделать", "open", "on", "off"),
+           "key": _text("клавиша", "ctrl_space", "ctrl_alt_space", "f9", "right_ctrl")},
+          need_files=False),
     Skill("pack", "Упаковываю", ANY, pack, "Запаковать файлы в архив",
           {"format": _text("формат", "zip", "7z"), "password": _text("пароль")}, many=True),
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
@@ -833,19 +937,106 @@ def _checked(skill, result, last):
 
 # после этих шагов исходный файл больше не нужен: есть его новая версия
 REPLACES = ("compress", "trim", "sound", "upscale", "remove_background", "erase_object",
-            "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join")
+            "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join", "pdf_stamp",
+            "video_edit")
 LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна песня, а не минусовка
 SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
 
 
+MAX_STEPS = 6
+PDF_OUT = ("pdf_stamp", "pdf_join", "pdf_split", "pdf_pages", "pdf_rotate", "piano_notes")
+
+
+def _gives(key, args):
+    """Какие расширения может отдать шаг; None — неизвестно, считаем, что что угодно."""
+    if key == "download":
+        what = args.get("what", "video")
+        return {"audio": AUDIO, "photos": PHOTO, "cover": PHOTO}.get(what, VIDEO if what == "video" else None)
+    if key in ("convert", "sound") and args.get("format"):
+        return ("." + str(args["format"]).lower().lstrip("."),)
+    if key == "vectorize":
+        return (".svg", ".pdf")
+    if key == "read_aloud":
+        return (".mp3",)
+    if key == "draw":
+        return (".png",)
+    if key == "video_edit":
+        return (".mp4",)
+    if key == "cdr_export":
+        return (".pdf",)
+    if key in PDF_OUT:
+        return (".pdf", ".mid") if key == "piano_notes" else (".pdf",)
+    if key == "remove_voice":
+        return AUDIO
+    return None
+
+
+def tidy(steps, files=()):
+    """Привести цепочку в порядок до запуска: убрать повторы и лишнее, поставить скачивание первым,
+    упаковку последней, проверить, что у каждого шага будет что-то на входе.
+
+    Возвращает (шаги, пояснения): пояснения человеку, что поправлено или почему шаг убран."""
+    notes, out = [], []
+    for key, args in steps:
+        if out and out[-1] == (key, args):          # два раза подряд одно и то же
+            continue
+        out.append((key, args))
+    first = [s for s in out if s[0] == "download"][:1]    # скачивание всегда первое, и одно на цепочку
+    if first and out[0] is not first[0]:
+        notes.append("Скачивание поставил первым: без файла остальное не начать.")
+    last = [s for s in out if s[0] == "pack"][:1]
+    rest = [s for s in out if s[0] not in ("download", "pack")]
+    ordered = first + rest + last
+    if last and out[-1] is not last[0]:
+        notes.append("Упаковку поставил в конец: упаковывать надо готовое.")
+    have = tuple(files)
+    made, kept = None, []         # made: что, возможно, лежит на выходе предыдущих шагов
+    for key, args in ordered:
+        skill = SKILLS.get(key)
+        if skill is None:
+            kept.append((key, args))
+            continue
+        if skill.need_files and skill.accepts is not ANY:
+            fed = (made is None and any(skill.fits(p) for p in have)) or \
+                  (made is not None and (made is True or any(e in skill.accepts for e in made)))
+            if made is None and not have:
+                fed = False
+            if not fed and kept:
+                notes.append(f"Шаг «{skill.title.lower()}» убрал: ему нечего принять, после предыдущих шагов "
+                             "подходящего файла не будет.")
+                continue
+        kept.append((key, args))
+        if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
+                   "cdr_export", "read_aloud", *PDF_OUT):
+            gave = _gives(key, args)
+            made = True if gave is None else gave
+        elif key not in REPLACES and made is None:
+            made = None
+    if len(kept) > MAX_STEPS:
+        notes.append(f"В цепочке {len(kept)} шагов, оставил первые {MAX_STEPS}: остальное скажи отдельно.")
+        kept = kept[:MAX_STEPS]
+    return kept, notes
+
+
 def run_plan(steps, attached, earlier, context, progress, cancelled, made):
     """Шаги по порядку: результат каждого проверяется и идёт в следующий."""
-    outputs, total = [], len(steps)
+    context["images"] = [p for p in attached if os.path.splitext(p)[1].lower() in PHOTO]
+    base = context.get("offset", 0)   # повтор с середины: шаги до него уже сделаны
+    outputs, total = list(context.get("kept", [])), len(steps)
+    chain = made.get("chain")
+    if not chain or len(chain) < base + total:
+        chain = made["chain"] = [{"key": key, "state": "wait"} for key, _ in steps]
+        base = 0
+    whole = len(chain)
     stages = []        # что отдал каждый шаг, свежие в начале
     before = {}        # сжатый файл → из чего его сжали
     for number, (key, args) in enumerate(steps):
         skill = SKILLS[key]
-        made["title"] = skill.title + (f" · шаг {number + 1} из {total}" if total > 1 else "")
+        entry = chain[base + number]
+        entry.update(state="live", error="")
+        made["at"], made["step_share"] = base + number, 0.0
+        began = time.monotonic()
+        made["title"] = skill.title + (f" · шаг {base + number + 1} из {whole}" if whole > 1 else "")
         if key == "pack":
             files = inputs(key, (outputs, attached, earlier))
         elif skill.need_files:
@@ -860,6 +1051,7 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             context.setdefault("notes", []).append("Звук снял с оригинала, не со сжатой копии: так чище.")
 
         def say(share, caption="", number=number):
+            made["step_share"] = max(0.0, min(1.0, share))
             progress((number + share) / total, caption)
 
         try:
@@ -876,11 +1068,17 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             if cancelled():
                 raise toolwork.Cancelled()
             _checked(skill, result, number == total - 1)
+        except toolwork.Cancelled:
+            entry["state"] = "stop"
+            raise
         except toolwork.Failed as problem:
-            if total == 1:
+            entry.update(state="err", error=str(problem))
+            if whole == 1:
                 raise
             ready = " Готовое из прошлых шагов лежит в плашке." if outputs else ""
-            raise toolwork.Failed(f"шаг {number + 1} из {total}, «{skill.title.lower()}»: {problem}.{ready}")
+            raise toolwork.Failed(f"шаг {base + number + 1} из {whole}, «{skill.title.lower()}»: "
+                                  f"{problem}.{ready}")
+        entry.update(state="done", took=round(time.monotonic() - began), out=_brief(result))
         if key == "compress" and len(result) == len(files):
             before.update({new: old for old, new in zip(files, result) if new != old})
         stages.insert(0, (key, result))
@@ -890,13 +1088,31 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
         made["files"] = outputs
         if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
             made["compare"] = list(context["pairs"][-1])
+        if context.get("qr") and key == "make_qr":
+            made["qr"] = context["qr"]
         if context.get("disk"):    # карточка «что занимает место»
             made["disk"] = context["disk"]
         if context.get("tracks"):   # разделённая песня: окно «Послушать»
             made["listen"] = list(context["tracks"])
-    if total > 1:
-        made["title"] = " → ".join(SKILLS[key].title for key, _ in steps)
+    made["at"] = -1
+    if whole > 1:
+        made["title"] = " → ".join(SKILLS[entry["key"]].title for entry in chain if entry["key"] in SKILLS)
     return outputs
+
+
+def _brief(result):
+    """Что отдал шаг — коротко, для строки цепочки."""
+    files = [p for p in result or [] if isinstance(p, str)]
+    if not files:
+        return "Готово"
+    if len(files) == 1:
+        name = os.path.basename(files[0])
+        try:
+            size = os.path.getsize(files[0]) / 1024 / 1024
+        except OSError:
+            return name
+        return f"{name} · " + f"{size:.1f}".replace(".", ",") + " МБ" if size >= .1 else name
+    return f"{len(files)} файлов" if len(files) > 4 else f"{len(files)} файла"
 
 
 def schemas():
@@ -1060,9 +1276,74 @@ def _link_args(rest):
     return args
 
 
+# Короткие команды тому, что уже идёт: только целой фразой, чтобы не перехватывать разговор
+CONTROLS = (
+    ("player", "pause", r"(поставь )?(музыку|трек|плеер) на паузу|(останови|стоп|выключи) (музыку|трек|плеер|песню)|"
+                        r"(музыку|трек|плеер) (стоп|на паузу)|пауза (музыки|трека)"),
+    ("player", "resume", r"(продолжи|возобнови)\w* (музыку|трек|песню|играть)|играй дальше|сними с паузы"),
+    ("player", "next", r"(включи |давай )?следующ\w+ (трек|песн\w*)|следующий трек|дальше трек|переключи трек"),
+    ("player", "prev", r"(включи |давай |верни )?(предыдущ\w+|прошл\w+) (трек|песн\w*)"),
+    ("record", "stop", r"(стоп|останови|заверши|закончи|прекрати|выключи)\w* запись( экрана)?|запись стоп|хватит записывать"),
+    ("record", "pause", r"(поставь )?запись на паузу|пауза записи|приостанови запись"),
+    ("record", "resume", r"(продолжи|возобнови)\w* запись( экрана)?"),
+    ("torrent", "pause", r"(останови|стоп|пауза|приостанови)\w* (торрент\w*|раздач\w+|загрузк\w+ торрент\w*)|"
+                         r"(поставь )?торрент\w* на паузу|пауза торрента"),
+    ("torrent", "resume", r"(продолжи|возобнови)\w* (торрент\w*|раздач\w+)"),
+    ("", "pause", r"пауза|на паузу|поставь на паузу"),
+)
+
+
+def _control(text):
+    said = " ".join(re.sub(r"[.!,]+", " ", text).split())
+    said = re.sub(r"^(пожалуйста|бро|а теперь|теперь) | пожалуйста$", "", said)
+    for card, action, pattern in CONTROLS:
+        if re.fullmatch(pattern, said):
+            return {"card": card, "action": action}
+    return None
+
+
+_TORRENT = r"(торрент\w*|раздач\w+)"
+
+
+def _torrent_args(question, text, files):
+    """Что просят у LOVI Торрент: {настройки плашки} или None."""
+    magnet = re.search(r"magnet:\?\S+", question, re.I)
+    if magnet and not re.search(r"\b(qr|кьюар|куар)", text):
+        return {"source": magnet[0].rstrip(".,)")}
+    given = [p for p in files if p.lower().endswith(".torrent")]
+    if given and re.search(r"(добав|скача|загруз|качни|качай|открой|покажи|торрент|что (там |в )|внутри)", text):
+        return {"source": given[0]}
+    if re.search(r"(сделай|создай|собери)\w* (мне )?(из [^.]{0,30})?\.?торрент", text) \
+            or (files and re.search(r"раздай (это|этот|эту|эти)", text)):
+        return {"make": files[0]} if files else {"panel": "add"}
+    if not re.search(_TORRENT, text):
+        return None
+    if re.search(r"(сними|убери|отключи|выключи)\w* [^.]{0,14}(лимит|ограничени)", text):
+        return {"limit": 0}
+    speed = re.search(r"(\d+(?:[.,]\d+)?)\s*(мб|мегабайт\w*|кб|килобайт\w*)", text)
+    if speed and re.search(r"(ограничь|ограничи|лимит|урежь|не быстрее|не больше|скорост)", text):
+        kb = float(speed[1].replace(",", ".")) * (1024 if speed[2].startswith("м") else 1)
+        up = bool(re.search(r"(отдач|на раздачу|скорост\w* раздачи)", text))
+        return {"limit": max(1, int(kb)), "up": up}
+    if re.search(r"(лимит|ограничь|ограничи|настрой\w*)[^.]{0,20}(скорост|" + _TORRENT + ")|"
+                 r"скорост\w* " + _TORRENT, text):
+        return {"panel": "speed"}
+    if re.search(r"(убери|убрать|удали|удалить|выкинь)\w* ([^.]{0,24} )?(из )?" + _TORRENT, text):
+        return {"panel": "remove"}
+    if re.search(r"(добав|скача|качни|закинь)\w* (еще )?(нов\w+ )?(торрент|раздачу)", text):
+        return {"panel": "add"}
+    if re.search(r"(сколько [^.]{0,16}(осталось|еще)|когда (скачается|докачается))", text):
+        return {}
+    if re.search(r"(файлы|что внутри|список файлов)[^.]{0,14}" + _TORRENT, text):
+        return {"panel": "files"}
+    return None
+
+
 def _record_args(text):
     args = {}
-    if re.search(r"област|кусок|часть экрана|выдел", text):
+    if re.search(r"\bокн[оа]\b", text):
+        args["what"] = "window"
+    elif re.search(r"област|кусок|часть экрана|выдел", text):
         args["what"] = "area"
     elif re.search(r"весь экран|целиком", text):
         args["what"] = "screen"
@@ -1131,6 +1412,79 @@ def _trainer_args(text, args):
     return args
 
 
+def _video_rotate(text):
+    found = re.search(r"\b(90|180|270)\b", text)
+    degrees = int(found[1]) if found else 270 if re.search(r"влево|против", text) else 90
+    return {"op": "rotate", "degrees": degrees}
+
+
+def _settings_args(text):
+    """«Включи тёмную тему», «открой папку загрузок», «убери из трея»."""
+    if re.search(r"(тем\w+ тем|тему на темн|темную тему)", text):
+        return {"theme": "dark"}
+    if re.search(r"светл\w+ тем|тему на светл", text):
+        return {"theme": "light"}
+    if re.search(r"(системн\w+ тем|тему как в системе)", text):
+        return {"theme": "system"}
+    if re.search(r"(открой|покажи) (мне )?папк\w+ (загрузок|с загрузками)", text):
+        return {"folder": "open"}
+    if re.search(r"(смени|поменяй|измени)\w* папк\w+ (загрузок|для загруз)", text):
+        return {"folder": "change"}
+    if re.search(r"\bтре[йея]\b", text):
+        if re.search(r"(убери|выключи|отключи|не показывай)", text):
+            return {"tray": "off"}
+        if re.search(r"(включи|добавь|показывай|сверни)", text):
+            return {"tray": "on"}
+    return None
+
+
+def _dictate_args(text):
+    if re.search(r"(выключи|отключи)\w* диктовк", text):
+        return {"action": "off"}
+    if re.search(r"включи\w* диктовк", text):
+        return {"action": "on"}
+    if re.search(r"(открой|настрой|покажи)\w* диктовк", text):
+        return {"action": "open"}
+    return None
+
+
+def _timer_args(text):
+    """«Выключи комп через час» → {"act": "off", "minutes": 60}. Время не названо — minutes нет."""
+    args = {}
+    if re.search(r"(не\s+(дава\w+|дай\w*)\s+(\w+\s+)?(засыпа\w*|спать)|не\s+(засып|спать)|бодр|"
+                 r"(комп\w*|ноут\w*)\s+не\s+(спал|засыпал))", text):
+        args["act"] = "awake"
+    elif re.search(r"(перезагруз|рестарт|reboot)", text):
+        args["act"] = "restart"
+    elif re.search(r"(усып|в сон|режим сна|таймер сна|спящ|засып\w+ через)", text):
+        args["act"] = "sleep"
+    elif re.search(r"(выключ|вырубь|отключ|shutdown)", text):
+        args["act"] = "off"
+    minutes = None
+    if re.search(r"полтора\s+час", text):
+        minutes = 90
+    elif re.search(r"пол\s*часа", text):
+        minutes = 30
+    else:
+        found = re.search(r"(\d+(?:[.,]\d+)?)\s*(час\w*|ч\b|мин\w*|м\b)", text)
+        if found:
+            value = float(found[1].replace(",", "."))
+            minutes = round(value * 60) if found[2].startswith("ч") else round(value)
+        elif re.search(r"через\s+час\b|на\s+час\b|час\b", text):
+            minutes = 60
+    if re.search(r"(пока не|насовсем|до выключения|без огранич)", text) and args.get("act") == "awake":
+        minutes = 0
+    when = re.search(r"\bв\s+([01]?\d|2[0-3])[:.]([0-5]\d)\b", text)
+    if when and args.get("act") != "awake":
+        args["at"] = f"{int(when[1]):02d}:{when[2]}"
+        minutes = None
+    elif re.search(r"после (того как|задач|загрузк|скачивани|экспорт|рендер)|когда (все )?(докачает|закончит|доделает)", text):
+        args["after"] = True
+    if minutes is not None:
+        args["minutes"] = minutes
+    return args
+
+
 def _tuner_args(text):
     from ..tuner import engine as tuned
     args = {}
@@ -1154,6 +1508,16 @@ def _disk_args(text):
 
 
 RULES = (
+    ("video_edit", r"(склей|соедини|объедини)\w*", lambda t: {"op": "join"}),
+    ("video_edit", r"(поверн|переверн)\w*", _video_rotate),
+    ("video_edit", r"(вертикальн\w+|9 ?[:x×х] ?16|для (сторис|рилс|reels|shorts|тикток))", lambda t: {"op": "vertical"}),
+    ("video_edit", r"(квадратн\w+ видео|видео\w* квадратн\w+|1 ?[:x×х] ?1\b)", lambda t: {"op": "square"}),
+    ("video_edit", r"((убер|удал|выключ|отключ)\w* (весь )?звук\b|без звука)", lambda t: {"op": "mute"}),
+    ("convert", r"((извлеки|достань|вытащи|сохрани)\w* (только )?(звук|аудио)( дорожку)?)", lambda t: {"format": "MP3"}),
+    ("convert", r"((сделай|сделать|переведи)\w*[^.]{0,12}\b(gif|гиф)\w*)", lambda t: {"format": "GIF"}),
+    ("convert", r"(\bв (картинк\w+|изображени\w+))", lambda t: {"format": "PNG" if "png" in t else "JPG"}),
+    ("read_aloud", r"(прочитай|прочти|зачитай|озвучь)\w*( мне)?( это| этот \w+| файл| документ| pdf)?( вслух)?", lambda t: {}),
+    ("cdr_export", r"(вектор|в pdf|в пдф|экспорт)\w*", lambda t: {}),
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
     ("erase_object", r"((сотри|стереть|замажь)\w*|(убери|удали|убрать)\w*[^.]{0,24}"
@@ -1161,7 +1525,7 @@ RULES = (
     ("remove_background", r"((убер|удал|убрать|вырежь|вырежи)\w*[^.]{0,20}фон|без фона)",
      lambda t: {"background": "white"} if "бел" in t else {}),
     ("upscale", r"(увелич|апскейл|upscale|повыс\w+ (качество|разрешение))", _upscale_args),
-    ("vectorize", r"(в вектор|векториз|отрассируй|трассир|в svg|в свг)", lambda t: {}),
+    ("vectorize", r"(в вектор|векториз|отрассируй|трассир|в svg|в свг|(сделай|нужен)\w* вектор)", lambda t: {}),
     ("pdf_join", r"((соедини|объедини|склей)\w*)", lambda t: {}),
     ("pdf_split", r"((раздели|разрежь|разбей)\w*(?=[^.]{0,20}(pdf|пдф|лист|страниц))|"
                   r"(раздели|разрежь|разбей)\w*(?=\s*$)|(достань|вытащи)\w*[^.]{0,12}(лист|страниц))",
@@ -1237,8 +1601,62 @@ def understand(question, files=()):
 
     Только явные просьбы: вопрос «как убрать фон?» без файла — это разговор."""
     text = " " + question.lower().replace("ё", "е") + " "
+    control = _control(text)
+    if control:
+        return [("card_control", control)]
+    if re.search(r"(что (там )?(сейчас )?(кача(ется|ются|ет)|с торрент|с раздач)|мои (торрент|раздач)|"
+                               r"(как там|покажи|статус) (мои )?(торрент|раздач))", text):
+        return [("torrent_status", {})]
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
+    if re.match(r" *(/?текст *[.!]? *$|(считай|прочитай|распознай|скопируй|захвати|сними|вытащи|отсканируй)\w* "
+                r"[^.]{0,28}(с|со) экран|(прочитай|прочти|считай|распознай)\w*,? (мне )?(что|весь текст|текст) (там )?на экране|"
+                r"текст с экрана)", text):
+        return [("screen_text", {})]
+    torrent = _torrent_args(question, text, files)
+    if torrent is not None:
+        return [("torrent_status", torrent)]
+    # телефон как камера или тачпад — раньше плеера: «включи вебкамеру» не должно запускать музыку
+    if re.search(r"(подключи|включи|запусти|сделай)\w* .{0,20}(тачпад|touchpad)|телефон\w* (как |вместо )(тачпад|мыш)", text):
+        return [("open_tool", {"tool": "touchpad"})]
+    if re.search(r"(подключи|включи|запусти|сделай)\w* .{0,24}(вебк|веб[- ]?камер)|телефон\w* (как |вместо )?(вебк|веб[- ]?камер)", text):
+        return [("open_tool", {"tool": "webcam"})]
+    if not files:
+        for key, parse in (("app_settings", _settings_args), ("dictation", _dictate_args)):
+            found = parse(text)
+            if found:
+                return [(key, found)]
+    if not files and re.search(r"слайд[- ]?шоу\w* (из|по) папк", text):
+        return [("photo_show", {"action": "slideshow"})]
+    if not files and re.search(r"(прими|получи|забери|скинь мне|перекинь)\w*[^.]{0,24}с телефона", text):
+        return [("to_phone", {})]
+    if not files and re.search(r"(дубликат|одинаков\w+ файл|повторяющ\w+ файл)", text) \
+            and re.search(r"(найди|покажи|поищи|убери|удали|проверь)", text):
+        return [("disk_usage", {**_disk_args(text), "find": "dupes"})]
+    media = [p for p in files if p.lower().endswith(AUDIO + VIDEO)]
+    songs = [p for p in files if p.lower().endswith(AUDIO)]
+    play = re.search(r" (включи|поставь|проиграй|сыграй|воспроизведи)\w* (мне )?(что[- ]нибудь |немного )?"
+                     r"(музык|трек|песн|минус\b|плейлист)", text)
+    if play or (songs and re.search(r" (включи|проиграй|сыграй|воспроизведи|дай послушать)\b", text)
+                and not re.search(r"(метроном|тюнер|тем[уа]\b|диктовк|таймер|запис|субтитр)", text)):
+        where = "downloads" if "загруз" in text else "desktop" if "рабоч" in text else ""
+        return [("play_music", {"where": where} if where else {})]
+    if media and re.search(r"(паспорт трек|(какая|какой|какие|что за|узнай|определи|скажи)[^.?]{0,20}"
+                           r"(тональност|темп\b|bpm|бпм|аккорд))", text) \
+            and not re.search(r"(ноты|проанализ|разбор|разбери|метроном)", text):
+        return [("track_card", {})]
+    if media and re.search(r" (обреж|вырежь|вырежи|порежь|нарежь|обрезать|вырезать)", text) and not _trim_args(text) \
+            and not re.search(r"(голос|вокал|фон\b|сожми|конверт|переведи|тишин|ноты|склей)", text):
+        return [("trim_card", {})]
+    pictures = [p for p in files if os.path.splitext(p)[1].lower() in PHOTO]
+    if pictures and any(p.lower().endswith(".pdf") for p in files) and re.search(r"(подпиши|поставь подпись|поставь печать)", text):
+        return [("pdf_stamp", {"image": True})]
+    if pictures and re.search(r"слайд[- ]?шоу", text):
+        return [("photo_show", {"action": "slideshow"})]
+    if len(pictures) == 2 and re.search(r"сравни", text):
+        return [("photo_show", {"action": "compare"})]
+    if pictures and re.search(r"(подправ|поправ|доработ)\w*[^.]{0,20}(кист|фон\w* вручную)|разбер\w* на слои", text):
+        return [("open_tool", {"tool": "cutout", "brush": True})]
     link = URL.search(question)
     code = qrwords.parse(question)
     if code:
@@ -1247,8 +1665,6 @@ def understand(question, files=()):
         return [("make_qr", code)]
     if link and not files:
         url = link[0].rstrip(".,)")
-        if url.startswith("magnet:"):
-            return [("open_tool", {"tool": "viewtorrent", "url": url})]
         if re.search(r"\b(qr|кьюар|куар)", text):
             return [("make_qr", {"text": url})]
         rest = text.replace(link[0].lower(), " ").strip(" .,!")
@@ -1274,6 +1690,12 @@ def understand(question, files=()):
             r"метроном", text) and re.search(r"(темп|под|как в|по) (эт\w+|мо\w+|песн\w+|трек\w*|файл\w*)|"
                                             r"темп (песни|трека|файла)", text):
         return [("metro_song", {})]
+    if not files and re.search(
+            r"((выключ|вырубь|усып|перезагруз|отключ)\w*\s+(мой |этот |мне |наш )?(комп|ноут|пк|компьютер|систем)|"
+            r"(комп\w*|ноут\w*|пк)\s+(выключ|усып|перезагруз)|таймер\s+(сна|выключ|отключ)|"
+            r"не (дава\w+ |дай )?(компьютер\w* |компу |ноутбук\w* )?(засыпа|спать)|"
+            r"(компьютер|комп|ноутбук)\w* не (спал|засыпал)|режим[а]? «?не спать)", text):
+        return [("timer", _timer_args(text))]
     if not files and re.search(r"(тюнер|настро\w+ (мою |свою |эту )?(гитар|бас|укулеле|скрипк)|"
                                r"настрой\w* (струн|инструмент)|камертон|какая (это |сейчас )?нота|"
                                r"определи (мою )?нот|проверь строй)", text) \
@@ -1281,7 +1703,7 @@ def understand(question, files=()):
         return [("tuner", _tuner_args(text))]
     if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
         return [("metronome", _metro_args(text))]
-    if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
+    if re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|запи[сш]\w* (мне )?(это |вот это )?окно|сними (мой |весь )?экран|скринкаст|"
                                r"начни запись экрана)", text) \
             and not re.search(r"(открой|запусти) ", text):
         return [("record_screen", _record_args(text))]

@@ -12,6 +12,7 @@ DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "h
             "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_type": "swarm",
             "dictate_speed": "normal"}
 SPEEDS = {"calm": .75, "normal": 1.0, "fast": 1.6}
+TYPING = 700   # мс на весь вывод фразы: анимация не должна задерживать текст
 SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
 
 
@@ -51,11 +52,20 @@ class Service(QObject):
     def start(self):
         """Включить, если так сохранено; True, если клавиша слушается."""
         self.hotkey.choose(self.get("dictate_key"))
+        if self.get("dictate_on"):
+            self.warm()
         return self.hotkey.start() if self.get("dictate_on") else False
+
+    def warm(self):
+        """Модель речи грузим заранее: первое нажатие не должно ждать полгигабайта с диска."""
+        folder = model_store.Store(self.window.settings.get("llm_folder") or None).path(hear.KEY)
+        if folder:
+            self.ears.warm(folder)
 
     def enable(self, on):
         self.put("dictate_on", bool(on))
         if on:
+            self.warm()
             self.hotkey.choose(self.get("dictate_key"))
             return self.hotkey.start()
         self.hotkey.stop()
@@ -149,6 +159,7 @@ class Service(QObject):
         self.state = "type"
         self.demo_run = not real
         self.words = text.split(" ")
+        self.total = len(self.words)
         self.overlay().typing()
         self.next_word(0)
 
@@ -161,10 +172,15 @@ class Service(QObject):
         word = self.words.pop(0)
         tail = " " if self.words else ""
         style = self.get("dictate_type")
-        if len(self.words) > 60:           # длинное: не мучаем анимацией
+        if self.total > 60:                # длинное: не мучаем анимацией
             style = "blur"
         point = typer.caret()
-        delay = self.screen.effect(style, point, word)
+        # весь текст встаёт за TYPING мс; эффект получают не больше восьми слов, чтобы не тормозить
+        gap = max(15, TYPING // self.total)
+        every = max(1, self.total // 8)
+        delay = gap
+        if (self.total - len(self.words) - 1) % every == 0:
+            delay = min(gap, self.screen.effect(style, point, word))
 
         mine = self.run
 

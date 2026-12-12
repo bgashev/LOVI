@@ -82,7 +82,8 @@ QLabel#summary {{ font-size: 14px; }}
 QLabel#huge {{ font-family: '{DISPLAY}'; font-size: 40px; font-weight: 800; }}
 QLabel#path {{ font-size: 24px; font-weight: 800; }}
 QLabel#head {{ font-size: 15px; font-weight: 700; }}
-QLabel#prefsHead {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
+QLabel#prefsHead {{ font-family: '{DISPLAY}'; font-size: 34px; font-weight: 800; }}
+QLabel#cardTitle {{ font-size: 15px; font-weight: 600; }}
 QLabel#prefsBig {{ font-family: '{DISPLAY}'; font-size: 24px; font-weight: 800; }}
 QLabel#rowTitle {{ font-size: 14px; font-weight: 700; }}
 QLabel#rowSize {{ font-size: 12px; font-weight: 700; }}

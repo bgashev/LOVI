@@ -16,7 +16,7 @@ errors = []
 sys.excepthook = lambda *a: (errors.append(a), sys.__excepthook__(*a))
 from lovi import ui  # noqa: E402
 from lovi.island import TOOLS  # noqa: E402
-from lovi.toolbox import FULL, HIDDEN, PAGES, VIEWERS  # noqa: E402
+from lovi.toolbox import FULL, HIDDEN, INSIDE_PHOTO, PAGES, VIEWERS  # noqa: E402
 
 
 def wait(ms):
@@ -37,7 +37,7 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS)
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1  # PDF-тройка в LOVI PDF; режимы «LOVI Фото» без своих карточек; сама «LOVI Фото» открывается карточкой просмотрщика
 
 def fits():
     items = tools.shown()
@@ -69,24 +69,24 @@ wait(700)
 assert tools.group == "audio" and len(tools.shown()) == 11  # назад в ту же категорию
 tools.home()
 wait(700)
-for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN]:
+for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)
     assert tools.page.key == key and tools.page.isVisible(), key
     w.escape()
-    wait(250)
+    wait(700 if key == "llm" else 250)   # разговор сворачивается шторкой, это дольше
     assert tools.page is None, key
 assert not errors, errors
 
 cards = {card.key: card for card in tools.cards}
 w.island.choose(4)
 wait(400)
-for key in ("convert", "voice", "compress", "order"):
+for key in ("convert", "voice", "compress", "qr"):
     cards[key].click()
-assert tools.picking == ["loader", "voice", "order"], tools.picking
+assert tools.picking == ["loader", "voice", "qr"], tools.picking
 w.island.choose(4)
 wait(400)
-assert w.settings["pins"] == ["loader", "voice", "order"]
+assert w.settings["pins"] == ["loader", "voice", "qr"]
 w.island.choose(1)
 wait(900)
 assert w.section == TOOLS and tools.page.key == "voice" and w.island.current == 1

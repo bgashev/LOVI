@@ -1,28 +1,40 @@
 """«Метроном»: большое окно инструмента."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 
 from .. import stats
-from ..studio import FullPage
+from ..studio import TOP, FullPage
+from ..toolparts import painter
+from ..voiceparts import header, place_header
 from . import player as sound
-from .view import MetroView
+from .orbit import OrbitView
+
+SIDE = 22
 
 
 class MetroPage(FullPage):
     key, title, empty = "metro", "Метроном", ""
-    want, least = (1040, 720), (900, 640)
+    want, least = (1040, 792), (900, 700)
 
     def __init__(self, box):
         super().__init__(box)
         self.consent.hide()
         self.player = sound.restore(box.host.settings)
-        self.view = MetroView(False)
+        self.view = OrbitView()
         self.view.setParent(self)
         self.view.edited.connect(lambda: sound.remember(self.box.host.settings))
         self.view.toggled.connect(lambda on: stats.track("tool.metro") if on else None)
         self.view.setFocusPolicy(Qt.StrongFocus)
+        self.arrange()
 
-    def layout_page(self, area):
-        self.view.setGeometry(area)
+    def arrange(self):
+        if not hasattr(self, "view"):
+            return
+        place_header(self, TOP, SIDE)
+        self.view.setGeometry(QRect(SIDE, TOP + 56, self.width() - 2 * SIDE,
+                                    self.height() - TOP - 76))
+
+    def paintEvent(self, _):
+        header(painter(self), self.title, self.status(), TOP, SIDE)
 
     def status(self):
         return "Пробел — старт и стоп · колесо мыши и стрелки — темп · T — тап"

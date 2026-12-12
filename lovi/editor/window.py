@@ -5,8 +5,8 @@ import threading
 
 from PySide6.QtCore import QMimeData, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QScrollArea,
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QListWidget,
+                               QListWidgetItem, QMenu, QPlainTextEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from .. import convert, pdfmaker, stats
@@ -24,6 +24,7 @@ from .playback import Engine
 from .pretrim import PreTrim
 from .stage import Stage
 from .timeline import Timeline
+from ..viewers import sheet
 
 RADIUS, TOP = 24, 56
 MIME = "application/x-lovi-media"
@@ -166,10 +167,7 @@ class EditorWindow(QWidget):
         title.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> · Видеоредактор")
         title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 14px; font-weight: 800;")
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        alfa = label("ALFA", "accent")
-        alfa.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(title)
-        head.addWidget(alfa)
         head.addStretch()
         self.formats = Segmented([("9:16", "9:16"), ("16:9", "16:9"), ("1:1", "1:1"),
                                   ("led", "LED")], "9:16", 56, 30, True)
@@ -540,8 +538,8 @@ class EditorWindow(QWidget):
             self.commit(rebuild=False)
 
     def rename_marker(self, row):
-        text, ok = QInputDialog.getText(self, "Маркер", "Подпись:",
-                                        text=self.project.markers[row][1])
+        text, ok = sheet.text(self, "Маркер", "Подпись",
+                              self.project.markers[row][1])
         if ok:
             self.project.markers[row][1] = text.strip()[:80]
             self.commit()
@@ -886,9 +884,9 @@ class EditorWindow(QWidget):
             self.toast("Прошлый черновик не открылся")
 
     def new_project(self):
-        if self.project.clips and QMessageBox.question(
-                self, "Новый проект", "Начать с чистого листа? Несохранённое пропадёт.") \
-                != QMessageBox.Yes:
+        if self.project.clips and not sheet.confirm(
+                self, "Новый проект", "Начать с чистого листа? Несохранённое пропадёт.",
+                "Начать", safe=True):
             return
         import json
         self.apply(json.dumps({"project": json.loads(Project(self.project.fmt).to_json()),

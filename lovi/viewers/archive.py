@@ -1,4 +1,5 @@
-"""LOVI Архив: заглянуть внутрь, распаковать, проверить и запаковать."""
+"""LOVI Архив, «Опись»: что внутри и сколько весит, распаковка и упаковка, а ещё полная правка
+архива: бросить файлы внутрь, вытащить наружу, переложить, переименовать, убрать."""
 import math
 import os
 import shutil
@@ -7,21 +8,27 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDrag, QKeySequence, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QStackedWidget, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QFile, QMimeData, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDrag, QKeySequence, QPainterPath, QShortcut
+from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..converter import natural
-from ..editor.controls import IconButton
 from ..parts import font
-from ..screenrec.tiles import Tile, icon as draw, pixmap_icon
+from ..screenrec.keys import Key, ModeSwitch
+from ..screenrec.tiles import pixmap_icon
+from ..studio import menu
 from ..toolparts import painter
-from ..widgets import T, Segmented, button, label
+from ..touchpad.page import Switch
+from ..widgets import T, button, label
 from . import KINDS, arc, kind_of, open_viewer
+from .archive_parts import (Card, Contents, Ghost, Go, Hollow, Passport, entry as ask_text,
+                            kind_name)
 from .base import ViewerWindow
-
+from .pdfview import Cap
+from .sheet import ask, scrollbar
+from .sheet import Face
+from .stage import Fader
 
 def weight(size):
     if size < 1024:
@@ -61,25 +68,6 @@ def children(found, folder):
 DRAG_LIMIT = 1024 ** 3  # больше гигабайта тащить мышью долго: окно бы «зависло»
 
 
-class Contents(QTreeWidget):
-    """Список архива: выбранное можно вытащить мышью на рабочий стол и в папки."""
-
-    def __init__(self, viewer):
-        super().__init__()
-        self.viewer = viewer
-        self.setDragEnabled(True)
-        self.setDragDropMode(QAbstractItemView.DragOnly)
-
-    def startDrag(self, _):
-        paths = self.viewer.pull_chosen()
-        if not paths:
-            return
-        data = QMimeData()
-        data.setUrls([QUrl.fromLocalFile(p) for p in paths])
-        drag = QDrag(self)
-        drag.setMimeData(data)
-        drag.setPixmap(pixmap_icon("file", T["ac"]).pixmap(32, 32))
-        drag.exec(Qt.CopyAction)
 
 
 class Tank(QWidget):
@@ -137,67 +125,7 @@ class Tank(QWidget):
         p.drawText(QRectF(0, box.bottom() + 20, self.width(), 24), Qt.AlignCenter, self.title)
 
 
-class Hollow(QWidget):
-    """Пустой новый архив: куда бросить и чем добавить."""
-
-    def __init__(self, parent, files, folder):
-        super().__init__(parent)
-        self.buttons = (Tile("act", "Файлы", files, "file"), Tile("act", "Папка", folder, "folder"))
-        for item in self.buttons:
-            item.setParent(self)
-            item.setFixedSize(132, 42)
-
-    def resizeEvent(self, _):
-        for i, item in enumerate(self.buttons):
-            item.move(self.width() // 2 - 138 + i * 144, self.height() // 2 + 66)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        box = QRectF(self.rect()).adjusted(14, 14, -14, -14)
-        p.setPen(QPen(QColor(T["line"]), 1.6, Qt.DashLine))
-        p.drawRoundedRect(box, 20, 20)
-        spot = QPointF(self.width() / 2, self.height() / 2 - 62)
-        p.setPen(Qt.NoPen)
-        for radius, alpha in ((58, 16), (44, 30)):
-            halo = QColor(T["ac"])
-            halo.setAlpha(alpha)
-            p.setBrush(halo)
-            p.drawEllipse(spot, radius, radius)
-        draw(p, "box", spot, T["ac"], 44)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(16))
-        p.drawText(QRectF(0, spot.y() + 66, self.width(), 26), Qt.AlignCenter,
-                   "Брось сюда файлы и папки")
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(0, spot.y() + 92, self.width(), 20), Qt.AlignCenter,
-                   "Запакую. Или открой готовый архив: Ctrl+O")
-
-
-class Packed(QWidget):
-    """Полоса «сколько занимает → сколько внутри»."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFixedHeight(46)
-        self.text, self.share = "", None
-
-    def set(self, text, share):
-        self.text, self.share = text, share
-        self.update()
-
-    def paintEvent(self, _):
-        p = painter(self)
-        p.setFont(font(13))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(18, 2, self.width() - 36, 22), Qt.AlignLeft | Qt.AlignVCenter, self.text)
-        wide = self.width() - 36
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["line"]))
-        p.drawRoundedRect(QRectF(18, 30, wide, 6), 3, 3)
-        if self.share is not None:
-            p.setBrush(QColor(T["ac"]))
-            p.drawRoundedRect(QRectF(18, 30, max(6, wide * min(1.0, self.share)), 6), 3, 3)
+LEVELS = (("1", "Быстро"), ("5", "Обычно"), ("9", "Сильно"))
 
 
 class Viewer(ViewerWindow):
@@ -205,153 +133,198 @@ class Viewer(ViewerWindow):
     listed = Signal(str, object, object)
     moved = Signal(float)
     finished = Signal(object, object)
-    least = (720, 520)
-    usual = (900, 640)
+    least = (760, 560)
+    usual = (940, 680)
 
     def __init__(self, host=None):
         super().__init__(host)
         self.found, self.folder, self.password = [], "", ""
         self.stopper, self.thread, self.after = None, None, None
-        self.back_to = ""
+        self.back_to, self.can_write = "", False
         self.sources, self.last_move, self.auto = [], 0.0, False
         self.queue = []  # ждут «Распаковать здесь»
         self.pulled = []  # временные папки с тем, что вытаскивали мышью
+        self.mode = ModeSwitch((("inside", "Внутри архива"), ("pack", "Запаковать")), marks=False,
+                               name="Что делать").fit(36)
+        self.mode.changed.connect(self.switch_mode)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 6)
+        top.addStretch()
+        top.addWidget(self.mode)
+        top.addStretch()
+        self.root.addLayout(top)
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
-        self.root.addWidget(self.stack, 1)
+        holder = QVBoxLayout()
+        holder.setContentsMargins(12, 0, 12, 8)
+        holder.addWidget(self.stack)
+        self.root.addLayout(holder, 1)
         self.browse_page, self.create_page, self.tank = QWidget(), QWidget(), Tank()
-        for page in (self.browse_page, self.create_page, self.tank):
+        self.hollow = Hollow(self.hollow_keys())
+        for page in (self.browse_page, self.create_page, self.hollow, self.tank):
             self.stack.addWidget(page)
         self.build_browse()
         self.build_create()
+        self.ghost = Ghost(self)
         self.tank.stop.connect(self.cancel)
-        self.action("add", "Новый архив", "Ctrl+N", self.new_archive)
         self.listed.connect(self.show_list)
         self.moved.connect(self.progressed)
         self.finished.connect(self.done)
         for keys, slot in (("Ctrl+N", self.new_archive), ("Ctrl+E", self.extract_all),
-                           ("Ctrl+F", self.search.setFocus), ("Backspace", self.up)):
+                           ("Ctrl+F", self.search.setFocus), ("Ctrl+Shift+N", self.new_folder)):
             QShortcut(QKeySequence(keys), self, activated=slot)
-        self.new_archive()
-        self.fill_pile()
+        for item in (*self.findChildren(Key), self.mode):
+            item.setFocusPolicy(Qt.NoFocus)  # без рамок фокуса: клавиши работают в списке
         self.retheme()
+        self.new_archive()
+        self.switch_mode("inside")
+
+    # --- вид --------------------------------------------------------------------------
+    def hollow_keys(self):
+        self.hollow_go = Go("file", "Открыть архив", self.hollow_main)
+        return [self.hollow_go,
+                Key("file", "Запаковать файлы", self.add_files),
+                Key("folder", "Запаковать папку", self.add_folder)]
+
+    def hollow_main(self):
+        if self.mode.key() == "pack":
+            return self.add_files()
+        self.browse()
 
     def retheme(self):
-        field = (f"QLineEdit {{ background: {T['card']}; color: {T['fg']}; border: 1px solid "
-                 f"{T['line']}; border-radius: 15px; padding: 5px 12px; }}"
+        field = (f"QLineEdit {{ background: {T['bg']}; color: {T['fg']}; border: 1.5px solid "
+                 f"{T['bg']}; border-radius: 18px; min-height: 33px; padding: 0 12px; }}"
                  f"QLineEdit:focus {{ border-color: {T['ac']}; }}")
         for item in (self.search, self.out_name, self.out_password):
             item.setStyleSheet(field)
-        plate = (f"background: {T['card']}; color: {T['fg']}; border: none; border-radius: 16px; "
-                 f"outline: none;")
-        self.tree.setStyleSheet(
-            f"QTreeWidget {{ {plate} padding: 4px; }}"
-            f"QTreeWidget::item {{ height: 30px; }}"
-            f"QTreeWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}"
-            f"QHeaderView::section {{ background: {T['card']}; color: {T['mu']}; border: none; "
-            f"padding: 6px; }}")
-        self.pile.setStyleSheet(f"QListWidget {{ {plate} padding: 8px; }}"
-                                f"QListWidget::item {{ height: 28px; }}"
-                                f"QListWidget::item:selected {{ background: {T['soft']}; "
-                                f"color: {T['fg']}; }}")
-
-    def pill(self, text, slot, style="soft"):
-        item = button(text, style, slot)
-        item.setStyleSheet("min-height: 34px; max-height: 34px; border-radius: 17px; "
-                           "padding: 0 16px;")
-        item.setFocusPolicy(Qt.NoFocus)
-        return item
+        plate = ("QListWidget { background: transparent; border: none; outline: none; }"
+                 + scrollbar())
+        self.list.setStyleSheet(plate)
+        self.pile.setStyleSheet(plate)
+        self.update()
 
     def build_browse(self):
         box = QVBoxLayout(self.browse_page)
-        box.setContentsMargins(14, 0, 14, 14)
-        box.setSpacing(8)
-        self.summary = Packed()
-        box.addWidget(self.summary)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.passport = Passport()
+        box.addWidget(self.passport)
+        sheet = Card((16, 14, 14, 14))
         row = QHBoxLayout()
-        self.back_button = IconButton("prev", "Назад", "Backspace", self.up)
-        row.addWidget(self.back_button)
-        self.crumbs = label("", "muted")
+        self.back_key = Key("left", "Назад · Backspace. Сюда же можно перетащить", self.up,
+                            wide=34, tall=34)
+        row.addWidget(self.back_key)
+        self.crumbs = label("")
+        self.crumbs.setStyleSheet("font-size: 15px; font-weight: 700; padding-left: 6px;")
+        self.crumbs.setMinimumWidth(40)
         row.addWidget(self.crumbs, 1)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Найти файл")
         self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(200)
+        self.search.setFixedWidth(220)
         self.search.textChanged.connect(self.fill)
         row.addWidget(self.search)
-        box.addLayout(row)
-        self.tree = Contents(self)
-        self.tree.setHeaderLabels(["Имя", "Размер", "Сжато", "Изменён"])
-        self.tree.setRootIsDecorated(False)
-        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.setUniformRowHeights(True)
-        header = self.tree.header()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for column, wide in ((1, 90), (2, 90), (3, 130)):
-            header.resizeSection(column, wide)
-        self.tree.itemActivated.connect(self.activate)
-        self.tree.setAccessibleName("Содержимое архива")
-        box.addWidget(self.tree, 1)
-        row = QHBoxLayout()
-        row.addWidget(self.pill("Распаковать всё", self.extract_all, "acc"))
-        row.addWidget(self.pill("Выбранное", self.extract_chosen))
-        row.addWidget(self.pill("В папку…", self.extract_to))
-        row.addStretch()
-        row.addWidget(self.pill("Проверить", self.check))
-        box.addLayout(row)
+        sheet.box.addLayout(row)
+        self.list = Contents(self)
+        self.list.setAccessibleName("Содержимое архива")
+        self.list.enter.connect(self.enter)
+        self.list.itemActivated.connect(self.activate)
+        self.list.itemSelectionChanged.connect(self.sync_keys)
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.item_menu)
+        sheet.box.addWidget(self.list, 1)
+        box.addWidget(sheet, 1)
+
+        self.extract_go = Go("box", "Распаковать всё", self.extract_main)
+        self.to_key = Key("folder", "Распаковать в другую папку…", self.extract_to)
+        self.add_key = Key("plus", "Добавить файлы в архив", self.add_to_archive)
+        self.folder_key = Key("newfolder", "Новая папка · Ctrl+Shift+N", self.new_folder)
+        self.rename_key = Key("pencil", "Переименовать · F2", self.rename_chosen)
+        self.delete_key = Key("trash", "Убрать из архива · Del", self.delete_chosen)
+        self.check_key = Key("shield", "Проверить целостность", self.check)
+        main, edit = Cap(self), Cap(self)
+        main.add(self.extract_go, self.to_key)
+        edit.add(self.add_key, self.folder_key, self.rename_key, self.delete_key)
+        edit.divider()
+        edit.add(self.check_key)
+        dock = QHBoxLayout()
+        dock.setSpacing(0)
+        dock.addStretch()
+        dock.addWidget(main)
+        dock.addWidget(edit)
+        dock.addStretch()
+        box.addLayout(dock)
 
     def build_create(self):
-        box = QVBoxLayout(self.create_page)
-        box.setContentsMargins(14, 4, 14, 14)
-        box.setSpacing(10)
-        self.hint_line = label("Брось сюда файлы и папки — запакую. Или открой архив (Ctrl+O).",
-                               "muted")
-        self.hint_line.setAlignment(Qt.AlignCenter)
-        box.addWidget(self.hint_line)
-        self.hint_line.hide()
-        self.pile = QListWidget()
-        self.pile.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        box = QHBoxLayout(self.create_page)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(2)
+        sheet = Card((16, 14, 14, 14))
+        row = QHBoxLayout()
+        self.total = label("")
+        self.total.setStyleSheet("font-size: 15px; font-weight: 700; padding-left: 6px;")
+        row.addWidget(self.total, 1)
+        for mark, tip, slot in (("plus", "Добавить файлы", self.add_files),
+                                ("newfolder", "Добавить папку", self.add_folder),
+                                ("trash", "Убрать из списка · Del", self.drop_chosen)):
+            row.addWidget(Key(mark, tip, slot, wide=36, tall=34))
+        sheet.box.addLayout(row)
+        self.pile = Contents(self)
         self.pile.setAccessibleName("Что запаковать")
-        box.addWidget(self.pile, 1)
-        self.hollow = Hollow(self.pile, self.add_files, self.add_folder)
-        self.pile.installEventFilter(self)
-        row = QHBoxLayout()
-        self.pile_buttons = [Tile("act", name, slot, mark) for name, slot, mark in (
-            ("Файлы", self.add_files, "file"), ("Папка", self.add_folder, "folder"),
-            ("Убрать", self.drop_chosen, "trash"))]
-        for item in self.pile_buttons:
-            item.setFixedSize(118, 38)
-            item.setFocusPolicy(Qt.NoFocus)
-            row.addWidget(item)
-        row.addStretch()
-        self.total = label("", "muted")
-        row.addWidget(self.total)
-        box.addLayout(row)
-        row = QHBoxLayout()
+        self.pile.mousePressEvent = lambda e: QListWidget.mousePressEvent(self.pile, e)
+        self.pile.keyPressEvent = self.pile_key
+        sheet.box.addWidget(self.pile, 1)
+        box.addWidget(sheet, 1)
+
+        form = Card((22, 18, 22, 18))
+        form.setFixedWidth(312)
+        form.box.setSpacing(7)
+        self.face = Face("arc_box", 74)
+        form.box.addWidget(self.face, 0, Qt.AlignHCenter)
         self.out_name = QLineEdit()
         self.out_name.setPlaceholderText("Имя архива")
-        row.addWidget(self.out_name, 1)
+        form.box.addWidget(self.out_name)
         self.out_password = QLineEdit()
         self.out_password.setPlaceholderText("Пароль (не обязательно)")
         self.out_password.setEchoMode(QLineEdit.Password)
-        row.addWidget(self.out_password, 1)
-        box.addLayout(row)
-        row = QHBoxLayout()
-        self.format = Segmented([("zip", "ZIP"), ("7z", "7z"), ("targz", "TAR.GZ")], "zip",
-                                width=66, track=True)
-        self.level = Segmented([("1", "Быстро"), ("5", "Обычно"), ("9", "Сильно")], "5",
-                               width=74, track=True)
-        row.addWidget(self.format)
-        row.addWidget(self.level)
-        row.addStretch()
-        row.addWidget(self.pill("Создать архив", self.make, "acc"))
-        box.addLayout(row)
+        form.box.addWidget(self.out_password)
+        self.format = ModeSwitch((("zip", "ZIP"), ("7z", "7z"), ("targz", "TAR.GZ")), marks=False,
+                                 name="Формат").fit(34, 28)
+        self.format.changed.connect(self.format.select)
+        form.box.addWidget(self.format, 0, Qt.AlignLeft)
+        self.level = Fader("Сжатие", 0, 2, 1, lambda i: LEVELS[i][1], lambda _: None)
+        form.box.addWidget(self.level)
+        self.trash_after = Switch("Оригиналы потом в корзину")
+        form.box.addWidget(self.trash_after)
+        form.box.addStretch()
+        form.box.addWidget(Go("box", "Создать архив", self.make), 0, Qt.AlignHCenter)
+        box.addWidget(form)
 
-    def eventFilter(self, source, event):
-        if source is self.pile and event.type() == QEvent.Resize:
-            self.hollow.resize(self.pile.size())
-        return super().eventFilter(source, event)
+    def pile_key(self, event):
+        if event.key() == Qt.Key_Delete:
+            return self.drop_chosen()
+        if event.matches(QKeySequence.Paste):
+            return self.paste()
+        QListWidget.keyPressEvent(self.pile, event)
+
+    def switch_mode(self, key):
+        if self.busy():
+            return
+        self.mode.select(key)
+        if key == "inside" and self.path:
+            self.stack.setCurrentWidget(self.browse_page)
+        elif key == "pack" and self.sources:
+            self.stack.setCurrentWidget(self.create_page)
+        else:
+            packing = key == "pack"
+            self.hollow_go.say("Файлы" if packing else "Открыть архив")
+            self.hollow.say("Брось сюда файлы и папки" if packing else "Брось сюда архив",
+                            "Запакую в ZIP, 7z или TAR.GZ" if packing else
+                            "ZIP, 7z, RAR, TAR, ISO. Или нажми «Открыть архив»")
+            self.stack.setCurrentWidget(self.hollow)
+            self.hollow.resizeEvent(None)
+        self.name.setText(os.path.basename(self.path) if key == "inside" and self.path else
+                          "Новый архив" if key == "pack" else "")
 
     def unpack_now(self, path):
         """«Распаковать здесь»: несколько архивов — по очереди."""
@@ -370,11 +343,13 @@ class Viewer(ViewerWindow):
         if self.busy():
             return self.say("Дождись, пока закончу")
         self.opened(path)
+        self.mode.select("inside")
         self.stack.setCurrentWidget(self.browse_page)
-        self.found, self.folder, self.password = [], "", password
+        self.found, self.folder, self.password, self.can_write = [], "", password, False
         self.back_to = ""  # папка, в которой остаться после перечитывания
-        self.tree.clear()
-        self.summary.set("Читаю архив…", None)
+        self.list.clear()
+        self.passport.set(os.path.basename(path), "Читаю архив…")
+        self.sync_keys()
 
         def work():
             try:
@@ -391,9 +366,15 @@ class Viewer(ViewerWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def ask_password(self, why):
-        text, ok = QInputDialog.getText(self, "Архив под паролем", why.capitalize() + ":",
-                                        QLineEdit.Password)
-        return text if ok and text else None
+        return ask_text(self, "Архив под паролем", why.capitalize(), secret=True, ok="Открыть",
+                        mark="arc_lock")
+
+    def unlocked(self):
+        """Спросить пароль, если без него не обойтись."""
+        if any(e.locked for e in self.found) and not self.password:
+            self.password = self.ask_password("нужен пароль") or ""
+            return bool(self.password)
+        return True
 
     def show_list(self, path, found, error):
         if path != self.path:
@@ -404,92 +385,127 @@ class Viewer(ViewerWindow):
                 if password:
                     return self.load(path, password)
             self.auto = False
-            return self.summary.set(str(error).capitalize(), None)
-        self.found = found
+            return self.passport.set(os.path.basename(path), str(error).capitalize())
+        self.found, self.can_write = found, arc.writable(path)
         self.folder, self.back_to = self.back_to, ""
         files = [e for e in found if not e.folder]
         inside = sum(e.size for e in files)
         outside = os.path.getsize(path)
         text = f"{len(files)} {plural(len(files), 'файл', 'файла', 'файлов')}"
         if inside:
-            text += f" · внутри {weight(inside)} · архив {weight(outside)}"
-            if outside < inside:
-                text += f" · −{round((1 - outside / inside) * 100)}%"
+            text += f" · внутри {weight(inside)}"
         if any(e.locked for e in files):
-            text += " · под паролем"
-        self.summary.set(text, outside / inside if inside else None)
+            text += " · пароль"
+        if not self.can_write:
+            text += " · только чтение"
+        mix = {}
+        for e in files:
+            mix[kind_name(e.name)] = mix.get(kind_name(e.name), 0) + e.size
+        saved = f"архив · −{round((1 - outside / inside) * 100)}%" if inside > outside else "архив"
+        self.passport.set(os.path.basename(path), text,
+                          [(k, v, weight(v)) for k, v in sorted(mix.items(), key=lambda i: -i[1]) if v],
+                          weight(outside), saved)
         self.fill()
+        self.list.setFocus()
         if self.auto:  # «Распаковать здесь» из меню Проводника
             self.auto = False
             self.extract_all()
 
     def fill(self):
-        self.tree.clear()
+        self.list.clear()
         query = self.search.text().strip().casefold()
         if query:
-            rows = [[e.name, False, e, e.size, e.packed or 0] for e in self.found
+            rows = [[e.name.replace("\\", "/"), False, e, e.size, e.packed or 0] for e in self.found
                     if not e.folder and query in e.name.casefold()][:2000]
         else:
             rows = children(self.found, self.folder)
-        for name, is_folder, entry, size, packed in rows:
-            item = QTreeWidgetItem([name,
-                                    weight(size) if size or not is_folder else "",
-                                    weight(packed) if packed else "",
-                                    entry.when if entry else ""])
+        biggest = max((r[3] for r in rows), default=0)
+        for name, is_folder, found, size, packed in rows:
             full = name if query else f"{self.folder}/{name}" if self.folder else name
-            item.setData(0, Qt.UserRole, (full, is_folder))
-            item.setIcon(0, pixmap_icon("folder" if is_folder else "file",
-                                        T["ac"] if is_folder else T["mu"]))
-            for column in (1, 2):
-                item.setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
-            self.tree.addTopLevelItem(item)
-        self.crumbs.setText("Найдено: " + str(len(rows)) if query else
-                            "/ " + self.folder.replace("/", "  /  ") if self.folder else "/")
-        self.back_button.setEnabled(bool(self.folder))
+            parent, _, base = full.rpartition("/")
+            if query:
+                note = parent or "в корне архива"
+            elif is_folder:
+                count = sum(1 for e in self.found if not e.folder
+                            and e.name.replace("\\", "/").startswith(full + "/"))
+                note = f"{count} {plural(count, 'файл', 'файла', 'файлов')}"
+            else:
+                note = found.when if found else ""
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, {
+                "full": full, "title": base, "folder": is_folder, "note": note,
+                "arrow": is_folder, "share": size / biggest if biggest else 0,
+                "size": weight(size) if size or not is_folder else "",
+                "packed": f"сжато {weight(packed)}" if packed else ""})
+            item.setData(Qt.AccessibleTextRole, f"{base}, {weight(size)}")
+            self.list.addItem(item)
+        self.crumbs.setText(f"Найдено: {len(rows)}" if query else
+                            self.folder.replace("/", "  /  ") if self.folder else "Весь архив")
+        self.back_key.setVisible(bool(self.folder) and not query)
+        self.sync_keys()
+
+    def sync_keys(self):
+        chosen = self.list.picked()
+        ready, write = bool(self.found), bool(self.found) and self.can_write
+        self.extract_go.say(f"Распаковать выбранное · {len(chosen)}" if chosen else "Распаковать всё")
+        for item in (self.extract_go, self.to_key, self.check_key):
+            item.setEnabled(ready)
+        self.add_key.setEnabled(bool(self.path) and self.can_write)
+        self.folder_key.setEnabled(bool(self.path) and self.can_write)
+        self.rename_key.setEnabled(write and len(chosen) == 1)
+        self.delete_key.setEnabled(write and bool(chosen))
+
+    def enter(self, folder):
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.folder = folder
+        self.fill()
 
     def up(self):
         if self.stack.currentWidget() is self.browse_page and self.folder:
-            self.folder = self.folder.rpartition("/")[0]
-            self.fill()
+            self.enter(self.folder.rpartition("/")[0])
 
-    def activate(self, item, _=0):
-        name, is_folder = item.data(0, Qt.UserRole)
-        if is_folder:
-            self.folder = name
-            return self.fill()
+    def activate(self, item):
+        data = item.data(Qt.UserRole)
+        if data["folder"]:
+            return self.enter(data["full"])
+        if not self.unlocked():
+            return
         # открыть один файл: во временную папку, а оттуда в свой просмотрщик
         where = tempfile.mkdtemp(prefix="lovi-peek-")
+        self.pulled.append(where)
+        name, path, password = self.raw_name(data["full"]), self.path, self.password
 
-        def show(result):
-            what = kind_of(result)
+        def show(made):
+            what = kind_of(made[0])
             if what:
-                open_viewer(self.host, what, result)
+                open_viewer(self.host, what, made[0])
             elif self.host is not None:  # незнакомое (и программы) не запускаем сами
-                self.host.reveal_path(Path(result))
+                self.host.reveal_path(Path(made[0]))
 
-        self.run("Достаю файл", lambda p, c: arc.extract(
-            self.path, where, [self.raw_name(name)], self.password, p, c), show)
+        self.run("Достаю файл", lambda p, c: arc.export(path, [name], where, password, p, c), show)
 
     def raw_name(self, shown):
         return next((e.name for e in self.found
                      if e.name.replace("\\", "/").rstrip("/") == shown), shown)
 
     def chosen(self):
-        return [self.raw_name(i.data(0, Qt.UserRole)[0]) for i in self.tree.selectedItems()]
+        return [self.raw_name(d["full"]) for d in self.list.picked()]
 
+    # --- наружу: мышью и через буфер ---------------------------------------------------
     def pull_chosen(self):
-        """Достать выделенное во временную папку перед перетаскиванием."""
+        """Достать выделенное во временную папку перед перетаскиванием или копированием."""
         names = self.chosen()
         if not names or not self.path or self.busy():
             return []
         picked = arc._chosen(self.found, names)
         if any(e.locked for e in picked) and not self.password:
-            self.password = self.ask_password("нужен пароль") or ""
-            if self.password:
+            if self.unlocked():
                 self.say("Пароль принят: перетащи ещё раз")
             return []
         if sum(e.size for e in picked) > DRAG_LIMIT:
-            self.say("Это больше 1 ГБ: распакуй кнопкой «В папку…»")
+            self.say("Это больше 1 ГБ: распакуй кнопкой с папкой")
             return []
         where = tempfile.mkdtemp(prefix="lovi-drag-")
         self.pulled.append(where)
@@ -506,41 +522,170 @@ class Viewer(ViewerWindow):
             QApplication.restoreOverrideCursor()
         return []
 
-    # --- добавление в открытый архив -------------------------------------------
-    def add_inside(self, paths):
+    def mime(self, paths):
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(p) for p in paths])
+        return data
+
+    def drag_out(self):
+        paths = self.pull_chosen()
+        if not paths:
+            return
+        drag = QDrag(self.list)
+        drag.setMimeData(self.mime(paths))
+        drag.setPixmap(pixmap_icon("file", T["ac"]).pixmap(32, 32))
+        drag.exec(Qt.CopyAction)
+
+    def copy_chosen(self):
+        paths = self.pull_chosen()
+        if paths:
+            QApplication.clipboard().setMimeData(self.mime(paths))
+            self.say("Скопировал: вставляй в любую папку")
+
+    def paste(self):
+        data = QApplication.clipboard().mimeData()
+        paths = [u.toLocalFile() for u in data.urls() if u.isLocalFile()] if data else []
+        if not paths:
+            return self.say("В буфере нет файлов")
+        if self.stack.currentWidget() is self.browse_page:
+            return self.add_inside(paths)
+        self.pack(paths)
+
+    # --- правка архива ----------------------------------------------------------
+    def editable(self):
         if self.busy():
-            return self.say("Дождись, пока закончу")
-        if any(e.locked for e in self.found) and not self.password:
-            self.password = self.ask_password("нужен пароль") or ""
-            if not self.password:
-                return
-        path, folder, password = self.path, self.folder, self.password
+            self.say("Дождись, пока закончу")
+            return False
+        if not self.path or self.stack.currentWidget() is not self.browse_page:
+            return False
+        if not self.can_write:
+            self.say("RAR, ISO и подобные можно только распаковывать")
+            return False
+        return self.unlocked()
 
-        def show(result):
-            self.load(result, password)
-            self.back_to = folder
-            self.say("Добавил в архив")
+    def change(self, title, job, said, folder=None):
+        """job(path, password, progress, cancel) меняет архив; потом список перечитывается."""
+        path, password = self.path, self.password
+        stay = self.folder if folder is None else folder
 
-        self.run("Добавляю в архив", lambda p, c: arc.append(
-            path, paths, folder, password, p, c), show)
+        def show(_):
+            self.load(path, password)
+            self.back_to = stay
+            self.say(said)
+
+        self.run(title, lambda p, c: job(path, password, p, c), show)
+
+    def add_inside(self, paths, folder=None):
+        if not self.editable():
+            return
+        inside = self.folder if folder is None else folder
+        self.change("Добавляю в архив", lambda path, password, p, c: arc.append(
+            path, paths, inside, password, p, c), "Добавил в архив")
+
+    def add_to_archive(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Что добавить в архив")
+        if paths:
+            self.add_inside(paths)
+
+    def move_to(self, names, folder):
+        names = [n for n in names if n != folder and n.rpartition("/")[0] != folder]
+        if names and self.editable():
+            raw = [self.raw_name(n) for n in names]
+            self.change("Перекладываю", lambda path, password, p, c: arc.move(
+                path, raw, folder, password, p, c), "Переложил")
+
+    def delete_chosen(self):
+        names = self.chosen()
+        if not names or not self.editable():
+            return
+        shown = [d["title"] for d in self.list.picked()]
+        what = f"«{shown[0]}»" if len(shown) == 1 else f"выбранное ({len(shown)})"
+        if ask(self, "Убрать из архива?", f"Убираю {what}. Вернуть будет нельзя.",
+               [("go", "Убрать")], "arc_box") == "go":
+            self.change("Убираю", lambda path, password, p, c: arc.remove(
+                path, names, password, p, c), "Убрал из архива")
+
+    def rename_chosen(self):
+        picked = self.list.picked()
+        if len(picked) != 1 or not self.editable():
+            return
+        old, name = picked[0]["title"], self.raw_name(picked[0]["full"])
+        fresh = ask_text(self, "Новое имя", old, old, ok="Переименовать")
+        if fresh and fresh != old:
+            self.change("Переименовываю", lambda path, password, p, c: arc.rename(
+                path, name, fresh, password, p, c), "Переименовал")
+
+    def new_folder(self):
+        if not self.editable():
+            return
+        name = ask_text(self, "Новая папка", "Появится здесь же, в архиве", "Новая папка",
+                        ok="Создать")
+        if name:
+            inside = self.folder
+            self.change("Создаю папку", lambda path, password, p, c: arc.new_folder(
+                path, inside, name, password, p, c), "Папка создана")
+
+    def move_out(self):
+        """Переместить из архива: сначала достать всё целиком, и только потом убрать."""
+        names = self.chosen()
+        if not names or not self.editable():
+            return
+        where = QFileDialog.getExistingDirectory(self, "Куда переместить",
+                                                 os.path.dirname(self.path))
+        if not where:
+            return
+
+        def job(path, password, progress, cancel):
+            arc.export(path, names, where, password, lambda v: progress(v / 2), cancel)
+            arc.remove(path, names, password, lambda v: progress(.5 + v / 2), cancel)
+
+        self.change("Перемещаю из архива", job, "Переместил из архива")
+
+    def item_menu(self, at):
+        item = self.list.itemAt(at)
+        if item is None:
+            entries = [("Вставить · Ctrl+V", self.paste), ("Добавить файлы…", self.add_to_archive),
+                       ("Новая папка", self.new_folder)]
+        else:
+            if not item.isSelected():
+                self.list.clearSelection()
+                item.setSelected(True)
+            entries = [("Открыть", lambda: self.activate(item)),
+                       ("Распаковать рядом с архивом", self.extract_chosen),
+                       ("Распаковать в папку…", self.extract_to),
+                       ("Скопировать · Ctrl+C", self.copy_chosen)]
+            if self.can_write:
+                entries += [("Переместить из архива…", self.move_out)]
+                if self.folder:
+                    names = [d["full"] for d in self.list.picked()]
+                    parent = self.folder.rpartition("/")[0]
+                    entries.append(("Поднять на уровень выше", lambda: self.move_to(names, parent)))
+                if len(self.list.picked()) == 1:
+                    entries.append(("Переименовать · F2", self.rename_chosen))
+                entries.append(("Убрать из архива · Del", self.delete_chosen))
+        menu(self, entries).popup(self.list.viewport().mapToGlobal(at))
 
     # --- распаковка ------------------------------------------------------------
     def extract(self, destination, names=None):
-        if not self.found:
+        if not self.found or not self.unlocked():
             return
-        if any(e.locked for e in self.found) and not self.password:
-            self.password = self.ask_password("нужен пароль") or ""
-            if not self.password:
-                return
-        path = self.path
+        path, password = self.path, self.password
 
         def show(result):
-            self.say(f"Готово: {os.path.basename(result)}")
+            first = result[0] if isinstance(result, list) else result
+            self.say(f"Готово: {os.path.basename(first)}")
             if self.host is not None:
-                self.host.reveal_path(Path(result))
+                self.host.reveal_path(Path(first))
 
-        self.run("Распаковываю", lambda p, c: arc.extract(
-            path, destination, names, self.password, p, c), show)
+        if names:  # выбранное кладём как есть, без папок из архива
+            job = lambda p, c: arc.export(path, names, destination, password, p, c)  # noqa: E731
+        else:
+            job = lambda p, c: arc.extract(path, destination, None, password, p, c)  # noqa: E731
+        self.run("Распаковываю", job, show)
+
+    def extract_main(self):
+        if self.path:
+            self.extract(os.path.dirname(self.path), self.chosen() or None)
 
     def extract_all(self):
         if self.path:
@@ -548,9 +693,8 @@ class Viewer(ViewerWindow):
 
     def extract_chosen(self):
         names = self.chosen()
-        if not names:
-            return self.say("Сначала выдели, что достать")
-        self.extract(os.path.dirname(self.path), names)
+        if names:
+            self.extract(os.path.dirname(self.path), names)
 
     def extract_to(self):
         if not self.path:
@@ -561,48 +705,43 @@ class Viewer(ViewerWindow):
             self.extract(folder, self.chosen() or None)
 
     def check(self):
-        if not self.found:
+        if not self.found or not self.unlocked():
             return
-        if any(e.locked for e in self.found) and not self.password:
-            self.password = self.ask_password("нужен пароль") or ""
-            if not self.password:
-                return
-        path = self.path
-        self.run("Проверяю", lambda p, c: arc.test(path, self.password, p, c),
+        path, password = self.path, self.password
+        self.run("Проверяю", lambda p, c: arc.test(path, password, p, c),
                  lambda _: self.say("Архив цел"))
 
     # --- создание ------------------------------------------------------------
     def new_archive(self):
         if self.busy():
             return
-        self.path = None
-        self.name.setText("Новый архив")
-        self.setWindowTitle("LOVI Архив")
-        self.stack.setCurrentWidget(self.create_page)
+        self.fill_pile()
+        self.switch_mode("pack")
 
     def pack(self, paths):
         """Добавить файлы и папки в будущий архив."""
-        if self.stack.currentWidget() is not self.create_page:
-            self.new_archive()
         for path in paths:
             path = os.path.abspath(path)
             if os.path.exists(path) and path not in self.sources:
                 self.sources.append(path)
         self.fill_pile()
+        self.switch_mode("pack")
 
     def fill_pile(self):
         self.pile.clear()
         for path in self.sources:
             folder = os.path.isdir(path)
-            self.pile.addItem(QListWidgetItem(
-                pixmap_icon("folder" if folder else "file", T["ac"] if folder else T["mu"]),
-                os.path.basename(path)))
-        self.hollow.setVisible(not self.sources)
-        for item in self.pile_buttons:
-            item.setVisible(bool(self.sources))
-        count = len(self.sources)
-        self.total.setText(f"{count} {plural(count, 'пункт', 'пункта', 'пунктов')}" if count else "")
-        if count and not self.out_name.text():
+            try:
+                size = "" if folder else weight(os.path.getsize(path))
+            except OSError:
+                size = ""
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, {"full": path, "title": os.path.basename(path), "folder": folder,
+                                       "note": os.path.dirname(path), "size": size})
+            item.setData(Qt.AccessibleTextRole, os.path.basename(path))
+            self.pile.addItem(item)
+        self.total.setText(f"Что запаковать · {len(self.sources)}")
+        if self.sources and not self.out_name.text():
             first = self.sources[0]
             self.out_name.setText(os.path.basename(first) if os.path.isdir(first)
                                   else os.path.splitext(os.path.basename(first))[0])
@@ -623,6 +762,7 @@ class Viewer(ViewerWindow):
         if not self.sources:
             self.out_name.clear()
         self.fill_pile()
+        self.switch_mode("pack")
 
     def make(self):
         if not self.sources:
@@ -635,18 +775,33 @@ class Viewer(ViewerWindow):
         if not name.lower().endswith(arc.FORMATS[fmt]):
             name += arc.FORMATS[fmt]
         target = os.path.join(os.path.dirname(self.sources[0]), name)
-        level = int(self.level.key())
-        sources = list(self.sources)
+        level = int(LEVELS[self.level.value()][0])
+        sources, bin_ = list(self.sources), self.trash_after.isChecked()
+
+        def job(progress, cancel):
+            share = .6 if bin_ else 1.0
+            made = arc.create(sources, target, fmt, level, password, lambda v: progress(v * share),
+                              cancel)
+            if bin_:  # оригиналы трогаем только после проверки того, что получилось
+                arc.test(made, password, lambda v: progress(.6 + v * .4), cancel)
+            return made
 
         def show(result):
+            left = 0
+            if bin_:
+                for item in sources:
+                    if os.path.commonpath([item, result]) != item:  # архив внутри самой папки
+                        QFile.moveToTrash(item)
+                    left += os.path.exists(item)
             self.sources = []
             self.out_name.clear()
             self.out_password.clear()
             self.fill_pile()
             self.load(result, password)
+            if bin_:
+                self.say("Оригиналы в корзине" if not left else f"Не убралось в корзину: {left}")
 
-        self.run("Упаковываю", lambda p, c: arc.create(sources, target, fmt, level, password, p, c),
-                 show)
+        self.run("Упаковываю", job, show)
 
     # --- работа в фоне --------------------------------------------------------
     def busy(self):
@@ -711,20 +866,52 @@ class Viewer(ViewerWindow):
         if path:
             self.load(path)
 
-    def dropEvent(self, event):
-        if event.source() is self.tree:  # своё же, вернули обратно
-            return event.ignore()
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        if paths and self.path and self.stack.currentWidget() is self.browse_page:
-            event.acceptProposedAction()
-            return self.add_inside(paths)
-        creating = self.stack.currentWidget() is self.create_page
-        if len(paths) == 1 and os.path.isfile(paths[0]) and kind_of(paths[0]) == "archive" \
-                and not (creating and self.sources):
-            self.load(paths[0])
-        elif paths:
-            self.pack(paths)
+    def aim_at(self, where):
+        """Куда ляжет то, что тащат (точка в окне): папка архива или None. Заодно подсвечивает."""
+        row, target = -1, None
+        if where is not None and self.stack.currentWidget() is self.browse_page:
+            local = self.list.viewport().mapFrom(self, where)
+            if self.list.viewport().rect().contains(local):
+                row = self.list.folder_row(local)
+                if row >= 0:
+                    target = self.list.data_at(row)["full"]
+            elif self.back_key.isVisible() and self.back_key.rect().contains(
+                    self.back_key.mapFrom(self, where)):
+                target = self.folder.rpartition("/")[0]
+        self.list.set_aim(row)
+        return target
+
+    def dragMoveEvent(self, event):
+        self.aim_at(event.position().toPoint())
         event.acceptProposedAction()
+
+    def dragLeaveEvent(self, _):
+        self.aim_at(None)
+
+    def dropEvent(self, event):
+        target = self.aim_at(event.position().toPoint())
+        self.list.set_aim(-1)
+        if event.source() is self.list:  # своё же, вернули в окно
+            if target is None:
+                return event.ignore()
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            return self.move_to([d["full"] for d in self.list.picked()], target)
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if not paths:
+            return
+        # всегда копия: Проводник не должен удалить оригинал сам
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        if self.stack.currentWidget() is self.browse_page:
+            # вне списка открытый ZIP не путаем с «добавить»: бросили в архив — значит внутрь
+            return self.add_inside(paths, target)
+        packing = self.mode.key() == "pack"
+        if len(paths) == 1 and os.path.isfile(paths[0]) and kind_of(paths[0]) == "archive" \
+                and not (packing and self.sources):
+            self.load(paths[0])
+        else:
+            self.pack(paths)
 
     def lovi_entries(self):
         return [("Распаковать всё", self.extract_all), ("Новый архив", self.new_archive)]

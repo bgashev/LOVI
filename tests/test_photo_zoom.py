@@ -76,7 +76,7 @@ class PhotoZoom(unittest.TestCase):
     def test_open_button_and_icons(self):
         page = self.page
         self.assertIn(page.open_btn, page.overlay)
-        for btn in (page.hold_btn, page.next_btn, page.back_btn, page.prev, page.next):
+        for btn in (page.hold_btn, page.next_btn, page.prev, page.next):
             self.assertFalse(btn.icon().isNull())
         self.assertNotIn("→", page.next_btn.text())
 

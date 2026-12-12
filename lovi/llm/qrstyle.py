@@ -1,8 +1,8 @@
 """Стили и настройки QR-кода для чата. Модули всегда тёмные на светлом: так читают все камеры."""
 import segno
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QRadialGradient)
+from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSize, QSizeF, Qt
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPageSize, QPainter,
+                           QPainterPath, QPdfWriter, QRadialGradient)
 
 STYLES = (("strict", "Строгий", "для печати"), ("brand", "Фирменный", "цвет и точки"),
           ("creative", "Креативный", "рамка и градиент"))
@@ -17,7 +17,25 @@ def readable(name):
     return ink
 
 
-def render(text, style="strict", size=1024, look=None):
+def _device(out, wide, tall):
+    """Куда рисовать: картинка в памяти, SVG или PDF (по расширению out)."""
+    if not out:
+        return QImage(wide, tall, QImage.Format_ARGB32_Premultiplied)
+    if str(out).lower().endswith(".svg"):
+        from PySide6.QtSvg import QSvgGenerator
+        svg = QSvgGenerator()
+        svg.setFileName(str(out))
+        svg.setSize(QSize(wide, tall))
+        svg.setViewBox(QRectF(0, 0, wide, tall))
+        return svg
+    pdf = QPdfWriter(str(out))
+    pdf.setResolution(72)
+    pdf.setPageSize(QPageSize(QSizeF(wide, tall), QPageSize.Point, "", QPageSize.ExactMatch))
+    pdf.setPageMargins(QMarginsF(0, 0, 0, 0))
+    return pdf
+
+
+def render(text, style="strict", size=1024, look=None, out=None):
     """look: dots square|rounded|dots|lines, eyes square|rounded|circle, color, color2,
     frame, caption, logo (путь к картинке) — поверх выбранного стиля."""
     look = look or {}
@@ -36,11 +54,12 @@ def render(text, style="strict", size=1024, look=None):
     cell = size / (n + 2 * (QUIET + frame))
     first = (QUIET + frame) * cell
     tall = size + (int(size * .13) if caption else 0)
-    image = QImage(size, tall, QImage.Format_ARGB32_Premultiplied)
     colour = look.get("color") or ("#b8351a" if style == "brand" else "")
-    image.fill(QColor("#1d1b18" if frame else "#fff3ec" if style == "brand" and not look.get("color")
-                      else "#ffffff"))
-    p = QPainter(image)
+    back = QColor("#1d1b18" if frame else "#fff3ec" if style == "brand" and not look.get("color")
+                      else "#ffffff")
+    device = _device(out, size, tall)
+    p = QPainter(device)
+    p.fillRect(QRectF(0, 0, size, tall), back)
     p.setRenderHint(QPainter.Antialiasing, not (dots == "square" and eyes == "square"))
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.setPen(Qt.NoPen)
@@ -127,4 +146,4 @@ def render(text, style="strict", size=1024, look=None):
         p.drawText(QRectF(0, size - frame * cell / 2, size, tall - size), Qt.AlignHCenter | Qt.AlignVCenter,
                    caption)
     p.end()
-    return image
+    return device

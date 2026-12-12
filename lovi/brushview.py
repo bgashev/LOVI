@@ -11,6 +11,7 @@ from .widgets import T
 
 
 class Canvas(QWidget):
+    RADIUS = 18  # скругление окна с фото
     edited = Signal()
     clicked = Signal(float, float)  # ИИ-кисть: точка на картинке
 
@@ -192,7 +193,7 @@ class Canvas(QWidget):
         p = painter(self)
         area = self.place()
         window = QPainterPath()
-        window.addRoundedRect(area.intersected(QRectF(self.rect())), 18, 18)
+        window.addRoundedRect(area.intersected(QRectF(self.rect())), self.RADIUS, self.RADIUS)
         p.setClipPath(window)
         if self.back_picture is not None:
             p.drawPixmap(area, self.back_picture, QRectF(self.back_picture.rect()))

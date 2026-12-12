@@ -6,19 +6,25 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QFile, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QLinearGradient, QColor, QDesktopServices, QGuiApplication, QPainter, QPen
+from PySide6.QtCore import QFile, QRect, QRectF, QSize, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QMenu, QMessageBox, QProgressBar, QScrollArea,
-                               QStackedWidget, QStyledItemDelegate, QToolTip, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QLabel, QMenu, QProgressBar, QScrollArea,
+                               QStackedWidget, QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from .. import convert, stats
-from ..studio import FullPage
+from ..cutoutparts import Go, Key, Soft
+from ..shutterpage import Dock
+from ..studio import SIDE, TOP, FullPage, text
+from ..toolparts import painter
 from ..toolwork import Cancelled
-from ..screenrec.tiles import Tile
-from ..widgets import T, Segmented, button, round_menu
+from ..upscaleparts import PANEL
+from ..voiceparts import Segments, capsule, flat, header, place_header
+from ..widgets import T, round_menu
 from . import scan
+from .parts import (Basket, Hero, Plate, Tree, Treemap, picture, glyph_of, KIND_GLYPH)
+from ..viewers import sheet
 
 TABS = (("map", "Карта"), ("list", "Список"), ("top", "Крупные"), ("kinds", "Виды"),
         ("dupes", "Дубликаты"))
@@ -33,128 +39,6 @@ def reveal(path):
         subprocess.Popen(["open", "-R", path])
     else:
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
-
-
-class Treemap(QWidget):
-    opened = Signal(object)   # провалиться в папку
-    menu = Signal(object, object)
-
-    def __init__(self):
-        super().__init__()
-        self.node = None
-        self.cells = []  # (прямоугольник, узел, вложенный)
-        self.hover = None
-        self.setMouseTracking(True)
-
-    def show_node(self, node):
-        self.node, self.hover = node, None
-        self.arrange()
-        self.update()
-
-    def arrange(self):
-        self.cells = []
-        if not self.node:
-            return
-        self.fill(self.node, QRectF(0, 0, self.width(), self.height()), 0)
-
-    def fill(self, node, box, depth):
-        items = [c for c in node.children if c.size > 0][:160]
-        for child, rect in zip(items, scan.squarify([c.size for c in items], box.x(), box.y(),
-                                                     box.width(), box.height())):
-            cell = QRectF(*rect)
-            if cell.width() < 3 or cell.height() < 3:
-                continue
-            self.cells.append((cell, child, depth))
-            if depth == 0 and child.folder and cell.width() > 70 and cell.height() > 60:
-                self.fill(child, cell.adjusted(5, 22, -5, -5), 1)
-
-    def resizeEvent(self, _):
-        self.arrange()
-
-    def color(self, node):
-        if not node.folder:
-            return QColor(scan.COLORS[scan.kind_of(node.name)] if node.real else "#8D99BA")
-        # папка красится по самому тяжёлому, что в ней лежит
-        item = node
-        while item.folder and item.children:
-            item = item.children[0]
-        return self.color(item) if not item.folder else QColor(scan.COLORS["other"])
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        metrics = p.fontMetrics()
-        for cell, node, depth in self.cells:
-            inner = cell.adjusted(1.5, 1.5, -1.5, -1.5)
-            color = self.color(node)
-            nested = depth == 0 and node.folder
-            round_ = 12 if depth == 0 else 8
-            if nested:  # папка — лёгкая подложка своего цвета
-                fill = QColor(color)
-                fill.setAlpha(46)
-                p.setBrush(fill)
-            else:
-                light = QLinearGradient(inner.topLeft(), inner.bottomRight())
-                light.setColorAt(0, color.lighter(126 if node is self.hover else 112))
-                light.setColorAt(1, color.darker(96 if node is self.hover else 112))
-                p.setBrush(light)
-            p.setPen(QPen(QColor(T["fg"]), 1.5) if node is self.hover else Qt.NoPen)
-            p.drawRoundedRect(inner, round_, round_)
-            if inner.width() > 46 and inner.height() > 18:
-                p.setPen(QColor(T["fg"] if nested else "#FFFFFF"))
-                box = inner.adjusted(9, 4, -6, -3)
-                name = os.path.basename(node.name) or node.name
-                text = metrics.elidedText(f"{name} · {scan.human(node.size)}" if nested else name,
-                                          Qt.ElideMiddle, int(box.width()))
-                p.drawText(box, Qt.AlignLeft | Qt.AlignTop, text)
-                if not nested and inner.height() > 38:
-                    p.setPen(QColor(255, 255, 255, 190))
-                    p.drawText(box.adjusted(0, 18, 0, 0), Qt.AlignLeft | Qt.AlignTop,
-                               scan.human(node.size))
-        if not self.cells:
-            p.setPen(QColor(T["mu"]))
-            p.drawText(self.rect(), Qt.AlignCenter, "Здесь пусто")
-        p.end()
-
-    def at(self, point):
-        for cell, node, _ in reversed(self.cells):
-            if cell.contains(point):
-                return node
-        return None
-
-    def mouseMoveEvent(self, event):
-        node = self.at(event.position())
-        if node is not self.hover:
-            self.hover = node
-            self.update()
-            self.setCursor(Qt.PointingHandCursor if node else Qt.ArrowCursor)
-        if node:
-            share = node.size / (self.node.size or 1) * 100
-            QToolTip.showText(event.globalPosition().toPoint(),
-                              f"{node.name}\n{scan.human(node.size)} · {share:.1f}%", self)
-
-    def leaveEvent(self, _):
-        self.hover = None
-        self.update()
-
-    def mousePressEvent(self, event):
-        node = self.at(event.position())
-        if not node:
-            return
-        if event.button() == Qt.RightButton:
-            self.menu.emit(node, event.globalPosition().toPoint())
-            return
-        # щелчок по вложенному открывает папку первого уровня, потом дальше вглубь
-        top = node
-        while top.parent and top.parent is not self.node:
-            top = top.parent
-        if top.folder:
-            self.opened.emit(top)
-
-    def mouseDoubleClickEvent(self, event):
-        node = self.at(event.position())
-        if node and not node.folder and node.real:
-            reveal(node.path)
 
 
 class ShareBar(QStyledItemDelegate):
@@ -180,7 +64,7 @@ class ShareBar(QStyledItemDelegate):
 
 
 class DiskPage(FullPage):
-    key, title, empty = "disk", "LOVI Память · BETA", "Папка"
+    key, title, empty = "disk", "LOVI Память", "Папка"
     want, least = (1140, 780), (940, 660)
 
     def __init__(self, box):
@@ -193,6 +77,10 @@ class DiskPage(FullPage):
         self.stage = ""
         self.target = ""
         self.task = ""
+        self.basket = {}          # id(узла) → узел: набор на удаление
+        self.filling = False
+        self.panel = QRect()
+        self.crumb = ""
         self.build()
 
     # --- сборка ----------------------------------------------------------------------
@@ -224,76 +112,73 @@ class DiskPage(FullPage):
         self.busy_note.setObjectName("muted")
         self.busy_note.setAlignment(Qt.AlignCenter)
         self.busy_note.setFixedWidth(620)
-        column.addWidget(self.busy_title, 0, Qt.AlignCenter)
-        column.addWidget(self.busy_bar, 0, Qt.AlignCenter)
-        column.addWidget(self.busy_note, 0, Qt.AlignCenter)
-        column.addWidget(button("Отменить", "soft", self.cancel), 0, Qt.AlignCenter)
+        stop = Soft("reset", "Отменить", None)
+        stop.setFixedWidth(150)
+        stop.clicked.connect(lambda _=False: self.cancel())
+        for item in (Hero(), self.busy_title, self.busy_bar, self.busy_note, stop):
+            column.addWidget(item, 0, Qt.AlignCenter)
         self.stack.addWidget(busy)
 
-        view = QWidget()
-        column = QVBoxLayout(view)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(8)
-        row = QHBoxLayout()
-        self.tabs = Segmented(TABS, "map", 86, 34, True)
+        self.stack.addWidget(QWidget())      # карта и списки стоят прямо на странице
+
+        self.tabs = Segments(list(TABS), "map", 92, 36)
+        self.tabs.setParent(self)
         self.tabs.changed.connect(lambda _: self.fill())
-        row.addWidget(self.tabs)
-        row.addStretch()
-        for name, slot, mark, wide in (
-                ("Пересканировать", lambda: self.run(self.target), "refresh", 160),
-                ("Другой диск", self.home, "disk", 136)):
-            item = Tile("act", name, slot, mark)
-            item.setFixedSize(wide, 40)
-            row.addWidget(item)
-        column.addLayout(row)
-        row = QHBoxLayout()
-        self.up_btn = Tile("act", "Выше", self.up, "up")
-        self.up_btn.setFixedSize(100, 34)
-        self.crumb = QLabel()
-        self.crumb.setObjectName("muted")
-        row.addWidget(self.up_btn)
-        row.addWidget(self.crumb, 1)
-        report = Tile("act", "Отчёт CSV", self.export, "file")
-        report.setFixedSize(132, 34)
-        row.addWidget(report)
-        column.addLayout(row)
-        self.views = QStackedWidget()
+        self.up_btn = Key("left", "Выше", self, (36, 36))
+        self.up_btn.clicked.connect(lambda _=False: self.up())
+        self.views = QStackedWidget(self)
         self.map = Treemap()
+        self.map.chosen = self.basket
         self.map.opened.connect(self.open_node)
+        self.map.picked.connect(self.toggle)
+        self.map.reveal.connect(lambda node: reveal(node.path))
         self.map.menu.connect(self.node_menu)
         self.views.addWidget(self.map)
-        self.tree = QTreeWidget()
-        self.tree.setRootIsDecorated(False)
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree = Tree()
+        self.tree.setIndentation(22)
+        self.tree.setIconSize(QSize(30, 30))
+        self.tree.setSelectionMode(QAbstractItemView.NoSelection)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.tree_menu)
         self.tree.itemDoubleClicked.connect(self.twice)
+        self.tree.itemExpanded.connect(self.expand)
+        self.tree.itemChanged.connect(self.checked)
         self.tree.setItemDelegateForColumn(2, ShareBar(self.tree))
         self.views.addWidget(self.tree)
-        column.addWidget(self.views, 1)
-        row = QHBoxLayout()
-        self.legend = QLabel()
-        self.legend.setWordWrap(True)
-        row.addWidget(self.legend, 1)
-        self.dupe_btn = button("Выбрать лишние копии", "soft", self.pick_extra)
-        self.trash_btn = button("В корзину", "soft", self.trash_selected)
-        row.addWidget(self.dupe_btn)
-        row.addWidget(self.trash_btn)
-        column.addLayout(row)
-        self.stack.addWidget(view)
+
+        self.list = Basket(self)
+        self.list.toggled.connect(self.toggle)
+        self.dupe_btn = Soft("check", "Выбрать лишние копии", self)
+        self.dupe_btn.clicked.connect(lambda _=False: self.pick_extra())
+        self.dock = Dock(self, ("d_report", "Отчёт CSV", self.export),
+                         ("eye", "Показать в папке", self.show_last))
+        self.trash_btn = Go()
+        self.trash_btn.glyph = "d_trash"
+        self.trash_btn.setParent(self)
+        self.trash_btn.clicked.connect(lambda _=False: self.trash_selected())
+        keys = []
+        for glyph, tip, slot in (("d_disk", "Другой диск", self.home),
+                                 ("reset", "Пересканировать", lambda: self.run(self.target))):
+            key = Key(glyph, tip, self)
+            key.clicked.connect(lambda _=False, slot=slot: slot())
+            keys.append(key)
+        self.head_cap = capsule(self, *keys)
+        self.parts = (self.tabs, self.views, self.list, self.dock, self.trash_btn, self.head_cap)
         self.paint_style()
+        self.reveal_view(False)
 
     def paint_style(self):
         self.stack.setStyleSheet(f"""
-QFrame#volume {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 18px; }}
-QFrame#volume QLabel {{ border: none; }}
 QProgressBar {{ background: {T['soft']}; border: none; border-radius: 4px; }}
 QProgressBar::chunk {{ background: {T['ac']}; border-radius: 4px; }}
-QTreeWidget {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 14px; padding: 4px; outline: 0; }}
-QTreeWidget::item {{ height: 28px; }}
-QTreeWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}
-QHeaderView::section {{ background: transparent; border: none; color: {T['mu']}; padding: 4px 6px; font-size: 12px; }}
+""")
+        self.tree.setStyleSheet(f"""
+QTreeWidget {{ background: {T['card']}; border: 1px solid {T['line']}; border-radius: 22px; padding: 8px; outline: 0; }}
+QTreeWidget::item {{ height: 36px; color: {T['fg']}; }}
+QTreeWidget::item:hover {{ background: {T['soft']}; }}
+QTreeWidget::indicator {{ width: 14px; height: 14px; border-radius: 8px; border: 1.5px solid {T['mu']}; background: transparent; }}
+QTreeWidget::indicator:checked {{ border: 1.5px solid {T['ac']}; background: {T['ac']}; }}
+QHeaderView::section {{ background: transparent; border: none; color: {T['mu']}; padding: 4px 6px; font-size: 11px; }}
 QHeaderView {{ background: transparent; }}
 """)
 
@@ -302,8 +187,63 @@ QHeaderView {{ background: transparent; }}
         self.paint_style()
         self.refresh()
 
+    def viewing(self):
+        return bool(self.result) and self.stack.currentIndex() == 2
+
+    def reveal_view(self, on):
+        """Показать карту с панелью или стартовый экран / ход работы."""
+        for item in self.parts:
+            item.setVisible(on)
+        if not on:
+            self.up_btn.hide()
+            self.dupe_btn.hide()
+        self.stack.setVisible(not on)
+        self.update()
+
+    def page_index(self, index):
+        self.stack.setCurrentIndex(index)
+        self.reveal_view(index == 2)
+
+    def arrange(self):
+        super().arrange()
+        place_header(self, TOP, SIDE)
+        if hasattr(self, "head_cap"):
+            self.head_cap.move(self.nav_btn.x() - self.head_cap.width() - 4,
+                               TOP + 20 - self.head_cap.height() // 2)
+
     def layout_page(self, area):
         self.stack.setGeometry(area)
+        if not hasattr(self, "head_cap"):
+            return
+        x, y, w, h = area.x(), area.y(), area.width(), area.height()
+        left = w - PANEL - 14
+        self.tabs.move(x, y)
+        self.up_btn.move(x + self.tabs.width() + 8, y)
+        self.views.setGeometry(x, y + 46, left, h - 46)
+        self.panel = QRect(x + w - PANEL, y, PANEL, h)
+        px, pw = self.panel.x() + 14, PANEL - 28
+        bottom = self.panel.bottom() - 13
+        self.dock.move(px, bottom - 52)
+        self.trash_btn.setGeometry(px + 108, bottom - 52, pw - 108, 52)
+        extra = 48 if not self.dupe_btn.isHidden() else 0
+        self.dupe_btn.setGeometry(px, bottom - 100, pw, 40)
+        self.list.setGeometry(px, y + 38, pw, bottom - 62 - extra - (y + 38))
+
+    def paintEvent(self, _):
+        p = painter(self)
+        header(p, self.title, self.status(), TOP, SIDE)
+        if not self.viewing():
+            return
+        flat(p, self.panel, 26)
+        text(p, QRectF(self.panel.x() + 16, self.panel.y() + 14, PANEL - 32, 16),
+             "В НАБОРЕ НА УДАЛЕНИЕ" if self.basket else "САМОЕ ТЯЖЁЛОЕ", 10, T["mu"], 700)
+        left = self.up_btn.geometry().right() + 10 if self.up_btn.isVisible() else self.tabs.geometry().right() + 12
+        wide = self.views.geometry().right() - left
+        if wide > 60:
+            p.setFont(self.font())
+            text(p, QRectF(left, self.tabs.y(), wide, 36),
+                 p.fontMetrics().elidedText(self.crumb, Qt.ElideMiddle, int(wide)), 11, T["mu"], 500,
+                 align=Qt.AlignRight | Qt.AlignVCenter)
 
     def status(self):
         if self.work.running:
@@ -320,7 +260,7 @@ QHeaderView {{ background: transparent; }}
         if self.work.running:
             return
         if self.result:
-            self.stack.setCurrentIndex(2)
+            self.page_index(2)
             self.fill()
         else:
             self.home()
@@ -335,48 +275,50 @@ QHeaderView {{ background: transparent; }}
             if widget:
                 widget.hide()
                 widget.deleteLater()
-        for path, name, total, free in scan.volumes():
-            card = QFrame()
-            card.setObjectName("volume")
-            row = QHBoxLayout(card)
-            row.setContentsMargins(18, 14, 14, 14)
-            column = QVBoxLayout()
-            head = QLabel(name)
-            head.setObjectName("head")
-            column.addWidget(head)
-            bar = QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(8)
-            bar.setRange(0, 1000)
-            bar.setValue(int((total - free) / total * 1000))
-            column.addWidget(bar)
-            note = QLabel(f"Занято {scan.human(total - free)} из {scan.human(total)} · "
-                          f"свободно {scan.human(free)}")
-            note.setObjectName("muted")
-            column.addWidget(note)
-            row.addLayout(column, 1)
-            row.addWidget(button("Разобрать", "go", lambda path=path: self.run(path)))
-            self.start_column.addWidget(card)
-        holder = QWidget()
-        row = QHBoxLayout(holder)
-        row.setContentsMargins(0, 4, 0, 0)
-        for title, folder in (("Загрузки", "Downloads"), ("Рабочий стол", "Desktop"),
-                              ("Документы", "Documents"), ("Вся моя папка", "")):
+        middle = QWidget()
+        middle.setFixedWidth(560)
+        column = QVBoxLayout(middle)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(10)
+        column.addWidget(Hero(), 0, Qt.AlignHCenter)
+        title = QLabel("Куда делось место?")
+        title.setObjectName("head")
+        title.setAlignment(Qt.AlignCenter)
+        column.addWidget(title)
+        for path, name, total, free in scan.volumes()[:6]:
+            plate = Plate("d_disk", name, f"свободно {scan.human(free)} из {scan.human(total)}",
+                          (total - free) / total)
+            plate.clicked.connect(lambda _=False, path=path: self.run(path))
+            column.addWidget(plate)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        for name, folder, glyph in (("Загрузки", "Downloads", "d_load"),
+                                    ("Рабочий стол", "Desktop", "folder"),
+                                    ("Документы", "Documents", "d_docs"), ("Всё моё", "", "folder")):
             path = str(Path.home() / folder) if folder else str(Path.home())
             if os.path.isdir(path):
-                row.addWidget(button(title, "soft", lambda path=path: self.run(path)))
-        row.addWidget(button("Выбрать папку…", "soft", self.browse))
+                plate = Plate(glyph, name)
+                plate.clicked.connect(lambda _=False, path=path: self.run(path))
+                row.addWidget(plate)
+        plate = Plate("d_more", "Папка…")
+        plate.clicked.connect(lambda _=False: self.browse())
+        row.addWidget(plate)
         row.addStretch()
-        self.start_column.addWidget(holder)
+        column.addLayout(row)
+        self.start_column.addWidget(middle, 0, Qt.AlignHCenter)
         hint = QLabel("Ничего не удаляется само. Всё, что уберёшь отсюда, уходит в корзину, "
                       "а системные папки защищены."
                       + (" macOS может спросить доступ к папкам: без него они не посчитаются."
                          if sys.platform == "darwin" else ""))
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        self.start_column.addWidget(hint)
-        self.stack.setCurrentIndex(0)
-        self.update()
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setFixedWidth(560)
+        hint.setMinimumHeight(44)
+        self.start_column.addWidget(hint, 0, Qt.AlignHCenter)
+        self.basket.clear()
+        self.page_index(0)
 
     def browse(self):
         folder = QFileDialog.getExistingDirectory(self.window(), "Что разобрать", str(Path.home()))
@@ -399,7 +341,8 @@ QHeaderView {{ background: transparent; }}
         self.busy_title.setText("Считаю")
         self.busy_bar.setRange(0, 1000 if used else 0)
         self.busy_note.setText(path)
-        self.stack.setCurrentIndex(1)
+        self.basket.clear()
+        self.page_index(1)
 
         def job(progress, cancelled):
             def told(total, count, folder):
@@ -422,7 +365,7 @@ QHeaderView {{ background: transparent; }}
         self.busy_title.setText("Сравниваю файлы")
         self.busy_bar.setRange(0, 1000)
         self.busy_note.setText("Сначала по размеру, потом по содержимому")
-        self.stack.setCurrentIndex(1)
+        self.page_index(1)
         root = self.result.root
 
         def job(progress, cancelled):
@@ -448,7 +391,7 @@ QHeaderView {{ background: transparent; }}
         if self.task == "scan":
             if result is not None:
                 self.result, self.node, self.dupes, self.kind = result, result.root, None, None
-                self.stack.setCurrentIndex(2)
+                self.page_index(2)
                 self.tabs.select("map")
                 self.fill()
                 stats.track("tool.disk")
@@ -458,26 +401,92 @@ QHeaderView {{ background: transparent; }}
         else:
             if result is not None:
                 self.dupes = result
-            self.stack.setCurrentIndex(2)
+            self.page_index(2)
             self.fill()
         if error:
             self.box.say("Не получилось: " + error)
         self.update()
 
     # --- показ -----------------------------------------------------------------------
-    def row(self, values, node=None, share=None, color=None, parent=None):
+    def row(self, values, node=None, share=None, glyph=None, parent=None):
         item = QTreeWidgetItem(values)
         item.setData(0, NODE, node)
         if share is not None:
             item.setData(2, SHARE, share)
-        if color:
-            item.setForeground(0, QColor(color))
+        if node is not None:
+            glyph = glyph or glyph_of(node)
+            if node.real and node.parent:
+                item.setCheckState(0, Qt.Checked if id(node) in self.basket else Qt.Unchecked)
+        if glyph:
+            item.setIcon(0, picture(glyph))
         item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         if parent is None:
             self.tree.addTopLevelItem(item)
         else:
             parent.addChild(item)
         return item
+
+    def child_rows(self, node, parent=None):
+        for child in node.children[:2000]:
+            item = self.row([child.name, scan.human(child.size), "", self.date(child)], child,
+                            child.size / (node.size or 1), parent=parent)
+            if child.folder and child.children:
+                item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+
+    def expand(self, item):
+        """Содержимое папки подгружается, когда её раскрыли."""
+        node = item.data(0, NODE)
+        if node and node.folder and not item.childCount():
+            self.filling = True
+            self.child_rows(node, item)
+            self.filling = False
+
+    def checked(self, item, column):
+        node = item.data(0, NODE)
+        if self.filling or column or not node or not node.real or not node.parent:
+            return
+        on = item.checkState(0) == Qt.Checked
+        if on != (id(node) in self.basket):
+            self.toggle(node, False)
+
+    def toggle(self, node, refill=True):
+        if not node.real or not node.parent:
+            return
+        if self.basket.pop(id(node), None) is None:
+            self.basket[id(node)] = node
+        if refill and self.tabs.key() != "map":
+            self.sync_checks()
+        self.map.update()
+        self.side()
+
+    def sync_checks(self):
+        def walk(item):
+            node = item.data(0, NODE)
+            if node and node.real and node.parent:
+                item.setCheckState(0, Qt.Checked if id(node) in self.basket else Qt.Unchecked)
+            for i in range(item.childCount()):
+                walk(item.child(i))
+
+        self.filling = True
+        for i in range(self.tree.topLevelItemCount()):
+            walk(self.tree.topLevelItem(i))
+        self.filling = False
+
+    def side(self):
+        """Правая панель: набор, а пока он пуст — самое тяжёлое в этой папке."""
+        node = self.node or self.result.root
+        picked = list(self.basket.values())
+        heavy = [c for c in node.children if c.real and c.size > 0][:8]
+        self.list.show_nodes(picked or heavy, self.basket)
+        size = sum(n.size for n in picked)
+        self.trash_btn.setEnabled(bool(picked))
+        self.trash_btn.set_state("ready", f"Убрать {scan.human(size)}" if picked else "Набор пуст")
+        self.dock.keys[1].setEnabled(bool(picked))
+        self.update()
+
+    def show_last(self):
+        if self.basket:
+            reveal(list(self.basket.values())[-1].path)
 
     def columns(self, titles):
         self.tree.clear()
@@ -502,36 +511,33 @@ QHeaderView {{ background: transparent; }}
         self.up_btn.setVisible(tab in ("map", "list") and node is not self.result.root
                                or tab == "kinds" and self.kind is not None)
         self.dupe_btn.setVisible(tab == "dupes" and bool(self.dupes))
-        self.trash_btn.setVisible(tab != "map" and not (tab == "kinds" and self.kind is None))
-        self.crumb.setText(f"{node.path}  ·  {scan.human(node.size)}")
-        self.legend.setText("   ".join(
-            f"<span style='color:{color}; font-size:17px'>●</span>&nbsp;{name}" for _, name, color, _ in scan.KINDS)
-            if tab == "map" else "Правая кнопка — что можно сделать с файлом")
+        self.crumb = f"{node.path}  ·  {scan.human(node.size)}"
+        self.filling = True
         if tab == "map":
             self.map.show_node(node)
         elif tab == "list":
             self.columns(["Название", "Размер", "Доля", "Изменён"])
-            for child in node.children[:2000]:
-                self.row([("📁 " if child.folder else "") + child.name, scan.human(child.size), "",
-                          self.date(child)], child, child.size / (node.size or 1))
+            self.child_rows(node)
         elif tab == "top":
-            self.crumb.setText("Самые тяжёлые файлы")
+            self.crumb = "Самые тяжёлые файлы"
             self.listing(self.result.top())
         elif tab == "kinds":
             if self.kind:
-                self.crumb.setText(f"{scan.NAMES[self.kind]}: самые тяжёлые")
+                self.crumb = f"{scan.NAMES[self.kind]}: самые тяжёлые"
                 self.listing(self.result.top(self.kind))
             else:
-                self.crumb.setText("Двойной щелчок покажет самые тяжёлые файлы вида")
+                self.crumb = "Двойной щелчок — файлы этого вида"
                 self.columns(["Вид", "Размер", "Доля", "Файлов"])
                 total = self.result.root.size or 1
                 for key, (size, count) in sorted(self.result.kinds.items(), key=lambda x: -x[1][0]):
                     item = self.row([scan.NAMES[key], scan.human(size), "", str(count)],
-                                    share=size / total, color=scan.COLORS[key])
+                                    share=size / total, glyph=KIND_GLYPH[key])
                     item.setData(0, Qt.UserRole + 2, key)
         else:
             self.show_dupes()
-        self.update()
+        self.filling = False
+        self.side()
+        self.arrange()
 
     def listing(self, nodes):
         self.columns(["Файл", "Размер", "Доля", "Изменён"])
@@ -544,13 +550,13 @@ QHeaderView {{ background: transparent; }}
     def show_dupes(self):
         self.columns(["Одинаковые файлы (от 1 МБ)", "Размер"])
         if self.dupes is None:
-            self.crumb.setText("Поиск читает содержимое файлов и может занять время")
+            self.crumb = "Поиск читает файлы и может занять время"
             item = self.row(["▶  Найти дубликаты", ""])
             item.setData(0, Qt.UserRole + 3, True)
             return
         spare = sum(g[0].size * (len(g) - 1) for g in self.dupes)
-        self.crumb.setText(f"Групп: {len(self.dupes)} · лишнего примерно {scan.human(spare)}"
-                           if self.dupes else "Одинаковых файлов не нашлось")
+        self.crumb = (f"Групп: {len(self.dupes)} · лишнего примерно {scan.human(spare)}"
+                      if self.dupes else "Одинаковых файлов не нашлось")
         for group in self.dupes[:400]:
             head = self.row([f"{group[0].name} — копий: {len(group)}", scan.human(group[0].size)])
             for node in group:
@@ -578,25 +584,24 @@ QHeaderView {{ background: transparent; }}
         node = item.data(0, NODE)
         if not node or not node.real:
             return
-        if node.folder:
-            self.open_node(node)
-        else:
+        if not node.folder:        # папку двойной щелчок раскрывает на месте
             reveal(node.path)
 
     # --- действия --------------------------------------------------------------------
     def selected(self):
-        return [n for n in (i.data(0, NODE) for i in self.tree.selectedItems()) if n and n.real]
+        return list(self.basket.values())
 
     def pick_extra(self):
-        """В каждой группе оставить один файл (с самым коротким путём), остальные выделить."""
-        self.tree.clearSelection()
-        for index in range(self.tree.topLevelItemCount()):
-            head = self.tree.topLevelItem(index)
-            kids = [head.child(i) for i in range(head.childCount())]
-            if len(kids) > 1:
-                keep = min(kids, key=lambda i: (len(i.data(0, NODE).path), i.data(0, NODE).path))
-                for item in kids:
-                    item.setSelected(item is not keep)
+        """В каждой группе оставить один файл (с самым коротким путём), остальные — в набор."""
+        for group in self.dupes or []:
+            if len(group) > 1:
+                keep = min(group, key=lambda n: (len(n.path), n.path))
+                for node in group:
+                    if node is keep:
+                        self.basket.pop(id(node), None)
+                    else:
+                        self.basket[id(node)] = node
+        self.fill()
 
     def tree_menu(self, point):
         item = self.tree.itemAt(point)
@@ -633,11 +638,11 @@ QHeaderView {{ background: transparent; }}
     def trash_selected(self):
         nodes = self.selected()
         if not nodes:
-            return self.box.say("Сначала выдели, что убрать")
+            return self.box.say("Сначала положи что-нибудь в набор")
         self.trash(nodes)
 
     def confirm(self, text):
-        return QMessageBox.question(self.window(), "LOVI Память", text) == QMessageBox.Yes
+        return sheet.confirm(self.window(), "LOVI Память", text, "Убрать", safe=True)
 
     def trash(self, nodes):
         if self.work.running:
@@ -672,6 +677,7 @@ QHeaderView {{ background: transparent; }}
         for node in allowed:
             if QFile.moveToTrash(node.path):
                 scan.forget(self.result, node)
+                self.drop(node)
                 done += node.size
                 if self.dupes:
                     self.dupes = [g for g in ([n for n in group if n is not node]
@@ -683,6 +689,16 @@ QHeaderView {{ background: transparent; }}
         self.fill()
         self.box.say(f"В корзину: {scan.human(done)}"
                      + (f". Не получилось: {failed} (занято или нет прав)" if failed else ""))
+
+    def drop(self, gone):
+        """Убрать из набора удалённое и всё, что лежало внутри него."""
+        for key, node in list(self.basket.items()):
+            up = node
+            while up:
+                if up is gone:
+                    del self.basket[key]
+                    break
+                up = up.parent
 
     def export(self):
         if not self.result:

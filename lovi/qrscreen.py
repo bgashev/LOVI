@@ -2,7 +2,7 @@
 import json
 import os
 
-from PySide6.QtCore import QMarginsF, QSizeF, Qt, QUrl
+from PySide6.QtCore import QMarginsF, QRect, QRectF, QSizeF, Qt, QUrl
 from PySide6.QtGui import QColor, QPageLayout, QPageSize
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
@@ -10,8 +10,12 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from . import qr, stats
 from .store import data_dir
-from .studio import FullPage
+from .parts import font
+from .studio import TOP, FullPage
+from .toolparts import heading, painter
 from .widgets import T
+
+SIDE = 22
 
 
 class QrScreen(FullPage):
@@ -40,9 +44,27 @@ class QrScreen(FullPage):
     def take(self, paths):
         pass
 
-    def layout_page(self, area):
+    def arrange(self):
+        if not hasattr(self, "view"):
+            return
+        self.back_btn.setGeometry(SIDE, TOP, 40, 40)
+        self.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
+                                    "border-radius: 20px; }")
+        self.nav_btn.adjustSize()
+        self.nav_btn.setGeometry(self.width() - SIDE - self.nav_btn.width(), TOP,
+                                 self.nav_btn.width(), 40)
+        area = QRect(SIDE, TOP + 56, self.width() - 2 * SIDE, self.height() - TOP - 76)
         self.view.setGeometry(area)
         self.view.setZoomFactor(min(1.15, max(.75, min(area.width() / 1110, area.height() / 690))))
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setFont(heading(20))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(SIDE + 52, TOP - 1, 400, 26), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setFont(font(11, False))
+        p.drawText(QRectF(SIDE + 52, TOP + 25, 400, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   self.status())
 
     def load(self):
         """Грузим заново только когда сменилась тема: набранное иначе не теряется."""

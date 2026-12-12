@@ -1,19 +1,20 @@
 """«Растр в вектор»: живой предпросмотр кривыми, чистка нейросетью, SVG и PDF, пачка."""
 import os
 
-from PySide6.QtCore import QByteArray, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QByteArray, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPen
 from PySide6.QtSvg import QSvgRenderer
 
-from .editor.controls import Ticks
-from .screenrec.tiles import Tile
 from . import stats, toolwork, vectorize
 from .compare import qimage
 from .neural import upscaler
-from .picturebatch import PicturePage
+from .cutoutparts import Choice, Option
+from .glide import Glide
+from .shutterpage import ShutterPage
+from .voiceparts import Segments
 from .studio import text
 from .toolbox import Work
-from .widgets import T, button
+from .widgets import T
 
 SMOOTHING = ("Углы", "Чуть", "Ровно", "Плавно")
 BACKS = (("keep", "Оставить"), ("flat", "Однотонный"), ("neural", "Нейросетью"))
@@ -22,6 +23,7 @@ COLORS = (0, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
 THRESHOLDS = (-60, -40, -25, -12, 0, 12, 25, 40, 60)
 CLEANER = "art"
 SHORT = {"logo": "Логотип", "bw": "Ч/б", "art": "Рисунок"}
+MARKS = {"logo": "spark", "bw": "soft", "art": "brush"}
 
 
 def build(picture, options, cache, key, progress, cancelled):
@@ -61,10 +63,9 @@ def build(picture, options, cache, key, progress, cancelled):
     return svg, used, cleaned is not None
 
 
-class VectorPage(PicturePage):
+class VectorPage(ShutterPage):
     key, title, empty = "vector", "Растр в вектор", "Картинки"
-    invite_text = ("Пиксели в кривые", "Перетащи сюда логотип, подпись или рисунок",
-                   "SVG и PDF, которые не мылятся ни на визитке, ни на билборде")
+    empty_title, labels = "Брось сюда логотип или рисунок", ("РАСТР", "ВЕКТОР")
 
     def __init__(self, box):
         super().__init__(box)
@@ -76,7 +77,6 @@ class VectorPage(PicturePage):
         self.format = self.setting("format", "svg")
         self.clean = self.setting("clean", upscaler.ready(CLEANER))
         self.cache, self.made = {}, {}
-        self.view.labels = ("РАСТР", "ВЕКТОР")
         self.live = Work(self)
         self.live.finished.connect(self.live_done)
         self.live.progress.connect(self.live_progress)
@@ -84,24 +84,26 @@ class VectorPage(PicturePage):
         self.wait = QTimer(self)
         self.wait.setSingleShot(True)
         self.wait.timeout.connect(self.preview)
-        marks = dict(zip(vectorize.PRESETS, ("spark", "half", "brush")))
-        self.presets = [Tile("tile", SHORT[k], lambda k=k: self.set("preset", k), marks.get(k, "spark"))
-                        for k in vectorize.PRESETS]
-        for item, k in zip(self.presets, vectorize.PRESETS):
-            item.setToolTip(vectorize.PRESETS[k]["note"])
-        self.amount = Ticks("Цветов", 0, 1, 0, 0, str)
+        self.dress()
+        self.copy_btn = self.extra_btn
+        self.run_btn.glyph = "check"
+        self.presets = Choice([(k, MARKS.get(k, "spark"), SHORT[k]) for k in vectorize.PRESETS],
+                              self.preset, 92, 284)
+        self.presets.changed.connect(lambda k: self.set("preset", k))
+        self.amount = Glide("cut:soft", "Цветов", 0, 1, 0, 0, str)
         self.amount.changed.connect(self.slid)
-        self.smooths = [Tile("seg", name, lambda i=i: self.set("smooth", i))
-                        for i, name in enumerate(SMOOTHING)]
-        self.backs = [Tile("seg", name, lambda k=k: self.set("back", k)) for k, name in BACKS]
-        self.clean_btn = Tile("row", "", lambda: self.set("clean", not self.clean), "spark")
-        self.formats = [Tile("seg", name, lambda k=k: self.set("format", k, False))
-                        for k, name in FORMATS]
-        self.tracks = []
-        self.copy_btn = button("Копировать SVG", "soft", self.copy_svg)
-        self.controls_list = [*self.presets, self.amount, *self.smooths, *self.backs,
-                              self.clean_btn, *self.formats]
-        for item in (*self.controls_list, self.copy_btn):
+        self.smooths = Segments([(str(i), n) for i, n in enumerate(SMOOTHING)], str(self.smooth), 70, 34)
+        self.smooths.changed.connect(lambda i: self.set("smooth", int(i)))
+        self.backs = Segments(list(BACKS), self.back, 94, 34)
+        self.backs.changed.connect(lambda k: self.set("back", k))
+        self.clean_row = Option("wand", "Чистить нейросетью", "", self)
+        self.clean_row.switch.setChecked(bool(self.clean))
+        self.clean_row.switch.toggled.connect(lambda on: self.set("clean", on))
+        self.formats = Segments(list(FORMATS), self.format, 62, 34)
+        self.formats.changed.connect(lambda k: self.set("format", k, False))
+        self.controls_list = [self.presets, self.amount, self.smooths, self.backs,
+                              self.clean_row, self.formats]
+        for item in self.controls_list:
             item.setParent(self)
         self.sync()
         self.show_state()
@@ -109,6 +111,9 @@ class VectorPage(PicturePage):
     # --- настройки -------------------------------------------------------------------
     def options(self):
         return (self.preset, self.colors, self.threshold, self.smooth, self.back, self.clean)
+
+    def extra_key(self):
+        return ("copy", "Копировать SVG", self.copy_svg)
 
     def set(self, name, value, redraw=True):
         setattr(self, name, value)
@@ -136,13 +141,6 @@ class VectorPage(PicturePage):
             self.set("threshold" if self.preset == "bw" else "colors", picked)
 
     def sync(self):
-        groups = ((self.presets, list(vectorize.PRESETS).index(self.preset)),
-                  (self.smooths, self.smooth),
-                  (self.backs, [k for k, _ in BACKS].index(self.back)),
-                  (self.formats, [k for k, _ in FORMATS].index(self.format)))
-        for items, on in groups:
-            for i, item in enumerate(items):
-                item.set_on(i == on)
         bw = self.preset == "bw"
         choices = THRESHOLDS if bw else COLORS
         self.amount.name = "Порог чёрного" if bw else "Цветов"
@@ -154,18 +152,19 @@ class VectorPage(PicturePage):
         if self.amount.grab is None:
             self.amount.value = choices.index(self.threshold if bw else self.colors)
         self.amount.update()
-        self.clean_btn.set_on(bool(self.clean))
-        note = "" if upscaler.ready(CLEANER) else " · 18 МБ"
-        self.clean_btn.setText("Чистить нейросетью" + note)
+        self.clean_row.note = "" if upscaler.ready(CLEANER) else "скачаю 18 МБ"
+        if not self.clean_row.note:
+            self.clean_row.note = "ровнее края у мелких картинок"
+        self.clean_row.update()
         count = len(self.items)
-        self.run_btn.setText("Сохранить вектор" if count < 2 else f"Сохранить все ({count})")
+        if not self.work.running:
+            self.run_btn.set_state("ready", "Сохранить" if count < 2 else f"Сохранить ({count})")
 
     def show_state(self):
         super().show_state()
-        if hasattr(self, "copy_btn"):
+        if self.dressed and hasattr(self, "formats"):
             self.sync()
-            self.copy_btn.setVisible(bool(self.items) and self.current_svg() is not None)
-            self.copy_btn.raise_()
+            self.copy_btn.setEnabled(self.current_svg() is not None)
 
     def changed(self):
         self.update()
@@ -208,10 +207,12 @@ class VectorPage(PicturePage):
 
     def live_progress(self, share, caption):
         self.live_note = f"{caption} · {share * 100:.0f}%"
+        self.view.set_sweep(share)
         self.update()
 
     def live_done(self, result, error, stopped):
         self.live_note = ""
+        self.view.set_sweep(None)
         if error:
             self.note = "Не получилось: " + error
         elif result:
@@ -249,72 +250,41 @@ class VectorPage(PicturePage):
             self.update()
 
     # --- расстановка -----------------------------------------------------------------
-    def layout_panel(self, area):
-        x, y, w = area.x(), area.y(), area.width()
-        tight = area.height() < 560
-        gap = 3 if tight else 12
-        self.titles, self.tracks = [], []
+    def place_controls(self, px, top, pw):
+        if not hasattr(self, "formats"):
+            return
+        middle = lambda w: px + (pw - w.width()) // 2
+        self.titles = []
+        self.presets.move(middle(self.presets), top)
+        self.amount.setGeometry(px, top + 44, pw, 62)
+        top += 114
+        for title, item in (("КРАЯ", self.smooths), ("ФОН", self.backs)):
+            self.titles.append((top, title))
+            item.move(middle(item), top + 18)
+            top += 58
+        self.clean_row.setGeometry(px, top, pw, 44)
+        top += 52
+        self.titles.append((top, "ФАЙЛ"))
+        self.formats.move(middle(self.formats), top + 18)
 
-        def head(title):
-            nonlocal y
-            self.titles.append((y, title))
-            y += 17 if tight else 20
-
-        def segments(title, items):
-            nonlocal y
-            head(title)
-            self.tracks.append(QRect(x, y, w, 36))
-            total = sum(len(i.text()) + 4 for i in items)
-            at = x + 3
-            for item in items:  # длинным подписям — место пошире
-                wide = (w - 6) * (len(item.text()) + 4) // total
-                item.setGeometry(at, y + 3, wide, 30)
-                at += wide
-            y += 36 + gap
-
-        head("ЧТО НА КАРТИНКЕ")
-        wide = (w - 12) // 3
-        high = 48 if tight else 64
-        for i, item in enumerate(self.presets):
-            item.setGeometry(x + i * (wide + 6), y, wide, high)
-        y += high + gap
-        self.amount.setGeometry(x, y, w, 48)
-        y += 48 + gap
-        segments("КРАЯ", self.smooths)
-        segments("ФОН", self.backs)
-        self.clean_btn.setGeometry(x, y, w, 36 if tight else 44)
-        y += (36 if tight else 44) + gap
-        segments("ФАЙЛ", self.formats)
-        self.info_box = QRect(x, y - gap + 4, w, max(0, area.bottom() - y + gap - 4))
-        self.copy_btn.adjustSize()
-        self.copy_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 56,
-                                  self.copy_btn.sizeHint().width(), 44)
-
-    def paint_panel(self, p):
+    def paint_extra(self, p):
         for y, title in self.titles:
             self.heading_line(p, y, title)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["bg"]))
-        for track in self.tracks:
-            p.drawRoundedRect(track, 18, 18)
+        right, base = self.panel.x() - 18, self.strip.y() + 12
+        box = QRectF(right - 220, base, 220, 18)
         found = self.current_svg()
-        box = self.info_box
-        if self.work.running or box.height() < 16:
-            return
         if self.live_note:
-            text(p, QRectF(box.x(), box.y(), box.width(), 16), self.live_note, 11, T["ac"], 800)
+            text(p, box, self.live_note, 11, T["ac"], 700, align=Qt.AlignRight | Qt.AlignVCenter)
         elif found:
-            _, svg, used, cleaned = found
+            _, svg, used, _ = found
             line = f"контуров {vectorize.count_paths(svg)} · цветов {len(used)} · " \
                    f"{max(1, len(svg) // 1024)} КБ"
-            text(p, QRectF(box.x(), box.y(), box.width(), 16), line, 11, T["mu"], 700)
-            if box.height() >= 38:
-                shown = used[:16]
-                left = box.x() + (box.width() - len(shown) * 17) / 2
-                for i, color in enumerate(shown):
-                    p.setPen(QPen(QColor(T["line"]), 1))
-                    p.setBrush(QColor(color))
-                    p.drawEllipse(QRectF(left + i * 17, box.y() + 21, 14, 14))
+            text(p, box, line, 11, T["mu"], 700, align=Qt.AlignRight | Qt.AlignVCenter)
+            shown = used[:12]
+            for i, color in enumerate(shown):
+                p.setPen(QPen(QColor(T["line"]), 1))
+                p.setBrush(QColor(color))
+                p.drawEllipse(QRectF(right - (len(shown) - i) * 17 + 3, base + 24, 14, 14))
 
     # --- сохранение ------------------------------------------------------------------
     def run(self):

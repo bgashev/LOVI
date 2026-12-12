@@ -19,6 +19,12 @@ HEADS = {"offer": "Вышло обновление", "load": "Качаю обн�
          "install": "Перезапускаюсь", "error": "Не получилось"}
 
 
+def lens_tint():
+    colour = QColor(T["ac"])
+    colour.setAlpha(60)
+    return colour
+
+
 class VersionCard(QAbstractButton):
     def __init__(self, current):
         super().__init__()
@@ -169,7 +175,7 @@ class VersionCard(QAbstractButton):
             p.save()
             p.setClipPath(round_)
             p.fillRect(QRectF(pill.left(), pill.top(), pill.width() * self.progress,
-                              pill.height()), QColor(255, 92, 57, 60))
+                              pill.height()), lens_tint())
             p.restore()
         p.setPen(QColor("#E8431F"))
         p.setFont(font(14))

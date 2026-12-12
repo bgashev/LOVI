@@ -1,19 +1,18 @@
 """Основа «больших» инструментов: живут внутри главного окна, без нижней капсулы,
 с кнопкой «Разделы» в шапке и крупными кнопками."""
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
 
 from . import toolbox
 from .island import KEYS
 from .parts import font
+from .rail import NoNav
 from .toolparts import draw_name, painter
 from .typeface import DISPLAY
 from .widgets import T, button, raised, round_menu
 
 TOP, SIDE, HEAD, EDGE = toolbox.TOP, 22, 58, 18
-SECTIONS = (("loader", "Загрузчик"), ("convert", "Конвертер"), ("compress", "Компрессор"),
-            ("tools", "Все инструменты"))
 
 
 def sheet():
@@ -100,36 +99,10 @@ class FullPage(toolbox.Page):
         self.go_btn.hide()
         self.dest.hide()
         self.another.hide()
-        self.back_btn.setFixedSize(44, 44)
-        self.nav_btn = button("Разделы", "soft", self.sections)
-        self.nav_btn.setParent(self)
-        self.nav_icon()
+        self.nav_btn = NoNav(self)
+        self.nav_btn.hide()
         self.actions = []  # кнопки в шапке справа, левее «Разделов»
         self.setStyleSheet(sheet())
-
-    def nav_icon(self):
-        """Значок «Разделов» в цвет темы."""
-        mark = QPixmap(36, 36)
-        mark.fill(Qt.transparent)
-        p = painter(mark)
-        p.setPen(QPen(QColor(T["fg"]), 3.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        for x, y in ((4, 4), (21, 4), (4, 21)):  # три плитки и плюс: «Разделы»
-            p.drawRoundedRect(QRectF(x, y, 11, 11), 3, 3)
-        for a, b in (((21, 26.5), (32, 26.5)), ((26.5, 21), (26.5, 32))):
-            p.drawLine(QPointF(*a), QPointF(*b))
-        p.end()
-        self.nav_btn.setIcon(QIcon(mark))
-        self.nav_btn.setIconSize(QSize(18, 18))
-
-    def sections(self):
-        def go(key):
-            if key in KEYS:
-                self.box.host.open_target(key)
-            else:
-                self.box.home()
-
-        drop_menu(self.nav_btn, [(name, lambda key=key: go(key)) for key, name in SECTIONS])
 
     def action_button(self, text, slot, kind="soft"):
         item = button(text, kind, slot)
@@ -161,7 +134,7 @@ class FullPage(toolbox.Page):
 
     def arrange(self):
         if not self.back_btn.isHidden():
-            self.back_btn.setGeometry(SIDE, TOP + 4, 44, 44)
+            self.back_btn.setGeometry()
         x = self.width() - SIDE
         for item in [self.nav_btn, *reversed(self.actions)]:
             if item.isHidden():
@@ -181,14 +154,13 @@ class FullPage(toolbox.Page):
         self.consent.setGeometry(self.rect())
 
     def retheme(self):
-        self.nav_icon()
         self.setStyleSheet(sheet())
         self.update()
 
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(QColor(T["fg"]))
-        left = SIDE + (0 if self.back_btn.isHidden() else 58)
+        left = SIDE + (0 if self.back_btn.isHidden() else 50)
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         named = draw_name(p, QRectF(left, TOP + 4, wide, 26), self.heading_text(), 19)
         if self.key == "llm":  # фирменная точка после «AI», без анимации

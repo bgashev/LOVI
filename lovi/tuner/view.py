@@ -1,4 +1,4 @@
-"""Тюнер на экране: одна нарисованная панель для окна инструмента и для плашки в чате."""
+"""Тюнер на экране: микрофон, показания и компактная панель для чата. Большое окно — orbit.py."""
 import math
 import time
 
@@ -226,29 +226,11 @@ class TunerView(Kit, QWidget):
         put(p, QRectF(cx - 150, y_info + 22, 300, 20), status, 12 if small else 13,
             OK if r.inside else (T["ac"] if self.problem else T["mu"]), 800)
 
-    def trace(self, p, x, y, wide):
-        p.setPen(QPen(tint("fg", 28), 1))
-        p.drawLine(QPointF(x, y), QPointF(x + wide, y))
-        p.setPen(QPen(QColor(T["ac"]), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        path, pen = QPainterPath(), False
-        for i, value in enumerate(self.trail):
-            if value is None:
-                pen = False
-                continue
-            px, py = x + i / 199 * wide, y - max(-50, min(50, value)) / 50 * 9
-            if pen:
-                path.lineTo(px, py)
-            else:
-                path.moveTo(px, py)
-            pen = True
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
-
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.hits = []
-        (self.paint_compact if self.compact else self.paint_full)(p)
+        self.paint_compact(p)
         p.end()
 
     def paint_compact(self, p):
@@ -269,26 +251,3 @@ class TunerView(Kit, QWidget):
         self.strings(p, w / 2, 292, w - 44, 12, 30)
         if not eng.INSTRUMENTS[_state["inst"]][1]:
             put(p, QRectF(22, 296, w - 44, 20), "Спой или сыграй ноту: тюнер покажет, какая она", 11, T["mu"], 500)
-
-    def paint_full(self, p):
-        w, h = self.width(), self.height()
-        f = max(.72, min(1.0, h / 600))        # низкое окно: всё по вертикали чуть теснее
-        col = min(w, 680)
-        x0 = (w - col) / 2
-        cx = w / 2
-        self.card(p, QRectF(x0, 0, col, min(h, 590 * f + 6)), 28)
-        items = tuple((name, key) for key, (name, _) in eng.INSTRUMENTS.items())
-        self.segment(p, QRectF(x0 + 24, 18, col - 48, 36), items, _state["inst"], self.set_instrument, 12)
-        self.gauge(p, cx, 270 * f + 10, 200 * f)
-        self.readout(p, cx, 285 * f + 10, 88 * f, 388 * f, False)
-        self.strings(p, cx, 450 * f, col - 60)
-        self.trace(p, x0 + 40, 520 * f, col - 80)
-        base = 538 * f
-        self.pill(p, QRectF(x0 + 28, base, 190, 40), "Выключить микрофон" if self.mic.on else "Включить микрофон",
-                  self.toggle_mic, self.mic.on, 13)
-        put(p, QRectF(x0 + col - 28 - 220, base, 60, 40), "A4", 12, T["mu"], 800, Qt.AlignRight | Qt.AlignVCenter)
-        self.stepper(p, QRectF(x0 + col - 28 - 150, base + 4, 150, 32), f"{_state['a4']:.0f} Гц",
-                     lambda: self.set_a4(_state["a4"] - 1), lambda: self.set_a4(_state["a4"] + 1), 12)
-        if eng.INSTRUMENTS[_state["inst"]][1]:
-            put(p, QRectF(x0 + 24, 488 * f, col - 48, 16), "Нажми на струну, чтобы услышать, как она должна звучать",
-                10, T["mu"], 500)

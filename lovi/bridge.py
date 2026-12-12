@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -259,6 +260,11 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, *args):
         self.open = set()
         super().__init__(*args)
+
+    def server_bind(self):
+        # HTTPServer здесь спрашивает у DNS своё имя; на Mac это до 35 секунд, и окно замирает
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def process_request(self, request, client_address):
         self.open.add(request)

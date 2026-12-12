@@ -4,17 +4,21 @@ import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation)
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
-                           QRegion)
+from PySide6.QtGui import (QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap,
+                           QRadialGradient, QRegion)
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLayout, QScrollArea, QSpacerItem, QVBoxLayout, QWidget)
 
+from ..typeface import DISPLAY
 from ..parts import font
+from .. import voiceparts
 from ..signature import Signature
 from ..widgets import T, animate, button, window_shape
-from . import art, kit
+from . import kit
 
-NAV, LEFT, TOP = 212, 264, 150
+NAV, LEFT, TOP = 212, 264, 198
+ART = 150   # большой бейдж раздела слева от заголовка: главный элемент шапки
+HEAD = LEFT + ART + 26   # заголовок и подпись стоят правее бейджа
 OPEN_MS, CLOSE_MS = 240, 180
 # название раздела: значок, заголовок, подзаголовок
 PAGES = {
@@ -22,6 +26,7 @@ PAGES = {
     "Тема": ("theme", "Внешний вид", "Тема, цвет программы и значки файлов."),
     "Папка": ("folder", "Куда складывать", "Всё скачанное и сделанное ложится сюда."),
     "Трей": ("tray", "Всегда под рукой", "LOVI живёт у часов и замечает ссылки и скриншоты."),
+    "LOVI Drop": ("drop", "LOVI Drop", "Быстрая отправка из любого места, пока LOVI запущена."),
     "AI Модели": ("box", "AI Модели", "Что скачано на этот компьютер и сколько весит."),
     "Система": ("system", "Система", "Версия программы, загрузчики и то, как она работает."),
 }
@@ -128,22 +133,33 @@ class NavItem(QAbstractButton):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        if self.isChecked() or self.underMouse() or self.hasFocus():
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.isChecked():   # выбранный: светлая плашка и тонкий контур вполсилы акцента
+            glass = QColor(T["card"])
+            glass.setAlphaF(.7)
+            p.setPen(voiceparts.pick())
+            p.setBrush(glass)
+            p.drawRoundedRect(box, 14, 14)
+        elif self.underMouse() or self.hasFocus():
             p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
-            p.setBrush(kit.ink("ac", .14) if self.isChecked() else kit.ink("fg", .06))
-            p.drawRoundedRect(box, 12, 12)
-        kit.draw_icon(p, self.icon_key, 10, (self.height() - 18) / 2,
-                      colour="ac" if self.isChecked() else "mu")
+            p.setBrush(kit.ink("fg", .05))
+            p.drawRoundedRect(box, 14, 14)
+        # бейдж раздела: шар и матовое стекло, уменьшенные до 31 px; шар чуть сдвигается
+        shift = 1.5 if self.isChecked() or self.underMouse() else 0.0
+        p.drawImage(QRectF(6 - shift, (self.height() - 31) / 2 + shift / 2, 31, 31),
+                    kit.badge(self.icon_key, kit.TONES.get(self.icon_key)))
         status = self.status()
+        room = self.width() - 50
         p.setPen(QColor(T["fg"]))
         p.setFont(font(13))
-        p.drawText(QPointF(39, 21 if status else 29), self.text())
+        metrics = QFontMetricsF(p.font())
+        p.drawText(QPointF(44, 22 if status else 30), metrics.elidedText(self.text(), Qt.ElideRight, room))
         if status:
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11, False))
-            p.drawText(QPointF(39, 37), status)
+            p.drawText(QPointF(44, 38), QFontMetricsF(p.font()).elidedText(status, Qt.ElideRight, room))
 
 
 class BackButton(QAbstractButton):
@@ -244,7 +260,7 @@ class PrefsWindow(QWidget):
         column.setContentsMargins(0, 0, 6, 0)
         column.setSpacing(0)
         content = Columns()
-        content.setSpacing(0)
+        content.setSpacing(12)   # между карточками-блоками
         column.addLayout(content)
         column.addStretch()
         area.setWidget(page)
@@ -330,7 +346,7 @@ class PrefsWindow(QWidget):
             self.refresh()
 
     def art_rect(self):
-        return QRect(self.width() - self.right() - art.WIDE - 8, 28, art.WIDE + 16, art.HIGH + 16)
+        return QRect(LEFT - 20, 12, ART + 44, ART + 44)
 
     # --- открыть и закрыть ---
     def chrome(self):
@@ -420,11 +436,12 @@ class PrefsWindow(QWidget):
     def layout_all(self):
         high = self.height()
         for i, item in enumerate(self.items):
-            item.setGeometry(22, 116 + i * 50, NAV - 20, 48)
+            item.setGeometry(22, 116 + i * 52, NAV - 20, 50)
         self.version.move(28, high - 22 - self.version.height())
         room = self.width() - LEFT - self.right()
-        self.heading.setGeometry(LEFT, 54, room, 34)
-        self.under.setGeometry(LEFT, 94, max(200, room - art.WIDE - 12), 40)
+        wide = max(200, room - ART - 26)
+        self.heading.setGeometry(HEAD, 58, wide, 48)   # по центру бейджа 30…180
+        self.under.setGeometry(HEAD, 110, wide, 44)
         self.close_btn.setGeometry(22, 62, NAV - 20, 40)
         for page in self.pages:
             page.setGeometry(self.stage())
@@ -468,14 +485,14 @@ class PrefsWindow(QWidget):
         p.drawRoundedRect(QRectF(12.5, 12.5, NAV - 1, self.height() - 25), 20, 20)
         p.setPen(QColor(T["fg"]))
         brand = font(16)
-        brand.setFamilies(["Unbounded", *brand.families()])
+        brand.setFamilies([DISPLAY, *brand.families()])
         p.setFont(brand)
         p.drawText(QPointF(32, 48), "LOVI")
         wide = p.fontMetrics().horizontalAdvance("LOVI")
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(QRectF(39 + wide, 34, 52, 17), 8, 8)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(QColor(T["on"]))   # по яркости акцента: на светлых цветах тёмный текст
         p.setFont(font(10))
         p.drawText(QRectF(39 + wide, 34, 52, 17), Qt.AlignCenter, "Studio")
 
@@ -491,10 +508,21 @@ class PrefsWindow(QWidget):
         p.setClipPath(shape)
         self.paint_back(p)
         if self.pages:
-            p.save()
-            p.translate(self.width() - self.right() - art.WIDE, 36)
-            art.paint(p, PAGES[self.keys[self.index]][0], self.drawn, self.ticks / 20)
-            p.restore()
+            self.paint_art(p)
+
+    def paint_art(self, p):
+        """Большой бейдж раздела: всплывает с лёгким перелётом, без размытия —
+        матовое стекло под размытием рисуется с полосами, поэтому только сдвиг и прозрачность."""
+        key = PAGES[self.keys[self.index]][0]
+        t = min(1.0, self.drawn * 2.2)
+        back = 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2 if t < 1 else 1.0   # OutBack
+        size = ART * (.82 + .18 * back)
+        rect = QRectF(LEFT - 4, 30 + 12 * (1 - back), size, size)   # растёт от левого верхнего угла
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setOpacity(min(1.0, t * 1.6))
+        p.drawImage(rect, kit.badge(key, kit.TONES.get(key)))
+        p.restore()
 
 
 class Confirm(QWidget):

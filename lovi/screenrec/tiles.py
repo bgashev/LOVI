@@ -130,6 +130,76 @@ def icon(p, name, c, colour, size=22.0):
         line((4, 15), (7, 15), (4, 20), (7, 20))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
+    elif name == "timer":
+        path.addEllipse(QPointF(12, 13), 8, 8)
+        line((12, 13), (12, 9))
+        line((9, 2.5), (15, 2.5))
+    elif name == "fps":
+        box(3, 5, 18, 14, 3, 3)
+        line((8, 5), (8, 19))
+        line((16, 5), (16, 19))
+    elif name == "magnet":
+        for inset in (0.0, 4.0):
+            path.moveTo(6 + inset, 4)
+            path.lineTo(6 + inset, 12)
+            path.cubicTo(6 + inset, 20 - inset * 1.3, 18 - inset, 20 - inset * 1.3, 18 - inset, 12)
+            path.lineTo(18 - inset, 4)
+        for a, b in ((6, 10), (14, 18)):
+            line((a, 4), (b, 4))
+            line((a, 8), (b, 8))
+    elif name == "gauge":
+        path.moveTo(4, 17)
+        path.arcTo(QRectF(4, 9, 16, 16), 180, -180)
+        line((12, 17), (16, 12))
+    elif name == "close":
+        line((7, 7), (17, 17))
+        line((17, 7), (7, 17))
+    elif name == "pencil":
+        line((4, 20), (4.8, 15.8), (16, 4.6), (19.4, 8), (8.2, 19.2), (4, 20))
+        line((13.8, 6.8), (17.2, 10.2))
+    elif name == "newfolder":
+        line((3, 7), (3, 18), (21, 18), (21, 8.5), (11.5, 8.5), (9.5, 5.5), (3, 5.5), (3, 7))
+        line((12, 11), (12, 16))
+        line((9.5, 13.5), (14.5, 13.5))
+    elif name == "shield":
+        line((12, 3), (19.5, 6), (19.5, 12), (12, 21), (4.5, 12), (4.5, 6), (12, 3))
+        line((8.7, 11.8), (11, 14.2), (15.4, 9.4))
+    elif name == "search":
+        path.addEllipse(QPointF(11, 11), 6.5, 6.5)
+        line((15.8, 15.8), (20, 20))
+    elif name == "right":
+        line((9.5, 6), (15.5, 12), (9.5, 18))
+    elif name == "left":
+        line((14.5, 6), (8.5, 12), (14.5, 18))
+    elif name == "gear":
+        path.addEllipse(QPointF(12, 12), 3.2, 3.2)
+        for a, b in (((12, 2.5), (12, 5.5)), ((12, 18.5), (12, 21.5)), ((2.5, 12), (5.5, 12)),
+                     ((18.5, 12), (21.5, 12)), ((5.3, 5.3), (7.4, 7.4)), ((16.6, 16.6), (18.7, 18.7)),
+                     ((18.7, 5.3), (16.6, 7.4)), ((7.4, 16.6), (5.3, 18.7))):
+            line(a, b)
+    elif name == "help":
+        path.addEllipse(QPointF(12, 12), 9, 9)
+        path.moveTo(9.3, 9.3)
+        path.cubicTo(9.5, 5.8, 15.2, 6.1, 14.7, 9.8)
+        path.cubicTo(14.4, 11.6, 12, 11.7, 12, 14)
+        line((12, 17), (12.05, 17.05))
+    elif name == "mirror":
+        line((12, 3), (12, 21))
+        line((8.5, 7), (3.5, 17), (8.5, 17), (8.5, 7))
+        line((15.5, 7), (20.5, 17), (15.5, 17), (15.5, 7))
+    elif name == "turn":
+        box(4, 11, 11, 9, 2.5, 2.5)
+        path.moveTo(9, 4.5)
+        path.cubicTo(15, 3, 19.5, 7, 19.5, 12.5)
+        line((17, 10.5), (19.5, 13), (22, 10.5))
+    elif name == "grid":
+        box(3, 3, 18, 18, 3, 3)
+        for v in (9, 15):
+            line((v, 3), (v, 21))
+            line((3, v), (21, v))
+    elif name == "frame":
+        box(7, 2.5, 10, 19, 2.5, 2.5)
+        line((11, 18.5), (13, 18.5))
     p.drawPath(path)
     p.restore()
 

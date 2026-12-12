@@ -12,7 +12,7 @@ from ..parts import font
 from ..widgets import T
 
 SIDE, TOP = 10, 14       # поля вокруг панели под свечение и подпись
-IDLE, BUSY = 7.0, 1.8    # секунд на круг луча
+IDLE, BUSY = 10.0, 2.6   # секунд на круг луча
 MORPH = .55              # секунд на смену названия
 COLOURS = {"image": "#8B5CF6", "video": "#2F8CFF", "voice": "#11A37F", "music": "#E8458B"}
 NET = "#2F8CFF"
@@ -65,7 +65,7 @@ class LivingEdge(QWidget):
         super().__init__(dock.parentWidget())
         self.dock, self.state, self.click = dock, state, click
         self.offline, self.off = offline, 0.0   # offline() — сети нет; off — плавная доля 0…1
-        self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: тогда кромка светится
+        self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: луч на полную, иначе приглушён
         self.hot, self.rect_now = False, QRectF()
         self.under = None      # нижняя строка панели: сколько места остаётся плашке
         self.cache = {}        # готовые подписи: заново их рисовать на каждом кадре незачем
@@ -100,6 +100,7 @@ class LivingEdge(QWidget):
 
     def hideEvent(self, event):
         self.clock.stop()
+        self.hit.hide()
         super().hideEvent(event)
 
     def refresh(self):
@@ -128,7 +129,8 @@ class LivingEdge(QWidget):
         self.off += (gone - self.off) * min(1.0, gap * 5)
         if abs(gone - self.off) < .004:
             self.off = gone
-        quiet = 1.0 if (self.calm is None or self.calm()) and not busy else 0.0
+        # луч светится всегда: ярче и быстрее, пока модель работает; на время набора текста приглушён
+        quiet = 1.0 if busy or self.calm is None or self.calm() else .45
         self.calm_share += (quiet - self.calm_share) * min(1.0, gap * 4)   # плавно зажигается и гаснет
         if abs(quiet - self.calm_share) < .004:
             self.calm_share = quiet
@@ -253,7 +255,7 @@ class LivingEdge(QWidget):
         plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, full, 24)
         busy = bool(self.now[3])
         fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
-        fill.setAlphaF(.12 if self.hot and not busy else .06)
+        fill.setAlphaF(.12 if self.hot and not busy else .045)
         if self.off > .01:   # янтарная капсула: тёплая заливка и тонкий контур
             warm = QColor("#F3E7CF")
             warm.setAlphaF(self.off)

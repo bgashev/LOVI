@@ -291,7 +291,8 @@ def folder(lift, dark):
     key = (step, dark, T["bg"], T["soft"], T["ac"])
     if key in _folders:
         return _folders[key]
-    from .home import CORAL, mix, obj_colour, renderer, things
+    from .accent import shades
+    from .home import mix, obj_colour, renderer, things
     from .mosaic import blurred
 
     def canvas():
@@ -308,7 +309,7 @@ def folder(lift, dark):
     p.drawRoundedRect(QRectF(22, 42, 74, 34), 14, 14)
     p.drawRoundedRect(QRectF(22, 58, 156, 112), 20, 20)
     p.drawRect(QRectF(22, 56, 20, 22))  # левая грань без стыка ушка с корпусом
-    p.setBrush(QColor(CORAL))
+    p.setBrush(QColor(shades()[0]))
     p.drawEllipse(QRectF(112, 84, 56, 56))
     paper = "#e9e4db" if dark else "#ece6dc"
     renderer(things(obj_colour(), paper, T["card"])["loader"], "48 48").render(

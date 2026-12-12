@@ -49,8 +49,12 @@ LINES = {
     "webcam": [[(3, 7), (15, 7), (15, 17), (3, 17), (3, 7)], [(15, 10.5), (21, 7.5), (21, 16.5), (15, 13.5)]],
     "touchpad": [[(4, 4), (20, 4), (20, 20), (4, 20), (4, 4)], [(4, 15), (20, 15)], [(12, 15), (12, 20)],
                  [(9, 7.5), (14.5, 11.5)]],
+    "timer": [[(12, 3), (12, 11)], [(17.7, 7.3), (19.6, 10.5), (19.9, 14.3), (18.5, 17.7), (15.6, 20.1), (12, 21),
+              (8.4, 20.1), (5.5, 17.7), (4.1, 14.3), (4.4, 10.5), (6.3, 7.3)]],
     "disk": [[(12, 3), (18.4, 5.6), (21, 12), (18.4, 18.4), (12, 21), (5.6, 18.4), (3, 12), (5.6, 5.6),
               (12, 3)], [(12, 3), (12, 12), (18.4, 18.4)]],
+    "screentext": [[(4, 9), (4, 4), (9, 4)], [(15, 4), (20, 4), (20, 9)], [(20, 15), (20, 20), (15, 20)],
+                   [(9, 20), (4, 20), (4, 15)], [(8, 9), (16, 9)], [(8, 12.5), (16, 12.5)], [(8, 16), (13, 16)]],
     "viewphoto": [[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)], [(3, 16), (9, 11), (14, 15), (17, 12.5), (21, 16)],
                   [(15, 8.5), (17, 8.5), (17, 10), (15, 10), (15, 8.5)]],
     "viewplayer": [[(8, 5), (19, 12), (8, 19), (8, 5)], [(4, 5), (4, 19)]],
@@ -139,23 +143,6 @@ def painter(widget):
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                      | QPainter.SmoothPixmapTransform)
     return p
-
-
-def beta(p, left, middle):
-    """Пометка «BETA»: левый край и середина по высоте."""
-    face = font(10)
-    face.setLetterSpacing(QFont.AbsoluteSpacing, 1)
-    area = QRectF(left, middle - 9.5, 48, 19)
-    tint = QColor(T["ac"])
-    tint.setAlpha(34)
-    p.save()
-    p.setPen(Qt.NoPen)
-    p.setBrush(tint)
-    p.drawRoundedRect(area, 9.5, 9.5)
-    p.setFont(face)
-    p.setPen(QColor(T["ac"]))
-    p.drawText(area, Qt.AlignCenter, "BETA")
-    p.restore()
 
 
 def stamp(seconds):

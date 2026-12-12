@@ -24,8 +24,8 @@ EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".a
        "audio": (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"),
        "pdf": (".pdf",)}
 ACTIONS = (("photo", "Фоторедактор"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
-           ("audio", "Обрезать звук"), ("voice", "Удалить голос"), ("split", "Разделить PDF"),
-           ("join", "Соединить PDF"), ("order", "Порядок страниц"), ("convert", "Конвертер"),
+           ("audio", "Обрезать звук"), ("voice", "Удалить голос"), ("viewpdf", "LOVI PDF"),
+           ("convert", "Конвертер"),
            ("compress", "Сжать"))
 WORDS = {"wait": ("Наведи камеру", "Или открой адрес в браузере другого компьютера. Сеть должна быть одна"),
          "on": ("{phone} на связи", "Забирай файлы там или кидай сюда свои"),
@@ -380,7 +380,7 @@ class BridgePage(QWidget):
             return kind == "photo"
         if where == "voice":
             return kind in ("audio", "video")
-        if where in ("split", "join", "order"):
+        if where == "viewpdf":
             return ext == ".pdf"
         if where in ("video", "audio"):
             return kind == where
