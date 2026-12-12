@@ -12,7 +12,7 @@ import time
 
 from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .home import renderer
@@ -27,7 +27,11 @@ NAMES = {"tl": "слева вверху", "t": "сверху", "tr": "справ
          "b": "снизу", "bl": "слева внизу", "l": "слева"}
 DEFAULTS = {"drop_drag": True, "drop_hover": True, "drop_place": "r", "drop_delay": "0.5",
             "drop_quiet": True}
-MARGIN, WIDE, ROW, TOP = 14, 264, 60, 140
+MARGIN, WIDE = 14, 300
+HIGH, CENTRE, BUBBLE = 296, 150, 27      # карточка-радар: высота, центр кругов и радиус устройства
+# где встают устройства вокруг файла: телефон всегда снизу, компьютеры — по четырём сторонам
+AROUND = ((-94, -40), (94, -40), (-98, 46), (98, 46))
+BELOW = (0, 92)
 PHONE = "phone"
 
 EXPLORER = r"""
@@ -153,6 +157,13 @@ class Card(QWidget):
         self.anim.setDuration(340)
         self.anim.setEasingCurve(QEasingCurve.OutBack)
         self.anim.valueChanged.connect(self.grow)
+        self.pulse = QTimer(self)  # круги расходятся, пока карточка на экране
+        self.pulse.setInterval(33)
+        self.pulse.timeout.connect(self.update)
+
+    def hideEvent(self, event):
+        self.pulse.stop()
+        super().hideEvent(event)
 
     def grow(self, value):
         self.grown = value
@@ -174,8 +185,11 @@ class Card(QWidget):
         if self.dot:
             self.setGeometry(placed(self.area, self.place, 76, 76))
         else:
-            high = TOP + ROW * max(1, len(self.targets)) + 8
-            self.setGeometry(placed(self.area, self.place, WIDE + 2 * MARGIN, high + 2 * MARGIN))
+            self.setGeometry(placed(self.area, self.place, WIDE + 2 * MARGIN, HIGH + 2 * MARGIN))
+        if self.dot:
+            self.pulse.stop()
+        else:
+            self.pulse.start()
         self.update()
 
     def set_targets(self, targets):
@@ -186,7 +200,13 @@ class Card(QWidget):
                 self.layout_()
 
     def row_rect(self, number):
-        return QRectF(MARGIN + 12, MARGIN + TOP + ROW * number, WIDE - 24, ROW - 8)
+        """Кружок устройства с именем под ним — всё это место принимает файл."""
+        if self.targets[number][0] == PHONE:
+            dx, dy = BELOW
+        else:
+            dx, dy = AROUND[number % len(AROUND)]
+        x, y = MARGIN + WIDE / 2 + dx, MARGIN + CENTRE + dy
+        return QRectF(x - 45, y - BUBBLE - 3, 90, 2 * BUBBLE + 24)
 
     def hit(self, point):
         if self.dot:
@@ -286,15 +306,38 @@ class Card(QWidget):
         p.drawText(QRectF(x + 16, y + 12, 160, 22), Qt.AlignLeft | Qt.AlignVCenter, "LOVI Drop")
         p.setPen(QColor(T["fg" if self.lit == "close" else "mu"]))
         p.drawText(QRectF(x + WIDE - 36, y + 8, 28, 28), Qt.AlignCenter, "✕")
-        self.paint_stack(p, QPointF(x + WIDE / 2, y + 76))
+        middle = QPointF(x + WIDE / 2, y + CENTRE)
+        peers = any(t[0] != PHONE for t in self.targets)
         p.setPen(QColor(T["mu"]))
-        p.setFont(font(12, False))
+        p.setFont(font(11, False))
+        p.drawText(QRectF(x + 16, y + 36, WIDE - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   "Брось на устройство" if peers else "Ищу компьютеры с LOVI в твоей сети…")
+        self.paint_radar(p, body, middle)
+        self.paint_stack(p, middle + QPointF(0, -8))
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11, False))
         name = (os.path.basename(self.files[0].rstrip("/\\")) if len(self.files) == 1
                 else f"Выбрано: {len(self.files)}")
-        name = QFontMetricsF(p.font()).elidedText(name, Qt.ElideMiddle, WIDE - 32)
-        p.drawText(QRectF(x + 16, y + 112, WIDE - 32, 18), Qt.AlignCenter, name)
+        name = QFontMetricsF(p.font()).elidedText(name, Qt.ElideMiddle, 108)
+        p.drawText(QRectF(middle.x() - 56, middle.y() + 26, 112, 16), Qt.AlignCenter, name)
         for number, (key, title, note, kind) in enumerate(self.targets):
-            self.paint_row(p, self.row_rect(number), key, title, note, kind)
+            self.paint_peer(p, self.row_rect(number), key, title, kind)
+
+    def paint_radar(self, p, body, middle):
+        """Расходящиеся круги — как в AirDrop: видно, что поиск идёт."""
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(body, 24, 24)
+        p.setClipPath(clip)
+        p.setBrush(Qt.NoBrush)
+        now = time.monotonic() / 2.6
+        for number in range(3):
+            share = (now + number / 3) % 1.0
+            ring = QColor(T["ac"])
+            ring.setAlphaF(.38 * (1 - share) * min(1.0, share * 4))
+            p.setPen(QPen(ring, 1.6))
+            p.drawEllipse(middle, 40 + 120 * share, 40 + 120 * share)
+        p.restore()
 
     def paint_stack(self, p, centre):
         shown = self.files[:3]
@@ -311,35 +354,34 @@ class Card(QWidget):
             p.drawText(QRectF(-23, -29, 46, 58), Qt.AlignCenter, ext)
             p.restore()
 
-    def paint_row(self, p, rect, key, title, note, kind):
+    def paint_peer(self, p, rect, key, title, kind):
         share, text = self.status.get(key, (0.0, ""))
         done = text.startswith("Доставлено")
-        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.lit == key else Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(rect, 17, 17)
-        mid = QPointF(rect.x() + 30, rect.center().y())
+        lit = self.lit == key
+        mid = QPointF(rect.center().x(), rect.y() + BUBBLE + 3)
+        size = BUBBLE + (2.5 if lit else 0)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ok" if done else "card"]))
-        p.drawEllipse(mid, 18, 18)
+        for spread, shade in ((5, 14), (2, 24)):  # мягкая тень под кружком
+            p.setBrush(QColor(0, 0, 0, shade))
+            p.drawEllipse(mid + QPointF(0, 3), size + spread, size + spread)
+        p.setBrush(QColor(T["ok" if done else "soft"]))
+        p.setPen(QPen(QColor(T["ac"]), 2) if lit else QPen(QColor(T["line"]), 1))
+        p.drawEllipse(mid, size, size)
         if done:
             p.setPen(QColor("#ffffff"))
-            p.setFont(font(15))
-            p.drawText(QRectF(mid.x() - 18, mid.y() - 18, 36, 36), Qt.AlignCenter, "✓")
+            p.setFont(font(18))
+            p.drawText(QRectF(mid.x() - 20, mid.y() - 20, 40, 40), Qt.AlignCenter, "✓")
         else:
-            renderer(picture(kind), "48 48").render(p, QRectF(mid.x() - 11, mid.y() - 11, 22, 22))
+            renderer(picture(kind), "48 48").render(p, QRectF(mid.x() - 14, mid.y() - 14, 28, 28))
         if share and not done:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(QRectF(mid.x() - 21, mid.y() - 21, 42, 42), 90 * 16, -int(360 * 16 * share))
-        room = rect.width() - 68
+            p.drawArc(QRectF(mid.x() - size - 3, mid.y() - size - 3, 2 * size + 6, 2 * size + 6),
+                      90 * 16, -int(360 * 16 * share))
         p.setPen(QColor(T["fg"]))
-        p.setFont(font(13))
-        p.drawText(QPointF(rect.x() + 58, mid.y() - 2),
-                   QFontMetricsF(p.font()).elidedText(title, Qt.ElideRight, room))
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(11, False))
-        p.drawText(QPointF(rect.x() + 58, mid.y() + 15),
-                   QFontMetricsF(p.font()).elidedText(text or note, Qt.ElideRight, room))
+        p.setFont(font(11))
+        p.drawText(QRectF(rect.x(), mid.y() + BUBBLE + 4, rect.width(), 16), Qt.AlignCenter,
+                   QFontMetricsF(p.font()).elidedText(text or title, Qt.ElideRight, rect.width()))
 
 
 class Spot(QObject):

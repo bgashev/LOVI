@@ -2759,12 +2759,21 @@ class Window(QWidget):
         self.set_option("tray_icon", key)
         self.paint_tray()
 
+    def tray_tone(self):
+        """Цвет значка в трее: фирменный или тот же акцент, что у программы."""
+        return T["ac"] if self.settings.get("tray_sync") else None
+
+    def set_tray_sync(self, on):
+        self.set_option("tray_sync", bool(on))
+        self.tray_pick.tint(self.tray_tone())
+        self.paint_tray()
+
     def paint_tray(self):
         """Выбранный значок; с кружком, когда вышла новая версия."""
-        if not self.tray:
+        if not getattr(self, "tray", None):
             return
         update = bool(self.release)
-        self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
+        self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update, self.tray_tone()))
         self.tray.update_name = self.release["version"] if update else ""
         self.tray.update_stage = self.stage
         self.tray.refresh()
@@ -3817,6 +3826,12 @@ class Window(QWidget):
         self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"), compact=True)
         self.tray_pick.picked.connect(self.set_tray_icon)
         card.add(self.tray_pick, Qt.AlignLeft)
+        self.tray_sync = prefs.SwitchRow("drop", "Цвет как у программы",
+                                         "Значок красится в выбранный акцент",
+                                         bool(self.settings.get("tray_sync")))
+        self.tray_sync.toggled.connect(self.set_tray_sync)
+        card.gap(6)
+        card.add(self.tray_sync)
         self.clip_note = label("", "muted")
         card.gap(8)
         card.add(self.clip_note)
@@ -4106,6 +4121,9 @@ class Window(QWidget):
         self.theme_pick.select(self.settings["theme"])
         self.theme_pick.update()
         self.sync_file_icons()
+        if hasattr(self, "tray_pick"):
+            self.tray_pick.tint(self.tray_tone())
+            self.paint_tray()
         self.converter.recolor()
         self.compressor.recolor()
         self.radar.arrange()

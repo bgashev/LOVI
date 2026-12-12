@@ -146,10 +146,11 @@ class NavItem(QAbstractButton):
             p.setPen(QPen(QColor(T["fg"]), 1.5) if self.hasFocus() else Qt.NoPen)
             p.setBrush(kit.ink("fg", .05))
             p.drawRoundedRect(box, 14, 14)
-        # бейдж раздела: шар и матовое стекло, уменьшенные до 31 px; шар чуть сдвигается
+        # значок раздела: матовое стекло, уменьшенное до 31 px; чуть сдвигается под мышью
         shift = 1.5 if self.isChecked() or self.underMouse() else 0.0
-        p.drawImage(QRectF(6 - shift, (self.height() - 31) / 2 + shift / 2, 31, 31),
-                    kit.badge(self.icon_key, kit.TONES.get(self.icon_key)))
+        # в меню — только стеклянная плашка: цветные кружки у семи строк подряд рябили
+        p.drawImage(QRectF(6 - shift, (self.height() - 31) / 2 + shift / 2 - 1.8, 31, 31),
+                    kit.badge(self.icon_key, "#00000000"))
         status = self.status()
         room = self.width() - 50
         p.setPen(QColor(T["fg"]))
