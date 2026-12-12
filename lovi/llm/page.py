@@ -61,6 +61,7 @@ ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|нап�
                        r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи|включи|поставь|проиграй|нарежь|порежь|паспорт|тональност|темп\b|торрент|раздач)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
+FRESH = re.compile(r"(?i)^\s*/?(нов(ый|ого)\s+(разговор|чат)|новый)\s*[.!]?\s*$")
 CATALOG = re.compile(
     r"(открой|покажи|хочу|дай|где|зайти|перейти|как).{0,30}(каталог|список|выбор|раздел|менеджер|"
     r"полк).{0,25}(модел|нейросет|ии\b|ai\b)|(каталог|список) (ai |ии |нейро)?модел", re.I)
@@ -1227,7 +1228,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
         self.full = False   # окно не растёт и не сжимается при переключении вкладок
         self.back_btn.hide()
-        self.rail.show()
+        self.rail.hide()   # боковой кнопки нет: новый разговор — командой «/новый»
         self.chip.hide()
         if getattr(self, "mini", None) is None:   # во время разговора: маленькая сфера и «новый»
             self.mini = hero.Orb(self.mood, zoom=.36)
@@ -1243,7 +1244,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         busy = getattr(self, "chooser", None) is not None and self.chooser.isVisible()
         self.mini.setVisible(bool(self.chat["messages"]) and not busy)
-        self.rail.setVisible(not busy)
         self.mini.move(8, 112)
 
     def paintEvent(self, event):
@@ -2065,6 +2065,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def send(self):
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
+        if question and not files and FRESH.match(question):   # «новый разговор»
+            self.input.clear()
+            return self.new_chat()
         if question and not files and CATALOG.search(question):   # «открой каталог моделей»
             self.input.clear()
             return self.open_models("text")

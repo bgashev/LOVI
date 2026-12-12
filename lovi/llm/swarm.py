@@ -46,16 +46,6 @@ def _sphere(i, n, t):
     return _rot(x * breath, y * breath, z * breath, t, .35)
 
 
-def _saturn(i, n, t):
-    if i % 20 < 11:   # шар внутри
-        x, y, z = _fib(i // 20 * 11 + i % 20, math.ceil(n / 20) * 11)
-        return _rot(x * .64, y * .64, z * .64, t, .35)
-    a = _hash(i, 1) * math.tau + t * (1.6 - _hash(i, 2) * .5)
-    r = .98 + _hash(i, 2) * .42
-    x, y, z = _rot(math.cos(a) * r, 0, math.sin(a) * r, 0, .42)
-    return x * .97 - y * .26, x * .26 + y * .97, z
-
-
 def _galaxy(i, n, t):
     u = _hash(i, 3) ** .8
     a = u * 4.6 + (i % 3) * 2.094 + (_hash(i, 4) - .5) * .6 * (1 - u * .5) + t * 1.3
@@ -89,20 +79,6 @@ def _cube(i, n, t):
     x, y, z = (w, u, v) if axis == 0 else (u, w, v) if axis == 1 else (u, v, w)
     big = .7 * (1 + math.sin(t * 4) * .03)
     return _rot(x * big, y * big, z * big, t * 1.2, .55)
-
-
-def _helix(i, n, t):
-    rung = i % 5 == 4
-    u = int(_hash(i, 6) * 18) / 17 if rung else i / n
-    y = u * 2.5 - 1.25
-    a = y * 3.4 + t * 2.4
-    x, z = math.cos(a) * .55, math.sin(a) * .55
-    if rung:
-        k = _hash(i, 7) * 2 - 1
-        x, z = x * k, z * k
-    elif i % 2:
-        x, z = -x, -z
-    return x, y, z
 
 
 def _stroke(i, n, t):
@@ -139,9 +115,9 @@ def _drop(i, n, t):
     return x * swell, y * swell, z * swell
 
 
-FORMS = (("sphere", "Рой", _sphere), ("saturn", "Кольца", _saturn), ("galaxy", "Галактика", _galaxy),
+FORMS = (("sphere", "Рой", _sphere), ("galaxy", "Галактика", _galaxy),
          ("torus", "Бублик", _torus), ("wave", "Волна", _wave), ("cube", "Куб", _cube),
-         ("helix", "Спираль", _helix), ("stroke", "Росчерк", _stroke), ("fork", "Камертон", _fork),
+         ("stroke", "Росчерк", _stroke), ("fork", "Камертон", _fork),
          ("gyro", "Гироскоп", _gyro), ("drop", "Капля", _drop))
 SHAPES = {key: shape for key, _, shape in FORMS}
 CHOSEN = "sphere"   # вид из настроек; choose() меняет его для всех роёв сразу
