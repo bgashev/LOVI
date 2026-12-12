@@ -100,7 +100,6 @@ class FullPage(toolbox.Page):
         self.go_btn.hide()
         self.dest.hide()
         self.another.hide()
-        self.back_btn.setFixedSize(44, 44)
         self.nav_btn = button("Разделы", "soft", self.sections)
         self.nav_btn.setParent(self)
         self.nav_icon()
@@ -161,7 +160,7 @@ class FullPage(toolbox.Page):
 
     def arrange(self):
         if not self.back_btn.isHidden():
-            self.back_btn.setGeometry(SIDE, TOP + 4, 44, 44)
+            self.back_btn.setGeometry()
         x = self.width() - SIDE
         for item in [self.nav_btn, *reversed(self.actions)]:
             if item.isHidden():
@@ -188,7 +187,7 @@ class FullPage(toolbox.Page):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(QColor(T["fg"]))
-        left = SIDE + (0 if self.back_btn.isHidden() else 58)
+        left = SIDE + (0 if self.back_btn.isHidden() else 50)
         wide = max(60, getattr(self, "head_edge", self.width()) - left)
         named = draw_name(p, QRectF(left, TOP + 4, wide, 26), self.heading_text(), 19)
         if self.key == "llm":  # фирменная точка после «AI», без анимации

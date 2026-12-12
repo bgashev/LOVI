@@ -44,3 +44,34 @@ class BackButton(LiveButton):
         p.drawLine(QPointF(-1.5, -5.5), QPointF(-7, 0))
         p.drawLine(QPointF(-1.5, 5.5), QPointF(-7, 0))
         p.restore()
+
+
+SPOT = (22, 62, 36, 36)   # одно место «←» на всех страницах программы
+
+
+class HomeBack(BackButton):
+    """Общая «←»: круг на подложке, всегда в одной точке и одного размера,
+    где бы страница ни пыталась её поставить."""
+
+    def __init__(self, tip="Назад · Esc"):
+        super().__init__(tip, SPOT[2])
+        self.setFixedSize(SPOT[2], SPOT[3])
+        super().setGeometry(*SPOT)
+
+    def setGeometry(self, *_):
+        super().setGeometry(*SPOT)
+
+    def move(self, *_):
+        super().setGeometry(*SPOT)
+
+    def setFixedSize(self, *_):
+        super().setFixedSize(SPOT[2], SPOT[3])
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawEllipse(self.rect())
+        p.end()
+        super().paintEvent(event)

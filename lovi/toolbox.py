@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPaint
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from .rail import HomeBack
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
@@ -229,7 +230,8 @@ class Page(QWidget):
         self.outputs = []
         self.error = ""
         self.setFocusPolicy(Qt.ClickFocus)
-        self.back_btn = iconic(button("", "round", box.back), "arrowl", "Назад")
+        self.back_btn = HomeBack()
+        self.back_btn.clicked.connect(lambda _=False: box.back())
         self.back_btn.setAccessibleName("Назад к инструментам")
         self.back_btn.setParent(self)
         self.zone = DropZone(self.key, self.empty, self)
@@ -445,7 +447,7 @@ class Page(QWidget):
         for item in self.findChildren(QPushButton):  # иконки перекрашиваются вместе с темой
             if hasattr(item, "_glyph"):
                 paint_glyph(item)
-        self.back_btn.setGeometry(SIDE, TOP + 8, 30, 30)
+        self.back_btn.setGeometry()
         self.another.adjustSize()
         self.another.move(w - SIDE - self.another.width(), TOP + 8)
         self.zone.setGeometry(SIDE, TOP + 60, w - 2 * SIDE, h - TOP - 60 - BOTTOM)
@@ -473,11 +475,11 @@ class Page(QWidget):
                                                              int(self.head_width())), TOP, SIDE)
             return
         p.setPen(QColor(T["fg"]))
-        named = draw_name(p, QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28), self.title, 20)
+        named = draw_name(p, QRectF(SIDE + 44, TOP + 4, self.width() - 260, 28), self.title, 20)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()
-        p.drawText(QRectF(SIDE + 42, TOP + 32, wide, 20), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(SIDE + 44, TOP + 32, wide, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle, int(wide)))
 
 
@@ -3243,7 +3245,8 @@ class Toolbox(QWidget):
                                   self.pick_pin)
         self.pin_drop = None
         self.offer = []    # что можно сделать с брошенным файлом
-        self.up = iconic(button("", "round", lambda: self.home()), "arrowl", "Выше")
+        self.up = HomeBack()
+        self.up.clicked.connect(lambda _=False: self.home())
         self.up.setAccessibleName("Назад к категориям")
         self.up.setParent(self)
         self.up.hide()
@@ -3722,7 +3725,7 @@ class Toolbox(QWidget):
         root = showcase and not (self.group or self.waiting or self.query())
         inside = showcase and bool(self.group) and not (self.waiting or self.query())
         self.up.setVisible(showcase and bool(self.group or self.waiting))
-        self.up.setGeometry(SIDE, TOP + 8, 30, 30)
+        self.up.setGeometry()
         if self.picking is not None and not self.page:
             self.pin_sheet.open(self.rect())
             self.pin_sheet.raise_()

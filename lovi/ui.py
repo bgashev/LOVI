@@ -76,7 +76,7 @@ from .account.api import online as account_online
 from .account.gate import PassGate
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
-from .rail import BackButton, GearButton
+from .rail import GearButton, HomeBack
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
@@ -465,11 +465,12 @@ class Window(QWidget):
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
+        self.back_btn = None      # «←» внутри карточки найденного ролика
         self.loader_back = None   # откуда зашли в «Загрузчик»: (раздел, ключ инструмента)
-        self.back_btn = BackButton("Назад", 34)
-        self.back_btn.setParent(self)
-        self.back_btn.clicked.connect(lambda _=False: self.leave_loader())
-        self.back_btn.hide()
+        self.home_back = HomeBack()   # «←» загрузчика, конвертера и компрессора
+        self.home_back.setParent(self)
+        self.home_back.clicked.connect(lambda _=False: self.go_back())
+        self.home_back.hide()
         for item, slot in ((self.catcher, self.toggle_drawer),
                            (self.gear_btn, self.toggle_settings)):
             item.setParent(self)
@@ -680,7 +681,6 @@ class Window(QWidget):
         self.switch.place()
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
-        self.back_btn.move(60 + self.caption.width() + 8, 10)
         self.phone_page.setGeometry(self.rect())
         self.radar.setGeometry(self.rect())
         self.place_drops()
@@ -895,8 +895,6 @@ class Window(QWidget):
             self.loader_back = (self.section, page)
         else:
             self.loader_back = None
-        self.back_btn.setVisible(index == LOADER and self.loader_back is not None)
-        self.back_btn.raise_()
         self.section = index
         self.mark_island()
         self.corners(self.state != "sheet" and not self.peek)
@@ -933,12 +931,14 @@ class Window(QWidget):
             self.setFocus()
         self.show_sections()
 
-    def leave_loader(self):
-        """«Назад» в «Загрузчике»: туда, откуда в него зашли."""
+    def go_back(self):
+        """Один шаг назад из загрузчика, конвертера или компрессора: откуда зашли,
+        а если пришли не из инструментов — на их витрину."""
         back, self.loader_back = self.loader_back, None
-        self.back_btn.hide()
-        if not back or back[0] == LOADER:
-            return
+        if not back or back[0] == self.section:
+            back = (TOOLS, None)
+            self.set_section(TOOLS)
+            return self.tools.home()
         section, page = back
         self.set_section(section)
         if section == TOOLS and page:
@@ -1057,6 +1057,9 @@ class Window(QWidget):
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
         self.switch.place()
         self.switch.raise_()
+        self.home_back.setVisible(self.section != TOOLS and self.state == "home"
+                                  and not self.peek and self.gate is None and not self.intro)
+        self.home_back.raise_()
 
     def switch_tab(self, tab):
         self.set_section(TOOLS)
@@ -2715,8 +2718,8 @@ class Window(QWidget):
             self.close_peek()
         elif self.state == "home" and self.section == TOOLS and self.tools.deep():
             self.tools.escape()
-        elif self.state == "home" and self.section:
-            self.set_section(LOADER)
+        elif self.state == "home" and self.section != TOOLS:
+            self.go_back()
         else:
             self.go_home()
 
