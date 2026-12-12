@@ -69,6 +69,19 @@ def draw(p, kind, box, color):
         p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
         line((12, 18), (12, 21))
         line((4, 4), (20, 20))
+    elif kind == "doc":
+        line((7, 3), (14, 3), (18, 7), (18, 21), (7, 21), (7, 3))
+        line((9, 12), (15, 12))
+        line((9, 16), (15, 16))
+    elif kind == "mic":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
+        p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
+        line((12, 18), (12, 21))
+    elif kind == "metro":
+        line((9, 20), (7, 6), (17, 6), (15, 20), (9, 20))
+        line((12, 16), (16, 7))
     elif kind == "notes":
         p.setPen(pen)
         p.setBrush(QColor(color))
@@ -179,15 +192,15 @@ class IconButton(QAbstractButton):
         if not self.text():
             return QSize(52, 52) if self.look == "go" else QSize(44, 44)
         wide = QFontMetricsF(face(13, 700)).horizontalAdvance(self.text())
-        return QSize(int(wide) + 54, 44)
+        return QSize(int(wide) + (28 if not self.icon_name else 54), 44)
 
     def paintEvent(self, _):
         p = painter(self)
         p.setRenderHint(QPainter.Antialiasing)
         hot = self.underMouse() and self.isEnabled()
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        if self.look == "flat" and not self.on:   # кнопка внутри общей плашки
-            fill = QColor(T["card" if hot else "soft"])
+        if self.look == "flat":   # кнопка внутри общей плашки: без заливки, включённая — матовая белая
+            fill = QColor(T["card"]) if hot or self.on else QColor(0, 0, 0, 0)
             ink = QColor(T["fg"] if self.isEnabled() else T["mu"])
         elif self.look == "go":
             fill, ink = QColor(T["ac2" if hot else "ac"]), QColor(T["on"])
@@ -200,7 +213,11 @@ class IconButton(QAbstractButton):
         p.setBrush(fill)
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         size = 22 if self.look == "go" else 20
-        if self.text() and not self.compact:
+        if self.text() and not self.icon_name:      # только подпись: по центру
+            p.setPen(ink)
+            p.setFont(face(13, 700))
+            p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text())
+        elif self.text() and not self.compact:
             draw(p, self.icon_name, QRectF(15, (self.height() - 18) / 2, 18, 18), ink)
             p.setPen(ink)
             p.setFont(face(13, 700))
@@ -209,3 +226,30 @@ class IconButton(QAbstractButton):
         else:
             draw(p, self.icon_name, QRectF((self.width() - size) / 2, (self.height() - size) / 2,
                                            size, size), ink)
+
+
+def glass(p, rect, glyph, tone=None):
+    """Самостоятельная стеклянная иллюстрация: матовая панель со значком, без шара за ней."""
+    from ..voiceparts import cool
+    dark = QColor(T["bg"]).lightness() < 128
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    for grow, alpha in ((4, 6), (2.5, 9), (1, 12)):
+        p.setBrush(QColor(29, 20, 10, alpha))
+        p.drawRoundedRect(rect.adjusted(-grow, -grow + 3, grow, grow + 3), 15 + grow, 15 + grow)
+    top, low = QColor(T["card"]), QColor(cool())
+    low = QColor(*(round((a + b) / 2) for a, b in zip(top.getRgb()[:3], low.getRgb()[:3])))
+    from PySide6.QtGui import QLinearGradient
+    fade = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    fade.setColorAt(0, top if not dark else QColor(T["soft"]))
+    fade.setColorAt(1, low if not dark else QColor(T["card"]))
+    p.setBrush(fade)
+    p.drawRoundedRect(rect, 15, 15)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 40 if dark else 230), 1))
+    p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), 15, 15)
+    size = rect.width() * .5
+    draw(p, glyph, QRectF(rect.center().x() - size / 2, rect.center().y() - size / 2, size, size),
+         QColor(tone or T["fg"]))
+    p.restore()

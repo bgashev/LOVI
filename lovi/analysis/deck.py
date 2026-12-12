@@ -1,18 +1,22 @@
-"""Нижняя дека «Лента»: слева крупный аккорд, справа аккорды едут под бегунком, ниже весь трек."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+"""Карточка «Сейчас»: аккорд под бегунком, клавиши с его нотами, счёт долей."""
+import bisect
+
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..studio import face, text
 from ..toolparts import painter
+from ..voiceparts import cool, fill
 from ..widgets import T
 from . import model
-from .lanes import chord_value, function_color, tint, warn
+from .icons import glass
+from .lanes import chord_value, warn
 from .score import harmony, spelling
 
-HEAD = .3                      # где стоит бегунок на ленте
 ROLES = {"T": "тоника", "S": "субдоминанта", "D": "доминанта"}
-SIDE_WIDE = 236
+WHITE = (0, 2, 4, 5, 7, 9, 11)
+BLACK = {1: 0, 3: 1, 6: 3, 8: 4, 10: 5}
 
 
 def note_names(result, chord):
@@ -26,23 +30,33 @@ def note_names(result, chord):
     return " – ".join(spelling.text(*note) for note in found.spelled(signs, low))
 
 
+def beat_number(result, t):
+    """Какая это доля такта (с 1) и сколько долей в такте."""
+    size = result.get("size") or 4
+    bars, beats = result.get("bars") or [], result.get("beats") or []
+    if not bars or not beats:
+        return 1, size
+    start = bars[max(0, bisect.bisect_right(bars, t + .01) - 1)]
+    number = bisect.bisect_right(beats, t + .02) - bisect.bisect_left(beats, start - .02)
+    return max(1, min(size, number)), size
+
+
 class Now(QWidget):
-    """Аккорд сейчас и лента аккордов; щелчок по блоку открывает его, по тональности — переход."""
+    """Одна плашка: аккорд и его роль, клавиши с нотами, счёт долей. Щелчок по аккорду
+    открывает его, по строке «тональность с…» — послушать переход."""
     picked = Signal(object)
     jumped = Signal(object)
+    HIGH = 92
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.result, self.index, self.position = None, 0, 0.0
-        self.cards, self.box, self.changes, self.speed = [], QRectF(), [], 70.0
+        self.result, self.index, self.position, self.beat = None, 0, 0.0, 1
+        self.changes, self.chords, self.box = [], QRectF(), QRectF()
         self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName("Аккорды сейчас и модуляции")
+        self.setAccessibleName("Аккорд сейчас, ноты и доли")
 
     def show_result(self, result):
         self.result = result
-        lengths = sorted(c["end"] - c["start"] for c in result["chords"]) or [2.0]
-        # типичный аккорд занимает около 130 пикселей, в быстрой песне лента не слипается
-        self.speed = max(30.0, min(160.0, 130 / max(.2, lengths[len(lengths) // 2])))
         self.changes = model.changes(result)
         self.follow(0.0, force=True)
 
@@ -52,11 +66,15 @@ class Now(QWidget):
             self.follow(self.position, force=True)
 
     def follow(self, t, force=False):
-        if not self.result or (not force and abs(t - self.position) * self.speed < 1):
+        if not self.result or not self.result["chords"]:
             return
-        self.position = t
+        beat = beat_number(self.result, t)[0]
         chords = self.result["chords"]
-        self.index = next((i for i, c in enumerate(chords) if t < c["end"]), len(chords) - 1)
+        index = next((i for i, c in enumerate(chords) if t < c["end"]), len(chords) - 1)
+        if not force and index == self.index and beat == self.beat:
+            self.position = t
+            return
+        self.position, self.index, self.beat = t, index, beat
         self.update()
 
     def upcoming(self):
@@ -64,148 +82,101 @@ class Now(QWidget):
                     self.changes[-1] if self.changes else None)
 
     def mousePressEvent(self, event):
-        for box, item in self.cards:
-            if box.contains(event.position()):
-                return self.picked.emit(item)
-        if self.box.contains(event.position()) and self.changes:
+        if not self.result or not self.result["chords"]:
+            return
+        if self.chords.contains(event.position()):
+            self.picked.emit(self.result["chords"][self.index])
+        elif self.box.contains(event.position()) and self.changes:
             self.jumped.emit(self.upcoming())
+
+    def keys(self, p, area, chord):
+        found = harmony.read(chord["val"])
+        lit = {(found.root + t) % 12 for t in found.tones} if found else set()
+        bass = found.low if found else None
+        unit = area.width() / 14
+        p.setPen(QPen(QColor(T["line"]), 1))
+        for octave in range(2):
+            for i, note in enumerate(WHITE):
+                on = note in lit
+                p.setBrush(QColor(T["ac"]) if on else QColor(T["card"]))
+                p.drawRoundedRect(QRectF(area.x() + (octave * 7 + i) * unit, area.y(), unit - 1,
+                                         area.height()), 3, 3)
+        p.setPen(Qt.NoPen)
+        for octave in range(2):
+            for note, place in BLACK.items():
+                on = note in lit
+                p.setBrush(QColor(T["ac"]) if on else QColor(T["fg"]))
+                p.drawRoundedRect(QRectF(area.x() + (octave * 7 + place) * unit + unit * .68, area.y(),
+                                         unit * .64, area.height() * .6), 2.5, 2.5)
+        return bass
 
     def paintEvent(self, _):
         p = painter(self)
         r = self.result
-        self.cards = []
         if not r or not r["chords"]:
             return
-        side = SIDE_WIDE if self.width() >= 1000 else 190
-        self.box = QRectF(0, 0, side - 10, self.height())
-        self.draw_now(p, r, r["chords"][self.index])
-        self.draw_tape(p, r, QRectF(side, 0, self.width() - side, self.height()))
-
-    def draw_now(self, p, r, chord):
-        wide, high = self.box.width(), self.height()
+        chord = r["chords"][self.index]
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(QRectF(0, 0, w, h), 26, 26)
+        inner, gap = h - 18, 8
         align = Qt.AlignLeft | Qt.AlignVCenter
-        found = r.get("sections") or []
-        part = next((s[2] for s in found if s[0] <= self.position < s[1]), "")
-        text(p, QRectF(4, 0, wide, 15), f"СЕЙЧАС · {part.upper()}" if part else "СЕЙЧАС", 10,
-             T["mu"], 800, align=align, elide=True)
-        roomy = high >= 118
-        size = min(52 if roomy else 36, int(wide / max(2, len(chord_value(chord))) * 1.2))
-        text(p, QRectF(4, 17, wide, size + 10), chord_value(chord), size, None, 800, True, align)
-        y = 17 + size + 14
+        x = 9.0
+        # 1. аккорд, роль и ближайший переход
         roman, function = model.degree(r, chord)
         line = f"{roman} ступень · {ROLES.get(function, function)}" if roman else "вне лада"
         change = self.upcoming()
         dev = next((d for d in r.get("devs", []) if d["start"] <= self.position < d["end"]), None)
-        rows = [(line, T["fg"], 800)]
-        if change:
-            rows.append((f"{model.key_title(change['to'])} с {model.stamp(change['at'])} ›",
-                         T["ac"], 800))
-        elif dev:
-            rows.append((f"отклонение в {dev['val']}", warn(), 800))
-        rows.append((note_names(r, chord), T["mu"], 700))
-        for value, colour, weight in rows:
-            if y + 16 > high:
-                break
-            text(p, QRectF(4, y, wide, 16), value, 11, colour, weight, align=align, elide=True)
-            y += 18
-
-    def draw_tape(self, p, r, area):
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["bg"]))
-        p.drawRoundedRect(area, 16, 16)
-        p.save()
-        p.setClipRect(area)
-        head = area.x() + area.width() * HEAD
-        for i, chord in enumerate(r["chords"]):
-            left = head + (chord["start"] - self.position) * self.speed
-            wide = (chord["end"] - chord["start"]) * self.speed - 4
-            if left + wide < area.x() or left > area.right() or wide < 2:
-                continue
-            box = QRectF(left, area.y() + 8, wide, area.height() - 16)
-            self.cards.append((box.intersected(area), chord))
-            roman, function = model.degree(r, chord)
-            current = i == self.index
-            colour = QColor(function_color(function))
-            colour.setAlpha(255 if current else 105)
+        extra = f"{model.key_title(change['to'])} с {model.stamp(change['at'])} ›" if change else \
+            f"отклонение в {dev['val']}" if dev else note_names(r, chord)
+        name = chord_value(chord)
+        size = 34
+        wide_name = QFontMetricsF(face(size, 800, True)).horizontalAdvance(name)
+        first = 14 + 46 + 12 + max(wide_name + 8, QFontMetricsF(face(11, 700)).horizontalAdvance(line),
+                                    min(150, QFontMetricsF(face(11, 700)).horizontalAdvance(extra))) + 14
+        self.chords = QRectF(x, 9, first, inner)
+        p.setBrush(fill())
+        p.drawRoundedRect(self.chords, 18, 18)
+        glass(p, QRectF(x + 12, 9 + (inner - 46) / 2, 46, 46), "notes")
+        tx = x + 70
+        text(p, QRectF(tx, 12, first - 72, 40), name, size, None, 800, True, align, elide=True)
+        text(p, QRectF(tx, 46, first - 72, 15), line, 11, T["fg"], 700, align=align, elide=True)
+        text(p, QRectF(tx, 62, first - 72, 15), extra, 11, T["ac"] if change else
+             warn() if dev else T["mu"], 700 if change else 600, align=align, elide=True)
+        self.box = QRectF(tx, 60, first - 72, 18)
+        x += first + gap
+        # 3. доли — всегда; 2. клавиши — если хватает места
+        number, size_bar = beat_number(r, self.position)
+        dots = size_bar * 30 + (size_bar - 1) * 6 + 28
+        room = w - x - dots - gap - 9
+        if room >= 200:
+            panel = QRectF(x, 9, min(room, 300), inner)
+            p.setBrush(fill())
             p.setPen(Qt.NoPen)
-            p.setBrush(colour)
-            p.drawRoundedRect(box, 13, 13)
-            if chord["st"] == "doubt":
-                p.setPen(QPen(warn(), 1.8, Qt.DashLine))
-                p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(box.adjusted(3, 3, -3, -3), 10, 10)
-            if wide < 28:
-                continue
-            ink = "#FFFFFF" if current else T["fg"]
-            value = chord_value(chord)
-            size = 22
-            while size > 10 and QFontMetricsF(face(size, 800, True)).horizontalAdvance(value) > wide - 18:
-                size -= 1
-            inside = box.adjusted(10, 0, -4, 0)
-            text(p, QRectF(inside.x(), box.center().y() - 24, inside.width(), 28), value, size, ink,
-                 800, True, Qt.AlignLeft | Qt.AlignVCenter)
-            below = f"{roman} · {function}" if roman else "?"
-            text(p, QRectF(inside.x(), box.center().y() + 6, inside.width(), 16), below, 11, ink, 800,
-                 align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
-        p.restore()
-        p.setPen(QPen(QColor(T["fg"]), 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(head, area.y() + 3), QPointF(head, area.bottom() - 3))
-
-
-class Seek(QWidget):
-    """Весь трек по разделам: сколько уже прозвучало; щелчок перематывает."""
-    sought = Signal(float)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.result, self.position = None, 0.0
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName("Перемотка по разделам")
-        self.setMouseTracking(True)
-
-    def show_result(self, result):
-        self.result, self.position = result, 0.0
-        self.update()
-
-    def follow(self, t):
-        if self.result and abs(t - self.position) * self.width() / self.result["duration"] >= 1:
-            self.position = t
-            self.update()
-
-    def parts(self):
-        total = self.result["duration"]
-        found = self.result.get("sections") or [[0.0, total, "Весь трек"]]
-        starts = [0.0] + [s[0] for s in found[1:]]
-        return list(zip(starts, starts[1:] + [total], [s[2] for s in found]))
-
-    def time_at(self, x):
-        return max(0.0, min(1.0, x / max(1, self.width()))) * self.result["duration"]
-
-    def mousePressEvent(self, event):
-        if self.result:
-            self.sought.emit(min(self.result["duration"] - .05, self.time_at(event.position().x())))
-
-    def mouseMoveEvent(self, event):
-        if self.result:
-            at = self.time_at(event.position().x())
-            name = next((n for a, b, n in self.parts() if a <= at < b), "")
-            self.setToolTip(f"{name} · {model.stamp(at)}")
-
-    def paintEvent(self, _):
-        p = painter(self)
-        if not self.result:
-            return
+            p.drawRoundedRect(panel, 18, 18)
+            key_area = QRectF(panel.x() + 14, panel.y() + (inner - 46) / 2, 14 * 10.5, 46)
+            self.keys(p, key_area, chord)
+            found = harmony.read(chord["val"])
+            low = spelling.text(*found.bass_spelled(0, False)) if found else ""
+            names = note_names(r, chord)
+            side = QRectF(key_area.right() + 12, panel.y(), panel.right() - key_area.right() - 18, inner)
+            if side.width() > 50:
+                text(p, QRectF(side.x(), side.y() + inner / 2 - 17, side.width(), 16), names, 11, T["fg"],
+                 800, align=align, elide=True)
+            if side.width() > 50:
+                text(p, QRectF(side.x(), side.y() + inner / 2 + 1, side.width(), 16),
+                 f"бас: {low}" if low else "", 11, T["mu"], 600, align=align, elide=True)
+            x += panel.width() + gap
+        beats = QRectF(x, 9, dots, inner)
+        p.setBrush(fill())
         p.setPen(Qt.NoPen)
-        total = self.result["duration"]
-        for start, end, _name in self.parts():
-            box = QRectF(start / total * self.width(), self.height() / 2 - 4,
-                         max(2.0, (end - start) / total * self.width() - 3), 8)
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(box, 4, 4)
-            done = min(1.0, max(0.0, (self.position - start) / max(.01, end - start)))
-            if done:
-                p.setBrush(QColor(T["ac"]))
-                p.drawRoundedRect(QRectF(box.x(), box.y(), max(8.0, box.width() * done), 8), 4, 4)
-        p.setBrush(tint(T["fg"], 255))
-        p.drawEllipse(QPointF(max(6.0, min(self.width() - 6.0, self.position / total * self.width())),
-                              self.height() / 2), 6, 6)
+        p.drawRoundedRect(beats, 18, 18)
+        text(p, QRectF(beats.x(), beats.y() + 8, beats.width(), 12), "ДОЛЯ", 9, T["mu"], 800)
+        for i in range(size_bar):
+            circle = QRectF(beats.x() + 14 + i * 36, beats.y() + 28, 30, 30)
+            on = i + 1 == number
+            p.setPen(Qt.NoPen if on else QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["ac"]) if on else QColor(T["card"]))
+            p.drawEllipse(circle)
+            text(p, circle, str(i + 1), 12, T["on"] if on else T["mu"], 800)
