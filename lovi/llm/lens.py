@@ -2,6 +2,7 @@
 
 Стекло здесь — полупрозрачные слои поверх ровного градиента: на таком фоне оно выглядит так же,
 как с размытием, и ничего не стоит видеокарте."""
+import math
 import random
 import re
 import time
@@ -127,9 +128,32 @@ def outline(widget):
 
 
 def backdrop(p, rect):
-    """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном."""
+    """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном.
+
+    Рисуется один раз на размер и тему: свечение и зерно во всё окно на каждый кадр прокрутки
+    обходились дороже самой переписки."""
     rect = QRectF(rect)
-    p.fillRect(rect, QColor(T["bg"]))
+    ratio = p.device().devicePixelRatioF()
+    key = (round(rect.width()), round(rect.height()), ratio, T["bg"], T["ac"], dark())
+    made = _backdrops.get(key)
+    if made is None:
+        if len(_backdrops) >= 4:
+            _backdrops.pop(next(iter(_backdrops)))
+        made = _backdrops[key] = QPixmap(max(1, round(rect.width() * ratio)),
+                                         max(1, round(rect.height() * ratio)))
+        made.setDevicePixelRatio(ratio)
+        made.fill(QColor(T["bg"]))
+        own = QPainter(made)
+        own.setRenderHint(QPainter.Antialiasing)
+        _backdrop(own, QRectF(0, 0, rect.width(), rect.height()))
+        own.end()
+    p.drawPixmap(rect.topLeft(), made)
+
+
+_backdrops = {}
+
+
+def _backdrop(p, rect):
     p.save()
     p.setClipRect(rect, Qt.IntersectClip)
     p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)
@@ -151,6 +175,24 @@ def backdrop(p, rect):
 
 
 # --- значки ----------------------------------------------------------------------------
+def _teardrop(x=12.0, y=14.4, r=6.6, tip=3.0, steps=36):
+    """Ровная капля: дуга окружности и два бока, плавно сходящиеся к острию (восемь точек были угловаты)."""
+    top = (x, tip)
+    lean = math.radians(-32)   # где бок касается круга
+    right = (x + r * math.cos(lean), y + r * math.sin(lean))
+
+    def side(a, b, c, n=10):
+        return [tuple((1 - t) ** 2 * a[i] + 2 * (1 - t) * t * b[i] + t * t * c[i] for i in (0, 1))
+                for t in (j / n for j in range(n + 1))]
+
+    pull = (right[0] - r * .42 * -math.sin(lean), right[1] - r * .42 * math.cos(lean))
+    edge = side(top, pull, right)
+    arc = [(x + r * math.cos(a), y + r * math.sin(a))
+           for a in (lean + (math.pi - 2 * lean) * j / steps for j in range(1, steps))]
+    back = [(2 * x - px, py) for px, py in reversed(edge)]
+    return tuple(edge + arc + back)
+
+
 # ломаные в клетке 24×24
 ICONS = {
     "plus": (((12, 5), (12, 19)), ((5, 12), (19, 12))),
@@ -251,7 +293,7 @@ ICONS = {
                   (12, 20)), ((12, 8), (18.5, 8)), ((12, 12), (20, 12)), ((12, 16), (18.5, 16))),
     "temp": (((10, 13.5), (10, 5), (11, 3.5), (13, 3.5), (14, 5), (14, 13.5), (16, 17), (14.5, 20.5), (12, 21.5),
               (9.5, 20.5), (8, 17), (10, 13.5)), ((12, 9), (12, 17))),
-    "drop": (((12, 3), (16.5, 9), (18.5, 14), (17, 18.5), (12, 21), (7, 18.5), (5.5, 14), (7.5, 9), (12, 3)),),
+    "drop": (_teardrop(),),
     "metro": (((8.5, 3), (15.5, 3), (18.5, 21), (5.5, 21), (8.5, 3)), ((12, 15), (17, 6)), ((8, 17), (16, 17))),
     "trash": (((4, 7), (20, 7)), ((9, 7), (9, 4), (15, 4), (15, 7)),
               ((6.5, 7), (7.5, 20), (16.5, 20), (17.5, 7)), ((10, 11), (10, 16)), ((14, 11), (14, 16))),
@@ -284,6 +326,11 @@ def draw(p, name, centre, size, colour, width=1.7):
     p.setRenderHint(QPainter.Antialiasing)
     p.translate(centre.x() - size / 2, centre.y() - size / 2)
     p.scale(size / 24, size / 24)
+    if name == "stop":  # плотный скруглённый квадрат: контур в кружке читался как мусор
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(colour))
+        p.drawRoundedRect(QRectF(4.5, 4.5, 15, 15), 4.5, 4.5)
+        return p.restore()
     pen = QPen(QColor(colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     p.setBrush(QColor(colour) if name == "play" else Qt.NoBrush)

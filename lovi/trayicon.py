@@ -7,12 +7,12 @@ from PySide6.QtWidgets import QAbstractButton, QGridLayout, QVBoxLayout, QWidget
 
 from .widgets import T, label
 
-ORANGE, PAPER, INK, GREEN = "#FF5C39", "#FFF8F2", "#1D1B18", "#2FC57E"
+BRAND, PAPER, INK, GREEN = "#FF5C39", "#FFF8F2", "#1D1B18", "#2FC57E"
 NAMES = {"0": "Классика", "0t": "Тёмный", "1": "Капля", "2": "Всплеск", "3": "Плитка",
          "4": "Прицел", "6": "Улов", "7": "Искра", "8": "Волна", "9": "Круги",
-         "a": "Рой", "b": "Плитки"}
+         "a": "Рой", "b": "Плитки", "c": "Две плашки"}
 DEFAULT = "7"
-COLUMNS = 6
+COLUMNS = 7
 DROP = "M128 14C166 70 216 112 216 158C216 207 177 242 128 242S40 207 40 158C40 112 90 70 128 14Z"
 
 
@@ -87,7 +87,7 @@ def _night(p):
     p.drawRoundedRect(QRectF(3, 3, 250, 250), 61, 61)
 
 
-def draw_new(p, key):
+def draw_new(p, key, ORANGE):
     _night(p)
     if key == "7":    # искра: ИИ
         _fill(p, "M128 40C136 92 164 120 216 128C164 136 136 164 128 216C120 164 92 136 40 128"
@@ -111,11 +111,37 @@ def draw_new(p, key):
             p.drawRoundedRect(QRectF(x, y, 72, 72), 20, 20)
 
 
-def draw(p, key):
-    """Значок в квадрате 256×256."""
+def draw_plates(p, tone):
+    """Две плашки: цветная сзади, матовое стекло спереди — под стеклом цвет размыт."""
+    _night(p)
+    back, front = QRectF(90, 40, 128, 120), QPainterPath()
+    front.addRoundedRect(QRectF(40, 90, 138, 126), 40, 40)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(tone))
+    p.drawRoundedRect(back, 38, 38)
+    p.save()
+    p.setClipPath(front)
+    p.fillPath(front, QColor(NIGHT))
+    haze = QColor(tone)
+    haze.setAlpha(34)
+    p.setBrush(haze)
+    for grow in range(-20, 17, 6):  # мягкий край вместо размытия: в трее значок крошечный
+        p.drawRoundedRect(back.adjusted(-grow, -grow, grow, grow), 38 + grow, 38 + grow)
+    p.fillPath(front, QColor(245, 240, 234, 46))
+    p.restore()
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(245, 240, 234, 220), 10))
+    p.drawPath(front)
+
+
+def draw(p, key, tone=None):
+    """Значок в квадрате 256×256. tone — свой цвет вместо фирменного (по акценту программы)."""
+    ORANGE = tone or BRAND
     key = clean(key)
+    if key == "c":
+        return draw_plates(p, ORANGE)
     if key in "789ab":
-        return draw_new(p, key)
+        return draw_new(p, key, ORANGE)
     if key in ("0", "0t"):
         dark = key == "0t"
         _tile(p, INK if dark else "#F5F1EA")
@@ -147,13 +173,13 @@ def draw(p, key):
         _stroke(p, "M30 164C30 212 66 232 128 232S226 212 226 164", ORANGE, 34)
 
 
-def pixmap(key, side, update=False) -> QPixmap:
+def pixmap(key, side, update=False, tone=None) -> QPixmap:
     pix = QPixmap(side, side)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(side / 256, side / 256)
-    draw(p, key)
+    draw(p, key, tone)
     if update:  # прозрачный зазор отделяет кружок от значка
         p.setCompositionMode(QPainter.CompositionMode_Clear)
         _dot(p, 208, 48, 60, INK)
@@ -163,17 +189,17 @@ def pixmap(key, side, update=False) -> QPixmap:
     return pix
 
 
-def make(key, update=False) -> QIcon:
+def make(key, update=False, tone=None) -> QIcon:
     icon = QIcon()
     for side in (16, 20, 24, 32, 40, 48, 64, 128, 256):  # свой рисунок под масштаб экрана
-        icon.addPixmap(pixmap(key, side, update))
+        icon.addPixmap(pixmap(key, side, update, tone))
     return icon
 
 
 class _Choice(QAbstractButton):
     def __init__(self, key):
         super().__init__()
-        self.key = key
+        self.key, self.tone = key, None
         self.setFixedSize(50, 50)
         self.setCheckable(True)
         self.setAutoExclusive(True)
@@ -194,7 +220,7 @@ class _Choice(QAbstractButton):
         side = 34 if self.underMouse() else 30
         ratio = self.devicePixelRatioF()
         spot = QRectF((50 - side) / 2, (50 - side) / 2, side, side)
-        pix = pixmap(self.key, round(side * ratio))
+        pix = pixmap(self.key, round(side * ratio), tone=self.tone)
         p.drawPixmap(spot, pix, QRectF(pix.rect()))
 
 
@@ -223,6 +249,11 @@ class Picker(QWidget):
             item.clicked.connect(lambda _=False, k=key: self.picked.emit(k))
             self.buttons[key] = item
             line.addWidget(item, number // COLUMNS, number % COLUMNS)
+
+    def tint(self, tone):
+        for item in self.buttons.values():
+            item.tone = tone
+            item.update()
 
     def paintEvent(self, _):
         if self.compact:

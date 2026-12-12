@@ -5,7 +5,7 @@ import threading
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QImage, QKeySequence, QPainter, QShortcut, QTransform
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .. import bridge, stats, store
@@ -13,6 +13,7 @@ from ..screenrec.keys import Key
 from ..studio import FullPage, drop_menu
 from ..viewers.pdfview import Cap
 from ..viewers.stage import Pill
+from ..widgets import T
 from . import audio, cert, guide, record, server
 from .drawer import WIDE, Drawer
 from .parts import EDGE, RecordButton, View, clock, fit
@@ -212,6 +213,7 @@ class PhoneCamPage(FullPage):
             certificate = cert.ensure(store.data_dir() / "phonecam", self.ip)
             self.hub = server.Hub(self.ip, self.settings, self.got_video, self.got_audio,
                                   certificate)
+            self.hub.accent = QColor(T["ac"]).name()
             import segno
             code = segno.make(self.hub.url, error="m", micro=False)
             self.code.matrix = [[bool(v) for v in row] for row in code.matrix]

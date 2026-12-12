@@ -26,6 +26,23 @@ class Digits(unittest.TestCase):
         v.nudge(-600)
         self.assertEqual(v.timer.minutes, 1)
 
+    def test_seconds_step(self):
+        v = self.view()
+        v.timer.set_minutes(1)
+        v.nudge(1 / 60)
+        self.assertAlmostEqual(v.timer.minutes, 61 / 60)
+        v.nudge(-1)
+        self.assertEqual(v.timer.minutes, 1)
+        for _ in range(100):
+            v.nudge(-1 / 60)
+        self.assertAlmostEqual(v.timer.minutes, 1 / 60)
+
+    def test_wheel_columns_are_known(self):
+        v = self.view()
+        v.timer.set_when("in")
+        v.grab()
+        self.assertEqual([step for _, step in v.columns], [60, 1, 1 / 60])
+
     def test_limit_five_hours(self):
         v = self.view()
         v.timer.set_minutes(290)

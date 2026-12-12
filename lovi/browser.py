@@ -7,7 +7,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
-from . import cookiejar
+from . import cookiejar, shadow
 from .frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from .logout import LogoutVeil
 from .sites import SiteBar
@@ -33,6 +33,7 @@ class BrowserWindow(QWidget):
     def __init__(self, parent):
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         prepare_corners(self, RADIUS, native=True)
+        shadow.attach(self)
         self.press_at = None
         self.veil = None
         self.setWindowTitle("LOVI: вход на площадках")

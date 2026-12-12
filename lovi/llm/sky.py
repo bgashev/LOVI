@@ -147,15 +147,15 @@ class Sky(QWidget):
     def ring(self, p, box, radius):
         """Бегущий по рамке свет и мягкое дыхание голоса; слова пишутся в самом поле ввода."""
         now = time.monotonic()
-        glow = QRadialGradient(box.center(), max(box.width(), box.height()) * .8)
+        below = max(0.0, min(30.0, self.height() - box.bottom() - 2))  # под полем мало места
         tint = QColor(light()[1])
-        tint.setAlphaF((.07 + .12 * self.level) * self.shown)
-        glow.setColorAt(.55, tint)
-        tint.setAlphaF(0)
-        glow.setColorAt(1, tint)
+        tint.setAlphaF((.07 + .12 * self.level) * self.shown / 12)
         p.setPen(Qt.NoPen)
-        p.setBrush(glow)
-        p.drawRoundedRect(box.adjusted(-30, -30, 30, 30), radius + 30, radius + 30)
+        p.setBrush(tint)
+        for step in range(1, 13):  # слоями: свет сходит на нет и нигде не обрывается краем
+            k = step / 12
+            p.drawRoundedRect(box.adjusted(-30 * k, -30 * k, 30 * k, below * k),
+                              radius + 30 * k, radius + below * k)
         ring = QConicalGradient(box.center(), -now * 110 % 360)
         clear = QColor(light()[1])
         clear.setAlpha(0)

@@ -8,14 +8,56 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
-from . import bridge, stats
+from . import bridge, stats, voiceparts
 from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
 from .toolparts import painter
 from .typeface import display
+from .rail import HomeBack
+from .voiceparts import badge, flat
 from .widgets import T, WINDOW, button, window_shape
 
 EDGE, TOP, ROW = 26, 150, 58
+HEADROOM = 62  # шапка плашки: иллюстрация и имя стороны
+
+
+def _device_sign(p, name, rect, colour):
+    """Значки сторон моста: компьютер, телефон, планшет и лоток для файлов."""
+    kind = name.partition(":")[2]
+    u = rect.width() / 20
+    p.save()
+    p.translate(rect.topLeft())
+    p.setPen(QPen(QColor(colour), 1.6 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+
+    def box(x, y, w, h, r):
+        p.drawRoundedRect(QRectF(x * u, y * u, w * u, h * u), r * u, r * u)
+
+    def line(x, y, x2, y2):
+        p.drawLine(QPointF(x * u, y * u), QPointF(x2 * u, y2 * u))
+
+    if kind == "computer":
+        box(2, 3, 16, 11, 2.5)
+        line(10, 14, 10, 17)
+        line(6.5, 17.5, 13.5, 17.5)
+    elif kind == "phone":
+        box(5.5, 1.5, 9, 17, 2.8)
+        line(8.5, 15.5, 11.5, 15.5)
+    elif kind == "tablet":
+        box(3.5, 2, 13, 16, 2.8)
+        line(8.5, 15, 11.5, 15)
+    else:  # файл падает в лоток
+        line(10, 2.5, 10, 11)
+        line(6.5, 8, 10, 11.5)
+        line(13.5, 8, 10, 11.5)
+        line(3, 13, 3, 17)
+        line(3, 17, 17, 17)
+        line(17, 17, 17, 13)
+    p.restore()
+
+
+for _kind in ("computer", "phone", "tablet", "drop"):
+    voiceparts.EXTRA.setdefault("br:" + _kind, _device_sign)
 KINDS = {"photo": "#E0803A", "video": "#7B5CFF", "audio": "#2FA58F", "pdf": "#D9534F",
          "other": "#8A8178"}
 EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".avif", ".tif",
@@ -62,6 +104,14 @@ def spring(t):
     """0→1 с лёгким перелётом."""
     t = min(max(t, 0.0), 1.0) - 1
     return 1 + t * t * (2.7 * t + 1.7)
+
+
+def eye_colour():
+    """Глаза кода — в цвет программы; слишком светлый притемняем, иначе камера их не увидит."""
+    tone = QColor(T["ac"])
+    while 0.299 * tone.red() + 0.587 * tone.green() + 0.114 * tone.blue() > 140:
+        tone = tone.darker(112)
+    return tone
 
 
 def draw_code(p, matrix, cell, born=1.0):
@@ -116,7 +166,7 @@ def draw_code(p, matrix, cell, born=1.0):
         p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2),
                           2 * cell, 2 * cell)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#D8391C"))
+        p.setBrush(eye_colour())
         p.drawRoundedRect(at.adjusted(2 * cell, 2 * cell, -2 * cell, -2 * cell), cell, cell)
         p.restore()
 
@@ -180,12 +230,12 @@ class BridgePage(QWidget):
         self.born = {}      # id полученного → доля прилёта
         self.crosses = []
         self.setFocusPolicy(Qt.ClickFocus)
-        self.close_btn = button("✕", "round", self.tuck)
-        self.close_btn.setToolTip("Свернуть: мост продолжит работать")
-        self.close_btn.setAccessibleName("Свернуть")
+        self.close_btn = HomeBack("Назад: мост продолжит работать")  # та же «←», что на всех страницах
+        self.close_btn.clicked.connect(lambda _=False: self.tuck())
+        self.close_btn.setAccessibleName("Назад")
         self.end_btn = button("Отключить", "unplug", self.shut)
         self.end_btn.setToolTip("Разорвать мост: код перестанет работать")
-        self.add_btn = button("+ Файлы", "soft", self.browse)
+        self.add_btn = button("+ Файлы", "go", self.browse)
         self.code_btn = button("Показать код", "chip", self.flip_code)
         self.net_btn = button("Другой адрес", "chip", self.next_address)
         self.net_btn.setToolTip("Если страница не открывается: у компьютера несколько сетей")
@@ -204,6 +254,10 @@ class BridgePage(QWidget):
                      *self.chips.values()):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
+            tall = 40 if item in (self.add_btn, self.end_btn, self.new_btn) else 32
+            # высоту задаём стилем: общий стиль кнопок перебивает setFixedHeight
+            item.setStyleSheet(f"QPushButton {{ border-radius: {tall // 2 - 2}px; min-height: {tall - 2}px; "
+                               f"max-height: {tall - 2}px; padding: 0 14px; }}")
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
@@ -489,7 +543,7 @@ class BridgePage(QWidget):
         else:
             items = [(i, True) for i in got if not i["failed"]][::-1]
             items += [(i, False) for i in shared if self.moves.get(i["id"], 0) < 1]
-        area = self.column(right).adjusted(10, 10, -10, -10)
+        area = self.column(right).adjusted(10, HEADROOM, -10, -10)
         room = max(int((area.height() - 46) // ROW), 1)  # снизу кнопка
         hidden = max(len(items) - room, 0)
         if hidden:
@@ -501,12 +555,11 @@ class BridgePage(QWidget):
 
     def arrange(self):
         w, h = self.width(), self.height()
-        self.close_btn.setGeometry(w - 52, 46, 30, 30)
         alive = self.state not in ("none", "dead")
         right = self.column(True)  # зеркально «+ Файлы»
         self.end_btn.setVisible(alive)
-        self.end_btn.setGeometry(int(right.x() + 10), int(right.bottom() - 46),
-                                 int(right.width() - 20), 36)
+        self.end_btn.setGeometry(int(right.x() + 10), int(right.bottom() - 50),
+                                 int(right.width() - 20), 40)
         waiting = alive and self.state == "wait" and bool(self.ips)
         self.copy_btn.setVisible(waiting)
         if waiting:  # адрес внизу сам и есть кнопка копирования
@@ -515,14 +568,14 @@ class BridgePage(QWidget):
             self.copy_btn.adjustSize()
         left = self.column(False)
         self.add_btn.setVisible(alive and self.hover < .3)
-        self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 46),
-                                 int(left.width() - 20), 36)
+        self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 50),
+                                 int(left.width() - 20), 40)
         middle = self.middle()
         self.code_btn.setVisible(alive and self.state != "wait")
         self.code_btn.setText("Спрятать код" if self.show_code else "Показать код")
         self.code_btn.adjustSize()
         self.code_btn.move(int(middle.center().x() - self.code_btn.width() / 2),
-                           int(middle.bottom() - self.code_btn.height()))
+                           int(middle.bottom() - self.code_btn.height() - 12))
         self.new_btn.setVisible(not alive)
         self.new_btn.setText("Новый код" if self.state == "dead" else "Попробовать снова")
         self.new_btn.adjustSize()
@@ -534,7 +587,7 @@ class BridgePage(QWidget):
         row = [b for b in (self.allow_btn, self.net_btn) if not b.isHidden()]
         x = middle.center().x() - (sum(b.width() for b in row) + 8 * (len(row) - 1)) / 2
         for item in row:
-            item.move(int(x), int(middle.bottom() - item.height()))
+            item.move(int(x), int(middle.bottom() - item.height() - 12))
             x += item.width() + 8
         done = self.received()
         shown = [self.chips[key] for key, _ in ACTIONS
@@ -605,18 +658,28 @@ class BridgePage(QWidget):
         if self.state in ("none", "dead"):
             return
         device, browser = self.shape.get("device") or ("", "")
-        for right, name in ((False, "КОМПЬЮТЕР"), (True, device.upper() or "ДРУГОЕ УСТРОЙСТВО")):
+        kind = self.shape.get("kind", "phone") if device else "phone"
+        for right in (False, True):
             area = self.column(right)
-            p.setFont(display(11))
+            flat(p, area, 26)
+            if right and self.bridged > .5:  # мост наведён: сторона гостя в цвете программы
+                p.setPen(QPen(QColor(T["ac"]), 1.4))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(area, 26, 26)
+            name = (device or "Другое устройство") if right else "Компьютер"
+            note = (("на связи" if self.shape.get("online") else "был здесь") if device
+                    else "ждём подключения") if right else "этот, откуда отправляешь"
+            p.drawImage(QRectF(area.x() + 10, area.y() + 9, 46, 46),
+                        badge("br:" + (kind if right else "computer")))
+            room = int(area.width() - 70)
+            p.setFont(display(12))
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(area.x() + 62, area.y() + 13, room, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(name, Qt.ElideRight, room))
+            p.setFont(font(11, False))
             p.setPen(QColor(T["mu"]))
-            p.drawText(QRectF(area.x(), TOP - 6, area.width(), 20), Qt.AlignCenter,
-                       p.fontMetrics().elidedText(name, Qt.ElideRight, int(area.width())))
-            linked = right and self.bridged > .5
-            pen = QPen(QColor(T["ac" if linked else "line"]), 1.5,
-                       Qt.SolidLine if linked else Qt.DashLine)
-            p.setPen(pen)
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(area, 22, 22)
+            p.drawText(QRectF(area.x() + 62, area.y() + 33, room, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(note, Qt.ElideRight, room))
         self.paint_bridge(p)
         flying = []
         left_rows, left_hidden = self.rows(False)
@@ -654,14 +717,11 @@ class BridgePage(QWidget):
                 area = self.column(right)
                 p.setFont(font(12))
                 p.setPen(QColor(T["mu"]))
-                p.drawText(QRectF(area.x(), area.y() + 10 + len(rows) * ROW, area.width(), 30),
+                p.drawText(QRectF(area.x(), area.y() + HEADROOM + len(rows) * ROW, area.width(), 30),
                            Qt.AlignCenter, f"и ещё {hidden}")
         if not left_rows and self.hover < .3:
-            area = self.column(False)
-            p.setFont(font(12, False))
-            p.setPen(QColor(T["mu"]))
-            p.drawText(area.adjusted(16, 0, -16, -50), Qt.AlignCenter | Qt.TextWordWrap,
-                       "Брось сюда файлы для отправки")
+            self.paint_empty(p, self.column(False), "br:drop", "Брось сюда файлы",
+                             "или нажми «+ Файлы»")
         seconds = int(self.hub.left()) if self.hub else 0
         texts = [f"●  {self.ips[self.ip_at]}", "Мост открыт, пока работает программа" if self.hub and self.hub.phone
                  else f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
@@ -687,7 +747,7 @@ class BridgePage(QWidget):
     def paint_bridge(self, p):
         middle = self.middle()
         k = ease(self.bridged)
-        side = min(middle.width() - 6, middle.height() - 74, 300)
+        side = min(middle.width() - 40, middle.height() - 100, 300)
         centre = QPointF(middle.center().x(), middle.top() + (middle.height() - 40) / 2)
         y = centre.y()
         if k > 0:
@@ -697,6 +757,10 @@ class BridgePage(QWidget):
             p.drawLine(QPointF(centre.x() - reach, y), QPointF(centre.x() + reach, y))
         if k >= 1 or not self.matrix:
             return
+        p.save()
+        p.setOpacity(1 - k)
+        flat(p, middle, 26)
+        p.restore()
         p.save()
         born = min(1.0, (time.monotonic() - self.shown_at) / REVEAL)
         p.setOpacity((1 - k) * min(1.0, born * 4))
@@ -712,7 +776,7 @@ class BridgePage(QWidget):
             draw_code(p, self.matrix, cell, born)
         else:
             ratio = self.devicePixelRatioF()
-            key = (id(self.matrix), round(side, 1), ratio)
+            key = (id(self.matrix), round(side, 1), ratio, T["ac"])
             if self.picture[0] != key:
                 self.picture = (key, code_picture(self.matrix, side, ratio))
             ready = self.picture[1]
@@ -870,76 +934,34 @@ class BridgePage(QWidget):
             p.restore()
 
     def paint_device(self, p, area, device, browser):
-        """Бледный контур гостя на пустой стороне: телефон, планшет или компьютер."""
+        """Пока сторона гостя пуста: иллюстрация его устройства и что сейчас происходит."""
         kind = self.shape.get("kind", "phone") if device else "phone"
-        high = min(area.height() * .56, 190.0)
-        room = area.width() - 28
-        if kind == "computer":
-            wide = min(high * 1.1, room)
-            body = QRectF(area.center().x() - wide * .43, area.center().y() - wide * .36 - 22,
-                          wide * .86, wide * .58)
-        else:
-            if kind == "tablet":
-                wide = min(high * .78, room)
-                high = wide / .78
-            else:
-                wide = high * .5
-            body = QRectF(area.center().x() - wide / 2, area.center().y() - high / 2 - 22,
-                          wide, high)
-        tone = QColor(T["ac" if device else "mu"])
-        tone.setAlpha(70 if device else 55)
-        wash = QColor(tone)
-        wash.setAlpha(14)
-        p.save()
-        p.setPen(QPen(tone, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(wash)
-        bottom = body.bottom()
-        if kind == "computer":
-            p.drawRoundedRect(body, 10, 10)
-            base = QPainterPath(QPointF(body.center().x() - wide / 2, bottom + 7))
-            base.lineTo(body.center().x() + wide / 2, bottom + 7)
-            base.lineTo(body.center().x() + wide / 2 - 9, bottom + 17)
-            base.lineTo(body.center().x() - wide / 2 + 9, bottom + 17)
-            base.closeSubpath()
-            p.drawPath(base)
-            bottom += 17
-        else:
-            round_ = wide * (.22 if kind == "phone" else .12)
-            p.drawRoundedRect(body, round_, round_)
-            if kind == "phone":
-                p.drawRoundedRect(QRectF(body.center().x() - wide * .17, body.top() + 8,
-                                         wide * .34, 9), 4.5, 4.5)
-            p.drawLine(QPointF(body.center().x() - wide * .18, body.bottom() - 10),
-                       QPointF(body.center().x() + wide * .18, body.bottom() - 10))
-        centre = body.center()
-        busy = self.state in ("up", "down")
-        p.setBrush(Qt.NoBrush)
-        for n in range(3):  # волны связи; во время передачи расходятся
-            beat = (self.clock * .7 + n / 3) % 1 if busy else (n + 1) / 3.4
-            ring = QColor(tone)
-            ring.setAlpha(int(tone.alpha() * (1 - beat * .8)))
-            p.setPen(QPen(ring, 1.6))
-            reach = min(body.width(), body.height()) * .38 * beat + 3
-            p.drawEllipse(centre, reach, reach)
-        if device:
-            note = {"up": "отправляет файлы", "down": "принимает файлы"}.get(self.state, "на связи")
-            line = QRectF(area.x() + 12, bottom + 14, area.width() - 24, 20)
-            p.setFont(font(13))
-            p.setPen(QColor(T["fg"]))
-            p.drawText(line, Qt.AlignCenter, p.fontMetrics().elidedText(
-                device, Qt.ElideRight, int(line.width())))
-            p.setFont(font(11, False))
-            p.setPen(QColor(T["mu"]))
-            p.drawText(line.translated(0, 20), Qt.AlignCenter,
-                       " · ".join(x for x in (browser, note) if x))
-        p.restore()
+        self.paint_empty(p, area, "br:" + kind, "Готово к приёму" if device else "Наведи камеру",
+                         browser if device else "на код посередине")
+
+    def paint_empty(self, p, area, glyph, title, note):
+        side = min(118.0, area.width() - 40, area.height() - 170)
+        if side < 40:
+            return
+        middle = area.center().y() - 8
+        p.drawImage(QRectF(area.center().x() - side / 2, middle - side * .78, side, side),
+                    badge(glyph))
+        p.setFont(display(12))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(area.x() + 8, middle + side * .3, area.width() - 16, 20), Qt.AlignCenter,
+                   title)
+        p.setFont(font(11, False))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(area.x() + 8, middle + side * .3 + 22, area.width() - 16, 16),
+                   Qt.AlignCenter, p.fontMetrics().elidedText(note, Qt.ElideRight,
+                                                             int(area.width() - 16)))
 
     def card(self, p, item, rect, incoming):
         p.save()
         done = item["done"]
         total = item["size"] or 1
         share = min(1.0, item.get("got" if incoming else "sent", 0) / total)
-        p.setBrush(QColor(T["card"]))
+        p.setBrush(QColor(T["soft"]))
         p.setPen(QPen(QColor(T["ok"] if done else T["line"]), 1.2))
         p.drawRoundedRect(rect, 14, 14)
         running = not done and (item.get("active") or incoming)

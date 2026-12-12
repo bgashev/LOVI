@@ -122,8 +122,13 @@ class VersionCard(QAbstractButton):
             p.rotate(60)
         p.setPen(QPen(QColor(T["on"]), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
-        p.drawArc(QRectF(-9, -9, 18, 18), 40 * 16, 290 * 16)
-        p.drawPolyline([QPointF(9.5, -9), QPointF(8, -4), QPointF(3, -5.5)])
+        round_ = QRectF(-9, -9, 18, 18)
+        arrow = QPainterPath()
+        arrow.arcMoveTo(round_, 0)
+        arrow.arcTo(round_, 0, -315)
+        arrow.lineTo(9, -4)
+        p.drawPath(arrow)
+        p.drawPolyline([QPointF(9, -9), QPointF(9, -4), QPointF(4, -4)])
         p.restore()
 
     def paint_sunset(self, p, body):

@@ -1,5 +1,5 @@
 """Мягкие края разговора: у верха и низа текст размывается и тает, а не обрезается ровной кромкой."""
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QGraphicsEffect
 
@@ -33,29 +33,33 @@ class Edges(QGraphicsEffect):
         ratio = sharp.devicePixelRatio()
         wide, high = sharp.width() / ratio, sharp.height() / ratio
         deep = min(float(DEEP), high / 3)
-        whole = QPixmap(sharp.size())
-        whole.setDevicePixelRatio(ratio)
-        whole.fill(Qt.transparent)
-        bands = [(share, edge, inward) for share, edge, inward in
-                 ((top, 0.0, 1), (bottom, high, -1)) if share]
-        made = QPainter(whole)
-        made.drawPixmap(0, 0, sharp)
-        for share, edge, inward in bands:
-            area = QRectF(0, edge if inward > 0 else edge - deep, wide, deep)
-            self.mask(made, area, edge, edge + inward * deep,
+        # середину отдаём как есть, а переписываем только две полосы у краёв: копировать каждый
+        # кадр весь экран ради них — это и были «25 кадров в секунду» на прокрутке
+        tall = sharp.height()
+        cut = round(deep * ratio)
+        head, tail = (cut if top else 0), (cut if bottom else 0)
+        painter.drawPixmap(QRectF(offset.x(), offset.y() + head / ratio, wide, (tall - head - tail) / ratio),
+                           sharp, QRectF(0, head, sharp.width(), tall - head - tail))
+        for share, inward, first in ((top, 1, 0), (bottom, -1, tall - cut)):
+            if not share:
+                continue
+            area = QRectF(0, first / ratio, wide, cut / ratio)
+            band = sharp.copy(0, first, sharp.width(), cut)
+            band.setDevicePixelRatio(ratio)
+            edge = 0.0 if inward > 0 else area.height()
+            made = QPainter(band)
+            self.mask(made, QRectF(0, 0, wide, area.height()), edge, edge + inward * deep,
                       ((0, 1 - share), (.5, 1 - share * .82), (1, 1)))
-        made.end()
-        for share, edge, inward in bands:
-            area = QRectF(0, edge if inward > 0 else edge - deep, wide, deep)
+            made.end()
             layer = self.blurred(sharp, area, ratio)
             brush = QPainter(layer)
-            self.mask(brush, QRectF(0, 0, wide, deep), edge - area.top(), edge - area.top() + inward * deep,
+            self.mask(brush, QRectF(0, 0, wide, area.height()), edge, edge + inward * deep,
                       ((0, 0), (.4, .85 * share), (1, 0)))
             brush.end()
-            made = QPainter(whole)
-            made.drawPixmap(area.topLeft(), layer)
+            made = QPainter(band)
+            made.drawPixmap(QPointF(0, 0), layer)
             made.end()
-        painter.drawPixmap(offset, whole)
+            painter.drawPixmap(QPointF(offset.x(), offset.y() + area.top()), band)
 
     @staticmethod
     def mask(painter, area, start, stop, stops):

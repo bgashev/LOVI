@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QListWidget,
                                QListWidgetItem, QMenu, QPlainTextEdit, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from .. import convert, pdfmaker, stats
+from .. import convert, pdfmaker, shadow, stats
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..playlist import clock
 from ..store import data_dir
@@ -99,6 +99,7 @@ class EditorWindow(QWidget):
     def __init__(self, host=None, folder=None):
         super().__init__(host, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         prepare_corners(self, RADIUS)
+        shadow.attach(self)
         self.host = host
         self.home = folder or os.path.join(str(data_dir()), "editor")
         self.cache = os.path.join(self.home, "cache")

@@ -5,15 +5,17 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                            QPixmap, QShortcut)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .rail import HomeBack, NoNav
+from . import craft
 from . import store as appstore
-from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
+from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
+from .screentext import glyphs
 from .blade import Blade
 from .brushview import Canvas
 from .compressor import Player
@@ -40,7 +42,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "Видеоредактор", "Монтаж", "tool.editor"),
+         ("editor", "LOVI Cut", "Монтаж видео", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
@@ -60,7 +62,9 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Фото", "Увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Читать, соединить, разделить", "tool.view_pdf"),
+         ("viewpdf", "LOVI PDF", "Читать, править, защищать", "tool.view_pdf"),
+         ("wordcraft", "LOVI Word", "Документы и DOCX", "tool.wordcraft"),
+         ("gridcraft", "LOVI Grid", "Таблицы и формулы", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
@@ -80,7 +84,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
          "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
-         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры",
+         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut concat",
          "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
          "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
          "dictate": "диктовка голос печатать текст микрофон речь распознавание надиктовать горячая клавиша",
@@ -94,7 +98,9 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
-         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача"}
+         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
+         "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft",
+         "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -105,8 +111,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("photo", "vector", "screentext", "viewphoto", "viewcdr", "convert", "compress")),
-    ("pdf", "PDF", "", "", ("viewpdf", "compress")),
-    ("other", "Прочее", "", "", ("bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
+    ("other", "Прочее", "", "", ("viewpdf", "wordcraft", "gridcraft", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -116,6 +121,8 @@ def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
     if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "notes", "dictate", "timer", "screentext"):  # файлы с витрины не берут
         return False
+    if key in ("wordcraft", "gridcraft"):
+        return ext in craft.APPS[key]["kinds"]
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
@@ -1886,11 +1893,22 @@ def glyph(name, colour, size=18):
         pix.fill(Qt.transparent)
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        lens.draw(p, name, QPointF(size, size), size * 2 - 4, colour, 2.6)
+        lens.draw(p, name, QPointF(size, size), size * 2 - 4, colour, 2.1)
         p.end()
         pix.setDevicePixelRatio(2)
         _GLYPHS[key] = QIcon(pix)
     return _GLYPHS[key]
+
+
+class Plate(QWidget):
+    """Подложка карточки: тот же молочный (в тёмной теме — приподнятый) тон, что по всей программе."""
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(QRectF(self.rect()), 18, 18)
 
 
 def iconic(btn, name, tip="", end=False):
@@ -1907,7 +1925,7 @@ def iconic(btn, name, tip="", end=False):
 
 def paint_glyph(btn):
     colour = T["on"] if btn.objectName() == "acc" else T["fg"]
-    size = 14 if btn.text() else 16
+    size = 18  # меньше значок превращается в кляксу
     btn.setIcon(glyph(btn._glyph, colour, size))
     btn.setIconSize(QSize(size, size))
 
@@ -1963,7 +1981,7 @@ class PhotoEdit(Studio):
         self.build_filters()
         self.build_crop()
         self.build_ai()
-        self.hold_btn = iconic(button("«до»", "soft"), "eye")
+        self.hold_btn = iconic(button("До", "soft"), "eye")
         self.hold_btn.setToolTip("Держи, чтобы увидеть оригинал")
         self.hold_btn.pressed.connect(lambda: self.hold(True))
         self.hold_btn.released.connect(lambda: self.hold(False))
@@ -2455,61 +2473,76 @@ class PhotoEdit(Studio):
         self.neuro.finished.connect(self.neuro_done)
         self.sides, self.grow, self.ai_undo = set("ltrb"), 30, None
 
-        def title(text):
-            label = QLabel(text)
-            label.setObjectName("sub")
-            label.setAlignment(Qt.AlignHCenter)
-            return label
+        inside = INNER - 20  # ширина содержимого карточки
 
-        box.addWidget(title("Заливка"))
-        fill = button("Заливка: убрать, фон, заменить", "acc", lambda: self.fill.toggle())
-        fill.setFixedSize(INNER, 40)
-        box.addWidget(fill, 0, Qt.AlignHCenter)
-        box.addWidget(title("Расширить кадр"))
+        def section(glyph_key, text):
+            """Карточка эталона: значок-иллюстрация, название и свои кнопки под ними."""
+            card = Plate()
+            column = QVBoxLayout(card)
+            column.setContentsMargins(10, 8, 10, 10)
+            column.setSpacing(8)
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            art = QLabel()
+            art.setFixedSize(30, 30)
+            art.setScaledContents(True)
+            card.art, card.glyph = art, glyph_key
+            name = QLabel(text)
+            name.setStyleSheet("font-weight: 800; font-size: 13px;")
+            head.addWidget(art)
+            head.addWidget(name, 1)
+            column.addLayout(head)
+            card.setFixedWidth(INNER)
+            box.addWidget(card, 0, Qt.AlignHCenter)
+            self.ai_cards.append(card)
+            return column
+
+        def wide(text, kind, action, high=34, width=inside):
+            item = button(text, kind, action)
+            item.setFixedSize(width, high)
+            return item
+
+        self.ai_cards = []
+        column = section("split", "Заливка")
+        fill = wide("Открыть заливку", "acc", lambda: self.fill.toggle(), 36)
+        fill.setToolTip("Убрать предмет, заменить фон или дорисовать своё")
+        fill.setIcon(fill_icon(False))
+        column.addWidget(fill)
+        column = section("picture", "Расширить кадр")
         grid = QGridLayout()
         grid.setSpacing(6)
-        grid.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
         self.side_chips = {}
         for i, (key, text) in enumerate(self.SIDES):
-            chip = button(text, "chip", lambda key=key: self.toggle_side(key))
-            chip.setFixedHeight(32)
+            chip = wide(text, "chip", lambda key=key: self.toggle_side(key), 30, (inside - 6) // 2)
             self.side_chips[key] = chip
             grid.addWidget(chip, i // 2, i % 2)
-        box.addLayout(grid)
-        amount = QHBoxLayout()
-        amount.setSpacing(6)
-        amount.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
-        self.grow_chips = {}
-        for value, text in self.GROW:
-            chip = button(text, "chip", lambda value=value: self.pick_grow(value))
-            chip.setFixedHeight(32)
-            self.grow_chips[value] = chip
-            amount.addWidget(chip)
-        box.addLayout(amount)
+        column.addLayout(grid)
+        self.grow_mode = Segmented(tuple((str(v), text) for v, text in self.GROW), str(self.grow),
+                                   width=inside // 3, height=30, track=True)
+        self.grow_mode.changed.connect(lambda value: self.pick_grow(int(value)))
+        column.addWidget(self.grow_mode, 0, Qt.AlignHCenter)
         self.expand_words = QLineEdit()
-        self.expand_words.setPlaceholderText("Что дорисовать (необязательно)")
-        self.expand_words.setFixedSize(INNER, 34)
+        self.expand_words.setObjectName("search")
+        self.expand_words.setPlaceholderText("Что дорисовать?")
+        self.expand_words.setToolTip("Можно оставить пустым")
+        self.expand_words.setFixedWidth(inside)
         self.expand_words.returnPressed.connect(self.expand_frame)
-        box.addWidget(self.expand_words, 0, Qt.AlignHCenter)
-        self.expand_btn = button("Расширить", "soft", self.expand_frame)
-        self.expand_btn.setFixedSize(INNER, 36)
-        box.addWidget(self.expand_btn, 0, Qt.AlignHCenter)
-        box.addWidget(title("Увеличить"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addStretch()
+        column.addWidget(self.expand_words)
+        self.expand_btn = wide("Расширить", "soft", self.expand_frame)
+        column.addWidget(self.expand_btn)
         self.ai_buttons = [self.expand_btn]
+        column = section("list", "Улучшить")
+        row = QHBoxLayout()
+        row.setSpacing(6)
         for factor in (2, 4):
-            item = button(f"×{factor}", "soft", lambda factor=factor: self.enlarge_photo(factor))
-            item.setFixedSize((INNER - 8) // 2, 36)
+            item = wide(f"×{factor} крупнее", "soft",
+                        lambda factor=factor: self.enlarge_photo(factor), 34, (inside - 6) // 2)
             self.ai_buttons.append(item)
             row.addWidget(item)
-        row.addStretch()
-        box.addLayout(row)
-        self.cut_btn = button("Удалить фон", "soft", self.cut_background)
-        self.cut_btn.setFixedSize(INNER, 36)
+        column.addLayout(row)
+        self.cut_btn = wide("Удалить фон", "soft", self.cut_background)
         self.ai_buttons.append(self.cut_btn)
-        box.addWidget(self.cut_btn, 0, Qt.AlignHCenter)
+        column.addWidget(self.cut_btn)
         self.ai_note = QLabel("")
         self.ai_note.setObjectName("sub")
         self.ai_note.setWordWrap(True)
@@ -2531,8 +2564,11 @@ class PhotoEdit(Studio):
     def paint_ai(self):
         for key, chip in self.side_chips.items():
             restyle(chip, "chipon" if key in self.sides else "chip")
-        for value, chip in self.grow_chips.items():
-            restyle(chip, "chipon" if value == self.grow else "chip")
+        for card in self.ai_cards:  # картинки зависят от темы и акцента
+            card.art.setPixmap(QPixmap.fromImage(glyphs.art(card.glyph)))
+            # на молочной карточке «мягкие» кнопки сливались с фоном — кладём их тоном окна
+            card.setStyleSheet(f"QPushButton#soft, QPushButton#chip {{ background: {T['bg']}; }}")
+            card.update()
 
     def toggle_side(self, key):
         if key in self.sides and len(self.sides) > 1:
@@ -3140,6 +3176,35 @@ PAGES = {"cutout": Cutout, "photo": PhotoEdit,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
+class Melt(QWidget):
+    """Снимок прежнего экрана тает над новым: переход без рывка."""
+
+    def __init__(self, picture, parent):
+        super().__init__(parent)
+        self.picture, self.t = picture, 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
+        # ждём, пока новая страница построится и нарисуется: иначе первые кадры пропадают
+        QTimer.singleShot(30, self, self.go)
+
+    def go(self):
+        animate(self, 0.0, 1.0, 300, self.step, QEasingCurve(QEasingCurve.InOutCubic),
+                self.deleteLater)
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setOpacity(1 - self.t)
+        # шапку и скруглённые углы окна не трогаем: они настоящие
+        p.setClipRect(QRectF(0, TOP, self.width(), self.height() - TOP - WINDOW["radius"]))
+        p.drawPixmap(0, 0, self.picture)
+
+
 class Ghost(QWidget):
     """Снимок экрана, из которого уходят: тает и уезжает вправо."""
 
@@ -3188,7 +3253,10 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
-        "dictate": ("dictate.page", "DictatePage")}
+        "dictate": ("dictate.page", "DictatePage"),
+        "viewpdf": ("craft.page", "PdfPage"), "wordcraft": ("craft.page", "WordPage"),
+        "gridcraft": ("craft.page", "GridPage"),
+        "editor": ("craft.page", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
 
@@ -3474,7 +3542,14 @@ class Toolbox(QWidget):
             key = "lphoto"
         self.pin_mode(False)
         self.search.clear()
-        if key == "viewpdf" or key in PDF_OLD:
+        if key in PDF_OLD and craft.supported():
+            key = "viewpdf"
+        if key in craft.TOOL and (craft.supported() or key not in ("viewpdf", "editor")):
+            files = [p for p in self.waiting if suits(key, p)]
+            if files and craft.installed(craft.TOOL[key]):   # файл уже в руках — сразу в программу
+                self.back(False)
+                return craft.open_files(craft.TOOL[key], files)
+        elif key == "viewpdf" or key in PDF_OLD:
             files = [p for p in self.waiting if p.lower().endswith(".pdf")]
             if self.waiting:
                 self.back(False)
@@ -3482,14 +3557,14 @@ class Toolbox(QWidget):
             window.add_files([os.path.abspath(p) for p in files])
             window.set_mode(1 if key in PDF_OLD or len(files) > 1 else 0)
             return window
-        if key in VIEWERS:  # просмотрщики — отдельные лёгкие окна
+        if key in VIEWERS and not (key == "viewpdf" and craft.supported()):  # просмотрщики — отдельные окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
             return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
-        if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
+        if key == "editor" and not craft.supported():  # старый редактор остаётся запасным, брошенные файлы уходят в материалы
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
@@ -3520,6 +3595,9 @@ class Toolbox(QWidget):
 
     def open_chat(self, start=False):
         """LOVI AI — своя страница рядом с инструментами: переключатель в шапке."""
+        window, before = self.window(), None
+        if self.isVisible() and window is not self:
+            before = window.grab(QRect(self.mapTo(window, QPoint(0, 0)), self.size()))
         page = self.screen("llm")
         page.quiet = page.quiet or start   # список моделей сам не выскакивает
         if self.page is page and not self.waiting:
@@ -3529,6 +3607,7 @@ class Toolbox(QWidget):
             self.back(False)
         self.drop_ghost()
         self.waiting = []
+        self.group = None  # разговор — соседняя вкладка: открытая категория к нему не относится
         self.page = page
         page.as_tab()
         self.arrange()
@@ -3537,7 +3616,9 @@ class Toolbox(QWidget):
         page.raise_()
         page.refresh()
         page.input.setFocus()
-        self.slide(page, -36)
+        page.move(0, 0)
+        if before is not None:
+            Melt(before, self)
         if files:
             page.add(files)
         self.update()

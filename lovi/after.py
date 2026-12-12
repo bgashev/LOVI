@@ -568,8 +568,16 @@ class After(QObject):
         if (not self.busy or window.intro or window.sheet.opened or window.drawer.opened
                 or window.about.shown or window.logout_veil):
             return None
+        radar = getattr(window, "radar", None)
+        if radar is not None and not radar.isHidden():  # в Drop: левее крестика и «Задач»
+            edge, y = radar.close_btn.x(), radar.close_btn.geometry().center().y() + 1
+            tasks = getattr(getattr(window, "taskdock", None), "button", None)
+            if tasks is not None and not tasks.isHidden():
+                edge = min(edge, tasks.x())
+            return QPoint(edge - 8, y), "right"
         near = [window.drops, window.phone_btn, window.login_pill,
-                getattr(window, "update_line", None)]
+                getattr(window, "catcher", None), getattr(window, "update_line", None),
+                getattr(getattr(window, "taskdock", None), "button", None)]  # кружок «Задач»
         edge = min(w.x() for w in near if w is not None and not w.isHidden())
         return QPoint(edge - 8, 27), "right"
 

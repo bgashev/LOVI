@@ -62,7 +62,7 @@ class SheetShape(unittest.TestCase):
         page.open_models("image")
         self.assertTrue(page.rows("image"))
         self.assertTrue(page.panel.isVisible())   # меню моделей из поля
-        self.assertEqual([r.kind for r in page.panel.rows], ["text", "image"])
+        self.assertEqual([r.kind for r in page.panel.rows], ["text"] * 3 + ["image"] * 3)
         self.assertTrue(page.panel.body.isVisible())
         w.close()
 

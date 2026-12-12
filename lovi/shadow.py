@@ -34,7 +34,7 @@ class Halo(QWidget):
         image.fill(Qt.transparent)
         p = QPainter(image)
         p.setRenderHint(QPainter.Antialiasing)
-        inner = QRectF(REACH, REACH + DEPTH, width - 2 * REACH, height - 2 * REACH)
+        inner = QRectF(REACH, REACH + DEPTH, width - 2 * REACH, height - 2 * REACH - DEPTH)
         radius = WINDOW["radius"]
         steps = REACH
         for i in range(steps):
@@ -47,7 +47,7 @@ class Halo(QWidget):
         # под самим окном — чисто: сюда тень не заходит
         p.setCompositionMode(QPainter.CompositionMode_Clear)
         hole = QPainterPath()
-        hole.addRoundedRect(QRectF(REACH, REACH, width - 2 * REACH, height - 2 * REACH),
+        hole.addRoundedRect(QRectF(REACH, REACH, width - 2 * REACH, height - 2 * REACH - DEPTH),
                             radius, radius)
         p.fillPath(hole, Qt.transparent)
         p.end()
@@ -65,7 +65,7 @@ class Halo(QWidget):
         if not owner.isVisible() or full:
             return self.hide()
         frame = owner.frameGeometry()
-        self.setGeometry(frame.adjusted(-REACH, -REACH, REACH, REACH))
+        self.setGeometry(frame.adjusted(-REACH, -REACH, REACH, REACH + DEPTH))
         if not self.isVisible():
             self.show()
 

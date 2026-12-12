@@ -92,13 +92,13 @@ def badge(glyph, tone=None):
     p.setBrush(QColor(tone))
     p.drawEllipse(QRectF(20, 2, 30, 30))
     p.end()
-    spot = QRectF(3, 13, 40, 36)
+    spot = QRectF(3, 11, 40, 36)  # под стеклом оставлено место: тень целиком внутри картинки
     pane = QPainterPath()
     pane.addRoundedRect(spot, 13, 13)
     image, p = canvas()
-    for grow, alpha in ((4, 5), (2.5, 7), (1, 9)):
+    for grow, alpha in ((3, 5), (2, 7), (1, 9)):
         p.setBrush(QColor(29, 20, 10, alpha))
-        p.drawRoundedRect(spot.adjusted(-grow, -grow + 3, grow, grow + 3), 13 + grow, 13 + grow)
+        p.drawRoundedRect(spot.adjusted(-grow, -grow + 2, grow, grow + 2), 13 + grow, 13 + grow)
     p.drawImage(QRectF(0, 0, 52, 52), behind)
     p.save()
     p.setClipPath(pane)

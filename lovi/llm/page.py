@@ -20,10 +20,11 @@ from shiboken6 import isValid
 from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import SIDE, FullPage
+from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
+from ..craft import manual
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -32,6 +33,7 @@ from . import cards
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
 from .edges import Edges
+from .roll import SmoothScroll
 from .erasecard import EraseCard
 from . import notescard, notesjob
 from .. import convert
@@ -896,7 +898,7 @@ class LlmPage(FullPage):
         main = QVBoxLayout(self.center)
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(8)
-        self.scroll = QScrollArea()
+        self.scroll = SmoothScroll()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1013,8 +1015,8 @@ class LlmPage(FullPage):
         self.under_row.reserve = lambda: 0 if self.edge_line.rect_now.isEmpty() else int(
             self.edge_line.rect_now.right() - 10 + 8 - self.under_row.x())
         self.panel = modelpop.ModelPop(self)
-        self.sky = Sky(self.stack)
-        self.sky.target = lambda: QRectF(self.dock.mapTo(self.stack, QPoint(0, 0)),
+        self.sky = Sky(self)  # на всю страницу: свечение у нижнего края не срезается
+        self.sky.target = lambda: QRectF(self.dock.mapTo(self, QPoint(0, 0)),
                                          QSizeF(self.dock.size())) if self.dock.isVisible() else None
         self.dict_before = ""
         self.ears = ears.Ears(self)
@@ -1049,10 +1051,10 @@ class LlmPage(FullPage):
         column = min(760, room)
         x = 70 + (room - column) // 2
         self.chip.move(x + column // 2, 0)
-        self.center.setGeometry(70, 46, wide - 70, high - 46)
+        self.center.setGeometry(70, 4, wide - 70, high - 4)
         sky = getattr(self, "sky", None)
         if sky is not None and sky.isVisible():
-            sky.setGeometry(self.stack.rect())
+            sky.setGeometry(self.rect())
         left_pad, right_pad = x - 70, max(0, wide - x - column)
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
@@ -1312,6 +1314,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.dock.update()
         self.sync()
 
+    def body(self):
+        """У разговора нет своего заголовка: переписка начинается сразу под шапкой программы."""
+        area = super().body()
+        area.setTop(TOP + 6)
+        return area
+
     def layout_page(self, area):
         self.head_edge = self.width() - SIDE
         self.stack.setGeometry(area)
@@ -1377,7 +1385,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
                      weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
                 for m in catalog.models()
-                if self.all_models() or m["key"] in (self.starter(), self.model)
+                if m["key"] in (*catalog.TOP, self.starter(), self.model)
                 or self.models.path(m["key"])]
         for key, name in self.ready_models():
             if key.startswith("file:"):
@@ -1417,7 +1425,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=(self.ocr == key) if media.is_ocr(key)
                     else self.chosen(media.kind_of(key) or "text") == key,
-                    fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)])
+                    fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)],
+                    best=key in (self.starter(), *(m["key"] for m in media.IMAGE[:1])))
 
     def toggle_models(self, kind):
         if self.panel.isVisible() and self.panel.kind == kind:
@@ -1436,10 +1445,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def starter(self):
         return catalog.starter(self.ram, store.fit)
-
-    def all_models(self):
-        """Весь каталог показывается только тем, кто сам его включил в настройках."""
-        return bool(self.box.host.settings.get("llm_all", False))
 
     def open_models(self, kind):
         self.offered = False
@@ -1933,7 +1938,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         spot = answers[-1].mapTo(self, QPoint(0, 0))
         left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
         y = spot.y() + 16 - mini.height() // 2
-        mini.move(max(0, left - mini.width() + 6), max(park, min(y, low - mini.height())))
+        mini.move(max(0, left - mini.width() - 12), max(park, min(y, low - mini.height())))
         mini.raise_()
 
     def to_end(self):
@@ -2030,7 +2035,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.idle.start(IDLE * 1000)
 
     def scrolled(self, value):
-        self.stick = value >= self.scroll.verticalScrollBar().maximum() - 24
+        self.stick = not self.scroll.rising() and value >= self.scroll.verticalScrollBar().maximum() - 24
 
     def follow(self, _low, high):
         if self.stick:
@@ -2218,7 +2223,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
         self.input.setReadOnly(on)   # слова пишутся в поле сами, руками в это время не правим
         if on:
-            self.sky.setGeometry(self.stack.rect())
+            self.sky.setGeometry(self.rect())
 
     def dictation_words(self, firm, draft):
         """Живые слова диктовки появляются в основном поле ввода, без второго поля."""
@@ -2398,7 +2403,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
-        memo = guides.context(question, lambda key: bool(self.models.path(key)))
+        memo = "\n\n".join(filter(None, (guides.context(question, lambda key: bool(self.models.path(key))),
+                                        manual.context(question))))
         if memo:
             system += "\n\n" + memo
         guide = memos.context(question)
@@ -3765,13 +3771,23 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             link = str(args["url"])
             said = " ".join(m.get("shown", "") for m in self.chat["messages"] if m["role"] == "user")
             return self.torrent_here({"source": link}, [], said)
-        if key.startswith("view"):
+        if key.startswith("view") and key != "viewpdf":
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
         if key == "editor":
-            return host.open_editor(files)
+            from .. import craft
+            if not craft.supported():
+                return host.open_editor(files)
+            if craft.installed("concat"):
+                return craft.open_files("concat", [])
         if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
+            from .. import craft
+            if craft.supported():
+                if craft.installed("pdfcraft"):
+                    return craft.open_files("pdfcraft", list(files or []))
+                host.open_target("viewpdf")
+                return host.tools.page.add(list(files or []))
             from ..viewers import open_viewer
             window = open_viewer(host, "pdf")
             window.add_files(list(files or []))

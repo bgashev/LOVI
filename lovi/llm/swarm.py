@@ -145,6 +145,7 @@ class Cloud:
         self.fixed = form     # свой вид (образцы в выборе); None — выбранный человеком
         self.form = self.was = form or CHOSEN
         self.changed = -MORPH
+        self.seen = 0.0      # когда рой рисовали: спрятанный переход не показывает
         chance = random.Random(7)
         self.sparks = []
         for i in range(count):
@@ -185,7 +186,12 @@ class Cloud:
         t, spin, w = time.monotonic(), self.spin, self.weight
         wanted = self.fixed or CHOSEN
         if wanted != self.form:
-            self.was, self.form, self.changed = self.form, wanted, t
+            if t - self.seen > .25:   # вид сменили, пока этот рой не был виден: сразу новый
+                self.was = self.form = wanted
+                self.changed = -MORPH
+            else:
+                self.was, self.form, self.changed = self.form, wanted, t
+        self.seen = t
         morph = min(1.0, (t - self.changed) / MORPH)
         scale = radius / SPHERE
         calm, think = w["idle"] + w["hear"], w["think"]

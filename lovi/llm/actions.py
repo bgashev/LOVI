@@ -11,7 +11,7 @@ SHAPES = ("1:1", "4:5", "16:9", "9:16")
 
 
 def draw(files, args, say, cancelled, ctx):
-    """«Нарисуй…»: FLUX.2 klein. Модель картинок качается при первом обращении."""
+    """«Нарисуй…»: по умолчанию FLUX.2 klein. Модель картинок качается при первом обращении."""
     from .. import fillgen
     from . import media, store as model_store
     prompt = str(args.get("prompt") or "").strip()
@@ -23,13 +23,17 @@ def draw(files, args, say, cancelled, ctx):
     if problem:
         raise toolwork.Failed(problem)
     store = model_store.Store(ctx["settings"].get("llm_folder") or None)
-    chosen = fillgen.choose(store, DRAW_MODEL)
-    if not chosen or chosen["key"] != DRAW_MODEL:
-        store.download(DRAW_MODEL, lambda s, *_: say(s * .6, "Скачиваю модель картинок"), cancelled)
+    # какую выбрал человек в списке моделей; не выбирал — рекомендуемую
+    wanted = str(ctx["settings"].get("media_image") or "")
+    model = wanted if any(m["key"] == wanted for m in media.IMAGE) else DRAW_MODEL
+    chosen = fillgen.choose(store, model)
+    if not chosen or chosen["key"] != model:
+        chosen = None
+        store.download(model, lambda s, *_: say(s * .6, "Скачиваю модель картинок"), cancelled)
     shape = args.get("shape") if args.get("shape") in SHAPES else "1:1"
     target = convert.free_path(ctx["folder"], "Рисунок LOVI", "png")
     base = 0.0 if chosen else .6
-    media.make_picture(store, DRAW_MODEL, prompt, shape, target, "",
+    media.make_picture(store, model, prompt, shape, target, "",
                        lambda s, cap="Рисую": say(base + s * (1 - base), cap), cancelled)
     return [target]
 
@@ -360,4 +364,22 @@ def cdr_export(files, args, say, cancelled, ctx):
         with open(ready, "rb") as source, open(target, "wb") as out:
             out.write(source.read())
         made.append(target)
+    return made
+
+
+def doc_convert(files, args, say, cancelled, ctx):
+    """Документы и таблицы переводят LOVI Word и LOVI Grid своей командной строкой."""
+    from .. import craft
+    target = str(args.get("format") or "pdf").lower().lstrip(".")
+    made = []
+    for number, path in enumerate(files):
+        if cancelled():
+            break
+        key = craft.converter(path, target)
+        if key is None:
+            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести нечем")
+        say(number / len(files), f"{craft.APPS[key]['name']} переводит")
+        out = convert.free_path(ctx["folder"], toolwork._stem(path), target)
+        craft.run(key, ["convert", path, out])
+        made.append(out)
     return made

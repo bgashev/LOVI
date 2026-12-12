@@ -44,12 +44,23 @@ def paint_face(p, rect: QRectF, name: str, pix=None, back=None, ink="#FFFFFF"):
     p.restore()
 
 
+def card_shade(tone: QColor, light: float) -> QColor:
+    """Оттенок акцента заданной светлоты, на котором читается белый текст."""
+    hue, rich = max(0.0, tone.hslHueF()), tone.hslSaturationF()
+    if tone.hsvSaturationF() < .2:  # белый, чёрный и серый акцент: тёплый графит
+        hue, rich = .09, .06
+    color = QColor.fromHslF(hue, rich, light)
+    while .299 * color.redF() + .587 * color.greenF() + .114 * color.blueF() > .56:
+        color = color.darker(108)
+    return color
+
+
 def card_fill(rect: QRectF) -> QLinearGradient:
-    """Переход пропуска: акцент → малина → ночь."""
+    """Переход пропуска из выбранного акцента: яркий → глубокий → ночь."""
+    tone = QColor(T["ac"])
     fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    fill.setColorAt(0, QColor(T["ac"]))
-    fill.setColorAt(.7, QColor("#B3245F"))
-    fill.setColorAt(1, QColor("#2B1830"))
+    for at, light in ((0, .56), (.55, .38), (1, .13)):
+        fill.setColorAt(at, card_shade(tone, light))
     return fill
 
 

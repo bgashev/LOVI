@@ -150,6 +150,7 @@ class Fader(QWidget):
         self.now, self.home = value, value
         self.setFixedHeight(50)
         self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
         self.setAccessibleName(title)
         self.valueChanged.connect(changed)
 
@@ -164,7 +165,7 @@ class Fader(QWidget):
             self.valueChanged.emit(value)
 
     def take(self, x):
-        share = (x - 17) / max(1, self.width() - 34)
+        share = (x - 13) / max(1, self.width() - 26)
         self.setValue(round(self.low + max(0.0, min(1.0, share)) * (self.high - self.low)))
 
     def mousePressEvent(self, event):
@@ -189,16 +190,25 @@ class Fader(QWidget):
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignRight | Qt.AlignVCenter,
                    self.show_(self.now))
-        groove = QRectF(0, 22, self.width(), 28)
-        shape = QPainterPath()
-        shape.addRoundedRect(groove, 14, 14)
-        p.fillPath(shape, QColor(T["soft"]))
-        x = 17 + (self.width() - 34) * (self.now - self.low) / max(1, self.high - self.low)
-        p.save()
-        p.setClipPath(shape)
-        p.fillRect(QRectF(0, 22, x + 17, 28), alpha("ac", 80))
-        p.restore()
-        glass_lens(p, QRectF(x - 17, 24, 34, 24), 12)
+        # тонкая дорожка и круглая стеклянная ручка: толстая полоса читалась как заготовка
+        groove = QRectF(2, 32, self.width() - 4, 8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(groove, 4, 4)
+        x = 13 + (self.width() - 26) * (self.now - self.low) / max(1, self.high - self.low)
+        fill = QLinearGradient(0, 0, max(x, 1), 0)
+        fill.setColorAt(0, alpha("ac", 120))
+        fill.setColorAt(1, QColor(T["ac"]))
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(2, 32, max(8, x - 2), 8), 4, 4)
+        grow = 1.5 if self.underMouse() else 0
+        for spread, shade in ((4, 12), (2, 22)):  # мягкая тень ручки
+            p.setBrush(QColor(0, 0, 0, shade))
+            p.drawEllipse(QPointF(x, 37.5), 10 + grow + spread / 2, 10 + grow + spread / 2)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QPointF(x, 36), 10 + grow, 10 + grow)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(QPointF(x, 36), 4 + grow / 2, 4 + grow / 2)
 
 
 class Key(QAbstractButton):

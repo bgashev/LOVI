@@ -326,6 +326,8 @@ class TaskDock(QWidget):
 
     def refresh(self, now):
         home = getattr(self.host, "state", "home") == "home"
+        bridge = getattr(self.host, "phone_page", None)
+        home = home and (bridge is None or bridge.isHidden())  # поверх «Моста» не лезем
         want = home and bool(self.visible_rows(now) or self.unfinished() or self.opened)
         self.button.setVisible(want)
         if want:
@@ -356,10 +358,15 @@ class TaskDock(QWidget):
     def place_button(self):
         phone = getattr(self.host, "phone_btn", None)
         right = phone.x() if phone is not None else self.host.width() - 100
-        login = getattr(self.host, "login_pill", None)
-        if login is not None and login.isVisible():
-            right = login.x()
-        self.button.move(right - self.button.width() - 8, 10)
+        for name in ("login_pill", "catcher", "update_line"):
+            item = getattr(self.host, name, None)
+            if item is not None and item.isVisible():
+                right = min(right, item.x())
+        top = 10
+        radar = getattr(self.host, "radar", None)
+        if radar is not None and not radar.isHidden():  # в Drop встаём к крестику
+            right, top = radar.close_btn.x(), radar.close_btn.geometry().center().y() - 16
+        self.button.move(right - self.button.width() - 8, top)
 
     # --- открыть и закрыть ---
     def toggle(self):

@@ -79,6 +79,9 @@ def things(dark, paper, hole):
         "viewphoto": '<g transform="rotate(-8 24 24)">' + card(9, 6, 30, 36, 4) + _box(13, 10, 22, 22, 2, Q)
         + _shape("M13 32l8-10 6 7 3-3 5 6z", K) + "</g>",
         "viewcdr": _box(7, 7, 26, 26, 5, D) + _dot(30, 30, 13, Q) + _shape("M22 22l16 6-7 3-3 7z", K),
+        "wordcraft": _box(10, 6, 28, 36, 7, D) + _line("M16 18l4 14 4-9 4 9 4-14", K, 3),
+        "gridcraft": _box(6, 9, 36, 30, 7, D) + _line("M6 19h36M6 29h36M18 19v20M30 19v20", Q, 2)
+        + _box(19, 20, 10, 8, 2, K),
         "viewpdf": page(13, 7) + _shape("M27 7l8 8h-8z", K) + _line("M18 22h12M18 28h12M18 34h7", "#2c2825", 2.5),
         "split": '<g transform="rotate(-10 14 26)">' + page(4, 9) + '</g><g transform="rotate(10 34 26)">'
         + page(23, 9) + "</g>" + _line("M24 5v38", K, 2.5),

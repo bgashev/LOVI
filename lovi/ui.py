@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
+from . import craft
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
@@ -59,7 +60,6 @@ from . import shadow
 from .llm import catalog as llm_catalog, media as llm_media
 from .intro import Intro
 from .orbit import Orbit
-from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
 from .screentext import service as screentext
@@ -387,7 +387,6 @@ class Window(QWidget):
         self.press_at, self.done_until = None, 0.0
         self.intro = None
         self.gate = None  # условия, пока не приняты
-        self.outro = None
         self.zoom = None
         self.settings = store.load_settings()
         swarm.choose(self.settings.get("sphere_form", "sphere"))
@@ -434,6 +433,7 @@ class Window(QWidget):
         self.rings = []
         self.hot = False
         self.section, self.form = LOADER, 0.0  # раздел и форма капли
+        self.folder_in = 1.0                   # насколько проявилась папка «Загрузчика»
         self.form_anim = None
 
         self.setWindowTitle(NAME)
@@ -451,7 +451,6 @@ class Window(QWidget):
         self.compressor.busy.connect(self.show_sections)
         self.tools = Toolbox(self)
         self.dictate = dictate.Service(self)
-        QTimer.singleShot(1500, self.dictate.start)
         self.island = Island(self)
         self.island.retired = True  # капсулы снизу нет: всё на главном экране
         self.portal = Portal(self, round_path)
@@ -465,8 +464,6 @@ class Window(QWidget):
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
         self.taskdock = TaskDock(self, store=Drafts())
-        if self.settings.get("screentext_key", "off") != "off":
-            QTimer.singleShot(1500, lambda: screentext.shared(self).apply_hotkey())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
@@ -490,10 +487,9 @@ class Window(QWidget):
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
         self.radar = Radar(self)
         self.radar.phone.connect(self.to_phone)
-        if self.settings.get("nearby_always", True):
-            QTimer.singleShot(2000, self.radar.wake)
         self.spot = dropspot.Spot(self)
-        QTimer.singleShot(2500, self.spot.refresh)
+        self.late_done = False
+        QTimer.singleShot(1500, self.start_late)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -667,6 +663,7 @@ class Window(QWidget):
         catcher.place(phone, shown)
         catcher.setVisible(show)
         self.place_update(phone - SIZE - 6 if show else phone)
+        self.sync_logins()
 
     def place_update(self, edge):
         """Капсула о новой версии: слева от «Улова», а без него — слева от телефона."""
@@ -845,9 +842,11 @@ class Window(QWidget):
         wave = (1 - math.cos(t * math.pi / 2)) / 2
         lift = (.5 + .5 * math.sin((now - self.waiting) * 5)) if busy else \
             (1.1 if self.hot else .25 * wave)
-        size = 200 * self.drop_scale * (1.08 if self.hot else 1)
+        size = 200 * self.drop_scale * (1.08 if self.hot else 1) * (.9 + .1 * self.folder_in)
         dark = QColor(T["bg"]).lightness() < 128
+        p.setOpacity(self.folder_in)
         p.drawImage(QRectF(cx - size / 2, cy - size * .55, size, size), glass_folder(lift, dark))
+        p.setOpacity(1)
         if self.bolt_shown > .02:  # умный режим: папка заряжена
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]))
@@ -912,8 +911,13 @@ class Window(QWidget):
             self.update()
 
         target = float(min(index, COMPRESSOR))  # у «Инструментов» своей капли нет
-        self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         loader = index == LOADER
+        if loader:  # папка проявляется сама: по дороге к ней старая капля не мелькает
+            self.form, self.folder_in = 0.0, 0.0
+            self.form_anim = animate(self, 0.0, 1.0, 380, self.show_folder,
+                                     QEasingCurve(QEasingCurve.OutCubic))
+        else:
+            self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         self.chips.setVisible(loader)
         self.error.setText("")
         self.login_btn.hide()
@@ -935,6 +939,10 @@ class Window(QWidget):
             self.soon.show_text(SECTION_NOTES[index])
             self.setFocus()
         self.show_sections()
+
+    def show_folder(self, share):
+        self.folder_in = float(share)
+        self.update()
 
     def go_back(self):
         """Один шаг назад из загрузчика, конвертера или компрессора: откуда зашли,
@@ -1056,8 +1064,9 @@ class Window(QWidget):
             return
         page = self.tools.page if self.section == TOOLS else None
         chat = page is not None and page.key == "llm"
-        inside = self.section != TOOLS or bool(self.tools.waiting or self.tools.group) \
-            or (page is not None and not chat)
+        # подписи — на главных страницах (LOVI AI, «Инструменты» вместе с категориями и выбором
+        # для брошенного файла); сворачиваемся только внутри самого инструмента
+        inside = self.section != TOOLS or (page is not None and not chat)
         self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
         self.switch.place()
@@ -2749,12 +2758,21 @@ class Window(QWidget):
         self.set_option("tray_icon", key)
         self.paint_tray()
 
+    def tray_tone(self):
+        """Цвет значка в трее: фирменный или тот же акцент, что у программы."""
+        return T["ac"] if self.settings.get("tray_sync") else None
+
+    def set_tray_sync(self, on):
+        self.set_option("tray_sync", bool(on))
+        self.tray_pick.tint(self.tray_tone())
+        self.paint_tray()
+
     def paint_tray(self):
         """Выбранный значок; с кружком, когда вышла новая версия."""
-        if not self.tray:
+        if not getattr(self, "tray", None):
             return
         update = bool(self.release)
-        self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update))
+        self.tray.icon.setIcon(trayicon.make(self.settings.get("tray_icon"), update, self.tray_tone()))
         self.tray.update_name = self.release["version"] if update else ""
         self.tray.update_stage = self.stage
         self.tray.refresh()
@@ -2999,6 +3017,11 @@ class Window(QWidget):
             stats.track("tool.view_" + kind)
             if section == shellmenu.EXTRACT and kind == "archive":
                 viewers.open_viewer(self, kind).unpack_now(path)
+            elif kind == "pdf" and craft.installed("pdfcraft"):  # PDF открывает LOVI PDF
+                try:
+                    craft.open_files("pdfcraft", [path])
+                except craft.Failed:
+                    viewers.open_viewer(self, kind, path)
             else:
                 viewers.open_viewer(self, kind, path)
 
@@ -3418,6 +3441,18 @@ class Window(QWidget):
         if self.tools.page is None and not self.tools.waiting:
             self.tools.open_chat(True)
 
+    def start_late(self):
+        """Всё тяжёлое фоновое: только когда заставка доиграла, иначе она замирает на полпути."""
+        if self.intro or self.late_done:
+            return
+        self.late_done = True
+        QTimer.singleShot(0, self.dictate.start)
+        if self.settings.get("screentext_key", "off") != "off":
+            QTimer.singleShot(100, lambda: screentext.shared(self).apply_hotkey())
+        if self.settings.get("nearby_always", True):
+            QTimer.singleShot(400, self.radar.wake)
+        QTimer.singleShot(800, self.spot.refresh)
+
     def play_intro(self):
         self.home_shown = 0.0
         self.home.hide()
@@ -3436,6 +3471,7 @@ class Window(QWidget):
         if self.gate:
             self.gate.setFocus()
         QTimer.singleShot(700, self.warm_probe)
+        QTimer.singleShot(400, self.start_late)
         self.t0 = time.monotonic()  # капля начинает с той же формы, что на заставке
         self.home_to(1)
         self.phrase.show_text(PHRASES[self.phrase_index])
@@ -3713,8 +3749,9 @@ class Window(QWidget):
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
-        self.hue_timer.setInterval(16)
+        self.hue_timer.setInterval(33)
         self.hue_timer.timeout.connect(self.apply_hue)
+        self.hue_slider.sliderReleased.connect(self.apply_hue)
         if not MAC:
             card = prefs.Card("file", "Значки файлов",
                               "«Программа» и «Система» меняются вместе с темой", tone)
@@ -3794,6 +3831,12 @@ class Window(QWidget):
         self.tray_pick = trayicon.Picker(self.settings.get("tray_icon"), compact=True)
         self.tray_pick.picked.connect(self.set_tray_icon)
         card.add(self.tray_pick, Qt.AlignLeft)
+        self.tray_sync = prefs.SwitchRow("drop", "Цвет как у программы",
+                                         "Значок красится в выбранный акцент",
+                                         bool(self.settings.get("tray_sync")))
+        self.tray_sync.toggled.connect(self.set_tray_sync)
+        card.gap(6)
+        card.add(self.tray_sync)
         self.clip_note = label("", "muted")
         card.gap(8)
         card.add(self.clip_note)
@@ -3804,10 +3847,6 @@ class Window(QWidget):
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
-        self.all_switch = prefs.SwitchRow("chip", "Все модели", "В меню LOVI AI показывать весь каталог, "
-                                          "а не одну нужную", bool(self.settings.get("llm_all")))
-        self.all_switch.toggled.connect(lambda on: self.set_option("llm_all", bool(on)))
-        page.addWidget(self.all_switch)
         page.addWidget(self.models_page)
 
         page = sheet.add_page("Система")
@@ -3943,7 +3982,12 @@ class Window(QWidget):
             return
         shown = self.state == "home" and self.section == LOADER and not self.gear_btn.isHidden()
         self.login_pill.setVisible(shown)
-        self.login_pill.move(self.phone_btn.x() - self.login_pill.width() - 8, 12)
+        self.login_pill.move(self.header_edge() - self.login_pill.width() - 8, 12)
+
+    def header_edge(self):
+        """Левый край того, что в шапке уже стоит справа: следующий встаёт левее, не поверх."""
+        near = (self.phone_btn, getattr(self, "catcher", None), getattr(self, "update_line", None))
+        return min(w.x() for w in near if w is not None and not w.isHidden() or w is self.phone_btn)
 
     def set_gpu(self, on):
         self.set_option("gpu", bool(on))
@@ -4082,6 +4126,9 @@ class Window(QWidget):
         self.theme_pick.select(self.settings["theme"])
         self.theme_pick.update()
         self.sync_file_icons()
+        if hasattr(self, "tray_pick"):
+            self.tray_pick.tint(self.tray_tone())
+            self.paint_tray()
         self.converter.recolor()
         self.compressor.recolor()
         self.radar.arrange()
@@ -4120,6 +4167,13 @@ class Window(QWidget):
             self.hue_timer.start()
 
     def apply_hue(self):
+        if self.hue_slider.isSliderDown():  # пока тянут, только перерисовываем видимое
+            T.update(accent.palette(self.settings["hue"], not self.dark_now()))
+            for widget in self.findChildren(QWidget):
+                if widget.isVisible():
+                    widget.update()
+            return self.update()
+        self.hue_timer.stop()
         self.set_option("hue", self.settings["hue"])
         self.apply_theme(False)
 
@@ -4525,10 +4579,7 @@ class Window(QWidget):
             self.tray.icon.hide()
             self.server.close()
             app.setQuitOnLastWindowClosed(True)
-        if self.isVisible() and not self.isMinimized() and not app.isSavingSession():
-            self.outro = Outro(self, drop_path)
-            self.outro.show()
-            self.outro.repaint()  # без пустого кадра между окнами
+        self.setWindowOpacity(0)  # окно исчезает сразу, уборка идёт уже без него
         self.token += 1
         self.converter.shutdown()
         self.compressor.shutdown()
@@ -4702,7 +4753,7 @@ def run():
             window.torrents.stop()
 
     app.aboutToQuit.connect(leaving)
-    QTimer.singleShot(3000, window.resume_torrents)
+    QTimer.singleShot(4500, window.resume_torrents)
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())
