@@ -21,5 +21,6 @@ class TimerChat(unittest.TestCase):
         self.assertEqual(skills.understand("включи метроном на 100", [])[0][0], "metronome")
 
 
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
+from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
@@ -526,6 +526,12 @@ class Message(QFrame):
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = None
                 self.card = metrocard.MetroCard(page.box.host)
+                box.addWidget(self.card)
+            elif made["kind"] == "timer":
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = glasscard.TimerCard(page.box.host)
                 box.addWidget(self.card)
             elif made["kind"] == "tuner":
                 self.setObjectName("bare")
@@ -2427,9 +2433,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         timer = clock.shared(self.window())
         act, minutes = args.get("act"), args.get("minutes")
 
-        def say(line):
-            self.chat["messages"].append({"role": "assistant", "content": line})
-            self.place(Message("assistant", line, page=self))
+        def say(line, card=False):
+            made = {"kind": "timer"} if card else None
+            self.chat["messages"].append({"role": "assistant", "content": line,
+                                          **({"media": made} if made else {})})
+            self.place(Message("assistant", "" if card else line, made=made, page=self))
             self.stick = True
             self.save_chats()
 
@@ -2440,16 +2448,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             timer.set_awake(True, wait)
             if timer.problem:
                 return say(timer.problem)
-            return say("Компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь «Не спать»")
-                       + ". Остановить можно в LOVI Timer.")
+            return say("(LOVI Timer: компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь")
+                       + ")", True)
         if act not in clock.ACTS:
             return say("Что сделать с компьютером: выключить, усыпить или перезагрузить? И через сколько минут?")
         if not minutes:
-            return say(f"Через сколько минут {clock.ACTS[act][1]} компьютер? Скажи, например: «через 40 минут».")
+            return say(f"Через сколько минут: {clock.ACTS[act][0].lower()} компьютер? Скажи, например: «через 40 минут».")
         timer.set_minutes(min(minutes, clock.LIMIT))
         if timer.start(act, "in"):
-            say(f"Поставил: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин. "
-                "За минуту до этого предупрежу, отменить можно в LOVI Timer.")
+            say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин)", True)
         else:
             say(timer.problem or "Таймер не запустился.")
 
