@@ -67,9 +67,9 @@ def palette(hue, light) -> dict:
     rgb = _linear(level, chroma, hue)
     shine = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]
     dark = _linear(.18, .03, hue)
-    deep = .2126 * dark[0] + .7152 * dark[1] + .0722 * dark[2]
-    # текст на акценте: белый или тёмный — какой контрастнее (мелкие подписи вроде «Studio»)
-    white = 1.05 / (shine + .05) >= (shine + .05) / (deep + .05)
+    # на цветном акценте пишем белым: чёрное на синем и зелёном выглядит грязно.
+    # Тёмный текст остаётся только там, где белый совсем не читается (жёлтые и лаймовые)
+    white = 1.05 / (shine + .05) >= 2.0
     return {"ac": _hex(rgb), "ac2": _hex(_linear(level + .05, chroma, hue)),
             "on": "#FFFFFF" if white else _hex(dark)}
 
