@@ -55,6 +55,17 @@ class Phrases(unittest.TestCase):
             ("какая тональность у трека", ("a.mp3",), [("track_card", {})]),
             ("паспорт трека", ("a.wav",), [("track_card", {})]),
             ("обрежь это видео", ("a.mp4",), [("trim_card", {})]),
+            ("magnet:?xt=urn:btih:abc", (), [("torrent_status", {"source": "magnet:?xt=urn:btih:abc"})]),
+            ("скачай magnet:?xt=urn:btih:abc", ("a.mp3",), [("torrent_status", {"source": "magnet:?xt=urn:btih:abc"})]),
+            ("добавь торрент", ("/x/a.torrent",), [("torrent_status", {"source": "/x/a.torrent"})]),
+            ("добавь торрент", (), [("torrent_status", {"panel": "add"})]),
+            ("удали торрент", (), [("torrent_status", {"panel": "remove"})]),
+            ("убери эту раздачу из списка", (), [("torrent_status", {"panel": "remove"})]),
+            ("ограничь скорость торрента до 2 МБ", (), [("torrent_status", {"limit": 2048, "up": False})]),
+            ("ограничь скорость раздачи 500 кб", (), [("torrent_status", {"limit": 500, "up": True})]),
+            ("сними лимит скорости торрента", (), [("torrent_status", {"limit": 0})]),
+            ("сколько осталось торренту", (), [("torrent_status", {})]),
+            ("сделай торрент из этого", ("/x/a.mp4",), [("torrent_status", {"make": "/x/a.mp4"})]),
         ]
         for text, files, want in cases:
             with self.subTest(text=text):
@@ -83,6 +94,104 @@ class Phrases(unittest.TestCase):
         self.assertEqual(skills.understand("обрежь с 0:10 по 0:20", ["a.mp4"])[0][0], "trim")
         self.assertNotIn(("play_music", {}), skills.understand("убери голос из этого трека", ["a.mp3"]))
         self.assertEqual(skills.understand("как включить музыку?", []), [])
+
+
+class Torrent(unittest.TestCase):
+    """Плашка на настоящем движке: свой торрент из временных файлов, без сети."""
+
+    def test_whole_life(self):
+        try:
+            from lovi.torrent import engine, service
+        except ImportError:
+            self.skipTest("нет libtorrent")
+        root = tempfile.mkdtemp()
+        source = os.path.join(root, "Набор роликов")
+        os.makedirs(source)
+        for name, size in (("один.bin", 300_000), ("два.bin", 200_000)):
+            with open(os.path.join(source, name), "wb") as file:
+                file.write(os.urandom(size))
+        torrent = engine.create(source, os.path.join(root, "набор.torrent"))
+        home, service.home = service.home, lambda: os.path.join(root, "home")
+        os.makedirs(os.path.join(root, "home"))
+        try:
+            live = service.Service()
+        finally:
+            service.home = home
+        live.engine.set("save_path", root)
+        page = Page(root)
+        shown = []
+        page.box = type("Box", (), {"host": type("Host", (), {
+            "start_torrents": lambda _: live, "reveal_path": lambda _, p: shown.append(p)})()})()
+        try:
+            card = cards.build("torrent", {"source": torrent, "fresh": True}, page)
+            self.assertIsNotNone(card.chooser)
+            self.assertEqual(len(card.chooser.rows), 2)
+            self.assertIn("Выбрано 2 из 2", card.chooser.summary.full)
+            card.chooser.add()
+            self.assertIsNone(card.chooser)
+            self.assertTrue(card.key)
+            self.assertTrue(wait(lambda: card.item() and card.item().finished, 30))
+            live.tick()
+            self.assertEqual(card.percent.full, "100%")
+            self.assertEqual(card.go_key.text(), "Открыть")
+            card.toggle("files")
+            self.assertEqual(len(card.file_rows), 2)
+            self.assertTrue(all(row.can_open for row in card.file_rows))
+            card.file_rows[0].setChecked(False)
+            self.assertTrue(wait(lambda: [f[3] for f in live.engine.files(card.key)].count(False) == 1, 5))
+
+            card.pause()
+            self.assertTrue(wait(lambda: card.item().paused, 5))
+            card.pause()
+            self.assertTrue(wait(lambda: not card.item().paused, 5))
+
+            card.toggle("speed")
+            slider = card.limit_values["down_limit"][1]
+            card.limit("down_limit", 2048)
+            self.assertEqual(live.engine.config["down_limit"], 2048)
+            self.assertIsNotNone(slider)
+
+            again = cards.build("torrent", {"source": torrent, "fresh": True}, page)
+            self.assertIn("уже в списке", again.chooser.summary.full)
+            again.chooser.cancel()
+
+            card.ask_remove()
+            self.assertEqual(card.open_panel, "remove")
+            self.assertTrue(live.engine.handles, "спросили — ещё ничего не убрано")
+            card.remove(False)
+            self.assertFalse(live.engine.handles)
+            self.assertTrue(os.path.isfile(os.path.join(source, "один.bin")))
+            self.assertEqual(card.open_panel, "")
+
+            card.begin(torrent)
+            card.chooser.add(hold=False)
+            self.assertTrue(wait(lambda: card.item() and card.item().finished, 30))
+            card.ask_remove()
+            card.remove(True)
+            self.assertTrue(wait(lambda: not os.path.isfile(os.path.join(source, "один.bin")), 10))
+
+            # magnet без участников: заглядываем и по отмене не оставляем следов
+            link = "magnet:?xt=urn:btih:" + "a1" * 20
+            card.begin(link)
+            self.assertTrue(card.chooser.spare)
+            self.assertFalse(card.chooser.go_key.isEnabled())
+            folder = card.chooser.spare[0][1]
+            card.chooser.cancel()
+            self.assertFalse(os.path.isdir(folder))
+            self.assertFalse(live.engine.handles)
+
+            # «Без списка»: встаёт в очередь и ждёт выбора
+            card.begin(link)
+            card.chooser.add(hold=True)
+            self.assertTrue(card.item().held)
+            card.ask_remove()
+            card.remove(False)
+
+            card.make(os.path.join(root, "набор.torrent"))
+            self.assertTrue(wait(lambda: shown, 20))
+            self.assertTrue(str(shown[-1]).endswith(".torrent") and os.path.isfile(shown[-1]))
+        finally:
+            live.stop()
 
 
 class Actions(unittest.TestCase):

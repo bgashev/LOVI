@@ -27,7 +27,7 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 PDF: LOVI PDF — читать и править; из чата read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
-ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), загрузки торрента (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
+ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
 
 ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
@@ -869,7 +869,10 @@ SKILLS = {skill.key: skill for skill in (
           "Плеер прямо в чате: приложенные треки или папка с музыкой",
           {"where": _text("папка, если треки не приложены", "music", "downloads", "desktop")}, need_files=False),
     Skill("torrent_status", "Смотрю загрузки", ANY, None,
-          "Показать в чате, что качает LOVI Торрент: ход, скорость, пауза", need_files=False),
+          "LOVI Торрент плашкой в чате: что качается, добавить по magnet или .torrent с выбором "
+          "файлов, файлы раздачи, лимит скорости, убрать или удалить, создать .torrent",
+          {"panel": _text("какой раздел открыть", "add", "files", "speed", "remove"),
+           "source": _text("magnet-ссылка из слов человека")}, need_files=False),
     Skill("card_control", "Управляю", ANY, None,
           "Управлять тем, что уже идёт: пауза и треки плеера, стоп записи экрана, пауза торрента",
           {"card": _text("чем управлять", "player", "record", "torrent"),
@@ -1295,6 +1298,43 @@ def _control(text):
     return None
 
 
+_TORRENT = r"(торрент\w*|раздач\w+)"
+
+
+def _torrent_args(question, text, files):
+    """Что просят у LOVI Торрент: {настройки плашки} или None."""
+    magnet = re.search(r"magnet:\?\S+", question, re.I)
+    if magnet and not re.search(r"\b(qr|кьюар|куар)", text):
+        return {"source": magnet[0].rstrip(".,)")}
+    given = [p for p in files if p.lower().endswith(".torrent")]
+    if given and re.search(r"(добав|скача|загруз|качни|качай|открой|покажи|торрент|что (там |в )|внутри)", text):
+        return {"source": given[0]}
+    if re.search(r"(сделай|создай|собери)\w* (мне )?(из [^.]{0,30})?\.?торрент", text) \
+            or (files and re.search(r"раздай (это|этот|эту|эти)", text)):
+        return {"make": files[0]} if files else {"panel": "add"}
+    if not re.search(_TORRENT, text):
+        return None
+    if re.search(r"(сними|убери|отключи|выключи)\w* [^.]{0,14}(лимит|ограничени)", text):
+        return {"limit": 0}
+    speed = re.search(r"(\d+(?:[.,]\d+)?)\s*(мб|мегабайт\w*|кб|килобайт\w*)", text)
+    if speed and re.search(r"(ограничь|ограничи|лимит|урежь|не быстрее|не больше|скорост)", text):
+        kb = float(speed[1].replace(",", ".")) * (1024 if speed[2].startswith("м") else 1)
+        up = bool(re.search(r"(отдач|на раздачу|скорост\w* раздачи)", text))
+        return {"limit": max(1, int(kb)), "up": up}
+    if re.search(r"(лимит|ограничь|ограничи|настрой\w*)[^.]{0,20}(скорост|" + _TORRENT + ")|"
+                 r"скорост\w* " + _TORRENT, text):
+        return {"panel": "speed"}
+    if re.search(r"(убери|убрать|удали|удалить|выкинь)\w* ([^.]{0,24} )?(из )?" + _TORRENT, text):
+        return {"panel": "remove"}
+    if re.search(r"(добав|скача|качни|закинь)\w* (еще )?(нов\w+ )?(торрент|раздачу)", text):
+        return {"panel": "add"}
+    if re.search(r"(сколько [^.]{0,16}(осталось|еще)|когда (скачается|докачается))", text):
+        return {}
+    if re.search(r"(файлы|что внутри|список файлов)[^.]{0,14}" + _TORRENT, text):
+        return {"panel": "files"}
+    return None
+
+
 def _record_args(text):
     args = {}
     if re.search(r"\bокн[оа]\b", text):
@@ -1565,6 +1605,9 @@ def understand(question, files=()):
         return [("torrent_status", {})]
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
+    torrent = _torrent_args(question, text, files)
+    if torrent is not None:
+        return [("torrent_status", torrent)]
     # телефон как камера или тачпад — раньше плеера: «включи вебкамеру» не должно запускать музыку
     if re.search(r"(подключи|включи|запусти|сделай)\w* .{0,20}(тачпад|touchpad)|телефон\w* (как |вместо )(тачпад|мыш)", text):
         return [("open_tool", {"tool": "touchpad"})]
@@ -1614,8 +1657,6 @@ def understand(question, files=()):
         return [("make_qr", code)]
     if link and not files:
         url = link[0].rstrip(".,)")
-        if url.startswith("magnet:"):
-            return [("open_tool", {"tool": "viewtorrent", "url": url})]
         if re.search(r"\b(qr|кьюар|куар)", text):
             return [("make_qr", {"text": url})]
         rest = text.replace(link[0].lower(), " ").strip(" .,!")

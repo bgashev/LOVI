@@ -1975,6 +1975,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.wants_words(question, files):
             return
         if not question and not self.attached:
+            torrents = [p for p in self.loose if p.lower().endswith(".torrent")]
+            if torrents:     # приложили .torrent без слов — сразу «что скачать»
+                return self.run_steps("Добавь торрент", [("torrent_status", {"source": torrents[0]})])
             if self.loose:
                 self.status_line.setText("Напиши, что сделать с файлом: «убери голос», "
                                          "«сожми», «конвертируй в mp3»…")
@@ -2252,7 +2255,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 pools = (attached,) if args.get("where") else (attached, earlier)   # «из загрузок» — не прошлые треки
                 return self.music_here(args, skills.inputs("play_music", pools))
             if key == "torrent_status":
-                return self.lens_here("torrent")
+                return self.torrent_here(args, attached or earlier, said)
             if key == "card_control":
                 return self.card_control(args)
             if key == "record_screen":
@@ -2674,6 +2677,26 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("")
         self.save_chats()
         self.sync()
+
+    def torrent_here(self, args, files, said=""):
+        """Плашка торрента под просьбу. Ссылку берём только из слов человека, файл — из приложенных."""
+        source, make = str(args.get("source", "")), str(args.get("make", ""))
+        if source and not (source in said if source.startswith("magnet:") else source in files):
+            source = ""
+        if make not in files:
+            make = ""
+        if "limit" in args:
+            service = self.box.host.start_torrents()
+            if service:
+                kb = max(0, int(args["limit"]))
+                names = ("up_limit",) if args.get("up") else \
+                    ("down_limit",) if kb else ("down_limit", "up_limit")
+                for name in names:
+                    service.engine.set(name, kb)
+                return self.lens_here("torrent", panel="speed")
+        extra = {"source": source} if source else {"make": make} if make else \
+            {"panel": args["panel"]} if args.get("panel") in ("add", "files", "speed", "remove") else {}
+        self.lens_here("torrent", **extra)
 
     def card_control(self, args):
         """«Пауза», «следующий трек», «стоп запись»: управляем тем, что уже идёт."""
@@ -3301,7 +3324,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key == "phone":
             return host.to_phone(files)
         if key == "viewtorrent" and str(args.get("url", "")).startswith("magnet:"):
-            return viewers.open_viewer(host, "torrent", args["url"])
+            link = str(args["url"])
+            said = " ".join(m.get("shown", "") for m in self.chat["messages"] if m["role"] == "user")
+            return self.torrent_here({"source": link}, [], said)
         if key.startswith("view"):
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
