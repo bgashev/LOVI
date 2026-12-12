@@ -1,20 +1,19 @@
-"""Стартовая заставка «Крючок»: леска ныряет, подсекает каплю и вытаскивает буквы."""
-import math
+"""Стартовая заставка «Стекло»: цветной шар выезжает из-за матовой плашки, под ней
+проявляется название, и всё мягко растворяется в программе."""
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from .brand import SHORT, pill, pill_size
-from .parts import font
-from .smart import bolt
 from .typeface import logo
 from .widgets import T, window_shape
 
-LENGTH = 3.0
-WORD, SIZE, SUB = SHORT, 104, "лови · меняй · сжимай"
-TAIL, GAP = 56, 18  # кегль «Studio» и просвет перед пилюлей
+LENGTH = 2.1
+LEAVE = 1.62          # с этого момента заставка растворяется
+SIZE, TAIL, GAP = 62, 35, 14
+WIDE, HIGH = 460, 292  # холст знака и слова
 
 
 def clamp(t, a, b):
@@ -37,22 +36,41 @@ def mix(a, b, t):
     return a + (b - a) * t
 
 
-def letters():
-    """[(контур буквы с центром в нуле по горизонтали, место центра в слове)]."""
-    face = logo(SIZE, QFont.Black)
-    metrics = QFontMetricsF(face)
-    wide = [metrics.horizontalAdvance(c) for c in WORD]
-    gap = SIZE * .04
-    x = -(sum(wide) + gap * (len(WORD) - 1) + GAP + pill_size(TAIL)[0]) / 2  # по центру вся вывеска
-    middle = metrics.capHeight() / 2
-    result = []
-    for char, width in zip(WORD, wide):
-        path = QPainterPath()
-        path.setFillRule(Qt.WindingFill)
-        path.addText(-width / 2, middle, face, char)
-        result.append((path, x + width / 2))
-        x += width + gap
-    return result
+def soft(t, a, b):
+    """Быстрый разгон и долгое мягкое торможение."""
+    return 1 - (1 - clamp(t, a, b)) ** 4
+
+
+def canvas(ratio):
+    image = QImage(int(WIDE * ratio), int(HIGH * ratio), QImage.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.transparent)
+    return image
+
+
+def blur(image, factor):
+    """Дешёвое размытие: уменьшить и растянуть обратно."""
+    small = image.scaled(max(1, image.width() // factor), max(1, image.height() // factor),
+                         Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    out = small.scaled(image.width(), image.height(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    out.setDevicePixelRatio(image.devicePixelRatio())
+    return out
+
+
+def painter(image):
+    p = QPainter(image)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+    return p
+
+
+def mixed(p, sharp, blurred, clear, opacity=1.0, shift=0.0):
+    """Картинка «на пути из размытия»: clear 0 — только размытая, 1 — только резкая."""
+    base = p.opacity()
+    for image, share in ((blurred, 1 - clear), (sharp, clear)):
+        if share * opacity > .004:
+            p.setOpacity(base * share * opacity)
+            p.drawImage(QPointF(0, shift), image)
+    p.setOpacity(base)
 
 
 class Intro(QWidget):
@@ -61,10 +79,10 @@ class Intro(QWidget):
     def __init__(self, parent, drop_path):
         super().__init__(parent)
         self.drop_path = drop_path
-        self.letters = letters()
         self.t = 0.0
         self.over = False
         self.started = None
+        self.parts = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
         self.timer.start(16)
@@ -94,115 +112,101 @@ class Intro(QWidget):
             self.finish()
 
     # --- рисунок ---
+    def prepare(self):
+        """Всё неподвижное рисуется один раз: шар, его размытая копия и слово."""
+        ratio = max(2.0, self.devicePixelRatioF())
+        orb = canvas(ratio)
+        p = painter(orb)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawEllipse(QRectF(WIDE / 2 - 48, 27, 96, 96))
+        p.end()
+        word = canvas(ratio)
+        p = painter(word)
+        face = logo(SIZE, QFont.Black)
+        wide = QFontMetricsF(face).horizontalAdvance(SHORT)
+        left = (WIDE - wide - GAP - pill_size(TAIL)[0]) / 2
+        middle = 226
+        p.setFont(face)
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(left, middle - 50, wide + 20, 100), Qt.AlignLeft | Qt.AlignVCenter, SHORT)
+        pill(p, left + wide + GAP, middle, TAIL)
+        p.end()
+        self.parts = (orb, blur(orb, 22), word, blur(word, 12), ratio)
+
+    def scene(self, t):
+        if self.parts is None:
+            self.prepare()
+        orb, haze, word, mist, ratio = self.parts
+        image = canvas(ratio)
+        p = painter(image)
+        dark = QColor(T["bg"]).lightness() < 128
+        x0 = WIDE / 2 - 75                       # квадрат знака 150×150
+
+        # шар: выезжает из-за плашки вправо-вверх
+        move = soft(t, .18, .94)
+        size = .4 + .6 * move
+        centre = QPointF(x0 + 75 + 30 * move, 75 - 30 * move)
+
+        def ball(picture, alpha):
+            p.save()
+            p.setOpacity(alpha)
+            p.translate(centre)
+            p.scale(size, size)
+            p.drawImage(QPointF(-WIDE / 2, -75), picture)
+            p.restore()
+
+        ball(orb, min(1.0, move * 1.6))
+
+        # матовая плашка с каплей
+        up = soft(t, 0, .62)
+        grow = .86 + .14 * up
+        pane = QRectF(x0 + 6, 14, 126, 122)
+        p.save()
+        p.translate(pane.center().x(), pane.center().y() + 14 * (1 - up))
+        p.scale(grow, grow)
+        p.translate(-pane.center())
+        shape = QPainterPath()
+        shape.addRoundedRect(pane, 36, 36)
+        p.setOpacity(up)
+        p.setPen(Qt.NoPen)
+        for spread, alpha in ((12, 6), (8, 9), (4, 14)):
+            p.setBrush(QColor(0, 0, 0, alpha if dark else alpha // 2))
+            p.drawRoundedRect(pane.adjusted(-spread, -spread + 8, spread, spread + 8),
+                              36 + spread, 36 + spread)
+        p.save()
+        p.setClipPath(shape)
+        p.fillPath(shape, QColor(T["bg"]))
+        ball(haze, min(1.0, move * 1.6) * up)
+        p.restore()
+        tint = QColor(T["soft" if dark else "card"])
+        tint.setAlpha(130)
+        p.fillPath(shape, tint)
+        p.strokePath(shape, QPen(QColor(255, 255, 255, 46 if dark else 240), 1))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        p.drawPath(self.drop_path(pane.center().x(), pane.center().y(), 44, 49, 1))
+        p.restore()
+
+        shown = soft(t, .42, 1.12)
+        mixed(p, word, mist, shown, min(1.0, shown * 1.3), 16 * (1 - shown))
+        p.end()
+        return image
+
     def paintEvent(self, _):
         t = self.t
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p = painter(self)
         shape = window_shape(self.rect())
-        p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)
-        w, h = self.width(), self.height()
-        x0, home = w / 2, h * .30
-        water = home + 285
-
-        dive = ease_io(clamp(t, 0, .75))
-        pull = back(clamp(t, .95, 1.75), 1.2)
-        hy = mix(-60, water + 44, dive) if t < .95 else mix(water + 44, home + 35, pull)
-        swing = math.sin(t * 5.2) * mix(26, 0, clamp(t, 1.2, 2.5)) * (1 if t > .95 else .5)
-        x = x0 + swing
-        off = ease_io(clamp(t, 2.35, 2.85))
-
-        self.paint_water(p, t, water, clamp(t, 0, .35) * (1 - clamp(t, 2.1, 2.5)))
-        if .75 < t < 1.6:
-            self.paint_splash(p, t - .75, x0, water)
-        dy = hy + 62 * pull
-
-        if off < 1:  # леска и крючок
-            p.setOpacity(1 - off)
-            top = hy - 34 if t < .95 else mix(hy - 34, dy - 58, clamp(t, .95, 1.1))
-            end = top - off * 300
-            line = QPainterPath(QPointF(x0, -10))
-            line.quadTo(x0 + swing * .2, end * .5, x, end)
-            p.strokePath(line, QPen(QColor(T["fg"]), 2.4, Qt.SolidLine, Qt.RoundCap))
-            if t < 1.05:
-                hook = QPainterPath(QPointF(x, hy - 36))
-                hook.lineTo(x, hy)
-                hook.arcTo(QRectF(x - 32, hy - 16, 32, 32), 0, -189)
-                hook.lineTo(x - 34, hy - 12)
-                p.strokePath(hook, QPen(QColor(T["ac"]), 5, Qt.SolidLine, Qt.RoundCap,
-                                        Qt.RoundJoin))
-            p.setOpacity(1)
-
-        if t < .95:
-            return
-        grow = back(clamp(t, .95, 1.35))
-        settle = ease_io(clamp(t, 2.3, 2.95))
-        cx, cy = mix(x, x0, settle), mix(dy, home, settle)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawPath(self.drop_path(cx, cy, mix(112 * grow, 104, settle),
-                                  mix(122 * grow, 104 * 1.08, settle), 1))
-        window = self.parent()
-        charge = getattr(window, "bolt_shown", 0.0) * clamp(t, 2.6, 2.95)
-        if charge > .02:  # умный режим: капля приезжает уже заряженной
-            p.setBrush(QColor(T["on"]))
-            p.drawPath(bolt(cx, cy + 4, 48 * charge))
-
-        for i, (path, centre) in enumerate(self.letters):
-            up = back(clamp(t, 1.05 + i * .09, 1.8 + i * .09), .7)
-            gone = clamp(t, 2.25 + i * .04, 2.6 + i * .04)
-            if gone >= 1:
-                continue
-            lag = math.sin(t * 5.2 - .7 - i * .5) * mix(30, 0, clamp(t, 1.3, 2.4))
-            p.save()
-            p.setOpacity(1 - gone)
-            p.translate(x0 + centre + lag, mix(h + 100, home + 232, up) + gone * 60)
-            p.rotate(math.degrees(lag * .006))
-            p.fillPath(path, QColor(T["fg"]))
-            p.restore()
-        self.paint_pill(p, t, x0, home)
-        shown = clamp(t, 1.75, 2.05) * (1 - clamp(t, 2.2, 2.45))
-        if shown > 0:
-            p.setOpacity(shown)
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(17))
-            p.drawText(QRectF(0, home + 301, w, 30), Qt.AlignCenter, SUB)
-
-    def paint_pill(self, p, t, x0, home):
-        open_ = back(clamp(t, 1.5, 2.05), .8) if t > 1.5 else 0.0
-        gone = clamp(t, 2.41, 2.76)
-        if open_ <= 0 or gone >= 1:
-            return
-        path, centre = self.letters[-1]
-        left = x0 + centre + path.boundingRect().right() + GAP
+        gone = clamp(t, LEAVE, LENGTH) ** 2       # разгоняется к концу
         p.setOpacity(1 - gone)
-        pill(p, left, home + 232 + gone * 60, TAIL, open_)
-        p.setOpacity(1)
-
-    def paint_water(self, p, t, water, alpha):
-        if alpha <= 0:
-            return
-        x0 = self.width() / 2
-        for n in range(2):
-            wave = QPainterPath()
-            for x in range(0, self.width() + 9, 8):
-                bump = 0.0
-                if t > .75:
-                    bump = (math.exp(-((x - x0) / 130) ** 2) * 34 * math.exp(-(t - .75) * 2.2)
-                            * math.cos((t - .75) * 13 - abs(x - x0) * .03))
-                y = water + n * 14 + math.sin(x * .018 + t * (3 + n) + n * 2) * 5 - bump
-                wave.lineTo(x, y) if x else wave.moveTo(x, y)
-            color = QColor(T["ac"])
-            color.setAlphaF(alpha * (.3 if n else .8))
-            p.strokePath(wave, QPen(color, 3))
-
-    def paint_splash(self, p, q, x0, water):
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        for i in range(14):
-            angle = -math.pi * (.12 + .76 * i / 13)
-            speed = 190 + i * 37 % 90
-            x = x0 + math.cos(angle) * speed * q
-            y = water + math.sin(angle) * speed * q * 1.5 + 420 * q * q
-            if y < water + 6 and q < 1:
-                p.drawEllipse(QPointF(x, y), 5 * (1 - q), 5 * (1 - q))
+        p.fillPath(shape, QColor(T["bg"]))
+        image = self.scene(min(t, LEAVE))
+        p.translate(self.width() / 2, self.height() / 2)
+        grow = 1 + .06 * gone
+        p.scale(grow, grow)
+        p.translate(-WIDE / 2, -HIGH / 2)
+        if gone:
+            mixed(p, image, blur(image, 9), 1 - gone)
+        else:
+            p.drawImage(QPointF(0, 0), image)
