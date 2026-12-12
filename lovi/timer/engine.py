@@ -177,7 +177,8 @@ class Timer(QObject):
         if self.running:
             return
         self.when, self.problem = "in", ""
-        self.minutes = max(1, min(LIMIT, int(round(minutes))))
+        seconds = max(1, min(LIMIT * 60, int(round(minutes * 60))))
+        self.minutes = seconds // 60 if seconds % 60 == 0 else seconds / 60   # дробные — это секунды
         self.changed.emit()
 
     def shift_at(self, minutes):
@@ -322,11 +323,12 @@ def show(window):
 def restore(timer, settings):
     saved = settings.get("timer") or {}
     for key in KEYS:
-        if key in saved and isinstance(saved[key], type(getattr(timer, key))):
+        kind = (int, float) if key == "minutes" else type(getattr(timer, key))
+        if key in saved and isinstance(saved[key], kind):
             setattr(timer, key, saved[key])
     if timer.act not in ACTS:
         timer.act = "off"
-    timer.minutes = max(1, min(LIMIT, timer.minutes))
+    timer.minutes = max(1 / 60, min(LIMIT, timer.minutes))
     if timer.awake_minutes not in DURATIONS:
         timer.awake_minutes = 60
 

@@ -98,6 +98,8 @@ class Service(QObject):
             self.state = "app"
             return page.listen()
         self.where = "world"
+        if self.state in ("app", "app-tap", "demo"):   # остаток от диктовки в LOVI AI или примера
+            self.state, self.words, self.run = "idle", [], self.run + 1
         if self.state == "listen":       # режим «нажал и нажал»
             return self.finish()
         if self.state != "idle":

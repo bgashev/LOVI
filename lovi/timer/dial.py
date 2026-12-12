@@ -6,7 +6,7 @@ import sys
 import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
@@ -109,6 +109,9 @@ def fmt(seconds):
 
 
 def span(minutes):
+    seconds = int(round(minutes * 60))
+    if seconds % 60 and seconds < 3600:
+        return f"{seconds // 60} мин {seconds % 60} с" if seconds >= 60 else f"{seconds} с"
     minutes = int(round(minutes))
     if minutes >= 60:
         return f"{minutes // 60} ч {minutes % 60} мин" if minutes % 60 else f"{minutes // 60} ч"
@@ -122,6 +125,7 @@ class TimerView(Orbital, Kit, QWidget):
         super().__init__()
         self.timer = eng.shared(window)
         self.hits, self.over, self.drag = [], None, None
+        self.columns = []           # где на макете часы, минуты и секунды: для колеса мыши
         self.lit = 0.0              # когда включили «Не спать»: лучи вырастают по одному
         self.was_awake = self.timer.awake
         self.setMouseTracking(True)
@@ -196,7 +200,10 @@ class TimerView(Orbital, Kit, QWidget):
         else:
             if t.when != "in":
                 t.minutes = max(1, round(self.value() / 60))
-            self.minutes(t.minutes + minutes)
+            wanted = t.minutes + minutes
+            if abs(minutes) >= 1:       # часы и минуты не уводят ниже минуты, секунды — ниже секунды
+                wanted = max(wanted, min(t.minutes, 1))
+            self.minutes(wanted)
         self.changed()
 
     def go(self):
@@ -223,8 +230,15 @@ class TimerView(Orbital, Kit, QWidget):
         self.changed()
 
     def wheelEvent(self, event):
-        if not self.timer.running:
-            self.step(1 if event.angleDelta().y() > 0 else -1)
+        if self.timer.running:
+            return
+        sign = 1 if event.angleDelta().y() > 0 else -1
+        scale, corner = self.fit()
+        spot = (event.position() - corner) / scale if scale else QPointF()
+        for rect, minutes in self.columns:       # колесо над цифрами крутит именно их
+            if rect.contains(spot):
+                return self.nudge(sign * minutes)
+        self.step(sign)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
@@ -260,11 +274,13 @@ class TimerView(Orbital, Kit, QWidget):
         left = max(0, int(self.value() + .999))
         parts = (left // 3600, left // 60 % 60, left % 60)
         centres = (CENTRE.x() - 160, CENTRE.x(), CENTRE.x() + 160)
-        steps = (60, 5, 0)
+        steps = (60, 1, 1 / 60)     # в минутах: час, минута, секунда
         editable = not t.running and t.when != "after"
+        self.columns = []
         top, digits_y, down = 112, 150, 282
         for centre, value, label, step in zip(centres, parts, ("часы", "минуты", "секунды"), steps):
-            if step and editable:
+            if editable and (t.when != "at" or step >= 1):
+                self.columns.append((QRectF(centre - 75, top, 150, down + 44 - top), step))
                 self.arrow(p, centre, top, "up", lambda d=step: self.nudge(d))
                 self.arrow(p, centre, down, "down", lambda d=step: self.nudge(-d))
             text(p, QRectF(centre - 75, digits_y, 150, 120), f"{value:02d}", plain(86, QFont.Light), ink)
@@ -302,17 +318,17 @@ class TimerView(Orbital, Kit, QWidget):
         if not note and t.running:
             note = "Жду, пока закончится работа" if t.waiting else "Таймер идёт и когда окно закрыто"
         if not note:
-            note = "Стрелки над цифрами · колесо мыши — по 5 минут"
+            note = "Стрелки или колесо мыши над часами, минутами и секундами"
         text(p, QRectF(16, 506, 508, 18), note, plain(11), T["ac"] if t.problem else T["mu"])
 
     def arrow(self, p, centre, y, glyph, action):
-        """Малая стрелка над или под цифрами: капсула 44×28."""
-        rect = QRectF(centre - 22, y, 44, 28)
+        """Малая стрелка над или под цифрами: круг с тонкой обводкой."""
+        rect = QRectF(centre - 17, y - 3, 34, 34)
         hover = self.over_next()
         self.hit(rect.adjusted(-4, -4, 4, 4), action)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if hover else QColor(T["card"]))
-        p.drawRoundedRect(rect, 14, 14)
+        p.setPen(QPen(QColor(T["fg"]) if hover else alpha(T["mu"], 120), 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(rect)
         icon(p, glyph, QRectF(rect.center().x() - 8, rect.center().y() - 8, 16, 16), T["fg" if hover else "mu"])
 
     def chip(self, p, y, glyph, words, colour, back):

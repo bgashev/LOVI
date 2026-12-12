@@ -12,6 +12,7 @@ COMBOS = {"ctrl_space": ("Ctrl + Пробел", (0x11,), 0x20),
           "f9": ("F9", (), 0x78),
           "right_ctrl": ("Правый Ctrl", (), 0xA3)}
 MODIFIER_KEYS = (0xA3, 0xA2, 0xA0, 0xA1, 0xA4, 0xA5)
+REHOOK_MS = 4000
 
 
 class Hotkey(QObject):
@@ -99,9 +100,19 @@ class Hotkey(QObject):
         handle = user.SetWindowsHookExW(13, self.callback, None, 0)
         self.working = bool(handle)
         self.up.set()
+        user.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+        timer = user.SetTimer(None, 0, REHOOK_MS, None)
         message = wintypes.MSG()
         while self.working and user.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-            pass
+            # Windows молча снимает перехват, если программа раз не успела ответить (подвисание,
+            # тяжёлая анимация). Поэтому ставим его заново каждые несколько секунд.
+            if message.message == 0x0113 and not self.held:
+                fresh = user.SetWindowsHookExW(13, self.callback, None, 0)
+                if fresh:
+                    if handle:
+                        user.UnhookWindowsHookEx(handle)
+                    handle = fresh
+        user.KillTimer(None, timer)
         if handle:
             user.UnhookWindowsHookEx(handle)
 
