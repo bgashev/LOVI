@@ -434,6 +434,7 @@ class Window(QWidget):
         self.rings = []
         self.hot = False
         self.section, self.form = LOADER, 0.0  # раздел и форма капли
+        self.folder_in = 1.0                   # насколько проявилась папка «Загрузчика»
         self.form_anim = None
 
         self.setWindowTitle(NAME)
@@ -663,6 +664,7 @@ class Window(QWidget):
         catcher.place(phone, shown)
         catcher.setVisible(show)
         self.place_update(phone - SIZE - 6 if show else phone)
+        self.sync_logins()
 
     def place_update(self, edge):
         """Капсула о новой версии: слева от «Улова», а без него — слева от телефона."""
@@ -841,9 +843,11 @@ class Window(QWidget):
         wave = (1 - math.cos(t * math.pi / 2)) / 2
         lift = (.5 + .5 * math.sin((now - self.waiting) * 5)) if busy else \
             (1.1 if self.hot else .25 * wave)
-        size = 200 * self.drop_scale * (1.08 if self.hot else 1)
+        size = 200 * self.drop_scale * (1.08 if self.hot else 1) * (.9 + .1 * self.folder_in)
         dark = QColor(T["bg"]).lightness() < 128
+        p.setOpacity(self.folder_in)
         p.drawImage(QRectF(cx - size / 2, cy - size * .55, size, size), glass_folder(lift, dark))
+        p.setOpacity(1)
         if self.bolt_shown > .02:  # умный режим: папка заряжена
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["ac"]))
@@ -908,8 +912,13 @@ class Window(QWidget):
             self.update()
 
         target = float(min(index, COMPRESSOR))  # у «Инструментов» своей капли нет
-        self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         loader = index == LOADER
+        if loader:  # папка проявляется сама: по дороге к ней старая капля не мелькает
+            self.form, self.folder_in = 0.0, 0.0
+            self.form_anim = animate(self, 0.0, 1.0, 380, self.show_folder,
+                                     QEasingCurve(QEasingCurve.OutCubic))
+        else:
+            self.form_anim = animate(self, float(self.form), target, 620, step, curve)
         self.chips.setVisible(loader)
         self.error.setText("")
         self.login_btn.hide()
@@ -931,6 +940,10 @@ class Window(QWidget):
             self.soon.show_text(SECTION_NOTES[index])
             self.setFocus()
         self.show_sections()
+
+    def show_folder(self, share):
+        self.folder_in = float(share)
+        self.update()
 
     def go_back(self):
         """Один шаг назад из загрузчика, конвертера или компрессора: откуда зашли,
@@ -1052,8 +1065,9 @@ class Window(QWidget):
             return
         page = self.tools.page if self.section == TOOLS else None
         chat = page is not None and page.key == "llm"
-        inside = self.section != TOOLS or bool(self.tools.waiting or self.tools.group) \
-            or (page is not None and not chat)
+        # подписи — на главных страницах (LOVI AI, «Инструменты» вместе с категориями и выбором
+        # для брошенного файла); сворачиваемся только внутри самого инструмента
+        inside = self.section != TOOLS or (page is not None and not chat)
         self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
         self.switch.place()
@@ -3813,10 +3827,6 @@ class Window(QWidget):
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
-        self.all_switch = prefs.SwitchRow("chip", "Все модели", "В меню LOVI AI показывать весь каталог, "
-                                          "а не одну нужную", bool(self.settings.get("llm_all")))
-        self.all_switch.toggled.connect(lambda on: self.set_option("llm_all", bool(on)))
-        page.addWidget(self.all_switch)
         page.addWidget(self.models_page)
 
         page = sheet.add_page("Система")
@@ -3952,7 +3962,12 @@ class Window(QWidget):
             return
         shown = self.state == "home" and self.section == LOADER and not self.gear_btn.isHidden()
         self.login_pill.setVisible(shown)
-        self.login_pill.move(self.phone_btn.x() - self.login_pill.width() - 8, 12)
+        self.login_pill.move(self.header_edge() - self.login_pill.width() - 8, 12)
+
+    def header_edge(self):
+        """Левый край того, что в шапке уже стоит справа: следующий встаёт левее, не поверх."""
+        near = (self.phone_btn, getattr(self, "catcher", None), getattr(self, "update_line", None))
+        return min(w.x() for w in near if w is not None and not w.isHidden() or w is self.phone_btn)
 
     def set_gpu(self, on):
         self.set_option("gpu", bool(on))

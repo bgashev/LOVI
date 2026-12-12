@@ -287,7 +287,7 @@ def folder(lift, dark):
     """Папка с матовым стеклом, как на главном экране: стрелка выглядывает, за стеклом коралловый шар.
 
     Картинка 200×200 (в двойном размере). lift 0..1: насколько выехала стрелка."""
-    step = round(max(-.2, min(lift, 1.4)) * 20)
+    step = round(max(-.2, min(lift, 1.4)) * 80)  # крупный шаг выглядел как 1 кадр в секунду
     key = (step, dark, T["bg"], T["soft"], T["ac"])
     if key in _folders:
         return _folders[key]
@@ -313,7 +313,7 @@ def folder(lift, dark):
     p.drawEllipse(QRectF(112, 84, 56, 56))
     paper = "#e9e4db" if dark else "#ece6dc"
     renderer(things(obj_colour(), paper, T["card"])["loader"], "48 48").render(
-        p, QRectF(54, 30 - 22 * step / 20, 92, 92))
+        p, QRectF(54, 30 - 22 * step / 80, 92, 92))
     p.end()
 
     pane = QPainterPath()
@@ -344,7 +344,7 @@ def folder(lift, dark):
     p.setBrush(Qt.NoBrush)
     p.drawPath(pane)
     p.end()
-    if len(_folders) > 80:
+    if len(_folders) > 100:
         _folders.clear()
     _folders[key] = image
     return image

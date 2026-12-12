@@ -127,9 +127,32 @@ def outline(widget):
 
 
 def backdrop(p, rect):
-    """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном."""
+    """Ровный фон, одно тёплое свечение снизу и лёгкое зерно. Верх совпадает с окном.
+
+    Рисуется один раз на размер и тему: свечение и зерно во всё окно на каждый кадр прокрутки
+    обходились дороже самой переписки."""
     rect = QRectF(rect)
-    p.fillRect(rect, QColor(T["bg"]))
+    ratio = p.device().devicePixelRatioF()
+    key = (round(rect.width()), round(rect.height()), ratio, T["bg"], T["ac"], dark())
+    made = _backdrops.get(key)
+    if made is None:
+        if len(_backdrops) >= 4:
+            _backdrops.pop(next(iter(_backdrops)))
+        made = _backdrops[key] = QPixmap(max(1, round(rect.width() * ratio)),
+                                         max(1, round(rect.height() * ratio)))
+        made.setDevicePixelRatio(ratio)
+        made.fill(QColor(T["bg"]))
+        own = QPainter(made)
+        own.setRenderHint(QPainter.Antialiasing)
+        _backdrop(own, QRectF(0, 0, rect.width(), rect.height()))
+        own.end()
+    p.drawPixmap(rect.topLeft(), made)
+
+
+_backdrops = {}
+
+
+def _backdrop(p, rect):
     p.save()
     p.setClipRect(rect, Qt.IntersectClip)
     p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)

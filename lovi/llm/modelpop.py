@@ -68,11 +68,11 @@ class PopRow(QWidget):
         s = self.state
         if s.get("busy"):
             return f"{s['caption'] or 'Скачиваю'} · {int(s['share'] * 100)}%"
-        if s.get("have") and s.get("chosen"):
-            return "Выбрана, работает без интернета"
+        best = "Рекомендуем" if s.get("best") else ""
         if s.get("have"):
-            return "Скачана"
-        words = [self.row["weight"]]
+            done = "Выбрана, работает без интернета" if s.get("chosen") else "Скачана"
+            return " · ".join(w for w in (best, done) if w)
+        words = [best, self.row["weight"]]
         if s.get("fit"):
             words.append(s["fit"])
         return " · ".join(w for w in words if w)

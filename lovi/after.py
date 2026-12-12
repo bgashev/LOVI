@@ -576,7 +576,7 @@ class After(QObject):
                 edge = min(edge, tasks.x())
             return QPoint(edge - 8, y), "right"
         near = [window.drops, window.phone_btn, window.login_pill,
-                getattr(window, "update_line", None),
+                getattr(window, "catcher", None), getattr(window, "update_line", None),
                 getattr(getattr(window, "taskdock", None), "button", None)]  # кружок «Задач»
         edge = min(w.x() for w in near if w is not None and not w.isHidden())
         return QPoint(edge - 8, 27), "right"

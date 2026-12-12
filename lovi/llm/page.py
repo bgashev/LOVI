@@ -32,6 +32,7 @@ from . import cards
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
 from .edges import Edges
+from .roll import SmoothScroll
 from .erasecard import EraseCard
 from . import notescard, notesjob
 from .. import convert
@@ -896,7 +897,7 @@ class LlmPage(FullPage):
         main = QVBoxLayout(self.center)
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(8)
-        self.scroll = QScrollArea()
+        self.scroll = SmoothScroll()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1377,7 +1378,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
                      weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
                 for m in catalog.models()
-                if self.all_models() or m["key"] in (self.starter(), self.model)
+                if m["key"] in (*catalog.TOP, self.starter(), self.model)
                 or self.models.path(m["key"])]
         for key, name in self.ready_models():
             if key.startswith("file:"):
@@ -1417,7 +1418,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=(self.ocr == key) if media.is_ocr(key)
                     else self.chosen(media.kind_of(key) or "text") == key,
-                    fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)])
+                    fit="" if own or not model else FIT[store.fit(model["gb"], self.ram)],
+                    best=key in (self.starter(), *(m["key"] for m in media.IMAGE[:1])))
 
     def toggle_models(self, kind):
         if self.panel.isVisible() and self.panel.kind == kind:
@@ -1436,10 +1438,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def starter(self):
         return catalog.starter(self.ram, store.fit)
-
-    def all_models(self):
-        """Весь каталог показывается только тем, кто сам его включил в настройках."""
-        return bool(self.box.host.settings.get("llm_all", False))
 
     def open_models(self, kind):
         self.offered = False
@@ -2030,7 +2028,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.idle.start(IDLE * 1000)
 
     def scrolled(self, value):
-        self.stick = value >= self.scroll.verticalScrollBar().maximum() - 24
+        self.stick = not self.scroll.rising() and value >= self.scroll.verticalScrollBar().maximum() - 24
 
     def follow(self, _low, high):
         if self.stick:

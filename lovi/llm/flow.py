@@ -209,7 +209,7 @@ class Gutter(QWidget):
         super().__init__()
         self.page = page
 
-    def paintEvent(self, _):
+    def paintEvent(self, event):
         page = self.page
         if not hasattr(page, "messages"):
             return
@@ -219,5 +219,6 @@ class Gutter(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         for message in page.messages():
-            if message.role != "user" and not message.latest and message.isVisible():
+            if message.role != "user" and not message.latest and message.isVisible() \
+                    and event.rect().adjusted(0, -40, 0, 40).contains(event.rect().x(), message.y() + 17):
                 dot_orb(p, QPointF(left - 23, message.y() + 17), 11)

@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .rail import HomeBack, NoNav
 from . import store as appstore
-from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
+from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
+from .screentext import glyphs
 from .blade import Blade
 from .brushview import Canvas
 from .compressor import Player
@@ -1886,11 +1887,22 @@ def glyph(name, colour, size=18):
         pix.fill(Qt.transparent)
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        lens.draw(p, name, QPointF(size, size), size * 2 - 4, colour, 2.6)
+        lens.draw(p, name, QPointF(size, size), size * 2 - 4, colour, 2.1)
         p.end()
         pix.setDevicePixelRatio(2)
         _GLYPHS[key] = QIcon(pix)
     return _GLYPHS[key]
+
+
+class Plate(QWidget):
+    """Подложка карточки: тот же молочный (в тёмной теме — приподнятый) тон, что по всей программе."""
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.cool())
+        p.drawRoundedRect(QRectF(self.rect()), 18, 18)
 
 
 def iconic(btn, name, tip="", end=False):
@@ -1907,7 +1919,7 @@ def iconic(btn, name, tip="", end=False):
 
 def paint_glyph(btn):
     colour = T["on"] if btn.objectName() == "acc" else T["fg"]
-    size = 14 if btn.text() else 16
+    size = 18  # меньше значок превращается в кляксу
     btn.setIcon(glyph(btn._glyph, colour, size))
     btn.setIconSize(QSize(size, size))
 
@@ -1963,7 +1975,7 @@ class PhotoEdit(Studio):
         self.build_filters()
         self.build_crop()
         self.build_ai()
-        self.hold_btn = iconic(button("«до»", "soft"), "eye")
+        self.hold_btn = iconic(button("До", "soft"), "eye")
         self.hold_btn.setToolTip("Держи, чтобы увидеть оригинал")
         self.hold_btn.pressed.connect(lambda: self.hold(True))
         self.hold_btn.released.connect(lambda: self.hold(False))
@@ -2455,61 +2467,76 @@ class PhotoEdit(Studio):
         self.neuro.finished.connect(self.neuro_done)
         self.sides, self.grow, self.ai_undo = set("ltrb"), 30, None
 
-        def title(text):
-            label = QLabel(text)
-            label.setObjectName("sub")
-            label.setAlignment(Qt.AlignHCenter)
-            return label
+        inside = INNER - 20  # ширина содержимого карточки
 
-        box.addWidget(title("Заливка"))
-        fill = button("Заливка: убрать, фон, заменить", "acc", lambda: self.fill.toggle())
-        fill.setFixedSize(INNER, 40)
-        box.addWidget(fill, 0, Qt.AlignHCenter)
-        box.addWidget(title("Расширить кадр"))
+        def section(glyph_key, text):
+            """Карточка эталона: значок-иллюстрация, название и свои кнопки под ними."""
+            card = Plate()
+            column = QVBoxLayout(card)
+            column.setContentsMargins(10, 8, 10, 10)
+            column.setSpacing(8)
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            art = QLabel()
+            art.setFixedSize(30, 30)
+            art.setScaledContents(True)
+            card.art, card.glyph = art, glyph_key
+            name = QLabel(text)
+            name.setStyleSheet("font-weight: 800; font-size: 13px;")
+            head.addWidget(art)
+            head.addWidget(name, 1)
+            column.addLayout(head)
+            card.setFixedWidth(INNER)
+            box.addWidget(card, 0, Qt.AlignHCenter)
+            self.ai_cards.append(card)
+            return column
+
+        def wide(text, kind, action, high=34, width=inside):
+            item = button(text, kind, action)
+            item.setFixedSize(width, high)
+            return item
+
+        self.ai_cards = []
+        column = section("split", "Заливка")
+        fill = wide("Открыть заливку", "acc", lambda: self.fill.toggle(), 36)
+        fill.setToolTip("Убрать предмет, заменить фон или дорисовать своё")
+        fill.setIcon(fill_icon(False))
+        column.addWidget(fill)
+        column = section("picture", "Расширить кадр")
         grid = QGridLayout()
         grid.setSpacing(6)
-        grid.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
         self.side_chips = {}
         for i, (key, text) in enumerate(self.SIDES):
-            chip = button(text, "chip", lambda key=key: self.toggle_side(key))
-            chip.setFixedHeight(32)
+            chip = wide(text, "chip", lambda key=key: self.toggle_side(key), 30, (inside - 6) // 2)
             self.side_chips[key] = chip
             grid.addWidget(chip, i // 2, i % 2)
-        box.addLayout(grid)
-        amount = QHBoxLayout()
-        amount.setSpacing(6)
-        amount.setContentsMargins((COLUMN - 6 - INNER) // 2, 0, (COLUMN - 6 - INNER) // 2, 0)
-        self.grow_chips = {}
-        for value, text in self.GROW:
-            chip = button(text, "chip", lambda value=value: self.pick_grow(value))
-            chip.setFixedHeight(32)
-            self.grow_chips[value] = chip
-            amount.addWidget(chip)
-        box.addLayout(amount)
+        column.addLayout(grid)
+        self.grow_mode = Segmented(tuple((str(v), text) for v, text in self.GROW), str(self.grow),
+                                   width=inside // 3, height=30, track=True)
+        self.grow_mode.changed.connect(lambda value: self.pick_grow(int(value)))
+        column.addWidget(self.grow_mode, 0, Qt.AlignHCenter)
         self.expand_words = QLineEdit()
-        self.expand_words.setPlaceholderText("Что дорисовать (необязательно)")
-        self.expand_words.setFixedSize(INNER, 34)
+        self.expand_words.setObjectName("search")
+        self.expand_words.setPlaceholderText("Что дорисовать?")
+        self.expand_words.setToolTip("Можно оставить пустым")
+        self.expand_words.setFixedWidth(inside)
         self.expand_words.returnPressed.connect(self.expand_frame)
-        box.addWidget(self.expand_words, 0, Qt.AlignHCenter)
-        self.expand_btn = button("Расширить", "soft", self.expand_frame)
-        self.expand_btn.setFixedSize(INNER, 36)
-        box.addWidget(self.expand_btn, 0, Qt.AlignHCenter)
-        box.addWidget(title("Увеличить"))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addStretch()
+        column.addWidget(self.expand_words)
+        self.expand_btn = wide("Расширить", "soft", self.expand_frame)
+        column.addWidget(self.expand_btn)
         self.ai_buttons = [self.expand_btn]
+        column = section("list", "Улучшить")
+        row = QHBoxLayout()
+        row.setSpacing(6)
         for factor in (2, 4):
-            item = button(f"×{factor}", "soft", lambda factor=factor: self.enlarge_photo(factor))
-            item.setFixedSize((INNER - 8) // 2, 36)
+            item = wide(f"×{factor} крупнее", "soft",
+                        lambda factor=factor: self.enlarge_photo(factor), 34, (inside - 6) // 2)
             self.ai_buttons.append(item)
             row.addWidget(item)
-        row.addStretch()
-        box.addLayout(row)
-        self.cut_btn = button("Удалить фон", "soft", self.cut_background)
-        self.cut_btn.setFixedSize(INNER, 36)
+        column.addLayout(row)
+        self.cut_btn = wide("Удалить фон", "soft", self.cut_background)
         self.ai_buttons.append(self.cut_btn)
-        box.addWidget(self.cut_btn, 0, Qt.AlignHCenter)
+        column.addWidget(self.cut_btn)
         self.ai_note = QLabel("")
         self.ai_note.setObjectName("sub")
         self.ai_note.setWordWrap(True)
@@ -2531,8 +2558,11 @@ class PhotoEdit(Studio):
     def paint_ai(self):
         for key, chip in self.side_chips.items():
             restyle(chip, "chipon" if key in self.sides else "chip")
-        for value, chip in self.grow_chips.items():
-            restyle(chip, "chipon" if value == self.grow else "chip")
+        for card in self.ai_cards:  # картинки зависят от темы и акцента
+            card.art.setPixmap(QPixmap.fromImage(glyphs.art(card.glyph)))
+            # на молочной карточке «мягкие» кнопки сливались с фоном — кладём их тоном окна
+            card.setStyleSheet(f"QPushButton#soft, QPushButton#chip {{ background: {T['bg']}; }}")
+            card.update()
 
     def toggle_side(self, key):
         if key in self.sides and len(self.sides) > 1:
@@ -3529,6 +3559,7 @@ class Toolbox(QWidget):
             self.back(False)
         self.drop_ghost()
         self.waiting = []
+        self.group = None  # разговор — соседняя вкладка: открытая категория к нему не относится
         self.page = page
         page.as_tab()
         self.arrange()

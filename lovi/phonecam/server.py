@@ -115,6 +115,7 @@ class Hub:
         self.settings = clean_settings(settings or {})
         self.video, self.audio = video, audio
         self.token = secrets.token_urlsafe(9)
+        self.accent = "#ff5c39"  # цвет программы: страницу телефона красим им же
         self.lock = threading.RLock()
         self.approved, self.active, self.asking = set(), None, None
         self.changed = 0
@@ -301,7 +302,8 @@ class _Handler(BaseHTTPRequestHandler):
         if rest is None:
             return self.reply(404)
         if rest == "" and self.path.split("?")[0].endswith("/"):
-            return self.reply(200, PAGE.read_bytes(), "text/html")
+            page = PAGE.read_bytes().replace(b"__AC__", self.server.hub.accent.encode())
+            return self.reply(200, page, "text/html")
         if rest != "ws" or self.headers.get("Upgrade", "").lower() != "websocket":
             return self.reply(404)
         if not self.own_page():

@@ -358,9 +358,10 @@ class TaskDock(QWidget):
     def place_button(self):
         phone = getattr(self.host, "phone_btn", None)
         right = phone.x() if phone is not None else self.host.width() - 100
-        login = getattr(self.host, "login_pill", None)
-        if login is not None and login.isVisible():
-            right = login.x()
+        for name in ("login_pill", "catcher", "update_line"):
+            item = getattr(self.host, name, None)
+            if item is not None and item.isVisible():
+                right = min(right, item.x())
         top = 10
         radar = getattr(self.host, "radar", None)
         if radar is not None and not radar.isHidden():  # в Drop встаём к крестику

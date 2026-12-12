@@ -11,6 +11,7 @@ from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..typeface import DISPLAY, LOGO
 from ..widgets import T, button, label, round_menu
+from .. import shadow
 from . import KINDS, TITLES, kind_of
 
 RADIUS, TOP = 20, 52
@@ -51,6 +52,7 @@ class ViewerWindow(QWidget):
         self.host, self.path = host, None
         self.press_at = None
         prepare_corners(self, RADIUS, native=self.kind == "player")
+        shadow.attach(self)  # отдельное окно не сливается с тем, что под ним
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setWindowTitle(f"LOVI {TITLES[self.kind]}")
