@@ -63,7 +63,7 @@ class ShareBar(QStyledItemDelegate):
 
 
 class DiskPage(FullPage):
-    key, title, empty = "disk", "LOVI Память · BETA", "Папка"
+    key, title, empty = "disk", "LOVI Память", "Папка"
     want, least = (1140, 780), (940, 660)
 
     def __init__(self, box):

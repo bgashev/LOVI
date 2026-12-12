@@ -72,7 +72,7 @@ class CameraWindow(QWidget):
 
 
 class PhoneCamPage(FullPage):
-    key, title, empty = "webcam", "LOVI Камера · BETA", ""
+    key, title, empty = "webcam", "LOVI Камера", ""
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):

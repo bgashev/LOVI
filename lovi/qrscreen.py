@@ -13,7 +13,6 @@ from .store import data_dir
 from .parts import font
 from .studio import TOP, FullPage
 from .toolparts import heading, painter
-from .voiceparts import fill
 from .widgets import T
 
 SIDE = 22
@@ -63,13 +62,6 @@ class QrScreen(FullPage):
         p.setFont(heading(20))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(SIDE + 52, TOP - 1, 400, 26), Qt.AlignLeft | Qt.AlignVCenter, self.title)
-        tag = QRectF(SIDE + 60 + p.fontMetrics().horizontalAdvance(self.title), TOP + 4, 40, 17)
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(tag, 8.5, 8.5)
-        p.setFont(font(10, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(tag, Qt.AlignCenter, "BETA")
         p.setFont(font(11, False))
         p.drawText(QRectF(SIDE + 52, TOP + 25, 400, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    self.status())

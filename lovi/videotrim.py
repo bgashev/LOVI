@@ -10,7 +10,7 @@ from .audioedit import PAD, SIDE, Chip, SaveButton, Wave, iconize
 from .glide import plain
 from .toolbox import TOP
 from .toolparts import Timeline, heading, painter, pixmap_in, stamp
-from .voiceparts import Empty, Icons, Segments, capsule, fill, flat
+from .voiceparts import Empty, Icons, Segments, capsule, flat
 from .widgets import T
 
 
@@ -221,13 +221,6 @@ class VideoTrim(toolbox.VideoTrim):
         p.setPen(QColor(T["fg"]))
         name = p.fontMetrics().elidedText(name, Qt.ElideRight, max(int(room) - 60, 60))
         p.drawText(QRectF(edge, TOP - 1, room, 26), Qt.AlignLeft | Qt.AlignVCenter, name)
-        tag = QRectF(edge + p.fontMetrics().horizontalAdvance(name) + 8, TOP + 4, 40, 17)
-        p.setPen(Qt.NoPen)
-        p.setBrush(fill())
-        p.drawRoundedRect(tag, 8.5, 8.5)
-        p.setFont(plain(10))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(tag, Qt.AlignCenter, "BETA")
         if self.loaded():
             line = " · ".join((os.path.splitext(self.path)[1][1:].upper(),
                                stamp(self.line.length)[:-2]))

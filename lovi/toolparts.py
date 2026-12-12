@@ -143,23 +143,6 @@ def painter(widget):
     return p
 
 
-def beta(p, left, middle):
-    """Пометка «BETA»: левый край и середина по высоте."""
-    face = font(10)
-    face.setLetterSpacing(QFont.AbsoluteSpacing, 1)
-    area = QRectF(left, middle - 9.5, 48, 19)
-    tint = QColor(T["ac"])
-    tint.setAlpha(34)
-    p.save()
-    p.setPen(Qt.NoPen)
-    p.setBrush(tint)
-    p.drawRoundedRect(area, 9.5, 9.5)
-    p.setFont(face)
-    p.setPen(QColor(T["ac"]))
-    p.drawText(area, Qt.AlignCenter, "BETA")
-    p.restore()
-
-
 def stamp(seconds):
     """«1:05.3»: время с десятыми."""
     tenths = int(round(max(seconds, 0) * 10))

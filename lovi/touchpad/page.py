@@ -241,7 +241,7 @@ class Gestures(QWidget):
 
 
 class TouchPadPage(FullPage):
-    key, title, empty = "touchpad", "LOVI TouchPad · BETA", ""
+    key, title, empty = "touchpad", "LOVI TouchPad", ""
     want, least = (1040, 760), (900, 640)
 
     def __init__(self, box):

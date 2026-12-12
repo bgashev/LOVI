@@ -26,7 +26,7 @@ from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSh
 from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
-from .toolparts import (draw_name, beta, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .depth import IconButton
 from .voiceparts import Empty, Icons, Segments, Track, capsule
@@ -47,22 +47,22 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("metro", "Метроном", "Темп, доли, 10 звуков", "tool.metro"),
          ("tuner", "Тюнер", "Гитара, бас, скрипка, голос", "tool.tuner"),
-         ("dictate", "Диктовка везде", "Голос в любое поле · BETA", "tool.dictate"),
+         ("dictate", "Диктовка везде", "Голос в любое поле", "tool.dictate"),
          ("notes", "Нотный редактор", "Ноты и табы · СКОРО", "tool.notes"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI AI", "Свой чат", "tool.llm"),
-         ("touchpad", "LOVI TouchPad", "Мышь в телефоне · BETA", "tool.touchpad"),
-         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон · BETA", "tool.webcam"),
-         ("disk", "LOVI Память", "Что занимает диск · BETA", "tool.disk"),
+         ("touchpad", "LOVI TouchPad", "Мышь в телефоне", "tool.touchpad"),
+         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
+         ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
          ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
-         ("viewphoto", "LOVI Фото", "Увеличить, убрать фон · BETA", "tool.view_photo"),
-         ("viewplayer", "LOVI Плеер", "Видео и звук · BETA", "tool.view_player"),
+         ("viewphoto", "LOVI Фото", "Увеличить, убрать фон", "tool.view_photo"),
+         ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "Читать, соединить, разделить", "tool.view_pdf"),
-         ("viewcdr", "LOVI CDR", "Макеты · BETA", "tool.view_cdr"),
-         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR · BETA", "tool.view_archive"),
-         ("viewtorrent", "LOVI Торрент", "Загрузки · BETA", "tool.view_torrent"))
+         ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
+         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
+         ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("cutout", "upscale")  # теперь режимы «LOVI Фото», отдельных карточек нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
@@ -223,8 +223,6 @@ class Page(QWidget):
     kinds = ""      # что просить в окне выбора
     empty = ""      # заголовок зоны броска
     verb = "Готово"
-
-    badge = True  # метка BETA у названия
 
     def __init__(self, box):
         super().__init__(box)
@@ -471,18 +469,12 @@ class Page(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         if getattr(self, "new_head", False):   # общая шапка эталона: «назад», название, подсказка
-            from PySide6.QtGui import QFontMetricsF
-            from .toolparts import heading
             from .voiceparts import header
             header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle,
                                                              int(self.head_width())), TOP, SIDE)
-            if self.badge:
-                beta(p, SIDE + 52 + QFontMetricsF(heading(20)).horizontalAdvance(self.title) + 10, TOP + 12)
             return
         p.setPen(QColor(T["fg"]))
         named = draw_name(p, QRectF(SIDE + 42, TOP + 4, self.width() - 260, 28), self.title, 20)
-        if self.badge:
-            beta(p, SIDE + 42 + named + 10, TOP + 19)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()
