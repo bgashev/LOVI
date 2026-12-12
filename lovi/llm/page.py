@@ -4,10 +4,10 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSizeF,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, QSizeF,
                             QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
-                           QPainterPath, QPen, QPixmap,
+                           QPainterPath, QPen,
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import healer, mosaic, stats, store as appstore
+from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
 from ..studio import SIDE, FullPage
@@ -43,6 +43,7 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
+from . import history, web
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
@@ -766,55 +767,6 @@ class TypeThrough(QObject):
             return False
 
 
-class Grip(QWidget):
-    """Ручка шторки разговора: нажать или потянуть вниз — разговор сворачивается к инструментам."""
-
-    def __init__(self, page):
-        super().__init__(page)
-        self.page, self.press = page, None
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Свернуть разговор (Esc)")
-        self.setAccessibleName("Свернуть разговор")
-
-    def enterEvent(self, _):
-        self.update()
-
-    def leaveEvent(self, _):
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        ink = QColor(T["fg"])
-        ink.setAlphaF(.45 if self.underMouse() or self.press else .2)
-        p.setPen(Qt.NoPen)
-        p.setBrush(ink)
-        p.drawRoundedRect(QRectF(self.width() / 2 - 30, 9, 60, 5), 2.5, 2.5)
-        p.end()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.page.glide.stop()
-            self.press = (event.globalPosition().y(), self.page.rim)
-
-    def mouseMoveEvent(self, event):
-        if self.press:   # шторка идёт за рукой, только вниз
-            self.page.rim = self.press[1] + max(0.0, event.globalPosition().y() - self.press[0])
-            self.page.place_sheet()
-            self.page.update()
-
-    def mouseReleaseEvent(self, event):
-        if not self.press:
-            return
-        moved = event.globalPosition().y() - self.press[0]
-        self.press = None
-        self.update()
-        if moved > 60 or abs(moved) < 4:
-            self.page.collapse()
-        else:
-            self.page.sheet_fit(force=True)
-
-
 class LlmPage(FullPage):
     key, title, empty = "llm", "LOVI AI", "Документ"
     badge = False
@@ -842,8 +794,16 @@ class LlmPage(FullPage):
         self.paths = []     # пути приложенных документов, в том же порядке
         self.loose = []     # файлы не для чтения: с ними работают инструменты
         self.task = None    # что делает инструмент прямо сейчас
-        saved = appstore._read("llm_chat.json", {})
+        self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
+        saved = appstore._read("llm_chat.json", {})   # открытый в прошлый раз разговор
         self.chat = saved if saved.get("messages") else self.fresh_chat()
+        if saved.get("messages"):
+            at = next((i for i, c in enumerate(self.chats) if c["id"] == saved.get("id")), None)
+            if at is None:
+                self.chats.insert(0, self.chat)
+            else:
+                self.chats[at] = self.chat
+        self.online = False   # читаю страницу по ссылке
         self.offered = False
         self.model = settings.get("llm_model", "")
         self.ocr = settings.get("ocr_model", "")
@@ -863,10 +823,6 @@ class LlmPage(FullPage):
         self.idle.setSingleShot(True)
         self.idle.timeout.connect(self.unload)
         self.editing = None  # (разговор, номер сообщения), которое правят
-        self.sheet = False   # разговор открыт шторкой поверх главного экрана
-        self.folding = False
-        self.rim, self.aim, self.veil = 0.0, None, 0.0   # верх шторки сейчас, куда едет, размытие фона
-        self.picture = self.blur = None
         self.build()
         self.show_chat()
         self.quiet = False  # открыт как стартовый экран
@@ -964,14 +920,26 @@ class LlmPage(FullPage):
 
         self.rail = lens.Glass(27, self.stack)
         self.rail.black = True
-        rail = QVBoxLayout(self.rail)
+        rail = QHBoxLayout(self.rail)
         rail.setContentsMargins(8, 8, 8, 8)
         rail.setSpacing(8)
-        self.plus_btn = lens.Round("plus", "Новый разговор", self.new_chat)
+        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
+        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat)
+        rail.addWidget(self.history_btn)
         rail.addWidget(self.plus_btn)
-        self.rail.setFixedSize(54, 8 * 2 + 38)
+        self.rail.setFixedSize(54, 54)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
+        self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
+                                    self.rename_chat, self.pin_chat, self.unload_btn)
+        self.drawer.solid = True
+        self.drawer.hide()
+        self.toast = history.Toast(self.stack)
+        self.drawer_open, self.drawer_share = False, 0.0
+        self.drawer_move = QVariantAnimation(self)
+        self.drawer_move.setDuration(340)
+        self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
+        self.drawer_move.valueChanged.connect(self.drawer_step)
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
         self.net_down = False   # сети нет: плашка модели становится янтарной
@@ -1011,20 +979,8 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
-        if self.sheet:   # в шторке колонка во всю её ширину, рейки нет
-            self.center.setGeometry(0, 0, wide, high)
-            sky = getattr(self, "sky", None)
-            if sky is not None and sky.isVisible():
-                sky.setGeometry(self.stack.rect())
-            column = min(700, wide - 8)
-            left_pad = (wide - column) // 2
-            right_pad = max(0, wide - left_pad - column)
-            if (left_pad, right_pad) != getattr(self, "pads", None):
-                self.pads = (left_pad, right_pad)
-                self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
-                self.feed.setContentsMargins(left_pad, 0, right_pad + 8, 0)
-            return
-        self.rail.move(0, max(40, (high - self.rail.height()) // 2 - 60))
+        self.rail.move(0, 0)
+        self.place_drawer()
         room = wide - 140
         column = min(760, room)
         x = 70 + (room - column) // 2
@@ -1053,7 +1009,7 @@ class LlmPage(FullPage):
     def edge_state(self):
         """Для кромки панели: (кто, что делает, вид модели, занят, в интернете)."""
         if self.reply.running and not self.task:
-            return self.model_name(self.model), "пишет", "text", True, False
+            return self.model_name(self.model), "пишет", "text", True, self.online
         if self.task:
             web = bool(self.task.get("web"))
             return "Инструменты", "скачивают" if web else "работают", "text", True, web
@@ -1183,15 +1139,6 @@ class LlmPage(FullPage):
         self.talk_parts()
         self.input.setFocus()
 
-    def hello_sheet(self):
-        """Пустой разговор в шторке: рой и «Что сделаем?» уже видны за ней, хватит строки."""
-        note = QLabel("Спрашивай что угодно. Всё считается на этом компьютере.")
-        note.setObjectName("muted")
-        note.setAlignment(Qt.AlignHCenter)
-        note.setWordWrap(True)
-        note.setContentsMargins(0, 14, 0, 14)
-        return note
-
     def paint_style(self):
         base, edge = (lens.css(c) for c in lens.glass())
         style = f"""
@@ -1228,7 +1175,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
         self.full = False   # окно не растёт и не сжимается при переключении вкладок
         self.back_btn.hide()
-        self.rail.hide()   # боковой кнопки нет: новый разговор — командой «/новый»
+        self.rail.show()
         self.chip.hide()
         if getattr(self, "mini", None) is None:   # во время разговора: маленькая сфера и «новый»
             self.mini = hero.Orb(self.mood, zoom=.36)
@@ -1243,12 +1190,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if getattr(self, "mini", None) is None:
             return
         busy = getattr(self, "chooser", None) is not None and self.chooser.isVisible()
-        self.mini.setVisible(bool(self.chat["messages"]) and not busy)
-        self.mini.move(8, 112)
+        talk = bool(self.chat["messages"])
+        self.mini.setVisible(talk and not busy and not self.drawer_open)
+        self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
+        self.rail.setFixedSize(100 if talk else 54, 54)
+        self.rail.setVisible(not busy)
+        self.mini.move(8, self.stack.y() + self.rail.height() + 10)
 
     def paintEvent(self, event):
-        if self.sheet:
-            return self.paint_sheet()
         p = QPainter(self)   # заголовка и подписи здесь нет: только фон
         p.setRenderHint(QPainter.Antialiasing)
         shape = lens.outline(self)
@@ -1269,11 +1218,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def layout_page(self, area):
         self.head_edge = self.width() - SIDE
-        if self.sheet:
-            self.place_sheet()
-            self.panel.setGeometry(area)
-            self.fit_timer.start()
-            return
         self.stack.setGeometry(area)
         self.place_parts()
         self.panel.setGeometry(area)
@@ -1428,7 +1372,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def gate_sync(self):
         """Замок на поле ввода: закрыт, пока нет ни одной текстовой модели."""
-        locked = not self.sheet and not self.ready_models()
+        locked = not self.ready_models()
         share = self.work.share if locked and self.work.running and self.loading \
             and not media.find(self.loading) else None
         self.gate.lock(locked, share)
@@ -1694,18 +1638,120 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return {"id": uuid.uuid4().hex, "title": "Новый разговор", "messages": []}
 
     def save_chats(self):
+        history.stamp(self.chat)
+        if self.chat["messages"] and self.chat not in self.chats:
+            self.chats.insert(0, self.chat)
+        history.trim(self.chats)
         try:
+            appstore._write("llm_chats.json", self.chats)
             appstore._write("llm_chat.json", self.chat)
         except OSError:
             pass
+        if getattr(self, "drawer", None) is not None and self.drawer_open:
+            self.show_history()
+
+    def busy_talk(self):
+        """Пока ответ пишется или инструмент работает, разговор не меняем."""
+        if self.reply.running or self.task:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return True
+        return False
 
     def new_chat(self):
-        if self.reply.running:
-            return self.box.say("Дождись ответа или нажми «Стоп»")
+        if self.busy_talk():
+            return
+        self.close_history()
         self.chat = self.fresh_chat()
         self.save_chats()
         self.show_chat()
         self.input.setFocus()
+
+    def open_chat(self, chat):
+        if chat is not self.chat and self.busy_talk():
+            return
+        self.close_history()
+        if chat is not self.chat:
+            self.chat = chat
+            self.save_chats()
+            self.show_chat()
+
+    def delete_chat(self, chat):
+        if chat is self.chat and self.busy_talk():
+            return
+        at, was = self.chats.index(chat), chat is self.chat
+        self.chats.remove(chat)
+        self.toast.show_for(chat["title"], lambda: self.restore_chat(chat, at, was))
+        if was:
+            self.chat = self.fresh_chat()
+        self.save_chats()
+        if was:
+            self.show_chat()
+
+    def restore_chat(self, chat, at, was):
+        self.chats.insert(at, chat)
+        back = was and not self.chat["messages"] and not self.reply.running and not self.task
+        if back:
+            self.chat = chat
+        self.save_chats()
+        if back:
+            self.show_chat()
+
+    def rename_chat(self, chat, name):
+        if name:
+            chat["title"] = name
+        QTimer.singleShot(0, self, self.save_chats)
+
+    def pin_chat(self, chat):
+        chat["pin"] = not chat.get("pin")
+        self.save_chats()
+
+    def show_history(self):
+        self.drawer.fill(self.chats, self.chat)
+
+    def toggle_history(self):
+        self.slide_history(not self.drawer_open)
+
+    def close_history(self):
+        if self.drawer_open:
+            self.slide_history(False)
+
+    def slide_history(self, opening):
+        self.drawer_open = opening
+        self.history_btn.set(on=opening)
+        self.talk_parts()
+        self.drawer_move.stop()
+        self.drawer_move.setStartValue(float(self.drawer_share))
+        self.drawer_move.setEndValue(1.0 if opening else 0.0)
+        if opening:
+            self.drawer.restyle_shelf()
+            self.show_history()
+            self.drawer.show()
+            self.drawer.raise_()
+        self.drawer_move.start()
+
+    def drawer_step(self, share):
+        self.drawer_share = float(share)
+        self.drawer.setVisible(self.drawer_share > .01)
+        self.place_drawer()
+
+    def place_drawer(self):
+        if getattr(self, "drawer", None) is None:
+            return
+        high = self.stack.height()
+        side = history.WIDE
+        self.drawer.setGeometry(int((side + 24) * (self.drawer_share - 1)), 62, side, high - 68)
+        if self.toast.isVisible():
+            self.toast.move((self.stack.width() - self.toast.width()) // 2,
+                            high - self.toast.height() - 18)
+
+    def mousePressEvent(self, event):
+        self.close_history()   # нажали мимо списка разговоров
+        super().mousePressEvent(event)
+
+    def refuse_files(self):
+        """Принесли файл, а модели нет: капсула дёргается и объясняет."""
+        self.gate.nudge()
+        self.box.say("Сначала скачай модель — тогда приму файл")
 
     def clean(self, layout):
         while layout.count():
@@ -1729,7 +1775,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             QTimer.singleShot(0, lambda: self.fill_older(self.older, everything[:recent], 0))
         self.feed.setAlignment(Qt.AlignTop if self.chat["messages"] else Qt.Alignment())
         if not self.chat["messages"]:
-            self.feed.addWidget(self.hello_sheet() if self.sheet else self.hello())
+            self.feed.addWidget(self.hello())
         self.status_line.setText("")
         self.stick = True
         self.sync()
@@ -2091,7 +2137,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.save_answer(question, document[0])
             if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
                 document = None
-        if question and not document:
+        link = web.wanted(question) if not files and not document else ""
+        if link and web.is_video(link):
+            self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
+                                     "«расшифруй кратко».")
+            return
+        if question and not document and not link:
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
@@ -2120,7 +2171,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
         tools = None
-        if not document and (self.loose or skills.URL.search(question) or ACTIONISH.search(question)):
+        if not document and not link and (self.loose or skills.URL.search(question)
+                                          or ACTIONISH.search(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
@@ -2153,6 +2205,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         def job(progress, cancelled):
             server.await_warm(path, progress, cancelled)
             server.start(path, progress, cancelled)
+            if link:
+                progress(.9, "Читаю страницу")
+                self.online = True
+                try:
+                    title, page_text = web.read(link)
+                finally:
+                    self.online = False
+                message["content"] = web.message(link, title, page_text,
+                                                 question.replace(link, "").strip() or "Перескажи.")
+                if cancelled():
+                    raise Cancelled()
             upto = recap.cut(chat)
             if upto:
                 progress(.9, "Сжимаю начало разговора в конспект")
@@ -3597,6 +3660,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not self.slash.isHidden():
             self.slash.hide()
             return True
+        if self.drawer_open:
+            self.close_history()
+            return True
         if self.editing:
             self.cancel_edit()
             return True
@@ -3610,183 +3676,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             self.reply.cancel()
             return True
-        if self.sheet:   # разговор сворачивается к инструментам, а не закрывается
-            self.collapse()
-            return True
         return True   # своя вкладка: Esc отсюда никуда не уводит
 
     # --- шторка: разговор поверх размытого главного экрана ----------------------------
     SHEET_HEAD, SHEET_FOOT = 44, 14   # полоса с ручкой сверху и отступ снизу
-
-    def sheet_parts(self):
-        if getattr(self, "grip", None) is not None:
-            return
-        self.grip = Grip(self)
-        self.tools_btn = lens.Capsule("Инструменты", self.collapse, "bare", icon="tiles", height=32)
-        self.tools_btn.setParent(self)
-        self.tools_btn.setToolTip("Свернуть разговор и вернуться к инструментам (Esc)")
-        self.fresh_btn = lens.Round("plus", "Новый разговор", self.new_chat, 34)
-        self.fresh_btn.setParent(self)
-        self.glide = QVariantAnimation(self)
-        self.glide.setDuration(420)
-        self.glide.setEasingCurve(QEasingCurve.OutCubic)
-        self.glide.valueChanged.connect(self.glided)
-        self.fade = QVariantAnimation(self)
-        self.fade.setDuration(420)
-        self.fade.setEasingCurve(QEasingCurve.OutCubic)
-        self.fade.valueChanged.connect(self.faded)
-        self.fade.finished.connect(self.fade_done)
-        self.fit_timer = QTimer(self)   # переписка выросла: шторка подтягивается вверх
-        self.fit_timer.setSingleShot(True)
-        self.fit_timer.setInterval(40)
-        self.fit_timer.timeout.connect(self.sheet_fit)
-        self.scroll.verticalScrollBar().rangeChanged.connect(
-            lambda *_: self.sheet and not self.folding and self.fit_timer.start())
-
-    def sheet_open(self, picture):
-        """Открыть шторкой: picture — снимок главного экрана, он размывается и уходит назад."""
-        self.sheet_parts()
-        self.sheet, self.folding = True, False
-        self.full = False   # окно не растёт: разговор живёт на одном экране с инструментами
-        self.picture = self.blur = None
-        if picture is not None and not picture.isNull():
-            sharp = picture.copy()
-            sharp.setDevicePixelRatio(1)
-            self.picture = sharp
-            self.blur = QPixmap.fromImage(mosaic.blurred(sharp.toImage(), 12))
-        self.back_btn.hide()
-        self.rail.hide()
-        for item in (self.grip, self.tools_btn, self.fresh_btn):
-            item.show()
-            item.raise_()
-        self.glide.stop()
-        self.fade.stop()
-        self.rim, self.aim, self.veil = float(max(self.height(), 400)), None, 0.0
-        if not self.chat["messages"]:
-            self.show_chat()
-        self.place_sheet()
-        self.fade.setStartValue(0.0)
-        self.fade.setEndValue(1.0)
-        self.fade.start()
-        QTimer.singleShot(0, self, lambda: self.sheet_fit(force=True))
-
-    def sheet_box(self):
-        """(левый край, ширина) шторки."""
-        wide = min(760, self.width() - 80)
-        return (self.width() - wide) // 2, wide
-
-    def sheet_target(self):
-        """Сколько места нужно переписке: шторка растёт вверх, пока не упрётся в верх окна."""
-        high = self.height()
-        used = 0
-        for i in range(self.feed.count()):
-            item = self.feed.itemAt(i).widget()
-            if item is not None and not item.isHidden():
-                used = max(used, item.geometry().bottom() + 1)
-        bar = self.scroll.verticalScrollBar()
-        if bar.maximum() > 0:
-            used = max(used, self.scroll.viewport().height() + bar.maximum())
-        holder = self.holder.height() or self.holder.sizeHint().height()
-        need = self.SHEET_HEAD + used + 8 + holder + self.SHEET_FOOT
-        least = self.SHEET_HEAD + 56 + holder + self.SHEET_FOOT
-        return float(max(64, min(high - least, high - need)))
-
-    def sheet_fit(self, force=False):
-        if not self.sheet or self.folding or not self.isVisible():
-            return
-        if getattr(self.grip, "press", None):
-            return
-        aim = self.sheet_target()
-        if not force and self.aim is not None and abs(aim - self.aim) < 2:
-            return
-        self.aim = aim
-        self.glide.stop()
-        self.glide.setStartValue(float(self.rim))
-        self.glide.setEndValue(aim)
-        self.glide.start()
-
-    def glided(self, value):
-        self.rim = float(value)
-        self.place_sheet()
-        self.update()
-
-    def faded(self, value):
-        self.veil = float(value)
-        self.update()
-
-    def fade_done(self):
-        if self.folding:
-            self.folding = False
-            self.box.back(False)
-
-    def place_sheet(self):
-        if getattr(self, "grip", None) is None:
-            return
-        left, wide = self.sheet_box()
-        top = int(self.rim)
-        self.grip.setGeometry(left + wide // 2 - 44, top + 2, 88, 24)
-        self.tools_btn.move(left + 14, top + 8)
-        self.fresh_btn.move(left + wide - 14 - self.fresh_btn.width(), top + 7)
-        body_top = top + self.SHEET_HEAD
-        self.stack.setGeometry(QRect(left + 12, body_top, wide - 24,
-                                     max(80, self.height() - self.SHEET_FOOT - body_top)))
-        self.place_parts()
-
-    def collapse(self):
-        """Свернуть к инструментам: шторка уезжает вниз, папки проступают из размытия."""
-        if not self.sheet or self.folding:
-            return
-        self.folding = True
-        self.slash.hide()
-        self.panel.hide()
-        self.glide.stop()
-        self.glide.setStartValue(float(self.rim))
-        self.glide.setEndValue(float(self.height() + 30))
-        self.glide.start()
-        self.fade.stop()
-        self.fade.setStartValue(float(self.veil))
-        self.fade.setEndValue(0.0)
-        self.fade.start()
-
-    def paint_sheet(self):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        shape = lens.outline(self)
-        p.fillPath(shape, QColor(T["bg"]))
-        p.setClipPath(shape)
-        area = QRectF(self.rect())
-        veil = self.veil
-        if self.picture is not None:   # главный экран отъезжает вглубь и тонет в размытии
-            p.save()
-            scale = 1 - .06 * veil
-            centre = QPointF(area.width() / 2, area.height() * .3)
-            p.translate(centre)
-            p.scale(scale, scale)
-            p.translate(-centre)
-            p.drawPixmap(area, self.picture, QRectF(self.picture.rect()))
-            if self.blur is not None:
-                p.setOpacity(veil)
-                p.drawPixmap(area, self.blur, QRectF(self.blur.rect()))
-            p.restore()
-            p.fillRect(area, lens.tint("bg", .45 * veil))
-        else:
-            lens.backdrop(p, area)
-        left, wide = self.sheet_box()
-        sheet = QRectF(left, self.rim, wide, area.height() - self.rim + 40)
-        p.setPen(Qt.NoPen)
-        for grow, alpha in ((14, 10), (7, 16)):   # мягкая тень над шторкой
-            p.setBrush(QColor(0, 0, 0, int(alpha * veil)))
-            p.drawRoundedRect(sheet.adjusted(-grow / 2, -grow / 2, grow / 2, 0), 32 + grow / 2, 32 + grow / 2)
-        under = QPainterPath()
-        under.addRoundedRect(sheet, 32, 32)
-        p.fillPath(under, lens.tint("bg", .6))
-        lens.slab(p, sheet, 32)
-        p.end()
-
-    def mousePressEvent(self, event):
-        if self.sheet and event.position().y() < self.rim and event.button() == Qt.LeftButton:
-            return self.collapse()   # нажали по размытым инструментам над шторкой
-        super().mousePressEvent(event)
 
     def shutdown(self):
         self.ears.cancel()

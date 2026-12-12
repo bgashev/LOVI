@@ -52,6 +52,7 @@ class Gate(QWidget):
         self.opening = None    # когда началось раскрытие
         self.head, self.last = 0.0, time.monotonic()
         self.over = None
+        self.kick = 0.0        # когда дёрнули капсулу
         rnd = random.Random(7)
         self.dust = [[rnd.random(), rnd.random(), .5 + rnd.random() * 1.1, .012 + rnd.random() * .035,
                       rnd.random() * 7, rnd.random() < .25] for _ in range(90)]
@@ -94,6 +95,9 @@ class Gate(QWidget):
         self.hide()
         self.dock.show()
 
+    def nudge(self):
+        self.kick = time.monotonic()
+
     def eventFilter(self, watched, event):
         if event.type() in (QEvent.Move, QEvent.Resize) and (self.locked or self.opening):
             self.place()
@@ -133,7 +137,9 @@ class Gate(QWidget):
     def capsule(self):
         field = self.field()
         wide = min(WIDE, field.width())
-        return QRectF(field.center().x() - wide / 2, field.top() + max(0.0, (field.height() - HIGH - 24) / 2),
+        t = (time.monotonic() - self.kick) / .45
+        shake = math.sin(t * math.pi * 5) * 10 * (1 - t) if 0 <= t < 1 else 0.0
+        return QRectF(field.center().x() - wide / 2 + shake, field.top() + max(0.0, (field.height() - HIGH - 24) / 2),
                       wide, HIGH)
 
     def link(self):

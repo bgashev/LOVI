@@ -1315,6 +1315,8 @@ class Window(QWidget):
         if chat:
             if not chat.gate.locked:
                 chat.pasted(mime)
+            elif local_files(mime) or pasted_picture(mime):
+                chat.refuse_files()
             return True
         files = local_files(mime) or (pasted_picture(mime) if self.section == TOOLS else [])
         if files and self.section == TOOLS:
@@ -4371,8 +4373,8 @@ class Window(QWidget):
             return
         self.close_peek(back=False)
         chat, carried = self.chat_page(), local_files(data)
-        if chat and chat.gate.locked:
-            return event.ignore()   # без модели чат файлы не принимает
+        if chat and chat.gate.locked and carried:
+            return event.acceptProposedAction()   # примем, чтобы объяснить при отпускании
         if chat and carried:  # в чате LOVI AI свой приём файлов
             event.acceptProposedAction()
             chat.drop_fx.enter(carried, chat.mapFrom(self, event.position().toPoint()))
@@ -4432,6 +4434,9 @@ class Window(QWidget):
             self.phone_page.add(files)
             return event.acceptProposedAction()
         chat = self.chat_page()
+        if chat and files and chat.gate.locked:
+            chat.refuse_files()
+            return event.acceptProposedAction()
         if chat and files:
             stats.track("app.drop")
             before = len(chat.attached)
