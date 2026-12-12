@@ -1,10 +1,11 @@
-"""LOVI PDF, LOVI Word и LOVI Grid: программы PdfCraft, WordCraft и GridCraft от ArtCraft
-(MIT / Apache 2.0).
+"""LOVI PDF, LOVI Word и LOVI Grid (PdfCraft, WordCraft, GridCraft от ArtCraft, MIT / Apache 2.0)
+и LOVI Cut (видеоредактор Concat, AGPL-3.0).
 
 LOVI не переделывает их, а скачивает официальную сборку по кнопке, сверяет отпечаток,
 открывает и управляет командной строкой. Версии и отпечатки закреплены здесь."""
 import hashlib
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,19 @@ APPS = {app["key"]: app for app in (
          ("gridcraft-cli-{v}-macos-universal.zip", 21049868,
           "bc35bdc767ee4e058688d4c96b70946163bfb2ed5aea009af6d9521d2b14f9cd")))}
 
+# Concat: у Windows только установщик .msi (распаковываем без установки), у macOS образ под свой чип.
+# Размеры приблизительные (для полоски), отпечатки точные. Файлы он с запуска не принимает.
+CUT_SITE = "https://github.com/jub0t/Concat/releases/download/v{version}/{asset}"
+APPS["concat"] = {
+    "key": "concat", "name": "LOVI Cut", "hint": "Монтаж: дорожки, титры, эффекты", "version": "0.2.14",
+    "kinds": (), "site": CUT_SITE,
+    "win": ("Concat-{v}-windows-x86_64.msi", 121 << 20,
+            "796dc379ea7baba401d49c49ed2916c11162cad467463b7f9ec044d93f0a5e37"),
+    "mac_arm": ("Concat-{v}-macos-arm64.dmg", 81 << 20,
+                "528de446a27c7933ab1109072c708a9cbcb66bcc93cc6f6a518e2e049ae84948"),
+    "mac_intel": ("Concat-{v}-macos-x86_64.dmg", 109 << 20,
+                  "d7f8751ad238ad785f429d6a7213d39112826fd4358d627bc01b825dc7ca6e80")}
+
 # что во что переводит каждая: программа, откуда, куда
 CONVERTS = (
     ("wordcraft", (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex"),
@@ -70,7 +84,10 @@ def suits(path):
 def assets(key):
     """[(имя файла, размер, отпечаток)] для этой системы."""
     app = APPS[key]
-    wanted = app["mac"] if MAC else (app["win"],)
+    if MAC and "mac_arm" in app:
+        wanted = (app["mac_arm" if platform.machine() == "arm64" else "mac_intel"],)
+    else:
+        wanted = app["mac"] if MAC else (app["win"],)
     return [(name.format(v=app["version"]), size, sha) for name, size, sha in wanted]
 
 
@@ -166,6 +183,17 @@ def _mount(image, folder):
             pass
 
 
+def _msi(package, folder):
+    """Распаковать установщик Windows в папку: без прав администратора и записей в систему."""
+    try:
+        subprocess.run(f'msiexec /a "{package}" /qn TARGETDIR="{folder}"', check=True, timeout=600,
+                       creationflags=FLAGS)
+    except (OSError, subprocess.SubprocessError):
+        raise Failed("установщик не распаковался, попробуй ещё раз") from None
+    for copy in Path(folder).glob("*.msi"):
+        copy.unlink(missing_ok=True)
+
+
 def install(key, progress=lambda share: None, cancelled=lambda: False, opener=None):
     if installed(key):
         return
@@ -179,12 +207,14 @@ def install(key, progress=lambda share: None, cancelled=lambda: False, opener=No
     try:
         for name, expected, sha in assets(key):
             archive = draft / name
-            url = SITE.format(repo=key, version=APPS[key]["version"], asset=name)
+            url = APPS[key].get("site", SITE).format(repo=key, version=APPS[key]["version"], asset=name)
             _fetch(url, archive, expected, sha,
                    lambda done, before=before: progress((before + done) / total), cancelled, opener)
             before += expected
             if name.endswith(".dmg"):
                 _mount(archive, draft)
+            elif name.endswith(".msi"):
+                _msi(archive, draft / "app")
             else:
                 unpack(archive, draft)
             archive.unlink()
@@ -222,11 +252,14 @@ def launch(key, path=None):
         raise Failed("программа не запустилась") from None
 
 
-TOOL = {"viewpdf": "pdfcraft", "wordcraft": "wordcraft", "gridcraft": "gridcraft"}  # ключ инструмента
+TOOL = {"viewpdf": "pdfcraft", "wordcraft": "wordcraft", "gridcraft": "gridcraft",
+        "editor": "concat"}  # ключ инструмента
 
 
 def open_files(key, files):
     """Открыть программу: с файлами (не больше пяти окон за раз) или пустую."""
+    if not APPS[key]["kinds"]:   # эта файлы с запуска не берёт
+        files = []
     for path in list(files)[:5] or [None]:
         launch(key, path)
 

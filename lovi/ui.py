@@ -3749,8 +3749,9 @@ class Window(QWidget):
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
-        self.hue_timer.setInterval(16)
+        self.hue_timer.setInterval(33)
         self.hue_timer.timeout.connect(self.apply_hue)
+        self.hue_slider.sliderReleased.connect(self.apply_hue)
         if not MAC:
             card = prefs.Card("file", "Значки файлов",
                               "«Программа» и «Система» меняются вместе с темой", tone)
@@ -4166,6 +4167,13 @@ class Window(QWidget):
             self.hue_timer.start()
 
     def apply_hue(self):
+        if self.hue_slider.isSliderDown():  # пока тянут, только перерисовываем видимое
+            T.update(accent.palette(self.settings["hue"], not self.dark_now()))
+            for widget in self.findChildren(QWidget):
+                if widget.isVisible():
+                    widget.update()
+            return self.update()
+        self.hue_timer.stop()
         self.set_option("hue", self.settings["hue"])
         self.apply_theme(False)
 

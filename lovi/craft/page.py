@@ -47,6 +47,10 @@ TEXTS = {
                   (("gridcraft", "XLSX и CSV", "открывает XLS, ODS и XLSB"),
                    ("analysis", "500+ функций", "динамические массивы, сводные, диаграммы"),
                    ("convert", "Перевод форматов", "XLSX, CSV, TSV, JSON, HTML"))),
+    "concat": ("Видеоредактор: монтаж по-взрослому",
+               (("editor", "Дорожки и склейки", "обрезка, переходы, скорость, ключевые кадры"),
+                ("notes", "Титры и субтитры", "стили, анимации, авто-субтитры"),
+                ("viewplayer", "Эффекты и звук", "фильтры, хромакей, вырезать фон"))),
 }
 
 
@@ -96,9 +100,10 @@ class CraftPage(FullPage):
         self.main_btn.setText("Отменить" if busy else "Открыть" if ready
                               else f"Скачать · {size / 1048576:.0f} МБ")
         self.main_btn.setEnabled(craft.supported())
-        self.file_btn.setVisible(ready and not busy)
+        takes = bool(craft.APPS[self.app]["kinds"])
+        self.file_btn.setVisible(ready and not busy and takes)
         self.drop_btn.setVisible(ready and not busy)
-        row = [b for b in (self.main_btn, self.file_btn) if b is self.main_btn or ready and not busy]
+        row = [b for b in (self.main_btn, self.file_btn) if b is self.main_btn or ready and not busy and takes]
         for item in row:
             item.adjustSize()
         total = sum(max(b.width(), 220 if b is self.main_btn else 150) for b in row) + 10 * (len(row) - 1)
@@ -155,9 +160,11 @@ class CraftPage(FullPage):
         if not craft.installed(self.app):
             p.setFont(font(10, False))
             p.setPen(QColor(T["mu"]))
-            engine = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft", "gridcraft": "GridCraft"}[self.app]
+            engine = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft", "gridcraft": "GridCraft", "concat": "Concat"}[self.app]
+            owner = "открытый проект · лицензия AGPL-3.0" if self.app == "concat" else "от ArtCraft · лицензия MIT / Apache 2.0"
             p.drawText(QRectF(card.x(), card.bottom() - 40, card.width(), 16), Qt.AlignCenter,
-                       f"Внутри программа {engine} от ArtCraft · лицензия MIT / Apache 2.0")
+                       f"Внутри программа {engine} {owner}" if self.app != "concat"
+                       else f"Внутри {engine} (бета) · {owner}")
 
     # --- действия ---
     def refresh(self):
@@ -246,6 +253,15 @@ class CraftPage(FullPage):
 
     def loaded(self):
         return self.work.running
+
+
+class CutPage(CraftPage):
+    key, app, title = "editor", "concat", "LOVI Cut"
+
+    def add(self, paths):
+        if paths:
+            self.note = "Файлы добавь уже в окне монтажа: кнопка Import"
+            self.update()
 
 
 class PdfPage(CraftPage):

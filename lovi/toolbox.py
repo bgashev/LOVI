@@ -42,7 +42,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "Видеоредактор", "Монтаж", "tool.editor"),
+         ("editor", "LOVI Cut", "Монтаж видео", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
@@ -84,7 +84,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
          "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
-         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры",
+         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut concat",
          "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
          "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
          "dictate": "диктовка голос печатать текст микрофон речь распознавание надиктовать горячая клавиша",
@@ -3255,7 +3255,8 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "viewpdf": ("craft.page", "PdfPage"), "wordcraft": ("craft.page", "WordPage"),
-        "gridcraft": ("craft.page", "GridPage")}
+        "gridcraft": ("craft.page", "GridPage"),
+        "editor": ("craft.page", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
 
@@ -3543,7 +3544,7 @@ class Toolbox(QWidget):
         self.search.clear()
         if key in PDF_OLD and craft.supported():
             key = "viewpdf"
-        if key in craft.TOOL and (craft.supported() or key != "viewpdf"):
+        if key in craft.TOOL and (craft.supported() or key not in ("viewpdf", "editor")):
             files = [p for p in self.waiting if suits(key, p)]
             if files and craft.installed(craft.TOOL[key]):   # файл уже в руках — сразу в программу
                 self.back(False)
@@ -3563,7 +3564,7 @@ class Toolbox(QWidget):
             return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
-        if key == "editor":  # тоже отдельное окно, брошенные файлы уходят в материалы
+        if key == "editor" and not craft.supported():  # старый редактор остаётся запасным, брошенные файлы уходят в материалы
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)

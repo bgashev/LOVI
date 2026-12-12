@@ -3776,7 +3776,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
         if key == "editor":
-            return host.open_editor(files)
+            from .. import craft
+            if not craft.supported():
+                return host.open_editor(files)
+            if craft.installed("concat"):
+                return craft.open_files("concat", [])
         if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
             from .. import craft
             if craft.supported():
