@@ -1493,12 +1493,16 @@ class Cutout(Studio):
 
     # --- геометрия ---
     def column(self):
-        return QRect(self.width() - SIDE - self.WIDE, TOP + 60, self.WIDE,
-                     self.height() - BOTTOM - TOP - 60)
+        """Внутри общей плашки справа: отступ 14 со всех сторон."""
+        return QRect(self.width() - SIDE - 14 - self.WIDE, TOP + 60 + 14, self.WIDE,
+                     self.height() - BOTTOM - TOP - 60 - 28)
+
+    def panel(self):
+        return self.column().adjusted(-14, -14, 14, 14)
 
     def photo_area(self):
-        side = self.column()
-        return QRect(SIDE, side.y(), side.x() - 14 - SIDE, side.height())
+        panel = self.panel()
+        return QRect(SIDE, panel.y(), panel.x() - 14 - SIDE, panel.height())
 
     def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Фото»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
@@ -1528,7 +1532,8 @@ class Cutout(Studio):
         self.canvas.raise_()
         low = side.bottom() + 1 - 52
         self.go_btn.setGeometry(side.x(), low, self.WIDE, 52)
-        self.where.setGeometry(side.x(), low - 10 - 44, self.WIDE, 44)
+        self.where.setGeometry(side.x(), low, 76, 52)
+        self.go_btn.setGeometry(side.x() + 76 + 8, low, self.WIDE - 76 - 8, 52)
         self.fill_layers()
         self.place_layers()
         self.place_glass()
@@ -1565,10 +1570,11 @@ class Cutout(Studio):
 
     def place_layers(self):
         side = self.column()
-        y = side.y() + 17 + 10 - Layer.RING
+        y = side.y() - Layer.RING
         for layer in (self.obj, self.bg):
             layer.setGeometry(side.x() - Layer.RING, y, self.WIDE + 2 * Layer.RING, layer.outer())
             y += layer.outer() - 2 * Layer.RING + 10
+        self.backs.setVisible(self.bg.turn > .02)   # закрытая карточка «Фон» не должна выглядывать плитками
         if self.palette_.isVisible():
             self.palette_.move(side.x() - self.palette_.width() - 10, self.bg.y() + Layer.RING)
             self.palette_.raise_()
@@ -1587,10 +1593,8 @@ class Cutout(Studio):
     def paintEvent(self, event):
         super().paintEvent(event)
         p = painter(self)
-        side = self.column()
-        p.setFont(font(11, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(side.x() + 4, side.y() + 2, 200, 15), Qt.AlignLeft | Qt.AlignVCenter, "СЛОИ")
+        from .voiceparts import flat
+        flat(p, QRectF(self.panel()).adjusted(.5, .5, -.5, -.5), 30)   # одна плашка справа, как в «Увеличить»
 
     def hint(self):
         if self.thinking:

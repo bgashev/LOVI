@@ -16,7 +16,7 @@ from .glide import Glide
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolparts import Compare, Swatches, blend, painter
-from .voiceparts import Empty, Segments, badge, fill, pick
+from .voiceparts import Empty, Segments, badge, cool, fill, pick
 from .widgets import T, animate
 
 ICONS = {
@@ -918,8 +918,8 @@ class Layer(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         box = self.box()
-        p.setPen(pick(1.5, self.turn) if self.turn > .02 else QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
+        p.setPen(pick(1.2, self.turn) if self.turn > .02 else Qt.NoPen)
+        p.setBrush(cool())   # подложка на плашке справа: холодный серый, внутри светлее
         p.drawRoundedRect(box.adjusted(.75, .75, -.75, -.75), 23.5, 23.5)
         thumb = QRectF(box.left() + 11, box.top() + 11, 52, 39)
         shape = QPainterPath()
@@ -1220,7 +1220,7 @@ class Where(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
         self.key = "near"
-        self.setFixedHeight(44)
+        self.setFixedHeight(52)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setFocusPolicy(Qt.TabFocus)
@@ -1228,6 +1228,7 @@ class Where(QAbstractButton):
     def show_key(self, key):
         self.key = key
         self.setAccessibleName("Куда сохранить: " + self.WORDS[key])
+        self.setToolTip("Куда сохранить: " + self.WORDS[key])
         self.update()
 
     def paintEvent(self, _):
@@ -1235,13 +1236,11 @@ class Where(QAbstractButton):
         if not self.isEnabled():
             p.setOpacity(.42)
         p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
-        p.setBrush(QColor(T["soft"]) if self.underMouse() and self.isEnabled() else fill())
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 21.5, 21.5)
-        icon(p, "folder", QRectF(12, 13.5, 17, 17), T["mu"])
-        p.setFont(face(13, 400))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(37, 0, self.width() - 70, 44), Qt.AlignLeft | Qt.AlignVCenter, self.WORDS[self.key])
-        icon(p, "chev", QRectF(self.width() - 14 - 16, 14, 16, 16), T["mu"])
+        p.setBrush(QColor(T["soft"]) if self.underMouse() and self.isEnabled() else cool())
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.height() / 2 - .5,
+                          self.height() / 2 - .5)
+        icon(p, "folder", QRectF(self.width() / 2 - 19, self.height() / 2 - 9, 18, 18), T["fg"])
+        icon(p, "chev", QRectF(self.width() / 2 + 3, self.height() / 2 - 8, 16, 16), T["mu"])
 
 
 class Go(ActButton):
