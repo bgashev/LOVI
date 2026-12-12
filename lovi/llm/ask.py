@@ -1,4 +1,6 @@
-"""Плашка выбора в разговоре: загрузка, стили QR-кода и настройки любого инструмента."""
+"""Плашка выбора в разговоре по эталону «Линза», вариант «Плитки»: загрузка, стили QR-кода
+и настройки любого инструмента. У каждого варианта своя плитка с пояснением (вес, «для печати»),
+выбранная обведена тонким контуром вполсилы цвета программы."""
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -6,16 +8,57 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen, QPolygonF)
 from PySide6.QtWidgets import QWidget
 
-from .. import engine
+from .. import engine, voiceparts
 from ..parts import font
 from ..accent import shades
-from ..widgets import T, groove, thumb
-from . import qrstyle
+from ..widgets import T
+from . import glasscard, lens, qrstyle
 
-WIDE, SHADOW = 430, 18
+WIDE, SHADOW = glasscard.WIDE, 18
 LINE, SHOWN = 30, 6  # строка списка роликов и сколько видно разом
+PAD, HEAD, LABEL, TILE, GAP, FOOT = 16, 72, 20, 46, 6, 52
 LIST_QUALITY = (("best", "Максимум"), ("1080", "1080p"), ("720", "720p"), ("mp3", "MP3"))
 FORMATS = (("mp4", "MP4"), ("mkv", "MKV"), ("mp3", "MP3"), ("wav", "WAV"))
+# пояснения под плитками: (ключ строки, ключ варианта) → пара слов
+HINTS = {
+    ("format", "mp4"): "смотреть везде", ("format", "mkv"): "без перепаковки",
+    ("format", "mp3"): "только звук", ("format", "wav"): "звук без сжатия",
+    ("format", "m4a"): "для iPhone", ("format", "svg"): "для макета", ("format", "pdf"): "для печати",
+    ("format", "both"): "SVG и PDF",
+    ("sub_format", "srt"): "для плееров", ("sub_format", "txt"): "просто читать",
+    ("sub_format", "vtt"): "для сайта",
+    ("strength", "light"): "почти без потерь", ("strength", "medium"): "баланс",
+    ("strength", "strong"): "мельче, но мыльнее",
+    ("target_mb", ""): "как выйдет", ("target_mb", "8"): "для чата", ("target_mb", "25"): "для почты",
+    ("keep", "minus"): "без голоса", ("keep", "voice"): "только голос", ("keep", "both"): "два файла",
+    ("bitrate", "320"): "лучше всего", ("bitrate", "128"): "меньше файл",
+    ("speed", ""): "как есть", ("volume", ""): "как есть",
+    ("mode", ""): "по листу", ("mode", "half"): "разворот на два", ("mode", "first"): "обложку отдельно",
+    ("page", ""): "размер фото", ("margin", "none"): "в край",
+    ("factor", "2"): "быстро", ("factor", "4"): "чётче", ("factor", "8"): "долго",
+    ("sound", "system"): "что играет", ("sound", "mic"): "твой голос",
+}
+
+
+def columns(count):
+    """Сколько плиток в ряд: до четырёх в одну строку, больше — сеткой."""
+    return count if count <= 4 else 3 if count in (5, 6, 9) else 4
+
+
+def tiles(left, top, count, wide=WIDE - 2 * PAD, high=TILE):
+    """Прямоугольники плиток и высота, которую они заняли."""
+    if not count:
+        return [], 0
+    cols = columns(count)
+    one = (wide - GAP * (cols - 1)) / cols
+    rects = [QRectF(left + (i % cols) * (one + GAP), top + (i // cols) * (high + GAP), one, high)
+             for i in range(count)]
+    lines = (count + cols - 1) // cols
+    return rects, lines * high + (lines - 1) * GAP
+
+
+def inner():
+    return QColor(255, 255, 255, 14 if QColor(T["bg"]).lightness() < 128 else 165)
 
 
 def ease(x):
@@ -43,6 +86,7 @@ class Card(QWidget):
         self.hover = None
         self.choices = []    # [(ключ качества, надпись, вес)]
         self.form = made.get("form") or {}
+        self.tool = made.get("tool", "")
         for number, line in enumerate(self.form.get("rows", [])):
             self.picks[f"row{number}"] = set(line["pick"]) if line["many"] else line["pick"]
         self.setMouseTracking(True)
@@ -62,10 +106,13 @@ class Card(QWidget):
         self.clock.timeout.connect(self.step)
 
     def resize_card(self):
-        self.tall = 268 if self.kind == "qr" else \
-            124 + 46 * len(self.form["rows"]) if self.kind == "form" else \
-            166 + LINE * min(SHOWN, len(self.items)) if self.kind == "list" else 214
+        self.tall = 0
+        rows, bottom = self.layout(0)
+        self.tall = bottom + (FOOT if self.has_foot() else 4)
         self.setFixedSize(WIDE + SHADOW * 2, self.tall + SHADOW * 2)
+
+    def has_foot(self):
+        return self.kind != "form" or bool(self.form.get("button"))
 
     # --- данные ----------------------------------------------------------------------
     def describe(self, info):
@@ -83,6 +130,7 @@ class Card(QWidget):
         names = [label for _, label, _ in self.choices]
         self.picks["quality"] = names.index("1080p") if "1080p" in names else 0
         self.thumbs.pop("quality", None)
+        self.resize_card()
         self.wake()
 
     def subtitles(self, info):
@@ -107,6 +155,7 @@ class Card(QWidget):
 
     def fail(self, problem):
         self.problem = problem or "Не смог разобрать ссылку"
+        self.resize_card()
         self.wake()
 
     def result(self):
@@ -186,47 +235,85 @@ class Card(QWidget):
     def box(self):
         return QRectF(SHADOW, SHADOW - 4, WIDE, self.tall)
 
+    def options(self, number, line):
+        """Надпись плитки и пояснение: из «Подробно · все ноты» или из подсказок выше."""
+        found = []
+        for key, label in line["options"]:
+            name, _, hint = str(label).partition(" · ")
+            found.append((name, hint or HINTS.get((line["key"], str(key)), "")))
+        return found
+
+    def rows(self):
+        """[(группа, подпись, [(надпись, пояснение)], тусклая, несколько)] сверху вниз."""
+        if self.kind == "form":
+            return [(f"row{n}", line["label"], self.options(n, line), False, line["many"])
+                    for n, line in enumerate(self.form.get("rows", []))]
+        if self.kind == "list":
+            return [("quality", "Качество", [(label, HINTS.get(("list", key), ""))
+                                             for key, label in LIST_QUALITY], False, False)] \
+                if self.items else []
+        if self.kind == "subs":
+            return []
+        if self.kind == "download":
+            if self.problem:
+                return []
+            audio = self.picks["format"] > 1
+            quality = [(label, weight(size)) for _, label, size in self.choices] or \
+                [("…", "") for _ in range(4)]
+            return [("quality", "Качество · для звука не нужно" if audio else "Качество", quality,
+                     audio or not self.choices, False),
+                    ("format", "Формат", [(label, HINTS.get(("format", key), ""))
+                                          for key, label in FORMATS], not self.info, False)]
+        return []
+
+    def layout(self, top):
+        """Ряды плиток с их прямоугольниками и где кончилось содержимое."""
+        x, y = SHADOW + PAD, top + HEAD
+        if self.kind == "list" and self.items:
+            y += LINE * min(SHOWN, len(self.items)) + 10 + 10
+        if self.kind == "qr":
+            one = (WIDE - 2 * PAD - 2 * 8) / 3
+            y += (one + 42 if not self.problem else 30) + 10
+        placed = []
+        for group, label, options, dim, many in self.rows():
+            if label:
+                y += LABEL
+            hinted = any(hint for _, hint in options)
+            rects, high = tiles(x, y, len(options), high=TILE if hinted else 36)
+            placed.append((group, label, options, rects, dim, many))
+            y += high + 10
+        return placed, y - 4
+
     def groups(self):
         """{группа: [прямоугольники вариантов]}."""
         box = self.box()
-        if self.kind == "qr":
-            if self.problem:
-                return {}
-            wide = (WIDE - 28 - 16) / 3
-            return {"style": [QRectF(box.left() + 14 + i * (wide + 8), box.top() + 14, wide, 188)
-                              for i in range(3)]}
-        found = {}
-        if self.kind == "list":
-            if self.items:
-                area = QRectF(box.left() + 92, self.button().top() - 48, WIDE - 106, 36)
-                wide = (area.width() - 6) / len(LIST_QUALITY)
-                found["quality"] = [QRectF(area.left() + 3 + i * wide, area.top() + 3, wide, 30)
-                                    for i in range(len(LIST_QUALITY))]
-                found["video"] = [QRectF(box.left() + 14, box.top() + 56 + LINE * i, WIDE - 28, LINE)
-                                  for i in range(min(SHOWN, len(self.items)))]
-                found["all"] = [QRectF(box.right() - 104, box.top() + 16, 90, 30)]
-            return found
-        if self.kind == "form":
-            for number, line in enumerate(self.form["rows"]):
-                area = QRectF(box.left() + 92, box.top() + 66 + 46 * number, WIDE - 106, 36)
-                wide = (area.width() - 6) / len(line["options"])
-                found[f"row{number}"] = [QRectF(area.left() + 3 + i * wide, area.top() + 3, wide, 30)
-                                         for i in range(len(line["options"]))]
-            return found
-        for group, count, top in (("quality", len(self.choices), 66), ("format", len(FORMATS), 112)):
-            if group == "quality" and (not count or self.picks["format"] > 1):
-                continue
-            if group == "format" and not self.info:
-                continue
-            area = QRectF(box.left() + 92, box.top() + top, WIDE - 106, 36)
-            wide = (area.width() - 6) / count
-            found[group] = [QRectF(area.left() + 3 + i * wide, area.top() + 3, wide, 30)
-                            for i in range(count)]
+        found = {group: rects for group, _, _, rects, dim, _ in self.layout(box.top())[0] if not dim}
+        if self.kind == "qr" and not self.problem:
+            one = (WIDE - 2 * PAD - 2 * 8) / 3
+            found["style"] = [QRectF(box.left() + PAD + i * (one + 8), box.top() + HEAD, one, one + 42)
+                              for i in range(3)]
+        if self.kind == "list" and self.items:
+            found["video"] = [QRectF(box.left() + PAD + 4, box.top() + HEAD + 5 + LINE * i,
+                                     WIDE - 2 * PAD - 8, LINE)
+                              for i in range(min(SHOWN, len(self.items)))]
+            found["all"] = [QRectF(box.right() - PAD - 100, box.top() + PAD + 6, 100, 30)]
         return found
+
+    def label(self):
+        if self.kind == "list":
+            count = sum(i["n"] not in self.off for i in self.items)
+            return "Скачать всё" if self.problem else f"Скачать {count}"
+        if self.kind == "form":
+            return self.form.get("button", "")
+        if self.kind == "qr":
+            return "Сделать"
+        return "Скачать как есть" if self.problem else "Скачать"
 
     def button(self):
         box = self.box()
-        return QRectF(box.right() - 14 - 124, box.bottom() - 14 - 40, 124, 40)
+        icon = self.kind in ("download", "list", "subs")
+        wide = QFontMetricsF(font(13, True)).horizontalAdvance(self.label()) + (52 if icon else 34)
+        return QRectF(box.right() - PAD - wide, box.bottom() - PAD - 36, wide, 36)
 
     def ready(self):
         if self.kind == "qr":
@@ -344,201 +431,235 @@ class Card(QWidget):
         box = self.box()
         shown = QRectF(box.left(), box.top(), box.width(), 60 + (box.height() - 60) * grow)
         p.setOpacity(min(1.0, grow * 2) * self.fading)
-        p.setPen(Qt.NoPen)
-        for k in range(14, 0, -2):  # мягкая тень внутри своего поля: нигде не обрезается
-            p.setBrush(QColor(29, 27, 24, 3))
-            p.drawRoundedRect(shown.adjusted(-k, -k + 7, k, k + 5), 26 + k, 26 + k)
-        p.setBrush(QColor(T["card"]))
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.drawRoundedRect(shown.adjusted(.5, .5, -.5, -.5), 26, 26)
+        glasscard.frame(p, shown.adjusted(.5, .5, -.5, -.5), 26)
         clip = QPainterPath()
         clip.addRoundedRect(shown, 26, 26)
         p.setClipPath(clip)
-        {"qr": self.paint_qr, "form": self.paint_form, "list": self.paint_list,
-         "subs": self.paint_download}.get(self.kind, self.paint_download)(p, box)
+        self.paint_head(p, box)
+        if self.kind == "list":
+            self.paint_list(p, box)
+        elif self.kind == "qr":
+            self.paint_qr(p, box)
+        for order, (group, label, options, rects, dim, many) in enumerate(self.layout(box.top())[0]):
+            if self.row(p, 2 + order):
+                self.paint_tiles(p, group, label, options, rects, dim, many)
+        if self.has_foot() and self.row(p, 3 + len(self.rows())):
+            self.paint_foot(p, box)
         p.end()
 
-    def paint_segment(self, p, group, rects, labels):
-        area = QRectF(rects[0].left() - 3, rects[0].top() - 3,
-                      rects[-1].right() - rects[0].left() + 6, 36)
-        groove(p, area, 14)
-        place = self.thumbs.setdefault(group, (float(self.picks[group]),) * 2)[0]
-        thumb(p, rects[0].translated(place * rects[0].width(), 0), 11)
-        for i, (rect, label) in enumerate(zip(rects, labels)):
-            lit = i == self.picks[group] or self.hover == (group, i)
-            self.write(p, rect, label, 13, T["fg"] if lit else T["mu"], True, Qt.AlignHCenter)
-
-    def paint_button(self, p, label, icon=""):
-        rect = self.button()
-        if self.hover == ("go", 0):
-            rect = rect.translated(0, -2)
-            p.setPen(Qt.NoPen)
-            glow = QColor(T["ac"])
-            glow.setAlpha(55)
-            p.setBrush(glow)
-            p.drawRoundedRect(rect.translated(0, 7).adjusted(6, 0, -6, 0), 15, 15)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRoundedRect(rect, 15, 15)
-        if not icon:
-            return self.write(p, rect, label, 13, T["on"], True, Qt.AlignHCenter)
-        shift = 10   # слово чуть левее, а значок нарисован справа от него
-        self.write(p, rect.translated(-shift, 0), label, 13, T["on"], True, Qt.AlignHCenter)
-        face = font(13, True)
-        wide = QFontMetricsF(face).horizontalAdvance(label)
-        from . import lens
-        lens.draw(p, icon, QPointF(rect.center().x() - shift + wide / 2 + 14, rect.center().y() + 1),
-                  16, T["on"], 2.4)
-
-    def paint_chips(self, p, group, rects, labels):
-        for i, (rect, label) in enumerate(zip(rects, labels)):
-            on = i in self.picks[group]
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"] if on else T["soft"]))
-            p.drawRoundedRect(rect.adjusted(2, 0, -2, 0), 11, 11)
-            self.write(p, rect, label, 11, T["on"] if on else
-                       T["fg"] if self.hover == (group, i) else T["mu"], True, Qt.AlignHCenter)
-
-    def paint_form(self, p, box):
-        x, y = box.left() + 14, box.top() + 14
-        if self.row(p, 0):
-            self.write(p, QRectF(x + 2, y, WIDE - 32, 20), self.form["title"], 15, T["fg"])
-            self.write(p, QRectF(x + 2, y + 21, WIDE - 32, 18), self.form["sub"], 12, T["mu"], False)
-        groups = self.groups()
-        for number, line in enumerate(self.form["rows"]):
-            if not self.row(p, 1 + number):
-                continue
-            group = f"row{number}"
-            self.write(p, QRectF(x, box.top() + 66 + 46 * number, 76, 36), line["label"], 12,
-                       T["mu"], False)
-            labels = [label for _, label in line["options"]]
-            (self.paint_chips if line["many"] else self.paint_segment)(p, group, groups[group], labels)
-        if self.row(p, 1 + len(self.form["rows"])):
-            self.write(p, QRectF(x, self.button().top(), WIDE - 160, 40),
-                       self.form.get("note", ""), 11, T["mu"], False)
-            if self.ready():
-                self.paint_button(p, self.form["button"])
-            else:
-                self.write(p, self.button(), "Отметь нужное", 12, T["mu"], False, Qt.AlignHCenter)
-
-    def paint_list(self, p, box):
-        x, y = box.left() + 14, box.top() + 14
-        count = sum(i["n"] not in self.off for i in self.items)
-        if self.row(p, 0):
-            title = str((self.info or {}).get("title") or self.args.get("url", ""))
-            under = self.problem or (f"отмечено {count} из {len(self.items)}" if self.items else
-                                     "смотрю список" + "." * (int(time.monotonic() * 3) % 4))
-            self.write(p, QRectF(x + 2, y, WIDE - 134, 20), title, 15, T["fg"])
-            self.write(p, QRectF(x + 2, y + 21, WIDE - 134, 18), under, 12,
-                       T["bad"] if self.problem else T["mu"], False)
-            if self.items:
-                self.write(p, self.groups()["all"][0], "Отметить все" if self.off else "Снять все",
-                           12, T["ac"], True, Qt.AlignRight)
-        groups = self.groups()
-        for i, rect in enumerate(groups.get("video", [])):
-            if not self.row(p, 1):
-                continue
-            item = self.items[self.first + i]
-            on = item["n"] not in self.off
-            mark = QRectF(rect.left() + 2, rect.center().y() - 9, 18, 18)
-            p.setPen(Qt.NoPen if on else QPen(QColor(T["line"]), 1.5))
-            p.setBrush(QColor(T["ac"] if on else T["soft"]))
-            p.drawRoundedRect(mark, 6, 6)
-            if on:
-                p.setPen(QPen(QColor(T["on"]), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                c = mark.center()
-                p.drawPolyline(QPolygonF([c + QPointF(-4, 0), c + QPointF(-1, 3), c + QPointF(4, -3)]))
-            seconds = int(item.get("duration") or 0)
-            self.write(p, QRectF(rect.left() + 28, rect.top(), WIDE - 112, LINE),
-                       f"{item['n']}. {item['title']}", 13, T["fg"] if on else T["mu"], False)
-            if seconds:
-                self.write(p, QRectF(rect.right() - 54, rect.top(), 50, LINE),
-                           f"{seconds // 60}:{seconds % 60:02d}", 11, T["mu"], False, Qt.AlignRight)
-        if "quality" in groups and self.row(p, 2):
-            self.write(p, QRectF(x, self.button().top() - 48, 74, 36), "Качество", 12, T["mu"], False)
-            self.paint_segment(p, "quality", groups["quality"], [n for _, n in LIST_QUALITY])
-        if self.row(p, 3):
-            if len(self.items) > SHOWN:
-                self.write(p, QRectF(x, self.button().top(), 220, 40), "колесо листает список",
-                           11, T["mu"], False)
-            if self.ready() and (self.items or self.problem):
-                self.paint_button(p, "Скачать всё" if self.problem else f"Скачать {count}", "down")
-
-    def paint_download(self, p, box):
-        x, y = box.left() + 14, box.top() + 14
+    # шапка: иллюстрация инструмента, что выбираем и чем кончится
+    def heading(self):
+        """(заголовок, строка под ним, красная ли она)."""
+        dots = "." * (int(time.monotonic() * 3) % 4)
+        if self.kind == "form":
+            return self.form.get("title", ""), self.form.get("sub", ""), False
+        if self.kind == "qr":
+            items = self.args.get("items") or []
+            return "QR-код", self.problem or (f"{len(items)} кодов, один стиль" if items else
+                                              str(self.args.get("text", "")).replace("\n", " ")), \
+                bool(self.problem)
         url = str(self.args.get("url", ""))
+        title = str((self.info or {}).get("title") or url)
+        if self.problem:
+            return title, self.problem, True
+        if self.kind == "list":
+            count = sum(i["n"] not in self.off for i in self.items)
+            return title, (f"отмечено {count} из {len(self.items)}" if self.items else
+                           "смотрю список" + dots), False
         site = engine.platform_of(url) or "Ссылка"
-        if self.row(p, 0):
-            thumb = QRectF(x, y, 64, 40)
-            tone = QLinearGradient(thumb.topLeft(), thumb.bottomRight())
+        if not self.info:
+            return title, site + " · смотрю, что по ссылке" + dots, False
+        seconds = int(self.info.get("duration") or 0)
+        under = site + (f" · {seconds // 60}:{seconds % 60:02d}" if seconds else "")
+        cut = self.args.get("cut")
+        if cut:
+            under += f" · кусок {cut[0] // 60}:{cut[0] % 60:02d}–{cut[1] // 60}:{cut[1] % 60:02d}"
+        return title, under, False
+
+    def paint_head(self, p, box):
+        if not self.row(p, 0):
+            return
+        x, y = box.left() + PAD, box.top() + PAD
+        if self.kind in ("download", "subs"):  # обложка ролика в цветах программы
+            art = QRectF(x, y, 58, 40)
+            tone = QLinearGradient(art.topLeft(), art.bottomRight())
             main, soft, deep = shades()
             for at, name in ((0, soft), (.55, main), (1, deep)):
                 tone.setColorAt(at, QColor(name))
             p.setPen(Qt.NoPen)
             p.setBrush(tone)
-            p.drawRoundedRect(thumb, 11, 11)
+            p.drawRoundedRect(art, 12, 12)
             p.setBrush(QColor("#ffffff"))
-            c = thumb.center()
+            c = art.center()
             p.drawPolygon(QPolygonF([c + QPointF(-4, -7), c + QPointF(8, 0), c + QPointF(-4, 7)]))
-            title = str((self.info or {}).get("title") or url)
-            seconds = int((self.info or {}).get("duration") or 0)
-            under = site + (f" · {seconds // 60}:{seconds % 60:02d}" if seconds else "")
-            cut = self.args.get("cut")
-            if cut:
-                under += f" · кусок {cut[0] // 60}:{cut[0] % 60:02d}–{cut[1] // 60}:{cut[1] % 60:02d}"
-            if self.problem:
-                under = self.problem
-            elif not self.info:
-                under = site + " · смотрю, что по ссылке" + "." * (int(time.monotonic() * 3) % 4)
-            self.write(p, QRectF(x + 76, y + 1, WIDE - 104, 20), title, 15, T["fg"])
-            self.write(p, QRectF(x + 76, y + 21, WIDE - 104, 18), under, 12,
-                       T["bad"] if self.problem else T["mu"], False)
-        groups = self.groups()
-        if self.row(p, 1):
-            if "quality" in groups:
-                self.write(p, QRectF(x, box.top() + 66, 74, 36), "Качество", 12, T["mu"], False)
-                self.paint_segment(p, "quality", groups["quality"],
-                                   [label for _, label, _ in self.choices])
-            elif self.info:
-                self.write(p, QRectF(x, box.top() + 66, 300, 36), "Только звук, без картинки",
-                           12, T["mu"], False)
-        if "format" in groups and self.row(p, 2):
-            self.write(p, QRectF(x, box.top() + 112, 74, 36), "Формат", 12, T["mu"], False)
-            self.paint_segment(p, "format", groups["format"], [label for _, label in FORMATS])
-        if self.ready() and self.row(p, 3):
-            self.write(p, QRectF(x, self.button().top(), 200, 40), self.size_text(), 14, T["fg"])
-            self.paint_button(p, "Скачать как есть" if self.problem else "Скачать", "down")
+            text = x + 70
+        else:
+            glyph, tone = self.badge()
+            p.drawImage(QRectF(x - 4, y - 4, 48, 48), voiceparts.badge(glyph, tone))
+            text = x + 52
+        title, under, bad = self.heading()
+        right = box.right() - PAD - (108 if self.kind == "list" and self.items else 0)
+        self.write(p, QRectF(text, y + 1, right - text, 20), title, 15, T["fg"])
+        self.write(p, QRectF(text, y + 21, right - text, 18), under, 12,
+                   T["bad"] if bad else T["mu"], False)
+        if self.kind == "list" and self.items:
+            hit = self.groups()["all"][0]
+            self.write(p, hit, "Отметить все" if self.off else "Снять все", 12,
+                       T["fg"] if self.hover == ("all", 0) else T["ac"], True, Qt.AlignRight)
+
+    def badge(self):
+        """(значок, цвет шара) из того же набора, что у шагов «Нити»."""
+        from . import chain  # chain тянет plaque, а тот — эту плашку
+        key = {"qr": "make_qr", "list": "download", "download": "download",
+               "subs": "download"}.get(self.kind, self.tool)
+        _, glyph, tone = chain.look(key) if key else ("", "star", None)
+        return glyph, tone
+
+    # плитки
+    def is_on(self, group, index):
+        pick = self.picks.get(group)
+        return index in pick if isinstance(pick, set) else index == pick
+
+    def paint_tile(self, p, rect, on, hover, radius=14):
+        p.setPen(Qt.NoPen)
+        p.setBrush(inner())
+        p.drawRoundedRect(rect, radius, radius)
+        line = QColor(T["ac"] if on else T["fg"] if hover else T["line"])
+        if on:
+            wash = QColor(T["ac"])
+            wash.setAlpha(18)
+            p.setBrush(wash)
+            p.drawRoundedRect(rect, radius, radius)
+            line.setAlpha(128)
+        elif hover:
+            line.setAlpha(70)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(line, 1.5 if on else 1))
+        p.drawRoundedRect(rect.adjusted(.75, .75, -.75, -.75), radius - .75, radius - .75)
+        if on:  # точка выбора в углу
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(QPointF(rect.right() - 10, rect.top() + 10), 3, 3)
+
+    def paint_tiles(self, p, group, label, options, rects, dim, many):
+        if label:
+            top = rects[0].top() - LABEL
+            self.write(p, QRectF(rects[0].left() + 2, top, WIDE - 2 * PAD, LABEL - 4),
+                       label + (" · можно несколько" if many else ""), 12, T["mu"])
+        keep = p.opacity()
+        if dim:
+            p.setOpacity(keep * .4)
+        for i, (rect, (name, hint)) in enumerate(zip(rects, options)):
+            on = not dim and self.is_on(group, i)
+            hover = not dim and self.hover == (group, i)
+            self.paint_tile(p, rect, on, hover)
+            words = rect.adjusted(10, 0, -16 if on else -10, 0)
+            if rect.height() >= TILE:
+                self.write(p, QRectF(words.left(), rect.top() + 6, words.width(), 18), name, 13,
+                           T["fg"])
+                self.write(p, QRectF(words.left(), rect.top() + 23, words.width(), 16), hint, 11,
+                           T["mu"], False)
+            else:
+                self.write(p, words, name, 13, T["fg"])
+        p.setOpacity(keep)
+
+    def paint_list(self, p, box):
+        if not self.row(p, 1) or not self.items:
+            return
+        shown = min(SHOWN, len(self.items))
+        well = QRectF(box.left() + PAD, box.top() + HEAD, WIDE - 2 * PAD, LINE * shown + 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(inner())
+        p.drawRoundedRect(well, 14, 14)
+        for i, rect in enumerate(self.groups().get("video", [])):
+            item = self.items[self.first + i]
+            on = item["n"] not in self.off
+            mark = QRectF(rect.left() + 6, rect.center().y() - 8, 16, 16)
+            if on:
+                wash = QColor(T["ac"])
+                wash.setAlpha(28)
+                p.setBrush(wash)
+                edge = QColor(T["ac"])
+                edge.setAlpha(140)
+                p.setPen(QPen(edge, 1.5))
+            else:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(T["fg"] if self.hover == ("video", i) else T["line"]), 1))
+            p.drawRoundedRect(mark, 5, 5)
+            if on:
+                p.setPen(QPen(QColor(T["ac"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                c = mark.center()
+                p.drawPolyline(QPolygonF([c + QPointF(-3.5, 0), c + QPointF(-1, 2.5),
+                                          c + QPointF(3.5, -2.5)]))
+            seconds = int(item.get("duration") or 0)
+            self.write(p, QRectF(rect.left() + 32, rect.top(), rect.width() - 92, LINE),
+                       f"{item['n']}. {item['title']}", 13, T["fg"] if on else T["mu"], False)
+            if seconds:
+                self.write(p, QRectF(rect.right() - 58, rect.top(), 50, LINE),
+                           f"{seconds // 60}:{seconds % 60:02d}", 11, T["mu"], False, Qt.AlignRight)
 
     def paint_qr(self, p, box):
-        if self.problem:
-            self.row(p, 0)
-            self.write(p, box.adjusted(18, 0, -18, 0), self.problem, 13, T["bad"])
+        if self.problem or not self.row(p, 1):
             return
-        rects = self.groups()["style"]
-        place = self.thumbs.setdefault("style", (float(self.picks["style"]),) * 2)[0]
-        for i, (rect, (_, name, note)) in enumerate(zip(rects, qrstyle.STYLES)):
-            if not self.row(p, i):
-                continue
-            side = rect.width() - 12
-            picture = QRectF(rect.left() + 6, rect.top() + 6, side, side)
+        for i, (rect, (_, name, note)) in enumerate(zip(self.groups()["style"], qrstyle.STYLES)):
+            on, hover = i == self.picks["style"], self.hover == ("style", i)
+            self.paint_tile(p, rect, on, hover, 16)
+            side = rect.width() - 16
+            picture = QRectF(rect.left() + 8, rect.top() + 8, side, side)
             path = QPainterPath()
-            path.addRoundedRect(picture, 12, 12)
+            path.addRoundedRect(picture, 10, 10)
             p.save()
             p.setClipPath(path, Qt.IntersectClip)
             p.drawImage(picture, self.codes[i], QRectF(QImage.rect(self.codes[i])))
             p.restore()
-            self.write(p, QRectF(rect.left(), picture.bottom() + 7, rect.width(), 18), name, 13,
+            self.write(p, QRectF(rect.left(), picture.bottom() + 5, rect.width(), 18), name, 13,
                        T["fg"], True, Qt.AlignHCenter)
-            self.write(p, QRectF(rect.left(), picture.bottom() + 25, rect.width(), 16), note, 11,
-                       T["mu"], False, Qt.AlignHCenter)
-        if self.row(p, 2):  # рамка выбора плавно переезжает
-            ring = rects[0].translated(place * (rects[0].width() + 8), 0)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            p.drawRoundedRect(ring, 16, 16)
-        if self.row(p, 3):
-            items = self.args.get("items") or []
-            self.write(p, QRectF(box.left() + 16, self.button().top(), WIDE - 170, 40),
-                       f"{len(items)} кодов, один стиль" if items else
-                       str(self.args.get("text", "")).replace("\n", " "), 13, T["mu"], False)
-            self.paint_button(p, "Сделать")
+            self.write(p, QRectF(rect.left() + 4, picture.bottom() + 22, rect.width() - 8, 15), note,
+                       11, T["mu"], False, Qt.AlignHCenter)
+
+    # низ: капсула с итогом и главная кнопка
+    def note(self):
+        if self.kind == "form":
+            return self.form.get("note", "")
+        if self.kind == "list":
+            return "колесо листает список" if len(self.items) > SHOWN else ""
+        if self.kind == "qr":
+            return "сохраню в Загрузки"
+        size = self.size_text()
+        return f"{size} · в Загрузки" if size else ""
+
+    def paint_foot(self, p, box):
+        button = self.button()
+        note = self.note()
+        if note:
+            words = QFontMetricsF(font(12, True)).horizontalAdvance(note) + 28
+            cap = QRectF(box.left() + PAD, button.top(), min(words, button.left() - box.left() - PAD - 8),
+                         button.height())
+            p.setPen(Qt.NoPen)
+            p.setBrush(voiceparts.fill())
+            p.drawRoundedRect(cap, cap.height() / 2, cap.height() / 2)
+            self.write(p, cap.adjusted(14, 0, -12, 0), note, 12, T["fg"] if self.kind == "download"
+                       else T["mu"])
+        if self.ready():
+            icon = "down" if self.kind in ("download", "list", "subs") else ""
+            self.paint_button(p, self.label(), icon)
+        elif self.kind == "form":
+            self.write(p, button, "Отметь нужное", 12, T["mu"], False, Qt.AlignRight)
+
+    def paint_button(self, p, label, icon=""):
+        """Главная кнопка «чернилами»: тёмная в светлой теме, светлая в тёмной."""
+        rect = self.button()
+        ink = QColor(T["fg"])
+        if self.hover == ("go", 0):
+            rect = rect.translated(0, -1)
+            ink = ink.lighter(125) if QColor(T["bg"]).lightness() >= 128 else ink.darker(112)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        if not icon:
+            return self.write(p, rect, label, 13, T["bg"], True, Qt.AlignHCenter)
+        shift = 9   # слово чуть левее, а значок нарисован справа от него
+        self.write(p, rect.translated(-shift, 0), label, 13, T["bg"], True, Qt.AlignHCenter)
+        wide = QFontMetricsF(font(13, True)).horizontalAdvance(label)
+        lens.draw(p, icon, QPointF(rect.center().x() - shift + wide / 2 + 13, rect.center().y() + 1),
+                  15, T["bg"], 2.2)

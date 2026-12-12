@@ -1,16 +1,16 @@
 """Плашки нот и разбора в разговоре: шаги выбора и карточка с результатом.
 
-Шаги — те же компактные плашки с бегунком, что и у загрузки с YouTube (ask.Card): выбрал —
+Шаги — те же плашки с плитками, что и у загрузки с YouTube (ask.Card): выбрал —
 плашка уходит, на её место встаёт следующая. Всё нужное лежит в made."""
 import os
 import threading
 
 from PySide6.QtCore import QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from ..widgets import T, groove, thumb
+from ..widgets import T
 from . import lens, notesjob, glasscard
 from .ask import SHADOW, WIDE, Card
 
@@ -44,6 +44,10 @@ def question(made):
     return "Как записать?", "Все услышанные ноты или чтобы легче играть"
 
 
+NOTE = {"notes": "партитура PDF", "chords": "над текстом", "info": "тональность, темп",
+        "midi": "в секвенсор", "minus": "без голоса", "all": "всё разом"}
+
+
 class StepCard(Card):
     """Один вопрос. made: {"step": "task"|"level"|"net"|"full", "pick"}. chosen отдаёт {"key"}."""
 
@@ -56,12 +60,9 @@ class StepCard(Card):
             pick["net"] if step == "net" else "full" if pick["full"] else "simple"
         self.current = made.get("chosen") or now  # что подсвечено: догадка по словам человека
         self.cursor_at = None
-        super().__init__({"ask": "form", "args": {}, "form": {"title": "", "sub": "", "rows": []}})
+        super().__init__({"ask": "form", "args": {}, "tool": "piano_notes",
+                          "form": {"title": "", "sub": "", "rows": []}})
         self.say()
-
-    def resize_card(self):
-        self.tall = 66 + 42 * len(self.lines) + 6
-        self.setFixedSize(WIDE + SHADOW * 2, self.tall + SHADOW * 2)
 
     def say(self):
         """Заголовок меняется, когда начало записи прослушано."""
@@ -75,14 +76,19 @@ class StepCard(Card):
     def keys(self):
         return [key for line in self.lines for key, _ in line]
 
-    def groups(self):
-        box, found = self.box(), {}
+    def rows(self):
+        """Ряды плиток без подписей: вопрос уже в шапке."""
+        found = []
         for number, line in enumerate(self.lines):
-            left, top = box.left() + 14, box.top() + 66 + 42 * number
-            wide = (WIDE - 28 - 6) / len(line)
-            found[f"row{number}"] = [QRectF(left + 3 + i * wide, top + 3, wide, 30)
-                                     for i in range(len(line))]
+            options = []
+            for key, label in line:
+                name, _, hint = label.partition(" · ")
+                options.append((name, hint or NOTE.get(key, "")))
+            found.append((f"row{number}", "", options, False, False))
         return found
+
+    def is_on(self, group, index):
+        return self.lines[int(group[3:])][index][0] == self.current
 
     def under(self, point):
         for group, rects in self.groups().items():
@@ -95,7 +101,7 @@ class StepCard(Card):
         self.choose(self.lines[int(group[3:])][index][0])
 
     def choose(self, key):
-        """Бегунок переезжает на выбранное, и плашка уходит."""
+        """Выбранная плитка загорается, и плашка уходит."""
         if self.key or not self.isEnabled():
             return
         self.key = self.current = key
@@ -123,23 +129,6 @@ class StepCard(Card):
             self.choose(self.current)
         else:
             event.ignore()
-
-    def paint_form(self, p, box):
-        x, y = box.left() + 16, box.top() + 14
-        if self.row(p, 0):
-            self.write(p, QRectF(x, y, WIDE - 32, 20), self.form["title"], 15, T["fg"])
-            self.write(p, QRectF(x, y + 21, WIDE - 32, 18), self.form["sub"], 12, T["mu"], False)
-        for number, (line, rects) in enumerate(zip(self.lines, self.groups().values())):
-            if not self.row(p, 1 + number):
-                continue
-            area = QRectF(rects[0].left() - 3, rects[0].top() - 3,
-                          rects[-1].right() - rects[0].left() + 6, 36)
-            groove(p, area, 14)
-            for (key, label), rect in zip(line, rects):
-                if key == self.current:
-                    thumb(p, rect, 11)
-                lit = key == self.current or self.hover == (f"row{number}", line.index((key, label)))
-                self.write(p, rect, label, 12, T["fg"] if lit else T["mu"], True, Qt.AlignHCenter)
 
 
 # --- результат ----------------------------------------------------------------------------
