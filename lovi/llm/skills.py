@@ -27,6 +27,7 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 PDF: LOVI PDF — читать и править; из чата read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
+ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), загрузки торрента (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
 
 ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
@@ -652,7 +653,8 @@ def _adjust_args(text):
     return args
 
 
-def photo_adjust(files, args, say, cancelled, ctx):
+def look_from_args(args):
+    """Настройки фоторедактора из слов чата (для навыка и для плашки «Проявка»)."""
     from .. import photo
     full = photo.neutral()
     for key in ("te", "ex", "co", "sa", "sh", "hi", "vg", "sp", "g"):
@@ -666,6 +668,12 @@ def photo_adjust(files, args, say, cancelled, ctx):
         for src, key in (("band_hue", "hh"), ("band_sat", "hs"), ("band_light", "hl")):
             if args.get(src) is not None:
                 full[f"{key}{band}"] = int(max(-100, min(100, float(args[src]))))
+    return full
+
+
+def photo_adjust(files, args, say, cancelled, ctx):
+    from .. import photo
+    full = look_from_args(args)
     if not photo.colored(full):
         raise toolwork.Failed("не понял, что поправить: скажи, например, «теплее и ярче»")
     return _each(files, say, lambda path, part: (
@@ -857,6 +865,15 @@ SKILLS = {skill.key: skill for skill in (
            "image": {"type": "boolean", "description": "поставить приложенную картинку-подпись"}}),
     Skill("read_aloud", "Озвучиваю", (".pdf", ".txt", ".md"), actions.read_aloud,
           "Прочитать вслух PDF или текстовый файл: получается MP3 системным голосом"),
+    Skill("play_music", "Включаю музыку", AUDIO, None,
+          "Плеер прямо в чате: приложенные треки или папка с музыкой",
+          {"where": _text("папка, если треки не приложены", "music", "downloads", "desktop")}, need_files=False),
+    Skill("torrent_status", "Смотрю загрузки", ANY, None,
+          "Показать в чате, что качает LOVI Торрент: ход, скорость, пауза", need_files=False),
+    Skill("trim_card", "Открываю обрезку", AUDIO + VIDEO, None,
+          "Плашка обрезки, когда куски видео или звука не названы по времени: человек выберет ручками"),
+    Skill("track_card", "Слушаю трек", AUDIO + VIDEO, None,
+          "Паспорт трека плашкой: темп, тональность, аккорды, метроном"),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
           "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
     Skill("app_settings", "Меняю настройки", ANY, None,
@@ -1508,6 +1525,9 @@ def understand(question, files=()):
 
     Только явные просьбы: вопрос «как убрать фон?» без файла — это разговор."""
     text = " " + question.lower().replace("ё", "е") + " "
+    if re.search(r"(что (там )?(сейчас )?(кача(ется|ются|ет)|с торрент|с раздач)|мои (торрент|раздач)|"
+                               r"(как там|покажи|статус) (мои )?(торрент|раздач))", text):
+        return [("torrent_status", {})]
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
     if not files:
@@ -1522,6 +1542,20 @@ def understand(question, files=()):
     if not files and re.search(r"(дубликат|одинаков\w+ файл|повторяющ\w+ файл)", text) \
             and re.search(r"(найди|покажи|поищи|убери|удали|проверь)", text):
         return [("disk_usage", {**_disk_args(text), "find": "dupes"})]
+    media = [p for p in files if p.lower().endswith(AUDIO + VIDEO)]
+    songs = [p for p in files if p.lower().endswith(AUDIO)]
+    play = re.search(r" (включи|поставь|проиграй|сыграй|воспроизведи)\w* (мне )?(что[- ]нибудь |немного )?"
+                     r"(музык|трек|песн|минус\b|плейлист)", text)
+    if play or (songs and re.search(r" (включи|проиграй|сыграй|воспроизведи|дай послушать)\b", text)):
+        where = "downloads" if "загруз" in text else "desktop" if "рабоч" in text else ""
+        return [("play_music", {"where": where} if where else {})]
+    if media and re.search(r"(паспорт трек|(какая|какой|какие|что за|узнай|определи|скажи)[^.?]{0,20}"
+                           r"(тональност|темп\b|bpm|бпм|аккорд))", text) \
+            and not re.search(r"(ноты|проанализ|разбор|разбери|метроном)", text):
+        return [("track_card", {})]
+    if media and re.search(r" (обреж|вырежь|порежь|нарежь|обрезать|вырезать)", text) and not _trim_args(text) \
+            and not re.search(r"(голос|вокал|фон\b|сожми|конверт|переведи|тишин|ноты|склей)", text):
+        return [("trim_card", {})]
     pictures = [p for p in files if os.path.splitext(p)[1].lower() in PHOTO]
     if pictures and any(p.lower().endswith(".pdf") for p in files) and re.search(r"(подпиши|поставь подпись|поставь печать)", text):
         return [("pdf_stamp", {"image": True})]
@@ -1579,7 +1613,7 @@ def understand(question, files=()):
         return [("tuner", _tuner_args(text))]
     if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
         return [("metronome", _metro_args(text))]
-    if not files and re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
+    if re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
                                r"начни запись экрана)", text) \
             and not re.search(r"(открой|запусти) ", text):
         return [("record_screen", _record_args(text))]

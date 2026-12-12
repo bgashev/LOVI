@@ -26,6 +26,8 @@ from ..widgets import T, button
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
+from .. import photo
+from . import cards
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
 from .edges import Edges
@@ -53,7 +55,7 @@ ATTACH_LIMIT = 12000  # знаков: больше в память модели 
 IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
 # роли, в которых ассистент знает программу и берётся за инструменты
 ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|напиши на|диктовк|тему|трей|слайд|сравни|сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
-                       r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи)", re.I)
+                       r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи|включи|поставь|проиграй|нарежь|порежь|паспорт|тональност|темп\b|торрент|раздач)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 CATALOG = re.compile(
@@ -521,6 +523,12 @@ class Message(QFrame):
                 self.card = Card(made)
                 box.addWidget(self.card)
                 page.listen_card(self, made)
+            elif made["kind"] == "lens":   # живые плашки: плеер, торрент, запись и другие
+                self.setObjectName("bare")
+                box.setContentsMargins(0, 0, 0, 0)
+                self.plaque = None
+                self.card = cards.build(made["card"], made, page)
+                box.addWidget(self.card)
             elif made["kind"] == "metro":
                 self.setObjectName("bare")
                 box.setContentsMargins(0, 0, 0, 0)
@@ -2217,6 +2225,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [step for step, mine in zip(steps, phone) if not mine]
         if any(phone) and not steps:
             return self.bridge_here(attached or earlier)
+        if len(steps) > 1:   # плашки, которыми управляет человек, в цепочку не встают
+            plain = [s for s in steps if s[0] not in ("play_music", "torrent_status", "trim_card", "track_card")]
+            steps = plain or steps[:1]
         if len(steps) > 1 and not planned and all(key in skills.SKILLS for key, _ in steps):
             return self.plan_offer(steps, attached or earlier, any(phone))
         if len(steps) == 1 and steps[0][0] == "erase_object" and not steps[0][1].get("mask"):
@@ -2234,6 +2245,32 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 if pick["task"] in ("info", "chords"):   # «анализ песни» — сразу анализ, без вопросов
                     return self.notes_run(pick, sound[0])
                 return self.add_note_step("task", pick, sound[0])
+        if len(steps) == 1:
+            key, args = steps[0]
+            if key == "play_music":
+                pools = (attached,) if args.get("where") else (attached, earlier)   # «из загрузок» — не прошлые треки
+                return self.music_here(args, skills.inputs("play_music", pools))
+            if key == "torrent_status":
+                return self.lens_here("torrent")
+            if key == "record_screen":
+                if args:   # что снимать и со звуком ли — сказано: пульт сразу начинает отсчёт
+                    return self.record_here(args)
+                return self.lens_here("record", fresh=False)   # иначе выбирают на самом пульте
+            if key == "open_tool" and args.get("tool") in ("webcam", "touchpad"):
+                return self.lens_here("phone", mode="cam" if args["tool"] == "webcam" else "pad")
+            if key == "trim" and not args.get("start") and not args.get("end"):
+                key = "trim_card"
+            if key in ("trim_card", "track_card", "photo_adjust"):
+                found = skills.inputs(key, (attached, earlier))
+                if found and (key != "photo_adjust" or len(found) == 1):
+                    look = {}
+                    if key == "photo_adjust":
+                        neutral = photo.neutral()
+                        look = {"look": {k: v for k, v in skills.look_from_args(args).items() if v != neutral[k]}}
+                    return self.lens_here({"trim_card": "trim", "track_card": "track",
+                                           "photo_adjust": "develop"}[key], found[:1], **look)
+                if key != "photo_adjust":
+                    return self.note_here("Пришли файл: перетащи его сюда или нажми «+».")
         ask = self.wants_choice(steps)
         if ask:
             return self.offer(ask, steps[0][1])
@@ -2245,8 +2282,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             photos = skills.inputs("fill_photo", (attached, earlier))
             if photos:
                 return self.fill_here(photos[0], steps[0][1])
-        if len(steps) == 1 and steps[0][0] == "record_screen":
-            return self.record_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metronome":
             return self.metro_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "tuner":
@@ -2621,43 +2656,52 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["notes"].append("Выдели область лассо, рамкой или кистью и нажми на искру.")
         return self.task_end(made, "done")
 
+    def lens_here(self, card, files=(), **extra):
+        """Живая плашка в разговоре. Запоминаются только пути и настройки."""
+        made = {"kind": "lens", "card": card, "fresh": True,
+                "files": [p for p in files if os.path.isfile(p)], **extra}
+        names = ", ".join(map(os.path.basename, made["files"][:5]))
+        words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
+                 "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
+                 "track": "паспорт трека"}[card]
+        self.chat["messages"].append({"role": "assistant", "media": made,
+                                      "content": f"(плашка: {words}. {names})".replace(". )", ")")})
+        self.place(Message("assistant", made=made, page=self))
+        self.stick = True
+        self.status_line.setText("")
+        self.save_chats()
+        self.sync()
+
     def record_here(self, args):
-        """«Запиши экран»: настройки из плашки ложатся в «Запись экрана», запись стартует сама,
-        а готовый файл возвращается сюда карточкой."""
-        host = self.box.host
+        """«Запиши экран»: пульт прямо в чате; запись стартует сама (область выделяют руками)."""
+        keep = self.box.host.settings
         sound = args.get("sound", "system")
         for key, value in (("record_mode", "area" if args.get("what") == "area" else "screen"),
                            ("record_system", sound in ("system", "both")),
                            ("record_mic", sound in ("mic", "both")),
                            ("record_wait", max(0, min(10, int(float(args.get("wait", 3) or 0)))))):
-            host.settings[key] = value
-        made = {"kind": "tool", "title": "Записываю экран", "state": "run", "files": [], "notes": []}
-        self.answer = self.place(Message("assistant", made=made, page=self))
-        self.stick = True
-        self.status_line.setText("")
-        host.open_target("record")
-        page = getattr(host.tools, "page", None)
-        if page is None or not hasattr(page, "begin"):
-            return self.task_end(made, "fail", error="Не получилось открыть «Запись экрана».")
-        if page.state != "idle":
-            return self.task_end(made, "fail", error="Запись уже идёт.")
-        page.mode, page.system_sound = host.settings["record_mode"], host.settings["record_system"]
-        page.mic_on, page.wait = host.settings["record_mic"], host.settings["record_wait"]
-        page.sync()
-        if page.mode == "area":   # область выделяют руками: дальше запись ведёт сама страница
-            page.set_mode("area")
-            made["notes"].append("Выдели область на экране и нажми «Начать запись».")
-            return self.task_end(made, "done")
-        message = self.answer
+            keep[key] = value
+        self.lens_here("record", what=keep["record_mode"])
 
-        def told(path, error):
-            host.open_target("llm")
-            self.answer = message
-            made["files"] = [path] if path else []
-            self.task_end(made, "done" if path else "fail", error=error)
-
-        page.chat_done = told
-        page.begin()
+    def music_here(self, args, files):
+        """«Включи музыку»: приложенные треки, названная папка или выбор папки."""
+        songs = [p for p in files if p.lower().endswith(skills.AUDIO)]
+        if not songs:
+            home = os.path.expanduser("~")
+            folder = {"music": "Music", "downloads": "Downloads", "desktop": "Desktop"}.get(args.get("where"))
+            folder = os.path.join(home, folder) if folder else \
+                QFileDialog.getExistingDirectory(self.window(), "Из какой папки включить музыку")
+            if not folder or not os.path.isdir(folder):
+                return self.note_here("Папку не выбрали.")
+            for base, inner, names in os.walk(folder):
+                inner.sort()
+                songs += [os.path.join(base, n) for n in sorted(names) if n.lower().endswith(skills.AUDIO)]
+                if len(songs) >= 200:
+                    break
+            songs = songs[:200]
+            if not songs:
+                return self.note_here("В этой папке нет музыки.")
+        self.lens_here("player", songs)
 
     def bridge_here(self, files):
         made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
