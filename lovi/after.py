@@ -569,8 +569,9 @@ class After(QObject):
                 or window.about.shown or window.logout_veil):
             return None
         radar = getattr(window, "radar", None)
-        if radar is not None and not radar.isHidden():  # в Drop: левее крестика и «Задач»
-            edge, y = radar.close_btn.x(), radar.close_btn.geometry().center().y() + 1
+        if radar is not None and not radar.isHidden():  # в Drop: в правом краю строки заголовка
+            corner = radar.corner()
+            edge, y = corner.x() + 8, corner.y() + 1
             tasks = getattr(getattr(window, "taskdock", None), "button", None)
             if tasks is not None and not tasks.isHidden():
                 edge = min(edge, tasks.x())

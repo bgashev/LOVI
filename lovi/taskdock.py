@@ -364,8 +364,9 @@ class TaskDock(QWidget):
                 right = min(right, item.x())
         top = 10
         radar = getattr(self.host, "radar", None)
-        if radar is not None and not radar.isHidden():  # в Drop встаём к крестику
-            right, top = radar.close_btn.x(), radar.close_btn.geometry().center().y() - 16
+        if radar is not None and not radar.isHidden():  # в Drop: правый край строки заголовка
+            corner = radar.corner()
+            right, top = corner.x() + 8, corner.y() - 16
         self.button.move(right - self.button.width() - 8, top)
 
     # --- открыть и закрыть ---
