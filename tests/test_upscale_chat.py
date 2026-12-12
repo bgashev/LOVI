@@ -274,6 +274,12 @@ class TypeAnywhere(unittest.TestCase):
         w.open_target("llm")
         page = w.findChild(LlmPage)
         app.processEvents()
+        if page.gate.locked:   # без модели поля ввода нет: сначала проверяем замок
+            shut = QKeyEvent(QEvent.KeyPress, Qt.Key_H, Qt.NoModifier, "h")
+            self.assertFalse(page.typer.eventFilter(page, shut))
+            page.gate.unlock()
+            page.gate.locked = False
+            app.processEvents()
         page.input.clearFocus()
         page.setFocus()
         filt = page.typer

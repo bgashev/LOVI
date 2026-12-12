@@ -12,7 +12,7 @@ from ..parts import font
 from ..widgets import T
 
 SIDE, TOP = 10, 14       # поля вокруг панели под свечение и подпись
-IDLE, BUSY = 7.0, 1.8    # секунд на круг луча
+IDLE, BUSY = 10.0, 2.6   # секунд на круг луча
 MORPH = .55              # секунд на смену названия
 COLOURS = {"image": "#8B5CF6", "video": "#2F8CFF", "voice": "#11A37F", "music": "#E8458B"}
 NET = "#2F8CFF"
@@ -100,6 +100,7 @@ class LivingEdge(QWidget):
 
     def hideEvent(self, event):
         self.clock.stop()
+        self.hit.hide()
         super().hideEvent(event)
 
     def refresh(self):
@@ -254,7 +255,7 @@ class LivingEdge(QWidget):
         plate = QRectF(SIDE + 16, TOP + self.dock.height() - 39, full, 24)
         busy = bool(self.now[3])
         fill = QColor(T["ac"] if self.hot and not busy else T["fg"])
-        fill.setAlphaF(.12 if self.hot and not busy else .06)
+        fill.setAlphaF(.12 if self.hot and not busy else .045)
         if self.off > .01:   # янтарная капсула: тёплая заливка и тонкий контур
             warm = QColor("#F3E7CF")
             warm.setAlphaF(self.off)

@@ -42,6 +42,7 @@ from . import docs, modelhint, office, recap, slash, widetable
 from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
+from .gate import Gate
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
@@ -738,6 +739,8 @@ class TypeThrough(QObject):
                     or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget():
                 return False
             field = page.input
+            if not field.isVisible():
+                return False   # поле закрыто замком
             if watched is field or not isinstance(watched, (QWidget, QWindow)):
                 return False
             focus = QApplication.focusWidget()
@@ -947,6 +950,12 @@ class LlmPage(FullPage):
         self.input.setAcceptDrops(False)  # брошенный файл — вложение, а не текст с путём
         self.input.viewport().setAcceptDrops(False)
         self.drop_fx = DropField(self, self.dock, self.files_btn)
+        # пока модели нет, поля ввода нет: вместо него капсула «Скачать»
+        self.gate = Gate(self.dock, self.starter_size,
+                         lambda: self.act(self.loading or self.starter()),
+                         lambda: self.open_models("text"))
+        self.work.progress.connect(lambda *_: self.gate_sync())
+        self.work.finished.connect(lambda *_: QTimer.singleShot(0, self, self.gate_sync))
 
         self.chip = lens.Chip(lambda: self.open_models("text"))
         self.chip.setParent(self.stack)
@@ -1112,11 +1121,8 @@ class LlmPage(FullPage):
 
     def hello(self):
         """Пустой экран: приветствие, сфера и приглашение."""
-        key = self.starter()
         ready = bool(self.ready_models())
-        size = f"{catalog.find(key)['gb']:.1f}".replace(".", ",") + " ГБ"
-        card = hero.Hero(self.welcome(), self.mood, ready, size,
-                         lambda: self.act(self.starter()), self.choose_form)
+        card = hero.Hero(self.welcome(), self.mood, ready, self.choose_form)
         self.hero = card
         QTimer.singleShot(0, self, self.fit_hero)
         if not getattr(self, "hero_wired", False):
@@ -1126,14 +1132,11 @@ class LlmPage(FullPage):
         return card
 
     def hero_progress(self, share, _caption):
-        """Модель качается: искры слетаются в сферу, кнопка показывает долю."""
+        """Модель качается: искры слетаются в сферу."""
         orb = self.hero_sphere()
         if orb is None or not self.loading or media.find(self.loading):
             return
         orb.cloud.gather = share
-        load = getattr(self.hero, "load", None)
-        if load is not None:
-            load.setText(f"Качаю {share:.0%} · отменить")
 
     def hero_fetched(self, *_):
         if self.hero_sphere() is not None:
@@ -1246,15 +1249,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def paintEvent(self, event):
         if self.sheet:
             return self.paint_sheet()
-        p = QPainter(self)
-        top = self.body().top() - 14
+        p = QPainter(self)   # заголовка и подписи здесь нет: только фон
         p.setRenderHint(QPainter.Antialiasing)
         shape = lens.outline(self)
         p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)
-        lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
-        p.end()
-        super().paintEvent(event)
+        lens.backdrop(p, self.rect().adjusted(0, self.body().top() - 14, 0, 0))
 
     def retheme(self):
         super().retheme()
@@ -1421,6 +1421,17 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.place_parts()
         self.panel.sync()
         self.talk_parts()
+        self.gate_sync()
+
+    def starter_size(self):
+        return f"{catalog.find(self.starter())['gb']:.1f}".replace(".", ",") + " ГБ"
+
+    def gate_sync(self):
+        """Замок на поле ввода: закрыт, пока нет ни одной текстовой модели."""
+        locked = not self.sheet and not self.ready_models()
+        share = self.work.share if locked and self.work.running and self.loading \
+            and not media.find(self.loading) else None
+        self.gate.lock(locked, share)
 
     def send_face(self):
         if not hasattr(self, "ears"):
@@ -1815,6 +1826,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def pasted(self, mime):
         """Ctrl+V: файлы и картинка из буфера становятся вложением. True — забрали."""
+        if self.gate.locked:
+            return False
         paths = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
         paths = [p for p in paths if os.path.isfile(p)]
         if not paths and mime.hasImage() and not mime.hasText():

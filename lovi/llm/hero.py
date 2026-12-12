@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ..parts import font
 from ..widgets import T
-from . import lens, swarm
+from . import swarm
 
 ZOOM = 1.08
 
@@ -39,9 +39,8 @@ class Orb(swarm.Swarm):
 
 
 class Hero(QWidget):
-    def __init__(self, welcome, mood, ready, size, fetch, choose):
-        """welcome — приветствие по имени; ready — есть ли модель; size — сколько весит
-        предлагаемая; fetch — скачать; choose — нажали на сферу."""
+    def __init__(self, welcome, mood, ready, choose):
+        """welcome — приветствие по имени; ready — есть ли модель; choose — нажали на сферу."""
         super().__init__()
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -63,9 +62,6 @@ class Hero(QWidget):
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)
         column.addWidget(note)
-        if not ready:
-            self.load = lens.Capsule(f"Скачать · {size}", fetch, "ink", icon="load", height=34)
-            column.addWidget(self.load, 0, Qt.AlignHCenter)
         column.addStretch()
 
 
