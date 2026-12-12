@@ -180,7 +180,12 @@ def pdf_stamp(files, args, say, cancelled, ctx):
 
     from ..viewers import pdf as viewer
     text = str(args.get("text") or "").strip()
-    if not text:
+    picture = ""
+    if args.get("image"):
+        picture = next(iter(ctx.get("images") or []), "")
+        if not picture:
+            raise toolwork.Failed("приложи картинку с подписью вместе с PDF")
+    if not text and not picture:
         raise toolwork.Failed("что написать на странице?")
     corner = args.get("corner") if args.get("corner") in CORNERS else "bottom-right"
     colour = str(args.get("color") or "#1d1b18")
@@ -206,8 +211,11 @@ def pdf_stamp(files, args, say, cancelled, ctx):
                     left, bottom, right, top = (float(v) for v in sheet.cropbox)
                     turned = int(sheet.obj.get("/Rotate", 0)) % 180
                 size = (top - bottom, right - left) if turned else (right - left, top - bottom)
-                edits.stamp(page, _box(corner, size, text, points),
-                            viewer.text_stamp(text, points, colour), size)
+                if picture:
+                    edits.stamp(page, *_image_stamp(picture, corner, size), size)
+                else:
+                    edits.stamp(page, _box(corner, size, text, points),
+                                viewer.text_stamp(text, points, colour), size)
             target = convert.free_path(ctx["folder"], toolwork._stem(path) + " — с надписью", "pdf")
             edits.save(target)
             made.append(target)
@@ -225,6 +233,111 @@ def _box(corner, size, text, points):
     x = 36 if "left" in corner else wide - w - 36 if "right" in corner else (wide - w) / 2
     y = 36 if "top" in corner else high - h - 36 if "bottom" in corner else (high - h) / 2
     return QRectF(max(12, x), max(12, y), w, h)
+
+
+def _image_stamp(path, corner, page):
+    """(прямоугольник, рисовалка) для картинки-подписи: четверть ширины листа, пропорции свои."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage
+    picture = QImage(path)
+    if picture.isNull():
+        raise toolwork.Failed("не открылась картинка подписи")
+    wide, high = page
+    w = wide * .25
+    h = w * picture.height() / max(1, picture.width())
+    if h > high * .2:
+        w, h = w * high * .2 / h, high * .2
+    x = 36 if "left" in corner else wide - w - 36 if "right" in corner else (wide - w) / 2
+    y = 36 if "top" in corner else high - h - 36 if "bottom" in corner else (high - h) / 2
+    return QRectF(x, y, w, h), lambda p, box: p.drawImage(box, picture)
+
+
+# --- чтение вслух -----------------------------------------------------------
+MOST_SPOKEN = 30000  # знаков: это уже около получаса речи
+_SAPI = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$ru = $voice.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like $env:LOVI_LANG } | Select-Object -First 1
+if ($ru) { $voice.SelectVoice($ru.VoiceInfo.Name) }
+$voice.SetOutputToWaveFile($env:LOVI_WAV)
+$voice.Speak([IO.File]::ReadAllText($env:LOVI_TXT, [Text.Encoding]::UTF8))
+$voice.Dispose()
+"""
+
+
+def _plain_text(path):
+    if not path.lower().endswith(".pdf"):
+        with open(path, "rb") as file:
+            raw = file.read(MOST_SPOKEN * 4)
+        try:
+            return raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return raw.decode("cp1251", "replace")
+    from PySide6.QtPdf import QPdfDocument
+    document = QPdfDocument(None)
+    try:
+        if document.load(path) != QPdfDocument.Error.None_:
+            raise toolwork.Failed("не открывается этот PDF (пароль или файл повреждён)")
+        return "\n".join(document.getAllText(n).text() for n in range(document.pageCount()))
+    finally:
+        document.close()
+
+
+def _say_to_file(text_file, wav, russian, platform=None):
+    """Системный голос → звуковой файл. Ничего не качаем и в интернет не ходим."""
+    import shutil
+    import sys
+    platform = platform or sys.platform
+    if platform == "win32":
+        env = dict(os.environ, LOVI_TXT=text_file, LOVI_WAV=wav, LOVI_LANG="ru*" if russian else "en*")
+        return ["powershell", "-NoProfile", "-NonInteractive", "-Command", _SAPI], env
+    if platform == "darwin":
+        voice = ["-v", "Milena"] if russian else []
+        return ["say", *voice, "-f", text_file, "-o", wav, "--data-format=LEI16@22050"], None
+    tool = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not tool:
+        raise toolwork.Failed("на этом компьютере нет системного голоса")
+    return [tool, "-v", "ru" if russian else "en", "-f", text_file, "-w", wav], None
+
+
+def read_aloud(files, args, say, cancelled, ctx):
+    made = []
+    for number, path in enumerate(files):
+        text = _plain_text(path).strip()
+        if not text:
+            raise toolwork.Failed("в файле нет текста (скан без распознавания?)")
+        if len(text) > MOST_SPOKEN:
+            text = text[:MOST_SPOKEN]
+            ctx["notes"].append("Файл длинный: озвучил первые страницы, около получаса.")
+        russian = sum("а" <= c <= "я" for c in text.lower()) > sum("a" <= c <= "z" for c in text.lower())
+        with tempfile.TemporaryDirectory() as temp:
+            source, wav = os.path.join(temp, "text.txt"), os.path.join(temp, "voice.wav")
+            with open(source, "w", encoding="utf-8") as file:
+                file.write(text)
+            command, env = _say_to_file(source, wav, russian)
+            say((number + .1) / len(files), "Читаю вслух")
+            process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=convert.NO_WINDOW)
+            while process.poll() is None:
+                if cancelled():
+                    process.kill()
+                    process.wait()
+                    raise toolwork.Cancelled()
+                try:
+                    process.wait(.3)
+                except subprocess.TimeoutExpired:
+                    pass
+            if process.returncode or not os.path.isfile(wav):
+                raise toolwork.Failed("системный голос не смог прочитать текст")
+            target = convert.free_path(ctx["folder"], toolwork._stem(path) + " — вслух", "mp3")
+            convert.run_ffmpeg([convert.tool(), "-y", "-v", "error", "-nostdin", "-i", wav,
+                                "-b:a", "128k", "-progress", "pipe:1", target],
+                               max(1.0, len(text) / 14), lambda v: say((number + .7 + v * .3) / len(files), "Сохраняю MP3"),
+                               cancelled)
+            made.append(target)
+    return made
 
 
 # --- CorelDRAW ---------------------------------------------------------------

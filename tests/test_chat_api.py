@@ -39,6 +39,11 @@ class Phrases(unittest.TestCase):
             ("слайд-шоу", ("a.jpg", "b.jpg"), [("photo_show", {"action": "slideshow"})]),
             ("сравни эти два", ("a.jpg", "b.jpg"), [("photo_show", {"action": "compare"})]),
             ("выключи комп через час", (), [("timer", {"act": "off", "minutes": 60})]),
+            ("слайд-шоу из папки", (), [("photo_show", {"action": "slideshow"})]),
+            ("прими файлы с телефона", (), [("to_phone", {})]),
+            ("найди дубликаты в загрузках", (), [("disk_usage", {"where": "downloads", "find": "dupes"})]),
+            ("прочитай вслух этот файл", ("a.pdf",), [("read_aloud", {})]),
+            ("подпиши договор", ("a.pdf", "s.png"), [("pdf_stamp", {"image": True})]),
         ]
         for text, files, want in cases:
             with self.subTest(text=text):
@@ -102,6 +107,54 @@ class Work(unittest.TestCase):
         dark = any(sheet.pixelColor(x, y).lightness() < 120
                    for x in range(0, sheet.width(), 2) for y in range(sheet.height() // 2, sheet.height(), 2))
         self.assertTrue(dark, "надписи не видно")
+
+    def test_signature_and_reading(self):
+        import shutil
+
+        import pikepdf
+        from PySide6.QtGui import QColor, QImage
+        pdf = os.path.join(self.tmp.name, "doc.pdf")
+        with pikepdf.new() as doc:
+            doc.add_blank_page(page_size=(300, 400))
+            doc.save(pdf)
+        sign = os.path.join(self.tmp.name, "s.png")
+        picture = QImage(200, 80, QImage.Format_ARGB32)
+        picture.fill(QColor("black"))
+        picture.save(sign)
+        self.ctx["images"] = [sign]
+        signed = self.run_skill("pdf_stamp", [pdf], image=True)[0]
+        sheet = QImage(self.run_skill("convert", [signed], format="png")[0])
+        self.assertLess(sheet.pixelColor(int(sheet.width() * .75), int(sheet.height() * .87)).lightness(), 60)
+        text = os.path.join(self.tmp.name, "t.txt")
+        with open(text, "w", encoding="utf-8") as file:
+            file.write("Привет, это проверка чтения вслух.")
+        if shutil.which("espeak-ng") or shutil.which("espeak"):
+            self.assertTrue(self.run_skill("read_aloud", [text])[0].endswith(".mp3"))
+        command, env = actions._say_to_file(text, "a.wav", True, "win32")
+        self.assertEqual((command[0], env["LOVI_LANG"]), ("powershell", "ru*"))
+        self.assertEqual(actions._say_to_file(text, "a.wav", True, "darwin")[0][:3], ["say", "-v", "Milena"])
+
+    def test_qr_formats(self):
+        for args in ({}, {"dots": "dots", "color": "#b8351a", "caption": "LOVI"}):
+            made = self.run_skill("make_qr", [], text="https://lovi.voob.kz", **args)
+            self.assertEqual(sorted(os.path.splitext(p)[1] for p in made), [".pdf", ".png", ".svg"])
+            self.assertEqual(set(self.ctx["qr"]), {"png", "svg", "pdf", "good"})
+
+    def test_dupes(self):
+        from lovi.llm import resultparts
+        for name in ("a.bin", "b.bin", "c.bin"):
+            with open(os.path.join(self.tmp.name, name), "wb") as file:
+                file.write(b"x" * (2 * 1024 * 1024))
+        self.ctx["notes"] = []
+        skills.SKILLS["disk_usage"].run([], {"where": self.tmp.name, "find": "dupes"},
+                                        lambda s, c="": None, lambda: False, self.ctx)
+        groups = self.ctx["disk"]["dupes"]
+        self.assertEqual(len(groups[0][1]), 3)
+        widget = resultparts.Dupes(groups)
+        self.assertEqual(len(widget.chosen()), 2)
+        for tick, *_ in widget.ticks:
+            tick.setChecked(True)
+        self.assertEqual(len(widget.chosen()), 2, "одна копия должна остаться")
 
     def test_cdr_without_corel(self):
         with self.assertRaises(toolwork.Failed):

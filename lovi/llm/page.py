@@ -558,7 +558,7 @@ class Message(QFrame):
                 self.plaque = None
                 # сервер поднимаем только по свежей просьбе, не при открытии старого разговора
                 box.addWidget(BridgeCard(page.box.host, made.get("files", []),
-                                         made.pop("fresh", False)))
+                                         made.pop("fresh", False), page.add))
             elif made["kind"] == "tool" and len(made.get("plan") or made.get("chain") or []) > 1:
                 self.setObjectName("bare")  # цепочка из нескольких шагов — «Нить»
                 box.setContentsMargins(0, 0, 0, 0)
@@ -2487,6 +2487,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.note_here("Для сравнения пришли два фото.")
             self.compare(photos[0], photos[1])
             return self.note_here("Открыл сравнение двух фото.")
+        if action == "slideshow" and not photos:
+            folder = QFileDialog.getExistingDirectory(self.window(), "Из какой папки показать фото")
+            if not folder:
+                return self.note_here("Папку не выбрали.")
+            photos = sorted(os.path.join(folder, n) for n in os.listdir(folder)
+                            if os.path.splitext(n)[1].lower() in skills.PHOTO)
+            if not photos:
+                return self.note_here("В этой папке нет фото.")
         window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
         if action == "slideshow" and photos and not window.slides.isActive():
             window.slideshow()
@@ -2961,8 +2969,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def notes_open(self, made, what):
         if what == "analysis":
             return self.open_place({"tool": "analysis"}, [made["src"]])
-        if os.path.isfile(what):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(what))
+        if os.path.isfile(what) and not QDesktopServices.openUrl(QUrl.fromLocalFile(what)):
+            self.box.say("Нечем открыть этот файл: для правки нот поставь MuseScore")
 
     def notes_run(self, pick, path):
         """Долгая часть идёт обычной плашкой работы, потом на её месте карточка результата."""
@@ -2992,7 +3000,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     level = dict(notesjob.LEVELS)[pick["level"]]
                     data["options"] = engrave.Options(
                         title=title, subtitle=" · ".join(x for x in (artist, level) if x))
-                    data["pages"] = engrave.layout(musicxml.write(score), data["options"])
+                    data["xml"] = musicxml.write(score)
+                    data["pages"] = engrave.layout(data["xml"], data["options"])
                     data["wav"] = notesjob.sound(
                         score, cache, lambda v: progress(.94 + .05 * v, "Настраиваю рояль"),
                         cancelled)
@@ -3027,6 +3036,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             out["png"] = png
         if data.get("midi"):
             write("midi", "ноты", "mid", data["midi"])
+        if data.get("xml"):
+            write("xml", "ноты", "musicxml", data["xml"])
         if task == "chords":
             write("txt", "аккорды", "txt", analysis_model.sheet(result, name))
         elif task in ("info", "all"):
@@ -3215,6 +3226,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             fit = [p for p in files if suits(key, p)]
             if fit:
                 host.tools.page.add(fit)
+            if key == "cutout" and args.get("brush"):
+                page = host.tools.page
+                if page.ready_here():          # фон уже снят — кисть сразу
+                    page.open_brush()
+                else:
+                    page.want_brush = True     # откроется, как только фон будет снят
 
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «LOVI Плеер» с того же места."""

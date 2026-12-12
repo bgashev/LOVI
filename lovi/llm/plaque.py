@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from . import chips, dots, lens, miniplayer
+from . import chips, dots, lens, miniplayer, resultparts
 from .scan import ScanView
 
 class Field(QWidget):
@@ -101,6 +101,10 @@ def disk_card(data, open_tool=None):
                                          QUrl.fromLocalFile(p if os.path.isdir(p) else os.path.dirname(p))),
                                      28, "glass"))
             lay.addLayout(row)
+    if "dupes" in data:
+        lay.addWidget(resultparts.Dupes(data["dupes"]))
+    elif os.path.isdir(data.get("path", "")):
+        lay.addWidget(resultparts.FindDupes(data["path"], lambda g: data.__setitem__("dupes", g)))
     if data.get("denied"):
         lay.addWidget(QLabel(f"Не пустили в {data['denied']} мест: цифры могут быть чуть меньше"))
     if open_tool:
@@ -130,7 +134,10 @@ class Files:
     def show_files(self, made, state, error=True):
         while self.rows.count():
             self.rows.takeAt(0).widget().deleteLater()
-        for path in made.get("files", []):
+        qr = made.get("qr") if state == "done" else None
+        if qr and os.path.isfile(qr.get("png", "")):
+            self.rows.addWidget(resultparts.QrCard(qr))   # код карточкой вместо трёх строк с файлами
+        for path in [] if qr and os.path.isfile(qr.get("png", "")) else made.get("files", []):
             self.rows.addWidget(self.row(path))
             if path in self.players and state == "done":
                 self.rows.addWidget(self.players[path])

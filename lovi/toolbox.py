@@ -1851,6 +1851,9 @@ class Cutout(Studio):
             self.show_film()
 
     def done(self):
+        if getattr(self, "want_brush", False):   # из чата просили «подправить кистью»
+            self.want_brush = False
+            QTimer.singleShot(1200, self.open_brush)   # после анимации «Сияние»
         if self.paths[self.index] not in self.masks:
             self.index = self.paths.index(next(iter(self.masks)))
         if self.view.after is None:

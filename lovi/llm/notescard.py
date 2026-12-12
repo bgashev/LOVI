@@ -251,6 +251,11 @@ class ResultCard(QWidget):
                 link.setToolTip(f"Лежит в папке «LOVI AI»: {os.path.basename(path)}")
                 row.addWidget(link)
         row.addStretch()
+        xml = out.get("xml", "")
+        if os.path.isfile(xml):
+            edit = pill("Править", lambda: self.opened.emit(xml))
+            edit.setToolTip("Открыть ноты в редакторе (MuseScore и другие)")
+            row.addWidget(edit)
         row.addWidget(pill("В «Анализ звука»", lambda: self.opened.emit("analysis"), soft=True))
         panel.box.addLayout(row)
         offers = follow_ups(pick)

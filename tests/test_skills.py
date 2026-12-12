@@ -103,7 +103,7 @@ class Work(unittest.TestCase):
         self.run_skill("pdf_rotate", [joined], degrees=180)
         self.run_skill("compress", [self.picture("big.jpg", (1600, 1200))], strength="strong")
         self.assertEqual(len(self.run_skill("vectorize", [a], format="both")), 2)
-        self.assertEqual(len(self.run_skill("make_qr", [], text="привет")), 2)
+        self.assertEqual(len(self.run_skill("make_qr", [], text="привет")), 3)
         self.assertTrue(self.run_skill("photo_filter", [a],
                                        filter=__import__("lovi.photo").photo.FILTERS[1][0]))
         packed = self.run_skill("pack", [a, b])[0]

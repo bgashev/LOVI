@@ -17,9 +17,9 @@ WIDE, TALL = 460, 262
 class BridgeCard(QWidget):
     """Показывает тот же мост, что и окно «Мост»: окно просто остаётся убранным."""
 
-    def __init__(self, host, files, start):
+    def __init__(self, host, files, start, take=None):
         super().__init__()
-        self.host = host
+        self.host, self.take = host, take
         self.files = [p for p in files if os.path.isfile(p)]
         self.born = time.monotonic()
         self.setFixedSize(WIDE, TALL)
@@ -30,9 +30,10 @@ class BridgeCard(QWidget):
         self.folder_btn = lens.Capsule("Папка", self.show_folder, "", "folder")
         self.rows = []   # (прямоугольник, путь): по строке пришедшего файла можно щёлкнуть
         self.close_btn = lens.Capsule("Закрыть", self.end, "", "close")
+        self.chat_btn = lens.Capsule("В чат", self.to_chat, "ink", "open")
         self.allow_btn = lens.Capsule("Разрешить доступ", self.allow, "ink")
         for item in (self.open_btn, self.full_btn, self.close_btn, self.allow_btn, self.add_btn,
-                     self.folder_btn):
+                     self.folder_btn, self.chat_btn):
             item.setParent(self)
         self.mine = None  # мост, который открыла эта плашка
         self.clock = QTimer(self)
@@ -76,6 +77,17 @@ class BridgeCard(QWidget):
             self.files += [p for p in names if p not in self.files]
         self.tick()
 
+    def arrived(self):
+        hub = self.hub()
+        got = hub.snapshot()["received"] if hub else []
+        return [i["path"] for i in got if i["done"] and os.path.isfile(i.get("path", ""))]
+
+    def to_chat(self):
+        """Пришедшее с телефона — сразу во вложения разговора."""
+        paths = self.arrived()
+        if paths and self.take:
+            self.take(paths)
+
     def show_folder(self):
         folder = os.path.join(self.host.settings["folder"], "С телефона")
         os.makedirs(folder, exist_ok=True)
@@ -115,6 +127,10 @@ class BridgeCard(QWidget):
         self.allow_btn.setVisible(needs)
         self.add_btn.setVisible(live)
         self.folder_btn.setVisible(live)
+        self.chat_btn.setVisible(bool(self.take and self.arrived()))
+        if not self.chat_btn.isHidden():
+            self.chat_btn.adjustSize()
+            self.chat_btn.move(WIDE - 16 - self.chat_btn.width(), 14)
         x = WIDE - 16
         for item in (self.close_btn, self.full_btn, self.folder_btn, self.add_btn, self.allow_btn,
                      self.open_btn):
@@ -130,6 +146,16 @@ class BridgeCard(QWidget):
         p.setPen(QColor(colour))
         text = QFontMetricsF(p.font()).elidedText(text, Qt.ElideMiddle, rect.width())
         p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, text)
+
+    def badge(self, p, rect, name):
+        """Значок файла: плитка с расширением."""
+        ext = os.path.splitext(name)[1][1:5].upper() or "—"
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(rect, 9, 9)
+        p.setFont(font(8, True))
+        p.setPen(QColor(T["ac"]))
+        p.drawText(rect, Qt.AlignCenter, ext)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -169,7 +195,7 @@ class BridgeCard(QWidget):
             y += 72
         names = [(i["name"], "ушёл на телефон" if i["done"] else "ждёт", "") for i in shot["shared"]] \
             if hub else [(os.path.basename(path), "", "") for path in self.files]
-        names += [(i["name"], "пришёл с телефона · щёлкни, чтобы открыть", i.get("path", ""))
+        names += [(i["name"], "с телефона · клик открывает", i.get("path", ""))
                   for i in done]
         self.rows = []
         if not names:
@@ -177,8 +203,9 @@ class BridgeCard(QWidget):
         for name, note, path in names[-(3 if moving else 4):]:
             if path:
                 self.rows.append((QRectF(182, y, WIDE - 198, 34), path))
-            self.line(p, QRectF(182, y, WIDE - 198, 18), name, 13, T["fg"], True)
+            self.badge(p, QRectF(182, y + 2, 30, 30), name)
+            self.line(p, QRectF(220, y, WIDE - 236, 18), name, 13, T["fg"], True)
             if note:
-                self.line(p, QRectF(182, y + 17, WIDE - 198, 16), note, 11, T["mu"])
+                self.line(p, QRectF(220, y + 17, WIDE - 236, 16), note, 11, T["mu"])
             y += 36
         p.end()

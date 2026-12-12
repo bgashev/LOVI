@@ -20,11 +20,11 @@ URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 
 # Всё, что есть в программе: по этому модель помогает выбрать инструмент
 ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
-СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск.
+СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
 ВИДЕО: Видеоредактор — полный монтаж в окне. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
 ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
 ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF: LOVI PDF — читать и править; из чата pdf_stamp (надпись или подпись текстом), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+PDF: LOVI PDF — читать и править; из чата read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
@@ -444,12 +444,21 @@ def make_qr(files, args, say, cancelled, ctx):
             if not picture.save(str(target)):
                 raise toolwork.Failed("не смог сохранить картинку")
             made.append(str(target))
+            for ext in ("svg", "pdf"):
+                extra = str(convert.free_path(ctx["folder"], name, ext))
+                qrstyle.render(text, style or "strict", look=look, out=extra)
+                made.append(extra)
             continue
         code = segno.make(text, error="m", micro=False)
-        for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10})):
+        for ext, extra in (("png", {"scale": 20}), ("svg", {"scale": 10}), ("pdf", {"scale": 10})):
             target = convert.free_path(ctx["folder"], name, ext)
             code.save(target, border=4, **extra)
             made.append(target)
+    if len(items) == 1:   # один код — показываем его карточкой
+        from . import qrstyle
+        ink = str(args.get("color") or "")
+        good = not ink or qrstyle.readable(ink).name().lower() == ink.lower()
+        ctx["qr"] = {**{os.path.splitext(p)[1][1:]: str(p) for p in made}, "good": good}
     return made
 
 
@@ -696,6 +705,14 @@ def disk_usage(files, args, say, cancelled, ctx):
         "kinds": kinds[:6], "denied": result.denied, "seconds": result.seconds,
         "folders": [(c.path, c.size) for c in result.root.children if c.folder][:4],
         "big": [(n.path, n.size) for n in result.top()[:4]]}
+    if args.get("find") == "dupes":
+        groups = disk.duplicates(result.root, lambda v: say(.5 + v * .5, "Ищу одинаковые файлы"),
+                                 cancelled)
+        if cancelled():
+            raise toolwork.Cancelled()
+        ctx["disk"]["dupes"] = [(g[0].size, [n.path for n in g]) for g in groups[:30]]
+        if "notes" in ctx:
+            ctx["notes"].append(f"Групп одинаковых файлов: {len(groups)}." )
     if "notes" in ctx:   # коротко для самой модели: чтобы могла отвечать на вопросы по цифрам
         top = ", ".join(f"{name} {disk.human(size)}" for name, _, size, _ in kinds[:3])
         ctx["notes"].append(f"{path}: занято {disk.human(result.root.size)}, "
@@ -752,7 +769,8 @@ SKILLS = {skill.key: skill for skill in (
            "wait": _number("секунд до начала")}, need_files=False),
     Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
           "Посмотреть, что занимает место на диске или в папке (по видам файлов и самое тяжёлое)",
-          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке")},
+          {"where": _text("где: downloads, desktop, documents, home, drive или путь к папке"),
+           "find": _text("dupes — найти одинаковые файлы", "dupes")},
           need_files=False),
     Skill("remove_voice", "Удаляю голос", AUDIO + VIDEO, remove_voice,
           "Разделить песню на минусовку и вокал (убрать голос или музыку)",
@@ -830,10 +848,13 @@ SKILLS = {skill.key: skill for skill in (
           {"op": _text("что сделать", *actions.VIDEO_OPS),
            "degrees": _number("для rotate: 90, 180 или 270")}, many=True),
     Skill("pdf_stamp", "Пишу на странице", PDF, actions.pdf_stamp,
-          "Поставить надпись или подпись текстом на страницу PDF",
+          "Поставить на страницу PDF надпись текстом или картинку-подпись (приложенную)",
           {"text": _text("что написать"), "corner": _text("где", *actions.CORNERS),
            "pages": _text("last, first, all или номера 1-3,5"),
-           "size": _number("размер букв в пунктах"), "color": _text("цвет #rrggbb")}),
+           "size": _number("размер букв в пунктах"), "color": _text("цвет #rrggbb"),
+           "image": {"type": "boolean", "description": "поставить приложенную картинку-подпись"}}),
+    Skill("read_aloud", "Озвучиваю", (".pdf", ".txt", ".md"), actions.read_aloud,
+          "Прочитать вслух PDF или текстовый файл: получается MP3 системным голосом"),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
           "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
     Skill("app_settings", "Меняю настройки", ANY, None,
@@ -905,6 +926,8 @@ def _gives(key, args):
         return ("." + str(args["format"]).lower().lstrip("."),)
     if key == "vectorize":
         return (".svg", ".pdf")
+    if key == "read_aloud":
+        return (".mp3",)
     if key == "draw":
         return (".png",)
     if key == "video_edit":
@@ -954,7 +977,7 @@ def tidy(steps, files=()):
                 continue
         kept.append((key, args))
         if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
-                   "cdr_export", *PDF_OUT):
+                   "cdr_export", "read_aloud", *PDF_OUT):
             gave = _gives(key, args)
             made = True if gave is None else gave
         elif key not in REPLACES and made is None:
@@ -967,6 +990,7 @@ def tidy(steps, files=()):
 
 def run_plan(steps, attached, earlier, context, progress, cancelled, made):
     """Шаги по порядку: результат каждого проверяется и идёт в следующий."""
+    context["images"] = [p for p in attached if os.path.splitext(p)[1].lower() in PHOTO]
     base = context.get("offset", 0)   # повтор с середины: шаги до него уже сделаны
     outputs, total = list(context.get("kept", [])), len(steps)
     chain = made.get("chain")
@@ -1034,6 +1058,8 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
         made["files"] = outputs
         if context.get("pairs"):   # улучшенное фото: потом покажем «до / после»
             made["compare"] = list(context["pairs"][-1])
+        if context.get("qr") and key == "make_qr":
+            made["qr"] = context["qr"]
         if context.get("disk"):    # карточка «что занимает место»
             made["disk"] = context["disk"]
         if context.get("tracks"):   # разделённая песня: окно «Послушать»
@@ -1395,6 +1421,7 @@ RULES = (
     ("convert", r"((извлеки|достань|вытащи|сохрани)\w* (только )?(звук|аудио)( дорожку)?)", lambda t: {"format": "MP3"}),
     ("convert", r"((сделай|сделать|переведи)\w*[^.]{0,12}\b(gif|гиф)\w*)", lambda t: {"format": "GIF"}),
     ("convert", r"(\bв (картинк\w+|изображени\w+))", lambda t: {"format": "PNG" if "png" in t else "JPG"}),
+    ("read_aloud", r"(прочитай|прочти|зачитай|озвучь)\w*( мне)?( это| этот \w+| файл| документ| pdf)?( вслух)?", lambda t: {}),
     ("cdr_export", r"(вектор|в pdf|в пдф|экспорт)\w*", lambda t: {}),
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
@@ -1486,13 +1513,22 @@ def understand(question, files=()):
             found = parse(text)
             if found:
                 return [(key, found)]
+    if not files and re.search(r"слайд[- ]?шоу\w* (из|по) папк", text):
+        return [("photo_show", {"action": "slideshow"})]
+    if not files and re.search(r"(прими|получи|забери|скинь мне|перекинь)\w*[^.]{0,24}с телефона", text):
+        return [("to_phone", {})]
+    if not files and re.search(r"(дубликат|одинаков\w+ файл|повторяющ\w+ файл)", text) \
+            and re.search(r"(найди|покажи|поищи|убери|удали|проверь)", text):
+        return [("disk_usage", {**_disk_args(text), "find": "dupes"})]
     pictures = [p for p in files if os.path.splitext(p)[1].lower() in PHOTO]
+    if pictures and any(p.lower().endswith(".pdf") for p in files) and re.search(r"(подпиши|поставь подпись|поставь печать)", text):
+        return [("pdf_stamp", {"image": True})]
     if pictures and re.search(r"слайд[- ]?шоу", text):
         return [("photo_show", {"action": "slideshow"})]
     if len(pictures) == 2 and re.search(r"сравни", text):
         return [("photo_show", {"action": "compare"})]
     if pictures and re.search(r"(подправ|поправ|доработ)\w*[^.]{0,20}(кист|фон\w* вручную)|разбер\w* на слои", text):
-        return [("open_tool", {"tool": "cutout"})]
+        return [("open_tool", {"tool": "cutout", "brush": True})]
     link = URL.search(question)
     code = qrwords.parse(question)
     if code:
