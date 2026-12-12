@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
+from .. import tips
 from ..accent import shades
 from ..widgets import T, groove, thumb, WINDOW, window_shape
 from . import guides
@@ -357,6 +358,7 @@ class Round(QAbstractButton):
         self.slash = 1.0 if icon == "globe" else 0.0   # штрих «сеть выключена»
         self.setFixedSize(size, size)
         self.setToolTip(tip)
+        tips.own(self)   # подсказка — капсула, как во всей программе, а не системный прямоугольник
         self.setAccessibleName(tip)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
@@ -631,6 +633,7 @@ class Pills(QWidget):
         self.setFixedHeight(34)
         if bare:
             self.setToolTip(self.items[0][1])  # чтобы подсказки заметили виджет заранее
+            tips.own(self)
         self.slide = QVariantAnimation(self)
         self.slide.setDuration(460)
         curve = QEasingCurve(QEasingCurve.OutBack)
