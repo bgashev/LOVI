@@ -1,9 +1,9 @@
-"""Меню моделей из чипа в поле: две строки, «Ум» и «Рисунок». Заменяет старую шторку с каталогом.
+"""Меню моделей из чипа в поле: две колонки, «Ум» и «Рисунок». Заменяет старую шторку с каталогом.
 
 Интерфейс как у прежней шторки (open_for, build, sync, hide, kind), чтобы страница не менялась."""
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..parts import font
 from ..voiceparts import badge, cool, pick
@@ -12,7 +12,10 @@ from . import lens
 
 TITLES = {"text": "Ум", "image": "Рисунок"}
 GLYPHS = {"text": "letters", "image": "photo"}
-WIDE = 460
+COLUMN = 392      # ширина колонки
+GAP = 12
+WIDE = 2 * COLUMN + GAP + 24
+HIGH = 72         # строка модели: название и две строки состояния
 
 
 class PopRow(QWidget):
@@ -22,7 +25,7 @@ class PopRow(QWidget):
         super().__init__()
         self.pop, self.kind, self.row = pop, kind, row
         self.state, self.sign = {}, None
-        self.setFixedHeight(62)
+        self.setFixedHeight(HIGH)
         self.line = QHBoxLayout(self)
         self.line.setContentsMargins(64, 0, 12, 0)
         self.line.setSpacing(6)
@@ -85,18 +88,17 @@ class PopRow(QWidget):
         p.setPen(pick() if on else Qt.NoPen)
         p.setBrush(cool())
         p.drawRoundedRect(box, 20, 20)
-        p.drawImage(QRectF(9, 5, 46, 46), badge(GLYPHS[self.kind]))
+        p.drawImage(QRectF(9, (HIGH - 46) / 2, 46, 46), badge(GLYPHS[self.kind]))
         p.setFont(font(13, True))
         p.setPen(QColor(T["fg"]))
         right = 12 + sum(b.width() + 6 for b in self.buttons)
         wide = self.width() - 66 - right
-        title = f"{TITLES[self.kind]} · {self.row['name']}"
-        title = p.fontMetrics().elidedText(title, Qt.ElideRight, int(wide))
-        p.drawText(QRectF(66, 11, wide, 18), Qt.AlignLeft | Qt.AlignVCenter, title)
+        title = p.fontMetrics().elidedText(self.row["name"], Qt.ElideRight, int(wide))
+        p.drawText(QRectF(66, 9, wide, 18), Qt.AlignLeft | Qt.AlignVCenter, title)
         p.setFont(font(11, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(66, 31, wide, 16), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.note(), Qt.ElideRight, int(wide)))
+        p.drawText(QRectF(66, 29, wide, 32), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                   self.note())
         if self.state.get("busy"):
             bar = QRectF(66, self.height() - 11, min(wide, 170), 4)
             p.setPen(Qt.NoPen)
@@ -113,12 +115,19 @@ class ModelPop(QWidget):
 
     def __init__(self, page):
         super().__init__(page)
-        self.page, self.rows = page, []
+        self.page, self.rows, self.narrow = page, [], False
         self.body = QFrame(self)
         self.body.setObjectName("pop")
-        self.column = QVBoxLayout(self.body)
-        self.column.setContentsMargins(12, 12, 12, 10)
-        self.column.setSpacing(8)
+        self.grid = QGridLayout(self.body)
+        self.grid.setContentsMargins(12, 12, 12, 10)
+        self.grid.setHorizontalSpacing(GAP)
+        self.grid.setVerticalSpacing(8)
+        self.heads, self.columns = {}, {}
+        for kind, title in TITLES.items():
+            head = QLabel(title, self.body)
+            head.setFixedHeight(18)
+            head.setStyleSheet(f"color:{T['fg']}; font-size:13px; font-weight:800; padding-left:4px;")
+            self.heads[kind] = head
         self.hint = QLabel("Всё работает на этом компьютере, без интернета после скачивания")
         self.hint.setObjectName("muted")
         self.hint.setWordWrap(True)
@@ -141,18 +150,29 @@ class ModelPop(QWidget):
             row.hide()
             row.deleteLater()
         self.rows = []
-        while self.column.count():
-            self.column.takeAt(0)
-        for kind in ("text", "image"):
+        while self.grid.count():
+            self.grid.takeAt(0)
+        self.narrow = self.width() < WIDE + 16   # в узком окне колонки встают друг под друга
+        line = 0
+        for spot, kind in enumerate(TITLES):
+            column = QVBoxLayout()
+            column.setSpacing(8)
+            self.heads[kind].setStyleSheet(
+                f"color:{T['fg']}; font-size:13px; font-weight:800; padding-left:4px;")
+            column.addWidget(self.heads[kind])
+            self.columns[kind] = []
             for item in self.page.rows(kind):
                 if item.get("group"):
                     continue
                 row = PopRow(self, kind, item)
-                self.column.addWidget(row)
+                column.addWidget(row)
                 self.rows.append(row)
-        self.column.addWidget(self.hint)
-        self.body.setFixedWidth(WIDE)
-        self.body.adjustSize()
+                self.columns[kind].append(row)
+            column.addStretch()
+            self.grid.addLayout(column, spot if self.narrow else 0, 0 if self.narrow else spot)
+            line = spot if self.narrow else 0
+        self.grid.addWidget(self.hint, line + 1, 0, 1, 1 if self.narrow else 2)
+        self.body.setFixedWidth(COLUMN + 24 if self.narrow else WIDE)
         self.sync()
         self.place()
 
@@ -161,14 +181,15 @@ class ModelPop(QWidget):
             return
         for row in self.rows:
             row.put(self.page.state(row.row["key"]))
-        self.body.adjustSize()
         self.place()
 
     def place(self):
         dock, plate = self.page.dock, self.page.edge_line.rect_now
         top = dock.mapTo(self.page, QPoint(0, 0)) - self.pos()
         wide = self.body.width()
-        high = 12 + 10 + 8 * len(self.rows) + sum(r.height() for r in self.rows) + self.hint.heightForWidth(WIDE - 24)
+        tall = [18 + (HIGH + 8) * len(rows) for rows in self.columns.values()]
+        inside = sum(tall) + 8 if self.narrow else max(tall, default=0)
+        high = 12 + 10 + inside + 8 + self.hint.heightForWidth(wide - 24)
         self.body.setFixedHeight(high)
         left = 24 if plate.isEmpty() else plate.x() - 8
         x = max(8, min(top.x() + int(left), self.width() - wide - 8))
@@ -176,7 +197,11 @@ class ModelPop(QWidget):
         self.update()
 
     def resizeEvent(self, _):
-        if self.rows:
+        if not self.rows:
+            return
+        if self.narrow != (self.width() < WIDE + 16):
+            self.build()
+        else:
             self.place()
 
     def paintEvent(self, _):

@@ -149,18 +149,22 @@ class NavItem(QAbstractButton):
         # значок раздела: матовое стекло, уменьшенное до 31 px; чуть сдвигается под мышью
         shift = 1.5 if self.isChecked() or self.underMouse() else 0.0
         # в меню — только стеклянная плашка: цветные кружки у семи строк подряд рябили
-        p.drawImage(QRectF(6 - shift, (self.height() - 31) / 2 + shift / 2 - 1.8, 31, 31),
-                    kit.badge(self.icon_key, "#00000000"))
+        side = 37
+        plate = QRectF(12 - shift, (self.height() - side) / 2 + shift / 2, side, side)
+        p.setPen(QPen(kit.ink("fg", .26), 1.7))   # только контур, без заливки: тоньше не видно
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(plate, 12, 12)
+        kit.draw_icon(p, self.icon_key, plate.x() + 9, plate.y() + 9, 19, "fg")
         status = self.status()
-        room = self.width() - 50
+        room = self.width() - 65
         p.setPen(QColor(T["fg"]))
         p.setFont(font(13))
         metrics = QFontMetricsF(p.font())
-        p.drawText(QPointF(44, 22 if status else 30), metrics.elidedText(self.text(), Qt.ElideRight, room))
+        p.drawText(QPointF(60, 22 if status else 30), metrics.elidedText(self.text(), Qt.ElideRight, room))
         if status:
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11, False))
-            p.drawText(QPointF(44, 38), QFontMetricsF(p.font()).elidedText(status, Qt.ElideRight, room))
+            p.drawText(QPointF(60, 38), QFontMetricsF(p.font()).elidedText(status, Qt.ElideRight, room))
 
 
 class BackButton(QAbstractButton):

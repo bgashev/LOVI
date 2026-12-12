@@ -481,6 +481,56 @@ def picked(pick, videos):
     return [video for video in videos if video["n"] in wanted]
 
 
+def transcribe(files, args, say, cancelled, ctx):
+    """Речь из записи в документ: DOCX (открывается в LOVI Word), TXT или PDF."""
+    from ..analysis import words
+    from . import docs
+    store = ctx["store"]
+    language = str(args.get("language") or "auto")
+    language = language if language in ("ru", "en", "kk") else "auto"
+    fmt = str(args.get("format") or "docx").lower().lstrip(".")
+    fmt = fmt if fmt in ("docx", "txt", "pdf", "md") else "docx"
+    made = []
+    for path in files:
+        for key in words.missing(store, language):
+            store.download(key, lambda share, line: say(share, f"Скачиваю модель речи · {line}"),
+                           cancelled)
+        result = words.transcribe(path, store, language, say, cancelled)
+        name = os.path.splitext(os.path.basename(path))[0]
+        text = f"# {name}\n\n{words.plain(result)}"
+        if fmt == "md":   # черновик для следующего шага — LOVI Word
+            out = convert.free_path(ctx["folder"], toolwork._stem(path), "md")
+            with open(out, "w", encoding="utf-8") as file:
+                file.write(text + "\n")
+            made.append(out)
+        else:
+            made.append(docs.write(text, fmt, str(ctx["folder"])))
+    return made
+
+
+def lovi_word(files, args, say, cancelled, ctx):
+    """Текст кладёт в документ сам LOVI Word; если его ещё нет — сначала ставим."""
+    from .. import craft
+    from . import docs
+    fmt = str(args.get("format") or "docx").lower().lstrip(".")
+    fmt = fmt if fmt in ("docx", "pdf", "odt", "rtf") else "docx"
+    if not craft.supported():   # не Windows и не macOS: LOVI Word сюда не ставится
+        fmt = fmt if fmt in ("docx", "pdf") else "docx"
+        return [docs.write(open(path, encoding="utf-8-sig").read(), fmt, str(ctx["folder"]))
+                for path in files]
+    if not craft.installed("wordcraft"):
+        weight = craft.size("wordcraft")
+        craft.install("wordcraft", lambda done: say(
+            .8 * done / weight, f"Скачиваю LOVI Word · {done >> 20} из {weight >> 20} МБ"), cancelled)
+    made = []
+    for path in files:
+        say(.85, "LOVI Word собирает документ")
+        out = convert.free_path(ctx["folder"], toolwork._stem(path), fmt)
+        craft.run("wordcraft", ["convert", path, out])
+        made.append(out)
+    return made
+
+
 def download(files, args, say, cancelled, ctx):
     from .. import engine
     url = str(args.get("url") or "").strip()
@@ -910,6 +960,14 @@ SKILLS = {skill.key: skill for skill in (
           {"format": _text("формат", "zip", "7z"), "password": _text("пароль")}, many=True),
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
           {"password": _text("пароль")}),
+    Skill("transcribe", "Расшифровываю", AUDIO + VIDEO, transcribe,
+          "Выписать речь из аудио или видео в документ (LOVI Word: DOCX; ещё TXT, PDF). Для ссылки "
+          "сначала download со what=audio, потом этот шаг",
+          {"format": _text("формат", "docx", "txt", "pdf"),
+           "language": _text("язык речи", "auto", "ru", "en", "kk")}),
+    Skill("lovi_word", "LOVI Word", (".md", ".txt"), lovi_word,
+          "Поместить готовый текст в документ LOVI Word и отдать файл в чат. Ставится после transcribe "
+          "(format=md)", {"format": _text("формат файла", "docx", "pdf", "odt", "rtf")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
           "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
           {"filter": _text("название фильтра или описание")}),
@@ -945,7 +1003,7 @@ def _checked(skill, result, last):
 # после этих шагов исходный файл больше не нужен: есть его новая версия
 REPLACES = ("compress", "trim", "sound", "upscale", "remove_background", "erase_object",
             "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join", "pdf_stamp",
-            "video_edit")
+            "video_edit", "lovi_word")   # lovi_word: черновик .md в итог не нужен
 LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна песня, а не минусовка
 SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
 
@@ -965,6 +1023,10 @@ def _gives(key, args):
         return (".svg", ".pdf")
     if key == "read_aloud":
         return (".mp3",)
+    if key == "lovi_word":
+        return ("." + str(args.get("format") or "docx"),)
+    if key == "transcribe":
+        return ("." + str(args.get("format") or "docx"),)
     if key == "draw":
         return (".png",)
     if key == "video_edit":
@@ -1014,7 +1076,8 @@ def tidy(steps, files=()):
                 continue
         kept.append((key, args))
         if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
-                   "cdr_export", "doc_convert", "read_aloud", *PDF_OUT):
+                   "cdr_export", "doc_convert", "read_aloud", "transcribe",
+                   "lovi_word", *PDF_OUT):
             gave = _gives(key, args)
             made = True if gave is None else gave
         elif key not in REPLACES and made is None:
@@ -1621,6 +1684,35 @@ def _after_link(rest, what):
     return steps
 
 
+# «скачай из видео текст», «расшифруй это видео», «что там говорят»
+SPEECH_TEXT = (r"(расшифр|транскриб|(скача|вытащ|достан|получ|выпиш|вытян|извлек|сдела)\w*[^.:]{0,30}\bтекст\b"
+               r"|\bтекст\w* (из|с) (эт\w+ )?(видео|ролик|запис)|(из|с) (эт\w+ )?(видео|ролика)\w*[^.:]{0,16}\bтекст\b)")
+# после «потом» названо действие, которого правила не знают: пусть цепочку соберёт модель
+SEQUEL = (r"\b(потом|затем|после (этого|чего)|а дальше)\b.*?(сдела|помест|встав|переве|пришл|выдай|отправ|"
+          r"сохран|напиши|перескаж|открой|добав)")
+
+
+IN_WORD = re.compile(r"(lovi word|wordcraft|\bворд)", re.I)
+
+
+def _speech_steps(rest):
+    """Расшифровка и, если нужен документ, LOVI Word отдельным шагом."""
+    fmt = "pdf" if re.search(r"pdf|пдф", rest) else \
+        "txt" if re.search(r"\btxt\b|простой текст|блокнот", rest) else "docx"
+    language = next((code for stem, code in (("на русск", "ru"), ("на англ", "en"), ("на казах", "kk"))
+                     if stem in rest), "auto")
+    if fmt == "txt" and not IN_WORD.search(rest):
+        return [("transcribe", {"format": "txt", "language": language})]
+    return [("transcribe", {"format": "md", "language": language}),
+            ("lovi_word", {"format": "pdf" if fmt == "pdf" else "docx"})]
+
+
+def _speech_chain(url, rest):
+    if "субтитр" in rest or not re.search(SPEECH_TEXT, rest):
+        return []
+    return [("download", {"url": url, "what": "audio"}), *_speech_steps(rest)]
+
+
 def understand(question, files=()):
     """[(действие, настройки)] по простым правилам. Пустой список — пусть думает модель.
 
@@ -1658,6 +1750,9 @@ def understand(question, files=()):
     if not files and re.search(r"(дубликат|одинаков\w+ файл|повторяющ\w+ файл)", text) \
             and re.search(r"(найди|покажи|поищи|убери|удали|проверь)", text):
         return [("disk_usage", {**_disk_args(text), "find": "dupes"})]
+    if files and all(p.lower().endswith(AUDIO + VIDEO) for p in files) and IN_WORD.search(text) \
+            and re.search(SPEECH_TEXT, text):
+        return _speech_steps(text)
     media = [p for p in files if p.lower().endswith(AUDIO + VIDEO)]
     songs = [p for p in files if p.lower().endswith(AUDIO)]
     play = re.search(r" (включи|поставь|проиграй|сыграй|воспроизведи)\w* (мне )?(что[- ]нибудь |немного )?"
@@ -1696,8 +1791,13 @@ def understand(question, files=()):
         if re.search(r"\b(qr|кьюар|куар)", text):
             return [("make_qr", {"text": url})]
         rest = text.replace(link[0].lower(), " ").strip(" .,!")
+        speech = _speech_chain(url, rest)
+        if speech:
+            return speech
         args = _link_args(rest)
         then = _after_link(rest, args["what"])
+        if not then and re.search(SEQUEL, rest):
+            return []
         if not rest or then or re.search(r"(скача|загруз|сохрани|download|качни|субтитр|фрагмент|выреж)", rest):
             return [("download", {"url": url, **args}), *then]
         return []

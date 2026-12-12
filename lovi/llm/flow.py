@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLay
 from .. import voiceparts
 from ..parts import font
 from ..widgets import T
-from . import lens
+from . import chatlook, lens
 
 GUTTER = 56      # поле слева под рой
 
@@ -31,6 +31,12 @@ def dot_orb(p, centre, radius):
         p.drawEllipse(QPointF(centre.x() + x * radius, centre.y() + y * radius), size, size)
 
 
+def plate():
+    """Реплики и значки под ними: ночью чёрные, как поле ввода; днём молочные."""
+    night = QColor(T["bg"]).lightness() < 128
+    return QColor(0, 0, 0) if night else voiceparts.cool()
+
+
 class Pill(QWidget):
     """Общая подложка для значков под репликой."""
 
@@ -46,7 +52,7 @@ class Pill(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(voiceparts.cool())
+        p.setBrush(plate())
         p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
 
 
@@ -91,7 +97,7 @@ class Fly(QWidget):
         a, b = self.start, self.target
         box = QRectF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k,
                      a.width() + (b.width() - a.width()) * k, a.height() + (b.height() - a.height()) * k)
-        end = voiceparts.cool()
+        end = plate()
         fill = QColor(*(round(x + (y - x) * k) for x, y in zip(self.field.getRgb()[:3], end.getRgb()[:3])))
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -100,7 +106,7 @@ class Fly(QWidget):
         radius = min(22, box.height() / 2)
         p.drawRoundedRect(box, radius, radius)
         p.setPen(QColor(T["fg"]))
-        p.setFont(font(14, False))
+        p.setFont(chatlook.font())
         p.drawText(box.adjusted(16, 10, -16, -6), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, self.text)
 
 
@@ -194,7 +200,7 @@ class Down(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
-        p.setBrush(voiceparts.cool())
+        p.setBrush(plate())
         p.drawEllipse(QRectF(self.rect()))
         p.setPen(QPen(QColor(T["fg"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawLine(18, 11, 18, 24)
