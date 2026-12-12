@@ -791,7 +791,6 @@ class Viewer(ViewerWindow):
                      self.tool_entry("Анализ звука", "analysis")]
         else:
             first = [self.tool_entry("Быстрая обрезка", "video"),
-                     self.tool_entry("Видеоредактор", "editor"),
                      self.tool_entry("Анализ звука", "analysis")]
         return [*first, self.tool_entry("Удалить голос", "voice"), None,
                 self.tool_entry("Конвертировать", "convert"),

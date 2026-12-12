@@ -69,8 +69,6 @@ wait(700)
 assert tools.group == "audio" and len(tools.shown()) == 11  # назад в ту же категорию
 tools.home()
 wait(700)
-from lovi import craft
-craft.supported = lambda: True   # «LOVI PDF» как на Windows и macOS: страницей, а не окном просмотрщика
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)

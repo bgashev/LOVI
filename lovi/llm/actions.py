@@ -367,19 +367,24 @@ def cdr_export(files, args, say, cancelled, ctx):
     return made
 
 
+DOC_SOURCES, DOC_TARGETS = (".md", ".txt"), ("docx", "pdf", "txt")
+
+
 def doc_convert(files, args, say, cancelled, ctx):
-    """Документы и таблицы переводят LOVI Word и LOVI Grid своей командной строкой."""
-    from .. import craft
+    """Текст .md и .txt в DOCX, PDF или TXT собирает сама студия. Остальные документы и таблицы
+    переводят LOVI Word и LOVI Grid, а они пока в разработке: честно говорим об этом."""
+    from . import docs
     target = str(args.get("format") or "pdf").lower().lstrip(".")
     made = []
     for number, path in enumerate(files):
         if cancelled():
             break
-        key = craft.converter(path, target)
-        if key is None:
-            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести нечем")
-        say(number / len(files), f"{craft.APPS[key]['name']} переводит")
-        out = convert.free_path(ctx["folder"], toolwork._stem(path), target)
-        craft.run(key, ["convert", path, out])
-        made.append(out)
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in DOC_SOURCES or target not in DOC_TARGETS or ext == "." + target:
+            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести пока нечем: "
+                                  "LOVI Word и LOVI Grid ещё в разработке")
+        say(number / len(files), "Собираю документ")
+        with open(path, encoding="utf-8-sig", errors="replace") as source:
+            text = source.read()
+        made.append(docs.write(text, target, str(ctx["folder"]), toolwork._stem(path)))
     return made

@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
-from . import craft
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
@@ -3017,11 +3016,6 @@ class Window(QWidget):
             stats.track("tool.view_" + kind)
             if section == shellmenu.EXTRACT and kind == "archive":
                 viewers.open_viewer(self, kind).unpack_now(path)
-            elif kind == "pdf" and craft.installed("pdfcraft"):  # PDF открывает LOVI PDF
-                try:
-                    craft.open_files("pdfcraft", [path])
-                except craft.Failed:
-                    viewers.open_viewer(self, kind, path)
             else:
                 viewers.open_viewer(self, kind, path)
 

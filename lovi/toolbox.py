@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .rail import HomeBack, NoNav
-from . import craft
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
@@ -42,7 +41,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "LOVI Cut", "Монтаж видео", "tool.editor"),
+         ("editor", "LOVI Cut", "В разработке", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
@@ -62,13 +61,14 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Фото", "Увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Читать, править, защищать", "tool.view_pdf"),
-         ("wordcraft", "LOVI Word", "Документы и DOCX", "tool.wordcraft"),
-         ("gridcraft", "LOVI Grid", "Таблицы и формулы", "tool.gridcraft"),
+         ("viewpdf", "LOVI PDF", "В разработке", "tool.view_pdf"),
+         ("wordcraft", "LOVI Word", "В разработке", "tool.wordcraft"),
+         ("gridcraft", "LOVI Grid", "В разработке", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("cutout", "upscale")  # теперь режимы «LOVI Фото», отдельных карточек нет
+SOON = ("editor", "viewpdf", "wordcraft", "gridcraft")  # страница-плашка «В разработке» (lovi/soon.py)
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -84,7 +84,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
          "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
-         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut concat",
+         "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut",
          "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
          "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
          "dictate": "диктовка голос печатать текст микрофон речь распознавание надиктовать горячая клавиша",
@@ -121,8 +121,8 @@ def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
     if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "notes", "dictate", "timer", "screentext"):  # файлы с витрины не берут
         return False
-    if key in ("wordcraft", "gridcraft"):
-        return ext in craft.APPS[key]["kinds"]
+    if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
+        return False
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
@@ -3254,9 +3254,9 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
-        "viewpdf": ("craft.page", "PdfPage"), "wordcraft": ("craft.page", "WordPage"),
-        "gridcraft": ("craft.page", "GridPage"),
-        "editor": ("craft.page", "CutPage")}
+        "viewpdf": ("soon", "PdfPage"), "wordcraft": ("soon", "WordPage"),
+        "gridcraft": ("soon", "GridPage"),
+        "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
 
@@ -3542,33 +3542,15 @@ class Toolbox(QWidget):
             key = "lphoto"
         self.pin_mode(False)
         self.search.clear()
-        if key in PDF_OLD and craft.supported():
+        if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in craft.TOOL and (craft.supported() or key not in ("viewpdf", "editor")):
-            files = [p for p in self.waiting if suits(key, p)]
-            if files and craft.installed(craft.TOOL[key]):   # файл уже в руках — сразу в программу
-                self.back(False)
-                return craft.open_files(craft.TOOL[key], files)
-        elif key == "viewpdf" or key in PDF_OLD:
-            files = [p for p in self.waiting if p.lower().endswith(".pdf")]
-            if self.waiting:
-                self.back(False)
-            window = viewers.open_viewer(self.host, "pdf")
-            window.add_files([os.path.abspath(p) for p in files])
-            window.set_mode(1 if key in PDF_OLD or len(files) > 1 else 0)
-            return window
-        if key in VIEWERS and not (key == "viewpdf" and craft.supported()):  # просмотрщики — отдельные окна
+        if key in VIEWERS and key not in SOON:  # просмотрщики — отдельные окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
             return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
-        if key == "editor" and not craft.supported():  # старый редактор остаётся запасным, брошенные файлы уходят в материалы
-            files = [p for p in self.waiting if suits(key, p)]
-            if self.waiting:
-                self.back(False)
-            return self.host.open_editor(files)
         page = self.screen(key)
         if start:  # стартовый экран: список моделей сам не выскакивает
             page.quiet = True

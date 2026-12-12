@@ -24,7 +24,6 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from ..craft import manual
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -2452,8 +2451,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
-        memo = "\n\n".join(filter(None, (guides.context(question, lambda key: bool(self.models.path(key))),
-                                        manual.context(question))))
+        memo = guides.context(question, lambda key: bool(self.models.path(key)))
         if memo:
             system += "\n\n" + memo
         guide = memos.context(question)
@@ -3825,23 +3823,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
-        if key == "editor":
-            from .. import craft
-            if not craft.supported():
-                return host.open_editor(files)
-            if craft.installed("concat"):
-                return craft.open_files("concat", [])
-        if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
-            from .. import craft
-            if craft.supported():
-                if craft.installed("pdfcraft"):
-                    return craft.open_files("pdfcraft", list(files or []))
-                host.open_target("viewpdf")
-                return host.tools.page.add(list(files or []))
-            from ..viewers import open_viewer
-            window = open_viewer(host, "pdf")
-            window.add_files(list(files or []))
-            return window.set_mode(0 if key == "viewpdf" else 1)
+        if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь LOVI PDF
+            key = "viewpdf"
         host.open_target(key)
         if host.tools.page is not None and host.tools.page is not self and files:
             fit = [p for p in files if suits(key, p)]

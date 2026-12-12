@@ -21,10 +21,10 @@ URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 # Всё, что есть в программе: по этому модель помогает выбрать инструмент
 ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
 СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
-ВИДЕО: LOVI Cut (бывший Видеоредактор) — полный монтаж в своём окне. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
+ВИДЕО: LOVI Cut (полный монтаж с дорожками) пока в разработке, открыть его нельзя. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
 ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
 ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF и документы (всё в «Инструменты → Прочее», каждую программу один раз скачать): LOVI PDF (читать, править, страницы, пароль), LOVI Word (DOCX как в Word), LOVI Grid (таблицы как в Excel); открыть — open_tool, перевести формат документа или таблицы — doc_convert. PDF из чата без скачивания: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+PDF и документы: LOVI PDF, LOVI Word и LOVI Grid пока в разработке, их окна не открываются, говори об этом честно. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
@@ -482,7 +482,7 @@ def picked(pick, videos):
 
 
 def transcribe(files, args, say, cancelled, ctx):
-    """Речь из записи в документ: DOCX (открывается в LOVI Word), TXT или PDF."""
+    """Речь из записи в документ: DOCX, TXT или PDF."""
     from ..analysis import words
     from . import docs
     store = ctx["store"]
@@ -509,25 +509,15 @@ def transcribe(files, args, say, cancelled, ctx):
 
 
 def lovi_word(files, args, say, cancelled, ctx):
-    """Текст кладёт в документ сам LOVI Word; если его ещё нет — сначала ставим."""
-    from .. import craft
+    """Шаг «в LOVI Word»: сам LOVI Word пока в разработке, поэтому DOCX или PDF собирает студия."""
     from . import docs
     fmt = str(args.get("format") or "docx").lower().lstrip(".")
-    fmt = fmt if fmt in ("docx", "pdf", "odt", "rtf") else "docx"
-    if not craft.supported():   # не Windows и не macOS: LOVI Word сюда не ставится
-        fmt = fmt if fmt in ("docx", "pdf") else "docx"
-        return [docs.write(open(path, encoding="utf-8-sig").read(), fmt, str(ctx["folder"]))
-                for path in files]
-    if not craft.installed("wordcraft"):
-        weight = craft.size("wordcraft")
-        craft.install("wordcraft", lambda done: say(
-            .8 * done / weight, f"Скачиваю LOVI Word · {done >> 20} из {weight >> 20} МБ"), cancelled)
+    fmt = fmt if fmt in ("docx", "pdf") else "docx"
     made = []
     for path in files:
-        say(.85, "LOVI Word собирает документ")
-        out = convert.free_path(ctx["folder"], toolwork._stem(path), fmt)
-        craft.run("wordcraft", ["convert", path, out])
-        made.append(out)
+        say(.85, "LOVI Word в разработке, собираю документ сам")
+        with open(path, encoding="utf-8-sig") as source:
+            made.append(docs.write(source.read(), fmt, str(ctx["folder"])))
     return made
 
 
@@ -938,8 +928,8 @@ SKILLS = {skill.key: skill for skill in (
     Skill("doc_convert", "Перевожу документ",
           (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex",
            ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".xlsb"), actions.doc_convert,
-          "Перевести документ (LOVI Word: DOCX, DOC, ODT, RTF, MD, HTML, TXT в PDF и друг в друга) "
-          "или таблицу (LOVI Grid: XLSX, XLS, CSV, ODS в XLSX, CSV, TSV, JSON, HTML)",
+          "Собрать из текста .md или .txt документ DOCX, PDF или TXT. Другие документы и таблицы "
+          "переводят LOVI Word и LOVI Grid, они пока в разработке: шаг честно скажет, что нечем",
           {"format": _text("во что", "pdf", "docx", "odt", "rtf", "md", "html", "txt", "xlsx", "csv",
                            "tsv", "json")}),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
@@ -961,13 +951,14 @@ SKILLS = {skill.key: skill for skill in (
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
           {"password": _text("пароль")}),
     Skill("transcribe", "Расшифровываю", AUDIO + VIDEO, transcribe,
-          "Выписать речь из аудио или видео в документ (LOVI Word: DOCX; ещё TXT, PDF). Для ссылки "
+          "Выписать речь из аудио или видео в документ (DOCX, TXT или PDF). Для ссылки "
           "сначала download со what=audio, потом этот шаг",
           {"format": _text("формат", "docx", "txt", "pdf"),
            "language": _text("язык речи", "auto", "ru", "en", "kk")}),
-    Skill("lovi_word", "LOVI Word", (".md", ".txt"), lovi_word,
-          "Поместить готовый текст в документ LOVI Word и отдать файл в чат. Ставится после transcribe "
-          "(format=md)", {"format": _text("формат файла", "docx", "pdf", "odt", "rtf")}),
+    Skill("lovi_word", "Собираю документ", (".md", ".txt"), lovi_word,
+          "Поместить готовый текст в документ DOCX или PDF и отдать файл в чат (сам LOVI Word пока в "
+          "разработке, документ собирает студия). Ставится после transcribe (format=md)",
+          {"format": _text("формат файла", "docx", "pdf")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
           "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
           {"filter": _text("название фильтра или описание")}),
