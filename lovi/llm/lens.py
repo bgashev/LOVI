@@ -284,6 +284,11 @@ def draw(p, name, centre, size, colour, width=1.7):
     p.setRenderHint(QPainter.Antialiasing)
     p.translate(centre.x() - size / 2, centre.y() - size / 2)
     p.scale(size / 24, size / 24)
+    if name == "stop":  # плотный скруглённый квадрат: контур в кружке читался как мусор
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(colour))
+        p.drawRoundedRect(QRectF(4.5, 4.5, 15, 15), 4.5, 4.5)
+        return p.restore()
     pen = QPen(QColor(colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     p.setBrush(QColor(colour) if name == "play" else Qt.NoBrush)

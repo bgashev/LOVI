@@ -1013,8 +1013,8 @@ class LlmPage(FullPage):
         self.under_row.reserve = lambda: 0 if self.edge_line.rect_now.isEmpty() else int(
             self.edge_line.rect_now.right() - 10 + 8 - self.under_row.x())
         self.panel = modelpop.ModelPop(self)
-        self.sky = Sky(self.stack)
-        self.sky.target = lambda: QRectF(self.dock.mapTo(self.stack, QPoint(0, 0)),
+        self.sky = Sky(self)  # на всю страницу: свечение у нижнего края не срезается
+        self.sky.target = lambda: QRectF(self.dock.mapTo(self, QPoint(0, 0)),
                                          QSizeF(self.dock.size())) if self.dock.isVisible() else None
         self.dict_before = ""
         self.ears = ears.Ears(self)
@@ -1052,7 +1052,7 @@ class LlmPage(FullPage):
         self.center.setGeometry(70, 46, wide - 70, high - 46)
         sky = getattr(self, "sky", None)
         if sky is not None and sky.isVisible():
-            sky.setGeometry(self.stack.rect())
+            sky.setGeometry(self.rect())
         left_pad, right_pad = x - 70, max(0, wide - x - column)
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
@@ -1933,7 +1933,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         spot = answers[-1].mapTo(self, QPoint(0, 0))
         left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
         y = spot.y() + 16 - mini.height() // 2
-        mini.move(max(0, left - mini.width() + 6), max(park, min(y, low - mini.height())))
+        mini.move(max(0, left - mini.width() - 12), max(park, min(y, low - mini.height())))
         mini.raise_()
 
     def to_end(self):
@@ -2218,7 +2218,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.scroll.widget().setVisible(not on)  # место разговора занимает «Созвездие»
         self.input.setReadOnly(on)   # слова пишутся в поле сами, руками в это время не правим
         if on:
-            self.sky.setGeometry(self.stack.rect())
+            self.sky.setGeometry(self.rect())
 
     def dictation_words(self, firm, draft):
         """Живые слова диктовки появляются в основном поле ввода, без второго поля."""

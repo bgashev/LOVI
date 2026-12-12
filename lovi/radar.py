@@ -236,7 +236,9 @@ class Radar(QWidget):
         self.allow_btn = self.pill(FIREWALL, self.allow)
         self.chips = []
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)  # обычный таймер Windows даёт ~20 кадров
         self.timer.timeout.connect(self.tick)
+        self.now = self.began  # время кадра: кольца не меняются между тиками
         self.hide()
 
     def pill(self, text, slot):
@@ -308,8 +310,9 @@ class Radar(QWidget):
         self.show()
         self.raise_()
         self.setFocus()
-        self.timer.start(33)
+        self.timer.start(16)
         self.arrange()
+        self.make_room(at_once=True)
 
     def tuck(self):
         if self.isHidden():
@@ -470,7 +473,23 @@ class Radar(QWidget):
             if gone or new:
                 self.arrange()
         if self.isVisible():
+            self.now = time.monotonic()
+            self.make_room()
             self.update()
+
+    def make_room(self, at_once=False):
+        """Кружки «Задачи» и «что дальше» садятся к крестику, а «Меня видно» отъезжает влево."""
+        edge = self.close_btn.x()
+        for owner, name in (("taskdock", "button"), ("after", "moon")):
+            badge = getattr(getattr(self.host, owner, None), name, None)
+            if badge is not None and not badge.isHidden():
+                edge = min(edge, badge.x())
+        goal = edge - self.always_btn.width() - 8
+        x = self.always_btn.x()
+        step = goal - x
+        if not at_once and abs(step) > 1:
+            step = max(1, abs(step) // 4) * (1 if step > 0 else -1)
+        self.always_btn.move(x + step, self.always_btn.y())
 
     def centre(self):
         return QPointF(self.width() / 2, self.height() / 2 - 14)
@@ -511,6 +530,7 @@ class Radar(QWidget):
             left += item.width() + 8
         self.close_btn.move(wide - self.close_btn.width() - 20, 18)
         self.always_btn.move(self.close_btn.x() - self.always_btn.width() - 8, 18)
+        self.make_room(at_once=True)
         self.allow_btn.setVisible(self.needs_access())
         self.allow_btn.move((wide - self.allow_btn.width()) // 2, high - 98)
 
@@ -530,7 +550,7 @@ class Radar(QWidget):
         for r in (100, 180, 260):
             p.drawEllipse(c, r, r)
         for i in range(3):
-            k = ((time.monotonic() - self.began) / 3 + i / 3) % 1
+            k = ((self.now - self.began) / 3 + i / 3) % 1
             ring = QColor(T["ac"])
             ring.setAlphaF(.55 * (1 - k))
             p.setPen(QPen(ring, 1.5))

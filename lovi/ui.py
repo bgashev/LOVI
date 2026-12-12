@@ -451,7 +451,6 @@ class Window(QWidget):
         self.compressor.busy.connect(self.show_sections)
         self.tools = Toolbox(self)
         self.dictate = dictate.Service(self)
-        QTimer.singleShot(1500, self.dictate.start)
         self.island = Island(self)
         self.island.retired = True  # капсулы снизу нет: всё на главном экране
         self.portal = Portal(self, round_path)
@@ -465,8 +464,6 @@ class Window(QWidget):
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
         self.taskdock = TaskDock(self, store=Drafts())
-        if self.settings.get("screentext_key", "off") != "off":
-            QTimer.singleShot(1500, lambda: screentext.shared(self).apply_hotkey())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
@@ -490,10 +487,9 @@ class Window(QWidget):
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
         self.radar = Radar(self)
         self.radar.phone.connect(self.to_phone)
-        if self.settings.get("nearby_always", True):
-            QTimer.singleShot(2000, self.radar.wake)
         self.spot = dropspot.Spot(self)
-        QTimer.singleShot(2500, self.spot.refresh)
+        self.late_done = False
+        QTimer.singleShot(1500, self.start_late)
         self.reveal = Reveal(self)
         self.build_drawer()
         self.sheet = prefs.PrefsWindow(self, self.settings_closed)
@@ -3418,6 +3414,18 @@ class Window(QWidget):
         if self.tools.page is None and not self.tools.waiting:
             self.tools.open_chat(True)
 
+    def start_late(self):
+        """Всё тяжёлое фоновое: только когда заставка доиграла, иначе она замирает на полпути."""
+        if self.intro or self.late_done:
+            return
+        self.late_done = True
+        QTimer.singleShot(0, self.dictate.start)
+        if self.settings.get("screentext_key", "off") != "off":
+            QTimer.singleShot(100, lambda: screentext.shared(self).apply_hotkey())
+        if self.settings.get("nearby_always", True):
+            QTimer.singleShot(400, self.radar.wake)
+        QTimer.singleShot(800, self.spot.refresh)
+
     def play_intro(self):
         self.home_shown = 0.0
         self.home.hide()
@@ -3436,6 +3444,7 @@ class Window(QWidget):
         if self.gate:
             self.gate.setFocus()
         QTimer.singleShot(700, self.warm_probe)
+        QTimer.singleShot(400, self.start_late)
         self.t0 = time.monotonic()  # капля начинает с той же формы, что на заставке
         self.home_to(1)
         self.phrase.show_text(PHRASES[self.phrase_index])
@@ -4702,7 +4711,7 @@ def run():
             window.torrents.stop()
 
     app.aboutToQuit.connect(leaving)
-    QTimer.singleShot(3000, window.resume_torrents)
+    QTimer.singleShot(4500, window.resume_torrents)
     if MAC:  # Mac сам не ставит безрамочное окно по центру
         free = app.primaryScreen().availableGeometry()
         window.move(free.center() - window.rect().center())

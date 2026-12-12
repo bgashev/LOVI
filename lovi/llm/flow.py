@@ -11,7 +11,7 @@ from ..parts import font
 from ..widgets import T
 from . import lens
 
-GUTTER = 36      # поле слева под рой
+GUTTER = 56      # поле слева под рой
 
 _DOTS = []
 for _i in range(70):
