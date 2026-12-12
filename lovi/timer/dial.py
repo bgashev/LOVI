@@ -98,6 +98,32 @@ for _name in PATHS:
     voiceparts.EXTRA["timer:" + _name] = _sign
 
 
+ROLL = .5            # секунд на смену цифры
+_glyphs = {}
+
+
+def glyph_image(char, colour, blurred):
+    """Цифра отдельной картинкой в двойном размере; размытая копия — для мягкой смены."""
+    key = (char, colour.name(), blurred)
+    if key not in _glyphs:
+        picture = QImage(160, 260, QImage.Format_ARGB32_Premultiplied)
+        picture.fill(Qt.transparent)
+        p = QPainter(picture)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(2, 2)
+        p.setFont(plain(86, QFont.Light))
+        p.setPen(QColor(colour.name()))
+        p.drawText(QRectF(0, 5, 80, 120), Qt.AlignCenter, char)
+        p.end()
+        if blurred:
+            small = picture.scaled(22, 36, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            picture = small.scaled(160, 260, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        if len(_glyphs) > 120:
+            _glyphs.clear()
+        _glyphs[key] = picture
+    return _glyphs[key]
+
+
 def clock(stamp):
     return time.strftime("%H:%M", time.localtime(stamp))
 
@@ -125,13 +151,14 @@ class TimerView(Orbital, Kit, QWidget):
         super().__init__()
         self.timer = eng.shared(window)
         self.hits, self.over, self.drag = [], None, None
+        self.rolls = {}             # смена цифр: что было, что стало и когда
         self.columns = []           # где на макете часы, минуты и секунды: для колеса мыши
         self.lit = 0.0              # когда включили «Не спать»: лучи вырастают по одному
         self.was_awake = self.timer.awake
         self.setMouseTracking(True)
         self.setMinimumSize(720, 400)
         self.tick = QTimer(self)
-        self.tick.setInterval(33)
+        self.tick.setInterval(16)
         self.tick.timeout.connect(self.update)
         self.timer.changed.connect(self.update)
 
@@ -283,7 +310,7 @@ class TimerView(Orbital, Kit, QWidget):
                 self.columns.append((QRectF(centre - 75, top, 150, down + 44 - top), step))
                 self.arrow(p, centre, top, "up", lambda d=step: self.nudge(d))
                 self.arrow(p, centre, down, "down", lambda d=step: self.nudge(-d))
-            text(p, QRectF(centre - 75, digits_y, 150, 120), f"{value:02d}", plain(86, QFont.Light), ink)
+            self.number(p, centre, digits_y, label, value, ink)
             text(p, QRectF(centre - 75, 322, 150, 18), label, plain(11), T["mu"])
         for x in (CENTRE.x() - 80, CENTRE.x() + 80):
             colour = QColor(ink)
@@ -320,6 +347,43 @@ class TimerView(Orbital, Kit, QWidget):
         if not note:
             note = "Стрелки или колесо мыши над часами, минутами и секундами"
         text(p, QRectF(16, 506, 508, 18), note, plain(11), T["ac"] if t.problem else T["mu"])
+
+    def number(self, p, centre, y, key, value, ink):
+        """Две цифры; сменившаяся плавно уезжает и растворяется, новая встаёт на её место."""
+        now, new = time.monotonic(), f"{value:02d}"
+        state = self.rolls.get(key)
+        if state is None:
+            state = self.rolls[key] = [value, new, new, -ROLL, 1]
+        if state[2] != new:
+            # обратный отсчёт: новая приходит сверху; 00→59 при отсчёте — тоже «вниз»
+            up = value > state[0] and not (self.timer.running and state[0] == 0)
+            state[:] = [value, state[2], new, now, -1 if up else 1]
+        _, old, new, began, way = state
+        k = min(1.0, (now - began) / ROLL)
+        ease = 1 - (1 - k) ** 4
+        step = QFontMetricsF(plain(86, QFont.Light)).horizontalAdvance("0")
+        for i in range(2):
+            x = centre - step + i * step + step / 2
+            if old[i] == new[i] or k >= 1:
+                self.digit(p, x, y, new[i], ink, 0, 1, 0)
+                continue
+            self.digit(p, x, y, old[i], ink, way * 46 * ease, max(0.0, 1 - ease * 1.6), min(1.0, ease * 3))
+            self.digit(p, x, y, new[i], ink, -way * 46 * (1 - ease), min(1.0, ease * 1.3),
+                       max(0.0, 1 - ease * 1.5))
+
+    def digit(self, p, x, y, char, ink, shift, opacity, blur):
+        if opacity <= 0:
+            return
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        size = 1 - .18 * (1 - opacity)
+        rect = QRectF(x - 40 * size, y + 60 + shift - 65 * size, 80 * size, 130 * size)
+        base = p.opacity() * opacity * ink.alphaF()
+        for soft, share in ((False, 1 - blur), (True, blur)):
+            if share > 0:
+                p.setOpacity(base * share)
+                p.drawImage(rect, glyph_image(char, ink, soft))
+        p.restore()
 
     def arrow(self, p, centre, y, glyph, action):
         """Малая стрелка над или под цифрами: круг с тонкой обводкой."""

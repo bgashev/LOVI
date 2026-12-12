@@ -60,7 +60,6 @@ from . import shadow
 from .llm import catalog as llm_catalog, media as llm_media
 from .intro import Intro
 from .orbit import Orbit
-from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
 from .screentext import service as screentext
@@ -388,7 +387,6 @@ class Window(QWidget):
         self.press_at, self.done_until = None, 0.0
         self.intro = None
         self.gate = None  # условия, пока не приняты
-        self.outro = None
         self.zoom = None
         self.settings = store.load_settings()
         swarm.choose(self.settings.get("sphere_form", "sphere"))
@@ -4573,10 +4571,7 @@ class Window(QWidget):
             self.tray.icon.hide()
             self.server.close()
             app.setQuitOnLastWindowClosed(True)
-        if self.isVisible() and not self.isMinimized() and not app.isSavingSession():
-            self.outro = Outro(self, drop_path)
-            self.outro.show()
-            self.outro.repaint()  # без пустого кадра между окнами
+        self.setWindowOpacity(0)  # окно исчезает сразу, уборка идёт уже без него
         self.token += 1
         self.converter.shutdown()
         self.compressor.shutdown()
