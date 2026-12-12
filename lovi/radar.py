@@ -14,7 +14,8 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
 from . import bridge, nearby
-from .home import CORAL, PEACH, Lively, _box, _dot, obj_colour, renderer
+from .accent import shades
+from .home import Lively, _box, _dot, obj_colour, renderer
 from .parts import font
 from .toolparts import heading
 from .widgets import T, WINDOW, window_shape
@@ -26,6 +27,7 @@ FIREWALL = "Разрешить в брандмауэре"
 
 
 def picture(kind):
+    CORAL, PEACH = shades()[:2]
     D = obj_colour()
     if kind == "phone":
         return (_box(6, 6, 15, 15, 4, D) + _box(27, 6, 15, 15, 4, D) + _box(6, 27, 15, 15, 4, D)

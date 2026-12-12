@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from .. import engine
 from ..parts import font
+from ..accent import shades
 from ..widgets import T, groove, thumb
 from . import qrstyle
 
@@ -470,7 +471,8 @@ class Card(QWidget):
         if self.row(p, 0):
             thumb = QRectF(x, y, 64, 40)
             tone = QLinearGradient(thumb.topLeft(), thumb.bottomRight())
-            for at, name in ((0, "#ffb08f"), (.55, "#ff5c39"), (1, "#8d2a52")):
+            main, soft, deep = shades()
+            for at, name in ((0, soft), (.55, main), (1, deep)):
                 tone.setColorAt(at, QColor(name))
             p.setPen(Qt.NoPen)
             p.setBrush(tone)

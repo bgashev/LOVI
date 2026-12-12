@@ -12,6 +12,7 @@ from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from ..accent import shades
 from ..widgets import T
 
 STATES = ("idle", "hear", "think")
@@ -118,7 +119,9 @@ def spark_colours():
     if TINT:
         base = QColor(TINT)
         return base, base.darker(160), base.lighter(135)
-    return QColor(T["ac"]), QColor("#8d2a52"), QColor("#ff8c5a")
+    main, soft, deep = shades()
+    light = "#ff8c5a" if main == "#ff5c39" else soft
+    return QColor(T["ac"]), QColor(deep), QColor(light)
 
 
 def accent():

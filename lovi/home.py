@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen,
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
+from .accent import shades
 from .parts import font
 from .widgets import T
 
@@ -26,14 +27,16 @@ def _shape(d, fill):
     return f'<path d="{d}" fill="{fill}"/>'
 
 
-def _line(d, colour=CORAL, width=3):
+def _line(d, colour=None, width=3):
+    colour = colour or shades()[0]
     return (f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" '
             'stroke-linecap="round" stroke-linejoin="round"/>')
 
 
 def things(dark, paper, hole):
     """Предмет каждого инструмента на поле 48×48 в цветах темы."""
-    D, K, Q = dark, CORAL, PEACH
+    D = dark
+    K, Q = shades()[:2]
     sheet = f'fill="{paper}" stroke="#9b9388" stroke-width="1.5"'
 
     def page(x, y):
@@ -100,7 +103,8 @@ def things(dark, paper, hole):
 
 def folder_thing(key, dark):
     """То, что выглядывает из папки (поле 100×66)."""
-    K, Q, W = CORAL, PEACH, "#fffdf9"
+    K, Q = shades()[:2]
+    W = "#fffdf9"
     return {
         "video": _box(18, 6, 64, 48, 8, dark) + _shape("M43 19l18 11-18 11z", K),
         "audio": _dot(50, 34, 30, dark) + '<circle cx="50" cy="34" r="21" fill="none" stroke="#ffffff" '

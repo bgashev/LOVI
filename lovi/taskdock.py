@@ -11,10 +11,11 @@ from PySide6.QtWidgets import QWidget
 
 from .island import COMPRESSOR, CONVERTER, LOADER, REST, TOOLS
 from .parts import font
+from .widgets import T
 from .toolparts import draw_icon, heading, painter
 
 INK, LIGHT, DIM = "#1d1b18", "#f4f0e9", "#9b9388"
-ACCENT, OK = "#ff5c39", "#3ddc97"
+OK = "#3ddc97"
 SMALL, WIDE = (196, REST[1]), 372  # в покое вровень с капсулой разделов
 HEAD, ROW, MARGIN, PAD = 52, 58, 18, 8
 PATIENCE = .8    # короткие дела не мелькают
@@ -362,7 +363,7 @@ class TaskDock(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 34), 4))
         p.drawEllipse(box.adjusted(2, 2, -2, -2))
-        p.setPen(QPen(QColor(ACCENT if busy else OK), 4, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(T["ac"] if busy else OK), 4, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(box.adjusted(2, 2, -2, -2), 90 * 16, -int(360 * 16 * max(.01, share)))
         p.setPen(QColor(LIGHT))
         p.setFont(font(9))
@@ -372,7 +373,7 @@ class TaskDock(QWidget):
         done = row.state != "run"
         icon = QRectF(box.left() + 4, box.center().y() - 18, 36, 36)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(OK if row.state == "done" else ACCENT if done else "#322e29"))
+        p.setBrush(QColor(OK if row.state == "done" else T["ac"] if done else "#322e29"))
         p.drawRoundedRect(icon, 12, 12)
         if row.state == "done":
             p.setPen(QPen(QColor(INK), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -396,7 +397,7 @@ class TaskDock(QWidget):
             p.setBrush(QColor(255, 255, 255, 30))
             p.drawRoundedRect(track, 2.5, 2.5)
             fill = QRectF(track.left(), track.top(), max(5.0, track.width() * row.shown), 5)
-            p.setBrush(QColor(ACCENT))
+            p.setBrush(QColor(T["ac"]))
             p.drawRoundedRect(fill, 2.5, 2.5)
             # блик идёт по кругу за одно и то же время: при росте полоски он не прыгает
             x = fill.left() - 60 + (now / 1.7 % 1) * (fill.width() + 60)

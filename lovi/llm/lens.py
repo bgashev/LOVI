@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
+from ..accent import shades
 from ..widgets import T, groove, thumb, WINDOW, window_shape
 from . import guides
 
@@ -801,7 +802,7 @@ class Chip(QAbstractButton):
             slab(p, self.rect(), 18)
         dot = QRadialGradient(QPointF(19, 18), 9, QPointF(16, 15))
         dot.setColorAt(0, QColor("#ffffff"))
-        dot.setColorAt(.7, QColor("#ff5c39"))
+        dot.setColorAt(.7, QColor(shades()[0]))
         p.setPen(Qt.NoPen)
         p.setBrush(dot)
         p.drawEllipse(QPointF(19, 18), 9, 9)
@@ -1164,8 +1165,8 @@ class Card(QAbstractButton):
             p.setBrush(QColor(128, 128, 128, 60))
             p.drawRoundedRect(track, 2, 2)
             fill = QLinearGradient(track.topLeft(), track.topRight())
-            fill.setColorAt(0, QColor("#ffb08f"))
-            fill.setColorAt(1, QColor("#ff5c39"))
+            fill.setColorAt(0, QColor(shades()[1]))
+            fill.setColorAt(1, QColor(shades()[0]))
             p.setBrush(fill)
             p.drawRoundedRect(QRectF(track.x(), track.y(), track.width() * value / 5, 4), 2, 2)
             y += 19

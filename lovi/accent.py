@@ -181,3 +181,21 @@ class HueSlider(QAbstractSlider):
         p.setPen(QPen(QColor(T["card"]), 2))
         p.setBrush(QColor(T["mu"] if self.mono else palette(self.value(), light)["ac"]))
         p.drawEllipse(lens.center(), 5, 5)
+
+
+def shades():
+    """(главный, светлый, густой) оттенки выбранного акцента — для рисунков и переливов.
+
+    Родной коралл остаётся как нарисован; у «Монохрома» рисунок серый, чтобы не пропасть на тёмном."""
+    ac = QColor(T["ac"])
+    if ac.name() in ("#ff5c39", "#ff6b4a"):
+        return "#ff5c39", "#ffb49c", "#8d2a52"
+    if ac.hslSaturationF() < .15:
+        return "#aaa39a", "#d9d3c9", "#6f6a63"
+
+    def toward(other, share):
+        other = QColor(other)
+        return QColor(*(round(x + (y - x) * share) for x, y in
+                        zip(ac.getRgb()[:3], other.getRgb()[:3]))).name()
+
+    return ac.name(), toward("#ffffff", .5), toward("#1d1b18", .42)
