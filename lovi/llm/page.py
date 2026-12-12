@@ -607,11 +607,17 @@ class Message(QFrame):
                     self.plaque.act.connect(lambda mode: page.chain_act(self, made, mode))
                 box.addWidget(self.plaque)
             elif made["kind"] == "tool":
+                self.setObjectName("bare")  # у плашки своё стекло по эталону
+                box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
-                                          page.hear_tracks if page else None,
+                                            page.hear_tracks if page else None,
                                             (lambda: page.open_place({"tool": "disk"}, []))
                                             if page else None,
                                             page.open_in_player if page else None)
+                if page:   # «Стоп» в шапке останавливает только свою работу
+                    self.plaque.act.connect(
+                        lambda _mode: page.reply.cancel() if page.answer is self and page.reply.running
+                        else None)
                 box.addWidget(self.plaque)
         else:
             self.show_parts(content, thought)
