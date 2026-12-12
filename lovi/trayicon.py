@@ -10,9 +10,9 @@ from .widgets import T, label
 BRAND, PAPER, INK, GREEN = "#FF5C39", "#FFF8F2", "#1D1B18", "#2FC57E"
 NAMES = {"0": "Классика", "0t": "Тёмный", "1": "Капля", "2": "Всплеск", "3": "Плитка",
          "4": "Прицел", "6": "Улов", "7": "Искра", "8": "Волна", "9": "Круги",
-         "a": "Рой", "b": "Плитки"}
+         "a": "Рой", "b": "Плитки", "c": "Две плашки"}
 DEFAULT = "7"
-COLUMNS = 6
+COLUMNS = 7
 DROP = "M128 14C166 70 216 112 216 158C216 207 177 242 128 242S40 207 40 158C40 112 90 70 128 14Z"
 
 
@@ -111,10 +111,35 @@ def draw_new(p, key, ORANGE):
             p.drawRoundedRect(QRectF(x, y, 72, 72), 20, 20)
 
 
+def draw_plates(p, tone):
+    """Две плашки: цветная сзади, матовое стекло спереди — под стеклом цвет размыт."""
+    _night(p)
+    back, front = QRectF(90, 40, 128, 120), QPainterPath()
+    front.addRoundedRect(QRectF(40, 90, 138, 126), 40, 40)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(tone))
+    p.drawRoundedRect(back, 38, 38)
+    p.save()
+    p.setClipPath(front)
+    p.fillPath(front, QColor(NIGHT))
+    haze = QColor(tone)
+    haze.setAlpha(34)
+    p.setBrush(haze)
+    for grow in range(-20, 17, 6):  # мягкий край вместо размытия: в трее значок крошечный
+        p.drawRoundedRect(back.adjusted(-grow, -grow, grow, grow), 38 + grow, 38 + grow)
+    p.fillPath(front, QColor(245, 240, 234, 46))
+    p.restore()
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(245, 240, 234, 220), 10))
+    p.drawPath(front)
+
+
 def draw(p, key, tone=None):
     """Значок в квадрате 256×256. tone — свой цвет вместо фирменного (по акценту программы)."""
     ORANGE = tone or BRAND
     key = clean(key)
+    if key == "c":
+        return draw_plates(p, ORANGE)
     if key in "789ab":
         return draw_new(p, key, ORANGE)
     if key in ("0", "0t"):
