@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter,
+from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
@@ -4120,7 +4120,12 @@ class Window(QWidget):
             fade = Fade(self)
         T.update(THEMES["dark" if self.dark_now() else "light"])
         T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
-        QApplication.instance().setStyleSheet(style())
+        app = QApplication.instance()
+        palette = app.palette()   # подсказки в полях цветом темы, а не системы (тёмный Windows давал белые)
+        for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+            palette.setColor(group, QPalette.PlaceholderText, QColor(T["mu"]))
+        app.setPalette(palette)
+        app.setStyleSheet(style())
         for widget in self.findChildren(QWidget):
             widget.update()
         self.theme_pick.select(self.settings["theme"])
