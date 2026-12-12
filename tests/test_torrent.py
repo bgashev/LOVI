@@ -56,14 +56,22 @@ class Torrent(unittest.TestCase):
             time.sleep(.2)
         item = leecher.snapshot()[0]
         self.assertTrue(item.finished, (item.state, item.progress, item.error))
-        until = time.monotonic() + 30  # движок дописывает на диск чуть позже, чем «готово»
-        while time.monotonic() < until and any(
-                Path(out, "Папка", name).read_bytes() != body for name, body in data.items()):
+        # «Готово» приходит раньше, чем всё легло на диск: просим движок дописать и ждём (на CI Windows это долго)
+        leecher.handles[key].flush_cache()
+
+        def got(name):
+            path = Path(out, "Папка", name)
+            return path.read_bytes() if path.is_file() else b""
+
+        until = time.monotonic() + 120
+        while time.monotonic() < until and any(got(name) != body for name, body in data.items()):
             seeder.tick()
             leecher.tick()
             time.sleep(.2)
         for name, body in data.items():
-            self.assertTrue(Path(out, "Папка", name).read_bytes() == body, name)
+            have = got(name)
+            wrong = sum(x != y for x, y in zip(have, body))
+            self.assertTrue(have == body, f"{name}: на диске {len(have)} из {len(body)} байт, не совпало {wrong}")
         self.assertEqual(done, ["Папка"])
         self.assertEqual(len(leecher.files(key)), 2)
         leecher.pause(key)
