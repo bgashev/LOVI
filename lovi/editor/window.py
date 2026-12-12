@@ -166,10 +166,7 @@ class EditorWindow(QWidget):
         title.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> · Видеоредактор")
         title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 14px; font-weight: 800;")
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        alfa = label("ALFA", "accent")
-        alfa.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(title)
-        head.addWidget(alfa)
         head.addStretch()
         self.formats = Segmented([("9:16", "9:16"), ("16:9", "16:9"), ("1:1", "1:1"),
                                   ("led", "LED")], "9:16", 56, 30, True)
