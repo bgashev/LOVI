@@ -13,7 +13,8 @@ from .widgets import T, window_shape
 LENGTH = 2.1
 LEAVE = 1.62          # с этого момента заставка растворяется
 SIZE, TAIL, GAP = 62, 35, 14
-WIDE, HIGH = 460, 292  # холст знака и слова
+PAD = 24               # запас сверху и снизу: шар вылетает выше плашки
+WIDE, HIGH = 460, 292 + 2 * PAD  # холст знака и слова
 
 
 def clamp(t, a, b):
@@ -140,6 +141,7 @@ class Intro(QWidget):
         orb, haze, word, mist, ratio = self.parts
         image = canvas(ratio)
         p = painter(image)
+        p.translate(0, PAD)
         dark = QColor(T["bg"]).lightness() < 128
         x0 = WIDE / 2 - 75                       # квадрат знака 150×150
 
