@@ -10,7 +10,7 @@ from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, Q
                            QPainterPath, QPen,
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
-                           QKeySequence, QTextLength, QTextTable)
+                           QKeySequence, QShortcut, QTextLength, QTextTable)
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QSizePolicy, QTextBrowser,
@@ -40,7 +40,7 @@ from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
 from . import ctxring
-from . import docs, modelhint, office, recap, slash, widetable
+from . import chatlook, docs, modelhint, office, recap, slash, widetable
 from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
@@ -286,7 +286,7 @@ class Markdown(QTextBrowser):
 
     def paint_style(self):
         self.setStyleSheet(f"QTextBrowser {{ background: transparent; border: none; "
-                           f"color: {T[self.color]}; font-size: 14px; }}")
+                           f"color: {T[self.color]}; {chatlook.style()} }}")
 
     def loadResource(self, kind, url):
         return None
@@ -637,6 +637,12 @@ class Message(QFrame):
         flow.keep_room(self.bar)
         self.layout().addWidget(self.bar)
         self.bar.hide()   # свои значки показываются при наведении
+
+    def size_own(self):
+        """Своя реплика шире вместе с буквами."""
+        widest = chatlook.scaled(430)
+        self.setMaximumWidth(widest)
+        self.setMinimumWidth(min(widest, max(150, chatlook.scaled(len(self.content) * 8 + 40))))
 
     def again_answer(self):
         if self.page:
@@ -990,9 +996,17 @@ class LlmPage(FullPage):
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
         self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history, 30)
         self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat, 30)
-        self.rail = flow.Pill(self.history_btn, self.plus_btn)
+        self.look_btn = lens.Round("letters", "Масштаб и шрифт чата", self.open_look, 30)
+        self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
-        self.rail.setFixedSize(36, 36)
+        self.rail.setFixedSize(68, 36)
+        chatlook.load(self.box.host.settings)
+        self.look = None
+        for keys, way in (("Ctrl+=", 1), ("Ctrl++", 1), ("Ctrl+-", -1), ("Ctrl+0", 0)):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda way=way: self.set_look(
+                chatlook.step(way) if way else 100, chatlook.face))
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
@@ -1269,6 +1283,30 @@ QProgressBar {{ background: {T['soft']}; border: none; border-radius: 2px; }}
 QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 """)
 
+    def open_look(self):
+        if self.look is None:
+            self.look = chatlook.Panel(self, self.set_look)
+        if self.look.isVisible():
+            return self.look.hide()
+        self.look.open_at(QPoint(self.rail.x(), self.rail.y() + self.rail.height() + 8))
+
+    def set_look(self, zoom, face):
+        """Новый масштаб или шрифт: переписка перекладывается сразу, выбор запоминается."""
+        self.box.host.settings.update(llm_zoom=zoom, llm_font=face)
+        appstore.save_settings(self.box.host.settings)
+        chatlook.load(self.box.host.settings)
+        for view in self.findChildren(Markdown):
+            view.paint_style()
+            view.ensurePolished()
+            if not view.inner:
+                view.set(view.source)
+        for message in self.findChildren(Message):
+            if message.role == "user":
+                message.size_own()
+        if self.look:
+            self.look.sync()
+        self.marks_soon()
+
     def as_tab(self):
         """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
         self.full = False   # окно не растёт и не сжимается при переключении вкладок
@@ -1291,7 +1329,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         talk = bool(self.chat["messages"])
         self.mini.setVisible(talk and not busy and not self.drawer_open)
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
-        self.rail.setFixedSize(68 if talk else 36, 36)
+        self.rail.setFixedSize(100 if talk else 68, 36)
         self.rail.setVisible(not busy)
         self.marks_soon()
 
@@ -2014,8 +2052,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.set_quote("")
                 QTimer.singleShot(30, self, lambda: self.fly_in(message))
         if message.role == "user":
-            message.setMaximumWidth(430)
-            message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
+            message.size_own()
             self.feed.insertWidget(at, message, 0, Qt.AlignRight)
         elif message.made:
             self.feed.insertWidget(at, message, 0, Qt.AlignLeft)
@@ -2353,7 +2390,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.save_answer(question, document[0])
             if self.earlier_files():  # «переведи в pdf» после файла — это конвертация
                 document = None
-        link = web.wanted(question) if not files and not document else ""
+        chained = []
+        if question and (skills.URL.search(question) or skills.IN_WORD.search(question)):
+            # несколько действий («достань текст и положи в Word») важнее разбора «в Word»
+            chained = skills.understand(question, files)
+            if any(key == "transcribe" for key, _ in chained):
+                document = None
+        link = web.wanted(question) if not files and not document and not chained else ""
         if link and web.is_video(link):
             self.status_line.setText("Видео по ссылке не пересказываю: скачай его и попроси "
                                      "«расшифруй кратко».")
@@ -2778,6 +2821,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def launch(self, made, steps, attached, earlier, phone, offset=0):
         """Запуск шагов в фоне. offset: продолжаем цепочку с этого шага."""
         context = {"folder": self.out_folder(), "settings": dict(self.box.host.settings),
+                   "store": self.models,
                    "notes": made["notes"], "analysis_home": self.notes_home(),
                    "offset": offset, "kept": list(made.get("files", [])) if offset else []}
         self.task = {"made": made, "began": time.monotonic(), "phone": phone,
@@ -3243,7 +3287,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def wants_words(self, question, attached):
         """Приложили запись и ждут текст (или просят расшифровать прошлую)."""
         pick = words.wanted(question)
-        if not pick or skills.URL.search(question):
+        if not pick or skills.URL.search(question) or skills.IN_WORD.search(question):
             return False
         asked = words.ASKED.search(question) or words.SUBS.search(question) \
             and words.ORDER.search(question)

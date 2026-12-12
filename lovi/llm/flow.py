@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLay
 from .. import voiceparts
 from ..parts import font
 from ..widgets import T
-from . import lens
+from . import chatlook, lens
 
 GUTTER = 56      # поле слева под рой
 
@@ -106,7 +106,7 @@ class Fly(QWidget):
         radius = min(22, box.height() / 2)
         p.drawRoundedRect(box, radius, radius)
         p.setPen(QColor(T["fg"]))
-        p.setFont(font(14, False))
+        p.setFont(chatlook.font())
         p.drawText(box.adjusted(16, 10, -16, -6), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, self.text)
 
 
