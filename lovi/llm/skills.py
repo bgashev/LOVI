@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 
-from . import qrwords
+from . import actions, qrwords
 from .. import compress as press
 from .. import convert, pdfmaker, toolwork
 
@@ -20,16 +20,16 @@ URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 
 # Всё, что есть в программе: по этому модель помогает выбрать инструмент
 ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
-СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок видео. Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, PDF в «Световой стол». Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск.
-ВИДЕО: Видеоредактор — монтаж из кусков. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
-ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде — голос в любое поле,. Нотный редактор ещё не готов.
-ФОТО И ДИЗАЙН: LOVI Фото, четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF: LOVI PDF — читать и править; из чата pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск.
+ВИДЕО: Видеоредактор — полный монтаж в окне. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
+ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
+ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
+PDF: LOVI PDF — читать и править; из чата pdf_stamp (надпись или подпись текстом), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
-ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
-LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein. Генерации видео, музыки, голоса и 3D в программе нет.
+ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
+LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
 
-ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: Видеоредактор, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
+ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
 
 ПРАВИЛА:
 1. Спрашивают, чем что-то сделать: назови инструмент и в двух-трёх шагах объясни, как.
@@ -155,6 +155,10 @@ def convert_files(files, args, say, cancelled, ctx):
     fmt = {"JPEG": "JPG", "TIF": "TIFF"}.get(fmt, fmt)
 
     def check(path):
+        if path.lower().endswith(".pdf"):
+            if fmt not in ("JPG", "PNG"):
+                raise toolwork.Failed("PDF переделаю в картинки: JPG или PNG")
+            return "pdf"
         kind = convert.kind_of(path)
         allowed = [name for name, _ in convert.FORMATS.get(kind, ())]
         if fmt not in allowed:
@@ -179,6 +183,11 @@ def convert_files(files, args, say, cancelled, ctx):
         return {name: value for name, value in found.items() if value}
 
     kinds = [check(path) for path in files]
+    if "pdf" in kinds:
+        if set(kinds) != {"pdf"}:
+            raise toolwork.Failed("PDF переделываю отдельно от других файлов")
+        return _each(files, say, lambda path, part: actions.pdf_pictures(
+            path, fmt, ctx["folder"], part, cancelled))
     if fmt == "PDF":  # все картинки в один документ
         job = convert.Job(list(files), kinds[0], fmt, ctx["folder"], toolwork._stem(files[0]),
                           options(kinds[0]))
@@ -497,7 +506,11 @@ def download(files, args, say, cancelled, ctx):
             job.stop()
         say(state.get("progress") or 0.0, state.get("state") or "Качаю")
 
-    job = engine.Job(url, quality, settings, update, playlist=playlist, cut=args.get("cut"))
+    cut = args.get("cut")
+    start, end = float(args.get("start") or 0), float(args.get("end") or 0)
+    if not cut and end > start >= 0:
+        cut = [int(start), int(end)]
+    job = engine.Job(url, quality, settings, update, playlist=playlist, cut=cut)
     try:
         made = [str(path) for path in job.run()]
     except engine.Cancelled:
@@ -700,7 +713,7 @@ PLACES = {
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
-    "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном", "timer": "LOVI Timer",
+    "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
 }
 
 
@@ -723,10 +736,12 @@ SKILLS = {skill.key: skill for skill in (
           {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
            "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
     Skill("timer", "Ставлю таймер", ANY, None,
-          "Таймер компьютера: выключить, усыпить или перезагрузить через N минут, либо не давать "
-          "компьютеру спать",
+          "Таймер компьютера: выключить, усыпить или перезагрузить через N минут, ко времени или после "
+          "задачи в LOVI, либо не давать компьютеру спать",
           {"act": _text("что сделать", "off", "sleep", "restart", "awake"),
-           "minutes": _number("через сколько минут (для «awake»: на сколько, 0 — пока не выключат)")},
+           "minutes": _number("через сколько минут (для «awake»: на сколько, 0 — пока не выключат)"),
+           "at": _text("вместо минут: ко времени, ЧЧ:ММ"),
+           "after": {"type": "boolean", "description": "после того как закончится задача в LOVI"}},
           need_files=False),
     Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
           "Определить темп приложенной песни и сразу включить метроном в этот темп"),
@@ -751,8 +766,9 @@ SKILLS = {skill.key: skill for skill in (
           {"factor": _number("2, 4 или 8"),
            "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
                           "hat", "swin")}),
-    Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO, convert_files,
-          "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…)",
+    Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO + PDF, convert_files,
+          "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…); "
+          "листы PDF в картинки JPG или PNG",
           {"format": _text("нужный формат")}, many=True),
     Skill("compress", "Сжимаю", PHOTO + VIDEO + AUDIO + PDF, compress, "Уменьшить вес файла",
           {"strength": _text("насколько", "light", "medium", "strong"),
@@ -768,7 +784,7 @@ SKILLS = {skill.key: skill for skill in (
     Skill("pdf_pages", "Меняю страницы", PDF, pdf_pages, "Удалить или переставить страницы PDF",
           {"delete": _text("какие убрать, например 2, 4-6"), "order": _text("новый порядок: 3,1,2"),
            "reverse": {"type": "boolean"}}),
-    Skill("to_phone", "Мост с телефоном", ANY, to_phone,
+    Skill("to_phone", "LOVI Drop", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
     Skill("fill_photo", "Открываю заливку", PHOTO, None,
           "Открыть Фоторедактор в режиме заливки: человек сам выделяет область лассо, рамкой или кистью "
@@ -801,7 +817,37 @@ SKILLS = {skill.key: skill for skill in (
           {"url": _text("ссылка"), "what": _text("что", "video", "audio", "photos", "cover", "subs"),
            "pick": _text("для плейлиста или канала: all, first:5, 1-3,7"),
            "lang": _text("язык субтитров: ru, en, kk"),
-           "height": _number("качество видео, например 1080")}, need_files=False),
+           "height": _number("качество видео, например 1080"),
+           "start": _number("скачать кусок: начало, секунды"),
+           "end": _number("скачать кусок: конец, секунды")}, need_files=False),
+    Skill("draw", "Рисую", ANY, actions.draw,
+          "Нарисовать картинку по описанию (FLUX.2 klein на этом компьютере)",
+          {"prompt": _text("что нарисовать: подробное описание ПО-АНГЛИЙСКИ"),
+           "shape": _text("формат кадра", *actions.SHAPES)}, need_files=False),
+    Skill("video_edit", "Обрабатываю видео", VIDEO, actions.video_edit,
+          "Простой монтаж: склеить видео по порядку (join), повернуть (rotate), сделать вертикальным "
+          "9:16 (vertical) или квадратным (square), убрать звук (mute)",
+          {"op": _text("что сделать", *actions.VIDEO_OPS),
+           "degrees": _number("для rotate: 90, 180 или 270")}, many=True),
+    Skill("pdf_stamp", "Пишу на странице", PDF, actions.pdf_stamp,
+          "Поставить надпись или подпись текстом на страницу PDF",
+          {"text": _text("что написать"), "corner": _text("где", *actions.CORNERS),
+           "pages": _text("last, first, all или номера 1-3,5"),
+           "size": _number("размер букв в пунктах"), "color": _text("цвет #rrggbb")}),
+    Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
+          "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
+    Skill("app_settings", "Меняю настройки", ANY, None,
+          "Настройки LOVI Studio: тема, значок в трее, открыть или сменить папку загрузок",
+          {"theme": _text("тема", "light", "dark", "system"), "tray": _text("трей", "on", "off"),
+           "folder": _text("папка загрузок", "open", "change")}, need_files=False),
+    Skill("photo_show", "Открываю фото", PHOTO, None,
+          "LOVI Фото: слайд-шоу приложенных фото или сравнить два фото (до и после)",
+          {"action": _text("что сделать", "open", "slideshow", "compare")}, need_files=False),
+    Skill("dictation", "Диктовка везде", ANY, None,
+          "Диктовка везде: открыть её настройки, включить, выключить или сменить горячую клавишу",
+          {"action": _text("что сделать", "open", "on", "off"),
+           "key": _text("клавиша", "ctrl_space", "ctrl_alt_space", "f9", "right_ctrl")},
+          need_files=False),
     Skill("pack", "Упаковываю", ANY, pack, "Запаковать файлы в архив",
           {"format": _text("формат", "zip", "7z"), "password": _text("пароль")}, many=True),
     Skill("unpack", "Распаковываю", ARCHIVES, unpack, "Распаковать архив",
@@ -840,13 +886,14 @@ def _checked(skill, result, last):
 
 # после этих шагов исходный файл больше не нужен: есть его новая версия
 REPLACES = ("compress", "trim", "sound", "upscale", "remove_background", "erase_object",
-            "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join")
+            "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join", "pdf_stamp",
+            "video_edit")
 LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна песня, а не минусовка
 SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
 
 
 MAX_STEPS = 6
-PDF_OUT = ("pdf_join", "pdf_split", "pdf_pages", "pdf_rotate", "piano_notes")
+PDF_OUT = ("pdf_stamp", "pdf_join", "pdf_split", "pdf_pages", "pdf_rotate", "piano_notes")
 
 
 def _gives(key, args):
@@ -858,6 +905,12 @@ def _gives(key, args):
         return ("." + str(args["format"]).lower().lstrip("."),)
     if key == "vectorize":
         return (".svg", ".pdf")
+    if key == "draw":
+        return (".png",)
+    if key == "video_edit":
+        return (".mp4",)
+    if key == "cdr_export":
+        return (".pdf",)
     if key in PDF_OUT:
         return (".pdf", ".mid") if key == "piano_notes" else (".pdf",)
     if key == "remove_voice":
@@ -900,7 +953,8 @@ def tidy(steps, files=()):
                              "подходящего файла не будет.")
                 continue
         kept.append((key, args))
-        if key in ("download", "convert", "sound", "vectorize", "remove_voice", *PDF_OUT):
+        if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
+                   "cdr_export", *PDF_OUT):
             gave = _gives(key, args)
             made = True if gave is None else gave
         elif key not in REPLACES and made is None:
@@ -1237,6 +1291,42 @@ def _trainer_args(text, args):
     return args
 
 
+def _video_rotate(text):
+    found = re.search(r"\b(90|180|270)\b", text)
+    degrees = int(found[1]) if found else 270 if re.search(r"влево|против", text) else 90
+    return {"op": "rotate", "degrees": degrees}
+
+
+def _settings_args(text):
+    """«Включи тёмную тему», «открой папку загрузок», «убери из трея»."""
+    if re.search(r"(тем\w+ тем|тему на темн|темную тему)", text):
+        return {"theme": "dark"}
+    if re.search(r"светл\w+ тем|тему на светл", text):
+        return {"theme": "light"}
+    if re.search(r"(системн\w+ тем|тему как в системе)", text):
+        return {"theme": "system"}
+    if re.search(r"(открой|покажи) (мне )?папк\w+ (загрузок|с загрузками)", text):
+        return {"folder": "open"}
+    if re.search(r"(смени|поменяй|измени)\w* папк\w+ (загрузок|для загруз)", text):
+        return {"folder": "change"}
+    if re.search(r"\bтре[йея]\b", text):
+        if re.search(r"(убери|выключи|отключи|не показывай)", text):
+            return {"tray": "off"}
+        if re.search(r"(включи|добавь|показывай|сверни)", text):
+            return {"tray": "on"}
+    return None
+
+
+def _dictate_args(text):
+    if re.search(r"(выключи|отключи)\w* диктовк", text):
+        return {"action": "off"}
+    if re.search(r"включи\w* диктовк", text):
+        return {"action": "on"}
+    if re.search(r"(открой|настрой|покажи)\w* диктовк", text):
+        return {"action": "open"}
+    return None
+
+
 def _timer_args(text):
     """«Выключи комп через час» → {"act": "off", "minutes": 60}. Время не названо — minutes нет."""
     args = {}
@@ -1263,6 +1353,12 @@ def _timer_args(text):
             minutes = 60
     if re.search(r"(пока не|насовсем|до выключения|без огранич)", text) and args.get("act") == "awake":
         minutes = 0
+    when = re.search(r"\bв\s+([01]?\d|2[0-3])[:.]([0-5]\d)\b", text)
+    if when and args.get("act") != "awake":
+        args["at"] = f"{int(when[1]):02d}:{when[2]}"
+        minutes = None
+    elif re.search(r"после (того как|задач|загрузк|скачивани|экспорт|рендер)|когда (все )?(докачает|закончит|доделает)", text):
+        args["after"] = True
     if minutes is not None:
         args["minutes"] = minutes
     return args
@@ -1291,6 +1387,15 @@ def _disk_args(text):
 
 
 RULES = (
+    ("video_edit", r"(склей|соедини|объедини)\w*", lambda t: {"op": "join"}),
+    ("video_edit", r"(поверн|переверн)\w*", _video_rotate),
+    ("video_edit", r"(вертикальн\w+|9 ?[:x×х] ?16|для (сторис|рилс|reels|shorts|тикток))", lambda t: {"op": "vertical"}),
+    ("video_edit", r"(квадратн\w+ видео|видео\w* квадратн\w+|1 ?[:x×х] ?1\b)", lambda t: {"op": "square"}),
+    ("video_edit", r"((убер|удал|выключ|отключ)\w* (весь )?звук\b|без звука)", lambda t: {"op": "mute"}),
+    ("convert", r"((извлеки|достань|вытащи|сохрани)\w* (только )?(звук|аудио)( дорожку)?)", lambda t: {"format": "MP3"}),
+    ("convert", r"((сделай|сделать|переведи)\w*[^.]{0,12}\b(gif|гиф)\w*)", lambda t: {"format": "GIF"}),
+    ("convert", r"(\bв (картинк\w+|изображени\w+))", lambda t: {"format": "PNG" if "png" in t else "JPG"}),
+    ("cdr_export", r"(вектор|в pdf|в пдф|экспорт)\w*", lambda t: {}),
     ("remove_voice", r"((убер|удал|вырежь|вырежи|убрать)\w*[^.]{0,20}(голос|вокал|музык)|минус(овк\w*)?\b|"
                      r"караоке|акапел|раздел\w+[^.]{0,20}(голос|вокал)|(оставь|только|дай|скинь)[^.]{0,20}(вокал|голос\b))", _voice_args),
     ("erase_object", r"((сотри|стереть|замажь)\w*|(убери|удали|убрать)\w*[^.]{0,24}"
@@ -1298,7 +1403,7 @@ RULES = (
     ("remove_background", r"((убер|удал|убрать|вырежь|вырежи)\w*[^.]{0,20}фон|без фона)",
      lambda t: {"background": "white"} if "бел" in t else {}),
     ("upscale", r"(увелич|апскейл|upscale|повыс\w+ (качество|разрешение))", _upscale_args),
-    ("vectorize", r"(в вектор|векториз|отрассируй|трассир|в svg|в свг)", lambda t: {}),
+    ("vectorize", r"(в вектор|векториз|отрассируй|трассир|в svg|в свг|(сделай|нужен)\w* вектор)", lambda t: {}),
     ("pdf_join", r"((соедини|объедини|склей)\w*)", lambda t: {}),
     ("pdf_split", r"((раздели|разрежь|разбей)\w*(?=[^.]{0,20}(pdf|пдф|лист|страниц))|"
                   r"(раздели|разрежь|разбей)\w*(?=\s*$)|(достань|вытащи)\w*[^.]{0,12}(лист|страниц))",
@@ -1376,6 +1481,18 @@ def understand(question, files=()):
     text = " " + question.lower().replace("ё", "е") + " "
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
+    if not files:
+        for key, parse in (("app_settings", _settings_args), ("dictation", _dictate_args)):
+            found = parse(text)
+            if found:
+                return [(key, found)]
+    pictures = [p for p in files if os.path.splitext(p)[1].lower() in PHOTO]
+    if pictures and re.search(r"слайд[- ]?шоу", text):
+        return [("photo_show", {"action": "slideshow"})]
+    if len(pictures) == 2 and re.search(r"сравни", text):
+        return [("photo_show", {"action": "compare"})]
+    if pictures and re.search(r"(подправ|поправ|доработ)\w*[^.]{0,20}(кист|фон\w* вручную)|разбер\w* на слои", text):
+        return [("open_tool", {"tool": "cutout"})]
     link = URL.search(question)
     code = qrwords.parse(question)
     if code:

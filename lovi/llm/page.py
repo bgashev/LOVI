@@ -52,7 +52,7 @@ BLIND = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".tif", ".ti
 ATTACH_LIMIT = 12000  # знаков: больше в память модели всё равно не поместится
 IDLE = 10 * 60        # секунд без дела — модель уходит из памяти
 # роли, в которых ассистент знает программу и берётся за инструменты
-ACTIONISH = re.compile(r"(сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
+ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|напиши на|диктовк|тему|трей|слайд|сравни|сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
                        r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи)", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
@@ -2253,6 +2253,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.tuner_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "timer":
             return self.timer_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] in ("app_settings", "photo_show", "dictation"):
+            key, args = steps[0]
+            if key == "photo_show":
+                return self.photo_show(args, skills.inputs("photo_show", (attached, earlier)))
+            return self.settings_here(args) if key == "app_settings" else self.dictation_here(args)
         if len(steps) == 1 and steps[0][0] == "metro_song":
             songs = skills.inputs("metro_song", (attached, earlier))
             if songs:
@@ -2426,6 +2431,67 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
 
+    def note_here(self, line):
+        """Короткий ответ без плашки: что сделано или почему не вышло."""
+        self.chat["messages"].append({"role": "assistant", "content": line})
+        self.place(Message("assistant", line, page=self))
+        self.stick = True
+        self.save_chats()
+
+    def settings_here(self, args):
+        host, done = self.box.host, []
+        theme = args.get("theme")
+        if theme in ("light", "dark", "system"):
+            host.set_theme(theme)
+            done.append({"light": "Светлая тема", "dark": "Тёмная тема", "system": "Тема как в системе"}[theme])
+        if args.get("tray") in ("on", "off"):
+            on = args["tray"] == "on"
+            if on and not host.tray_ready():
+                done.append("В этой системе нет трея")
+            else:
+                switch = getattr(host, "tray_switch", None)
+                if switch:
+                    switch.setChecked(on)
+                host.set_catch(on)
+                done.append("Значок в трее включён" if on else "Значок в трее выключен")
+        if args.get("folder") == "open":
+            host.open_folder()
+            done.append("Открыл папку загрузок")
+        elif args.get("folder") == "change":
+            host.open_target("settings")
+            done.append("Открыл настройки: выбери папку в разделе «Загрузки»")
+        self.note_here(". ".join(done) or "Что поменять: тему, значок в трее или папку загрузок?")
+
+    def dictation_here(self, args):
+        from ..dictate import keys
+        host, action = self.box.host, args.get("action")
+        key = args.get("key")
+        done = []
+        if key in keys.COMBOS:
+            host.dictate.put("dictate_key", key)
+            done.append(f"Клавиша диктовки: {keys.COMBOS[key][0]}")
+        if action in ("on", "off"):
+            works = host.dictate.enable(action == "on")
+            done.append("Диктовка выключена" if action == "off" else
+                        "Диктовка включена" if works else
+                        "Диктовку отметил включённой, но клавиша не отвечает: проверь её настройки")
+        if action == "open" or not done:
+            host.open_target("dictate")
+            done.append("Открыл «Диктовку везде»")
+        self.note_here(". ".join(done))
+
+    def photo_show(self, args, photos):
+        action = args.get("action")
+        if action == "compare":
+            if len(photos) < 2:
+                return self.note_here("Для сравнения пришли два фото.")
+            self.compare(photos[0], photos[1])
+            return self.note_here("Открыл сравнение двух фото.")
+        window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
+        if action == "slideshow" and photos and not window.slides.isActive():
+            window.slideshow()
+        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Фото.")
+
     def timer_here(self, args):
         """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
         до отбоя таймер сам предупредит и даст отменить."""
@@ -2452,6 +2518,21 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                        + ")", True)
         if act not in clock.ACTS:
             return say("Что сделать с компьютером: выключить, усыпить или перезагрузить? И через сколько минут?")
+        clock_at = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(args.get("at") or ""))
+        if clock_at or args.get("after"):
+            if timer.running:
+                timer.cancel()
+            if clock_at:
+                now = time.localtime()
+                stamp = time.mktime((now.tm_year, now.tm_mon, now.tm_mday, int(clock_at[1]),
+                                     int(clock_at[2]), 0, 0, 0, -1))
+                timer.set_at(stamp)
+                when, words = "at", f"в {int(clock_at[1]):02d}:{clock_at[2]}"
+            else:
+                when, words = "after", "после текущей задачи"
+            if timer.start(act, when):
+                return say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер {words})", True)
+            return say(timer.problem or "Таймер не запустился.")
         if not minutes:
             return say(f"Через сколько минут: {clock.ACTS[act][0].lower()} компьютер? Скажи, например: «через 40 минут».")
         timer.set_minutes(min(minutes, clock.LIMIT))
@@ -2574,7 +2655,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
         names = ", ".join(map(os.path.basename, made["files"]))
         self.chat["messages"].append({"role": "assistant", "media": made,
-                                      "content": f"(открыт «Мост» с телефоном в чате. {names})"})
+                                      "content": f"(открыт LOVI Drop в чате. {names})"})
         self.place(Message("assistant", made=made, page=self))
         self.stick = True
         self.status_line.setText("")

@@ -146,7 +146,7 @@ class BridgeCard(QWidget):
         phone = f" · {phone}" if isinstance(phone, str) and phone and shot["online"] else ""
         state = "мост закрыт" if not hub else "идёт передача" if moving else \
             f"телефон подключён{phone}" if shot["online"] else "наведи камеру телефона на код"
-        self.line(p, QRectF(18, 14, 300, 20), "Мост с телефоном", 15, T["fg"], True)
+        self.line(p, QRectF(18, 14, 300, 20), "LOVI Drop", 15, T["fg"], True)
         self.line(p, QRectF(18, 35, WIDE - 36, 18), state, 12, T["ac"] if hub else T["mu"])
         square = QRectF(18, 62, 150, 150)
         p.setPen(Qt.NoPen)
