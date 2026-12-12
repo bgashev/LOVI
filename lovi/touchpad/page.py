@@ -393,6 +393,7 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
             if not self.mouse.allowed():
                 self.mouse.ask()          # на Mac покажет системное окно доступа
             self.hub = server.Hub(self.mouse, self.ip, self.settings)
+            self.hub.accent = QColor(T["ac"]).name()
             import segno
             code = segno.make(self.hub.url, error="m", micro=False)
             self.code.matrix = [[bool(v) for v in row] for row in code.matrix]

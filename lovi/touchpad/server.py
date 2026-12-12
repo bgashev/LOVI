@@ -160,6 +160,7 @@ class Hub:
         self.host = host
         self.settings = clean_settings(settings or {})
         self.token = secrets.token_urlsafe(9)
+        self.accent = "#ff5c39"  # цвет программы: страницу телефона красим им же
         self.lock = threading.RLock()
         self.approved = set()
         self.active = None
@@ -304,7 +305,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(404)
         rest = "/".join(parts[2:])
         if rest == "" and self.path.split("?")[0].endswith("/"):
-            return self.reply(200, PAGE.read_bytes(), "text/html")
+            page = PAGE.read_bytes().replace(b"__AC__", hub.accent.encode())
+            return self.reply(200, page, "text/html")
         if rest != "ws" or self.headers.get("Upgrade", "").lower() != "websocket":
             return self.reply(404)
         origin = self.headers.get("Origin")
