@@ -60,6 +60,25 @@ class Phrases(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(skills.understand(text, list(files)), want)
 
+    def test_control_and_device_phrases(self):
+        cases = [
+            ("пауза", ("", "pause")), ("Поставь на паузу.", ("", "pause")),
+            ("следующий трек", ("player", "next")), ("стоп запись", ("record", "stop")),
+            ("останови запись экрана", ("record", "stop")), ("останови торрент", ("torrent", "pause")),
+            ("выключи музыку", ("player", "pause")),
+        ]
+        for text, (card, action) in cases:
+            with self.subTest(text=text):
+                self.assertEqual(skills.understand(text, ["a.mp3"]),
+                                 [("card_control", {"card": card, "action": action})])
+        for text in ("продолжи", "стоп", "пауза в переговорах — это приём?", "следующий пункт"):
+            self.assertNotIn("card_control", [k for k, _ in skills.understand(text, [])], text)
+        for text in ("включи вебкамеру", "сделай телефон вебкой"):
+            self.assertEqual(skills.understand(text, ["a.mp3"]), [("open_tool", {"tool": "webcam"})], text)
+        self.assertEqual(skills.understand("подключи тачпад", []), [("open_tool", {"tool": "touchpad"})])
+        self.assertEqual(skills.understand("запиши это окно", []), [("record_screen", {"what": "window"})])
+        self.assertEqual(skills.understand("вырежи середину", ["a.mp3"]), [("trim_card", {})])
+
     def test_old_requests_stay(self):
         self.assertEqual(skills.understand("обрежь с 0:10 по 0:20", ["a.mp4"])[0][0], "trim")
         self.assertNotIn(("play_music", {}), skills.understand("убери голос из этого трека", ["a.mp3"]))

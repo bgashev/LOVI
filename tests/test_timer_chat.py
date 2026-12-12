@@ -16,8 +16,9 @@ class TimerChat(unittest.TestCase):
             self.assertEqual(skills.understand(text, []), [("timer", args)], text)
 
     def test_not_timer(self):
-        for text in ("выключи музыку", "что такое метроном"):
-            self.assertEqual(skills.understand(text, []), [], text)
+        self.assertEqual(skills.understand("что такое метроном", []), [])
+        # «выключи музыку» — это пауза плееру, а не таймер выключения
+        self.assertEqual(skills.understand("выключи музыку", [])[0][0], "card_control")
         self.assertEqual(skills.understand("включи метроном на 100", [])[0][0], "metronome")
 
 

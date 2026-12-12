@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
                                QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
@@ -2252,6 +2253,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 return self.music_here(args, skills.inputs("play_music", pools))
             if key == "torrent_status":
                 return self.lens_here("torrent")
+            if key == "card_control":
+                return self.card_control(args)
             if key == "record_screen":
                 if args:   # что снимать и со звуком ли — сказано: пульт сразу начинает отсчёт
                     return self.record_here(args)
@@ -2672,11 +2675,56 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.save_chats()
         self.sync()
 
+    def card_control(self, args):
+        """«Пауза», «следующий трек», «стоп запись»: управляем тем, что уже идёт."""
+        card, action = args.get("card", ""), args.get("action", "pause")
+        host = self.box.host
+        if card in ("", "record"):
+            tool = host.tools.pages.get("record")
+            state = tool.state if tool else "idle"
+            if state == "wait" and action == "stop" and tool.overlay is not None:
+                tool.overlay.finish(False)
+                return self.note_here("Отсчёт отменил, запись не начиналась.")
+            if state == "rec":
+                if action == "stop":
+                    tool.finish()
+                    return self.note_here("Останавливаю запись: готовый файл появится на пульте.")
+                paused = tool.reading()[2]
+                if paused != (action == "pause"):
+                    tool.toggle_pause()
+                return self.note_here("Запись на паузе." if action == "pause" else "Пишу дальше.")
+            if card == "record":
+                return self.note_here("Запись сейчас не идёт.")
+        if card == "torrent":
+            service = host.start_torrents()
+            resume = action == "resume"
+            items = [i for i in (service.items if service else []) if not i.finished and bool(i.paused) == resume]
+            for item in items:
+                (service.engine.resume if resume else service.engine.pause)(item.key)
+            if not items:
+                return self.note_here("Нечего продолжать." if resume else "Сейчас ничего не качается.")
+            service.refresh()
+            return self.note_here(("Продолжил загрузки: " if resume else "Поставил на паузу, не удалил: ")
+                                  + str(len(items)) + ".")
+        players = [c for c in self.findChildren(cards.PlayerCard) if not c.isHidden() and c.files]
+        playing = [c for c in players if c.player.playbackState() == QMediaPlayer.PlayingState]
+        if not players:
+            return self.note_here("Сейчас нечем управлять: плеер не открыт.")
+        player = (playing or players)[-1]
+        if action == "pause":
+            player.hush()
+            return self.note_here("Пауза.")
+        if action in ("next", "prev"):
+            player.step(1 if action == "next" else -1)
+        if not playing or action == "resume":
+            player.toggle(True)
+        self.note_here("Играет: " + os.path.splitext(os.path.basename(player.files[player.at]))[0])
+
     def record_here(self, args):
         """«Запиши экран»: пульт прямо в чате; запись стартует сама (область выделяют руками)."""
         keep = self.box.host.settings
         sound = args.get("sound", "system")
-        for key, value in (("record_mode", "area" if args.get("what") == "area" else "screen"),
+        for key, value in (("record_mode", args["what"] if args.get("what") in ("area", "window") else "screen"),
                            ("record_system", sound in ("system", "both")),
                            ("record_mic", sound in ("mic", "both")),
                            ("record_wait", max(0, min(10, int(float(args.get("wait", 3) or 0)))))):

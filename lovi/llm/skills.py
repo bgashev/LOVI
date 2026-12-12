@@ -774,7 +774,7 @@ SKILLS = {skill.key: skill for skill in (
           "Определить темп приложенной песни и сразу включить метроном в этот темп"),
     Skill("record_screen", "Записываю экран", ANY, None,
           "Записать видео с экрана компьютера (весь экран или область, со звуком или без)",
-          {"what": _text("что снимать", "screen", "area"),
+          {"what": _text("что снимать", "screen", "area", "window"),
            "sound": _text("звук", "system", "mic", "both", "none"),
            "wait": _number("секунд до начала")}, need_files=False),
     Skill("disk_usage", "Считаю, что занимает место", ANY, disk_usage,
@@ -870,6 +870,10 @@ SKILLS = {skill.key: skill for skill in (
           {"where": _text("папка, если треки не приложены", "music", "downloads", "desktop")}, need_files=False),
     Skill("torrent_status", "Смотрю загрузки", ANY, None,
           "Показать в чате, что качает LOVI Торрент: ход, скорость, пауза", need_files=False),
+    Skill("card_control", "Управляю", ANY, None,
+          "Управлять тем, что уже идёт: пауза и треки плеера, стоп записи экрана, пауза торрента",
+          {"card": _text("чем управлять", "player", "record", "torrent"),
+           "action": _text("что сделать", "pause", "resume", "stop", "next", "prev")}, need_files=False),
     Skill("trim_card", "Открываю обрезку", AUDIO + VIDEO, None,
           "Плашка обрезки, когда куски видео или звука не названы по времени: человек выберет ручками"),
     Skill("track_card", "Слушаю трек", AUDIO + VIDEO, None,
@@ -1265,9 +1269,37 @@ def _link_args(rest):
     return args
 
 
+# Короткие команды тому, что уже идёт: только целой фразой, чтобы не перехватывать разговор
+CONTROLS = (
+    ("player", "pause", r"(поставь )?(музыку|трек|плеер) на паузу|(останови|стоп|выключи) (музыку|трек|плеер|песню)|"
+                        r"(музыку|трек|плеер) (стоп|на паузу)|пауза (музыки|трека)"),
+    ("player", "resume", r"(продолжи|возобнови)\w* (музыку|трек|песню|играть)|играй дальше|сними с паузы"),
+    ("player", "next", r"(включи |давай )?следующ\w+ (трек|песн\w*)|следующий трек|дальше трек|переключи трек"),
+    ("player", "prev", r"(включи |давай |верни )?(предыдущ\w+|прошл\w+) (трек|песн\w*)"),
+    ("record", "stop", r"(стоп|останови|заверши|закончи|прекрати|выключи)\w* запись( экрана)?|запись стоп|хватит записывать"),
+    ("record", "pause", r"(поставь )?запись на паузу|пауза записи|приостанови запись"),
+    ("record", "resume", r"(продолжи|возобнови)\w* запись( экрана)?"),
+    ("torrent", "pause", r"(останови|стоп|пауза|приостанови)\w* (торрент\w*|раздач\w+|загрузк\w+ торрент\w*)|"
+                         r"(поставь )?торрент\w* на паузу|пауза торрента"),
+    ("torrent", "resume", r"(продолжи|возобнови)\w* (торрент\w*|раздач\w+)"),
+    ("", "pause", r"пауза|на паузу|поставь на паузу"),
+)
+
+
+def _control(text):
+    said = " ".join(re.sub(r"[.!,]+", " ", text).split())
+    said = re.sub(r"^(пожалуйста|бро|а теперь|теперь) | пожалуйста$", "", said)
+    for card, action, pattern in CONTROLS:
+        if re.fullmatch(pattern, said):
+            return {"card": card, "action": action}
+    return None
+
+
 def _record_args(text):
     args = {}
-    if re.search(r"област|кусок|часть экрана|выдел", text):
+    if re.search(r"\bокн[оа]\b", text):
+        args["what"] = "window"
+    elif re.search(r"област|кусок|часть экрана|выдел", text):
         args["what"] = "area"
     elif re.search(r"весь экран|целиком", text):
         args["what"] = "screen"
@@ -1525,11 +1557,19 @@ def understand(question, files=()):
 
     Только явные просьбы: вопрос «как убрать фон?» без файла — это разговор."""
     text = " " + question.lower().replace("ё", "е") + " "
+    control = _control(text)
+    if control:
+        return [("card_control", control)]
     if re.search(r"(что (там )?(сейчас )?(кача(ется|ются|ет)|с торрент|с раздач)|мои (торрент|раздач)|"
                                r"(как там|покажи|статус) (мои )?(торрент|раздач))", text):
         return [("torrent_status", {})]
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
+    # телефон как камера или тачпад — раньше плеера: «включи вебкамеру» не должно запускать музыку
+    if re.search(r"(подключи|включи|запусти|сделай)\w* .{0,20}(тачпад|touchpad)|телефон\w* (как |вместо )(тачпад|мыш)", text):
+        return [("open_tool", {"tool": "touchpad"})]
+    if re.search(r"(подключи|включи|запусти|сделай)\w* .{0,24}(вебк|веб[- ]?камер)|телефон\w* (как |вместо )?(вебк|веб[- ]?камер)", text):
+        return [("open_tool", {"tool": "webcam"})]
     if not files:
         for key, parse in (("app_settings", _settings_args), ("dictation", _dictate_args)):
             found = parse(text)
@@ -1546,14 +1586,15 @@ def understand(question, files=()):
     songs = [p for p in files if p.lower().endswith(AUDIO)]
     play = re.search(r" (включи|поставь|проиграй|сыграй|воспроизведи)\w* (мне )?(что[- ]нибудь |немного )?"
                      r"(музык|трек|песн|минус\b|плейлист)", text)
-    if play or (songs and re.search(r" (включи|проиграй|сыграй|воспроизведи|дай послушать)\b", text)):
+    if play or (songs and re.search(r" (включи|проиграй|сыграй|воспроизведи|дай послушать)\b", text)
+                and not re.search(r"(метроном|тюнер|тем[уа]\b|диктовк|таймер|запис|субтитр)", text)):
         where = "downloads" if "загруз" in text else "desktop" if "рабоч" in text else ""
         return [("play_music", {"where": where} if where else {})]
     if media and re.search(r"(паспорт трек|(какая|какой|какие|что за|узнай|определи|скажи)[^.?]{0,20}"
                            r"(тональност|темп\b|bpm|бпм|аккорд))", text) \
             and not re.search(r"(ноты|проанализ|разбор|разбери|метроном)", text):
         return [("track_card", {})]
-    if media and re.search(r" (обреж|вырежь|порежь|нарежь|обрезать|вырезать)", text) and not _trim_args(text) \
+    if media and re.search(r" (обреж|вырежь|вырежи|порежь|нарежь|обрезать|вырезать)", text) and not _trim_args(text) \
             and not re.search(r"(голос|вокал|фон\b|сожми|конверт|переведи|тишин|ноты|склей)", text):
         return [("trim_card", {})]
     pictures = [p for p in files if os.path.splitext(p)[1].lower() in PHOTO]
@@ -1613,7 +1654,7 @@ def understand(question, files=()):
         return [("tuner", _tuner_args(text))]
     if not files and re.search(r"метроном", text) and not re.search(r"(открой|запусти) (инструмент|окно)|открой метроном", text):
         return [("metronome", _metro_args(text))]
-    if re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|сними (мой |весь )?экран|скринкаст|"
+    if re.search(r"(запи[сш]\w* (мой |весь |этот )?экран|запи[сш]\w* (мне )?(это |вот это )?окно|сними (мой |весь )?экран|скринкаст|"
                                r"начни запись экрана)", text) \
             and not re.search(r"(открой|запусти) ", text):
         return [("record_screen", _record_args(text))]

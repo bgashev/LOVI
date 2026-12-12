@@ -10,6 +10,13 @@ WHERE = {"player": ("player", "PlayerCard"), "torrent": ("torrent", "TorrentCard
          "track": ("track", "TrackCard")}
 
 
+def __getattr__(name):
+    if name == "PlayerCard":     # класс нужен чату, чтобы найти открытый плеер
+        from .player import PlayerCard
+        return PlayerCard
+    raise AttributeError(name)
+
+
 def build(name, made, page):
     module, cls = WHERE[name]
     fresh = bool(made.pop("fresh", False))   # свежая просьба — можно играть, писать, включать
