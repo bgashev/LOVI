@@ -1,7 +1,7 @@
 """Чат «Поток»: капсулы кнопок, рой сбоку от ответа, вылет реплики из поля, цитата и «вниз»."""
 import math
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QVariantAnimation)
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QPushButton, QWidget)
@@ -10,6 +10,8 @@ from .. import voiceparts
 from ..parts import font
 from ..widgets import T
 from . import lens
+
+GUTTER = 36      # поле слева под рой
 
 _DOTS = []
 for _i in range(70):
@@ -198,3 +200,24 @@ class Down(QAbstractButton):
         p.drawLine(18, 11, 18, 24)
         p.drawLine(12, 19, 18, 25)
         p.drawLine(24, 19, 18, 25)
+
+
+class Gutter(QWidget):
+    """Лента: в левом поле у прежних ответов стоят маленькие рои (у последнего — живой)."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+
+    def paintEvent(self, _):
+        page = self.page
+        if not hasattr(page, "messages"):
+            return
+        left = page.feed.contentsMargins().left()
+        if left < 0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for message in page.messages():
+            if message.role != "user" and not message.latest and message.isVisible():
+                dot_orb(p, QPointF(left - 23, message.y() + 17), 11)

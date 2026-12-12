@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, QSizeF,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, QSize, QSizeF,
                             QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
@@ -43,7 +43,8 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
-from . import history, web
+from . import flow, history, web
+from .. import voiceparts
 from ..screentext import service as screentext
 from ..screentext import engine as screenengine
 from .sky import Sky
@@ -249,6 +250,16 @@ class Markdown(QTextBrowser):
                 break
             line = line.next()
         return box, "\n".join(lines)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() != Qt.LeftButton:
+            return
+        owner = self.parentWidget()
+        while owner is not None and not isinstance(owner, Message):
+            owner = owner.parentWidget()
+        if owner is not None and owner.role != "user" and owner.page is not None:
+            owner.page.offer_quote(self, event.globalPosition().toPoint())
 
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
@@ -467,14 +478,16 @@ class Message(QFrame):
     def __init__(self, role, content="", thought="", attached="", made=None, page=None):
         super().__init__()
         self.role, self.made, self.page = role, made, page
-        self.setObjectName("mine" if role == "user" else "theirs")
+        self.setObjectName("mine" if role == "user" else "theirs" if made else "flow")
+        self.latest = False   # последний ответ: значки под ним видны без наведения
+        self.pill = None
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         box = QVBoxLayout(self)
         box.setContentsMargins(16, 11, 16, 11)
         box.setSpacing(5)
         self.think_btn = button("", "chip", self.toggle)
         self.thought = Markdown("mu")
-        self.text = Markdown("bg" if role == "user" else "fg")
+        self.text = Markdown("fg")
         found = chips.parse(attached) if role == "user" else []
         for row in found:
             box.addWidget(chips.Chip(*row))
@@ -494,13 +507,18 @@ class Message(QFrame):
         row = QHBoxLayout(self.tools)
         row.setContentsMargins(0, 0, 0, 0)
         self.copy_btn = lens.Round("copy", "Копировать", self.copy, 28)
-        row.addWidget(self.copy_btn)
+        self.again_btn = lens.Round("retry", "Другой вариант", self.again_answer, 28)
+        self.pill = flow.Pill(self.copy_btn, self.again_btn)
+        row.addWidget(self.pill)
         self.say_btn = None
         self.speed = QLabel()
         self.speed.setObjectName("muted")
         row.addWidget(self.speed)
         row.addStretch()
         box.addWidget(self.tools)
+        flow.keep_room(self.tools)
+        if role != "user" and not made:
+            box.setContentsMargins(0, 4, 24, 2)
         self.open = False
         self.fog = None
         self.content = self.reason = ""
@@ -595,7 +613,7 @@ class Message(QFrame):
                 box.addWidget(self.plaque)
         else:
             self.show_parts(content, thought)
-            self.tools.setVisible(role != "user" and bool(content))
+            self.tools.setVisible(False)
 
     def equip(self, page):
         """Значки у своего сообщения: изменить и переспросить."""
@@ -614,7 +632,42 @@ class Message(QFrame):
         row.addWidget(lens.Round("retry", "Спросить ещё раз", lambda: page.ask_again(self), 26))
         self.layout().setContentsMargins(16, 11, 16, 0)
         self.layout().addSpacing(2)
+        flow.keep_room(self.bar)
         self.layout().addWidget(self.bar)
+        self.bar.hide()   # свои значки показываются при наведении
+
+    def again_answer(self):
+        if self.page:
+            self.page.answer_again(self)
+
+    def show_tools(self, over=False):
+        """Значки: у ответа — при наведении и всегда у последнего, у своей реплики — при наведении."""
+        if self.made:
+            return
+        if self.role == "user":
+            if self.bar:
+                self.bar.setVisible(over)
+        elif self.pill:
+            self.again_btn.setVisible(self.page is not None)
+            self.tools.setVisible(bool(self.content) and not self.wait and (over or self.latest))
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if self.role != "user" and self.latest and self.page:
+            self.page.marks_soon()   # ответ переехал: рой следом
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.role != "user" and self.page:
+            self.page.marks_soon()
+
+    def enterEvent(self, event):
+        self.show_tools(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.show_tools(False)
+        super().leaveEvent(event)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -623,10 +676,10 @@ class Message(QFrame):
             p.setRenderHint(QPainter.Antialiasing)
             box = QRectF(self.rect())
             if self.bar:
-                box.setBottom(self.bar.y() - 2)
+                box.setBottom(self.text.geometry().bottom() + 11)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["fg"]))
-            p.drawRoundedRect(box, 20, 20)
+            p.setBrush(voiceparts.cool())
+            p.drawRoundedRect(box, 22, 22)
             p.end()
         if self.objectName() == "theirs":
             p = QPainter(self)
@@ -638,6 +691,7 @@ class Message(QFrame):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
         self.wait = Wait(self)
+        self.wait.bare = True
         self.layout().insertWidget(self.layout().indexOf(self.text), self.wait)
         self.text.hide()
         self.setMaximumWidth(430)
@@ -648,6 +702,7 @@ class Message(QFrame):
         wait, self.wait = self.wait, None
         wait.hide()
         wait.deleteLater()
+        QTimer.singleShot(0, self, self.show_tools)
         self.setMinimumWidth(0)
         self.setMaximumWidth(16777215)
         if self.parentWidget() and self.parentWidget().layout():
@@ -702,6 +757,7 @@ class Message(QFrame):
         QTimer.singleShot(1400, self.copy_btn, back)
 
 
+RAIL_X = 162      # сразу за «LOVI Studio» в шапке
 SYSTEM = persona.PERSONA
 
 
@@ -844,7 +900,7 @@ class LlmPage(FullPage):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        feed = QWidget()
+        feed = flow.Gutter(self)
         self.feed = QVBoxLayout(feed)
         self.feed.setContentsMargins(0, 0, 8, 0)
         self.feed.setSpacing(10)
@@ -855,6 +911,12 @@ class LlmPage(FullPage):
         self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
         self.scroll.viewport().setGraphicsEffect(Edges(self.scroll))
         main.addWidget(self.scroll, 1)
+        self.launched = 0.0
+        self.float = flow.Float(self, self.quote_ask, self.quote_copy)
+        self.down = flow.Down(self, self.to_end)
+        self.picked_text = ""
+        self.scroll.verticalScrollBar().valueChanged.connect(self.marks_soon)
+        self.scroll.verticalScrollBar().rangeChanged.connect(self.marks_soon)
         self.status_line = QLabel()
         self.status_line.setObjectName("muted")
         self.status_line.setWordWrap(True)
@@ -875,6 +937,8 @@ class LlmPage(FullPage):
         self.tray.setContentsMargins(2, 0, 2, 0)
         self.tray.setSpacing(8)
         self.tray.setAlignment(Qt.AlignLeft)
+        self.cite = flow.Cite(self.set_quote)
+        dock.addWidget(self.cite)
         dock.addWidget(self.files_btn)
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -921,16 +985,12 @@ class LlmPage(FullPage):
         self.chip.setParent(self.stack)
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
-        self.rail = lens.Glass(27, self.stack)
-        self.rail.black = True
-        rail = QHBoxLayout(self.rail)
-        rail.setContentsMargins(8, 8, 8, 8)
-        rail.setSpacing(8)
-        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history)
-        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat)
-        rail.addWidget(self.history_btn)
-        rail.addWidget(self.plus_btn)
-        self.rail.setFixedSize(54, 54)
+        # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
+        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history, 30)
+        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat, 30)
+        self.rail = flow.Pill(self.history_btn, self.plus_btn)
+        self.rail.setParent(self)
+        self.rail.setFixedSize(36, 36)
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
         self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
@@ -982,7 +1042,8 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
-        self.rail.move(0, 0)
+        self.rail.move(RAIL_X, 9)
+        self.rail.raise_()
         self.place_drawer()
         room = wide - 140
         column = min(760, room)
@@ -996,7 +1057,7 @@ class LlmPage(FullPage):
         if (left_pad, right_pad) != getattr(self, "pads", None):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
-            self.feed.setContentsMargins(left_pad, 0, right_pad + 8, 0)
+            self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
 
     def grow_input(self):
         lines = self.input.document().size().height()  # строк, не пикселей
@@ -1178,7 +1239,8 @@ class LlmPage(FullPage):
         style = f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QFrame#mine {{ background: transparent; border: none; }}
-QFrame#mine QLabel#note {{ color: {T['bg']}; }}
+QFrame#mine QLabel#note {{ color: {T['mu']}; }}
+QFrame#flow {{ background: transparent; border: none; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
@@ -1227,9 +1289,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         talk = bool(self.chat["messages"])
         self.mini.setVisible(talk and not busy and not self.drawer_open)
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
-        self.rail.setFixedSize(100 if talk else 54, 54)
+        self.rail.setFixedSize(68 if talk else 36, 36)
         self.rail.setVisible(not busy)
-        self.mini.move(8, self.stack.y() + self.rail.height() + 10)
+        self.marks_soon()
 
     def paintEvent(self, event):
         p = QPainter(self)   # заголовка и подписи здесь нет: только фон
@@ -1832,9 +1894,120 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if start > 0:
             QTimer.singleShot(0, lambda: self.fill_older(token, old, done + end - start))
 
+    # --- «Поток» ----------------------------------------------------------------
+    def messages(self):
+        shown = (self.feed.itemAt(i).widget() for i in range(self.feed.count()))
+        return [w for w in shown if isinstance(w, Message)]
+
+    def marks_soon(self, *_):
+        if not getattr(self, "marking", False):
+            self.marking = True
+            QTimer.singleShot(0, self, self.place_marks)
+
+    def place_marks(self):
+        """Рой у последнего ответа, значки у него же и кнопка «вниз»."""
+        self.marking = False
+        self.float.hide()
+        shown = self.messages()
+        answers = [m for m in shown if m.role != "user"]
+        for message in shown:
+            latest = bool(answers) and message is answers[-1]
+            if message.latest != latest:
+                message.latest = latest
+                message.show_tools()
+            elif latest:
+                message.show_tools(message.underMouse())
+        self.scroll.widget().update()
+        bar = self.scroll.verticalScrollBar()
+        view = self.scroll.viewport()
+        low = view.mapTo(self, QPoint(0, view.height())).y()
+        self.down.move(view.mapTo(self, QPoint(view.width() // 2, 0)).x() - 18, low - 44)
+        self.down.setVisible(bool(self.chat["messages"]) and bar.maximum() - bar.value() > 90)
+        self.down.raise_()
+        mini = getattr(self, "mini", None)
+        if mini is None or not mini.isVisible():
+            return
+        park = self.stack.y() + 6
+        if not answers or not answers[-1].isVisible():
+            return mini.move(8, park)
+        spot = answers[-1].mapTo(self, QPoint(0, 0))
+        left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
+        y = spot.y() + 16 - mini.height() // 2
+        mini.move(max(0, left - mini.width() + 6), max(park, min(y, low - mini.height())))
+        mini.raise_()
+
+    def to_end(self):
+        bar = self.scroll.verticalScrollBar()
+        self.stick = True
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(380)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
+        self.glide.setStartValue(bar.value())
+        self.glide.setEndValue(bar.maximum())
+        self.glide.valueChanged.connect(lambda v: bar.setValue(int(v)))
+        self.glide.start()
+
+    def answer_again(self, message):
+        """«Другой вариант»: переспрашиваем реплику, после которой стоит этот ответ."""
+        before = None
+        for other in self.messages():
+            if other is message:
+                break
+            if other.role == "user":
+                before = other
+        if before is not None:
+            self.ask_again(before)
+
+    def offer_quote(self, view, point):
+        self.picked_text = view.textCursor().selectedText().replace("\u2029", "\n").strip()
+        if self.picked_text:
+            self.float.open_at(self.mapFromGlobal(point))
+        else:
+            self.float.hide()
+
+    def quote_ask(self):
+        self.float.hide()
+        self.set_quote(self.picked_text[:600])
+        self.input.setFocus()
+
+    def quote_copy(self):
+        QGuiApplication.clipboard().setText(self.picked_text)
+        self.float.hide()
+
+    def set_quote(self, text=""):
+        self.cite.set(text)
+
+    def fly_in(self, message):
+        """Своя реплика вылетает из поля ввода и встаёт на место."""
+        if not self.isVisible() or not isValid(message) or not self.dock.isVisible():
+            return
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        height = message.text.geometry().bottom() + 12 if message.bar else message.height()
+        target = QRect(message.mapTo(self, QPoint(0, 0)), QSize(message.width(), height))
+        start = QRect(self.dock.mapTo(self, QPoint(0, 0)), QSize(self.dock.width(), 62))
+        if target.width() < 20:
+            return
+        flow.hide_for_flight(message)
+
+        def land():
+            if isValid(message):
+                message.setGraphicsEffect(None)
+
+        field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
+        flow.Fly(self, message.content, start, target, field, land)
+
     def place(self, message, at=-1):
         """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец)."""
         message.equip(self)
+        if message.page is None:
+            message.page = self
+        if at < 0:
+            self.marks_soon()
+            if message.role == "user" and time.monotonic() - self.launched < 1.5:
+                self.launched = 0.0
+                self.set_quote("")
+                QTimer.singleShot(30, self, lambda: self.fly_in(message))
         if message.role == "user":
             message.setMaximumWidth(430)
             message.setMinimumWidth(min(430, max(150, len(message.content) * 8 + 40)))
@@ -2150,6 +2323,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if question and not files and CATALOG.search(question):   # «открой каталог моделей»
             self.input.clear()
             return self.open_models("text")
+        self.launched = time.monotonic()
+        self.float.hide()
+        quoted = bool(self.cite.text and question)
+        if quoted:   # вопрос о выделенном: цитата идёт вместе с ним
+            question = "> " + " ".join(self.cite.text.split()) + "\n\n" + question
         self.rewind(question)
         if self.wants_words(question, files):
             return
@@ -2179,7 +2357,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
-            steps = skills.understand(question, known)
+            steps = [] if quoted else skills.understand(question, known)
             wish = self.wants_notes(question, files, known, steps)
             if wish:
                 return self.notes_here(question, *wish)

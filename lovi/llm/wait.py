@@ -18,6 +18,7 @@ class Wait(QWidget):
         super().__init__(parent)
         self.stage, self.began = "Думаю", time.monotonic()
         self.cloud = Cloud(150)
+        self.bare = False
         self.cloud.weight.update(idle=0.0, think=1.0)
         self.setFixedHeight(42)
         self.setMinimumWidth(320)
@@ -50,7 +51,8 @@ class Wait(QWidget):
         t = time.monotonic() - self.began
         ink = QColor(T["fg"])
         self.cloud.advance("think")
-        self.cloud.paint(p, QPointF(22, 21), 13.5, .55)
+        if not self.bare:   # в чате рой стоит сбоку от ответа, второй не нужен
+            self.cloud.paint(p, QPointF(22, 21), 13.5, .55)
         # название этапа, по буквам пробегает свет
         font = QFont(self.font())
         font.setPixelSize(14)
