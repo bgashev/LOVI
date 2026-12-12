@@ -2415,11 +2415,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if wish:
                 return self.notes_here(question, *wish)
             if steps:
+                if self.hint_first(question, steps):
+                    return
                 return self.run_steps(question, steps)
         path = self.models.path(self.model) if self.model else None
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
             return self.open_models("text")
+        if question and not files and not self.attached and not document and not link \
+                and self.hint_first(question, None):
+            return
         names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
         files = "  ".join("📎 " + name for name in names)
         content = question
@@ -3720,6 +3725,30 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.place(Message("user", question))
         self.input.clear()
         self.offer("model", {}, hint=hint, question=question)
+
+    def hint_first(self, question, steps):
+        """Перед просьбой подсказать, какую нейросеть взять: рисовать нечем или код на слабой
+        модели. Каждый вид — не чаще раза за запуск: проигнорировали и повторили — делаем."""
+        if question in self.hinted or self.reply.running or self.work.running or self.loading:
+            return False
+        has = lambda key: bool(self.models.path(key))
+        if steps:
+            if len(steps) != 1 or steps[0][0] != "draw" or ("kind", "image") in self.hinted:
+                return False
+            prompt = str(steps[0][1].get("prompt") or "")
+            if not prompt or any(has(m["key"]) for m in media.IMAGE) or media.forbidden(prompt) \
+                    or media.engine_problem():
+                return False
+            hint, kind = modelhint.pictures("image", has, self.ram), "image"
+        else:
+            if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
+                return False
+            hint, kind = modelhint.code(self.model, has, self.ram), "code"
+        if not hint or not hint["options"]:
+            return False
+        self.hinted.add(("kind", kind))
+        self.suggest(hint, question)
+        return True
 
     def listen_hint(self, message, made):
         message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
