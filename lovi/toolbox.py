@@ -5,13 +5,14 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                            QPixmap, QShortcut)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .rail import HomeBack, NoNav
+from . import craft
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
@@ -61,7 +62,9 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Фото", "Увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Читать, соединить, разделить", "tool.view_pdf"),
+         ("viewpdf", "LOVI PDF", "Читать, править, защищать", "tool.view_pdf"),
+         ("wordcraft", "LOVI Word", "Документы и DOCX", "tool.wordcraft"),
+         ("gridcraft", "LOVI Grid", "Таблицы и формулы", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
@@ -95,7 +98,9 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
-         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача"}
+         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
+         "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft",
+         "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -106,8 +111,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("photo", "vector", "screentext", "viewphoto", "viewcdr", "convert", "compress")),
-    ("pdf", "PDF", "", "", ("viewpdf", "compress")),
-    ("other", "Прочее", "", "", ("bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
+    ("other", "Прочее", "", "", ("viewpdf", "wordcraft", "gridcraft", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -117,6 +121,8 @@ def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
     if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "notes", "dictate", "timer", "screentext"):  # файлы с витрины не берут
         return False
+    if key in ("wordcraft", "gridcraft"):
+        return ext in craft.APPS[key]["kinds"]
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
@@ -3170,6 +3176,35 @@ PAGES = {"cutout": Cutout, "photo": PhotoEdit,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
+class Melt(QWidget):
+    """Снимок прежнего экрана тает над новым: переход без рывка."""
+
+    def __init__(self, picture, parent):
+        super().__init__(parent)
+        self.picture, self.t = picture, 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
+        # ждём, пока новая страница построится и нарисуется: иначе первые кадры пропадают
+        QTimer.singleShot(30, self, self.go)
+
+    def go(self):
+        animate(self, 0.0, 1.0, 300, self.step, QEasingCurve(QEasingCurve.InOutCubic),
+                self.deleteLater)
+
+    def step(self, value):
+        self.t = value
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setOpacity(1 - self.t)
+        # шапку и скруглённые углы окна не трогаем: они настоящие
+        p.setClipRect(QRectF(0, TOP, self.width(), self.height() - TOP - WINDOW["radius"]))
+        p.drawPixmap(0, 0, self.picture)
+
+
 class Ghost(QWidget):
     """Снимок экрана, из которого уходят: тает и уезжает вправо."""
 
@@ -3218,7 +3253,9 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
-        "dictate": ("dictate.page", "DictatePage")}
+        "dictate": ("dictate.page", "DictatePage"),
+        "viewpdf": ("craft.page", "PdfPage"), "wordcraft": ("craft.page", "WordPage"),
+        "gridcraft": ("craft.page", "GridPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
 
@@ -3504,7 +3541,14 @@ class Toolbox(QWidget):
             key = "lphoto"
         self.pin_mode(False)
         self.search.clear()
-        if key == "viewpdf" or key in PDF_OLD:
+        if key in PDF_OLD and craft.supported():
+            key = "viewpdf"
+        if key in craft.TOOL and (craft.supported() or key != "viewpdf"):
+            files = [p for p in self.waiting if suits(key, p)]
+            if files and craft.installed(craft.TOOL[key]):   # файл уже в руках — сразу в программу
+                self.back(False)
+                return craft.open_files(craft.TOOL[key], files)
+        elif key == "viewpdf" or key in PDF_OLD:
             files = [p for p in self.waiting if p.lower().endswith(".pdf")]
             if self.waiting:
                 self.back(False)
@@ -3512,7 +3556,7 @@ class Toolbox(QWidget):
             window.add_files([os.path.abspath(p) for p in files])
             window.set_mode(1 if key in PDF_OLD or len(files) > 1 else 0)
             return window
-        if key in VIEWERS:  # просмотрщики — отдельные лёгкие окна
+        if key in VIEWERS and not (key == "viewpdf" and craft.supported()):  # просмотрщики — отдельные окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
@@ -3550,6 +3594,9 @@ class Toolbox(QWidget):
 
     def open_chat(self, start=False):
         """LOVI AI — своя страница рядом с инструментами: переключатель в шапке."""
+        window, before = self.window(), None
+        if self.isVisible() and window is not self:
+            before = window.grab(QRect(self.mapTo(window, QPoint(0, 0)), self.size()))
         page = self.screen("llm")
         page.quiet = page.quiet or start   # список моделей сам не выскакивает
         if self.page is page and not self.waiting:
@@ -3568,7 +3615,9 @@ class Toolbox(QWidget):
         page.raise_()
         page.refresh()
         page.input.setFocus()
-        self.slide(page, -36)
+        page.move(0, 0)
+        if before is not None:
+            Melt(before, self)
         if files:
             page.add(files)
         self.update()

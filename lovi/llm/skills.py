@@ -739,7 +739,7 @@ PLACES = {
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
-    "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
+    "viewpdf": "LOVI PDF", "wordcraft": "LOVI Word", "gridcraft": "LOVI Grid", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
     "screentext": "Текст с экрана",
 }

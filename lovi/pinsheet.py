@@ -16,7 +16,7 @@ GROUPS = (
     ("Фото", ("cutout", "photo", "upscale", "vector", "screentext", "viewphoto")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
-    ("PDF", ("viewpdf", "viewcdr")),
+    ("Документы", ("viewpdf", "wordcraft", "gridcraft", "viewcdr")),
     ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
 )
 WIDE, HIGH = 660, 336

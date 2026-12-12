@@ -20,7 +20,7 @@ from shiboken6 import isValid
 from .. import healer, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import SIDE, FullPage
+from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
@@ -1050,7 +1050,7 @@ class LlmPage(FullPage):
         column = min(760, room)
         x = 70 + (room - column) // 2
         self.chip.move(x + column // 2, 0)
-        self.center.setGeometry(70, 46, wide - 70, high - 46)
+        self.center.setGeometry(70, 4, wide - 70, high - 4)
         sky = getattr(self, "sky", None)
         if sky is not None and sky.isVisible():
             sky.setGeometry(self.rect())
@@ -1312,6 +1312,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.panel.hide()
         self.dock.update()
         self.sync()
+
+    def body(self):
+        """У разговора нет своего заголовка: переписка начинается сразу под шапкой программы."""
+        area = super().body()
+        area.setTop(TOP + 6)
+        return area
 
     def layout_page(self, area):
         self.head_edge = self.width() - SIDE
@@ -3763,13 +3769,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             link = str(args["url"])
             said = " ".join(m.get("shown", "") for m in self.chat["messages"] if m["role"] == "user")
             return self.torrent_here({"source": link}, [], said)
-        if key.startswith("view"):
+        if key.startswith("view") and key != "viewpdf":
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
         if key == "editor":
             return host.open_editor(files)
         if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
+            from .. import craft
+            if craft.supported():
+                if craft.installed("pdfcraft"):
+                    return craft.open_files("pdfcraft", list(files or []))
+                host.open_target("viewpdf")
+                return host.tools.page.add(list(files or []))
             from ..viewers import open_viewer
             window = open_viewer(host, "pdf")
             window.add_files(list(files or []))
