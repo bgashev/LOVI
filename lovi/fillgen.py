@@ -15,12 +15,10 @@ from .llm import media
 from .toolwork import Failed
 
 ORDER = ("flux2k",)   # что выбирает «Авто»: лучшая из скачанных
-SHORT = {"zimage": "Z-Image Turbo", "flux2k": "FLUX.2 klein", "zimage-full": "Z-Image",
-         "sd15": "SD 1.5"}
+SHORT = {"flux2k": "FLUX.2 klein"}
 BACKGROUND = ("empty natural background that seamlessly continues the surrounding scene, "
               "same light and texture, no people, no objects, no text")
 CONTINUE = "seamless natural continuation of the scene, same light, colors and perspective"
-NEGATIVE = "blurry, low quality, deformed, text, watermark, frame, border"
 LOW, HIGH = .25, 4.0    # во сколько раз можно менять окно до размера модели
 
 
@@ -93,8 +91,6 @@ def fill(store, model, picture, selection, prompt, progress, cancelled, popen=su
         line += ["-i", init, "--mask", mask, "--strength", "1.0", "-p", prompt,
                  "-W", str(w), "-H", str(h), "--seed", str(seed), "-o", out,
                  "--offload-to-cpu", "--vae-tiling", "--diffusion-fa"]
-        if model["key"] == "sd15":
-            line += ["-n", NEGATIVE]
         media.run_engine(line, progress, cancelled, popen)
         if not os.path.isfile(out):
             raise Failed("движок закончил, но картинки нет")

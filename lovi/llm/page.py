@@ -2245,6 +2245,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.metro_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "tuner":
             return self.tuner_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "timer":
+            return self.timer_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "metro_song":
             songs = skills.inputs("metro_song", (attached, earlier))
             if songs:
@@ -2417,6 +2419,39 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.status_line.setText("" if started else player.problem)
         self.save_chats()
+
+    def timer_here(self, args):
+        """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
+        до отбоя таймер сам предупредит и даст отменить."""
+        from ..timer import engine as clock
+        timer = clock.shared(self.window())
+        act, minutes = args.get("act"), args.get("minutes")
+
+        def say(line):
+            self.chat["messages"].append({"role": "assistant", "content": line})
+            self.place(Message("assistant", line, page=self))
+            self.stick = True
+            self.save_chats()
+
+        if act == "awake":
+            from ..timer.dial import span as length
+            wait = 60 if minutes is None else (
+                min(clock.DURATIONS[:-1], key=lambda m: abs(m - minutes)) if minutes else 0)
+            timer.set_awake(True, wait)
+            if timer.problem:
+                return say(timer.problem)
+            return say("Компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь «Не спать»")
+                       + ". Остановить можно в LOVI Timer.")
+        if act not in clock.ACTS:
+            return say("Что сделать с компьютером: выключить, усыпить или перезагрузить? И через сколько минут?")
+        if not minutes:
+            return say(f"Через сколько минут {clock.ACTS[act][1]} компьютер? Скажи, например: «через 40 минут».")
+        timer.set_minutes(min(minutes, clock.LIMIT))
+        if timer.start(act, "in"):
+            say(f"Поставил: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин. "
+                "За минуту до этого предупрежу, отменить можно в LOVI Timer.")
+        else:
+            say(timer.problem or "Таймер не запустился.")
 
     def tuner_here(self, args):
         """«Настрой гитару»: в чате появляется тюнер и сразу слушает микрофон."""

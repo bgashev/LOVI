@@ -3731,6 +3731,10 @@ class Window(QWidget):
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
+        self.all_switch = prefs.SwitchRow("chip", "Все модели", "В меню LOVI AI показывать весь каталог, "
+                                          "а не одну нужную", bool(self.settings.get("llm_all")))
+        self.all_switch.toggled.connect(lambda on: self.set_option("llm_all", bool(on)))
+        page.addWidget(self.all_switch)
         page.addWidget(self.models_page)
 
         page = sheet.add_page("Система")

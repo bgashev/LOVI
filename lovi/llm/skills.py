@@ -26,6 +26,7 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 ФОТО И ДИЗАЙН: LOVI Фото, четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
 PDF: LOVI PDF — читать и править; из чата pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
+ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует FLUX.2 klein. Генерации видео, музыки, голоса и 3D в программе нет.
 
 ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: Видеоредактор, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
@@ -699,7 +700,7 @@ PLACES = {
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
-    "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном",
+    "viewtorrent": "LOVI Торрент", "phone": "Мост с телефоном", "timer": "LOVI Timer",
 }
 
 
@@ -721,6 +722,12 @@ SKILLS = {skill.key: skill for skill in (
           "насколько она выше или ниже; можно задать инструмент и эталон A4",
           {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
            "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
+    Skill("timer", "Ставлю таймер", ANY, None,
+          "Таймер компьютера: выключить, усыпить или перезагрузить через N минут, либо не давать "
+          "компьютеру спать",
+          {"act": _text("что сделать", "off", "sleep", "restart", "awake"),
+           "minutes": _number("через сколько минут (для «awake»: на сколько, 0 — пока не выключат)")},
+          need_files=False),
     Skill("metro_song", "Ловлю темп песни", AUDIO + VIDEO, None,
           "Определить темп приложенной песни и сразу включить метроном в этот темп"),
     Skill("record_screen", "Записываю экран", ANY, None,
@@ -1230,6 +1237,37 @@ def _trainer_args(text, args):
     return args
 
 
+def _timer_args(text):
+    """«Выключи комп через час» → {"act": "off", "minutes": 60}. Время не названо — minutes нет."""
+    args = {}
+    if re.search(r"(не\s+(дава\w+|дай\w*)\s+(\w+\s+)?(засыпа\w*|спать)|не\s+(засып|спать)|бодр|"
+                 r"(комп\w*|ноут\w*)\s+не\s+(спал|засыпал))", text):
+        args["act"] = "awake"
+    elif re.search(r"(перезагруз|рестарт|reboot)", text):
+        args["act"] = "restart"
+    elif re.search(r"(усып|в сон|режим сна|таймер сна|спящ|засып\w+ через)", text):
+        args["act"] = "sleep"
+    elif re.search(r"(выключ|вырубь|отключ|shutdown)", text):
+        args["act"] = "off"
+    minutes = None
+    if re.search(r"полтора\s+час", text):
+        minutes = 90
+    elif re.search(r"пол\s*часа", text):
+        minutes = 30
+    else:
+        found = re.search(r"(\d+(?:[.,]\d+)?)\s*(час\w*|ч\b|мин\w*|м\b)", text)
+        if found:
+            value = float(found[1].replace(",", "."))
+            minutes = round(value * 60) if found[2].startswith("ч") else round(value)
+        elif re.search(r"через\s+час\b|на\s+час\b|час\b", text):
+            minutes = 60
+    if re.search(r"(пока не|насовсем|до выключения|без огранич)", text) and args.get("act") == "awake":
+        minutes = 0
+    if minutes is not None:
+        args["minutes"] = minutes
+    return args
+
+
 def _tuner_args(text):
     from ..tuner import engine as tuned
     args = {}
@@ -1373,6 +1411,12 @@ def understand(question, files=()):
             r"метроном", text) and re.search(r"(темп|под|как в|по) (эт\w+|мо\w+|песн\w+|трек\w*|файл\w*)|"
                                             r"темп (песни|трека|файла)", text):
         return [("metro_song", {})]
+    if not files and re.search(
+            r"((выключ|вырубь|усып|перезагруз|отключ)\w*\s+(мой |этот |мне |наш )?(комп|ноут|пк|компьютер|систем)|"
+            r"(комп\w*|ноут\w*|пк)\s+(выключ|усып|перезагруз)|таймер\s+(сна|выключ|отключ)|"
+            r"не (дава\w+ |дай )?(компьютер\w* |компу |ноутбук\w* )?(засыпа|спать)|"
+            r"(компьютер|комп|ноутбук)\w* не (спал|засыпал)|режим[а]? «?не спать)", text):
+        return [("timer", _timer_args(text))]
     if not files and re.search(r"(тюнер|настро\w+ (мою |свою |эту )?(гитар|бас|укулеле|скрипк)|"
                                r"настрой\w* (струн|инструмент)|камертон|какая (это |сейчас )?нота|"
                                r"определи (мою )?нот|проверь строй)", text) \

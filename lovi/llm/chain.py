@@ -52,6 +52,7 @@ LOOKS = {
     "metronome": ("Метроном", "note", NOTES),
     "metro_song": ("Темп песни", "speed", NOTES),
     "tuner": ("Тюнер", "strings", NOTES),
+    "timer": ("Таймер", "speed", WEB),
     "to_phone": ("На телефон", "lens:send", WEB),
 }
 
