@@ -62,6 +62,7 @@ from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
+from .screentext import service as screentext
 from .taskdock import TaskDock
 from . import switcher
 from .llm import swarm
@@ -463,6 +464,8 @@ class Window(QWidget):
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
         self.taskdock = TaskDock(self, store=Drafts())
+        if self.settings.get("screentext_key", "off") != "off":
+            QTimer.singleShot(1500, lambda: screentext.shared(self).apply_hotkey())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
@@ -2778,6 +2781,7 @@ class Window(QWidget):
                 self.tray.shots.connect(self.set_shots)
                 self.tray.recording = self.recording
                 self.tray.record.connect(self.tray_record)
+                self.tray.screen_text.connect(lambda: screentext.shared(self).capture())
                 self.tray.update.connect(self.tray_update)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.tray.links.connect(self.set_links)

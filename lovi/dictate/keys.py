@@ -17,6 +17,7 @@ MODIFIER_KEYS = (0xA3, 0xA2, 0xA0, 0xA1, 0xA4, 0xA5)
 class Hotkey(QObject):
     pressed = Signal()
     released = Signal()
+    table = COMBOS      # «Текст с экрана» слушает свои сочетания
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -26,7 +27,7 @@ class Hotkey(QObject):
         self.listener = None
 
     def choose(self, combo):
-        if combo in COMBOS:
+        if combo in self.table:
             self.combo = combo
 
     def modifiers_up(self):
@@ -73,7 +74,7 @@ class Hotkey(QObject):
             if code >= 0:
                 info = ctypes.cast(l, ctypes.POINTER(Info)).contents
                 if not info.flags & 0x10:  # свои же нажатия при печати не трогаем
-                    _, mods, main = COMBOS[self.combo]
+                    _, mods, main = self.table[self.combo]
                     pressing = w in (0x100, 0x104)
                     if info.vk == main:
                         swallow = main not in MODIFIER_KEYS

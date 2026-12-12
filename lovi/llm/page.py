@@ -12,7 +12,7 @@ from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, Q
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
 from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -44,6 +44,8 @@ from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
 from . import history, web
+from ..screentext import service as screentext
+from ..screentext import engine as screenengine
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
@@ -1056,16 +1058,47 @@ class LlmPage(FullPage):
         title.setAlignment(Qt.AlignHCenter)
         title.setCursor(Qt.PointingHandCursor)
         title.setToolTip("Нажми, чтобы поменять имя")
-        title.mousePressEvent = lambda _e: self.ask_name()
+        title.mousePressEvent = lambda _e: self.ask_name(title)
         return title
 
-    def ask_name(self):
-        name, ok = QInputDialog.getText(self, "Как к тебе обращаться?", "Имя:",
-                                        text=self.user_name())
-        if ok:
-            self.box.host.settings["user_name"] = name.strip()
-            appstore.save_settings(self.box.host.settings)
-            self.show_chat()
+    def ask_name(self, title):
+        """Имя правится прямо на месте приветствия, без отдельного окна.
+        Enter или щелчок мимо сохраняют, Esc оставляет как было."""
+        if title.findChild(QLineEdit) is not None:
+            return
+        edit = QLineEdit(self.user_name(), title)
+        edit.setPlaceholderText("Как к тебе обращаться?")
+        edit.setMaxLength(32)
+        edit.setAlignment(Qt.AlignHCenter)
+        edit.setAccessibleName("Твоё имя")
+        title.ensurePolished()
+        edit.setStyleSheet(
+            f"QLineEdit {{ background: {T['bg']}; color: {T['fg']}; border: none; "
+            f"border-bottom: 2px solid {T['ac']}; border-radius: 0; padding: 0; "
+            f"font-size: {title.fontInfo().pixelSize()}px; font-weight: 800; }}")
+        edit.setGeometry(title.rect())
+        state = {"done": False}
+
+        def close(keep):
+            if state["done"]:
+                return
+            state["done"] = True
+            if keep:
+                self.box.host.settings["user_name"] = edit.text().strip()
+                appstore.save_settings(self.box.host.settings)
+            edit.hide()
+            QTimer.singleShot(0, self.show_chat)   # поле внутри заголовка: перестраиваем потом
+
+        def keys(event):
+            if event.key() == Qt.Key_Escape:
+                return close(False)
+            QLineEdit.keyPressEvent(edit, event)
+
+        edit.keyPressEvent = keys
+        edit.editingFinished.connect(lambda: close(True))
+        edit.show()
+        edit.setFocus()
+        edit.selectAll()
 
     def fit_hero(self):
         """Сфера растёт вместе с окном, чтобы приветствие и подписи всегда помещались."""
@@ -2245,17 +2278,77 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     # --- текст с картинки ------------------------------------------------------------
     OCR_ASK = re.compile(r"текст|распозна|\bocr\b|оцр|транскриб|перепиш|списа|прочита|"
                          r"что написано|вытащи|скопируй|text|transcri|extract", re.I)
+    CODE_ASK = re.compile(r"\bqr\b|кьюар|куар|кюар|зашит", re.I)
     PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+    # --- «Текст с экрана» ---
+    def screen_ask(self, question="Текст с экрана", image=""):
+        """Реплика человека в разговоре перед захватом или чтением картинки."""
+        self.panel.hide()
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        name = "📎 " + os.path.basename(image) if image else ""
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      **({"files": name, "paths": [image]} if image else {})})
+        self.place(Message("user", question, "", name))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        self.stick = True
+        self.screen_for = self.chat["id"]
+        self.save_chats()
+
+    def screen_capture(self):
+        screentext.shared(self.box.host).capture(then=self.screen_reply, hide_app=True)
+
+    def screen_reply(self, text, codes, image=None, error=""):
+        """Прочитанное ложится ответом в разговор: дальше о нём можно спрашивать."""
+        self.status_line.setText("")
+        if self.chat["id"] != getattr(self, "screen_for", None):
+            return   # пока читали, открыли другой разговор: чужой ответ туда не кладём
+        if image is not None and self.chat["messages"]:
+            try:   # сам снимок остаётся при вопросе: его можно сжать, переслать, убрать фон
+                folder = os.path.join(self.out_folder(), "Захваты")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"экран-{time.strftime('%Y%m%d-%H%M%S')}.png")
+                if image.save(path, "PNG"):
+                    self.chat["messages"][-1]["paths"] = [path]
+            except OSError:
+                pass
+        parts = []
+        if error:
+            parts.append(error[:1].upper() + error[1:])
+        elif text is None:
+            parts.append("Отменил, с экрана ничего не брал.")
+        else:
+            if text:
+                parts.append("```\n" + text.replace("```", "ʼʼʼ") + "\n```")
+            for raw in codes:
+                kind, rows, _ = screenengine.explain(raw)
+                lines = "\n".join(f"{a}: {b}" for a, b in rows).replace("```", "ʼʼʼ")
+                parts.append(f"**В QR-коде: {kind}**\n```\n{lines}\n```")
+            if not parts:
+                parts.append("Текста тут не нашёл. Обведи пошире или покрупнее.")
+        answer = "\n\n".join(parts)
+        self.chat["messages"].append({"role": "assistant", "content": answer})
+        self.place(Message("assistant", answer, page=self))
+        self.stick = True
+        self.save_chats()
+        self.sync()
 
     def wants_ocr(self, question, files):
         images = [p for p in files if p.lower().endswith(self.PICTURE) and os.path.isfile(p)]
-        if not images or not self.OCR_ASK.search(question):
+        code = self.CODE_ASK.search(question)
+        if not images or not (code or self.OCR_ASK.search(question)):
             return False
         key = self.ocr if self.models.path(self.ocr or "") else next(
             (m["key"] for m in media.OCR if self.models.path(m["key"])), "")
-        if not key:
-            self.status_line.setText("Скачай модель распознавания текста: список моделей, блок справа.")
-            self.open_models("text")
+        if code or not key:   # QR и обычный текст читает быстрый движок, модель не нужна
+            self.screen_ask(question, images[0])
+            service = screentext.shared(self.box.host)
+            service.then, service.image = self.screen_reply, None
+            service.recognize(images[0])
             return True
         if self.reply.running:
             self.box.say("Дождись ответа или нажми «Стоп»")
@@ -2363,6 +2456,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
+        if len(steps) == 1 and steps[0][0] == "screen_text":
+            if asked:
+                self.screen_ask(question)
+            return self.screen_capture()
         if asked:
             attached = self.paths + self.loose
         else:

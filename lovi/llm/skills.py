@@ -741,6 +741,7 @@ PLACES = {
     "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
+    "screentext": "Текст с экрана",
 }
 
 
@@ -762,6 +763,9 @@ SKILLS = {skill.key: skill for skill in (
           "насколько она выше или ниже; можно задать инструмент и эталон A4",
           {"instrument": _text("инструмент", "chrom", "guitar", "bass", "uke", "violin"),
            "a4": _number("эталонная частота ноты ля первой октавы, 430–450 Гц")}, need_files=False),
+    Skill("screen_text", "Читаю с экрана", ANY, None,
+          "Дать человеку обвести кусок экрана и прочитать на нём текст и QR-код (что в нём зашито)",
+          {}, need_files=False),
     Skill("timer", "Ставлю таймер", ANY, None,
           "Таймер компьютера: выключить, усыпить или перезагрузить через N минут, ко времени или после "
           "задачи в LOVI, либо не давать компьютеру спать",
@@ -1605,6 +1609,10 @@ def understand(question, files=()):
         return [("torrent_status", {})]
     if re.match(r"\s*(как|почему|зачем|что такое|можешь ли|умеешь|где)\b", text):
         return []
+    if re.match(r" *(/?текст *[.!]? *$|(считай|прочитай|распознай|скопируй|захвати|сними|вытащи|отсканируй)\w* "
+                r"[^.]{0,28}(с|со) экран|(прочитай|прочти|считай|распознай)\w*,? (мне )?(что|весь текст|текст) (там )?на экране|"
+                r"текст с экрана)", text):
+        return [("screen_text", {})]
     torrent = _torrent_args(question, text, files)
     if torrent is not None:
         return [("torrent_status", torrent)]

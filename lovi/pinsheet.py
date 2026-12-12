@@ -13,7 +13,7 @@ from .widgets import T, animate, thumb
 
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
-    ("Фото", ("cutout", "photo", "upscale", "vector", "viewphoto")),
+    ("Фото", ("cutout", "photo", "upscale", "vector", "screentext", "viewphoto")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
     ("PDF", ("viewpdf", "viewcdr")),

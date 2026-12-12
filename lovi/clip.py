@@ -173,6 +173,7 @@ class Tray(QObject):
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
     record = Signal()         # открыть запись экрана или остановить идущую
+    screen_text = Signal()    # обвести кусок экрана и прочитать текст
     update = Signal()         # скачать и поставить новую версию
 
     def __init__(self, icon, parent=None):
@@ -206,6 +207,7 @@ class Tray(QObject):
         add(f"Открыть {NAME}", self.show_window.emit)
         self.recording = lambda: False  # идёт ли запись; задаёт окно программы
         self.record_action = add("Запись экрана…", self.record.emit)
+        add("Текст с экрана…", self.screen_text.emit)
         self.catching = self.linking = True
         self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
         self.link_action = add("", lambda: self.set_links(not self.linking, True))

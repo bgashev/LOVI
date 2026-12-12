@@ -96,6 +96,8 @@ def things(dark, paper, hole):
         "touchpad": _box(10, 4, 28, 40, 8, D) + _dot(24, 24, 9, Q) + _dot(24, 24, 4, K),
         "disk": _dot(24, 24, 18, D) + _shape("M24 24V6a18 18 0 0 1 17 24z", K) + _dot(24, 24, 6, hole),
         "llm": _dot(24, 24, 18, Q) + _dot(24, 24, 11, K) + _dot(36, 10, 4, D),
+        "screentext": _line("M9 16V9h7M32 9h7v7M39 32v7h-7M16 39H9v-7", D, 4)
+        + _box(15, 17, 18, 3.5, 1.75, K) + _box(15, 23, 18, 3.5, 1.75, Q) + _box(15, 29, 11, 3.5, 1.75, Q),
         "timer": _box(19, 2, 10, 5, 2.5, Q) + _dot(24, 26, 17, D)
         + _shape("M24 26V9a17 17 0 0 1 14.7 25.5z", K) + _dot(24, 26, 5, hole),
     }
