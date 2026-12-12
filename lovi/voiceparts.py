@@ -25,8 +25,8 @@ def pick(width=1.5, k=1.0):
 
 
 def cool():
-    """Подложка групп на голом фоне страницы: прохладный серый вместо тёплого бежевого."""
-    return QColor("#2D2C2B" if QColor(T["bg"]).lightness() < 128 else "#E6E7E7")
+    """Подложка групп на голом фоне страницы: в светлой теме молочный."""
+    return QColor("#2D2C2B" if QColor(T["bg"]).lightness() < 128 else "#ECE6DC")
 
 
 def fill():

@@ -300,8 +300,11 @@ class Ask(QWidget):
     READY = "Вставь ссылку, брось файл или напиши, что сделать"
     OFFER = "LOVI AI ещё не скачан · найди инструмент по названию"
 
+    FIND = "Найти инструмент, вставить ссылку или бросить файл"
+
     def set_mode(self, mode, size=""):
-        """ready — всё как обычно; offer — предложить скачать; loading — идёт загрузка."""
+        """ready — всё как обычно; offer — предложить скачать; loading — идёт загрузка;
+        find — только поиск инструмента (витрина: LOVI AI живёт на своей вкладке)."""
         self.mode = mode
         self.mic.setVisible(mode == "ready")
         self.go.setVisible(mode == "ready")
@@ -309,7 +312,8 @@ class Ask(QWidget):
         self.hold.setVisible(mode == "loading")
         if size:
             self.fetch.setText(f"Скачать · {size}")
-        self.input.setPlaceholderText({"ready": self.READY, "offer": self.OFFER}.get(mode, ""))
+        self.input.setPlaceholderText({"ready": self.READY, "offer": self.OFFER,
+                                       "find": self.FIND}.get(mode, ""))
         self.input.setAccessibleName("Найти инструмент" if mode != "ready" else "Что сделать")
         if mode == "loading" and not self.paused:
             self.tick.start()

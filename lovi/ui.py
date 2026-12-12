@@ -62,6 +62,8 @@ from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .taskdock import TaskDock
+from . import switcher
+from .llm import swarm
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
@@ -385,6 +387,7 @@ class Window(QWidget):
         self.outro = None
         self.zoom = None
         self.settings = store.load_settings()
+        swarm.choose(self.settings.get("sphere_form", "sphere"))
         self.tasks = []
         for record in store.load_history():
             if isinstance(record, dict) and isinstance(record.get("url"), str):
@@ -451,6 +454,8 @@ class Window(QWidget):
         self.portal = Portal(self, round_path)
         self.island.set_slots(self.pins())
         self.island.picked.connect(self.pick_slot)
+        self.switch = switcher.Switcher(self)
+        self.switch.picked.connect(self.switch_tab)
         self.island.edit.connect(self.edit_pins)
         self.island.reordered.connect(lambda keys: self.tools.reorder_pins(keys))
         self.tools.moved.connect(self.mark_island)
@@ -1039,11 +1044,33 @@ class Window(QWidget):
         self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
         self.sync_logins()
 
+    def sync_switch(self):
+        """Переключатель в шапке: где мы и свёрнут ли он (внутри инструмента — только значки)."""
+        if not hasattr(self, "switch") or not hasattr(self, "tools"):
+            return
+        page = self.tools.page if self.section == TOOLS else None
+        chat = page is not None and page.key == "llm"
+        inside = self.section != TOOLS or bool(self.tools.waiting or self.tools.group) \
+            or (page is not None and not chat)
+        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
+        self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
+        self.switch.place()
+        self.switch.raise_()
+
+    def switch_tab(self, tab):
+        self.set_section(TOOLS)
+        if tab == switcher.AI:
+            self.tools.open_chat(True)
+        else:
+            self.tools.home()
+        self.sync_switch()
+
     def sync_page(self):
         """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
         page = self.tools.page if self.section == TOOLS and self.state == "home" else None
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
+        self.sync_switch()
         self.sync_logins()
         self.drops.big(full)
         self.place_drops()
@@ -1293,6 +1320,10 @@ class Window(QWidget):
                 self.tools.say("Этот файл сюда не подходит")  # из инструмента не уводим
             else:
                 self.tools.take(files)
+        elif self.section == TOOLS and self.tools.page is not None \
+                and self.tools.page.key == "llm" and mime.hasText():
+            self.tools.page.input.insertPlainText(mime.text())
+            self.tools.page.input.setFocus()
         elif self.section == TOOLS and not self.tools.page and mime.hasText():
             self.tools.search.setText(" ".join(mime.text().split()))  # ссылка встаёт в поле
             self.tools.search.setFocus()
@@ -3343,8 +3374,10 @@ class Window(QWidget):
             prober.warm()
 
     def open_start(self):
-        """Стартовый экран программы — папки и поле; под заставкой он уже на месте."""
+        """Стартовый экран программы — LOVI AI; под заставкой он уже на месте."""
         self.set_section(TOOLS)
+        if self.tools.page is None and not self.tools.waiting:
+            self.tools.open_chat(True)
 
     def play_intro(self):
         self.home_shown = 0.0
@@ -3464,13 +3497,13 @@ class Window(QWidget):
         self.skip_intro()
         gate.hold()
         self.set_section(TOOLS)
-        self.tools.home()
+        chat = self.tools.open_chat(True)
         self.raise_chrome()
 
         def take_off():
             if self.gate is gate:
-                sphere = self.tools.sphere
-                gate.fly(sphere if sphere.isVisible() else None, landed)
+                sphere = chat.hero_sphere()
+                gate.fly(sphere, landed)
 
         QTimer.singleShot(450, take_off)  # чату и окну нужно встать на место
 
@@ -3504,6 +3537,7 @@ class Window(QWidget):
                        self.catcher,
                        self.update_line):
             widget.raise_()
+        self.sync_switch()
         if self.peek:
             self.peek.raise_()
         if self.drawer.isVisible():

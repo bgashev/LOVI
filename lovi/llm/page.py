@@ -6,7 +6,7 @@ import uuid
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSizeF,
                             QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
+from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen, QPixmap,
                            QTextBlockFormat, QTextCharFormat, QTextFormat, QTextCursor,
                            QTextDocument,
@@ -20,7 +20,7 @@ from shiboken6 import isValid
 from .. import healer, mosaic, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
-from ..studio import SIDE, FullPage
+from ..studio import EDGE, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
@@ -45,6 +45,7 @@ from .dropfx import DropField
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
+from . import hero, swarm
 from .swarm import Swarm
 from .wait import LOADING, Wait
 
@@ -719,7 +720,10 @@ def spoken(messages):
 
 class TypeThrough(QObject):
     """Пока чат на виду и окно активно, любая печатная клавиша попадает в поле ввода, даже если
-    курсор в нём не стоял. В другие поля ввода и в диалоги не лезем."""
+    курсор в нём не стоял. В другие поля ввода и в диалоги не лезем.
+
+    Слушаем только своё окно, а не всё приложение: фильтр на всё приложение прогонял через
+    Python каждый служебный объект браузерных вкладок и ронял программу."""
 
     def __init__(self, page):
         super().__init__(page)
@@ -734,7 +738,7 @@ class TypeThrough(QObject):
                     or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget():
                 return False
             field = page.input
-            if watched is field or not isinstance(watched, QWidget):
+            if watched is field or not isinstance(watched, (QWidget, QWindow)):
                 return False
             focus = QApplication.focusWidget()
             if focus is not None and getattr(focus, "takes_keys", False):
@@ -1078,49 +1082,77 @@ class LlmPage(FullPage):
         return login.capitalize() if login.isalpha() and len(login) > 2 and \
             login.lower() not in ("admin", "user", "root", "owner", "administrator") else ""
 
-    def welcome(self):
-        """Крупное приветствие на пустом экране; пропадает вместе с ним, когда начался разговор."""
-        hour = time.localtime().tm_hour
-        said = ("Доброе утро" if 5 <= hour < 12 else "Добрый день" if 12 <= hour < 18
-                else "Добрый вечер" if 18 <= hour < 23 else "Доброй ночи")
-        name = self.user_name()
-        title = QLabel(f"{said}, {name}" if name else said)
-        title.setObjectName("welcome")
-        title.setAlignment(Qt.AlignHCenter)
-        title.setCursor(Qt.PointingHandCursor)
-        title.setToolTip("Нажми, чтобы поменять имя")
-        title.mousePressEvent = lambda _e: self.ask_name()
-        return title
-
-    def ask_name(self):
-        name, ok = QInputDialog.getText(self, "Как к тебе обращаться?", "Имя:",
-                                        text=self.user_name())
-        if ok:
-            self.box.host.settings["user_name"] = name.strip()
-            appstore.save_settings(self.box.host.settings)
-            self.show_chat()
-
     def hello(self):
-        """Пустой экран: рой искр, приглашение и три подсказки."""
-        card = QWidget()
-        column = QVBoxLayout(card)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(10)
-        column.addWidget(self.welcome(), 0, Qt.AlignHCenter)
-        column.addStretch()
-        column.addWidget(Swarm(self.mood, zoom=.62), 0, Qt.AlignHCenter)
-        title = QLabel("Что сделаем?")
-        title.setObjectName("hello")
-        title.setAlignment(Qt.AlignHCenter)
-        column.addWidget(title)
-        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — "
-                      "проверяй важное.")
-        note.setObjectName("muted")
-        note.setAlignment(Qt.AlignHCenter)
-        note.setWordWrap(True)
-        column.addWidget(note)
-        column.addStretch()
+        """Пустой экран: сфера, приглашение и подсказки."""
+        key = self.starter()
+        ready = bool(self.ready_models())
+        size = f"{catalog.find(key)['gb']:.1f}".replace(".", ",") + " ГБ"
+        card = hero.Hero(self.mood, ready, size, lambda: self.act(self.starter()),
+                         self.hero_ask, self.choose_form)
+        self.hero = card
+        if not getattr(self, "hero_wired", False):
+            self.hero_wired = True
+            self.work.progress.connect(self.hero_progress)
+            self.work.finished.connect(self.hero_fetched)
         return card
+
+    def hero_progress(self, share, _caption):
+        """Модель качается: искры слетаются в сферу, кнопка показывает долю."""
+        orb = self.hero_sphere()
+        if orb is None or not self.loading or media.find(self.loading):
+            return
+        orb.cloud.gather = share
+        load = getattr(self.hero, "load", None)
+        if load is not None:
+            load.setText(f"Качаю {share:.0%} · отменить")
+
+    def hero_fetched(self, *_):
+        if self.hero_sphere() is not None:
+            QTimer.singleShot(0, self, lambda: self.chat["messages"] or self.show_chat())
+
+    def chosen_from(self):
+        """Откуда выезжает сфера при выборе: большая на пустом экране или маленькая в разговоре."""
+        big = self.hero_sphere()
+        return big or (self.mini if getattr(self, "mini", None) is not None else None)
+
+    def hero_sphere(self):
+        """Сфера пустого экрана (туда садится рой с экрана входа); None — идёт разговор."""
+        card = getattr(self, "hero", None)
+        return card.orb if card is not None and isValid(card) and not self.chat["messages"] \
+            else None
+
+    def hero_ask(self, text):
+        self.input.setPlainText(text)
+        self.send()
+
+    def choose_form(self):
+        orb = self.chosen_from()
+        if orb is None:
+            return
+        if getattr(self, "chooser", None) is None:
+            self.chooser = hero.Chooser(self)
+            self.chooser.picked.connect(self.picked_form)
+            self.chooser.closed.connect(self.form_closed)
+        start = orb.mapTo(self, QPoint(orb.width() // 2, orb.height() // 2))
+        top = 46
+        keep = self.scroll.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)   # иначе поле ввода уезжает на место переписки
+        self.scroll.setSizePolicy(keep)
+        self.scroll.setVisible(False)
+        self.chooser.open(QRect(0, top, self.width(), self.holder.mapTo(self, QPoint(0, 0)).y() - top),
+                          start)
+        self.talk_parts()
+
+    def picked_form(self, key):
+        swarm.choose(key)
+        self.box.host.settings["sphere_form"] = key
+        appstore.save_settings(self.box.host.settings)
+        self.chooser.update()
+
+    def form_closed(self):
+        self.scroll.setVisible(True)
+        self.talk_parts()
+        self.input.setFocus()
 
     def hello_sheet(self):
         """Пустой разговор в шторке: рой и «Что сделаем?» уже видны за ней, хватит строки."""
@@ -1140,6 +1172,7 @@ QFrame#mine QLabel#note {{ color: {T['bg']}; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
+QLabel#heroTitle {{ color: {T['fg']}; font-size: 26px; font-weight: 800; }}
 QLabel#welcome {{ color: {T['fg']}; font-size: 46px; font-weight: 800; padding: 28px 0 0 0; }}
 QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
   min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
@@ -1163,18 +1196,49 @@ QProgressBar {{ background: {T['soft']}; border: none; border-radius: 2px; }}
 QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 """)
 
+    def as_tab(self):
+        """Своя страница рядом с инструментами: без шторки, без «Назад» и без своего заголовка."""
+        self.full = False   # окно не растёт и не сжимается при переключении вкладок
+        self.back_btn.hide()
+        self.rail.hide()
+        self.chip.hide()
+        if getattr(self, "mini", None) is None:   # во время разговора: маленькая сфера и «новый»
+            self.mini = hero.Orb(self.mood, zoom=.36)
+            self.mini.setParent(self)
+            self.mini.pressed.connect(self.choose_form)
+            self.anew = lens.Round("plus", "Новый разговор", self.new_chat, 36, "glass")
+            self.anew.setParent(self)
+        if not self.chat["messages"]:
+            self.show_chat()
+        self.talk_parts()
+
+    def talk_parts(self):
+        """Что видно только во время разговора."""
+        if getattr(self, "mini", None) is None:
+            return
+        busy = getattr(self, "chooser", None) is not None and self.chooser.isVisible()
+        talking = bool(self.chat["messages"])
+        self.mini.setVisible(talking and not busy)
+        self.anew.setVisible(talking)
+        self.mini.move(8, 48)
+        self.anew.move(self.width() // 2 + 148, 8)
+        self.anew.raise_()
+
+    def arrange(self):
+        self.head_edge = self.width() - SIDE
+        self.layout_page(self.rect().adjusted(SIDE, 46, -SIDE, -EDGE))
+        self.talk_parts()
+
     def paintEvent(self, event):
         if self.sheet:
             return self.paint_sheet()
         p = QPainter(self)
-        top = self.body().top() - 14
         p.setRenderHint(QPainter.Antialiasing)
         shape = lens.outline(self)
         p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)
-        lens.backdrop(p, self.rect().adjusted(0, top, 0, 0))
+        lens.backdrop(p, self.rect())
         p.end()
-        super().paintEvent(event)
 
     def retheme(self):
         super().retheme()
@@ -1339,6 +1403,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.show_files()
         self.place_parts()
         self.panel.sync()
+        self.talk_parts()
 
     def send_face(self):
         if not hasattr(self, "ears"):
@@ -1629,6 +1694,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def show_chat(self):
         if self.editing and self.editing[0] != self.chat["id"]:
             self.cancel_edit()
+        if getattr(self, "chooser", None) is not None:
+            self.chooser.drop()
         self.clean(self.feed)
         self.older = self.older + 1 if hasattr(self, "older") else 1   # новый показ отменяет старую подгрузку
         everything = self.chat["messages"]
@@ -1939,15 +2006,20 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             QTimer.singleShot(2500, self, lambda: viewers.prepare(self.window(), "photo"))
         if getattr(self, "typer", None) is None:
             self.typer = TypeThrough(self)
-        QApplication.instance().installEventFilter(self.typer)
+        self.window().winId()   # окну нужен системный двойник, клавиши приходят сначала ему
+        self.window().windowHandle().installEventFilter(self.typer)
         call = getattr(self, "call", None)
         if call is not None and getattr(call, "mini", None) is not None and call.mini.isVisible():
             call.mini.leave()
         super().showEvent(event)
 
     def hideEvent(self, event):
+        if getattr(self, "chooser", None) is not None:
+            self.chooser.drop()
         if getattr(self, "typer", None) is not None:
-            QApplication.instance().removeEventFilter(self.typer)
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.removeEventFilter(self.typer)
             self.slash.hide()
         ears_ = getattr(self, "ears", None)  # прячется ещё до сборки
         call = getattr(self, "call", None)
@@ -3491,6 +3563,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         return bool(self.chat["messages"])
 
     def escape(self):
+        if getattr(self, "chooser", None) is not None and self.chooser.isVisible():
+            self.chooser.shut()
+            return True
         if not self.slash.isHidden():
             self.slash.hide()
             return True
@@ -3510,7 +3585,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.sheet:   # разговор сворачивается к инструментам, а не закрывается
             self.collapse()
             return True
-        return False
+        return True   # своя вкладка: Esc отсюда никуда не уводит
 
     # --- шторка: разговор поверх размытого главного экрана ----------------------------
     SHEET_HEAD, SHEET_FOOT = 44, 14   # полоса с ручкой сверху и отступ снизу

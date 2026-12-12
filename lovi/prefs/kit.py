@@ -257,7 +257,7 @@ class SwitchRow(clip.Toggle):
 
 class _Tile(QAbstractButton):
     """Мини-окно темы: фон, колонка, строки и тумблер в цвете программы."""
-    LOOK = {"light": ("#F5F1EA", "#E6E7E7"), "dark": ("#161412", "#2D2C2B")}
+    LOOK = {"light": ("#F5F1EA", "#ECE6DC"), "dark": ("#161412", "#2D2C2B")}
 
     def __init__(self, key, name):
         super().__init__()
