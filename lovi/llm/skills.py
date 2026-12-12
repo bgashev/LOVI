@@ -591,6 +591,7 @@ def erase_object(files, args, say, cancelled, ctx):
     ext = "png" if result.mode == "RGBA" else "jpg"
     target = convert.free_path(ctx["folder"], f"{toolwork._stem(files[0])} — без лишнего", ext)
     result.save(target, **({"quality": 95} if ext == "jpg" else {}))
+    ctx["shutter"] = (files[0], str(target))   # в плашке — шторка «стало / было»
     return [str(target)]
 
 
@@ -755,6 +756,14 @@ def disk_usage(files, args, say, cancelled, ctx):
         "kinds": kinds[:6], "denied": result.denied, "seconds": result.seconds,
         "folders": [(c.path, c.size) for c in result.root.children if c.folder][:4],
         "big": [(n.path, n.size) for n in result.top()[:4]]}
+    try:   # на каком диске папка: сколько занято и свободно
+        here = os.path.normcase(os.path.abspath(path))
+        roots = [v for v in disk.volumes() if here.startswith(os.path.normcase(v[0]))]
+        if roots:
+            root, name, total, free = max(roots, key=lambda v: len(v[0]))
+            ctx["disk"]["drive"] = (name, total, free)
+    except OSError:
+        pass
     if args.get("find") == "dupes":
         groups = disk.duplicates(result.root, lambda v: say(.5 + v * .5, "Ищу одинаковые файлы"),
                                  cancelled)
@@ -1151,6 +1160,8 @@ def run_plan(steps, attached, earlier, context, progress, cancelled, made):
             made["compare"] = list(context["pairs"][-1])
         if context.get("qr") and key == "make_qr":
             made["qr"] = context["qr"]
+        if context.get("shutter") and key == "erase_object":
+            made["shutter"] = list(context["shutter"])
         if context.get("disk"):    # карточка «что занимает место»
             made["disk"] = context["disk"]
         if context.get("tracks"):   # разделённая песня: окно «Послушать»

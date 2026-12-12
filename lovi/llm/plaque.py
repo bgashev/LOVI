@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from .. import voiceparts
 from ..widgets import T
 from . import chips, dots, lens, miniplayer, resultparts
+from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
 
@@ -43,82 +44,6 @@ class Field(QWidget):
         dots.paint(p, QRectF(self.rect()), self.value, time.monotonic() - self.born)
 
 
-class SizeBar(QWidget):
-    """Полоса «из чего состоит»: цветные куски по видам файлов."""
-
-    def __init__(self, kinds):
-        super().__init__()
-        self.kinds = kinds
-        self.setFixedHeight(10)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        total = sum(k[2] for k in self.kinds) or 1
-        full = QRectF(self.rect())
-        clip = QPainterPath()
-        clip.addRoundedRect(full, 5, 5)
-        p.setClipPath(clip)
-        x = 0.0
-        for _, color, size, _ in self.kinds:
-            w = full.width() * size / total
-            p.fillRect(QRectF(x, 0, max(w - 1, 1), full.height()), QColor(color))
-            x += w
-
-
-def disk_card(data, open_tool=None):
-    from ..disk import scan as disk
-    box = QWidget()
-    lay = QVBoxLayout(box)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(6)
-    head = QLabel(f"{os.path.basename(data['path'].rstrip(chr(92) + '/')) or data['path']} · "
-                  f"{disk.human(data['size'])}, {data['files']} файлов")
-    head.setStyleSheet("font-weight: 600;")
-    head.setToolTip(data["path"])
-    lay.addWidget(head)
-    if data["kinds"]:
-        lay.addWidget(SizeBar(data["kinds"]))
-    for name, color, size, count in data["kinds"]:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        dot = QLabel("●")
-        dot.setStyleSheet(f"color: {color};")
-        row.addWidget(dot)
-        row.addWidget(QLabel(name), 1)
-        row.addWidget(QLabel(disk.human(size)))
-        lay.addLayout(row)
-    for title, items in (("Тяжёлые папки", data.get("folders", [])),
-                         ("Тяжёлые файлы", data.get("big", []))):
-        if not items:
-            continue
-        cap = QLabel(title)
-        cap.setObjectName("muted")
-        lay.addWidget(cap)
-        for path, size in items:
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            name = QLabel()
-            name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle, 250))
-            name.setToolTip(path)
-            row.addWidget(name, 1)
-            row.addWidget(QLabel(disk.human(size)))
-            row.addWidget(lens.Round("folder", "Показать в папке",
-                                     lambda _=False, p=path: QDesktopServices.openUrl(
-                                         QUrl.fromLocalFile(p if os.path.isdir(p) else os.path.dirname(p))),
-                                     28, "glass"))
-            lay.addLayout(row)
-    if "dupes" in data:
-        lay.addWidget(resultparts.Dupes(data["dupes"]))
-    elif os.path.isdir(data.get("path", "")):
-        lay.addWidget(resultparts.FindDupes(data["path"], lambda g: data.__setitem__("dupes", g)))
-    if data.get("denied"):
-        lay.addWidget(QLabel(f"Не пустили в {data['denied']} мест: цифры могут быть чуть меньше"))
-    if open_tool:
-        lay.addWidget(lens.Capsule("Открыть LOVI Память", open_tool, "soft", "open"))
-    return box
-
-
 class Files:
     """Готовые файлы под плашкой: строки с кнопками, «до и после», «Послушать», заметки."""
 
@@ -144,6 +69,10 @@ class Files:
         qr = made.get("qr") if state == "done" else None
         if qr and os.path.isfile(qr.get("png", "")):
             self.rows.addWidget(resultparts.QrCard(qr))   # код карточкой вместо трёх строк с файлами
+        shutter = made.get("shutter")
+        if shutter and state == "done" and all(os.path.exists(p) for p in shutter):
+            from .erasecard import Shutter
+            self.rows.addWidget(Shutter(*shutter))
         for path in [] if qr and os.path.isfile(qr.get("png", "")) else made.get("files", []):
             self.rows.addWidget(self.row(path))
             if path in self.players and state == "done":
