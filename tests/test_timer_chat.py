@@ -24,3 +24,27 @@ class TimerChat(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Card(unittest.TestCase):
+    def test_card_follows_timer(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from lovi.llm import glasscard
+        from lovi.timer import engine as clock
+        timer = clock.shared(None)
+        timer.set_minutes(30)
+        timer.start("off", "in")
+        card = glasscard.TimerCard(None)
+        self.assertEqual(card.state(), "run")
+        card.cancel()
+        self.assertEqual(card.state(), "off")
+        self.assertTrue(card.gone)
+        card.grab()
+        app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()
