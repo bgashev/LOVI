@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 
 from PySide6.QtCore import (QDir, QEasingCurve, QEvent, QLockFile, QObject, QPoint, QPointF,
                             QRectF, Qt, QTimer, Signal)
-from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap)
+from PySide6.QtGui import (QAction, QColor, QCursor, QFontMetricsF, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
                                QWidgetAction)
@@ -20,9 +21,9 @@ from .parts import font
 from .widgets import T, animate, round_menu
 
 MAC = sys.platform == "darwin"
-LIFE, AFTER = 9.0, 6.0       # сколько секунд висит предложение и готовый результат
+LIFE, AFTER = 14.0, 8.0       # сколько секунд висит предложение и готовый результат
 AGAIN = 600                  # ту же ссылку заново предлагаем не раньше чем через 10 минут
-CARD_W, CARD_H, PAD = 340, 188, 30
+CARD_W, CARD_H, PAD = 356, 180, 30
 BYE = .6                     # сколько секунд карточка каплей уходит в трей
 
 
@@ -514,8 +515,11 @@ class Drop(QWidget):
     download = Signal(str, list, str)  # качество, номера файлов, название задачи
     open_app = Signal(str)
     open_file = Signal()
+    show_file = Signal()    # показать в папке
+    send_file = Signal()    # на телефон
+    save_cover = Signal()   # обложка отдельной картинкой
     closed = Signal()
-    COUNT = 3  # сколько качеств видео помещается в окошко
+    COUNT = 3  # сколько качеств видео помещается на ползунке
     SIZE = (CARD_W, CARD_H)
 
     def __init__(self):
@@ -530,6 +534,8 @@ class Drop(QWidget):
         self.url, self.info, self.state = "", None, "gone"
         self.choices, self.pick, self.cover = [], 0, QPixmap()
         self.progress, self.error = 0.0, ""
+        self.saved, self.held = False, False   # обложку уже сохранили; тянут ползунок
+        self.knob = -1.0                       # где сейчас бегунок (доля), -1 — ещё не ставили
         self.t, self.leave, self.left, self.anim = 1.0, 0.0, LIFE, None
         self.hits, self.over, self.last = {}, None, 0.0
         self.origin, self.flight = QPoint(), QPoint()  # откуда и на сколько летит уходящая капля
@@ -543,6 +549,7 @@ class Drop(QWidget):
         self.url, self.info, self.state = url, None, "look"
         self.choices, self.pick, self.cover = [], 0, QPixmap()
         self.progress, self.error, self.leave, self.left = 0.0, "", 0.0, LIFE
+        self.saved, self.held, self.knob = False, False, -1.0
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         x = area.right() - self.width() + PAD - 14
@@ -645,7 +652,7 @@ class Drop(QWidget):
                 return self.vanish()
             fly = max(self.leave - .55, 0.0) / .45
             self.move(self.origin + self.flight * fly ** 2)
-        elif self.state in ("ask", "done", "fail") and not self.under():
+        elif self.state in ("ask", "done", "fail") and not self.held and not self.under():
             self.left -= passed
             if self.left <= 0:
                 self.dismiss()
@@ -662,7 +669,35 @@ class Drop(QWidget):
     def target(self, pos):
         return next((name for name, rect in self.hits.items() if rect.contains(pos)), None)
 
+    def order(self):
+        """Порядок на ползунке: звук слева, дальше видео от лёгкого к крупному."""
+        video = [i for i, c in enumerate(self.choices) if c[3].startswith("Видео")]
+        sound = [i for i, c in enumerate(self.choices) if c[3].startswith("Звук")]
+        if not video:
+            return list(range(len(self.choices)))
+        return sound + video[::-1]
+
+    def track(self):
+        card = self.card()
+        return QRectF(card.left() + 12, card.top() + 78, card.width() - 24, 40)
+
+    def drag(self, x):
+        order = self.order()
+        track = self.track()
+        place = int((x - track.left()) / (track.width() / len(order)))
+        self.pick = order[max(0, min(len(order) - 1, place))]
+        self.left = LIFE
+        self.update()
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.LeftButton and self.state == "ask" and len(self.choices) > 1
+                and not self.leave and self.track().contains(event.position())):
+            self.held = True
+            self.drag(event.position().x())
+
     def mouseMoveEvent(self, event):
+        if self.held:
+            return self.drag(event.position().x())
         self.over = self.target(event.position())
         self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
         self.update()
@@ -672,17 +707,51 @@ class Drop(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
+        if self.held:
+            self.held = False
+            return self.update()
         if event.button() == Qt.LeftButton:
             self.press(self.target(event.position()))
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if self.state == "ask" and self.choices and delta:
+            order = self.order()
+            place = order.index(self.pick) + (1 if delta < 0 else -1)
+            self.pick = order[max(0, min(len(order) - 1, place))]
+            self.left = LIFE
+            self.update()
+
+    def kind_pick(self, word):
+        """Значок «видео» или «звук»: переставляет бегунок на этот вид."""
+        found = [i for i, c in enumerate(self.choices) if c[3].startswith(word)]
+        if found and self.state == "ask":
+            if not self.choices[self.pick][3].startswith(word):
+                self.pick = found[0]
+            self.left = LIFE
 
     def press(self, name):
         if name == "close":
             self.dismiss()
-        elif name == "head":
+        elif name in ("head", "cut"):   # фрагмент вырезается в самой программе
             self.open_app.emit(self.url)
         elif name and name.startswith("chip") and self.state == "ask":
             self.pick = int(name[4:])
             self.left = LIFE
+        elif name == "video":
+            self.kind_pick("Видео")
+        elif name == "audio":
+            self.kind_pick("Звук")
+        elif name == "cover" and not self.cover.isNull() and not self.saved:
+            self.saved = True
+            self.left = max(self.left, AFTER)
+            self.save_cover.emit()
+        elif name == "folder":
+            self.show_file.emit()
+            self.dismiss()
+        elif name == "phone":
+            self.send_file.emit()
+            self.dismiss()
         elif name == "go":
             if self.state == "done":
                 self.open_file.emit()
@@ -765,7 +834,7 @@ class Drop(QWidget):
         rect = QRectF(mix(start.left(), card.left(), grow), mix(start.top(), card.top(), grow),
                       mix(start.width(), card.width(), grow),
                       mix(start.height(), card.height(), grow))
-        radius = mix(46, 30, min(k * 1.4, 1.0))
+        radius = mix(46, 26, min(k * 1.4, 1.0))
         p.setPen(Qt.NoPen)
         p.setBrush(blend(T["ac"], T["card"], min(k * 2.2, 1.0)))
         p.drawRoundedRect(rect, radius, radius)
@@ -792,7 +861,7 @@ class Drop(QWidget):
             p.translate(-spot)
         rect = QRectF(mix(card.left(), spot.x() - 23, q), mix(card.top(), spot.y() - 29, q),
                       mix(card.width(), 46, q), mix(card.height(), 58, q))
-        radius = mix(30, min(rect.width(), rect.height()) / 2, q)
+        radius = mix(26, min(rect.width(), rect.height()) / 2, q)
         colour = blend(T["card"], T["ac"], min(q * 1.3, 1.0))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 7))
@@ -827,21 +896,60 @@ class Drop(QWidget):
     def paint_card(self, p, card, shown, bare=False):
         self.hits = {}
         p.setPen(Qt.NoPen)
+        dark = QColor(T["bg"]).lightness() < 128
         if not bare:
             for spread in range(14, 0, -2):  # мягкая тень
                 p.setBrush(QColor(0, 0, 0, 7))
                 p.drawRoundedRect(card.adjusted(-spread, -spread + 7, spread, spread + 7),
-                                  30 + spread, 30 + spread)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(card, 30, 30)
-            p.setPen(QPen(QColor(T["soft"]), 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(card.adjusted(.5, .5, -.5, -.5), 30, 30)
-        inner = card.adjusted(16, 16, -16, -16)
-        thumb = QRectF(inner.left(), inner.top(), 84, 54)
+                                  26 + spread, 26 + spread)
         shape = QPainterPath()
-        shape.addRoundedRect(thumb, 14, 14)
-        p.fillPath(shape, QColor(T["soft"]))
+        shape.addRoundedRect(card, 26, 26)
+        p.save()
+        p.setClipPath(shape, Qt.IntersectClip)
+        if not bare:
+            p.fillRect(card, QColor(T["card"]))
+        glow = QRadialGradient(card.topRight() + QPointF(-30, -6), 230)
+        near, far = QColor(T["ac"]), QColor(T["ac"])
+        near.setAlphaF(.24 if dark else .2)
+        far.setAlphaF(0)
+        glow.setColorAt(0, near)
+        glow.setColorAt(1, far)
+        p.fillRect(card, glow)
+        if self.state == "load" and self.progress:   # заливка слева направо — это прогресс
+            edge = card.left() + card.width() * min(self.progress, 1.0)
+            wash = QLinearGradient(card.left(), 0, edge, 0)
+            a, z = QColor(T["ac"]), QColor(T["ac"])
+            a.setAlphaF(.06)
+            z.setAlphaF(.26)
+            wash.setColorAt(0, a)
+            wash.setColorAt(1, z)
+            p.fillRect(QRectF(card.left(), card.top(), edge - card.left(), card.height()), wash)
+        p.restore()
+        if not bare:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 40 if dark else 230), 1.2))
+            p.drawRoundedRect(card.adjusted(1, 1, -1, -1), 25, 25)
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.drawRoundedRect(card.adjusted(.5, .5, -.5, -.5), 26, 26)
+        inner = card.adjusted(12, 12, -12, -12)
+        self.paint_head(p, inner)
+        self.paint_slider(p)
+        row = QRectF(inner.left(), inner.bottom() - 40, inner.width(), 40)
+        if self.state == "done":
+            self.paint_done(p, row)
+        else:
+            self.paint_actions(p, row)
+
+    def plate(self, alpha=1.0):
+        colour = QColor(T["soft"])
+        colour.setAlphaF(alpha)
+        return colour
+
+    def paint_head(self, p, inner):
+        thumb = QRectF(inner.left(), inner.top(), 96, 56)
+        shape = QPainterPath()
+        shape.addRoundedRect(thumb, 12, 12)
+        p.fillPath(shape, self.plate())
         if not self.cover.isNull():
             scale = max(thumb.width() / self.cover.width(), thumb.height() / self.cover.height())
             wide, high = thumb.width() / scale, thumb.height() / scale
@@ -856,95 +964,170 @@ class Drop(QWidget):
             from .ui import drop_path
             p.drawPath(drop_path(thumb.center().x(), thumb.center().y(), 18, 24, 1))
         title, meta = self.words()
-        x, room = thumb.right() + 12, inner.right() - thumb.right() - 50
+        x, room = thumb.right() + 12, inner.right() - thumb.right() - 56
         p.setPen(QColor(T["fg"]))
         p.setFont(font(14))
-        p.drawText(QPointF(x, thumb.top() + 23),
+        p.drawText(QPointF(x, thumb.top() + 24),
                    QFontMetricsF(p.font()).elidedText(title, Qt.ElideRight, room))
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
-        p.drawText(QPointF(x, thumb.top() + 42),
+        p.drawText(QPointF(x, thumb.top() + 43),
                    QFontMetricsF(p.font()).elidedText(meta, Qt.ElideRight, room))
-        self.hits["head"] = QRectF(thumb.left(), thumb.top(), x - thumb.left() + room, 54)
-        self.paint_ring(p, QRectF(inner.right() - 30, inner.top() + 12, 30, 30))
-        self.paint_chips(p, inner.left(), inner.top() + 66, inner.width())
-        go = QRectF(inner.left(), inner.bottom() - 44, inner.width(), 44)
-        text, fill, ink = self.button_face()
-        if self.over == "go" and self.state in ("ask", "done", "fail"):
-            go = go.adjusted(-3, -1, 3, 1)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(fill))
-        p.drawRoundedRect(go, go.height() / 2, go.height() / 2)
-        if self.state == "load" and self.progress:
-            clip = QPainterPath()
-            clip.addRoundedRect(go, go.height() / 2, go.height() / 2)
-            p.save()
-            p.setClipPath(clip, Qt.IntersectClip)
-            p.fillRect(QRectF(go.left(), go.top(), go.width() * self.progress, go.height()),
-                       QColor(T["ok"]))
-            p.restore()
-        p.setPen(QColor(ink))
-        p.setFont(font(14))
-        p.drawText(go, Qt.AlignCenter, text)
-        if self.state not in ("look", "load"):
-            self.hits["go"] = go
+        self.hits["head"] = QRectF(thumb.left(), thumb.top(), x - thumb.left() + room, 56)
+        self.paint_ring(p, QRectF(inner.right() - 34, inner.top() + 11, 34, 34))
 
     def paint_ring(self, p, rect):
-        p.setBrush(QColor(T["soft"]) if self.over == "close" else Qt.NoBrush)
+        p.setBrush(self.plate(1.0 if self.over == "close" else .7))
         p.setPen(Qt.NoPen)
         p.drawEllipse(rect)
         ring = rect.adjusted(1.5, 1.5, -1.5, -1.5)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["soft"]), 3))
-        p.drawEllipse(ring)
-        p.setPen(QPen(QColor(T["ac"]), 3, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(T["ac"]), 2.2, Qt.SolidLine, Qt.RoundCap))
         if self.state == "look":
             p.drawArc(ring, int(-time.monotonic() * 320 % 360) * 16, 100 * 16)
         elif self.state in ("ask", "done", "fail"):
             total = AFTER if self.state == "done" else LIFE
-            p.drawArc(ring, 90 * 16, int(360 * 16 * max(self.left, 0) / total))
+            p.drawArc(ring, 90 * 16, int(360 * 16 * max(min(self.left / total, 1.0), 0)))
         p.setPen(QPen(QColor(T["fg"]), 1.8, Qt.SolidLine, Qt.RoundCap))
         c = rect.center()
         for side in (-1, 1):
             p.drawLine(c + QPointF(-4, -4 * side), c + QPointF(4, 4 * side))
         self.hits["close"] = rect.adjusted(-4, -4, 4, 4)
 
-    def paint_chips(self, p, x, y, width):
-        p.setFont(font(12))
-        if self.state == "look":
-            glow = .55 + .45 * abs((time.monotonic() * .9) % 2 - 1)
-            colour = QColor(T["soft"])
-            colour.setAlphaF(glow)
-            p.setPen(Qt.NoPen)
-            p.setBrush(colour)
-            for wide in (52, 66, 58):
-                p.drawRoundedRect(QRectF(x, y, wide, 28), 14, 14)
-                x += wide + 6
-            return
-        if self.state == "fail" or not self.choices:
-            note = (self.error if self.state == "fail" else
-                    "Здесь много файлов: выбери нужные в программе.")
+    def paint_slider(self, p):
+        track = self.track()
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.plate(.85))
+        p.drawRoundedRect(track, 20, 20)
+        if self.state == "look" or self.state == "fail" or not self.choices:
+            note = (self.error if self.state == "fail" else "Смотрю, что там…"
+                    if self.state == "look" else "Здесь много файлов: выбери их в программе")
+            if self.state == "look":   # по дорожке бежит блик
+                x = track.left() + (time.monotonic() * .7 % 1.4 - .2) * track.width()
+                sheen = QLinearGradient(x - 60, 0, x + 60, 0)
+                sheen.setColorAt(0, QColor(255, 255, 255, 0))
+                sheen.setColorAt(.5, QColor(255, 255, 255, 60))
+                sheen.setColorAt(1, QColor(255, 255, 255, 0))
+                p.setBrush(sheen)
+                p.drawRoundedRect(track, 20, 20)
             p.setPen(QColor(T["mu"]))
-            p.setFont(font(12, False))
-            p.drawText(QRectF(x, y - 3, width, 36), Qt.AlignVCenter | Qt.TextWordWrap, note)
+            p.setFont(font(11, False))
+            p.drawText(track.adjusted(14, 2, -14, -2), Qt.AlignCenter | Qt.TextWordWrap, note)
             return
-        for i, (name, *_) in enumerate(self.choices):
-            wide = QFontMetricsF(p.font()).horizontalAdvance(name) + 24
-            rect = QRectF(x, y, wide, 28)
+        order = self.order()
+        slot = track.width() / len(order)
+        goal = (order.index(self.pick) + .5) / len(order)
+        self.knob = goal if self.knob < 0 else self.knob + (goal - self.knob) * .35
+        centre = track.left() + track.width() * self.knob
+        fill = QRectF(track.left(), track.top(), centre - track.left() + 26, 40)
+        fill.setRight(min(fill.right(), track.right()))
+        p.setBrush(QColor(T["fg"]))
+        p.drawRoundedRect(fill, 20, 20)
+        knob = QRectF(centre - 22, track.top() + 4, 44, 32)
+        knob.moveLeft(max(track.left() + 4, min(knob.left(), track.right() - 48)))
+        glass = QLinearGradient(knob.topLeft(), knob.bottomLeft())
+        top, low = QColor(T["card"]), QColor(T["card"])
+        low.setAlphaF(.86)
+        glass.setColorAt(0, top)
+        glass.setColorAt(1, low)
+        p.setBrush(glass)
+        p.setPen(QPen(QColor(255, 255, 255, 170), 1))
+        p.drawRoundedRect(knob, 16, 16)
+        for place, i in enumerate(order):
+            name = self.choices[i][0]
+            rect = QRectF(track.left() + slot * place, track.top(), slot, 40)
             on = i == self.pick
-            p.setPen(QPen(QColor(T["fg"]), 1.2) if self.over == f"chip{i}" and not on else Qt.NoPen)
-            p.setBrush(QColor(T["fg" if on else "soft"]))
-            p.drawRoundedRect(rect, 14, 14)
-            p.setPen(QColor(T["bg" if on else "fg"]))
-            p.drawText(rect, Qt.AlignCenter, name)
+            if on:
+                rect = knob.adjusted(-6, 0, 6, 0)
+                colour = QColor(T["fg"])
+            else:
+                colour = QColor(T["bg"] if rect.center().x() < centre else T["mu"])
+            p.setPen(colour)
+            p.setFont(font(11, on))
+            p.drawText(rect, Qt.AlignCenter,
+                       QFontMetricsF(p.font()).elidedText(name, Qt.ElideRight, rect.width() - 4))
             if self.state == "ask":
-                self.hits[f"chip{i}"] = rect
-            x += wide + 6
+                self.hits[f"chip{i}"] = QRectF(track.left() + slot * place, track.top(), slot, 40)
+
+    def icon_button(self, p, rect, name, icon, on=False, live=True):
+        from .llm import lens
+        p.setPen(Qt.NoPen)
+        if on or (self.over == name and live):
+            p.setBrush(QColor(T["card"]))
+            p.drawEllipse(rect)
+        colour = QColor(T["fg"] if on or self.over == name else "#8a847b")
+        if not on and self.over != name:
+            colour = QColor(T["mu"])
+        if not live:
+            colour.setAlphaF(.35)
+        lens.draw(p, icon, rect.center(), 17, colour, 1.8)
+        if live:
+            self.hits[name] = rect
+
+    def big_button(self, p, rect, text, icon="", live=True):
+        from .llm import lens
+        if live and self.over == "go":
+            rect = rect.adjusted(-1.5, -1, 1.5, 1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]) if live else self.plate())
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        ink = QColor(T["bg"] if live else T["mu"])
+        p.setFont(font(13))
+        wide = QFontMetricsF(p.font()).horizontalAdvance(text)
+        extra = 23 if icon else 0
+        left = rect.center().x() - (wide + extra) / 2
+        if icon:
+            lens.draw(p, icon, QPointF(left + 8, rect.center().y()), 17, ink, 2)
+        p.setPen(ink)
+        p.drawText(QRectF(left + extra, rect.top(), wide + 4, rect.height()),
+                   Qt.AlignLeft | Qt.AlignVCenter, text)
+        if live:
+            self.hits["go"] = rect
+
+    def paint_actions(self, p, row):
+        video = bool(self.info) and self.info.get("kind") == "video" and self.state == "ask"
+        icons = []
+        if video:
+            sound = bool(self.choices) and self.choices[self.pick][3].startswith("Звук")
+            has_sound = any(c[3].startswith("Звук") for c in self.choices)
+            icons = [("video", "video", not sound, True), ("audio", "music", sound, has_sound),
+                     ("cover", "check" if self.saved else "image", self.saved,
+                      not self.cover.isNull()),
+                     ("cut", "scissors", False, True)]
+        if icons:
+            group = QRectF(row.left(), row.top(), len(icons) * 36 + 8, 40)
+            p.setPen(Qt.NoPen)
+            p.setBrush(self.plate(.85))
+            p.drawRoundedRect(group, 20, 20)
+            for n, (name, icon, on, live) in enumerate(icons):
+                self.icon_button(p, QRectF(group.left() + 4 + n * 36, group.top() + 4, 32, 32),
+                                 name, icon, on, live)
+            row = QRectF(group.right() + 8, row.top(), row.right() - group.right() - 8, 40)
+        text, _, _ = self.button_face()
+        if self.state == "ask" and self.choices:
+            size = self.choices[self.pick][4]
+            short = f"{size / 1048576:.0f} МБ" if size >= 1048576 else "Скачать"
+            self.big_button(p, row, short, "load")
+        elif self.state == "load":
+            self.big_button(p, row, f"Качаю {self.progress * 100:.0f}%" if self.progress
+                            else "Качаю…", live=False)
+        elif self.state == "look":
+            self.big_button(p, row, "Смотрю, что там…", live=False)
+        else:
+            self.big_button(p, row, text)
+
+    def paint_done(self, p, row):
+        group = QRectF(row)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.plate(.85))
+        p.drawRoundedRect(group, 20, 20)
+        self.big_button(p, QRectF(group.left() + 4, group.top() + 4, group.width() - 84, 32),
+                        "Открыть", "play")
+        for n, (name, icon) in enumerate((("folder", "folder"), ("phone", "phone"))):
+            self.icon_button(p, QRectF(group.right() - 76 + n * 38, group.top() + 4, 32, 32),
+                             name, icon)
 
 
 def make_drop():
-    """На Mac окошко из стеклянных капель, на Windows прежняя карточка."""
-    if MAC:
-        from .glassdrop import GlassDrop
-        return GlassDrop()
+    """Окошко пойманной ссылки: одна стеклянная карточка на Windows и Mac."""
     return Drop()

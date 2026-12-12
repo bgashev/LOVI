@@ -2789,6 +2789,9 @@ class Window(QWidget):
                 self.drop.download.connect(self.drop_download)
                 self.drop.open_app.connect(self.drop_open)
                 self.drop.open_file.connect(lambda: self.open_file(self.drop_task))
+                self.drop.show_file.connect(lambda: self.show_in_folder(self.drop_task))
+                self.drop.send_file.connect(self.drop_to_phone)
+                self.drop.save_cover.connect(self.drop_cover)
                 self.drop.closed.connect(self.drop_closed)
                 self.drop.nest = lambda: self.tray.icon.geometry() if self.tray else None
                 self.ensure_server()
@@ -3121,6 +3124,27 @@ class Window(QWidget):
     def drop_closed(self):
         if self.drop_task and self.drop_task.status != "run":
             self.drop_task = None
+
+    def drop_to_phone(self):
+        files = list(self.drop_task.files) if self.drop_task else []
+        self.wake()
+        self.to_phone(files)
+
+    def drop_cover(self):
+        """Обложка пойманной ссылки — отдельной картинкой в папку загрузок."""
+        title = (self.drop_info or {}).get("title") or "Обложка"
+        name = "".join(c for c in title if c.isalnum() or c in " -_").strip()[:80] or "Обложка"
+        folder = Path(self.settings["folder"])
+        target, n = folder / f"{name} обложка.jpg", 2
+        while target.exists():
+            target, n = folder / f"{name} обложка {n}.jpg", n + 1
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if not self.drop.cover.save(str(target), "JPG", 95):
+                raise OSError
+        except OSError:
+            self.drop.saved = False
+            self.drop.update()
 
     def drop_open(self, url):
         """Из капли в программу: та же ссылка в обычном окне действий."""
