@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLineEdit, QListWidget, QPl
                                QVBoxLayout, QWidget)
 
 from ..loader import card
+from ..screentext.glyphs import art as badge
 from ..parts import font
 from ..showcase import glass
 from ..typeface import DISPLAY
@@ -72,10 +73,32 @@ class Face(QWidget):
         p.drawImage(QRectF(self.rect()), glass(self.key, "img", True, self.hover))
 
 
+# какая иллюстрация у какого вопроса; остальным — по виду плашки
+ART = {"PDF под паролем": "lock", "Несохранённые правки": "save", "Сохранить": "save",
+       "Загрузки идут": "exit", "В корзину": "trash", "Убрать заготовку": "trash",
+       "LOVI Память": "trash", "Расшифровка": "get", "Разделить": "split", "Достать листы": "split",
+       "Картинка": "picture", "Новый проект": "new", "Открывать по умолчанию": "open",
+       "Выделить словами": "scan"}
+
+
+class Art(QWidget):
+    """Иллюстрация по эталону: шар и матовое стекло."""
+
+    def __init__(self, kind, side=54):
+        super().__init__()
+        self.kind = kind
+        self.setFixedSize(side, side)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.drawImage(QRectF(self.rect()), badge(self.kind))
+
+
 class Sheet(QDialog):
     """Диалог без системной рамки: накрывает своё окно, содержимое — в карточке self.body."""
 
-    def __init__(self, parent, title, wide=460, mark="", note=""):
+    def __init__(self, parent, title, wide=460, mark="", note="", art=""):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(title)
@@ -97,6 +120,8 @@ class Sheet(QDialog):
         head.setSpacing(12)
         if mark:
             head.addWidget(Face(mark, 52))
+        elif art or title in ART:
+            head.addWidget(Art(art or ART[title]))
         names = QVBoxLayout()
         names.setSpacing(2)
         self.title = label(title)
@@ -156,9 +181,9 @@ class Sheet(QDialog):
         p.drawRoundedRect(box, 26, 26)
 
 
-def ask(parent, title, note, choices, mark=""):
+def ask(parent, title, note, choices, mark="", art=""):
     """Вопрос с вариантами [(ключ, подпись)]; последний — главный. → ключ или None."""
-    box = Sheet(parent, title, 440, mark, note)
+    box = Sheet(parent, title, 440, mark, note, art or ("" if mark else ART.get(title, "ask")))
     picked = []
 
     def take(key):
@@ -173,9 +198,9 @@ def ask(parent, title, note, choices, mark=""):
 
 
 # --- замена системным окнам Windows: те же вопросы, но плашкой внутри программы ---------
-def _run(parent, title, note, content, yes, no, safe=False):
+def _run(parent, title, note, content, yes, no, safe=False, art="ask"):
     """Показать плашку; True — нажали главную кнопку. safe: Enter не подтверждает."""
-    box = Sheet(parent.window() if parent else None, title, 440, note=note)
+    box = Sheet(parent.window() if parent else None, title, 440, note=note, art=ART.get(title, art))
     if content is not None:
         box.body.addWidget(content)
     go = pill(yes, box.accept, "go")
@@ -215,7 +240,7 @@ def text(parent, title, note="", value="", password=False, yes="Готово"):
     if password:
         field.setEchoMode(QLineEdit.Password)
     field.selectAll()
-    ok = _run(parent, title, note, field, yes, "Отмена")
+    ok = _run(parent, title, note, field, yes, "Отмена", art="pencil")
     return field.text(), ok
 
 
@@ -224,7 +249,7 @@ def lines(parent, title, note="", value="", yes="Готово"):
     field.setFixedHeight(140)
     field.setTabChangesFocus(True)
     field.setAccessibleName(title)
-    ok = _run(parent, title, note, field, yes, "Отмена")
+    ok = _run(parent, title, note, field, yes, "Отмена", art="pencil")
     return field.toPlainText(), ok
 
 
@@ -234,7 +259,7 @@ def number(parent, title, note, value, low, high):
     field.setMinimumHeight(40)
     field.setAccessibleName(title)
     field.selectAll()
-    ok = _run(parent, title, f"{note} ({low}–{high})", field, "Готово", "Отмена")
+    ok = _run(parent, title, f"{note} ({low}–{high})", field, "Готово", "Отмена", art="pencil")
     try:
         found = int(field.text())
     except ValueError:
@@ -253,5 +278,5 @@ def item(parent, title, note, items):
                         f"QListWidget::item {{ height: 32px; border-radius: 10px; padding-left: 8px; }}"
                         f"QListWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
     field.setAccessibleName(title)
-    ok = _run(parent, title, note, field, "Выбрать", "Отмена") and field.currentItem() is not None
+    ok = _run(parent, title, note, field, "Выбрать", "Отмена", art="list") and field.currentItem() is not None
     return (field.currentItem().text() if ok else ""), ok
