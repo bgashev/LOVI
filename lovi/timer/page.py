@@ -12,7 +12,7 @@ SIDE = 22
 
 class TimerPage(FullPage):
     key, title, empty = "timer", "LOVI Timer", ""
-    want, least = (1040, 728), (900, 640)
+    want, least = (1040, 620), (900, 560)
 
     def __init__(self, box):
         super().__init__(box)

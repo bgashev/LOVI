@@ -1,27 +1,25 @@
-"""«Циферблат»: окно LOVI Timer. Слева — кольцо с ручкой и отсчётом, справа — три плашки.
+"""«Цифры»: окно LOVI Timer. Слева — крупные ЧЧ:ММ:СС со стрелками, справа — три плашки.
 
-Всё рисуется в макете 996×600 и целиком масштабируется под окно."""
+Всё рисуется в макете 996×540 и целиком масштабируется под окно."""
 import math
 import sys
 import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
 from .. import stats, voiceparts
 from ..metro.kit import Kit
 from ..metro.orbit import Orbital, plain, text
-from ..showcase import glass_lens
 from ..toolparts import heading
 from ..voiceparts import badge, cool, fill, flat, pick
 from ..widgets import T
 from . import engine as eng
 
-W, H = 996, 600
-CENTRE = QPointF(270, 250)
-RING, AWAKE = 160, 226
+W, H = 996, 540
+CENTRE = QPointF(270, 270)
 CARD_X, CARD_W = 556, 440
 RED = "#E5484D"
 
@@ -39,6 +37,8 @@ PATHS = {
     "mon": "M3 5h18v11H3z|M8 20h8|M12 16v4",
     "plus": "M12 5v14|M5 12h14",
     "minus": "M5 12h14",
+    "up": "M6 15l6-6 6 6",
+    "down": "M6 9l6 6 6-6",
     "inf": "M7 9a3 3 0 1 0 0 6c3 0 7-6 10-6a3 3 0 1 1 0 6c-3 0-7-6-10-6z",
 }
 ACT_ICONS = {"off": "power", "sleep": "moon", "restart": "restart"}
@@ -122,11 +122,10 @@ class TimerView(Orbital, Kit, QWidget):
         super().__init__()
         self.timer = eng.shared(window)
         self.hits, self.over, self.drag = [], None, None
-        self.spin = None            # (сколько полных оборотов, прошлый угол) или False — мимо кольца
         self.lit = 0.0              # когда включили «Не спать»: лучи вырастают по одному
         self.was_awake = self.timer.awake
         self.setMouseTracking(True)
-        self.setMinimumSize(720, 440)
+        self.setMinimumSize(720, 400)
         self.tick = QTimer(self)
         self.tick.setInterval(33)
         self.tick.timeout.connect(self.update)
@@ -185,13 +184,19 @@ class TimerView(Orbital, Kit, QWidget):
         self.changed()
 
     def step(self, sign):
+        self.nudge(15 * sign if self.timer.when == "at" else 5 * sign)
+
+    def nudge(self, minutes):
+        """Сдвинуть время на столько минут: стрелки у цифр, колесо мыши и клавиши."""
         t = self.timer
+        if t.running or t.when == "after":
+            return
         if t.when == "at":
-            t.shift_at(15 * sign)
+            t.shift_at(minutes)
         else:
             if t.when != "in":
                 t.minutes = max(1, round(self.value() / 60))
-            self.minutes(t.minutes + 5 * sign)
+            self.minutes(t.minutes + minutes)
         self.changed()
 
     def go(self):
@@ -216,44 +221,6 @@ class TimerView(Orbital, Kit, QWidget):
     def screen(self):
         self.timer.set_screen(not self.timer.screen)
         self.changed()
-
-    @staticmethod
-    def angle(point):
-        """Угол от «12 часов» по часовой стрелке, 0..360."""
-        return (math.degrees(math.atan2(point.x() - CENTRE.x(), CENTRE.y() - point.y())) + 360) % 360
-
-    def turn(self, point):
-        t = self.timer
-        if t.running:
-            return
-        if self.spin is None:
-            radius = math.hypot(point.x() - CENTRE.x(), point.y() - CENTRE.y())
-            if not 128 <= radius <= 212:
-                self.spin = False
-                return
-            if t.when != "in":
-                t.minutes = max(1, min(eng.LIMIT, round(self.value() / 60)))
-            self.spin = [int((t.minutes - .001) // 60), None]
-        if self.spin is False:
-            return
-        turns, last = self.spin
-        a = self.angle(point)
-        if last is not None:
-            if last > 270 and a < 90:
-                turns += 1
-            elif last < 90 and a > 270:
-                turns -= 1
-        value = turns * 60 + round(a / 6)
-        if value < 1:
-            value, turns = 1, 0
-        if value > eng.LIMIT:
-            value, turns = eng.LIMIT, eng.LIMIT // 60 - 1
-        self.spin = [turns, a]
-        self.minutes(value)
-
-    def mouseReleaseEvent(self, event):
-        self.spin = None
-        super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
         if not self.timer.running:
@@ -280,89 +247,39 @@ class TimerView(Orbital, Kit, QWidget):
         self.awake_card(p, y + 12)
 
     def dial(self, p):
+        """Слева «Цифры»: крупные ЧЧ:ММ:СС со стрелками, под ними строка и капсула действий."""
         t = self.timer
-        flat(p, QRectF(.5, .5, 539, H - 1), 24)
-        self.hit(QRectF(CENTRE.x() - 215, CENTRE.y() - 215, 430, 430), self.turn, "dragxy")
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(QRectF(0, 0, 540, H), 24, 24)
         warn = self.warn()
         pulse = .5 + .5 * math.sin(time.monotonic() * 6)
-        colour = QColor(RED if warn else tone(t.act))
-
-        # «Не спать»: тёплое свечение, золотое кольцо и лучи
-        if t.awake:
-            glow = QRadialGradient(CENTRE, 250)
-            glow.setColorAt(.55, alpha(gold(), 0))
-            glow.setColorAt(.82, alpha(gold(), 24 if dark() else 46))
-            glow.setColorAt(1, alpha(gold(), 0))
-            p.setPen(Qt.NoPen)
-            p.setBrush(glow)
-            p.drawEllipse(CENTRE, 250, 250)
-            share = t.awake_left() / t.awake_total if t.awake_minutes else 1.0
-            box = QRectF(CENTRE.x() - AWAKE, CENTRE.y() - AWAKE, 2 * AWAKE, 2 * AWAKE)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(alpha(gold(), 60), 4, Qt.SolidLine, Qt.RoundCap))
-            p.drawEllipse(box)
-            p.setPen(QPen(QColor(gold()), 4, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(box, 90 * 16, round(-360 * 16 * share))
-            since = time.monotonic() - self.lit
-            for i in range(36):
-                grow = max(0.0, min(1.0, (since - i * .02) / .3))
-                if grow <= 0:
-                    continue
-                a = math.radians(i * 10)
-                inner, outer = 232, 232 + 7 * grow
-                p.setPen(QPen(alpha(gold(), 200), 2, Qt.SolidLine, Qt.RoundCap))
-                p.drawLine(QPointF(CENTRE.x() + math.sin(a) * inner, CENTRE.y() - math.cos(a) * inner),
-                           QPointF(CENTRE.x() + math.sin(a) * outer, CENTRE.y() - math.cos(a) * outer))
-
-        # деления и подписи минут
-        for i in range(60):
-            a = math.radians(i * 6)
-            inner = 178 if i % 5 == 0 else 183
-            p.setPen(QPen(alpha(T["fg"], 70 if i % 5 == 0 else 34), 1.5 if i % 5 == 0 else 1,
-                          Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QPointF(CENTRE.x() + math.sin(a) * inner, CENTRE.y() - math.cos(a) * inner),
-                       QPointF(CENTRE.x() + math.sin(a) * 190, CENTRE.y() - math.cos(a) * 190))
-        for minute in (0, 15, 30, 45):
-            a = math.radians(minute * 6)
-            spot = QPointF(CENTRE.x() + math.sin(a) * 205, CENTRE.y() - math.cos(a) * 205)
-            text(p, QRectF(spot.x() - 14, spot.y() - 9, 28, 18), str(minute), plain(11), T["mu"])
-
-        # кольцо: дорожка и дуга оставшегося (один оборот — час)
-        value = self.value() / 60
-        turns = max(0, int((value - 1e-6) // 60))
-        rest = value - turns * 60
-        sweep = rest * 6
-        box = QRectF(CENTRE.x() - RING, CENTRE.y() - RING, 2 * RING, 2 * RING)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(cool(), 18, Qt.SolidLine, Qt.RoundCap))
-        p.drawEllipse(box)
+        ink = QColor(RED if warn else T["fg"])
         if warn:
-            colour.setAlphaF(.55 + .45 * pulse)
-        p.setPen(QPen(colour, 18, Qt.SolidLine, Qt.RoundCap))
-        if sweep > .3:
-            p.drawArc(box, 90 * 16, round(-sweep * 16))
-
-        # ручка: матовое стекло с цветной точкой
-        a = math.radians(sweep)
-        knob = QPointF(CENTRE.x() + math.sin(a) * RING, CENTRE.y() - math.cos(a) * RING)
-        glass_lens(p, QRectF(knob.x() - 19, knob.y() - 19, 38, 38), 19)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(RED if warn else tone(t.act)))
-        p.drawEllipse(knob, 5, 5)
-
-        # отсчёт
-        if turns:
-            self.chip(p, CENTRE.y() - 84, "hour", f"+{turns} ч", T["mu"], fill())
-        text(p, QRectF(CENTRE.x() - 140, CENTRE.y() - 56, 280, 72), fmt(self.value()),
-             plain(56, QFont.Light), RED if warn else T["fg"])
-        text(p, QRectF(CENTRE.x() - 140, CENTRE.y() + 18, 280, 20), self.subline(), plain(13),
-             RED if warn else T["mu"])
+            ink.setAlphaF(.6 + .4 * pulse)
+        left = max(0, int(self.value() + .999))
+        parts = (left // 3600, left // 60 % 60, left % 60)
+        centres = (CENTRE.x() - 160, CENTRE.x(), CENTRE.x() + 160)
+        steps = (60, 5, 0)
+        editable = not t.running and t.when != "after"
+        top, digits_y, down = 112, 150, 282
+        for centre, value, label, step in zip(centres, parts, ("часы", "минуты", "секунды"), steps):
+            if step and editable:
+                self.arrow(p, centre, top, "up", lambda d=step: self.nudge(d))
+                self.arrow(p, centre, down, "down", lambda d=step: self.nudge(-d))
+            text(p, QRectF(centre - 75, digits_y, 150, 120), f"{value:02d}", plain(86, QFont.Light), ink)
+            text(p, QRectF(centre - 75, 322, 150, 18), label, plain(11), T["mu"])
+        for x in (CENTRE.x() - 80, CENTRE.x() + 80):
+            colour = QColor(ink)
+            colour.setAlphaF(.35)
+            text(p, QRectF(x - 20, digits_y - 4, 40, 120), ":", plain(86, QFont.Light), colour)
+        text(p, QRectF(16, 352, 508, 22), self.subline(), plain(14), RED if warn else T["mu"])
         if t.awake:
             words = "не сплю ещё " + fmt(t.awake_left()) if t.awake_minutes else "не сплю, пока не выключишь"
-            self.chip(p, CENTRE.y() + 50, "sun", words, gold(), alpha(gold(), 38))
+            self.chip(p, 386, "sun", words, gold(), alpha(gold(), 38))
 
         # капсула действий
-        line = 512
+        line = 448
         if t.running:
             wide = 96 + 140 + 12
             left = CENTRE.x() - wide / 2
@@ -373,7 +290,7 @@ class TimerView(Orbital, Kit, QWidget):
             left = CENTRE.x() - (52 * 2 + 170 + 16) / 2
             back = QRectF(left - 4, line - 4, 52 * 2 + 8, 52)
             p.setPen(Qt.NoPen)
-            p.setBrush(fill())
+            p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(back, 26, 26)
             off = t.when == "after"
             self.round_sign_icon(p, QRectF(left, line, 44, 44), "minus", lambda: self.step(-1), off)
@@ -385,8 +302,18 @@ class TimerView(Orbital, Kit, QWidget):
         if not note and t.running:
             note = "Жду, пока закончится работа" if t.waiting else "Таймер идёт и когда окно закрыто"
         if not note:
-            note = "Крути ручку по кольцу · колесо мыши — по 5 минут"
-        text(p, QRectF(16, 566, 508, 18), note, plain(11), T["ac"] if t.problem else T["mu"])
+            note = "Стрелки над цифрами · колесо мыши — по 5 минут"
+        text(p, QRectF(16, 506, 508, 18), note, plain(11), T["ac"] if t.problem else T["mu"])
+
+    def arrow(self, p, centre, y, glyph, action):
+        """Малая стрелка над или под цифрами: капсула 44×28."""
+        rect = QRectF(centre - 22, y, 44, 28)
+        hover = self.over_next()
+        self.hit(rect.adjusted(-4, -4, 4, 4), action)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]) if hover else QColor(T["card"]))
+        p.drawRoundedRect(rect, 14, 14)
+        icon(p, glyph, QRectF(rect.center().x() - 8, rect.center().y() - 8, 16, 16), T["fg" if hover else "mu"])
 
     def chip(self, p, y, glyph, words, colour, back):
         face = plain(12, QFont.DemiBold)
@@ -485,7 +412,7 @@ class TimerView(Orbital, Kit, QWidget):
         jobs = t.jobs() if t.when == "after" else []
         rows = min(len(jobs), 3 if not t.awake else 2) if jobs else 1
         high = 118 + (50 * rows + 6 if t.when == "after" else 56)
-        hints = {"in": "Крути ручку на циферблате", "at": "Выбери время на часах",
+        hints = {"in": "Стрелки над цифрами или готовое", "at": "Выбери время на часах",
                  "after": "Дождусь, пока закончится"}
         self.head(p, y, high, "clock", T["ac"], "Когда", hints[t.when])
         self.choice(p, y + 63, [(k, words, WHEN_ICONS[k]) for k, words in eng.WHENS], t.when, self.when)
