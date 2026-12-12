@@ -15,6 +15,7 @@ from .llm import lens
 from .neural import inpaint
 from .parts import font
 from .widgets import T
+from .viewers import sheet
 
 RAINBOW = ("#ff5fa2", "#ff9a3c", "#ffd23f", "#43e0a4", "#3fa9ff", "#8a5bff", "#ff5fa2")
 GLOW_SIDE = 360          # по какой стороне считаем свечение: хватает для мягкого ореола
@@ -1001,8 +1002,7 @@ class GenFill(QObject):
         self.layer.update()
 
     def ask_words(self):
-        from PySide6.QtWidgets import QInputDialog
-        text, ok = QInputDialog.getText(self.editor, "Выделить словами", "Что выделить на фото?")
+        text, ok = sheet.text(self.editor, "Выделить словами", "Что выделить на фото?")
         if ok and text.strip():
             self.select_words(text.strip())
 

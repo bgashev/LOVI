@@ -5,7 +5,7 @@ import os
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap, QPolygonF)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QMessageBox, QScrollArea,
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QScrollArea,
                                QTextEdit, QVBoxLayout, QWidget)
 
 from .. import stats, toolwork
@@ -14,6 +14,7 @@ from ..store import data_dir
 from ..studio import Invite, drop_menu
 from ..widgets import T, Segmented, button, label
 from . import words
+from ..viewers import sheet
 
 
 def play_icon():
@@ -250,10 +251,10 @@ class WordsView(QWidget):
 
     def confirm(self, absent):
         sizes = " и ".join(words.SIZES[key] for key in absent)
-        return QMessageBox.question(
+        return sheet.confirm(
             self.window(), "Расшифровка",
             f"Нужно один раз скачать модели распознавания речи: {sizes}.\n"
-            "Дальше всё работает без интернета. Скачать?") == QMessageBox.Yes
+            "Дальше всё работает без интернета. Скачать?", "Скачать")
 
     def think(self, kind, caption, work):
         model = text_model(self.store, self.page.box.host.settings.get("llm_model", ""))

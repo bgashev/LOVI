@@ -11,8 +11,8 @@ from PySide6.QtCore import (QMarginsF, QModelIndex, QObject, QPoint, QRectF, QSi
 from PySide6.QtGui import (QColor, QImage, QKeySequence, QPageSize, QPainter, QPdfWriter,
                            QShortcut)
 from PySide6.QtPdf import QPdfDocument, QPdfPageRenderer, QPdfSearchModel
-from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QStyle,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QLineEdit, QListWidget,
+                               QListWidgetItem, QMenu, QScrollArea, QStyle,
                                QStyledItemDelegate, QWidget)
 
 from .. import toolwork
@@ -24,6 +24,7 @@ from ..showcase import GlassSegmented
 from ..widgets import T, button, label
 from .base import ViewerWindow
 from .pdfview import Cap, Empty, Files, Sheets
+from . import sheet
 
 GAP = 14
 HISTORY = 20
@@ -644,8 +645,8 @@ class Viewer(ViewerWindow):
                 edits = Edits(path, password)
                 break
             except pikepdf.PasswordError:
-                password, ok = QInputDialog.getText(self, "PDF под паролем", "Пароль:",
-                                                    QLineEdit.Password)
+                password, ok = sheet.text(self, "PDF под паролем", "Пароль", password=True,
+                                          yes="Открыть")
                 if not ok:
                     return
             except Exception:
@@ -888,8 +889,8 @@ class Viewer(ViewerWindow):
         self.write_parts([[i] for i in range(len(self.marks()))])
 
     def split_ranges(self):
-        text, ok = QInputDialog.getText(self, "Разделить", "Каждый кусок станет файлом, "
-                                        "например 1-3, 5, 8-:")
+        text, ok = sheet.text(self, "Разделить", "Каждый кусок станет файлом, "
+                              "например 1-3, 5, 8-")
         if not ok:
             return
         try:
@@ -926,9 +927,9 @@ class Viewer(ViewerWindow):
         if not self.edits:
             return
         total = self.doc.pageCount()
-        text, ok = QInputDialog.getText(self, "Достать листы",
-                                        f"Номера листов (всего {total}), например 1-3, 5:",
-                                        text=str(self.page() + 1))
+        text, ok = sheet.text(self, "Достать листы",
+                              f"Номера листов (всего {total}), например 1-3, 5",
+                              str(self.page() + 1))
         if not ok:
             return
         pages = parse_pages(text, total)
@@ -952,10 +953,10 @@ class Viewer(ViewerWindow):
     def add_text(self):
         if not self.edits:
             return
-        text, ok = QInputDialog.getMultiLineText(self, "Вписать текст", "Текст:")
+        text, ok = sheet.lines(self, "Вписать текст", "Текст")
         if not ok or not text.strip():
             return
-        points, ok = QInputDialog.getInt(self, "Вписать текст", "Размер букв, пунктов:", 14, 5, 120)
+        points, ok = sheet.number(self, "Вписать текст", "Размер букв, пунктов", 14, 5, 120)
         if ok:
             self.start_placing(None, text.strip(), points)
 
@@ -970,7 +971,7 @@ class Viewer(ViewerWindow):
         image = QImage(path)
         if image.isNull():
             return self.say("Картинка не открывается")
-        wide, ok = QInputDialog.getInt(self, "Картинка", "Ширина на листе, мм:", 50, 5, 400)
+        wide, ok = sheet.number(self, "Картинка", "Ширина на листе, мм", 50, 5, 400)
         if ok:
             self.start_placing(image, "", wide * 72 / 25.4)
 
@@ -1013,12 +1014,11 @@ class Viewer(ViewerWindow):
             return self.say("Пока всё как было")
         if len(set(self.marks())) > 1:  # склейку поверх первого файла не пишем
             return self.save_as()
-        if QMessageBox.question(self, "Сохранить", "Записать правки поверх этого файла?\n"
-                                "«Нет» — сохранить копией.",
-                                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel) \
-                == QMessageBox.Yes:
+        how = sheet.ask(self.window(), "Сохранить", "Записать правки поверх этого файла "
+                        "или сохранить копией?", [("copy", "Копией"), ("over", "Поверх файла")])
+        if how == "over":
             self.write(self.path)
-        else:
+        elif how == "copy":
             self.save_as()
 
     def save_as(self):
@@ -1047,8 +1047,8 @@ class Viewer(ViewerWindow):
         """Есть несохранённые правки — спросить, прежде чем потерять."""
         if not self.edits or not self.edits.changed:
             return True
-        return QMessageBox.question(self, "Несохранённые правки", "Закрыть без сохранения?") \
-            == QMessageBox.Yes
+        return sheet.confirm(self, "Несохранённые правки", "Закрыть без сохранения?",
+                             "Закрыть", "Вернуться", safe=True)
 
     def to_tool(self, key, path=None):
         if self.edits and self.edits.changed:

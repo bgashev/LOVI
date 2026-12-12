@@ -12,7 +12,7 @@ from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, Q
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
 from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -52,6 +52,7 @@ from .livingedge import LivingEdge
 from . import hero, swarm
 from .swarm import Swarm
 from .wait import LOADING, Wait
+from ..viewers import sheet
 
 TEXTS = (".txt", ".md", ".csv", ".json", ".srt", ".vtt", ".log", ".py", ".js", ".html", ".css",
          ".xml", ".yml", ".yaml", ".ini", ".pdf", ".xlsx", ".xlsm", ".pptx")
@@ -1878,11 +1879,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.type_in(text)
 
     def slash_add(self):
-        name, ok = QInputDialog.getText(self.window(), "Своя заготовка", "Имя без «/»:")
+        name, ok = sheet.text(self.window(), "Своя заготовка", "Имя без «/»", yes="Дальше")
         if not ok or not name.strip():
             return
-        text, ok = QInputDialog.getMultiLineText(self.window(), "Своя заготовка",
-                                                 "Что подставлять в поле:")
+        text, ok = sheet.lines(self.window(), "Своя заготовка",
+                               "Что подставлять в поле")
         if ok:
             try:
                 self.box.say("Готово: набери /" + slash.save(name, text))
@@ -1891,8 +1892,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def slash_drop(self):
         names = [name for name, _ in slash.mine()]
-        name, ok = QInputDialog.getItem(self.window(), "Убрать заготовку", "Какую:", names, 0,
-                                        False)
+        name, ok = sheet.item(self.window(), "Убрать заготовку", "Какую убрать?", names)
         if ok and name:
             slash.remove(name)
 

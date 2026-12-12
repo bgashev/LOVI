@@ -1,7 +1,8 @@
 """Окна внутри окна по эталону: затемнение, карточка по центру и кнопки на общей подложке."""
 from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QFontMetrics, QIntValidator, QPainter
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLineEdit, QListWidget, QPlainTextEdit,
+                               QVBoxLayout, QWidget)
 
 from ..loader import card
 from ..parts import font
@@ -169,3 +170,88 @@ def ask(parent, title, note, choices, mark=""):
     box.foot(pill("Отмена", box.reject), *items)
     box.exec()
     return picked[0] if picked else None
+
+
+# --- замена системным окнам Windows: те же вопросы, но плашкой внутри программы ---------
+def _run(parent, title, note, content, yes, no, safe=False):
+    """Показать плашку; True — нажали главную кнопку. safe: Enter не подтверждает."""
+    box = Sheet(parent.window() if parent else None, title, 440, note=note)
+    if content is not None:
+        box.body.addWidget(content)
+    go = pill(yes, box.accept, "go")
+    if no:
+        back = pill(no, box.reject)
+        box.foot(back, go)
+        main = back if safe else go
+    else:
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(Group(go))
+        box.body.addLayout(row)
+        back, main = None, go
+    for item in (go, back):
+        if item is not None:
+            item.setAutoDefault(False)
+    main.setAutoDefault(True)
+    main.setDefault(True)
+    if content is not None:
+        content.setFocus()
+    return box.exec() == QDialog.Accepted
+
+
+def confirm(parent, title, note="", yes="Да", no="Отмена", safe=False):
+    return _run(parent, title, note, None, yes, no, safe)
+
+
+def info(parent, title, note, ok="Понятно"):
+    _run(parent, title, note, None, ok, "")
+
+
+def text(parent, title, note="", value="", password=False, yes="Готово"):
+    """→ (строка, согласился ли)."""
+    field = QLineEdit(value)
+    field.setMinimumHeight(40)
+    field.setAccessibleName(title)
+    if password:
+        field.setEchoMode(QLineEdit.Password)
+    field.selectAll()
+    ok = _run(parent, title, note, field, yes, "Отмена")
+    return field.text(), ok
+
+
+def lines(parent, title, note="", value="", yes="Готово"):
+    field = QPlainTextEdit(value)
+    field.setFixedHeight(140)
+    field.setTabChangesFocus(True)
+    field.setAccessibleName(title)
+    ok = _run(parent, title, note, field, yes, "Отмена")
+    return field.toPlainText(), ok
+
+
+def number(parent, title, note, value, low, high):
+    field = QLineEdit(str(value))
+    field.setValidator(QIntValidator(low, high, field))
+    field.setMinimumHeight(40)
+    field.setAccessibleName(title)
+    field.selectAll()
+    ok = _run(parent, title, f"{note} ({low}–{high})", field, "Готово", "Отмена")
+    try:
+        found = int(field.text())
+    except ValueError:
+        found = value
+    return max(low, min(high, found)), ok
+
+
+def item(parent, title, note, items):
+    """Выбор одного из списка → (строка, согласился ли)."""
+    field = QListWidget()
+    field.addItems(items)
+    field.setCurrentRow(0)
+    field.setFixedHeight(min(220, 34 * len(items) + 12))
+    field.setStyleSheet(f"QListWidget {{ background: {T['card']}; color: {T['fg']}; border: none; "
+                        f"border-radius: 14px; padding: 5px; outline: none; }}"
+                        f"QListWidget::item {{ height: 32px; border-radius: 10px; padding-left: 8px; }}"
+                        f"QListWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}")
+    field.setAccessibleName(title)
+    ok = _run(parent, title, note, field, "Выбрать", "Отмена") and field.currentItem() is not None
+    return (field.currentItem().text() if ok else ""), ok

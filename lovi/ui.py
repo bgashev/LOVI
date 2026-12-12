@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QMessageBox, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
@@ -84,6 +84,7 @@ from .updateline import UpdateLine
 from .zoom import Zoom
 from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       style, window_shape)
+from .viewers import sheet
 
 PHRASES = ["Корми меня ссылками", "Что ловим сегодня?", "Вставляй. Я не осуждаю",
            "Мемы без очереди", "Капля камень точит. И качает", "Ссылка есть? Давай сюда"]
@@ -4499,8 +4500,8 @@ class Window(QWidget):
             self.tray.hint()
             return
         if (self.torrents and not self.quitting and not app.isSavingSession() and self.torrents.busy()
-                and QMessageBox.question(self, "Загрузки идут", "Торренты остановятся до следующего "
-                                         "запуска. Всё равно выйти?") != QMessageBox.Yes):
+                and not sheet.confirm(self, "Загрузки идут", "Торренты остановятся до следующего "
+                                  "запуска. Всё равно выйти?", "Выйти", "Остаться", safe=True)):
             event.ignore()
             return
         if not self.close_viewers():

@@ -6,11 +6,12 @@ import time
 
 from PySide6.QtCore import QFile, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QKeySequence, QMovie, QPainter, QShortcut
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from ..parts import font
 from ..widgets import T
 from .base import ViewerWindow
+from . import sheet
 
 SOFT_LIMIT = 8192  # длиннее этой стороны на экране не нужно: бережём память
 
@@ -338,8 +339,8 @@ class Viewer(ViewerWindow):
     def trash(self):
         if not self.path:
             return
-        if QMessageBox.question(self, "В корзину", f"Убрать «{os.path.basename(self.path)}» "
-                                "в корзину?") != QMessageBox.Yes:
+        if not sheet.confirm(self, "В корзину", f"Убрать «{os.path.basename(self.path)}» "
+                             "в корзину?", "В корзину"):
             return
         files, gone = self.siblings(), self.path
         self.stop_movie()

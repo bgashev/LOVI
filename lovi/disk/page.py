@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QFile, QRect, QRectF, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QMenu, QMessageBox, QProgressBar, QScrollArea,
+                               QLabel, QMenu, QProgressBar, QScrollArea,
                                QStackedWidget, QStyledItemDelegate, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
@@ -24,6 +24,7 @@ from ..voiceparts import Segments, capsule, flat, header, place_header
 from ..widgets import T, round_menu
 from . import scan
 from .parts import (Basket, Hero, Plate, Tree, Treemap, picture, glyph_of, KIND_GLYPH)
+from ..viewers import sheet
 
 TABS = (("map", "Карта"), ("list", "Список"), ("top", "Крупные"), ("kinds", "Виды"),
         ("dupes", "Дубликаты"))
@@ -641,7 +642,7 @@ QHeaderView {{ background: transparent; }}
         self.trash(nodes)
 
     def confirm(self, text):
-        return QMessageBox.question(self.window(), "LOVI Память", text) == QMessageBox.Yes
+        return sheet.confirm(self.window(), "LOVI Память", text, "Убрать", safe=True)
 
     def trash(self, nodes):
         if self.work.running:
