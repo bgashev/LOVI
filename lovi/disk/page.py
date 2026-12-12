@@ -290,9 +290,7 @@ QHeaderView {{ background: transparent; }}
                           (total - free) / total)
             plate.clicked.connect(lambda _=False, path=path: self.run(path))
             column.addWidget(plate)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addStretch()
+        plates = []   # пять кнопок в ряд не влезали и наезжали друг на друга — ставим в два
         for name, folder, glyph in (("Загрузки", "Downloads", "d_load"),
                                     ("Рабочий стол", "Desktop", "folder"),
                                     ("Документы", "Documents", "d_docs"), ("Всё моё", "", "folder")):
@@ -300,12 +298,18 @@ QHeaderView {{ background: transparent; }}
             if os.path.isdir(path):
                 plate = Plate(glyph, name)
                 plate.clicked.connect(lambda _=False, path=path: self.run(path))
-                row.addWidget(plate)
+                plates.append(plate)
         plate = Plate("d_more", "Папка…")
         plate.clicked.connect(lambda _=False: self.browse())
-        row.addWidget(plate)
-        row.addStretch()
-        column.addLayout(row)
+        plates.append(plate)
+        for part in (plates[:3], plates[3:]):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch()
+            for plate in part:
+                row.addWidget(plate)
+            row.addStretch()
+            column.addLayout(row)
         self.start_column.addWidget(middle, 0, Qt.AlignHCenter)
         hint = QLabel("Ничего не удаляется само. Всё, что уберёшь отсюда, уходит в корзину, "
                       "а системные папки защищены."

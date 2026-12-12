@@ -8,7 +8,7 @@ class ModelHintTest(unittest.TestCase):
     def test_what_to_advise(self):
         none = lambda key: False
         got = modelhint.pictures("image", none, 16)
-        self.assertEqual([o["key"] for o in got["options"]], ["flux2k"])
+        self.assertEqual([o["key"] for o in got["options"]], ["flux2k", "zimage", "sd15"])
         self.assertFalse(got["options"][0]["have"])
         advice = modelhint.code("qwen35-4b", none, 32)
         self.assertEqual([o["key"] for o in advice["options"]], ["qwen35-4b", "qwen35-9b"])

@@ -14,8 +14,8 @@ from PIL import Image, ImageFilter
 from .llm import media
 from .toolwork import Failed
 
-ORDER = ("flux2k",)   # что выбирает «Авто»: лучшая из скачанных
-SHORT = {"flux2k": "FLUX.2 klein"}
+ORDER = ("flux2k", "zimage", "sd15")   # что выбирает «Авто»: лучшая из скачанных
+SHORT = {"flux2k": "FLUX.2 klein", "zimage": "Z-Image Turbo", "sd15": "SD 1.5"}
 BACKGROUND = ("empty natural background that seamlessly continues the surrounding scene, "
               "same light and texture, no people, no objects, no text")
 CONTINUE = "seamless natural continuation of the scene, same light, colors and perspective"

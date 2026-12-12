@@ -28,7 +28,7 @@ class Pop(unittest.TestCase):
         page.open_models("text")
         app.processEvents()
         self.assertTrue(page.panel.isVisible())
-        self.assertEqual([r.kind for r in page.panel.rows], ["text"] * 3 + ["image"])
+        self.assertEqual([r.kind for r in page.panel.rows], ["text"] * 3 + ["image"] * 3)
         page.panel.hide()
         self.assertFalse(page.panel.isVisible())
         w.close()

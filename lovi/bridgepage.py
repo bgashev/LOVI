@@ -13,6 +13,7 @@ from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
 from .toolparts import painter
 from .typeface import display
+from .rail import HomeBack
 from .widgets import T, WINDOW, button, window_shape
 
 EDGE, TOP, ROW = 26, 150, 58
@@ -62,6 +63,14 @@ def spring(t):
     """0→1 с лёгким перелётом."""
     t = min(max(t, 0.0), 1.0) - 1
     return 1 + t * t * (2.7 * t + 1.7)
+
+
+def eye_colour():
+    """Глаза кода — в цвет программы; слишком светлый притемняем, иначе камера их не увидит."""
+    tone = QColor(T["ac"])
+    while 0.299 * tone.red() + 0.587 * tone.green() + 0.114 * tone.blue() > 140:
+        tone = tone.darker(112)
+    return tone
 
 
 def draw_code(p, matrix, cell, born=1.0):
@@ -116,7 +125,7 @@ def draw_code(p, matrix, cell, born=1.0):
         p.drawRoundedRect(at.adjusted(cell / 2, cell / 2, -cell / 2, -cell / 2),
                           2 * cell, 2 * cell)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#D8391C"))
+        p.setBrush(eye_colour())
         p.drawRoundedRect(at.adjusted(2 * cell, 2 * cell, -2 * cell, -2 * cell), cell, cell)
         p.restore()
 
@@ -180,9 +189,9 @@ class BridgePage(QWidget):
         self.born = {}      # id полученного → доля прилёта
         self.crosses = []
         self.setFocusPolicy(Qt.ClickFocus)
-        self.close_btn = button("✕", "round", self.tuck)
-        self.close_btn.setToolTip("Свернуть: мост продолжит работать")
-        self.close_btn.setAccessibleName("Свернуть")
+        self.close_btn = HomeBack("Назад: мост продолжит работать")  # та же «←», что на всех страницах
+        self.close_btn.clicked.connect(lambda _=False: self.tuck())
+        self.close_btn.setAccessibleName("Назад")
         self.end_btn = button("Отключить", "unplug", self.shut)
         self.end_btn.setToolTip("Разорвать мост: код перестанет работать")
         self.add_btn = button("+ Файлы", "soft", self.browse)
@@ -501,7 +510,6 @@ class BridgePage(QWidget):
 
     def arrange(self):
         w, h = self.width(), self.height()
-        self.close_btn.setGeometry(w - 52, 46, 30, 30)
         alive = self.state not in ("none", "dead")
         right = self.column(True)  # зеркально «+ Файлы»
         self.end_btn.setVisible(alive)
@@ -712,7 +720,7 @@ class BridgePage(QWidget):
             draw_code(p, self.matrix, cell, born)
         else:
             ratio = self.devicePixelRatioF()
-            key = (id(self.matrix), round(side, 1), ratio)
+            key = (id(self.matrix), round(side, 1), ratio, T["ac"])
             if self.picture[0] != key:
                 self.picture = (key, code_picture(self.matrix, side, ratio))
             ready = self.picture[1]

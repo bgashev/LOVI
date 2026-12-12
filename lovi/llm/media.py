@@ -1,4 +1,4 @@
-"""Картинки (stable-diffusion.cpp) на своём компьютере: одна модель, FLUX.2 klein."""
+"""Картинки (stable-diffusion.cpp) на своём компьютере: три модели, первая — рекомендуемая."""
 import os
 import platform
 import re
@@ -22,6 +22,22 @@ IMAGE = (
                  "--diffusion-model"),
                 ("Comfy-Org/flux2-klein-4B", "split_files/vae/flux2-vae.safetensors", "--vae"),
                 ("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", "--llm"))),
+    dict(key="zimage", name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
+         tag="Лучшее качество", about="Фотореализм и надписи на английском",
+         tip="Нужна видеокарта от 4 ГБ, без неё картинка рисуется очень долго.",
+         args=("--cfg-scale", "1.0", "--steps", "8"), side=1024,
+         rate=(("Реализм", 5), ("Детали", 4), ("Скорость", 3), ("Слабый ПК", 2)),
+         parts=(("leejet/Z-Image-Turbo-GGUF", "z_image_turbo-Q4_K.gguf", "--diffusion-model"),
+                ("Comfy-Org/z_image_turbo", "split_files/vae/ae.safetensors", "--vae"),
+                ("unsloth/Qwen3-4B-Instruct-2507-GGUF",
+                 "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
+    dict(key="sd15", name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
+         tag="Слабый компьютер", about="Старая, но лёгкая: эскизы и фоны",
+         tip="Запросы лучше писать по-английски. Лица и руки выходят слабо.",
+         args=("--cfg-scale", "7", "--steps", "20"), side=512,
+         rate=(("Реализм", 2), ("Детали", 2), ("Скорость", 4), ("Слабый ПК", 4)),
+         parts=(("second-state/stable-diffusion-v1-5-GGUF",
+                 "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf", "-m"),)),
 )
 
 
