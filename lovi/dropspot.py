@@ -4,6 +4,7 @@
 Жест B: выделил в Проводнике или Finder, подержал мышь у края — карточка с этими файлами.
 """
 import ctypes
+import math
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRect, QRect
 from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from .dropgoo import WAKE, Goo, spring
 from .home import renderer
 from .parts import font
 from .radar import picture
@@ -56,6 +58,14 @@ end repeat
 return found
 end tell
 """
+
+
+def clamp(value, low=0.0, high=1.0):
+    return max(low, min(high, value))
+
+
+def ease(t):
+    return 1 - (1 - clamp(t)) ** 3
 
 
 def option(settings, key):
@@ -156,12 +166,13 @@ class Card(QWidget):
         self.setAccessibleName("LOVI Drop: быстрая отправка")
         self.dot, self.files, self.targets, self.status = True, [], [], {}
         self.lit, self.grown = None, 1.0
-        self.anim = QVariantAnimation(self)
-        self.anim.setDuration(340)
-        self.anim.setEasingCurve(QEasingCurve.OutBack)
+        self.opened, self.flight = 0.0, None   # когда раскрылась; (кому, когда) улетели файлы
+        self.anim = QVariantAnimation(self)   # карточка разливается из точки на краю
+        self.anim.setDuration(520)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self.grow)
         self.pulse = QTimer(self)  # круги расходятся, пока карточка на экране
-        self.pulse.setInterval(33)
+        self.pulse.setInterval(16)
         self.pulse.timeout.connect(self.update)
 
     def hideEvent(self, event):
@@ -175,18 +186,29 @@ class Card(QWidget):
     def appear(self, area, place, files=None):
         """Без файлов — кружок, с файлами — карточка."""
         self.dot, self.files, self.status, self.lit = not files, list(files or []), {}, None
-        self.area, self.place = area, place
+        self.area, self.place, self.flight = area, place, None
         self.layout_()
         self.show()
         self.raise_()
+        if not self.dot:
+            self.unfold()
+
+    def unfold(self):
+        self.opened = time.monotonic()
+        self.raise_()
         self.anim.stop()
-        self.anim.setStartValue(.2)
+        self.anim.setStartValue(0.0)
         self.anim.setEndValue(1.0)
         self.anim.start()
 
+    def launch(self, key):
+        """Файлы улетают из середины в выбранное устройство, от него расходятся волны."""
+        self.flight = (key, time.monotonic())
+        self.update()
+
     def layout_(self):
         if self.dot:
-            self.setGeometry(placed(self.area, self.place, 76, 76))
+            self.setGeometry(placed(self.area, self.place, 110, 110))  # цель для броска под каплей
         else:
             self.setGeometry(placed(self.area, self.place, WIDE + 2 * MARGIN, HIGH + 2 * MARGIN))
         if self.dot:
@@ -249,6 +271,8 @@ class Card(QWidget):
         if self.dot:
             self.dot, self.files = False, files
             self.layout_()
+            self.unfold()
+            self.spot.unfolded()
 
     def dragMoveEvent(self, event):
         self.lit = self.hit(event.position())
@@ -265,7 +289,11 @@ class Card(QWidget):
             return event.ignore()
         self.take(event)
         key = self.hit(event.position())
+        opening = self.dot
         self.files, self.lit, self.dot = files, None, False
+        if opening:
+            self.unfold()
+            self.spot.unfolded()
         self.spot.dropped()
         if key == "close":
             self.spot.dismiss()
@@ -276,22 +304,22 @@ class Card(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        k = self.grown
-        p.setOpacity(max(0.0, min(1.0, k * 1.4 - .2)))
-        centre = QPointF(self.rect().center())
-        p.translate(centre)
-        p.scale(.7 + .3 * k, .7 + .3 * k)
-        p.translate(-centre)
-        if self.dot:
+        if self.dot:  # саму каплю рисует окно капли; здесь почти невидимая цель для броска
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 50))
-            p.drawEllipse(centre + QPointF(0, 3), 31, 31)
-            p.setBrush(QColor(T["ac"]))
-            p.drawEllipse(centre, 28, 28)
-            p.setPen(QPen(QColor(T["on"]), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            for a, b in (((0, -10), (0, 8)), ((-8, 1), (0, 9)), ((8, 1), (0, 9))):
-                p.drawLine(centre + QPointF(*a), centre + QPointF(*b))
+            p.setBrush(QColor(0, 0, 0, 3))
+            p.drawEllipse(QRectF(self.rect()).adjusted(2, 2, -2, -2))
             return
+        k = self.grown
+        edge = QPointF(anchor(self.area, self.place) - self.pos())   # точка на краю экрана
+        reach = math.hypot(self.width(), self.height()) * 1.1
+        if k < 1:   # карточка разливается кругом из точки на краю
+            drop = QPainterPath()
+            drop.addEllipse(edge, reach * k, reach * k)
+            p.setClipPath(drop)
+            p.translate(edge)
+            p.scale(.94 + .06 * k, .94 + .06 * k)
+            p.translate(-edge)
+        self.edge = edge
         body = QRectF(self.rect()).adjusted(MARGIN, MARGIN, -MARGIN, -MARGIN)
         p.setPen(Qt.NoPen)
         for step in range(1, 7):  # мягкая тень
@@ -314,15 +342,74 @@ class Card(QWidget):
         p.drawText(QRectF(x + 16, y + 36, WIDE - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    "Брось на устройство" if peers else "Ищу компьютеры с LOVI в твоей сети…")
         self.paint_radar(p, body, middle)
-        self.paint_stack(p, middle + QPointF(0, -8))
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(11, False))
-        name = (os.path.basename(self.files[0].rstrip("/\\")) if len(self.files) == 1
-                else f"Выбрано: {len(self.files)}")
-        name = QFontMetricsF(p.font()).elidedText(name, Qt.ElideMiddle, 108)
-        p.drawText(QRectF(middle.x() - 56, middle.y() + 26, 112, 16), Qt.AlignCenter, name)
+        now = time.monotonic()
+        since = now - self.opened if self.opened else 9.0
+        fly = clamp((now - self.flight[1]) / .45) if self.flight else 0.0
+        stack = middle + QPointF(0, -8)
+        if fly < 1:
+            p.save()
+            grow = spring((since - .12) / .45)   # файлы выпрыгивают в середину
+            if self.flight:   # и улетают в устройство
+                target = self.peer_mid(self.flight[0]) or stack
+                bend = ease(fly)
+                stack = stack + (target - stack) * bend + QPointF(0, -46 * math.sin(math.pi * bend))
+                grow *= 1 - .75 * bend
+                p.setOpacity(1 - .7 * bend)
+            p.translate(stack)
+            p.scale(max(.01, grow), max(.01, grow))
+            p.translate(-stack)
+            self.paint_stack(p, stack)
+            p.restore()
+        if self.files and not self.flight:
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(11, False))
+            name = (os.path.basename(self.files[0].rstrip("/\\")) if len(self.files) == 1
+                    else f"Выбрано: {len(self.files)}")
+            name = QFontMetricsF(p.font()).elidedText(name, Qt.ElideMiddle, 108)
+            p.drawText(QRectF(middle.x() - 56, middle.y() + 26, 112, 16), Qt.AlignCenter, name)
+        edge = getattr(self, "edge", middle)
         for number, (key, title, note, kind) in enumerate(self.targets):
-            self.paint_peer(p, self.row_rect(number), key, title, kind)
+            rect = self.row_rect(number)
+            late = since - .22 - number * .06
+            drip = spring(late / .5)   # устройства «капают» на места
+            if late < .5:
+                mid = QPointF(rect.center().x(), rect.y() + BUBBLE + 3)
+                p.save()
+                p.setOpacity(clamp(drip * 2))
+                place = mid + (edge - mid) * (1 - drip)
+                p.translate(place)
+                p.scale(.2 + .8 * drip, .2 + .8 * drip)
+                p.translate(-mid)
+                self.paint_peer(p, rect, key, title, kind)
+                p.restore()
+            else:
+                self.paint_peer(p, rect, key, title, kind)
+        if self.flight and fly >= 1:
+            self.paint_waves(p, now - self.flight[1] - .45)
+
+    def peer_mid(self, key):
+        for number, target in enumerate(self.targets):
+            if target[0] == key:
+                rect = self.row_rect(number)
+                return QPointF(rect.center().x(), rect.y() + BUBBLE + 3)
+        return None
+
+    def paint_waves(self, p, age):
+        """Три волны от устройства, куда влетели файлы — только внутри карточки."""
+        mid = self.peer_mid(self.flight[0])
+        if mid is None or age > 1.0:
+            return
+        p.save()
+        p.setBrush(Qt.NoBrush)
+        for number in range(3):
+            share = clamp((age - number * .11) / .7)
+            if 0 < share < 1:
+                ring = QColor(T["ac"])
+                ring.setAlphaF(.7 * (1 - share))
+                p.setPen(QPen(ring, 2))
+                radius = BUBBLE + 6 + (34 + number * 12) * ease(share)
+                p.drawEllipse(mid, radius, radius)
+        p.restore()
 
     def paint_radar(self, p, body, middle):
         """Расходящиеся круги — как в AirDrop: видно, что поиск идёт."""
@@ -393,6 +480,7 @@ class Spot(QObject):
         super().__init__(host)
         self.host = host
         self.card = None
+        self.goo = None          # стеклянная капля у края, пока файл тащат к точке
         self.origin = None       # где зажали кнопку
         self.since = self.away = 0.0
         self.asked = self.reading = False
@@ -451,7 +539,7 @@ class Spot(QObject):
         if edge < 24:
             return False
         gap = point - anchor(area, place)
-        if gap.x() ** 2 + gap.y() ** 2 > 120 ** 2:
+        if gap.x() ** 2 + gap.y() ** 2 > WAKE ** 2:
             return False
         return not (self.get("drop_quiet") and fullscreen())
 
@@ -463,7 +551,7 @@ class Spot(QObject):
         if not self.kept:  # идёт перетаскивание
             if down:
                 self.away = 0.0
-                if not near and (point - anchor(self.card.area, self.card.place)).manhattanLength() > 220:
+                if not near and (point - anchor(self.card.area, self.card.place)).manhattanLength() > WAKE + 120:
                     self.dismiss()
                 return
             self.away = self.away or now
@@ -499,6 +587,9 @@ class Spot(QObject):
         self.kept, self.away = bool(files), 0.0
         self.host.radar.wake()
         self.card.set_targets(self.targets())
+        if not files:   # файл ещё тянут: сначала капля, карточка разольётся из неё
+            self.goo = self.goo or Goo()
+            self.goo.start(area, anchor(area, place))
         self.card.appear(area, place, files)
         QTimer.singleShot(400, self, self.follow)
 
@@ -519,6 +610,10 @@ class Spot(QObject):
     def dropped(self):
         self.kept, self.away = True, 0.0
 
+    def unfolded(self):
+        if self.goo:
+            self.goo.swallow()
+
     def send(self, key):
         files = [p for p in self.card.files if os.path.exists(p)]
         if not files:
@@ -532,6 +627,7 @@ class Spot(QObject):
             self.dismiss()
             self.host.wake()
             return self.host.to_phone(files)
+        self.card.launch(key)
         self.host.radar.send(key, files)
 
     def progress(self, key, share, text):
@@ -547,6 +643,8 @@ class Spot(QObject):
             self.dismiss()
 
     def dismiss(self):
+        if self.goo:
+            self.goo.retract()
         if not self.shown():
             return
         self.card.hide()
@@ -556,6 +654,10 @@ class Spot(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        if self.goo:
+            self.goo.hide()
+            self.goo.deleteLater()
+            self.goo = None
         if self.card:
             self.card.hide()
             self.card.deleteLater()
