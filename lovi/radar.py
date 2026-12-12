@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 from . import bridge, nearby
 from .accent import shades
 from .account import face, session as account
+from .dropbar import Beacon, Shelf
 from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
 from .rail import SPOT, HomeBack
@@ -240,10 +241,12 @@ class Radar(QWidget):
         self.back_btn.setAccessibleName("Закрыть LOVI Drop")
         self.back_btn.clicked.connect(lambda _=False: self.tuck())
         self.photo = None  # аватарка LOVI STUDIO ID, если вошли и она есть
-        self.always_btn = self.pill("", self.flip_always)
-        self.add_btn = self.pill("+ файл", self.browse)
+        self.always_btn = Beacon(self)  # «Меня видно»: маячок, раскрывается при наведении
+        self.always_btn.clicked.connect(lambda _=False: self.flip_always())
+        self.shelf = Shelf(self)  # файлы и «+» на одной стеклянной полке внизу
+        self.shelf.adding.connect(self.browse)
+        self.shelf.removed.connect(self.drop)
         self.allow_btn = self.pill(FIREWALL, self.allow)
-        self.chips = []
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)  # обычный таймер Windows даёт ~20 кадров
         self.timer.timeout.connect(self.tick)
@@ -497,6 +500,8 @@ class Radar(QWidget):
                 self.arrange()
         if self.isVisible():
             self.now = time.monotonic()
+            self.always_btn.step(self.now)
+            self.shelf.step(self.now)
             self.make_room()
             self.update()
 
@@ -507,7 +512,7 @@ class Radar(QWidget):
             badge = getattr(getattr(self.host, owner, None), name, None)
             if badge is not None and not badge.isHidden():
                 edge = min(edge, badge.x())
-        goal = edge - self.always_btn.width() - 8
+        goal = edge - self.always_btn.width() + self.always_btn.pad - 8
         x = self.always_btn.x()
         step = goal - x
         if not at_once and abs(step) > 1:
@@ -526,37 +531,18 @@ class Radar(QWidget):
             bubble.move(int(c.x() + x * rx - 66), int(c.y() + y * ry - 52))
         style = (f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border: none; "
                  "border-radius: 16px; min-height: 32px; padding: 0 16px; font-weight: 700; }")
-        always = bool(self.host.settings.get("nearby_always", True))
-        self.always_btn.setText("Меня видно: " + ("всегда" if always else "пока открыт Drop"))
-        self.always_btn.setToolTip("Да — этот компьютер виден соседям, пока LOVI запущена. "
-                                   "Нет — только пока открыт LOVI Drop.")
-        for chip in self.chips:
-            chip.hide()
-            chip.deleteLater()
-        self.chips = []
-        for path in self.files[-3:]:
-            name = os.path.basename(path)
-            chip = self.pill("", lambda path=path: self.drop(path))
-            chip.setText(chip.fontMetrics().elidedText(name, Qt.ElideMiddle, 130) + "  ✕")
-            chip.setToolTip(f"Убрать «{name}»")
-            self.chips.append(chip)
-        if len(self.files) > 3:
-            self.chips.insert(0, self.pill(f"ещё {len(self.files) - 3}", lambda: None))
-        row = [*self.chips, self.add_btn]
-        for item in (*row, self.always_btn, self.allow_btn):
-            item.setStyleSheet(style)
-            item.adjustSize()
-            item.show()
-        left = (wide - sum(i.width() for i in row) - 8 * (len(row) - 1)) // 2
-        for item in row:
-            item.move(left, high - 58)
-            left += item.width() + 8
+        self.always_btn.sync(bool(self.host.settings.get("nearby_always", True)))
+        self.always_btn.show()
+        self.shelf.sync(self.files)
+        self.shelf.show()
         corner = self.corner()
-        self.always_btn.move(corner.x() - self.always_btn.width(),
+        self.always_btn.move(corner.x() - self.always_btn.width() + self.always_btn.pad,
                              corner.y() - self.always_btn.height() // 2)
         self.make_room(at_once=True)
+        self.allow_btn.setStyleSheet(style)
+        self.allow_btn.adjustSize()
         self.allow_btn.setVisible(self.needs_access())
-        self.allow_btn.move((wide - self.allow_btn.width()) // 2, high - 98)
+        self.allow_btn.move((wide - self.allow_btn.width()) // 2, high - 124)
 
     def resizeEvent(self, _):
         self.arrange()
