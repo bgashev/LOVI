@@ -999,9 +999,9 @@ class LlmPage(FullPage):
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
-        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history, 30)
-        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat, 30)
-        self.look_btn = lens.Round("letters", "Масштаб и шрифт чата", self.open_look, 30)
+        self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 30)
+        self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 30)
+        self.look_btn = lens.Round("typesize", "Масштаб и шрифт чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
         self.rail.setFixedSize(68, 36)
