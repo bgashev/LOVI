@@ -11,7 +11,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..widgets import T, groove, thumb
-from . import lens, notesjob
+from . import lens, notesjob, glasscard
 from .ask import SHADOW, WIDE, Card
 
 
@@ -170,11 +170,7 @@ class Panel(QFrame):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(rect, 22, 22)
-        lens.matte(p, self.rect(), 22)
+        glasscard.frame(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24)
         p.end()
 
 

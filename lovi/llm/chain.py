@@ -17,7 +17,7 @@ from .. import clip, voiceparts
 from ..parts import font
 from ..showcase import glass_lens
 from ..widgets import T
-from . import dots, lens, skills
+from . import dots, glasscard, lens, skills
 from .plaque import Files
 
 WIDE = 460
@@ -552,5 +552,5 @@ class Thread(Files, QFrame):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        voiceparts.flat(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
+        glasscard.frame(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 24)
         p.end()
