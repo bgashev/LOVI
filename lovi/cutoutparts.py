@@ -327,7 +327,7 @@ class Film(Glass):
             p.restore()
             if i == self.index:
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(T["ac"]), 2))
+                p.setPen(pick(1.5))
                 p.drawRoundedRect(cell.adjusted(-3, -3, 3, 3), 12, 12)
             if i < len(self.done) and self.done[i]:
                 spot = QRectF(cell.right() - 12, cell.bottom() - 12, 16, 16)

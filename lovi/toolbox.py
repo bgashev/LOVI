@@ -1166,7 +1166,9 @@ class Cutout(Studio):
         self.tools.hold.connect(self.view.hold)
         self.onward_btn = GlassOnward(self.view)
         self.onward_btn.clicked.connect(self.open_onward)
-        self.film = Film(self.view)
+        self.film = Film(self)   # лента под фото, как в «Увеличить»
+        from .upscaleparts import zoom_capsule
+        self.zoomer = zoom_capsule(self.view, self.view)
         self.film.picked.connect(self.pick_photo)
         self.menu = Menu(self.ONWARD, self.view)
         self.menu.picked.connect(self.onward)
@@ -1424,6 +1426,7 @@ class Cutout(Studio):
         if not self.outputs:
             self.menu.hide()
         self.film.setVisible(has and not on)
+        self.zoomer.setVisible(has and not on)
         self.show_film()
         self.write_notes()
         self.arrange()
@@ -1502,7 +1505,7 @@ class Cutout(Studio):
 
     def photo_area(self):
         panel = self.panel()
-        return QRect(SIDE, panel.y(), panel.x() - 14 - SIDE, panel.height())
+        return QRect(SIDE, panel.y(), panel.x() - 14 - SIDE, panel.height() - 58)   # внизу лента фото
 
     def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Фото»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
@@ -1585,9 +1588,12 @@ class Cutout(Studio):
         w, h, m = self.view.width(), self.view.height(), Glass.MARGIN
         self.tools.place(w - 14 - (self.tools.width() - 2 * m), 14)
         self.onward_btn.place(w - 14 - (self.onward_btn.width() - 2 * m), 60)
-        self.film.place((w - (self.film.width() - 2 * m)) / 2, h - 14 - 45)
-        for item in (self.tools, self.onward_btn, self.film):
+        area = self.photo_area()
+        self.film.place(area.center().x() - (self.film.width() - 2 * m) / 2, area.bottom() + 9)
+        self.zoomer.move(w - 14 - self.zoomer.width(), h - 14 - self.zoomer.height())
+        for item in (self.tools, self.onward_btn, self.zoomer):
             item.raise_()
+        self.film.raise_()
         self.menu.raise_()
 
     def paintEvent(self, event):
