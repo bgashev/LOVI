@@ -20,6 +20,13 @@ class MaskView(CompareView):
     """Просмотр с кистью: красным — то, что сотрётся. Правой кнопкой двигают картинку."""
     painted = Signal()
 
+    def colour(self):
+        """Цвет кисти; карточка в чате берёт акцент программы."""
+        return QColor(255, 40, 40)
+
+    def backdrop(self, p):
+        card(p, self.rect(), 22)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.mask, self.strokes = None, []
@@ -75,7 +82,7 @@ class MaskView(CompareView):
         p.setRenderHint(QPainter.Antialiasing)
         if rubber:
             p.setCompositionMode(QPainter.CompositionMode_Clear)
-        pen = QPen(QColor(255, 40, 40, 255), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        pen = QPen(self.colour(), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         if path.elementCount() == 1:
             first = path.elementAt(0)
             p.setPen(Qt.NoPen)
@@ -130,7 +137,7 @@ class MaskView(CompareView):
 
     def paintEvent(self, _):
         p = painter(self)
-        card(p, self.rect(), 22)
+        self.backdrop(p)
         if self.before is None:
             return
         shape = QPainterPath()

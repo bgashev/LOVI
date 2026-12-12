@@ -1,4 +1,4 @@
-"""Ожидание картинки, видео и звука: сетка точек, по которой плывут два тёплых облака «Роя»."""
+"""Ожидание картинки, видео и звука: сетка точек и два облака «Роя» в цвете программы."""
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -16,6 +16,16 @@ def clouds(wide, high, t):
              radius * (1 + .14 * math.sin(t * 1.3))),
             (wide * (.64 + .2 * math.sin(t * .47 + 2.4)), high * (.62 + .2 * math.sin(t * .62 + 4)),
              radius * (.92 + .14 * math.sin(t * 1.1 + 2)))]
+
+
+def warm(level, dark):
+    """Точка облака в цвете программы: чем гуще, тем плотнее (на тёмной ещё и светлее)."""
+    tone = QColor(T["ac"])
+    lift = level ** 3 * .55 if dark else .08 * (1 - level)
+    return QColor(int(tone.red() + (255 - tone.red()) * lift),
+                  int(tone.green() + (255 - tone.green()) * lift),
+                  int(tone.blue() + (255 - tone.blue()) * lift),
+                  int(255 * (.22 + .78 * level)))
 
 
 def paint(p, rect, share, t, caption="", corner=16):
@@ -44,13 +54,8 @@ def paint(p, rect, share, t, caption="", corner=16):
             level = min(1.0, level) * calm
             if level < .07:
                 p.setBrush(idle)
-            elif dark:  # в гуще облака точки теплеют добела
-                heat = level ** 3
-                p.setBrush(QColor(255, int(92 + 120 * heat), int(57 + 110 * heat),
-                                  int(255 * (.22 + .78 * level))))
-            else:
-                p.setBrush(QColor(255, int(92 + 20 * (1 - level)), 57,
-                                  int(255 * (.22 + .78 * level))))
+            else:  # цвет программы; на тёмной в гуще облака точки светлеют добела
+                p.setBrush(warm(level, dark))
             radius = .75 + level * 2.05
             p.drawEllipse(QPointF(x, y), radius, radius)
     if caption:

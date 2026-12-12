@@ -24,7 +24,6 @@ from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
-from ..craft import manual
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -607,11 +606,17 @@ class Message(QFrame):
                     self.plaque.act.connect(lambda mode: page.chain_act(self, made, mode))
                 box.addWidget(self.plaque)
             elif made["kind"] == "tool":
+                self.setObjectName("bare")  # у плашки своё стекло по эталону
+                box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
-                                          page.hear_tracks if page else None,
+                                            page.hear_tracks if page else None,
                                             (lambda: page.open_place({"tool": "disk"}, []))
                                             if page else None,
                                             page.open_in_player if page else None)
+                if page:   # «Стоп» в шапке останавливает только свою работу
+                    self.plaque.act.connect(
+                        lambda _mode: page.reply.cancel() if page.answer is self and page.reply.running
+                        else None)
                 box.addWidget(self.plaque)
         else:
             self.show_parts(content, thought)
@@ -994,9 +999,9 @@ class LlmPage(FullPage):
         self.chip.hide()   # название модели теперь на плашке у поля ввода
 
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
-        self.history_btn = lens.Round("clock", "Разговоры", self.toggle_history, 30)
-        self.plus_btn = lens.Round("pencil", "Новый разговор", self.new_chat, 30)
-        self.look_btn = lens.Round("letters", "Масштаб и шрифт чата", self.open_look, 30)
+        self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 30)
+        self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 30)
+        self.look_btn = lens.Round("typesize", "Масштаб и шрифт чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
         self.rail.setFixedSize(68, 36)
@@ -2410,11 +2415,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if wish:
                 return self.notes_here(question, *wish)
             if steps:
+                if self.hint_first(question, steps):
+                    return
                 return self.run_steps(question, steps)
         path = self.models.path(self.model) if self.model else None
         if not path:
             self.status_line.setText("Сначала скачай модель для текста.")
             return self.open_models("text")
+        if question and not files and not self.attached and not document and not link \
+                and self.hint_first(question, None):
+            return
         names = [name for name, _ in self.attached] + [os.path.basename(p) for p in self.loose]
         files = "  ".join("📎 " + name for name in names)
         content = question
@@ -2446,8 +2456,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.idle.stop()
         system = self.system_prompt()
-        memo = "\n\n".join(filter(None, (guides.context(question, lambda key: bool(self.models.path(key))),
-                                        manual.context(question))))
+        memo = guides.context(question, lambda key: bool(self.models.path(key)))
         if memo:
             system += "\n\n" + memo
         guide = memos.context(question)
@@ -3717,6 +3726,30 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.input.clear()
         self.offer("model", {}, hint=hint, question=question)
 
+    def hint_first(self, question, steps):
+        """Перед просьбой подсказать, какую нейросеть взять: рисовать нечем или код на слабой
+        модели. Каждый вид — не чаще раза за запуск: проигнорировали и повторили — делаем."""
+        if question in self.hinted or self.reply.running or self.work.running or self.loading:
+            return False
+        has = lambda key: bool(self.models.path(key))
+        if steps:
+            if len(steps) != 1 or steps[0][0] != "draw" or ("kind", "image") in self.hinted:
+                return False
+            prompt = str(steps[0][1].get("prompt") or "")
+            if not prompt or any(has(m["key"]) for m in media.IMAGE) or media.forbidden(prompt) \
+                    or media.engine_problem():
+                return False
+            hint, kind = modelhint.pictures("image", has, self.ram), "image"
+        else:
+            if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
+                return False
+            hint, kind = modelhint.code(self.model, has, self.ram), "code"
+        if not hint or not hint["options"]:
+            return False
+        self.hinted.add(("kind", kind))
+        self.suggest(hint, question)
+        return True
+
     def listen_hint(self, message, made):
         message.card.chosen.connect(lambda args: self.hint_picked(message, made, args["key"]))
         message.card.stop.connect(self.work.cancel)
@@ -3819,23 +3852,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
             return viewers.open_viewer(host, kind, fit[0] if fit else None)
-        if key == "editor":
-            from .. import craft
-            if not craft.supported():
-                return host.open_editor(files)
-            if craft.installed("concat"):
-                return craft.open_files("concat", [])
-        if key in ("viewpdf", "split", "join", "order"):  # всё это теперь окно LOVI PDF
-            from .. import craft
-            if craft.supported():
-                if craft.installed("pdfcraft"):
-                    return craft.open_files("pdfcraft", list(files or []))
-                host.open_target("viewpdf")
-                return host.tools.page.add(list(files or []))
-            from ..viewers import open_viewer
-            window = open_viewer(host, "pdf")
-            window.add_files(list(files or []))
-            return window.set_mode(0 if key == "viewpdf" else 1)
+        if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь LOVI PDF
+            key = "viewpdf"
         host.open_target(key)
         if host.tools.page is not None and host.tools.page is not self and files:
             fit = [p for p in files if suits(key, p)]

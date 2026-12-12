@@ -145,12 +145,29 @@ class Tips(QObject):
         if kind == QEvent.ToolTip and obj.toolTip():
             if obj.window().isActiveWindow():
                 self.tip = self.tip or Tip()
-                self.tip.popup(obj, obj.toolTip())
+                try:
+                    self.tip.popup(obj, obj.toolTip())
+                except Exception:  # сбой капсулы не должен пропускать системный прямоугольник
+                    self.tip.vanish()
             return True
         if self.tip and obj is self.tip.source and kind in self.HIDE:
             self.tip.vanish()
         return False
 
 
+HUB = None  # одни Tips на программу
+
+
+def own(widget):
+    """Сразу повесить капсулу на виджет, не дожидаясь, пока сканер найдёт его под курсором.
+
+    Сканер ищет виджет через QApplication.widgetAt, а поверх шапки бывают прозрачные
+    окна-слои: тогда он не видит кнопку, и вылезает системный прямоугольник."""
+    if HUB is not None:
+        widget.installEventFilter(HUB)
+
+
 def install(app):
-    return Tips(app)
+    global HUB
+    HUB = Tips(app)
+    return HUB

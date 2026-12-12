@@ -1,9 +1,9 @@
 import os
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
-from lovi import craft
 from lovi.analysis import words
 from lovi.llm import skills
 
@@ -20,31 +20,35 @@ class SpeechChainTest(unittest.TestCase):
                          ["transcribe", "lovi_word"])
         self.assertEqual([key for key, _ in skills.understand(f"скачай {URL}")], ["download"])
 
-    def test_word_gets_the_text_and_the_file_is_the_result(self):
+    def test_word_step_makes_the_document_itself(self):
+        """LOVI Word пока в разработке: шаг собирает DOCX сам, и файл — итог цепочки."""
         with tempfile.TemporaryDirectory() as folder:
             sound = os.path.join(folder, "Ролик.mp3")
             open(sound, "wb").write(b"x")
-            seen = []
-
-            def word(key, args):
-                seen.append((key, args[0], open(args[1], encoding="utf-8").read()))
-                with open(args[2], "wb") as file:
-                    file.write(b"docx")
-
             heard = {"paragraphs": [{"text": "Привет из Вашингтона."}]}
             steps = skills.understand(self.ASK)[1:]
             context = {"folder": folder, "settings": {}, "notes": [], "store": None}
-            made = {}
+            made, said = {}, []
             with mock.patch.object(words, "missing", return_value=[]), \
-                    mock.patch.object(words, "transcribe", return_value=heard), \
-                    mock.patch.object(craft, "supported", return_value=True), \
-                    mock.patch.object(craft, "installed", return_value=True), \
-                    mock.patch.object(craft, "run", side_effect=word):
-                out = skills.run_plan(steps, [sound], [], context, lambda *_: None, lambda: False, made)
+                    mock.patch.object(words, "transcribe", return_value=heard):
+                out = skills.run_plan(steps, [sound], [], context, lambda *a: said.append(a), lambda: False, made)
             self.assertEqual([os.path.basename(p) for p in out], ["Ролик.docx"])
-            self.assertEqual(seen[0][:2], ("wordcraft", "convert"))
-            self.assertIn("Привет из Вашингтона.", seen[0][2])
+            with zipfile.ZipFile(out[0]) as packed:
+                self.assertIn("Привет из Вашингтона.", packed.read("word/document.xml").decode("utf-8"))
 
+    def test_other_documents_say_honestly(self):
+        from lovi import toolwork
+        from lovi.llm import actions
+        with tempfile.TemporaryDirectory() as folder:
+            table = os.path.join(folder, "Список.xlsx")
+            open(table, "wb").write(b"x")
+            with self.assertRaises(toolwork.Failed) as caught:
+                actions.doc_convert([table], {"format": "csv"}, lambda *_: None, lambda: False, {"folder": folder})
+            self.assertIn("в разработке", str(caught.exception))
+            note = os.path.join(folder, "Заметка.md")
+            open(note, "w", encoding="utf-8").write("# Заметка\n\nТекст.")
+            out = actions.doc_convert([note], {"format": "docx"}, lambda *_: None, lambda: False, {"folder": folder})
+            self.assertTrue(out[0].endswith(".docx") and os.path.getsize(out[0]))
 
 if __name__ == "__main__":
     unittest.main()

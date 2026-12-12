@@ -14,13 +14,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter,
+from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
-from . import craft
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, viewers)
@@ -3017,11 +3016,6 @@ class Window(QWidget):
             stats.track("tool.view_" + kind)
             if section == shellmenu.EXTRACT and kind == "archive":
                 viewers.open_viewer(self, kind).unpack_now(path)
-            elif kind == "pdf" and craft.installed("pdfcraft"):  # PDF открывает LOVI PDF
-                try:
-                    craft.open_files("pdfcraft", [path])
-                except craft.Failed:
-                    viewers.open_viewer(self, kind, path)
             else:
                 viewers.open_viewer(self, kind, path)
 
@@ -4120,7 +4114,12 @@ class Window(QWidget):
             fade = Fade(self)
         T.update(THEMES["dark" if self.dark_now() else "light"])
         T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
-        QApplication.instance().setStyleSheet(style())
+        app = QApplication.instance()
+        palette = app.palette()   # подсказки в полях цветом темы, а не системы (тёмный Windows давал белые)
+        for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+            palette.setColor(group, QPalette.PlaceholderText, QColor(T["mu"]))
+        app.setPalette(palette)
+        app.setStyleSheet(style())
         for widget in self.findChildren(QWidget):
             widget.update()
         self.theme_pick.select(self.settings["theme"])

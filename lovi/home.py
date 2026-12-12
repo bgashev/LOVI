@@ -3,8 +3,8 @@ import math
 import re
 import time
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
@@ -128,6 +128,15 @@ def mix(a, b, share):
     return QColor(*(round(x + (y - x) * share) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
 
 
+def quiet(field):
+    """Подсказка в поле цветом темы. Иначе Qt берёт цвет системы: на Windows в тёмном режиме
+    подсказка выходит почти белой и пропадает на светлом поле."""
+    palette = field.palette()
+    for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
+        palette.setColor(group, QPalette.PlaceholderText, QColor(T["mu"]))
+    field.setPalette(palette)
+
+
 def dark_theme():
     return QColor(T["bg"]).lightness() < 128
 
@@ -151,6 +160,80 @@ def draw_thing(p, key, box):
     paper = "#e9e4db" if dark_theme() else "#ece6dc"
     body = things(obj_colour(), paper, T["card"])[key]
     renderer(body, "48 48").render(p, box)
+
+
+_folders = {}
+FOLDER_ROOM = (10, 32, 146, 150)   # поля картинки вокруг папки 126×108: слева, сверху, ширина, высота
+
+
+def glass_folder(key, lift):
+    """Папка по эталону: предмет выглядывает, за матовым стеклом светится шар акцента.
+
+    Тот же рисунок, что у стеклянной папки Загрузчика (loader.folder). Координаты папки 126×108,
+    картинка с полями FOLDER_ROOM и втрое крупнее, чтобы стекло было чётким на любом экране.
+    lift 0..1: насколько предмет выехал из папки."""
+    from .mosaic import blurred
+    step = round(max(-.2, min(lift, 1.4)) * 40)   # мелкий шаг: подъём без рывков
+    tone = shades()[0]
+    dark = dark_theme()
+    cache = (key, step, dark, T["bg"], T["soft"], T["mu"], tone)
+    if cache in _folders:
+        return _folders[cache]
+    left, top, wide, high = FOLDER_ROOM
+    scale = 3
+
+    def canvas():
+        image = QImage(wide * scale, high * scale, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        p = QPainter(image)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(scale, scale)
+        p.translate(left, top)
+        p.setPen(Qt.NoPen)
+        return image, p
+
+    whole = QRectF(-left, -top, wide, high)
+    behind, p = canvas()
+    p.setBrush(mix(T["soft"], T["mu"], .18))
+    p.drawRoundedRect(QRectF(0, 4, 56, 30), 12, 12)
+    p.drawRoundedRect(QRectF(0, 18, 126, 90), 14, 14)
+    p.drawRect(QRectF(0, 16, 14, 18))  # левая грань без стыка ушка с корпусом
+    p.setBrush(QColor(tone))
+    p.drawEllipse(QRectF(82, 52, 32, 32))   # шар почти целиком за стеклом: светится сквозь него
+    renderer(folder_thing(key, obj_colour()), "100 66").render(p, QRectF(13, 12 - 24 * step / 40, 100, 66))
+    p.end()
+
+    front = QRectF(0, 56, 126, 52)
+    pane = QPainterPath()
+    pane.addRoundedRect(front, 14, 14)
+    image, p = canvas()
+    for grow, alpha in ((6, 6), (4, 9), (2, 12)):  # мягкая тень под стеклом
+        p.setBrush(QColor(29, 20, 10, alpha))
+        p.drawRoundedRect(front.adjusted(-grow, -grow + 4, grow, grow + 4), 14 + grow, 14 + grow)
+    p.drawImage(whole, behind)
+    p.save()
+    p.setClipPath(pane)
+    base = QImage(behind.size(), QImage.Format_RGB32)
+    base.fill(QColor(T["bg"]))
+    q = QPainter(base)
+    q.drawImage(0, 0, behind)
+    q.end()
+    p.drawImage(whole, blurred(base, 16))
+    tint = QColor(T["soft"])
+    tint.setAlpha(150)
+    p.fillRect(front, tint)
+    p.restore()
+    rim = QLinearGradient(0, front.top(), 0, front.bottom())
+    rim.setColorAt(0, QColor(255, 255, 255, 60 if dark else 235))
+    rim.setColorAt(1, QColor(255, 255, 255, 14 if dark else 80))
+    p.setPen(QPen(rim, 1.2))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(pane)
+    p.end()
+    if len(_folders) > 240:
+        _folders.clear()
+    _folders[cache] = image
+    return image
 
 
 class Lively(QAbstractButton):
@@ -213,19 +296,9 @@ class Folder(Lively):
         left = (self.width() - wide) / 2
         p.translate(left, 26)   # место сверху под выезжающий предмет
         p.scale(wide / 126, wide / 126)
-        back = mix(T["soft"], T["mu"], .18)
-        p.setPen(Qt.NoPen)
-        p.setBrush(back)
-        p.drawRoundedRect(QRectF(0, 4, 56, 30), 12, 12)
-        p.drawRoundedRect(QRectF(0, 18, 126, 90), 14, 14)
-        p.drawRect(QRectF(0, 16, 14, 18))  # левая грань без стыка ушка с корпусом
-        renderer(folder_thing(self.key, obj_colour()), "100 66").render(
-            p, QRectF(13, 12 - 24 * self.glow, 100, 66))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 14))
-        p.drawRoundedRect(QRectF(0, 53, 126, 54), 14, 14)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(0, 56, 126, 52), 14, 14)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        room_left, room_top, room_wide, room_high = FOLDER_ROOM
+        p.drawImage(QRectF(-room_left, -room_top, room_wide, room_high), glass_folder(self.key, self.glow))
         p.setPen(QColor(T["fg"]))
         p.setFont(font(14))
         p.drawText(QRectF(0, 118, 126, 24), Qt.AlignCenter, self.name)
@@ -368,6 +441,12 @@ class Ask(QWidget):
         self.input.setStyleSheet(
             f"QLineEdit {{ background: transparent; border: none; color: {T['fg']}; "
             "font-size: 15px; padding: 0 4px; }")
+        quiet(self.input)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.StyleChange:   # сменили тему: поле и подсказка в новых цветах
+            self.paint_style()
+        super().changeEvent(event)
 
     def paintEvent(self, _):
         from .llm import swarm

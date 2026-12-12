@@ -26,9 +26,11 @@ class Service(QObject):
         self.ears = ears.Ears(self)
         self.ears.level.connect(self.on_level)
         self.ears.finished.connect(self.on_text)
+        self.ears.words.connect(self.on_words)
         self.screen = None
         self.state, self.where, self.pressed_at = "idle", "world", 0.0
         self.words, self.demo_run, self.run = [], False, 0
+        self.typed = 0   # сколько твёрдых слов уже напечатано по ходу диктовки
 
     # --- настройки ----------------------------------------------------------------------
     def get(self, name):
@@ -116,7 +118,7 @@ class Service(QObject):
         if not granted:
             return self.overlay().notice("Нет доступа к микрофону", True)
         self.apply()
-        self.state = "listen"
+        self.state, self.typed = "listen", 0
         self.ears.start(folder)
         self.overlay().begin()
 
@@ -144,6 +146,15 @@ class Service(QObject):
             self.screen.hear(level)
 
     # --- печать -------------------------------------------------------------------------
+    def on_words(self, firm, _draft):
+        """Печатаем по ходу: каждое слово, которое распознавание уже не поменяет."""
+        if self.where != "world" or self.state != "listen" or len(firm) <= self.typed:
+            return
+        if not self.hotkey.modifiers_up():   # зажат Ctrl или Alt: допечатаем, когда отпустят
+            return
+        typer.put(" ".join(firm[self.typed:]) + " ")
+        self.typed = len(firm)
+
     def on_text(self, text, error):
         self.ears.close_microphone()
         if self.where == "app" or self.state not in ("work", "listen"):
@@ -155,7 +166,11 @@ class Service(QObject):
             if error:
                 self.overlay().notice(error, True)
             return
-        self.type_out(text, True)
+        rest = text.split()[self.typed:]   # напечатанное по ходу не повторяем
+        if not rest:
+            self.state = "idle"
+            return self.overlay().leave()
+        self.type_out(" ".join(rest), True)
 
     def type_out(self, text, real):
         self.state = "type"

@@ -9,14 +9,17 @@ import threading
 import time
 import zipfile
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
 from . import bridge, nearby
 from .accent import shades
-from .home import Lively, _box, _dot, obj_colour, renderer
+from .account import face, session as account
+from .dropbar import Beacon, Shelf
+from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
+from .rail import SPOT, HomeBack
 from .toolparts import heading
 from .widgets import T, WINDOW, window_shape
 
@@ -32,6 +35,9 @@ def picture(kind):
     if kind == "phone":
         return (_box(6, 6, 15, 15, 4, D) + _box(27, 6, 15, 15, 4, D) + _box(6, 27, 15, 15, 4, D)
                 + _box(27, 27, 7, 7, 2, CORAL) + _box(35, 35, 7, 7, 2, CORAL))
+    if kind == "drop":  # LOVI Drop: точка и две дуги радара
+        return (_line("M6 30a18 18 0 0 1 36 0", D, 4) + _line("M14 30a10 10 0 0 1 20 0", PEACH, 4)
+                + _dot(24, 30, 5, CORAL))
     if kind == "macOS":
         return _box(9, 10, 30, 22, 5, D) + _box(3, 35, 42, 5, 2.5, PEACH) + _dot(24, 21, 5, CORAL)
     return _box(5, 8, 38, 27, 6, D) + _box(17, 39, 14, 3, 1.5, PEACH) + _dot(24, 21, 6, CORAL)
@@ -229,12 +235,18 @@ class Radar(QWidget):
         self.moved.connect(self.progress)
         self.phone_bubble = Bubble("phone", "Телефон", "по QR-коду", "phone", self)
         self.phone_bubble.clicked.connect(lambda _=False: self.to_phone())
-        self.close_btn = self.pill("✕", self.tuck)
-        self.close_btn.setAccessibleName("Закрыть LOVI Drop")
-        self.always_btn = self.pill("", self.flip_always)
-        self.add_btn = self.pill("+ файл", self.browse)
+        # та же «←», что на всех страницах: крестик в углу спорил с кнопками окна
+        self.back_btn = HomeBack("Назад · Esc")
+        self.back_btn.setParent(self)
+        self.back_btn.setAccessibleName("Закрыть LOVI Drop")
+        self.back_btn.clicked.connect(lambda _=False: self.tuck())
+        self.photo = None  # аватарка LOVI STUDIO ID, если вошли и она есть
+        self.always_btn = Beacon(self)  # «Меня видно»: маячок, раскрывается при наведении
+        self.always_btn.clicked.connect(lambda _=False: self.flip_always())
+        self.shelf = Shelf(self)  # файлы и «+» на одной стеклянной полке внизу
+        self.shelf.adding.connect(self.browse)
+        self.shelf.removed.connect(self.drop)
         self.allow_btn = self.pill(FIREWALL, self.allow)
-        self.chips = []
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)  # обычный таймер Windows даёт ~20 кадров
         self.timer.timeout.connect(self.tick)
@@ -306,6 +318,7 @@ class Radar(QWidget):
         if errand:
             self.files = []  # из меню отправляют именно выделенное
         self.add(paths)
+        self.photo = self.avatar()
         self.setGeometry(self.host.rect())
         self.show()
         self.raise_()
@@ -322,6 +335,19 @@ class Radar(QWidget):
             self.timer.stop()
             self.rest()
         self.host.setFocus()
+
+    @staticmethod
+    def avatar():
+        """Своя аватарка из профиля или None: тогда в центре остаётся «ТЫ»."""
+        try:
+            return face.picture() if account.signed_in() else None
+        except Exception:  # профиль не прочитался: просто «ТЫ»
+            return None
+
+    def corner(self):
+        """Правый край строки заголовка и её середина: к ним садятся «Задачи» и «что дальше».
+        Строка ниже кнопок окна, поэтому ничего не наезжает на «свернуть» и «закрыть»."""
+        return QPoint(self.width() - SPOT[0], SPOT[1] + SPOT[3] // 2)
 
     def to_phone(self):
         files = [p for p in self.files if os.path.isfile(p)]
@@ -474,17 +500,19 @@ class Radar(QWidget):
                 self.arrange()
         if self.isVisible():
             self.now = time.monotonic()
+            self.always_btn.step(self.now)
+            self.shelf.step(self.now)
             self.make_room()
             self.update()
 
     def make_room(self, at_once=False):
-        """Кружки «Задачи» и «что дальше» садятся к крестику, а «Меня видно» отъезжает влево."""
-        edge = self.close_btn.x()
+        """Кружки «Задачи» и «что дальше» садятся в правый край, а «Меня видно» отъезжает влево."""
+        edge = self.corner().x() + 8
         for owner, name in (("taskdock", "button"), ("after", "moon")):
             badge = getattr(getattr(self.host, owner, None), name, None)
             if badge is not None and not badge.isHidden():
                 edge = min(edge, badge.x())
-        goal = edge - self.always_btn.width() - 8
+        goal = edge - self.always_btn.width() + self.always_btn.pad - 8
         x = self.always_btn.x()
         step = goal - x
         if not at_once and abs(step) > 1:
@@ -502,37 +530,19 @@ class Radar(QWidget):
                                   (*SPOTS[:len(self.bubbles)], PHONE_SPOT)):
             bubble.move(int(c.x() + x * rx - 66), int(c.y() + y * ry - 52))
         style = (f"QPushButton {{ background: {T['soft']}; color: {T['fg']}; border: none; "
-                 "border-radius: 16px; min-height: 32px; padding: 0 14px; font-weight: 800; }")
-        always = bool(self.host.settings.get("nearby_always", True))
-        self.always_btn.setText("Меня видно: " + ("всегда" if always else "пока открыт Drop"))
-        self.always_btn.setToolTip("Да — этот компьютер виден соседям, пока LOVI запущена. "
-                                   "Нет — только пока открыт LOVI Drop.")
-        for chip in self.chips:
-            chip.hide()
-            chip.deleteLater()
-        self.chips = []
-        for path in self.files[-3:]:
-            name = os.path.basename(path)
-            chip = self.pill("", lambda path=path: self.drop(path))
-            chip.setText(chip.fontMetrics().elidedText(name, Qt.ElideMiddle, 130) + "  ✕")
-            chip.setToolTip(f"Убрать «{name}»")
-            self.chips.append(chip)
-        if len(self.files) > 3:
-            self.chips.insert(0, self.pill(f"ещё {len(self.files) - 3}", lambda: None))
-        row = [*self.chips, self.add_btn]
-        for item in (*row, self.close_btn, self.always_btn, self.allow_btn):
-            item.setStyleSheet(style)
-            item.adjustSize()
-            item.show()
-        left = (wide - sum(i.width() for i in row) - 8 * (len(row) - 1)) // 2
-        for item in row:
-            item.move(left, high - 58)
-            left += item.width() + 8
-        self.close_btn.move(wide - self.close_btn.width() - 20, 18)
-        self.always_btn.move(self.close_btn.x() - self.always_btn.width() - 8, 18)
+                 "border-radius: 16px; min-height: 32px; padding: 0 16px; font-weight: 700; }")
+        self.always_btn.sync(bool(self.host.settings.get("nearby_always", True)))
+        self.always_btn.show()
+        self.shelf.sync(self.files)
+        self.shelf.show()
+        corner = self.corner()
+        self.always_btn.move(corner.x() - self.always_btn.width() + self.always_btn.pad,
+                             corner.y() - self.always_btn.height() // 2)
         self.make_room(at_once=True)
+        self.allow_btn.setStyleSheet(style)
+        self.allow_btn.adjustSize()
         self.allow_btn.setVisible(self.needs_access())
-        self.allow_btn.move((wide - self.allow_btn.width()) // 2, high - 98)
+        self.allow_btn.move((wide - self.allow_btn.width()) // 2, high - 124)
 
     def resizeEvent(self, _):
         self.arrange()
@@ -558,18 +568,37 @@ class Radar(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
         p.drawEllipse(c, 50, 50)
-        p.setPen(QColor(T["on"]))
-        p.setFont(heading(17))
-        p.drawText(QRectF(c.x() - 50, c.y() - 50, 100, 100), Qt.AlignCenter, "ТЫ")
+        if self.photo is not None:
+            self.paint_photo(p, c)
+        else:
+            p.setPen(QColor(T["on"]))
+            p.setFont(heading(17))
+            p.drawText(QRectF(c.x() - 50, c.y() - 50, 100, 100), Qt.AlignCenter, "ТЫ")
         p.setPen(QColor(T["fg"]))
         p.setFont(heading(24))
-        p.drawText(QRectF(26, 14, 300, 34), Qt.AlignLeft | Qt.AlignVCenter, "LOVI Drop")
+        left = SPOT[0] + SPOT[2] + 14  # заголовок рядом с «←», ниже кнопок окна
+        p.drawText(QRectF(left, SPOT[1] - 4, 300, 30), Qt.AlignLeft | Qt.AlignVCenter, "LOVI Drop")
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
-        p.drawText(QRectF(26, 48, 420, 18), Qt.AlignLeft | Qt.AlignVCenter, f"Ты виден как «{self.name()}»")
+        p.drawText(QRectF(left, SPOT[1] + 26, 360, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"Ты виден как «{self.name()}»")
         hint = ("Ищу компьютеры с LOVI в твоей сети…" if not self.bubbles
                 else "Перетащи файл на кружок или нажми на него")
         favourite = self.favourite()
         if self.files and favourite:
             hint = f"Enter — отправить на «{self.bubbles[favourite].name}»"
         p.drawText(QRectF(0, c.y() + 62, self.width(), 20), Qt.AlignCenter, hint)
+
+    def paint_photo(self, p, c):
+        """Аватарка кружком на месте «ТЫ»: квадрат из середины снимка, тонкое кольцо акцента."""
+        pix, r = self.photo, 46
+        side = min(pix.width(), pix.height())
+        source = QRectF((pix.width() - side) / 2, (pix.height() - side) / 2, side, side)
+        target = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+        circle = QPainterPath()
+        circle.addEllipse(target)
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setClipPath(circle, Qt.IntersectClip)
+        p.drawPixmap(target, pix, source)
+        p.restore()

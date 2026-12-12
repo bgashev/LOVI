@@ -1,6 +1,6 @@
 """Карточка в углу: что прочиталось, что зашито в QR и что с этим сделать."""
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -80,7 +80,7 @@ class Card(QWidget):
         self.outer.setContentsMargins(PAD + 15, PAD + 15, PAD + 15, PAD + 15)
         self.body, self.edit, self.copied = None, None, True
         self.left, self.share = LIFE, 0.0
-        self.busy = False
+        self.busy, self.moved, self.grab = False, False, None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
 
@@ -267,20 +267,74 @@ class Card(QWidget):
 
     def dismiss(self):
         self.timer.stop()
-        self.busy = False
+        self.busy, self.moved, self.grab = False, False, None
         self.hide()
 
     # --- окно ---
     def appear(self):
+        # новое тело добавлено в уже видимое окно: Qt покажет его только в следующем
+        # такте, и до этого раскладка его не считает. Тогда окно встаёт в угол маленьким,
+        # а потом растёт вниз за край экрана. Показываем тело сразу.
+        self.body.show()
         self.outer.activate()
-        self.body.adjustSize()
         self.adjustSize()
-        screen = QGuiApplication.screenAt(self.spot) if getattr(self, "spot", None) else None
-        area = (screen or QGuiApplication.primaryScreen()).availableGeometry()
-        self.move(area.right() - self.width() + 1, area.bottom() - self.height() + 1)
         self.show()
+        self.place()
         self.raise_()
         self.update()
+        QTimer.singleShot(0, self.place)    # и ещё раз, когда размер окончательно устоится
+
+    def area(self):
+        """Рабочая область экрана без панели задач: где карточка, где обвели или где курсор."""
+        if self.moved:
+            screen = QGuiApplication.screenAt(self.geometry().center())
+        else:
+            spot = getattr(self, "spot", None)
+            screen = QGuiApplication.screenAt(spot) if spot is not None else None
+            screen = screen or QGuiApplication.screenAt(QCursor.pos())
+        return (screen or QGuiApplication.primaryScreen()).availableGeometry()
+
+    def place(self):
+        """В правый нижний угол, а если двигали — там, где оставили; целиком на экране."""
+        if not self.isVisible():
+            return
+        area, w, h = self.area(), self.width(), self.height()
+        if self.moved:
+            x, y = self.x(), self.y()
+        else:
+            x, y = area.right() - w + 1, area.bottom() - h + 1
+        x = max(area.left(), min(x, area.right() - w + 1))
+        y = max(area.top(), min(y, area.bottom() - h + 1))
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place()
+
+    def mousePressEvent(self, event):
+        """Карточку можно утащить за любое пустое место."""
+        if event.button() != Qt.LeftButton:
+            return super().mousePressEvent(event)
+        self.moved = True
+        handle = self.windowHandle()
+        if handle is not None and handle.startSystemMove():
+            self.grab = None
+        else:
+            self.grab = event.globalPosition().toPoint() - self.pos()
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.grab is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPosition().toPoint() - self.grab)
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.grab is not None:
+            self.grab = None
+            self.place()
+        super().mouseReleaseEvent(event)
 
     def resting(self):
         return not (self.underMouse() or (self.edit is not None and self.edit.hasFocus()))
