@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 from . import bridge, nearby
 from .accent import shades
 from .account import face, session as account
-from .home import Lively, _box, _dot, obj_colour, renderer
+from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
 from .rail import SPOT, HomeBack
 from .toolparts import heading
@@ -34,6 +34,9 @@ def picture(kind):
     if kind == "phone":
         return (_box(6, 6, 15, 15, 4, D) + _box(27, 6, 15, 15, 4, D) + _box(6, 27, 15, 15, 4, D)
                 + _box(27, 27, 7, 7, 2, CORAL) + _box(35, 35, 7, 7, 2, CORAL))
+    if kind == "drop":  # LOVI Drop: точка и две дуги радара
+        return (_line("M6 30a18 18 0 0 1 36 0", D, 4) + _line("M14 30a10 10 0 0 1 20 0", PEACH, 4)
+                + _dot(24, 30, 5, CORAL))
     if kind == "macOS":
         return _box(9, 10, 30, 22, 5, D) + _box(3, 35, 42, 5, 2.5, PEACH) + _dot(24, 21, 5, CORAL)
     return _box(5, 8, 38, 27, 6, D) + _box(17, 39, 14, 3, 1.5, PEACH) + _dot(24, 21, 6, CORAL)

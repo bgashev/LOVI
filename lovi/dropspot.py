@@ -29,10 +29,13 @@ DEFAULTS = {"drop_drag": True, "drop_hover": True, "drop_place": "r", "drop_dela
             "drop_quiet": True}
 MARGIN, WIDE = 14, 300
 HIGH, CENTRE, BUBBLE = 296, 150, 27      # карточка-радар: высота, центр кругов и радиус устройства
-# где встают устройства вокруг файла: телефон всегда снизу, компьютеры — по четырём сторонам
-AROUND = ((-94, -40), (94, -40), (-98, 46), (98, 46))
-BELOW = (0, 92)
-PHONE = "phone"
+# где встают устройства вокруг файла: компьютеры — по четырём сторонам, а снизу парой
+# «Телефон» и «LOVI Drop» (большой экран); нижние компьютеры чуть выше и шире, чтобы
+# их подписи не касались нижней пары
+AROUND = ((-94, -40), (94, -40), (-108, 40), (108, 40))
+BELOW = {"phone": (-36, 92), "drop": (36, 92)}
+PHONE, FULL = "phone", "drop"
+LABEL = 72  # ширина места под кружком: соседние подписи не наезжают друг на друга
 
 EXPLORER = r"""
 $ErrorActionPreference='SilentlyContinue'
@@ -201,12 +204,10 @@ class Card(QWidget):
 
     def row_rect(self, number):
         """Кружок устройства с именем под ним — всё это место принимает файл."""
-        if self.targets[number][0] == PHONE:
-            dx, dy = BELOW
-        else:
-            dx, dy = AROUND[number % len(AROUND)]
+        key = self.targets[number][0]
+        dx, dy = BELOW[key] if key in BELOW else AROUND[number % len(AROUND)]
         x, y = MARGIN + WIDE / 2 + dx, MARGIN + CENTRE + dy
-        return QRectF(x - 45, y - BUBBLE - 3, 90, 2 * BUBBLE + 24)
+        return QRectF(x - LABEL / 2, y - BUBBLE - 3, LABEL, 2 * BUBBLE + 24)
 
     def hit(self, point):
         if self.dot:
@@ -307,7 +308,7 @@ class Card(QWidget):
         p.setPen(QColor(T["fg" if self.lit == "close" else "mu"]))
         p.drawText(QRectF(x + WIDE - 36, y + 8, 28, 28), Qt.AlignCenter, "✕")
         middle = QPointF(x + WIDE / 2, y + CENTRE)
-        peers = any(t[0] != PHONE for t in self.targets)
+        peers = any(t[0] not in BELOW for t in self.targets)
         p.setPen(QColor(T["mu"]))
         p.setFont(font(11, False))
         p.drawText(QRectF(x + 16, y + 36, WIDE - 32, 18), Qt.AlignLeft | Qt.AlignVCenter,
@@ -505,7 +506,8 @@ class Spot(QObject):
         service = self.host.radar.service
         peers = service.peers()[:4] if service and service.running else []
         found = [(p["id"], p["name"], f"LOVI · {p['os']}", p["os"]) for p in peers]
-        return found + [(PHONE, "Телефон", "по QR-коду", PHONE)]
+        return found + [(PHONE, "Телефон", "по QR-коду", PHONE),
+                        (FULL, "LOVI Drop", "большой экран", FULL)]
 
     def follow(self):
         """Пока карточка на экране, соседи появляются в ней по мере нахождения."""
@@ -521,6 +523,10 @@ class Spot(QObject):
         files = [p for p in self.card.files if os.path.exists(p)]
         if not files:
             return self.dismiss()
+        if key == FULL:  # большой экран LOVI Drop с этими файлами, не мост с телефоном
+            self.dismiss()
+            self.host.wake()
+            return self.host.open_radar(files, errand=True)
         if key == PHONE:
             files = [p for p in files if os.path.isfile(p)]
             self.dismiss()
