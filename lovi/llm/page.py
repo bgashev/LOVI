@@ -12,7 +12,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QImage, QP
                            QTextDocument,
                            QKeySequence, QTextLength, QTextTable)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel,
-                               QMessageBox, QScrollArea, QSizePolicy, QTextBrowser,
+                               QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
@@ -24,7 +24,7 @@ from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
 from ..widgets import T, button
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
-from . import ears, hear, memos, metrocard, modelpop, persona, tunercard, speechask
+from . import ears, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
 from .bridgecard import BridgeCard
 from . import forms, qrwords, shelf
@@ -1362,11 +1362,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.box.say("Сначала дождись конца другой загрузки")
         model = catalog.find(key) or media.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
-            answer = QMessageBox.question(
-                self.window(), "LOVI AI", f"{model['name']} вряд ли запустится: памяти мало.\n"
-                f"Всё равно скачать {size_text(model['gb'])}?")
-            if answer != QMessageBox.Yes:
-                return
+            sure.Ask(self.window(), "Памяти маловато",
+                     f"{model['name']} вряд ли запустится. Всё равно скачать {size_text(model['gb'])}?",
+                     yes="Скачать", no="Не надо", on_yes=lambda: self.begin_download(key),
+                     danger=False)
+            return
+        self.begin_download(key)
+
+    def begin_download(self, key):
         self.loading, self.problem, self.stage = key, "", ""
         self.work.start(lambda progress, cancelled: self.models.download(key, progress, cancelled))
         self.panel.build()
@@ -1452,10 +1455,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
             if not key.startswith("file:") and self.state(key)["mark"] == shelf.GONE else ""
-        answer = QMessageBox.question(self.window(), "LOVI AI",
-                                      "Удалить файлы этой модели с диска?" + warning)
-        if answer != QMessageBox.Yes:
-            return
+        sure.Ask(self.window(), "Удалить модель?",
+                 "Файлы этой модели исчезнут с диска." + warning.replace("\n\nОсторожно: ", " Осторожно: "),
+                 on_yes=lambda: self.drop_model(key))
+
+    def drop_model(self, key):
         if self.server.model and self.server.model.startswith(str(self.models.place(key))):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
@@ -2565,11 +2569,16 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
         absent = words.missing(self.models, pick["language"])
-        if absent and QMessageBox.question(
-                self.window(), "LOVI AI",
-                "Чтобы расшифровать запись, нужно один раз скачать модели распознавания речи: "
-                f"{' и '.join(words.SIZES[key] for key in absent)}. Скачать?") != QMessageBox.Yes:
+        if absent:
+            sure.Ask(self.window(), "Нужны модели речи",
+                     "Чтобы расшифровать запись, один раз скачаем модели распознавания: "
+                     f"{' и '.join(words.SIZES[key] for key in absent)}.",
+                     yes="Скачать", no="Отмена", on_yes=lambda: self.words_go(question, pick, path, absent),
+                     danger=False)
             return
+        self.words_go(question, pick, path, absent)
+
+    def words_go(self, question, pick, path, absent):
         model = self.models.path(self.model) if self.model else None
         if not self.chat["messages"]:
             self.clean(self.feed)
