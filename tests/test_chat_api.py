@@ -140,6 +140,17 @@ class Work(unittest.TestCase):
             self.assertEqual(sorted(os.path.splitext(p)[1] for p in made), [".pdf", ".png", ".svg"])
             self.assertEqual(set(self.ctx["qr"]), {"png", "svg", "pdf", "good"})
 
+    def test_qr_logo(self):
+        from PySide6.QtGui import QColor, QImage
+        logo = os.path.join(self.tmp.name, "logo.png")
+        picture = QImage(100, 100, QImage.Format_ARGB32)
+        picture.fill(QColor("#ff0000"))
+        picture.save(logo)
+        self.ctx["images"] = [logo]
+        made = self.run_skill("make_qr", [], text="https://lovi.voob.kz", logo=True)
+        code = QImage(next(p for p in made if p.endswith(".png")))
+        self.assertEqual(code.pixelColor(code.width() // 2, code.height() // 2).name(), "#ff0000")
+
     def test_dupes(self):
         from lovi.llm import resultparts
         for name in ("a.bin", "b.bin", "c.bin"):

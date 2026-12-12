@@ -422,6 +422,8 @@ def make_qr(files, args, say, cancelled, ctx):
         raise toolwork.Failed("не вижу, что положить в QR-код")
     style = args.get("style")
     look = {key: args[key] for key in qrwords.OPTION if args.get(key)}
+    if look.get("logo") is True and ctx.get("images"):
+        look["logo"] = ctx["images"][0]   # приложенная картинка встаёт в центр
     if look.get("logo") is True:
         raise toolwork.Failed("для логотипа приложи картинку к просьбе")
     made = []
