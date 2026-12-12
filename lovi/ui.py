@@ -61,6 +61,7 @@ from .intro import Intro
 from .orbit import Orbit
 from .outro import Outro
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
+from .drafts import Drafts
 from .taskdock import TaskDock
 from . import switcher
 from .llm import swarm
@@ -461,7 +462,7 @@ class Window(QWidget):
         self.tools.moved.connect(self.mark_island)
         self.tools.moved.connect(self.sync_page)
         self.theme_drop, self.drop_from = None, None
-        self.taskdock = TaskDock(self)
+        self.taskdock = TaskDock(self, store=Drafts())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
         self.caption = Caption(self)
@@ -2696,6 +2697,8 @@ class Window(QWidget):
         self.input.setFocus()
 
     def escape(self):
+        if self.taskdock.opened:
+            return self.taskdock.close_panel()
         if self.after.escape():
             return
         if not self.radar.isHidden():
@@ -4687,6 +4690,7 @@ def run():
 
     app.on_file = opened
     def leaving():
+        window.taskdock.look_drafts()
         for view in window.viewers.values():
             view.shutdown()
         if window.torrents:

@@ -1,4 +1,4 @@
-"""Островок задач: появление, «Готово», отмена, задачи открытого экрана не показываются."""
+"""Задачи в шапке: появление, «Готово», отмена, задачи открытого экрана не показываются."""
 import os
 import unittest
 
@@ -41,7 +41,7 @@ class Dock(unittest.TestCase):
         self.live = [self.job()]
         self.dock.poll(100.0)
         self.dock.poll(101.0)
-        self.assertTrue(self.dock.isVisibleTo(self.host))
+        self.assertTrue(self.dock.button.isVisibleTo(self.host))
         self.assertIn("в фоне", self.dock.toast)
         self.live = []
         self.dock.poll(105.0)
@@ -71,10 +71,9 @@ class Dock(unittest.TestCase):
         self.dock.poll(now)
         self.dock.poll()
         self.host.show()
-        QTest.mouseClick(self.dock, Qt.LeftButton, pos=self.dock.body().center().toPoint())
+        self.dock.toggle()
         self.assertTrue(self.dock.opened)
-        self.dock.grow = 1.0
-        self.dock.place()
+        self.dock.frames.stop()
         self.dock.grab()
         cross = next(box for box, action, _ in self.dock.hits if action == "stop")
         self.live = []

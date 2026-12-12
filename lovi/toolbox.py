@@ -11,7 +11,7 @@ from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPaint
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from .rail import HomeBack
+from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice
 from .blade import Blade
@@ -1142,9 +1142,8 @@ class Cutout(Studio):
         self.zone = Drop(self.key, self.empty, self)
         self.zone.clicked.connect(lambda _=False: self.browse())
         self.another.hide()
-        self.nav_btn = button("Разделы", "soft", self.sections)   # общая шапка эталона
-        self.nav_btn.setParent(self)
-        self.nav_icon()
+        self.nav_btn = NoNav(self)
+        self.nav_btn.hide()
         add = IconButton("plus", "Другие фото", 32)
         add.clicked.connect(lambda _=False: self.clear())
         self.another = capsule(self, add)
@@ -1511,14 +1510,6 @@ class Cutout(Studio):
     def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Фото»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
 
-    def sections(self):
-        from . import studio
-        studio.FullPage.sections(self)
-
-    def nav_icon(self):
-        from . import studio
-        studio.FullPage.nav_icon(self)
-
     def arrange(self):
         super().arrange()
         if not hasattr(self, "obj"):
@@ -1526,7 +1517,6 @@ class Cutout(Studio):
         w = self.width()
         from .voiceparts import place_header
         self.new_head = True
-        self.nav_btn.show()
         place_header(self, TOP, SIDE)
         self.another.move(self.nav_btn.x() - self.another.width() - 4, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()

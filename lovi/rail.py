@@ -1,6 +1,7 @@
 """Кнопка настроек в шапке окна."""
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QPushButton
 
 from .livebutton import LiveButton
 from .widgets import T
@@ -75,3 +76,17 @@ class HomeBack(BackButton):
         p.drawEllipse(self.rect())
         p.end()
         super().paintEvent(event)
+
+
+class NoNav(QPushButton):
+    """Бывшая кнопка «Разделы»: по разделам ходят переключатель и «←». Места не занимает,
+    но остаётся точкой у правого края, от которой страницы отсчитывают свои кнопки."""
+
+    def setVisible(self, _):
+        super().setVisible(False)
+
+    def adjustSize(self):
+        pass
+
+    def setGeometry(self, x, y, w, h):
+        super().setGeometry(x + w, y, 0, 0)
