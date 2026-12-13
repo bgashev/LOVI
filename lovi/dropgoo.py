@@ -1,28 +1,25 @@
-"""«Жидкий край» LOVI Drop: стеклянная капля у края экрана, которая тянется к файлу.
+"""«Свет края» LOVI Drop: тонкая полоска света на краю экрана, которая ведёт файл к точке.
 
-Пока файл тащат к точке LOVI Drop, у края выступает капля и чуть дышит. Чем ближе файл,
-тем она больше, а потом вытягивает к нему жидкий язык и «хватает» его. Когда файл влетел
-в точку, капля набухает и уходит под раскрывшуюся карточку.
+Пока файл тащат, у края горит тонкая линия акцента напротив файла, с мягким свечением.
+Чем ближе файл, тем она длиннее и ярче. Когда файл подходит к точке, линия сжимается и
+съезжает к ней, а у точки «дышит» кольцо с точкой: сюда бросать. Когда файл влетел,
+кольцо расходится и гаснет, а карточка раскрывается кругом из той же точки.
 
-Окно капли прозрачно для мыши и перетаскивания: файл бросают в карточку под ней, а сама
-капля только рисует. Своих больших кругов на весь экран тут нет: всё держится у края.
-
-Капля стеклянная, как подложки «Линзы»: полупрозрачное тело с оттенком акцента, блик по
-диагонали, матовое зерно, светлая кромка и мягкое свечение акцента вокруг."""
+Окно света прозрачно для мыши и перетаскивания: файл бросают в карточку под ним, а свет
+только рисует. Окно — узкая полоса вдоль края, на весь этот край."""
 import math
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import (QBrush, QColor, QCursor, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-from .llm.lens import dark, frost
 from .widgets import T
 
-REACH = 300   # окно капли: столько от точки во все стороны (в пределах экрана)
-WAKE = 320    # с какого расстояния до точки капля начинает расти
-GRAB = (260, 90)  # язык начинает тянуться и дотягивается до файла
+DEPTH = 150   # толщина полосы окна от края внутрь экрана
+WAKE = 320    # с какого расстояния до точки файл «пойман» точкой
+GRAB = (260, 90)  # линия начинает съезжать к точке и доезжает до неё
+RING = 20     # радиус кольца у точки
 
 
 def clamp(value, low=0.0, high=1.0):
@@ -36,39 +33,8 @@ def spring(t):
     return 1 + (c1 + 1) * (t - 1) ** 3 + c1 * (t - 1) ** 2
 
 
-def bridge(c1, r1, c2, r2, spread=.5, handle=2.4):
-    """Перемычка-«метабол» между двумя кругами: так капли сливаются и тянутся, как жидкость.
-    None — круги далеко друг от друга или один внутри другого."""
-    d = math.hypot(c2.x() - c1.x(), c2.y() - c1.y())
-    if r1 <= 0 or r2 <= 0 or d > r1 + 2.5 * r2 or d <= abs(r1 - r2):
-        return None
-    if d < r1 + r2:
-        u1 = math.acos(clamp((r1 * r1 + d * d - r2 * r2) / (2 * r1 * d), -1, 1))
-        u2 = math.acos(clamp((r2 * r2 + d * d - r1 * r1) / (2 * r2 * d), -1, 1))
-    else:
-        u1 = u2 = 0.0
-    angle = math.atan2(c2.y() - c1.y(), c2.x() - c1.x())
-    widest = math.acos(clamp((r1 - r2) / d, -1, 1))
-    a1 = angle + u1 + (widest - u1) * spread
-    a2 = angle - u1 - (widest - u1) * spread
-    a3 = angle + math.pi - u2 - (math.pi - u2 - widest) * spread
-    a4 = angle - math.pi + u2 + (math.pi - u2 - widest) * spread
-
-    def at(centre, a, r):
-        return QPointF(centre.x() + r * math.cos(a), centre.y() + r * math.sin(a))
-
-    p1, p2, p3, p4 = at(c1, a1, r1), at(c1, a2, r1), at(c2, a3, r2), at(c2, a4, r2)
-    total = r1 + r2
-    gap = math.hypot(p3.x() - p1.x(), p3.y() - p1.y())
-    k = min(spread * handle, gap / total) * min(1.0, d * 2 / total)
-    h1, h2 = at(p1, a1 - math.pi / 2, r1 * k), at(p2, a2 + math.pi / 2, r1 * k)
-    h3, h4 = at(p3, a3 + math.pi / 2, r2 * k), at(p4, a4 - math.pi / 2, r2 * k)
-    path = QPainterPath(p1)
-    path.cubicTo(h1, h3, p3)
-    path.lineTo(p4)
-    path.cubicTo(h4, h2, p2)
-    path.closeSubpath()
-    return path
+def ease(t):
+    return 1 - (1 - clamp(t)) ** 3
 
 
 class Goo(QWidget):
@@ -81,11 +47,13 @@ class Goo(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.live = False
-        self.main = self.reach = self.tip_r = 0.0
-        self.swallowed = 0.0       # когда файл влетел: капля набухает и уходит под карточку
+        self.near = self.pull = 0.0
+        self.swallowed = 0.0       # когда файл влетел: кольцо расходится, свет гаснет
         self.point = QPoint()      # точка LOVI Drop на краю, в координатах экрана
         self.inward = QPointF(-1, 0)
-        self.tip = QPointF()
+        self.along = 0.0           # где вдоль края сейчас середина линии
+        self.span = 1.0            # длина этого края
+        self.wide = 1.0            # ширина экрана поперёк края
         self.last = time.monotonic()
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
@@ -95,30 +63,53 @@ class Goo(QWidget):
     def start(self, area, point):
         """Началось перетаскивание у точки на краю этого экрана."""
         self.point = QPoint(point)
-        middle = QPointF(area.center()) - QPointF(point)
-        length = math.hypot(middle.x(), middle.y()) or 1.0
-        self.inward = QPointF(middle.x() / length, middle.y() / length)
-        self.setGeometry(QRect(point.x() - REACH, point.y() - REACH, 2 * REACH, 2 * REACH) & area)
+        x, y = point.x(), point.y()
+        sides = {"r": area.right() - x, "l": x - area.left(), "b": area.bottom() - y, "t": y - area.top()}
+        side = min(sides, key=sides.get)
+        if side in "rl":
+            self.inward = QPointF(-1 if side == "r" else 1, 0)
+            left = area.right() - DEPTH + 1 if side == "r" else area.left()
+            self.setGeometry(QRect(left, area.top(), DEPTH, area.height()))
+            self.span, self.wide = area.height(), area.width()
+        else:
+            self.inward = QPointF(0, -1 if side == "b" else 1)
+            top = area.bottom() - DEPTH + 1 if side == "b" else area.top()
+            self.setGeometry(QRect(area.left(), top, area.width(), DEPTH))
+            self.span, self.wide = area.width(), area.height()
         self.live, self.swallowed = True, 0.0
-        self.main = self.reach = self.tip_r = 0.0
-        self.tip = QPointF()
+        self.near = self.pull = 0.0
+        self.along = self.coord(QCursor.pos())
         self.last = time.monotonic()
         self.show()
         self.timer.start(16)
 
     def swallow(self):
-        """Файл влетел в точку: карточка раскрывается из капли."""
+        """Файл влетел в точку: карточка раскрывается из неё."""
         if self.live and not self.swallowed:
             self.swallowed = time.monotonic()
 
     def retract(self):
-        """Отпустили мимо или карточку закрыли: капля втягивается в край."""
+        """Отпустили мимо или карточку закрыли: свет гаснет."""
         self.live = False
 
-    # --- кадр ---
-    def local(self, point):
-        return QPointF(point) - QPointF(self.pos())
+    # --- геометрия ---
+    def vertical(self):
+        return self.inward.y() == 0
 
+    def coord(self, point):
+        """Положение точки экрана вдоль края, в координатах окна."""
+        local = QPointF(point) - QPointF(self.pos())
+        return local.y() if self.vertical() else local.x()
+
+    def on_edge(self, along, inset=1.5):
+        """Точка окна на самом краю экрана (чуть внутрь), на этой отметке вдоль края."""
+        if self.vertical():
+            x = self.width() - inset if self.inward.x() < 0 else inset
+            return QPointF(x, along)
+        y = self.height() - inset if self.inward.y() < 0 else inset
+        return QPointF(along, y)
+
+    # --- кадр ---
     def step(self):
         now = time.monotonic()
         dt, self.last = min(.05, now - self.last), now
@@ -126,116 +117,72 @@ class Goo(QWidget):
         cursor = QCursor.pos()
         gap = cursor - self.point
         distance = math.hypot(gap.x(), gap.y())
-        near = clamp(1 - distance / WAKE)
-        if self.swallowed:
-            age = now - self.swallowed
-            goal_main = 120.0 if age < .5 else 0.0    # набухла, потом ушла под карточку
-            goal_reach = 0.0
-        elif self.live:
-            goal_main = 26 + 44 * near ** 1.3 + 3 * math.sin(now * 3)
-            goal_reach = clamp((GRAB[0] - distance) / (GRAB[0] - GRAB[1]))
+        if self.live and not self.swallowed:
+            goal_near = clamp(1 - distance / (self.wide * .42))
+            goal_grab = clamp((GRAB[0] - distance) / (GRAB[0] - GRAB[1]))
         else:
-            goal_main = goal_reach = 0.0
-        self.main += (goal_main - self.main) * smooth * (.55 if self.swallowed else 1)
-        self.reach += (goal_reach - self.reach) * smooth * .8
-        centre = self.local(self.point)
-        towards = self.local(cursor) - centre
-        length = math.hypot(towards.x(), towards.y()) or 1.0
-        span = min(length, REACH - 34)
-        if self.reach > .9 and length < REACH - 30:
-            goal_tip = self.local(cursor)
-        else:
-            goal_tip = centre + towards / length * span * self.reach * .9
-        self.tip = goal_tip if self.tip.isNull() else self.tip + (goal_tip - self.tip) * .35
-        self.tip_r += ((10 + 12 * self.reach) * min(1.0, self.reach * 2) - self.tip_r) * .3
-        if not self.live and self.main < .6 and self.reach < .02:
+            goal_near = goal_grab = 0.0
+        speed = .4 if self.swallowed else 1.0
+        self.near += (goal_near - self.near) * smooth * speed
+        self.pull += (goal_grab - self.pull) * smooth * speed
+        mark, home = self.coord(cursor), self.coord(self.point)
+        goal = mark + (home - mark) * ease(self.pull)
+        self.along += (goal - self.along) * smooth
+        late = self.swallowed and now - self.swallowed > .6
+        if (not self.live or late) and self.near < .01 and self.pull < .01:
             self.timer.stop()
             self.hide()
             return
         self.update()
 
-    def shape(self, now):
-        """Капля у края, две капельки по пути и кончик у файла, слитые перемычками."""
-        centre = self.local(self.point) - self.inward * 8   # центр чуть за краем экрана
-        circles = [(centre, self.main)]
-        if self.reach > .02:
-            line = self.tip - centre
-            wobble = QPointF(-line.y(), line.x())
-            size = math.hypot(line.x(), line.y()) or 1.0
-            wobble = wobble / size
-            for share, part in ((.38, .5), (.7, .33)):
-                bend = wobble * math.sin(now * 6 + share * 9) * 2.5 * self.reach
-                radius = max(self.main * part, 9) * min(1.0, self.reach * 1.6)
-                circles.append((centre + line * share + bend, radius))
-            circles.append((self.tip, self.tip_r))
-        path = QPainterPath()
-        path.setFillRule(Qt.WindingFill)
-        for point, radius in circles:
-            if radius > .5:
-                blob = QPainterPath()
-                blob.addEllipse(point, radius, radius)
-                path = path.united(blob)
-        for (c1, r1), (c2, r2) in zip(circles, circles[1:]):
-            link = bridge(c1, r1, c2, r2)
-            if link is not None:
-                path = path.united(link)
-        return path, centre
-
     def paintEvent(self, _):
-        if self.main < .6 and self.reach < .02:
-            return
         now = time.monotonic()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        path, centre = self.shape(now)
-        self.paint_glass(p, path, centre)
-        if self.main > 24 and not self.swallowed:   # стрелка «сюда» внутри капли
-            mid = centre + self.inward * (self.main * .5 + 4) + QPointF(0, 2 * math.sin(now * 5))
-            p.setPen(QPen(QColor(T["on"]), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.setOpacity(clamp((self.main - 24) / 10))
-            for a, b in (((0, -8), (0, 7)), ((-6, 1), (0, 7)), ((6, 1), (0, 7))):
-                p.drawLine(mid + QPointF(*a), mid + QPointF(*b))
+        accent = QColor(T["ac"])
 
-    def paint_glass(self, p, path, centre):
-        night, accent = dark(), QColor(T["ac"])
-        box = path.boundingRect()
-
-        def tint(alpha, colour=accent):
-            c = QColor(colour)
-            c.setAlphaF(alpha)
+        def tint(alpha):
+            c = QColor(accent)
+            c.setAlphaF(clamp(alpha))
             return c
 
-        p.setBrush(Qt.NoBrush)
-        for width, alpha in ((22, .06), (12, .1), (5, .16)):   # свечение акцента вокруг
-            p.setPen(QPen(tint(alpha), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPath(path)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 30))
-        p.drawPath(path.translated(0, 3))   # тень, чтобы стекло не висело в воздухе
-        body = QLinearGradient(box.topLeft(), box.bottomRight())   # тело: акцент сквозь стекло
-        body.setColorAt(0, tint(.5, accent.lighter(125)))
-        body.setColorAt(1, tint(.78))
-        p.setBrush(body)
-        p.drawPath(path)
-        glow = QRadialGradient(centre + self.inward * self.main * .25, max(30.0, self.main * 1.2))
-        glow.setColorAt(0, tint(.45, accent.lighter(140)))   # свет изнутри у края
-        glow.setColorAt(1, tint(0))
-        p.setBrush(glow)
-        p.drawPath(path)
-        shine = QLinearGradient(box.topLeft(), QPointF(box.left() + box.width() * .6,
-                                                       box.top() + box.height() * .9))
-        shine.setColorAt(0, QColor(255, 255, 255, 60 if night else 110))   # блик по диагонали
-        shine.setColorAt(.45, QColor(255, 255, 255, 0))
-        p.setBrush(shine)
-        p.drawPath(path)
-        p.setBrush(QBrush(frost(night)))   # матовое зерно
-        p.drawPath(path)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 90 if night else 190), 1.2))   # светлая кромка
-        p.drawPath(path)
-        if self.main > 20:   # маленький блик сверху капли, как на выпуклом стекле
-            mid = centre + self.inward * self.main * .5 + QPointF(0, -self.main * .5)
-            spot = QRectF(mid.x() - self.main * .25, mid.y() - self.main * .1, self.main * .5, self.main * .2)
+        near, pull = self.near, self.pull
+        if near > .01:
+            length = (70 + self.span * .5 * near) * (1 - .55 * pull)
+            mid = self.on_edge(self.along, 0)
+            deep, long = 60 + 60 * near, length * .5 + 40
+            glow = QRadialGradient(QPointF(), deep)   # мягкое свечение у края, вытянутое вдоль
+            glow.setColorAt(0, tint(.28 * near))
+            glow.setColorAt(1, tint(0))
+            p.save()
+            p.translate(mid)
+            p.scale(1, long / deep) if self.vertical() else p.scale(long / deep, 1)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 55 if night else 90))
-            p.drawEllipse(spot)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(), deep, deep)
+            p.restore()
+            a, b = self.on_edge(self.along - length / 2), self.on_edge(self.along + length / 2)
+            line = QLinearGradient(a, b)   # сама линия: гаснет к концам
+            line.setColorAt(0, tint(0))
+            line.setColorAt(.5, tint(.35 + .65 * near))
+            line.setColorAt(1, tint(0))
+            p.setPen(QPen(line, 3, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(a, b)
+        dot = self.on_edge(self.coord(self.point), 30)
+        if self.swallowed:   # файл влетел: кольцо расходится и гаснет
+            k = ease((now - self.swallowed) / .52)
+            if k < 1:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(tint(.6 * (1 - k)), 2))
+                radius = RING + 110 * k
+                p.drawEllipse(dot, radius, radius)
+        elif pull > .01:   # у точки дышит кольцо: сюда бросать
+            breath = 1 + .08 * math.sin(now * 4)
+            radius = RING * breath * (.6 + .4 * spring(pull))
+            p.setOpacity(clamp(pull * 1.4))
+            p.setBrush(tint(.12))
+            p.setPen(QPen(tint(.85), 1.6))
+            p.drawEllipse(dot, radius, radius)
+            p.setPen(Qt.NoPen)
+            p.setBrush(accent)
+            p.drawEllipse(dot, 3.5, 3.5)

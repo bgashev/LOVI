@@ -98,3 +98,31 @@ class StaleWork(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EdgeLight(unittest.TestCase):
+    """LOVI Drop «Свет края»: линия у края идёт за файлом и съезжает к точке, кольцо у точки."""
+
+    def test_follows_and_grabs(self):
+        from unittest import mock
+        from PySide6.QtCore import QPoint, QRect
+        from lovi import dropgoo
+        light = dropgoo.Goo()
+        area, point = QRect(0, 0, 1440, 900), QPoint(1439, 450)
+        with mock.patch.object(dropgoo.QCursor, "pos", return_value=QPoint(900, 200)):
+            light.start(area, point)
+            for _ in range(60):
+                light.last -= .016
+                light.step()
+        self.assertEqual(light.geometry(), QRect(1440 - dropgoo.DEPTH, 0, dropgoo.DEPTH, 900))
+        self.assertLess(light.pull, .05)
+        self.assertAlmostEqual(light.along, 200, delta=5)
+        with mock.patch.object(dropgoo.QCursor, "pos", return_value=QPoint(1330, 460)):
+            for _ in range(80):
+                light.last -= .016
+                light.step()
+        self.assertGreater(light.pull, .5)
+        self.assertGreater(light.along, 430)
+        self.assertFalse(light.grab().isNull())
+        light.swallow()
+        light.hide()
