@@ -1,0 +1,100 @@
+"""Пакет B: память чата, повтор при переполнении, обрыв старого ответа, итог старой работы."""
+import json
+import os
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from lovi.llm import engine  # noqa: E402
+from lovi.toolwork import Failed  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
+DONE = [b'data: {"choices":[{"delta":{"content":"ok"}}]}\n', b"data: [DONE]\n"]
+
+
+class Memory(unittest.TestCase):
+    def test_short_chat_with_big_prompt_fits(self):
+        """Длинные подсказки и пара реплик с расшифровкой видео больше не «не помещаются»."""
+        system = {"role": "system", "content": "правила " * 1000}
+        video = {"role": "user", "content": "расшифровка видео " * 900}
+        chat = [system, video, {"role": "assistant", "content": "понял"},
+                {"role": "user", "content": "кратко?"}]
+        got = engine.fit(chat, 16384 - engine.ANSWER)
+        self.assertEqual(len(got), 4)
+        tiny = engine.fit(chat, 3000)
+        self.assertEqual([m["role"] for m in tiny], ["system", "user"])
+        self.assertEqual(tiny[-1]["content"], "кратко?")
+
+    def test_huge_last_message_is_cut_in_the_middle(self):
+        chat = [{"role": "user", "content": "начало " + "слово " * 20000 + " конец"}]
+        got = engine.fit(chat, 2000)[0]["content"]
+        self.assertTrue(got.startswith("начало") and got.endswith("конец"))
+        self.assertLess(engine.tokens(got), 2300)
+
+    def test_pictures_count(self):
+        part = [{"type": "text", "text": "что тут"}, {"type": "image_url", "image_url": {}}]
+        self.assertGreater(engine.weight(part), engine.IMAGE)
+
+
+class Requests(unittest.TestCase):
+    def test_overflow_is_retried_smaller(self):
+        server, sizes = engine.Server(), []
+        error = json.dumps({"error": {"type": "exceed_context_size_error", "message": "x",
+                                      "n_prompt_tokens": 20000, "n_ctx": 16384}})
+
+        def post(body):
+            sizes.append(sum(engine.weight(m["content"]) for m in body["messages"]))
+            return (400, [], error) if len(sizes) == 1 else (200, DONE, "")
+
+        chat = [{"role": "user", "content": "старое " * 3000},
+                {"role": "assistant", "content": "да"}, {"role": "user", "content": "ещё"}]
+        with mock.patch.object(engine.Server, "_post", side_effect=post):
+            text, _ = server.chat(chat, False, lambda *_: None, lambda: False)
+        self.assertEqual(text, "ok")
+        self.assertLess(sizes[1], sizes[0])
+
+    def test_other_errors_are_said_plainly(self):
+        with mock.patch.object(engine.Server, "_post", return_value=(500, [], '{"error":{"message":"boom"}}')):
+            with self.assertRaises(Failed) as caught:
+                engine.Server().chat([{"role": "user", "content": "а"}], False,
+                                     lambda *_: None, lambda: False)
+        self.assertIn("boom", str(caught.exception))
+
+    def test_new_request_cuts_the_old_one(self):
+        server = engine.Server()
+        old = mock.Mock()
+        server.wire = old
+        server.abort()
+        old.close.assert_called()
+        self.assertIsNone(server.wire)
+
+
+class StaleWork(unittest.TestCase):
+    def test_old_job_does_not_finish_the_new_one(self):
+        from lovi.toolbox import Work
+        work, got = Work(), []
+        work.finished.connect(lambda result, error, stopped: got.append(result))
+        gate = threading.Event()
+        work.start(lambda progress, cancelled: (gate.wait(2), "старый")[1])
+        work.start(lambda progress, cancelled: "новый")
+        gate.set()
+        end = time.monotonic() + 3
+        while time.monotonic() < end and len(got) < 1:
+            APP.processEvents()
+            time.sleep(.02)
+        time.sleep(.2)
+        APP.processEvents()
+        self.assertEqual(got, ["новый"])
+
+
+if __name__ == "__main__":
+    unittest.main()

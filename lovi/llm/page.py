@@ -1502,6 +1502,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.loading and not self.models.path(self.loading) and (media.kind_of(self.loading) or "text") == "text":
             name = f"Скачиваю · {int(self.work.share * 100)}%"
         self.chip.set(name)
+        recap.set_room(getattr(self.server, "ctx", engine.CONTEXT * 2))
         self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
@@ -2485,6 +2486,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                                  question.replace(link, "").strip() or "Перескажи.")
                 if cancelled():
                     raise Cancelled()
+            recap.set_room(getattr(server, "ctx", engine.CONTEXT * 2))
             upto = recap.cut(chat)
             if upto:
                 progress(.9, "Сжимаю начало разговора в конспект")

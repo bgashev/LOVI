@@ -1,5 +1,6 @@
 """Движок: llama-server из проекта llama.cpp, только на 127.0.0.1 и с разовым ключом."""
 import atexit
+import http.client
 import json
 import os
 import secrets
@@ -16,7 +17,10 @@ from pathlib import Path
 
 from ..toolwork import Cancelled, Failed
 
-CONTEXT = 8192
+CONTEXT = 8192        # память модели, если не знаем размера модели и компьютера
+ANSWER = 3072         # столько токенов держим свободными под ответ
+IMAGE = 700           # картинка в запросе стоит примерно столько токенов
+OVERFLOW = "текст не помещается в память модели: укороти или начни новый разговор"
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # мимо прокси
 
 
@@ -34,6 +38,76 @@ def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+def tokens(text):
+    """Оценка токенов без модели: кириллица дороже латиницы и знаков."""
+    text = text or ""
+    cyr = sum(1 for ch in text if "\u0400" <= ch <= "\u04ff")
+    return int(cyr / 2.3 + (len(text) - cyr) / 3.4) + 4
+
+
+def weight(content):
+    """Сколько токенов займёт содержимое реплики: текст или список частей с картинками."""
+    if isinstance(content, str):
+        return tokens(content)
+    total = 4
+    for part in content or []:
+        if isinstance(part, dict) and part.get("type") == "text":
+            total += tokens(part.get("text", ""))
+        else:
+            total += IMAGE
+    return total
+
+
+def shorten(content, room):
+    """Слишком длинную реплику режем посередине: начало и конец важнее."""
+    if not isinstance(content, str):
+        texts = [p for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        return shorten(" ".join(p.get("text", "") for p in texts), room)
+    have = tokens(content)
+    if have <= room:
+        return content
+    keep = max(200, int(len(content) * room / have) - 40)
+    return content[:keep * 2 // 3] + "\n…(середина пропущена: не поместилась в память)…\n" + content[-keep // 3:]
+
+
+def fit(messages, budget):
+    """Переписка в бюджет токенов: старые реплики отпадают первыми, последний вопрос
+    остаётся всегда (если он один огромный — сокращается посередине)."""
+    system = [m for m in messages if m["role"] == "system"]
+    rest = [m for m in messages if m["role"] != "system"]
+    size = sum(weight(m["content"]) for m in system)
+    kept = []
+    for message in reversed(rest):
+        cost = weight(message["content"])
+        if kept and size + cost > budget:
+            break
+        kept.append(message)
+        size += cost
+    kept.reverse()
+    while len(kept) > 1 and kept[0]["role"] != "user":
+        kept.pop(0)
+    if kept and size > budget:
+        room = max(300, budget - (size - weight(kept[-1]["content"])))
+        kept[-1] = {**kept[-1], "content": shorten(kept[-1]["content"], room)}
+    return system + kept
+
+
+def context_for(model):
+    """Сколько памяти разговора дать модели: чем больше свободной памяти, тем больше.
+    Подсказки и описания инструментов LOVI сами занимают тысяч десять токенов."""
+    try:
+        gb = os.path.getsize(model) / 1024 ** 3
+    except (OSError, TypeError):
+        return CONTEXT * 2
+    from .store import memory_gb
+    try:
+        ram = memory_gb()
+    except Exception:
+        ram = 0
+    spare = (ram or 16) - gb * 1.15 - 1.2
+    return 32768 if spare >= 8 else 24576 if spare >= 5 else 16384
 
 
 def trim(messages, limit=CONTEXT * 2):
@@ -63,6 +137,9 @@ class Server:
         self.log = None
         self.lock = threading.Lock()
         self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
+        self.ctx = CONTEXT * 2
+        self.wire = None  # соединение идущего ответа: его можно оборвать из другого потока
+        self.wire_lock = threading.Lock()
         atexit.register(self.stop)
 
     @property
@@ -128,9 +205,10 @@ class Server:
 
     def _try(self, binary, model, extra, progress, cancelled):
         self.port, self.key = free_port(), secrets.token_hex(24)
+        self.ctx = context_for(model)
         self.log = tempfile.TemporaryFile()
         command = [binary, "-m", model, "--host", "127.0.0.1", "--port", str(self.port),
-                   "-c", str(CONTEXT), "-np", "1", "--jinja", *extra]
+                   "-c", str(self.ctx), "-np", "1", "--jinja", *extra]
         flags = 0x08000000 if os.name == "nt" else 0  # без чёрного окна
         self.process = subprocess.Popen(
             command, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -174,58 +252,134 @@ class Server:
             self.log.close()
             self.log = None
 
+    def abort(self):
+        """Оборвать идущий ответ. Движок с одним местом иначе дочитывает старый запрос,
+        а новый стоит в очереди: сообщение ушло, а ответ не начинается."""
+        with self.wire_lock:
+            wire, self.wire = self.wire, None
+        if wire is not None:
+            try:
+                if wire.sock is not None:
+                    wire.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                wire.close()
+            except OSError:
+                pass
+
+    def _post(self, body):
+        """Запрос к движку: (код, строки ответа, текст ошибки). Соединение держим в self.wire."""
+        self.abort()
+        wire = http.client.HTTPConnection("127.0.0.1", self.port, timeout=600)
+        with self.wire_lock:
+            self.wire = wire
+        wire.request("POST", "/v1/chat/completions", json.dumps(body).encode("utf-8"),
+                     {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+        answer = wire.getresponse()
+        if answer.status != 200:
+            return answer.status, [], answer.read().decode("utf-8", "replace")
+        return 200, answer, ""
+
+    def _done(self, wire):
+        with self.wire_lock:
+            if self.wire is wire:
+                self.wire = None
+        try:
+            wire.close()
+        except (OSError, AttributeError):
+            pass
+
     def chat(self, messages, think, on_piece, cancelled, temperature=.7, tools=None):
         """Ответ по кусочкам: on_piece(рассуждение, текст). Возвращает (текст, токенов/с).
 
-        Вызовы инструментов, о которых попросила модель, остаются в self.calls."""
+        Переписка подгоняется под память модели по оценке токенов, вместе с подсказками и
+        описаниями инструментов. Если движок всё же скажет «не помещается», режем строже и
+        пробуем ещё раз, до двух раз. Вызовы инструментов остаются в self.calls."""
+        self.calls = []
+        extra = tokens(json.dumps(tools, ensure_ascii=False)) if tools else 0
+        budget = max(1024, self.ctx - ANSWER - extra)
+        for attempt in range(3):
+            sent = fit(messages, budget)
+            try:
+                return self._chat(sent, think, on_piece, cancelled, temperature, tools)
+            except Overflow as over:
+                if attempt == 2 or cancelled():
+                    raise Failed(OVERFLOW) from over
+                share = (over.room - ANSWER // 2) / over.asked if over.asked and over.room else .7
+                used = min(budget, sum(weight(m["content"]) for m in sent))
+                budget = max(600, int(used * min(.85, max(.3, share))))
+        raise Failed(OVERFLOW)
+
+    def _chat(self, messages, think, on_piece, cancelled, temperature, tools):
         self.calls, wanted = [], {}
-        body = {"messages": trim(messages, CONTEXT if tools else CONTEXT * 2), "stream": True, "temperature": temperature,
+        body = {"messages": messages, "stream": True, "temperature": temperature,
                 "max_tokens": 4096, "chat_template_kwargs": {"enable_thinking": bool(think)}}
         if tools:
             body["tools"] = tools
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/v1/chat/completions",
-            json.dumps(body).encode("utf-8"),
-            {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
         text, count, began = [], 0, None
+        done = threading.Event()
+
+        def guard():   # «Стоп» обрывает соединение сразу, даже пока модель читает вопрос
+            while not done.wait(.2):
+                if cancelled():
+                    self.abort()
+                    return
+
+        threading.Thread(target=guard, daemon=True).start()
+        wire = None
         try:
-            with LOCAL.open(request, timeout=600) as answer:
-                for raw in answer:
-                    if cancelled():
-                        break  # закрытое соединение останавливает и сам движок
-                    line = raw.decode("utf-8", "replace").strip()
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    packet = json.loads(data)
-                    if packet.get("error"):
-                        raise Failed(str(packet["error"].get("message", "ошибка движка")))
-                    choices = packet.get("choices") or []
-                    delta = choices[0].get("delta", {}) if choices else {}
-                    for call in delta.get("tool_calls") or []:  # приходит по кусочкам
-                        one = wanted.setdefault(call.get("index", 0), ["", ""])
-                        part = call.get("function") or {}
-                        one[0] += part.get("name") or ""
-                        one[1] += part.get("arguments") or ""
-                    thought = delta.get("reasoning_content") or ""
-                    piece = delta.get("content") or ""
-                    if thought or piece:
-                        began = began or time.monotonic()
-                        count += 1
-                        text.append(piece)
-                        on_piece(thought, piece)
-        except urllib.error.HTTPError as error:
-            try:
-                message = json.load(error)["error"]["message"]
-            except (ValueError, KeyError, OSError):
-                message = f"код {error.code}"
-            if "context" in str(message).lower():
-                message = "текст не помещается в память модели: укороти или начни новый разговор"
-            raise Failed(str(message)) from error
-        except (OSError, ValueError) as error:
-            raise Failed("движок остановился. Попробуй ещё раз или возьми модель поменьше") from error
+            status, answer, problem = self._post(body)
+            wire = self.wire
+            if status != 200:
+                raise_problem(status, problem)
+            for raw in answer:
+                if cancelled():
+                    break  # закрытое соединение останавливает и сам движок
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                packet = json.loads(data)
+                if packet.get("error"):
+                    raise_problem(400, json.dumps(packet))
+                choices = packet.get("choices") or []
+                delta = choices[0].get("delta", {}) if choices else {}
+                for call in delta.get("tool_calls") or []:  # приходит по кусочкам
+                    one = wanted.setdefault(call.get("index", 0), ["", ""])
+                    part = call.get("function") or {}
+                    one[0] += part.get("name") or ""
+                    one[1] += part.get("arguments") or ""
+                thought = delta.get("reasoning_content") or ""
+                piece = delta.get("content") or ""
+                if thought or piece or delta.get("tool_calls"):
+                    if began is None and wire is not None and wire.sock is not None:
+                        wire.sock.settimeout(120)   # пошли слова: дальше долгая тишина — сбой
+                    began = began or time.monotonic()
+                if thought or piece:
+                    count += 1
+                    text.append(piece)
+                    on_piece(thought, piece)
+        except (Overflow, Failed):
+            raise
+        except socket.timeout as error:
+            if cancelled():
+                raise Cancelled() from error
+            raise Failed("модель надолго замолчала, я остановил ответ. Спроси ещё раз") from error
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            if cancelled():
+                raise Cancelled() from error
+            if not self.alive:
+                reason = self.tail()
+                raise Failed("движок остановился" + (f": {reason}" if reason else
+                             ". Возможно, не хватило памяти: возьми модель поменьше")) from error
+            raise Failed("связь с моделью оборвалась. Спроси ещё раз") from error
+        finally:
+            done.set()
+            if wire is not None:
+                self._done(wire)
         for _, (name, raw) in sorted(wanted.items()):
             try:
                 args = json.loads(raw or "{}")
@@ -234,3 +388,24 @@ class Server:
             self.calls.append((name, args if isinstance(args, dict) else {}))
         spent = time.monotonic() - began if began else 0
         return "".join(text), (count / spent if spent > .5 else 0)
+
+
+class Overflow(Exception):
+    """Движок сказал, что запрос не влез в память: сколько просили и сколько есть."""
+
+    def __init__(self, asked=0, room=0):
+        super().__init__("overflow")
+        self.asked, self.room = asked, room
+
+
+def raise_problem(status, problem):
+    """Разобрать ошибку движка: переполнение памяти — отдельно, чтобы ужать и повторить."""
+    try:
+        error = json.loads(problem).get("error") or {}
+    except (ValueError, AttributeError):
+        error = {}
+    message = str(error.get("message") or problem or f"код {status}")
+    kind = str(error.get("type", ""))
+    if "exceed" in kind or "context" in message.lower():
+        raise Overflow(int(error.get("n_prompt_tokens") or 0), int(error.get("n_ctx") or 0))
+    raise Failed(message[:300])

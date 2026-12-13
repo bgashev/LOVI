@@ -199,16 +199,25 @@ class Work(QObject):
         self.running = False
         self.outcome = "stopped" if stopped else "error" if error else "done"
 
+    gen = 0   # номер работы: итог старой, уже заменённой работы не трогает новую
+
     def start(self, job):
+        self.stop.set()   # прежняя работа, если ещё идёт, останавливается
         self.stop = threading.Event()
         self.running, self.share = True, 0.0
         self.caption, self.outcome = "", ""
         stop = self.stop
+        self.gen += 1
+        me = self.gen
+
+        def tell(share, caption=""):
+            if me == self.gen:
+                self.progress.emit(share, caption)
 
         def work():
             result, error, stopped = None, "", False
             try:
-                result = job(self.progress.emit, stop.is_set)
+                result = job(tell, stop.is_set)
             except toolwork.Cancelled:
                 stopped = True
             except toolwork.Failed as problem:
@@ -217,7 +226,8 @@ class Work(QObject):
                 error = "не хватило памяти"
             except Exception as problem:
                 error = pdfmaker.reason(problem)
-            self.finished.emit(result, error, stopped)
+            if me == self.gen:   # иначе это ответ на прежний, уже заменённый запрос
+                self.finished.emit(result, error, stopped)
 
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()

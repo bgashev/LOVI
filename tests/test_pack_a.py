@@ -133,7 +133,8 @@ class DropDoubleClick(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "photo.jpg")
             Path(path).write_bytes(b"x")
-            page = BridgePage(QWidget())
+            holder = QWidget()
+            page = BridgePage(holder)
             page.resize(900, 600)
             item = {"id": 1, "name": "photo.jpg", "path": path, "done": True, "failed": False,
                     "active": False}
