@@ -858,6 +858,7 @@ class LlmPage(FullPage):
         self.server = engine.Server()
         self.ram = store.memory_gb()
         self.loading = ""
+        self.queue = []             # модели, которые скачаем следом, одну за другой
         self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
         self.hinted = set()         # про эти просьбы уже советовали
         self.problem = ""
@@ -1463,7 +1464,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             news = "Вышла новая сборка: старая работает, пока не обновишь."
         else:
             mark = ""
-        return dict(have=have, busy=busy, mark=mark, news=news.strip(),
+        return dict(have=have, busy=busy, mark=mark, news=news.strip(), queued=key in self.queue,
                     partial=0 if own else self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=(self.ocr == key) if media.is_ocr(key)
@@ -1548,6 +1549,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def act(self, key):
         if self.loading == key:
             return self.work.cancel()
+        if key in self.queue:   # повторное нажатие убирает модель из очереди
+            self.queue.remove(key)
+            self.panel.build()
+            return
         mark = self.state(key)["mark"]
         if self.models.path(key) and not (mark == shelf.UPDATE and self.peeking_update(key)):
             self.choose(key)
@@ -1555,8 +1560,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.input.setFocus()
         if mark == shelf.GONE:
             return self.box.say("Этой модели на сервере больше нет")
-        if self.work.running:
-            return self.box.say("Сначала дождись конца другой загрузки")
+        if self.work.running and not self.loading:
+            return self.box.say("Сначала дождись конца работы")
         model = catalog.find(key) or media.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
             sure.Ask(self.window(), "Памяти маловато",
@@ -1567,6 +1572,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.begin_download(key)
 
     def begin_download(self, key):
+        if self.work.running:   # уже что-то качается: эту скачаем следом, по очереди
+            if key != self.loading and key not in self.queue:
+                self.queue.append(key)
+            self.panel.build()
+            return
         self.loading, self.problem, self.stage = key, "", ""
         self.work.start(lambda progress, cancelled: self.models.download(key, progress, cancelled))
         self.panel.build()
@@ -1648,6 +1658,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if error:
             self.box.say(self.problem)
         self.sync()
+        if self.queue:   # очередь: следующая модель сразу после этой, даже если эту остановили
+            following = self.queue.pop(0)
+            QTimer.singleShot(0, self, lambda: self.begin_download(following))
 
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \

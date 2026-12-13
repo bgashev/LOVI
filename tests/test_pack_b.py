@@ -146,3 +146,30 @@ class CardEdges(unittest.TestCase):
                 left = child.mapTo(card, child.rect().topLeft()).x()
                 self.assertLessEqual(left + child.width(), card.width(), type(child).__name__)
         card.close()
+
+
+class DownloadQueue(unittest.TestCase):
+    """Несколько моделей подряд: вторая встаёт в очередь и начинается сама, когда первая скачалась."""
+
+    def test_second_waits_then_starts(self):
+        from types import SimpleNamespace
+        from lovi.llm import page as chat
+        started = []
+        work = SimpleNamespace(running=False, share=0.0)
+
+        def start(job):
+            started.append(job)
+            work.running = True
+        work.start = start
+        fake = SimpleNamespace(work=work, queue=[], loading="", panel=mock.MagicMock(), sync=lambda: None)
+        fake.models = SimpleNamespace(download=lambda *a: None)
+        fake.begin_download = lambda key: chat.LlmPage.begin_download(fake, key)
+        fake.begin_download("a")
+        fake.begin_download("b")
+        fake.begin_download("b")
+        self.assertEqual((fake.loading, fake.queue, len(started)), ("a", ["b"], 1))
+        work.running = False
+        with mock.patch.object(chat.QTimer, "singleShot", lambda _t, _o, call: call()):
+            following = fake.queue.pop(0)
+            chat.QTimer.singleShot(0, fake, lambda: fake.begin_download(following))
+        self.assertEqual((fake.loading, fake.queue, len(started)), ("b", [], 2))

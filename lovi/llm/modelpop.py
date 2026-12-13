@@ -33,7 +33,8 @@ class PopRow(QWidget):
         self.buttons = []
 
     def put(self, state):
-        sign = (state["busy"], state["have"], state["chosen"], bool(state["partial"]), state["mark"])
+        sign = (state["busy"], state["have"], state["chosen"], bool(state["partial"]), state["mark"],
+                state.get("queued", False))
         self.state = state
         if sign != self.sign:
             self.sign = sign
@@ -55,6 +56,9 @@ class PopRow(QWidget):
         if state["busy"]:
             add("Стоп", "soft", lambda: page.act(key))
             return
+        if state.get("queued"):
+            add("Убрать из очереди", "soft", lambda: page.act(key))
+            return
         if state["mark"] == "update" and state["have"]:
             add("Обновить", "soft", lambda: page.update_model(key))
         if state["have"] or state["partial"]:
@@ -71,6 +75,8 @@ class PopRow(QWidget):
         s = self.state
         if s.get("busy"):
             return f"{s['caption'] or 'Скачиваю'} · {int(s['share'] * 100)}%"
+        if s.get("queued"):
+            return f"В очереди: скачаю следом · {self.row['weight']}"
         best = "Рекомендуем" if s.get("best") else ""
         if s.get("have"):
             done = "Выбрана, работает без интернета" if s.get("chosen") else "Скачана"
