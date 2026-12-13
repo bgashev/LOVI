@@ -14,9 +14,9 @@ from ..toolparts import heading, painter
 from ..voiceparts import badge, fill, flat, violet
 from ..widgets import T
 from . import keys, overlay
-from .service import SAMPLE, SPEEDS, TYPING
+from .service import SAMPLE
 
-SHOWN = ("dictate_view", "dictate_appear", "dictate_type", "dictate_speed")  # их выбор сразу показывается
+SHOWN = ("dictate_view", "dictate_appear")  # их выбор сразу показывается
 NOTE = ("Работает в любом окне, пока запущен LOVI. Внутри LOVI AI клавиша включает обычную "
         "диктовку чата. Пароли и поля, куда нельзя печатать, программа не видит: текст уйдёт "
         "туда, где мигает курсор.")
@@ -24,8 +24,7 @@ NOTE = ("Работает в любом окне, пока запущен LOVI. 
 
 SIDE = 22
 LEFT = 350
-SHORT = {"Ctrl + Alt + Пробел": "Ctrl+Alt+Пробел", "Круг в капсулу": "Круг",
-         "Печать с размытием": "Размытие", "Пиксельная пыль": "Пыль", "Вспышка цвета": "Вспышка"}
+SHORT = {"Ctrl + Alt + Пробел": "Ctrl+Alt+Пробел", "Круг в капсулу": "Круг"}
 
 
 def plain(size):
@@ -316,8 +315,6 @@ class Stage(QWidget):
         screen, service = self.screen, self.service
         self.typed, self.words = [], []
         screen.view, screen.appear = service.get("dictate_view"), service.get("dictate_appear")
-        screen.speed = SPEEDS.get(service.get("dictate_speed"), 1.0)
-        screen.bits.clear()
         screen.begin()
         self.update()
 
@@ -341,21 +338,12 @@ class Stage(QWidget):
         QTimer.singleShot(1500, lambda: mine == self.run and self.release())
 
     def next(self, mine):
+        """Фраза встаёт целиком, как при обычном системном вводе, без анимации."""
         if mine != self.run:
             return
-        if not self.words:
-            return self.screen.leave()
-        word = self.words.pop(0)
-        delay = self.screen.effect(self.service.get("dictate_type"),
-                                   self.spots()[-1].toPoint(), word)
-
-        def land():
-            if mine == self.run:
-                self.typed.append(word)
-                self.update()
-                self.next(mine)
-
-        QTimer.singleShot(min(delay, TYPING // self.total), land)
+        self.typed, self.words = self.words, []
+        self.update()
+        QTimer.singleShot(500, lambda: mine == self.run and self.screen.leave())
 
 
 class Pill(QAbstractButton):
@@ -439,10 +427,6 @@ class DictatePage(FullPage):
                              self.chips("dictate_key", [(k, v[0]) for k, v in keys.COMBOS.items()]),
                              self.chips("dictate_mode", [("hold", "Держать"), ("tap", "Нажать")])))
         stack.addWidget(Card("eye", "Что видно", "пока слушаю", views, appear))
-        stack.addWidget(Card("letters", "Как печатается", "анимация и скорость",
-                             self.chips("dictate_type", overlay.TYPES),
-                             self.chips("dictate_speed", [("calm", "Спокойно"), ("normal", "Обычно"),
-                                                          ("fast", "Быстро")])))
         stack.addStretch()
         self.scroll.setWidget(holder)
 

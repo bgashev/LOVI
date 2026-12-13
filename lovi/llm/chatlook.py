@@ -1,18 +1,18 @@
-"""Вид переписки: масштаб и шрифт реплик. Кнопка «Аа» в шапке открывает плашку выбора."""
+"""Вид переписки: масштаб реплик. Шрифт один — «Круглый». Кнопка «Аа» в шапке открывает плашку масштаба."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .. import typeface, voiceparts
+from .. import typeface
 from ..widgets import T
 from . import lens
 
-FACES = (("onest", "Онест", "LOVI Text"), ("golos", "Голос", "LOVI Golos"),
-         ("round", "Круглый", "LOVI Round"), ("book", "Книжный", "LOVI Book"))
+# Выбор шрифтов убран по просьбе: остаётся только «Круглый»
+FACES = (("round", "Круглый", "LOVI Round"),)
 STEPS = (85, 100, 115, 130, 150, 175)
 BASE = 14
 
-zoom, face = 100, "onest"
+zoom, face = 100, "round"
 
 
 def load(settings):
@@ -21,8 +21,7 @@ def load(settings):
         zoom = min(STEPS, key=lambda step: abs(step - int(settings.get("llm_zoom", 100))))
     except (TypeError, ValueError):
         zoom = 100
-    face = settings.get("llm_font", "onest")
-    face = face if face in [key for key, _, _ in FACES] else "onest"
+    face = "round"
 
 
 def family(key=None):
@@ -55,33 +54,6 @@ def step(direction):
     return STEPS[max(0, min(len(STEPS) - 1, at))]
 
 
-class Sample(QAbstractButton):
-    """Плитка шрифта: крупное «Аа» и название этим же шрифтом."""
-
-    def __init__(self, key, title, pick):
-        super().__init__()
-        self.key, self.title = key, title
-        self.setFixedSize(108, 76)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName(f"Шрифт {title}")
-        self.clicked.connect(lambda _=False: pick(key))
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setPen(voiceparts.pick() if self.key == face else Qt.NoPen)
-        p.setBrush(voiceparts.cool())
-        p.drawRoundedRect(box, 18, 18)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(28, self.key))
-        p.drawText(QRectF(0, 8, self.width(), 40), Qt.AlignCenter, "Аа")
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(12, self.key))
-        p.drawText(QRectF(0, 48, self.width(), 20), Qt.AlignCenter, self.title)
-        p.end()
-
-
 class Panel(QWidget):
     """Прозрачный слой во всю страницу; плашка стоит под кнопкой «Аа»."""
 
@@ -104,16 +76,10 @@ class Panel(QWidget):
         for button in (self.less, self.value, self.more):
             row.addWidget(button)
         column.addLayout(row)
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        self.samples = [Sample(key, title, lambda k: self.pick(face=k)) for key, title, _ in FACES]
-        for number, sample in enumerate(self.samples):
-            grid.addWidget(sample, number // 2, number % 2)
-        column.addLayout(grid)
         self.hide()
 
     def pick(self, **what):
-        self.choose(what.get("zoom", zoom), what.get("face", face))
+        self.choose(what.get("zoom", zoom), face)
         self.sync()
 
     def sync(self):
@@ -121,8 +87,6 @@ class Panel(QWidget):
         self.less.setEnabled(zoom > STEPS[0])
         self.more.setEnabled(zoom < STEPS[-1])
         self.caption.setStyleSheet(f"color:{T['fg']}; font-size:13px; font-weight:800;")
-        for sample in self.samples:
-            sample.update()
 
     def open_at(self, point):
         self.setGeometry(self.page.rect())

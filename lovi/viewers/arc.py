@@ -387,6 +387,23 @@ def extract(path, destination, names=None, password="", progress=None, cancel=No
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def unpack_all(path, folder, password="", progress=None, cancel=None):
+    """Весь архив с папками в пустую папку folder (для запуска программы из архива, как Bandizip:
+    рядом с ней должны лежать её библиотеки и данные)."""
+    found = entries(path, password)
+    total = sum(e.size for e in found)
+    if total > shutil.disk_usage(folder).free:
+        raise ArcError("на диске не хватит места")
+    try:
+        meter = _Meter(total or os.path.getsize(path), progress, cancel)
+        _unpack_into(path, folder, found, password, meter, True)
+    except ArcError:
+        raise
+    except Exception as error:
+        raise ArcError("не получилось достать из архива") from error
+    return folder
+
+
 def pull(path, names, folder, password="", progress=None, cancel=None):
     """Достать выбранное в пустую папку folder — для перетаскивания наружу.
 

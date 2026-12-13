@@ -868,13 +868,13 @@ class LlmPage(FullPage):
         self.task = None    # что делает инструмент прямо сейчас
         self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
         saved = appstore._read("llm_chat.json", {})   # открытый в прошлый раз разговор
-        self.chat = saved if saved.get("messages") else self.fresh_chat()
-        if saved.get("messages"):
+        if saved.get("messages"):   # остаётся в «Разговорах» в самом свежем виде
             at = next((i for i, c in enumerate(self.chats) if c["id"] == saved.get("id")), None)
             if at is None:
-                self.chats.insert(0, self.chat)
+                self.chats.insert(0, saved)
             else:
-                self.chats[at] = self.chat
+                self.chats[at] = saved
+        self.chat = self.fresh_chat()   # каждый запуск LOVI Studio начинается с нового пустого разговора
         self.online = False   # читаю страницу по ссылке
         self.offered = False
         self.model = settings.get("llm_model", "")
@@ -1001,7 +1001,7 @@ class LlmPage(FullPage):
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
         self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 30)
         self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 30)
-        self.look_btn = lens.Round("typesize", "Масштаб и шрифт чата", self.open_look, 30)
+        self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
         self.rail.setFixedSize(68, 36)
@@ -1296,7 +1296,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.look.open_at(QPoint(self.rail.x(), self.rail.y() + self.rail.height() + 8))
 
     def set_look(self, zoom, face):
-        """Новый масштаб или шрифт: переписка перекладывается сразу, выбор запоминается."""
+        """Новый масштаб: переписка перекладывается сразу, выбор запоминается."""
         self.box.host.settings.update(llm_zoom=zoom, llm_font=face)
         appstore.save_settings(self.box.host.settings)
         chatlook.load(self.box.host.settings)

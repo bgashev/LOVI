@@ -4,7 +4,7 @@ import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import (QColor, QCursor, QFontMetrics, QGuiApplication, QLinearGradient,
+from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient,
                            QPainter, QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
@@ -14,10 +14,7 @@ from ..parts import font
 APPEARS = (("swarm", "Рой"), ("fog", "Туман"), ("ribbon", "Лента"), ("circle", "Круг в капсулу"),
            ("sparks", "Искры"))
 VIEWS = (("plaque", "Плашка"), ("edges", "Края экрана"), ("aurora", "Аврора сверху"))
-TYPES = (("swarm", "Рой"), ("blur", "Печать с размытием"), ("dust", "Пиксельная пыль"),
-         ("flash", "Вспышка цвета"), ("decode", "Расшифровка"))
 CAPSULE = (260, 54)
-LETTERS = "абвгдежзиклмнопрстуфхцчшэюя"
 
 
 def ease(x):
@@ -48,7 +45,7 @@ class Overlay(QWidget):
                              | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.view, self.appear, self.speed = "plaque", "swarm", 1.0
+        self.view, self.appear = "plaque", "swarm"
         self.mode, self.caption = "off", "Слушаю…"
         self.shown = self.goal = 0.0
         self.level = self.loud = 0.0
@@ -56,7 +53,6 @@ class Overlay(QWidget):
         self.cloud = swarm.Cloud(200)
         self.seeds = [(random.random() * 6.28, .6 + random.random() * .4, random.random())
                       for _ in range(80)]
-        self.bits = []
         self.note, self.note_until, self.warn, self.note_share = "", 0.0, False, 0.0
         self.clock = QTimer(self)
         self.clock.setInterval(16)
@@ -107,41 +103,6 @@ class Overlay(QWidget):
         size = self.size()
         return QPointF(size.width() / 2, size.height() - 96 + CAPSULE[1] / 2)
 
-    # --- эффекты ввода ------------------------------------------------------------------
-    def effect(self, style, point, word):
-        """Запускает эффект у курсора ввода; возвращает, через сколько мс вставлять слово."""
-        spot = QPointF(point) if self.embedded else QPointF(point - self.geometry().topLeft())
-        width = min(320, QFontMetrics(font(15, False)).horizontalAdvance(word) + 10)
-        now, k = time.monotonic(), 1 / max(.3, self.speed)
-        rnd = random.random
-        if style == "swarm":
-            start = self.source() if self.view == "plaque" else QPointF(self.width() / 2,
-                                                                       self.height() - 50)
-            for _ in range(24 + len(word) * 4):
-                self.bits.append({"k": "fly", "t": now + rnd() * .16 * k, "life": .5 * k,
-                                  "a": start + QPointF((rnd() - .5) * 60, (rnd() - .5) * 20),
-                                  "b": QPointF(spot.x() + rnd() * width, spot.y() - 9 + rnd() * 8),
-                                  "lift": 70 + rnd() * 70, "c": int(rnd() * 3), "s": 1.4 + rnd() * 1.8})
-            return int(580 * k)
-        if style == "blur":
-            self.bits.append({"k": "bloom", "t": now, "life": .55 * k, "p": spot + QPointF(width / 2, -9),
-                              "r": max(40, width * .6)})
-            return int(130 * k)
-        if style == "dust":
-            for _ in range(36 + len(word) * 4):
-                self.bits.append({"k": "dust", "t": now + rnd() * .12 * k, "life": .42 * k,
-                                  "a": spot + QPointF((rnd() - .5) * 150, (rnd() - .5) * 110),
-                                  "b": QPointF(spot.x() + rnd() * width, spot.y() - 4 - rnd() * 10),
-                                  "c": int(rnd() * 3)})
-            return int(440 * k)
-        if style == "flash":
-            self.bits.append({"k": "flash", "t": now, "life": .7 * k, "p": spot + QPointF(width / 2, -9),
-                              "r": max(50, width)})
-            return int(160 * k)
-        self.bits.append({"k": "decode", "t": now, "life": .4 * k, "p": spot, "n": len(word),
-                          "w": word})
-        return int(400 * k)
-
     # --- кадр ---------------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
@@ -150,9 +111,8 @@ class Overlay(QWidget):
         self.loud += (self.level - self.loud) * min(1.0, dt * 12)
         self.level *= .9
         self.note_share += ((1.0 if now < self.note_until else 0.0) - self.note_share) * min(1.0, dt * 10)
-        self.bits = [b for b in self.bits if now - b["t"] < b["life"] + .05]
         self.cloud.advance("hear")
-        if (self.goal == 0.0 and self.shown < .02 and not self.bits and self.note_share < .02
+        if (self.goal == 0.0 and self.shown < .02 and self.note_share < .02
                 and now > self.note_until):
             self.clock.stop()
             self.hide()
@@ -173,8 +133,6 @@ class Overlay(QWidget):
                 self.paint_edges(p, light, main, near, strength)
             else:
                 self.paint_aurora(p, light, main, near, strength, now)
-        for bit in self.bits:
-            self.paint_bit(p, bit, now, light, main, near)
         if self.note_share > .01:
             self.paint_note(p)
         p.end()
@@ -202,7 +160,7 @@ class Overlay(QWidget):
             p.fillRect(QRectF(0, 0, w, radius + 30), grad)
 
     def paint_plaque(self, p, light, main, near):
-        age = (time.monotonic() - self.born) * self.speed
+        age = time.monotonic() - self.born
         u = min(1.0, age / .75)
         cx, cy = self.width() / 2, self.height() - 96 + CAPSULE[1] / 2
         w, h = CAPSULE
@@ -260,44 +218,6 @@ class Overlay(QWidget):
             p.setBrush(main if i % 2 else light)
             p.drawRoundedRect(QRectF(rect.right() - 76 + i * 9, -bar / 2, 4, bar), 2, 2)
         p.restore()
-
-    def paint_bit(self, p, bit, now, light, main, near):
-        u = (now - bit["t"]) / bit["life"]
-        if u < 0 or u > 1:
-            return
-        palette = (light, main, near)
-        p.setPen(Qt.NoPen)
-        if bit["k"] == "fly":
-            e = ease(u)
-            a, b = bit["a"], bit["b"]
-            x = a.x() + (b.x() - a.x()) * e
-            y = a.y() + (b.y() - a.y()) * e - bit["lift"] * math.sin(e * math.pi)
-            p.setBrush(tint(palette[bit["c"]], min(1.0, u * 4) * (1 - u * .3)))
-            p.drawEllipse(QPointF(x, y), bit["s"], bit["s"])
-        elif bit["k"] == "dust":
-            e = ease(u)
-            a, b = bit["a"], bit["b"]
-            p.setBrush(tint(palette[bit["c"]], min(1.0, u * 3) * (1 - u * .4)))
-            p.drawRect(QRectF(a.x() + (b.x() - a.x()) * e - 1.5, a.y() + (b.y() - a.y()) * e - 1.5, 3, 3))
-        elif bit["k"] in ("bloom", "flash"):
-            bright = bit["k"] == "flash"
-            radius = bit["r"] * (.3 + .9 * ease(u))
-            grad = QRadialGradient(bit["p"], radius)
-            grad.setColorAt(0, tint(near if bright else light, (.85 if bright else .55) * (1 - u)))
-            grad.setColorAt(.5, tint(main, .35 * (1 - u)))
-            grad.setColorAt(1, tint(main, 0))
-            p.setBrush(grad)
-            p.drawEllipse(bit["p"], radius, radius)
-            if bright:
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(tint(light, .7 * (1 - u)), 2))
-                p.drawEllipse(bit["p"], radius * .55, radius * .55)
-        else:
-            p.setFont(font(16, True))
-            p.setPen(tint(main, 1 - u * .5))
-            text = "".join(c if (u > .75 and i < len(bit["w"]) * (u - .75) * 4) else
-                           random.choice(LETTERS) for i, c in enumerate(bit["w"]))
-            p.drawText(bit["p"] + QPointF(0, -3), text)
 
     def paint_note(self, p):
         w, h = 320, 46

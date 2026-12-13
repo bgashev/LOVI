@@ -9,10 +9,7 @@ from ..llm import store as model_store
 from . import keys, overlay, typer
 
 DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
-            "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_type": "swarm",
-            "dictate_speed": "normal"}
-SPEEDS = {"calm": .75, "normal": 1.0, "fast": 1.6}
-TYPING = 700   # мс на весь вывод фразы: анимация не должна задерживать текст
+            "dictate_view": "plaque", "dictate_appear": "swarm"}
 SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
 
 
@@ -44,7 +41,6 @@ class Service(QObject):
     def apply(self):
         screen = self.overlay()
         screen.view, screen.appear = self.get("dictate_view"), self.get("dictate_appear")
-        screen.speed = SPEEDS.get(self.get("dictate_speed"), 1.0)
 
     def overlay(self):
         if self.screen is None:
@@ -173,42 +169,26 @@ class Service(QObject):
         self.type_out(" ".join(rest), True)
 
     def type_out(self, text, real):
+        """Вставляем остаток фразы целиком обычным системным вводом: без анимаций и темпа."""
         self.state = "type"
         self.demo_run = not real
-        self.words = text.split(" ")
-        self.total = len(self.words)
+        self.words = [text]
         self.overlay().typing()
-        self.next_word(0)
+        self.land(0, self.run)
 
-    def next_word(self, tries):
-        if not self.words:
-            self.state = "idle"
-            return self.screen.leave()
-        if self.demo_run is False and not self.hotkey.modifiers_up() and tries < 60:
-            return QTimer.singleShot(30, lambda: self.next_word(tries + 1))
-        word = self.words.pop(0)
-        tail = " " if self.words else ""
-        style = self.get("dictate_type")
-        if self.total > 60:                # длинное: не мучаем анимацией
-            style = "blur"
-        point = typer.caret()
-        # весь текст встаёт за TYPING мс; эффект получают не больше восьми слов, чтобы не тормозить
-        gap = max(15, TYPING // self.total)
-        every = max(1, self.total // 8)
-        delay = gap
-        if (self.total - len(self.words) - 1) % every == 0:
-            delay = min(gap, self.screen.effect(style, point, word))
-
-        mine = self.run
-
-        def land():
-            if self.state != "type" or mine != self.run:
-                return
-            if not self.demo_run:
-                typer.put(word + tail)
-            self.next_word(0)
-
-        QTimer.singleShot(delay, land)
+    def land(self, tries, mine):
+        if self.state != "type" or mine != self.run or not self.words:
+            return
+        if not self.demo_run and not self.hotkey.modifiers_up() and tries < 60:
+            return QTimer.singleShot(30, lambda: self.land(tries + 1, mine))   # ждём, пока отпустят Ctrl/Alt
+        text = self.words.pop()
+        if not self.demo_run:
+            typer.put(text)
+        self.state = "idle"
+        if self.demo_run:   # пример: подпись «Печатаю…» видна полсекунды, потом плашка уходит
+            return QTimer.singleShot(600, lambda: mine == self.run and self.state == "idle"
+                                     and self.screen.leave())
+        self.screen.leave()
 
     def demo(self):
         """Показать всё как есть, но ничего не печатать."""
@@ -219,7 +199,6 @@ class Service(QObject):
             return
         self.apply()
         screen = self.overlay()
-        screen.bits.clear()
         screen.begin()
         self.state = "demo"
         self.run += 1

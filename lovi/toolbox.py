@@ -3284,7 +3284,7 @@ class Toolbox(QWidget):
         for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS), *EXTRA):
             if key in INSIDE_PHOTO:
                 continue
-            card = Row(key, name, note, self)
+            card = Row(key, name, note, self, soon=key in SOON)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
         self.tiles = []  # пять папок; инструменты открываются внутри них
@@ -3366,6 +3366,8 @@ class Toolbox(QWidget):
             for card in self.found():
                 name = card.name.lower().replace("ё", "е")
                 if all(word in name for word in words):
+                    if card.key in SOON:   # в разработке: не открываем и в чат не отправляем
+                        return
                     self.search.clear()
                     return self.press_card(card.key)
         self.to_chat(text)
@@ -3446,6 +3448,8 @@ class Toolbox(QWidget):
         return list(self.tiles)
 
     def press_card(self, key):
+        if key in SOON:   # «В разработке»: карточка неактивна, нажатие ничего не запускает
+            return
         if self.picking is not None:
             return self.pick_pin(key)
         if key in KEYS:
@@ -3544,7 +3548,9 @@ class Toolbox(QWidget):
         self.search.clear()
         if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in VIEWERS and key not in SOON:  # просмотрщики — отдельные окна
+        if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: ничего не открываем
+            return
+        if key in VIEWERS:  # просмотрщики — отдельные окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)
