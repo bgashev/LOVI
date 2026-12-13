@@ -158,7 +158,8 @@ class ModelPop(QWidget):
         self.rows = []
         while self.grid.count():
             self.grid.takeAt(0)
-        self.narrow = self.width() < WIDE + 16   # в узком окне колонки встают друг под друга
+        wide = self.dock_width()
+        self.narrow = wide < WIDE   # в узкой панели колонки встают друг под друга
         line = 0
         for spot, kind in enumerate(TITLES):
             column = QVBoxLayout()
@@ -178,9 +179,15 @@ class ModelPop(QWidget):
             self.grid.addLayout(column, spot if self.narrow else 0, 0 if self.narrow else spot)
             line = spot if self.narrow else 0
         self.grid.addWidget(self.hint, line + 1, 0, 1, 1 if self.narrow else 2)
-        self.body.setFixedWidth(COLUMN + 24 if self.narrow else WIDE)
+        self.body.setFixedWidth(wide)
         self.sync()
         self.place()
+
+    def dock_width(self):
+        """Окно моделей шириной с нижнюю панель LOVI AI."""
+        dock = getattr(self.page, "dock", None)
+        wide = dock.width() if dock is not None and dock.width() > 100 else WIDE
+        return max(COLUMN + 24, min(wide, self.width() - 16))
 
     def sync(self):
         if not self.isVisible():
@@ -190,22 +197,21 @@ class ModelPop(QWidget):
         self.place()
 
     def place(self):
-        dock, plate = self.page.dock, self.page.edge_line.rect_now
+        dock = self.page.dock
         top = dock.mapTo(self.page, QPoint(0, 0)) - self.pos()
         wide = self.body.width()
         tall = [18 + (HIGH + 8) * len(rows) for rows in self.columns.values()]
         inside = sum(tall) + 8 if self.narrow else max(tall, default=0)
         high = 12 + 10 + inside + 8 + self.hint.heightForWidth(wide - 24)
         self.body.setFixedHeight(high)
-        left = 24 if plate.isEmpty() else plate.x() - 8
-        x = max(8, min(top.x() + int(left), self.width() - wide - 8))
+        x = max(8, min(top.x(), self.width() - wide - 8))   # ровно над нижней панелью
         self.body.move(x, max(8, top.y() - high - 10))
         self.update()
 
     def resizeEvent(self, _):
         if not self.rows:
             return
-        if self.narrow != (self.width() < WIDE + 16):
+        if self.body.width() != self.dock_width():
             self.build()
         else:
             self.place()
@@ -220,7 +226,7 @@ class ModelPop(QWidget):
             p.drawRoundedRect(box.adjusted(-grow, -grow + 8, grow, grow + 8), 26 + grow, 26 + grow)
         p.setPen(QPen(QColor(T["fg"]).lighter(100), 0))
         p.setPen(QPen(lens.tint("fg", .12), 1))
-        p.setBrush(QColor(T["card"]))
+        p.setBrush(QColor(0, 0, 0) if lens.dark() else QColor(T["card"]))   # как нижняя панель
         p.drawRoundedRect(box, 26, 26)
         p.end()
 
