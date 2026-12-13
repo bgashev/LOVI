@@ -126,3 +126,23 @@ class EdgeLight(unittest.TestCase):
         self.assertFalse(light.grab().isNull())
         light.swallow()
         light.hide()
+
+
+class CardEdges(unittest.TestCase):
+    """Карточки LOVI AI не вылезают за свои края: лента фильтров проявки целиком в карточке."""
+
+    def test_develop_strip_fits(self):
+        import tempfile
+        from PIL import Image
+        from PySide6.QtWidgets import QWidget
+        from lovi.llm import cards
+        picture = os.path.join(tempfile.mkdtemp(), "a.jpg")
+        Image.new("RGB", (64, 48), "red").save(picture)
+        card = cards.build("develop", {"files": [picture]}, mock.MagicMock())
+        card.show()
+        QApplication.processEvents()
+        for child in card.findChildren(QWidget):
+            if child.isVisibleTo(card):
+                left = child.mapTo(card, child.rect().topLeft()).x()
+                self.assertLessEqual(left + child.width(), card.width(), type(child).__name__)
+        card.close()
