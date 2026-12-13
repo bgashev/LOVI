@@ -199,16 +199,25 @@ class Work(QObject):
         self.running = False
         self.outcome = "stopped" if stopped else "error" if error else "done"
 
+    gen = 0   # номер работы: итог старой, уже заменённой работы не трогает новую
+
     def start(self, job):
+        self.stop.set()   # прежняя работа, если ещё идёт, останавливается
         self.stop = threading.Event()
         self.running, self.share = True, 0.0
         self.caption, self.outcome = "", ""
         stop = self.stop
+        self.gen += 1
+        me = self.gen
+
+        def tell(share, caption=""):
+            if me == self.gen:
+                self.progress.emit(share, caption)
 
         def work():
             result, error, stopped = None, "", False
             try:
-                result = job(self.progress.emit, stop.is_set)
+                result = job(tell, stop.is_set)
             except toolwork.Cancelled:
                 stopped = True
             except toolwork.Failed as problem:
@@ -217,7 +226,8 @@ class Work(QObject):
                 error = "не хватило памяти"
             except Exception as problem:
                 error = pdfmaker.reason(problem)
-            self.finished.emit(result, error, stopped)
+            if me == self.gen:   # иначе это ответ на прежний, уже заменённый запрос
+                self.finished.emit(result, error, stopped)
 
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
@@ -3284,7 +3294,7 @@ class Toolbox(QWidget):
         for key, name, note in (*SECTIONS, *(t[:3] for t in TOOLS), *EXTRA):
             if key in INSIDE_PHOTO:
                 continue
-            card = Row(key, name, note, self)
+            card = Row(key, name, note, self, soon=key in SOON)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
             self.cards.append(card)
         self.tiles = []  # пять папок; инструменты открываются внутри них
@@ -3366,6 +3376,8 @@ class Toolbox(QWidget):
             for card in self.found():
                 name = card.name.lower().replace("ё", "е")
                 if all(word in name for word in words):
+                    if card.key in SOON:   # в разработке: не открываем и в чат не отправляем
+                        return
                     self.search.clear()
                     return self.press_card(card.key)
         self.to_chat(text)
@@ -3446,6 +3458,8 @@ class Toolbox(QWidget):
         return list(self.tiles)
 
     def press_card(self, key):
+        if key in SOON:   # «В разработке»: карточка неактивна, нажатие ничего не запускает
+            return
         if self.picking is not None:
             return self.pick_pin(key)
         if key in KEYS:
@@ -3544,7 +3558,9 @@ class Toolbox(QWidget):
         self.search.clear()
         if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in VIEWERS and key not in SOON:  # просмотрщики — отдельные окна
+        if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: ничего не открываем
+            return
+        if key in VIEWERS:  # просмотрщики — отдельные окна
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)

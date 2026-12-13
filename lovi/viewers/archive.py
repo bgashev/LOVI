@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QMimeData, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDrag, QKeySequence, QPainterPath, QShortcut
+from PySide6.QtGui import QColor, QDesktopServices, QDrag, QKeySequence, QPainterPath, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -63,6 +63,15 @@ def children(found, folder):
         item[3] += entry.size
         item[4] += entry.packed or 0
     return sorted(inside.values(), key=lambda i: (not i[1], natural(i[0])))
+
+
+# программы: при двойном щелчке распаковывается весь архив, чтобы рядом были их файлы (как в Bandizip)
+PROGRAMS = (".exe", ".msi", ".bat", ".cmd", ".com", ".command", ".sh", ".pkg")
+OUTSIDE = ("pdf",)   # LOVI PDF пока в разработке: PDF открывает программа системы
+
+
+def launchable(name):
+    return os.path.splitext(name.rstrip("/"))[1].lower() in PROGRAMS
 
 
 DRAG_LIMIT = 1024 ** 3  # больше гигабайта тащить мышью долго: окно бы «зависло»
@@ -472,19 +481,33 @@ class Viewer(ViewerWindow):
             return self.enter(data["full"])
         if not self.unlocked():
             return
-        # открыть один файл: во временную папку, а оттуда в свой просмотрщик
+        # как в Bandizip: файл достаётся во временную папку и открывается сразу — в своём
+        # просмотрщике LOVI или в программе, которая в системе открывает такой тип;
+        # программа из архива запускается, а рядом с ней распаковывается весь архив
         where = tempfile.mkdtemp(prefix="lovi-peek-")
         self.pulled.append(where)
         name, path, password = self.raw_name(data["full"]), self.path, self.password
 
-        def show(made):
-            what = kind_of(made[0])
-            if what:
-                open_viewer(self.host, what, made[0])
-            elif self.host is not None:  # незнакомое (и программы) не запускаем сами
-                self.host.reveal_path(Path(made[0]))
+        if launchable(name):
+            inside = arc.safe(name.replace("\\", "/").rstrip("/")) or os.path.basename(name)
+            target = os.path.join(where, *inside.split("/"))
+            return self.run("Готовлю запуск",
+                            lambda p, c: arc.unpack_all(path, where, password, p, c),
+                            lambda _made: self.launch(target))
+        self.run("Достаю файл", lambda p, c: arc.export(path, [name], where, password, p, c),
+                 lambda made: self.launch(made[0]))
 
-        self.run("Достаю файл", lambda p, c: arc.export(path, [name], where, password, p, c), show)
+    def launch(self, target):
+        """Открыть штатно: свой просмотрщик LOVI, иначе программа системы для этого типа."""
+        if not os.path.exists(target):
+            return self.say("Файл не достался из архива")
+        what = kind_of(target)
+        if what and what not in OUTSIDE:
+            return open_viewer(self.host, what, target)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
+            self.say("Нет программы, которая открывает такие файлы")
+            if self.host is not None:   # открыть нечем: хотя бы показать, где лежит
+                self.host.reveal_path(Path(target))
 
     def raw_name(self, shown):
         return next((e.name for e in self.found

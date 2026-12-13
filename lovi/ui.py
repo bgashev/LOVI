@@ -47,7 +47,7 @@ from .shot import ShotCard
 from . import stats
 from . import dictate
 from .radar import Radar
-from .toolbox import Toolbox
+from .toolbox import SOON, Toolbox
 from . import dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
 from .loader import Capsule, Chips, Choice, Levels, folder as glass_folder
@@ -484,6 +484,7 @@ class Window(QWidget):
         self.phone_page.arrived.connect(self.phone_arrived)
         self.phone_page.send.connect(self.from_phone)
         self.phone_page.reveal.connect(lambda path: self.reveal_path(Path(path)))
+        self.phone_page.opened.connect(self.open_received)
         self.radar = Radar(self)
         self.radar.phone.connect(self.to_phone)
         self.spot = dropspot.Spot(self)
@@ -982,6 +983,8 @@ class Window(QWidget):
 
     def open_target(self, key):
         """Раздел или инструмент по ключу."""
+        if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: никуда не переходим
+            return
         if key in KEYS:
             self.set_section(KEYS.index(key))
         else:
@@ -3329,6 +3332,16 @@ class Window(QWidget):
 
     def open_path(self, path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def open_received(self, path):
+        """Файл, прилетевший с телефона: свой просмотрщик LOVI, иначе программа системы."""
+        if not os.path.isfile(path):
+            return self.notice("Файл перемещён или удалён")
+        kind = viewers.kind_of(path)
+        if kind and kind != "pdf":   # LOVI PDF пока в разработке
+            return viewers.open_viewer(self, kind, path)
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            self.reveal_path(Path(path))
 
     def reveal_path(self, target):
         if os.name == "nt":

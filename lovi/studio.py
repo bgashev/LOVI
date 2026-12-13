@@ -136,6 +136,9 @@ class FullPage(toolbox.Page):
         if not self.back_btn.isHidden():
             self.back_btn.setGeometry()
         x = self.width() - SIDE
+        # бывшая «Разделы» (NoNav) скрыта, но остаётся точкой у правого края: от неё страницы
+        # отсчитывают свои кнопки. Без этого она стоит в x=0, и кнопки уезжают за левый край
+        self.nav_btn.setGeometry(x, TOP + 4, 0, 44)
         for item in [self.nav_btn, *reversed(self.actions)]:
             if item.isHidden():
                 continue

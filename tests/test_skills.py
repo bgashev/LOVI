@@ -142,15 +142,8 @@ class Calls(unittest.TestCase):
                  b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":'
                  b'{"arguments":"\\"strong\\"}"}}]}}]}\n', b"data: [DONE]\n"]
 
-        class Answer(list):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_):
-                return False
-
         server = engine.Server()
-        with mock.patch.object(engine.LOCAL, "open", return_value=Answer(lines)):
+        with mock.patch.object(engine.Server, "_post", return_value=(200, lines, "")):
             server.chat([{"role": "user", "content": "сожми"}], False, lambda *_: None,
                         lambda: False, tools=skills.schemas())
         self.assertEqual(server.calls, [("compress", {"strength": "strong"})])

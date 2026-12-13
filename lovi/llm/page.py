@@ -858,6 +858,7 @@ class LlmPage(FullPage):
         self.server = engine.Server()
         self.ram = store.memory_gb()
         self.loading = ""
+        self.queue = []             # модели, которые скачаем следом, одну за другой
         self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
         self.hinted = set()         # про эти просьбы уже советовали
         self.problem = ""
@@ -868,13 +869,13 @@ class LlmPage(FullPage):
         self.task = None    # что делает инструмент прямо сейчас
         self.chats = [c for c in appstore._read("llm_chats.json", []) if c.get("messages")]
         saved = appstore._read("llm_chat.json", {})   # открытый в прошлый раз разговор
-        self.chat = saved if saved.get("messages") else self.fresh_chat()
-        if saved.get("messages"):
+        if saved.get("messages"):   # остаётся в «Разговорах» в самом свежем виде
             at = next((i for i, c in enumerate(self.chats) if c["id"] == saved.get("id")), None)
             if at is None:
-                self.chats.insert(0, self.chat)
+                self.chats.insert(0, saved)
             else:
-                self.chats[at] = self.chat
+                self.chats[at] = saved
+        self.chat = self.fresh_chat()   # каждый запуск LOVI Studio начинается с нового пустого разговора
         self.online = False   # читаю страницу по ссылке
         self.offered = False
         self.model = settings.get("llm_model", "")
@@ -1001,7 +1002,7 @@ class LlmPage(FullPage):
         # «Разговоры» и «Новый» стоят в шапке рядом с названием, а не посреди переписки
         self.history_btn = lens.Round("talks", "Разговоры", self.toggle_history, 30)
         self.plus_btn = lens.Round("compose", "Новый разговор", self.new_chat, 30)
-        self.look_btn = lens.Round("typesize", "Масштаб и шрифт чата", self.open_look, 30)
+        self.look_btn = lens.Round("typesize", "Масштаб чата", self.open_look, 30)
         self.rail = flow.Pill(self.history_btn, self.plus_btn, self.look_btn)
         self.rail.setParent(self)
         self.rail.setFixedSize(68, 36)
@@ -1296,7 +1297,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.look.open_at(QPoint(self.rail.x(), self.rail.y() + self.rail.height() + 8))
 
     def set_look(self, zoom, face):
-        """Новый масштаб или шрифт: переписка перекладывается сразу, выбор запоминается."""
+        """Новый масштаб: переписка перекладывается сразу, выбор запоминается."""
         self.box.host.settings.update(llm_zoom=zoom, llm_font=face)
         appstore.save_settings(self.box.host.settings)
         chatlook.load(self.box.host.settings)
@@ -1463,7 +1464,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             news = "Вышла новая сборка: старая работает, пока не обновишь."
         else:
             mark = ""
-        return dict(have=have, busy=busy, mark=mark, news=news.strip(),
+        return dict(have=have, busy=busy, mark=mark, news=news.strip(), queued=key in self.queue,
                     partial=0 if own else self.models.partial(key),
                     share=self.work.share if busy else 0.0, caption=self.stage if busy else "",
                     chosen=(self.ocr == key) if media.is_ocr(key)
@@ -1502,6 +1503,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.loading and not self.models.path(self.loading) and (media.kind_of(self.loading) or "text") == "text":
             name = f"Скачиваю · {int(self.work.share * 100)}%"
         self.chip.set(name)
+        recap.set_room(getattr(self.server, "ctx", engine.CONTEXT * 2))
         self.ctx_ring.set(recap.usage(self.chat))
         self.unload_btn.setVisible(self.server.alive and not self.reply.running)
         self.send_face()
@@ -1547,6 +1549,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def act(self, key):
         if self.loading == key:
             return self.work.cancel()
+        if key in self.queue:   # повторное нажатие убирает модель из очереди
+            self.queue.remove(key)
+            self.panel.build()
+            return
         mark = self.state(key)["mark"]
         if self.models.path(key) and not (mark == shelf.UPDATE and self.peeking_update(key)):
             self.choose(key)
@@ -1554,8 +1560,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.input.setFocus()
         if mark == shelf.GONE:
             return self.box.say("Этой модели на сервере больше нет")
-        if self.work.running:
-            return self.box.say("Сначала дождись конца другой загрузки")
+        if self.work.running and not self.loading:
+            return self.box.say("Сначала дождись конца работы")
         model = catalog.find(key) or media.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
             sure.Ask(self.window(), "Памяти маловато",
@@ -1566,6 +1572,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.begin_download(key)
 
     def begin_download(self, key):
+        if self.work.running:   # уже что-то качается: эту скачаем следом, по очереди
+            if key != self.loading and key not in self.queue:
+                self.queue.append(key)
+            self.panel.build()
+            return
         self.loading, self.problem, self.stage = key, "", ""
         self.work.start(lambda progress, cancelled: self.models.download(key, progress, cancelled))
         self.panel.build()
@@ -1647,6 +1658,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if error:
             self.box.say(self.problem)
         self.sync()
+        if self.queue:   # очередь: следующая модель сразу после этой, даже если эту остановили
+            following = self.queue.pop(0)
+            QTimer.singleShot(0, self, lambda: self.begin_download(following))
 
     def remove_model(self, key):
         warning = "\n\nОсторожно: на сервере её больше нет, скачать снова не получится." \
@@ -2485,6 +2499,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                                  question.replace(link, "").strip() or "Перескажи.")
                 if cancelled():
                     raise Cancelled()
+            recap.set_room(getattr(server, "ctx", engine.CONTEXT * 2))
             upto = recap.cut(chat)
             if upto:
                 progress(.9, "Сжимаю начало разговора в конспект")

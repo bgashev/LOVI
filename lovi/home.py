@@ -307,10 +307,35 @@ class Folder(Lively):
 class Row(Lively):
     """Инструмент строкой: предмет слева, название и пояснение справа."""
 
-    def __init__(self, key, name, note, parent):
+    SOON = "В разработке"
+
+    def __init__(self, key, name, note, parent, soon=False):
         super().__init__(key, name, parent)
         self.note = note
-        self.setToolTip(note)
+        self.soon = soon   # инструмент в разработке: карточка неактивна, вместо пояснения капсула
+        self.setToolTip(f"{name}: {self.SOON.lower()}" if soon else note)
+        if soon:
+            self.setCursor(Qt.ArrowCursor)
+            self.setFocusPolicy(Qt.NoFocus)
+
+    def lean(self, to):
+        if not self.soon:   # неактивная карточка не откликается на мышь
+            super().lean(to)
+
+    def mousePressEvent(self, event):
+        if self.soon:
+            return event.accept()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.soon:
+            return event.accept()
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.soon:
+            return event.ignore()
+        super().keyPressEvent(event)
 
     def paintEvent(self, _):
         p = self.canvas()
@@ -319,18 +344,38 @@ class Row(Lively):
         p.drawRoundedRect(QRectF(self.rect()), 20, 20)
         k = self.glow
         p.save()
+        if self.soon:
+            p.setOpacity(.45)   # предмет приглушён: открыть пока нечего
         p.translate(32, self.height() / 2 - 3 * k)
         p.rotate(-6 * k)
         p.scale(1 + .08 * k, 1 + .08 * k)
         draw_thing(p, self.key, QRectF(-18, -18, 36, 36))
         p.restore()
         room = self.width() - 66
+        if self.soon:
+            return self.paint_soon(p, room)
         for text, size, colour, top, bold in ((self.name, 13, "fg", -19, True),
                                               (self.note, 11, "mu", 1, False)):
             p.setFont(font(size, bold))
             p.setPen(QColor(T[colour]))
             short = p.fontMetrics().elidedText(text, Qt.ElideRight, room)
             p.drawText(QRectF(58, self.height() / 2 + top, room, 18), Qt.AlignLeft | Qt.AlignVCenter, short)
+
+    def paint_soon(self, p, room):
+        """Название приглушённым цветом и под ним капсула «В разработке» в акцентном цвете."""
+        mid = self.height() / 2
+        p.setFont(font(13, True))
+        p.setPen(QColor(T["mu"]))
+        short = p.fontMetrics().elidedText(self.name, Qt.ElideRight, room)
+        p.drawText(QRectF(58, mid - 20, room, 18), Qt.AlignLeft | Qt.AlignVCenter, short)
+        p.setFont(font(10, True))
+        wide = min(room, p.fontMetrics().horizontalAdvance(self.SOON) + 20)
+        pill = QRectF(58, mid + 2, wide, 18)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        p.drawRoundedRect(pill, 9, 9)
+        p.setPen(QColor(T.get("on", "#FFFFFF")))
+        p.drawText(pill, Qt.AlignCenter, self.SOON)
 
 
 class Ask(QWidget):

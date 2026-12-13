@@ -213,6 +213,7 @@ class BridgePage(QWidget):
     closed = Signal()
     send = Signal(list, str)  # полученные файлы и куда их отнести
     reveal = Signal(str)
+    opened = Signal(str)   # двойной щелчок по полученному файлу: открыть его
     status = Signal(int)   # для значка: 0 моста нет, 1 ждёт телефон, 2 телефон на связи
     arrived = Signal(str)  # файл прилетел, пока страница свёрнута
 
@@ -230,6 +231,7 @@ class BridgePage(QWidget):
         self.born = {}      # id полученного → доля прилёта
         self.crosses = []
         self.setFocusPolicy(Qt.ClickFocus)
+        self.setMouseTracking(True)   # рука над полученным файлом: его можно открыть двойным щелчком
         self.close_btn = HomeBack("Назад: мост продолжит работать")  # та же «←», что на всех страницах
         self.close_btn.clicked.connect(lambda _=False: self.tuck())
         self.close_btn.setAccessibleName("Назад")
@@ -441,6 +443,26 @@ class BridgePage(QWidget):
         if where == "convert":
             return kind in ("photo", "video", "audio")
         return kind != "other" and ext != ".gif"
+
+    def file_at(self, point):
+        """Полученный и уже скачанный файл под курсором (карточка слева) или None."""
+        if self.state in ("none", "dead") or self.show_code:
+            return None
+        for item, rect, incoming in self.rows(False)[0]:
+            if incoming and item.get("done") and rect.contains(point) and os.path.isfile(item["path"]):
+                return item
+        return None
+
+    def mouseDoubleClickEvent(self, event):
+        item = self.file_at(event.position())
+        if item is None:
+            return super().mouseDoubleClickEvent(event)
+        event.accept()
+        self.opened.emit(item["path"])
+
+    def mouseMoveEvent(self, event):
+        self.setCursor(Qt.PointingHandCursor if self.file_at(event.position()) else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
 
     def open_folder(self):
         done = self.received()

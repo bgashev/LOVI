@@ -19,6 +19,7 @@ from ..widgets import T, Segmented, button, label
 from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
 from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
+from . import pulse
 from .pulse import Metronome
 from .scoreview import ScoreView, split_name
 from .vocalcard import VocalCard
@@ -266,7 +267,7 @@ class AnalysisPage(FullPage):
                 (self.in_btn, "Приблизить (колесо с Ctrl)"), (self.fit_btn, "Весь трек"),
                 (self.move_btn, "Послушать следующий переход тональности"),
                 (self.follow_btn, "Дорожки едут за бегунком"),
-                (self.metro_btn, "Щёлкать на каждую долю"))
+                (self.metro_btn, "Ровный щелчок в среднем темпе трека или выбранного отрывка"))
         self.transport = [self.play_btn]
         self.play_btn.setParent(self)
         for item, tip in tips:
@@ -347,7 +348,7 @@ class AnalysisPage(FullPage):
         self.group_box = QRect()
         if not shown:
             return
-        right = self.nav_btn.x() - 8
+        right = self.nav_btn.x()   # правый край шапки: «Разделов» больше нет
         tight = self.width() < 1100   # на узком окне в плашке остаются одни значки
         widths = []
         for item in self.group:
@@ -644,7 +645,9 @@ class AnalysisPage(FullPage):
     def move_head(self, at):
         self.lanes.follow(at)
         self.now.follow(at)
-        self.metronome.follow(at, self.result.get("beats") or [], self.now.beat)
+        if self.metronome.on:
+            times, numbers = self.metro_grid()
+            self.metronome.follow(at, times, pulse.number_at(times, numbers, at))
         self.show_time(at)
 
     def seek(self, delta):
@@ -699,11 +702,24 @@ class AnalysisPage(FullPage):
         self.lanes.follows = not self.lanes.follows
         self.follow_btn.set_on(self.lanes.follows)
 
+    def metro_grid(self):
+        """Сетка метронома: один средний темп на выбранный отрывок, петлю или весь трек."""
+        r = self.result
+        span = self.lanes.fragment or (self.lanes.loop if self.loop else None)
+        key = (id(r), tuple(span) if span else None)
+        if getattr(self, "grid_key", None) != key:
+            self.grid_key = key
+            self.grid = pulse.steady(r.get("beats") or [], r.get("bars") or [], r.get("size") or 4,
+                                     *(span or (None, None)), duration=r.get("duration"))
+            self.metronome.reset(self.lanes.position, self.grid[0])
+        return self.grid
+
     def toggle_metro(self):
         self.metronome.on = not self.metronome.on
         self.metro_btn.set_on(self.metronome.on)
         if self.result:
-            self.metronome.reset(self.lanes.position, self.result.get("beats") or [])
+            self.grid_key = None
+            self.metronome.reset(self.lanes.position, self.metro_grid()[0])
 
     def toggle_loop(self):
         self.loop = not self.loop

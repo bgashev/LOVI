@@ -15,6 +15,8 @@ SIDE = 860
 SLIDERS = (("ex", "sun", "Свет"), ("co", "contrast", "Контраст"), ("te", "temp", "Тепло"),
            ("sa", "drop", "Цвет"))
 PICKS = (0, 1, 2, 3, 4, 5, 6)     # номера фильтров в ленте
+GAP = 6
+TILE = (kit.WIDE - 32 - GAP * (len(PICKS) - 1)) // len(PICKS)   # вся лента в ширину карточки, без обрезки
 
 
 def picture(image):
@@ -75,7 +77,7 @@ class Film(QAbstractButton):
         self.index, self.image = index, None
         self.setText(photo.FILTERS[index][0] if index else "Свой")
         self.setCheckable(True)
-        self.setFixedSize(68, 66)
+        self.setFixedSize(TILE, 66)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(self.text())
         self.clicked.connect(lambda _=False: slot(index))
@@ -83,7 +85,7 @@ class Film(QAbstractButton):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        box = QRectF(1, 1, 66, 46)
+        box = QRectF(1, 1, self.width() - 2, 46)
         clip = QPainterPath()
         clip.addRoundedRect(box, 11, 11)
         p.save()
@@ -102,8 +104,8 @@ class Film(QAbstractButton):
             p.drawRoundedRect(box, 11, 11)
         p.setPen(QColor(T["fg"]))
         p.setFont(lens.font(11, False))
-        p.drawText(QRectF(0, 49, 68, 16), Qt.AlignCenter,
-                   p.fontMetrics().elidedText(self.text(), Qt.ElideRight, 66))
+        p.drawText(QRectF(0, 49, self.width(), 16), Qt.AlignCenter,
+                   p.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width() - 2))
 
 
 class DevelopCard(kit.Card):
@@ -149,7 +151,7 @@ class DevelopCard(kit.Card):
         holder.setStyleSheet("background: transparent;")
         line = QHBoxLayout(holder)
         line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(6)
+        line.setSpacing(GAP)
         self.films = []
         for index in PICKS:
             film = Film(index, lambda i: self.change(filter=i))
