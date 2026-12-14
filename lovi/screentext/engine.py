@@ -1,21 +1,29 @@
-"""Распознавание текста (Tesseract) и QR-кодов на этом компьютере."""
+"""Распознавание текста и QR-кодов на этом компьютере.
+
+Как читаем (п.11, 14 дек 2026). Раньше Tesseract «fast» смотрел на весь кадр разом и сам искал
+строки: на рабочем столе он путал подписи с картинками и фоном и выдавал мусор. Теперь сначала
+маленькая нейросеть PP-OCR (textspots.onnx, 2,4 МБ, лежит в программе) находит, где на кадре
+текст, а потом Tesseract «best» читает каждую надпись отдельной строкой, крупно и с подложкой,
+выровненной под эту надпись. Без нейросети (нет onnxruntime) читаем по-старому, но редким текстом."""
 import hashlib
 import os
 import re
 import ssl
 import urllib.request
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from PySide6.QtGui import QImage
 
 from .. import store
 
-SOURCE = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/"
+SOURCE = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/"
 MODELS = {  # язык: (подпись, отпечаток файла)
-    "kaz": ("Қаз", "fcc01eed3815a42b9c6321c4c9d3606f39b166cbf95ade98b7d8d12063eae53d"),
-    "rus": ("Рус", "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"),
-    "eng": ("Eng", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"),
+    "kaz": ("Қаз", "34cbd9204b1ff3cc813d50b29e3c0ae3752bcc201f261a4a393ceca3895aea9d"),
+    "rus": ("Рус", "b617eb6830ffabaaa795dd87ea7fd251adfe9cf0efe05eb9a2e8128b7728d6b6"),
+    "eng": ("Eng", "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba"),
 }
+SPOTS = Path(__file__).with_name("textspots.onnx")   # где на кадре текст (PP-OCRv3 det, Apache-2.0)
 
 
 class Failed(Exception):
@@ -23,14 +31,14 @@ class Failed(Exception):
 
 
 def folder():
-    path = store.data_dir() / "tessdata"
+    path = store.data_dir() / "tessdata_best"   # точные языки; старые «fast» лежат рядом и не мешают
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def chosen(settings):
-    langs = [k for k in settings.get("screentext_langs", list(MODELS)) if k in MODELS]
-    return langs or list(MODELS)
+    langs = [k for k in settings.get("screentext_langs", list(MODELS)) if k in MODELS] or list(MODELS)
+    return sorted(langs, key=("rus", "eng", "kaz").index)   # казахский последним: иначе FAQ читается как «ҒАО»
 
 
 def missing(langs):
@@ -38,7 +46,7 @@ def missing(langs):
 
 
 def fetch(lang, progress=lambda share: None):
-    """Докачать язык (около 4 МБ). Битый или чужой файл не остаётся."""
+    """Докачать язык (8–15 МБ). Битый или чужой файл не остаётся."""
     target = folder() / f"{lang}.traineddata"
     part = target.with_suffix(".part")
     try:
@@ -50,7 +58,7 @@ def fetch(lang, progress=lambda share: None):
     try:
         with urllib.request.urlopen(SOURCE + target.name, timeout=30, context=context) as answer, \
                 open(part, "wb") as out:
-            total = int(answer.headers.get("Content-Length") or 4_500_000)
+            total = int(answer.headers.get("Content-Length") or 15_000_000)
             while True:
                 piece = answer.read(1 << 16)
                 if not piece:
@@ -109,13 +117,112 @@ def join(text):
     return "\n\n".join(" ".join(re.sub(r"-\n(?=\w)", "", p).split()) for p in parts if p.strip())
 
 
+_spots = None
+
+
+def spotter():
+    """Сеть, которая находит надписи. None — читаем без неё."""
+    global _spots
+    if _spots is None:
+        try:
+            import onnxruntime
+            _spots = onnxruntime.InferenceSession(str(SPOTS), providers=["CPUExecutionProvider"])
+        except Exception:
+            _spots = False
+    return _spots or None
+
+
+def spots(picture, session):
+    """Рамки надписей (x1, y1, x2, y2) в точках картинки, по строкам сверху вниз."""
+    import numpy as np
+    from PIL import Image
+    w, h = picture.size
+    side = max(w, h)
+    scale = 1600 / side if side > 1600 else max(1.0, 640 / side)
+    nw, nh = (max(32, int(round(v * scale / 32)) * 32) for v in (w, h))
+    pixels = np.asarray(picture.resize((nw, nh), Image.BILINEAR), dtype=np.float32) / 255.0
+    pixels = (pixels - (.485, .456, .406)) / (.229, .224, .225)
+    feed = {session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None].astype(np.float32)}
+    chance = session.run(None, feed)[0][0, 0]
+    mask, seen, found = chance > .3, np.zeros((nh, nw), bool), []
+    for y0, x0 in zip(*np.nonzero(mask)):
+        if seen[y0, x0]:
+            continue
+        stack, points = [(y0, x0)], []
+        seen[y0, x0] = True
+        while stack:
+            y, x = stack.pop()
+            points.append((y, x))
+            for yy, xx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= yy < nh and 0 <= xx < nw and mask[yy, xx] and not seen[yy, xx]:
+                    seen[yy, xx] = True
+                    stack.append((yy, xx))
+        if len(points) < 10:
+            continue
+        points = np.array(points)
+        if chance[points[:, 0], points[:, 1]].mean() < .5:
+            continue
+        (y1, x1), (y2, x2) = points.min(0), points.max(0)
+        # сеть даёт ужатое ядро надписи: раздвигаем, чтобы влезли хвосты «Д», «у» и заглавные
+        tall, middle = (y2 - y1 + 1) * 1.76, (y1 + y2) / 2
+        side_pad = (y2 - y1 + 1) * .9
+        fx, fy = w / nw, h / nh
+        found.append((max(0, (x1 - side_pad) * fx), max(0, (middle - tall) * fy),
+                      min(w, (x2 + side_pad) * fx), min(h, (middle + tall) * fy)))
+    found.sort(key=lambda b: (b[1], b[0]))
+    lines, row = [], []   # надписи на одной высоте — одна строка, слева направо
+    for box in found:
+        if row and abs((box[1] + box[3]) / 2 - (row[-1][1] + row[-1][3]) / 2) > (box[3] - box[1]) * .5:
+            lines.append(sorted(row))
+            row = []
+        row.append(box)
+    if row:
+        lines.append(sorted(row))
+    return lines
+
+
+def plate(crop):
+    """Одна надпись: тёмные буквы на белом, высотой 48 точек, с полем."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    gray = np.asarray(crop.convert("L"), dtype=np.float32)
+    rim = np.concatenate([gray[0], gray[-1], gray[:, 0], gray[:, -1]])
+    ground = float(np.median(rim))
+    away = gray - ground
+    strong = np.abs(away) > 20
+    if strong.any() and (away[strong] > 0).mean() > .5:   # светлые буквы на тёмном
+        gray, ground = 255 - gray, 255 - ground
+    low = float(gray.min())
+    gray = np.clip((gray - low) / max(1.0, ground - low) * 255, 0, 255).astype("uint8")
+    image = Image.fromarray(gray)
+    k = 48 / max(1, image.height)
+    image = image.resize((max(1, int(image.width * k)), max(1, int(image.height * k))), Image.LANCZOS)
+    return ImageOps.expand(image, 12, fill=255)
+
+
 def read(picture, langs):
     try:
         import tesserocr
     except ImportError:
         raise Failed("на этой системе нет движка распознавания") from None
+    session = spotter()
     try:
-        with tesserocr.PyTessBaseAPI(path=str(folder()) + os.sep, lang="+".join(langs)) as api:
+        if session is not None:
+            with tesserocr.PyTessBaseAPI(path=str(folder()) + os.sep, lang="+".join(langs),
+                                         psm=tesserocr.PSM.SINGLE_LINE) as api:
+                lines = []
+                for row in spots(picture, session):
+                    words = []
+                    for box in row:
+                        api.SetImage(plate(picture.crop(tuple(int(v) for v in box))))
+                        word = " ".join(api.GetUTF8Text().split())
+                        if re.search(r"\w", word):   # одни черты и точки — это не текст
+                            words.append(word)
+                    if words:
+                        lines.append("  ".join(words))
+                return tidy("\n".join(lines))
+        with tesserocr.PyTessBaseAPI(path=str(folder()) + os.sep, lang="+".join(langs),
+                                     psm=tesserocr.PSM.SPARSE_TEXT) as api:
             api.SetImage(prepare(picture))
             return tidy(api.GetUTF8Text())
     except RuntimeError:

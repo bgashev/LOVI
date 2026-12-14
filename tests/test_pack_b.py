@@ -173,3 +173,31 @@ class DownloadQueue(unittest.TestCase):
             following = fake.queue.pop(0)
             chat.QTimer.singleShot(0, fake, lambda: fake.begin_download(following))
         self.assertEqual((fake.loading, fake.queue, len(started)), ("b", [], 2))
+
+
+class ScreenText(unittest.TestCase):
+    """«Текст на экране»: подписи папок на рабочем столе (слова Влада) находятся и читаются."""
+    PICTURE = Path(__file__).with_name("data") / "ocr_desktop.png"
+
+    def test_spots_find_every_label(self):
+        from PIL import Image
+        from lovi.screentext import engine
+        session = engine.spotter()
+        if session is None:
+            self.skipTest("нет onnxruntime")
+        lines = engine.spots(Image.open(self.PICTURE).convert("RGB"), session)
+        self.assertEqual([len(row) for row in lines], [6])
+
+    def test_reads_his_words(self):
+        from PIL import Image
+        from lovi.screentext import engine
+        best = os.environ.get("LOVI_TESSDATA_BEST")
+        if not best or engine.spotter() is None:
+            self.skipTest("нет точных языков Tesseract (LOVI_TESSDATA_BEST)")
+        with mock.patch.object(engine, "folder", return_value=Path(best)):
+            text = engine.read(Image.open(self.PICTURE).convert("RGB"), engine.chosen({}))
+        self.assertEqual(text.split(), ["FAQ", "PRO", "WEB", "Магазина", "Достижения", "Игры"])
+
+    def test_languages_in_steady_order(self):
+        from lovi.screentext import engine
+        self.assertEqual(engine.chosen({"screentext_langs": ["kaz", "eng", "rus"]}), ["rus", "eng", "kaz"])
