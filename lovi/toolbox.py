@@ -93,7 +93,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "record": "скринкаст запись видео микрофон", "upscale": "апскейл качество резкость увеличить",
          "vector": "трассировка svg вектор логотип corel", "split": "pdf листы разрезать",
          "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
-         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif увеличить апскейл качество резкость удалить фон вырезать прозрачный png расширить кадр заливка",
+         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif увеличить апскейл качество резкость удалить фон вырезать прозрачный png",
          "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
@@ -127,7 +127,7 @@ def suits(key, path):
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
         return ext in PHOTO
-    if key in ("cutout", "photo", "lphoto", "expand", "fill"):
+    if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
@@ -2471,8 +2471,6 @@ class PhotoEdit(Studio):
             self.cropper.update()
 
     # --- «Нейро»: заливка, расширение кадра, увеличение, удаление фона ---
-    SIDES = (("l", "Слева"), ("t", "Сверху"), ("r", "Справа"), ("b", "Снизу"))
-    GROW = ((15, "+15%"), (30, "+30%"), (50, "+50%"))
 
     def build_ai(self):
         body = QWidget()
@@ -2481,7 +2479,7 @@ class PhotoEdit(Studio):
         box.setSpacing(10)
         self.neuro = Work(self)
         self.neuro.finished.connect(self.neuro_done)
-        self.sides, self.grow, self.ai_undo = set("ltrb"), 30, None
+        self.ai_undo = None
 
         inside = INNER - 20  # ширина содержимого карточки
 
@@ -2513,34 +2511,12 @@ class PhotoEdit(Studio):
             return item
 
         self.ai_cards = []
-        column = section("split", "Заливка")
-        fill = wide("Открыть заливку", "acc", lambda: self.fill.toggle(), 36)
-        fill.setToolTip("Убрать предмет, заменить фон или дорисовать своё")
+        column = section("split", "Убрать лишнее")
+        fill = wide("Выделить и убрать", "acc", lambda: self.fill.toggle(), 36)
+        fill.setToolTip("Обведи предмет: нейросеть уберёт его и дорисует фон")
         fill.setIcon(fill_icon(False))
         column.addWidget(fill)
-        column = section("picture", "Расширить кадр")
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        self.side_chips = {}
-        for i, (key, text) in enumerate(self.SIDES):
-            chip = wide(text, "chip", lambda key=key: self.toggle_side(key), 30, (inside - 6) // 2)
-            self.side_chips[key] = chip
-            grid.addWidget(chip, i // 2, i % 2)
-        column.addLayout(grid)
-        self.grow_mode = Segmented(tuple((str(v), text) for v, text in self.GROW), str(self.grow),
-                                   width=inside // 3, height=30, track=True)
-        self.grow_mode.changed.connect(lambda value: self.pick_grow(int(value)))
-        column.addWidget(self.grow_mode, 0, Qt.AlignHCenter)
-        self.expand_words = QLineEdit()
-        self.expand_words.setObjectName("search")
-        self.expand_words.setPlaceholderText("Что дорисовать?")
-        self.expand_words.setToolTip("Можно оставить пустым")
-        self.expand_words.setFixedWidth(inside)
-        self.expand_words.returnPressed.connect(self.expand_frame)
-        column.addWidget(self.expand_words)
-        self.expand_btn = wide("Расширить", "soft", self.expand_frame)
-        column.addWidget(self.expand_btn)
-        self.ai_buttons = [self.expand_btn]
+        self.ai_buttons = []
         column = section("list", "Улучшить")
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -2572,24 +2548,11 @@ class PhotoEdit(Studio):
         self.paint_ai()
 
     def paint_ai(self):
-        for key, chip in self.side_chips.items():
-            restyle(chip, "chipon" if key in self.sides else "chip")
         for card in self.ai_cards:  # картинки зависят от темы и акцента
             card.art.setPixmap(QPixmap.fromImage(glyphs.art(card.glyph)))
             # на молочной карточке «мягкие» кнопки сливались с фоном — кладём их тоном окна
             card.setStyleSheet(f"QPushButton#soft, QPushButton#chip {{ background: {T['bg']}; }}")
             card.update()
-
-    def toggle_side(self, key):
-        if key in self.sides and len(self.sides) > 1:
-            self.sides.discard(key)
-        else:
-            self.sides.add(key)
-        self.paint_ai()
-
-    def pick_grow(self, value):
-        self.grow = value
-        self.paint_ai()
 
     def neuro_progress(self, share, caption):
         self.ai_note.setText(f"{caption} {share * 100:.0f}%" if caption else "")
@@ -2617,31 +2580,6 @@ class PhotoEdit(Studio):
         self.ai_note.setText(note)
         self.neuro_busy(True)
         self.neuro.start(job)
-
-    def expand_frame(self):
-        from . import fillgen
-        from .llm import media, store as model_store
-        if not self.loaded():
-            return
-        problem = media.engine_problem()
-        if problem:
-            return self.box.say("Здесь не получится: " + problem)
-        store = model_store.Store(self.box.host.settings.get("llm_folder") or None)
-        model = fillgen.choose(store, self.fill.model_key)
-        if model is None:
-            return self.box.say("Нужна модель картинок из LOVI AI (рекомендую Z-Image Turbo)")
-        try:
-            picture = self.neuro_source()
-        except Exception as problem:
-            return self.box.say(str(problem).capitalize())
-        step = int(max(picture.size) * self.grow / 100)
-        sides = tuple(step if key in self.sides else 0 for key in "ltrb")
-        words = self.expand_words.text().strip()
-
-        def job(progress, cancelled):
-            progress(0.02, "Загружаю модель")
-            return fillgen.expand(store, model, picture, sides, words, progress, cancelled)
-        self.neuro_start(job, "Расширяю кадр")
 
     def enlarge_photo(self, factor):
         from .neural import upscaler
@@ -3255,7 +3193,7 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"), "expand": ("expandpage", "ExpandPage"), "fill": ("fillpage", "FillPage"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"),
         "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
@@ -3268,7 +3206,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "gridcraft": ("soon", "GridPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
-HIDDEN = ("eraser", "expand", "fill")  # режимы внутри других инструментов, не на витрине
+HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 
 def full_page(key):

@@ -10,7 +10,7 @@ from PySide6.QtGui import (QColor, QConicalGradient, QFontMetricsF, QImage, QLin
                            QPainterPath, QPen, QPolygonF)
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from . import fillgen, stats, toolwork
+from . import stats, toolwork
 from .llm import lens
 from .neural import inpaint
 from .parts import font
@@ -419,7 +419,7 @@ def solid(p, box, radius):
 
 
 # --- остров ----------------------------------------------------------------------------------
-PRESETS = (("rm", "rubber", "Убрать"), ("bg", "image", "Фон"), ("sw", "swap", "Заменить"))
+PRESETS = (("rm", "rubber", "Убрать"),)   # «Фон» и «Заменить» по тексту убраны (п.9): остался LaMa
 
 
 class Island(QWidget):
@@ -475,7 +475,7 @@ class Island(QWidget):
     FREE = 196   # поле «что нарисовать»
 
     def generative(self):
-        return self.preset != "rm"
+        return False   # генерации по описанию больше нет
 
     def sync_field(self):
         """Поле описания видно только когда выбрана заливка по тексту и остров ждёт выбора."""
@@ -874,7 +874,6 @@ class GenFill(QObject):
         self.island.revert.connect(self.revert)
         self.island.again.connect(self.again)
         self.island.picked.connect(lambda _: self.label())
-        self.model_key = editor.box.host.settings.get("fill_model", "auto")
         self.last = None          # (выделение PIL, описание, режим) для кнопки «Ещё»
         self.island.soon.connect(lambda text: editor.box.say(text))
         self.island.models.connect(self.model_menu)
@@ -935,58 +934,18 @@ class GenFill(QObject):
         return model_store.Store(self.editor.box.host.settings.get("llm_folder") or None)
 
     def model_menu(self, where):
-        """Модели заливки: «Убрать» всегда на LaMa, а «Фон» и «Заменить» рисует выбранная
-        модель картинок из LOVI AI. «Авто» берёт лучшую из скачанных."""
+        """Модель заливки одна: LaMa убирает выделенное и дорисовывает фон."""
         from PySide6.QtWidgets import QMenu
         from .neural import inpaint
         menu = QMenu(self.editor)
-        menu.setToolTipsVisible(True)
         lama = menu.addAction("LaMa · «Убрать»" + ("" if inpaint.ready() else " (скачается при первом запуске)"))
         lama.setEnabled(False)
-        menu.addSeparator()
-        have = fillgen.installed(self.store())
-        from .toolbox import glyph
-        tick = glyph("check", T["fg"], 14)
-        auto = menu.addAction("Авто · лучшая из скачанных")
-        if self.model_key == "auto":
-            auto.setIcon(tick)
-        auto.triggered.connect(lambda: self.use_model("auto"))
-        for m in have:
-            item = menu.addAction(m["name"] + f" · {m['tag'].lower()}")
-            if self.model_key == m["key"]:
-                item.setIcon(tick)
-            item.setToolTip(m["about"])
-            item.triggered.connect(lambda _=False, key=m["key"]: self.use_model(key))
-        if not have:
-            empty = menu.addAction("Моделей для «Фон» и «Заменить» пока нет")
-            empty.setEnabled(False)
-        menu.addSeparator()
-        catalog = menu.addAction("Каталог моделей…  скачать ещё")
-        if menu.exec(where.toPoint()) is catalog:
-            self.open_catalog()
-
-    def use_model(self, key):
-        self.model_key = key
-        self.editor.box.host.set_option("fill_model", key)
-        self.label()
+        menu.exec(where.toPoint())
 
     def label(self):
         """Что написано на плашке модели в острове."""
-        if self.island.preset == "rm":
-            self.island.model = "LaMa"
-        else:
-            found = fillgen.choose(self.store(), self.model_key)
-            self.island.model = ("Авто" if self.model_key == "auto" else
-                                 fillgen.SHORT.get(found["key"], found["name"]) if found else "Нет модели")
+        self.island.model = "LaMa"
         self.island.update()
-
-    def open_catalog(self):
-        """Прямо в каталог LOVI AI на вкладку картинок."""
-        host = self.editor.box.host
-        host.open_target("llm")
-        page = host.llm_page()
-        if page is not None:
-            page.open_models("image")
 
     def choose_tool(self, key):
         """Лассо, рамка, кисть и «вернуть» ставятся в слой; «по слову» спрашивает, что искать."""
@@ -1067,10 +1026,7 @@ class GenFill(QObject):
         self.job_for = (index, path)
         mode = self.island.preset
         words = self.island.prompt.text().strip()
-        job = self.erase_job(picture, selection) if mode == "rm" \
-            else self.draw_job(picture, selection, mode, words)
-        if job is None:
-            return
+        job = self.erase_job(picture, selection)
         self.last = (selection, words, mode)
         self.island.share, self.island.caption = 0.0, "Готовлюсь"
         self.island.settle("busy")
@@ -1083,34 +1039,6 @@ class GenFill(QObject):
             inpaint.prepare(progress, cancelled)
             progress(0.0, "Дорисовываю фон")
             return inpaint.erase(picture, selection, progress, cancelled)
-        return job
-
-    def draw_job(self, picture, selection, mode, words, seed=-1):
-        """«Фон» и «Заменить»: рисует модель картинок из LOVI AI."""
-        from .llm import media
-        e = self.editor
-        problem = media.engine_problem()
-        if problem:
-            e.box.say("Здесь не получится: " + problem)
-            return None
-        store = self.store()
-        model = fillgen.choose(store, self.model_key)
-        if model is None:
-            e.box.say("Нужна модель картинок: нажми на плашку модели и открой каталог "
-                      "(рекомендую Z-Image Turbo)")
-            return None
-        if mode == "sw" and not words:
-            e.box.say("Напиши, чем заменить выделенное")
-            self.island.prompt.setFocus()
-            return None
-        prompt = words or fillgen.BACKGROUND
-        if mode == "bg" and words:
-            prompt = words + ", seamless with the surrounding scene"
-
-        def job(progress, cancelled):
-            progress(0.02, "Загружаю модель")
-            return fillgen.fill(store, model, picture, selection, prompt, progress, cancelled,
-                                seed=seed)
         return job
 
     def again(self):

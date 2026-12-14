@@ -65,25 +65,14 @@ class NeuroTab(unittest.TestCase):
             self.assertTrue(path.lower().endswith(".png"))
             self.assertEqual(Image.open(path).mode, "RGBA")
 
-    def test_expand_calls_fillgen(self):
-        from lovi import fillgen
-        from lovi.llm import media
-        seen = {}
-
-        def fake(store, model, picture, sides, prompt, progress, cancelled, **kw):
-            seen["sides"] = sides
-            return picture.resize((picture.width + sum(sides[::2]), picture.height + sum(sides[1::2])))
-
-        with mock.patch.object(fillgen, "expand", fake), \
-                mock.patch.object(fillgen, "choose", lambda store, key="auto": {"key": "x", "name": "x"}), \
-                mock.patch.object(media, "engine_problem", lambda: ""):
-            self.page.sides = {"l", "r"}
-            self.page.grow = 50
-            self.page.expand_frame()
-            spin(1.5)
-        self.assertEqual(seen["sides"], (100, 0, 100, 0))
-        self.assertEqual(Image.open(self.page.paths[0]).size, (400, 120))
-
+    def test_no_expand_or_text_fill(self):
+        """п.9: «Расширить» и заливка по описанию убраны, «Убрать» на LaMa остаётся."""
+        from lovi import genfill, photohub, toolbox
+        self.assertFalse(hasattr(self.page, "expand_frame"))
+        self.assertEqual([k for k, _, _ in genfill.PRESETS], ["rm"])
+        self.assertEqual([k for k, _ in photohub.MODES], ["upscale", "cutout"])
+        self.assertNotIn("expand", toolbox.FULL)
+        self.assertNotIn("fill", toolbox.FULL)
 
 if __name__ == "__main__":
     unittest.main()
