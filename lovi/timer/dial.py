@@ -1,12 +1,14 @@
 """«Цифры»: окно LOVI Timer. Слева — крупные ЧЧ:ММ:СС со стрелками, справа — три плашки.
 
-Всё рисуется в макете 996×540 и целиком масштабируется под окно."""
+Всё рисуется в макете 996×540. На большом окне (вариант B «Крупные цифры», 14 дек 2026)
+карточки справа растут не больше чем в 1,25 раза, а плашка с цифрами дальше, до 2 раз;
+всё вместе стоит по центру окна."""
 import math
 import sys
 import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
@@ -22,6 +24,9 @@ W, H = 996, 540
 CENTRE = QPointF(270, 270)
 CARD_X, CARD_W = 556, 440
 RED = "#E5484D"
+GAP = 16          # между плашкой цифр и карточками
+CARDS_MAX = 1.25  # карточки не крупнее этого: как в обычном окне
+DIAL_MAX = 2.0    # плашка с цифрами растёт дальше, до этого
 
 # значки из макета: сетка 24×24, линия 1,9
 PATHS = {
@@ -171,8 +176,56 @@ class TimerView(Orbital, Kit, QWidget):
         super().hideEvent(event)
 
     def fit(self):
-        scale = min(self.width() / W, self.height() / H)
+        """Обычный масштаб макета: карточки не крупнее, чем в окне по умолчанию."""
+        scale = min(self.width() / W, self.height() / H, CARDS_MAX)
         return scale, QPointF((self.width() - W * scale) / 2, 0)
+
+    cards_h = 400.0   # высота стопки карточек справа (в точках макета), меряется при рисовании
+    xf = QTransform()
+
+    def parts(self):
+        """Где плашка с цифрами и где карточки: (масштаб, угол) для каждой."""
+        k = min(self.width() / W, self.height() / H, CARDS_MAX)
+        dial = min(DIAL_MAX, self.height() / H, (self.width() - (GAP + CARD_W) * k) / 540)
+        dial = max(k, dial)
+        wide = 540 * dial + (GAP + CARD_W) * k
+        left = (self.width() - wide) / 2
+        top = max(0.0, (self.height() - H * dial) / 2) if dial > k else 0.0
+        cards_top = top + max(0.0, (H * dial - self.cards_h * k) / 2) if dial > k else top
+        return (dial, QPointF(left, top)), (k, QPointF(left + 540 * dial + GAP * k, cards_top))
+
+    def where(self, event):
+        return event.position()   # кнопки хранятся уже в точках окна (см. hit)
+
+    def hit(self, rect, action, kind="click"):
+        self.hits.append((self.xf.mapRect(QRectF(rect)), action, kind))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                         | QPainter.SmoothPixmapTransform)
+        self.hits = []
+        (dial, at), (k, cards) = self.parts()
+        if self.timer.awake and not self.was_awake:
+            self.lit = time.monotonic()
+        self.was_awake = self.timer.awake
+        p.save()
+        p.translate(at)
+        p.scale(dial, dial)
+        self.xf = self.dial_xf = p.worldTransform()
+        self.dial(p)
+        p.restore()
+        p.save()
+        p.translate(cards)
+        p.scale(k, k)
+        p.translate(-CARD_X, 0)
+        self.xf = p.worldTransform()
+        y = self.what(p, 0)
+        y = self.when_card(p, y + 12)
+        self.awake_card(p, y + 12)
+        self.cards_h = y + 12 + (186 if self.timer.awake else 76)
+        p.restore()
+        p.end()
 
     def changed(self):
         self.edited.emit()
@@ -260,8 +313,9 @@ class TimerView(Orbital, Kit, QWidget):
         if self.timer.running:
             return
         sign = 1 if event.angleDelta().y() > 0 else -1
-        scale, corner = self.fit()
-        spot = (event.position() - corner) / scale if scale else QPointF()
+        spot, back = event.position(), getattr(self, "dial_xf", None)
+        if back is not None and back.isInvertible():
+            spot = back.inverted()[0].map(spot)   # колонки цифр записаны в точках макета
         for rect, minutes in self.columns:       # колесо над цифрами крутит именно их
             if rect.contains(spot):
                 return self.nudge(sign * minutes)
