@@ -49,7 +49,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("metro", "Метроном", "Темп, доли, 10 звуков", "tool.metro"),
          ("tuner", "Тюнер", "Гитара, бас, скрипка, голос", "tool.tuner"),
          ("dictate", "Диктовка везде", "Голос в любое поле", "tool.dictate"),
-         ("notes", "Нотный редактор", "Ноты и табы · СКОРО", "tool.notes"),
+         ("notes", "Нотный редактор", "Ноты и табы", "tool.notes"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
@@ -68,7 +68,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("cutout", "upscale")  # теперь режимы «LOVI Фото», отдельных карточек нет
-SOON = ("editor", "viewpdf", "wordcraft", "gridcraft")  # страница-плашка «В разработке» (lovi/soon.py)
+SOON = ("editor", "viewpdf", "wordcraft", "gridcraft", "notes")  # капсула «В разработке»; у notes страницы нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
