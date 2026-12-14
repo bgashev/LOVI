@@ -58,32 +58,38 @@ class NeuroTab(unittest.TestCase):
     def test_cutout_keeps_alpha_as_png(self):
         from lovi import toolwork
         mask = Image.new("L", (64, 64), 255)
-        with mock.patch.object(toolwork, "raw_mask", lambda image, net=None: mask):
+        with mock.patch.object(toolwork, "raw_mask", lambda image, net=None: mask), \
+                mock.patch.object(toolwork, "model_ready", lambda: True):
             self.page.cut_background()
             spin(1.5)
             path = self.page.paths[0]
             self.assertTrue(path.lower().endswith(".png"))
             self.assertEqual(Image.open(path).mode, "RGBA")
 
-    def test_expand_calls_fillgen(self):
-        from lovi import fillgen
-        from lovi.llm import media
-        seen = {}
+    def test_need_net_plate_downloads(self):
+        """п.4: нет нейросети — в карточке плашка с кнопкой «Скачать», после загрузки она прячется."""
+        from lovi import toolbox
+        have = {"x": False}
 
-        def fake(store, model, picture, sides, prompt, progress, cancelled, **kw):
-            seen["sides"] = sides
-            return picture.resize((picture.width + sum(sides[::2]), picture.height + sum(sides[1::2])))
+        def fetch(progress, cancelled):
+            progress(.5)
+            have["x"] = True
+        plate = toolbox.NeedNet([(lambda: have["x"], fetch, 88_000_000)], 280)
+        self.assertFalse(plate.isHidden())
+        self.assertIn("88 МБ", plate.go.text())
+        plate.press()
+        spin(.5)
+        self.assertTrue(plate.isHidden())
+        self.assertEqual(len(self.page.needs), 2)
 
-        with mock.patch.object(fillgen, "expand", fake), \
-                mock.patch.object(fillgen, "choose", lambda store, key="auto": {"key": "x", "name": "x"}), \
-                mock.patch.object(media, "engine_problem", lambda: ""):
-            self.page.sides = {"l", "r"}
-            self.page.grow = 50
-            self.page.expand_frame()
-            spin(1.5)
-        self.assertEqual(seen["sides"], (100, 0, 100, 0))
-        self.assertEqual(Image.open(self.page.paths[0]).size, (400, 120))
-
+    def test_no_expand_or_text_fill(self):
+        """п.9: «Расширить» и заливка по описанию убраны, «Убрать» на LaMa остаётся."""
+        from lovi import genfill, photohub, toolbox
+        self.assertFalse(hasattr(self.page, "expand_frame"))
+        self.assertEqual([k for k, _, _ in genfill.PRESETS], ["rm"])
+        self.assertEqual([k for k, _ in photohub.MODES], ["upscale", "cutout"])
+        self.assertNotIn("expand", toolbox.FULL)
+        self.assertNotIn("fill", toolbox.FULL)
 
 if __name__ == "__main__":
     unittest.main()

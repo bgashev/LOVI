@@ -14,25 +14,103 @@ from .card import Card
 COMBOS = {"ctrl_alt_t": ("Ctrl + Alt + T", (0x11, 0x12), ord("T")),
           "f8": ("F8", (), 0x77),
           "off": ("Выкл", (), 0)}
+# своё сочетание хранится как «custom:ctrl+alt:T»: модификаторы и одна клавиша (буква, цифра, F1–F24, пробел)
+MODS = {"ctrl": ("Ctrl", 0x11), "alt": ("Alt", 0x12), "shift": ("Shift", 0x10), "win": ("Win", 0x5B)}
+MAC_KEYS = dict(zip("ASDFHGZXCVBQWERYT123465", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17,
+                                                  18, 19, 20, 21, 22, 23)))
+MAC_KEYS.update({"9": 25, "7": 26, "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "L": 37,
+                 "J": 38, "K": 40, "N": 45, "M": 46})
+
+
+def custom(combo):
+    """«custom:ctrl+alt:T» → (подпись, модификаторы, клавиша) для Windows; None — не сочетание."""
+    if not isinstance(combo, str) or not combo.startswith("custom:"):
+        return None
+    try:
+        _, mods, key = combo.split(":", 2)
+    except ValueError:
+        return None
+    mods = [m for m in mods.split("+") if m]
+    if any(m not in MODS for m in mods):
+        return None
+    if len(key) == 1 and (key.isdigit() or "A" <= key <= "Z"):
+        main = ord(key)
+    elif key == "SPACE":
+        main = 0x20
+    elif key.startswith("F") and key[1:].isdigit() and 1 <= int(key[1:]) <= 24:
+        main = 0x6F + int(key[1:])
+    else:
+        return None
+    if not mods and not key.startswith("F"):   # одна буква без Ctrl/Alt мешала бы печатать
+        return None
+    words = [MODS[m][0] for m in mods] + ["Пробел" if key == "SPACE" else key]
+    return " + ".join(words), tuple(MODS[m][1] for m in mods), main
+
+
+def entry(combo):
+    return COMBOS.get(combo) or custom(combo)
+
+
+def from_qt(key, modifiers, mac=False):
+    """Нажатие в окне записи → «custom:…» или None, если такую клавишу не берём."""
+    names = []
+    control, meta = (Qt.MetaModifier, Qt.ControlModifier) if mac else (Qt.ControlModifier, Qt.MetaModifier)
+    for flag, name in ((control, "ctrl"), (Qt.AltModifier, "alt"), (Qt.ShiftModifier, "shift"),
+                       (meta, "win")):
+        if modifiers & flag:
+            names.append(name)
+    if Qt.Key_A <= key <= Qt.Key_Z or Qt.Key_0 <= key <= Qt.Key_9:
+        token = chr(key)
+    elif key == Qt.Key_Space:
+        token = "SPACE"
+    elif Qt.Key_F1 <= key <= Qt.Key_F24:
+        token = f"F{key - Qt.Key_F1 + 1}"
+    else:
+        return None
+    combo = f"custom:{'+'.join(names)}:{token}"
+    return combo if custom(combo) else None
 
 
 class Hotkey(keys.Hotkey):
     table = COMBOS
+
+    def choose(self, combo):
+        found = custom(combo)
+        if found:
+            self.table = {**COMBOS, combo: found}
+            self.combo = combo
+        elif combo in COMBOS:
+            self.combo = combo
 
     def pynput(self):
         try:
             from pynput import keyboard
         except ImportError:
             return
+        sets = {"ctrl": {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
+                "alt": {keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r,
+                        getattr(keyboard.Key, "alt_gr", keyboard.Key.alt)},
+                "shift": {keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r},
+                "win": {keyboard.Key.cmd, keyboard.Key.cmd_l, keyboard.Key.cmd_r}}
+        if self.combo == "f8":
+            need, token = [], "F8"
+        elif self.combo == "ctrl_alt_t":
+            need, token = ["ctrl", "alt"], "T"
+        else:
+            _, mods, token = self.combo.split(":", 2)
+            need = [m for m in mods.split("+") if m]
         held = set()
+
+        def matches(key):
+            if token == "SPACE":
+                return key == keyboard.Key.space
+            if token.startswith("F") and token[1:].isdigit():
+                return key == getattr(keyboard.Key, token.lower(), None)
+            return getattr(key, "vk", None) == MAC_KEYS.get(token)   # буква по месту, не по раскладке
 
         def press(key):
             held.add(key)
-            ctrl = held & {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r}
-            alt = held & {keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r}
-            hit = key == keyboard.Key.f8 if self.combo == "f8" else \
-                bool(ctrl and alt and getattr(key, "vk", None) == 17)   # клавиша T на Mac
-            if hit:
+            if matches(key) and all(held & sets[m] for m in need):
                 self.pressed.emit()
 
         self.listener = keyboard.Listener(on_press=press, on_release=held.discard)
@@ -127,7 +205,7 @@ class ScreenText(QObject):
         """Клавиша из настроек; пока человек не открывал инструмент — не слушаем."""
         combo = self.host.settings.get("screentext_key", "")
         self.hotkey.stop()
-        if combo in COMBOS and combo != "off":
+        if combo != "off" and entry(combo):
             self.hotkey.choose(combo)
             return self.hotkey.start()
         return False

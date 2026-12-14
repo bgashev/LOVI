@@ -173,3 +173,48 @@ class DownloadQueue(unittest.TestCase):
             following = fake.queue.pop(0)
             chat.QTimer.singleShot(0, fake, lambda: fake.begin_download(following))
         self.assertEqual((fake.loading, fake.queue, len(started)), ("b", [], 2))
+
+
+class ScreenText(unittest.TestCase):
+    """«Текст на экране»: подписи папок на рабочем столе (слова Влада) находятся и читаются."""
+    PICTURE = Path(__file__).with_name("data") / "ocr_desktop.png"
+
+    def test_spots_find_every_label(self):
+        from PIL import Image
+        from lovi.screentext import engine
+        session = engine.spotter()
+        if session is None:
+            self.skipTest("нет onnxruntime")
+        lines = engine.spots(Image.open(self.PICTURE).convert("RGB"), session)
+        self.assertEqual([len(row) for row in lines], [6])
+
+    def test_reads_his_words(self):
+        from PIL import Image
+        from lovi.screentext import engine
+        best = os.environ.get("LOVI_TESSDATA_BEST")
+        if not best or engine.spotter() is None:
+            self.skipTest("нет точных языков Tesseract (LOVI_TESSDATA_BEST)")
+        with mock.patch.object(engine, "folder", return_value=Path(best)):
+            text = engine.read(Image.open(self.PICTURE).convert("RGB"), engine.chosen({}))
+        self.assertEqual(text.split(), ["FAQ", "PRO", "WEB", "Магазина", "Достижения", "Игры"])
+
+    def test_languages_in_steady_order(self):
+        from lovi.screentext import engine
+        self.assertEqual(engine.chosen({"screentext_langs": ["kaz", "eng", "rus"]}), ["rus", "eng", "kaz"])
+
+
+class ScreenTextKey(unittest.TestCase):
+    """Своё сочетание для «Текста на экране»: запись из нажатия и разбор для Windows."""
+
+    def test_record_and_parse(self):
+        from PySide6.QtCore import Qt
+        from lovi.screentext import service
+        combo = service.from_qt(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertEqual(combo, "custom:ctrl+shift:O")
+        self.assertEqual(service.custom(combo), ("Ctrl + Shift + O", (0x11, 0x10), ord("O")))
+        self.assertEqual(service.custom(service.from_qt(Qt.Key_F7, Qt.NoModifier))[2], 0x76)
+        self.assertIsNone(service.from_qt(Qt.Key_O, Qt.NoModifier))   # одна буква мешала бы печатать
+        self.assertEqual(service.from_qt(Qt.Key_O, Qt.MetaModifier, mac=True), "custom:ctrl:O")
+        key = service.Hotkey()
+        key.choose(combo)
+        self.assertEqual((key.combo, key.table[combo][2]), (combo, ord("O")))

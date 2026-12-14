@@ -1,4 +1,6 @@
 """«Текст с экрана»: настройки и кнопка захвата."""
+import sys
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QPushButton, QWidget
@@ -13,7 +15,7 @@ from . import engine, glyphs, service
 
 SIDE = 22
 WIDE, ROW, GAP = 640, 64, 8
-ROWS = (("key", "Горячая клавиша", "работает в любой программе, пока LOVI запущена"),
+ROWS = (("key", "Горячая клавиша", "в любой программе"),
         ("lang", "Языки", "чем меньше отмечено, тем точнее"),
         ("copy", "Сразу копировать", "текст уже в буфере, когда появляется карточка"),
         ("qr", "Читать QR-коды", "покажу, что в них зашито"),
@@ -31,6 +33,7 @@ class Rows(QWidget):
         self.page = page
         self.hits = []
         self.focus = -1
+        self.recording = False   # ждём своё сочетание клавиш
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("Настройки захвата")
@@ -57,8 +60,13 @@ class Rows(QWidget):
             right, middle = box.right() - 14, box.center().y()
             if kind == "key":
                 current = self.settings.get("screentext_key", "off")
-                self.capsule(p, right, middle, [(("key", k), v[0], k == current)
-                                                for k, v in service.COMBOS.items()])
+                own = service.custom(current)
+                word = "Нажми клавиши…" if self.recording else own[0] if own else "Своё…"
+                items = [(("key", k), v[0], k == current and not self.recording)
+                         for k, v in service.COMBOS.items() if k == "ctrl_alt_t" or k == current == "f8"]
+                items.append((("record", ""), word, bool(own) or self.recording))
+                items.append((("key", "off"), service.COMBOS["off"][0], current == "off" and not self.recording))
+                self.capsule(p, right, middle, items)
             elif kind == "lang":
                 chosen = engine.chosen(self.settings)
                 self.capsule(p, right, middle, [(("lang", k), v[0], k in chosen)
@@ -125,6 +133,17 @@ class Rows(QWidget):
             self.act(action)
 
     def keyPressEvent(self, event):
+        if self.recording:
+            if event.key() == Qt.Key_Escape:
+                self.recording = False
+                return self.update()
+            combo = service.from_qt(event.key(), event.modifiers(), sys.platform == "darwin")
+            if combo:
+                self.recording = False
+                self.act(("key", combo))
+            elif event.key() not in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta):
+                self.page.box.say("Нужно Ctrl, Alt, Shift или Win плюс буква, цифра или пробел; F1–F24 можно одну")
+            return
         step = {Qt.Key_Right: 1, Qt.Key_Down: 1, Qt.Key_Left: -1, Qt.Key_Up: -1}.get(event.key())
         if step and self.hits:
             self.focus = (self.focus + step) % len(self.hits)
@@ -138,7 +157,13 @@ class Rows(QWidget):
     def act(self, action):
         what, value = action
         host = self.page.box.host
+        if what == "record":
+            self.recording = True
+            service.shared(host).hotkey.stop()   # пока пишем новое, старое не срабатывает
+            self.setFocus()
+            return self.update()
         if what == "key":
+            self.recording = False
             host.set_option("screentext_key", value)
             if value != "off" and not service.shared(host).apply_hotkey():
                 self.page.box.say("Эту клавишу занять не получилось")
