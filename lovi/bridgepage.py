@@ -5,7 +5,7 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap)
+from PySide6.QtGui import (QColor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
 from . import bridge, stats, voiceparts
@@ -18,6 +18,7 @@ from .voiceparts import badge, flat
 from .widgets import T, WINDOW, button, window_shape
 
 EDGE, TOP, ROW = 26, 150, 58
+SHELF, WIDEST = 56, 1680  # полка с кнопками внизу; шире этого содержимое не растёт (весь экран)
 HEADROOM = 62  # шапка плашки: иллюстрация и имя стороны
 
 
@@ -238,7 +239,7 @@ class BridgePage(QWidget):
         self.end_btn = button("Отключить", "unplug", self.shut)
         self.end_btn.setToolTip("Разорвать мост: код перестанет работать")
         self.add_btn = button("+ Файлы", "go", self.browse)
-        self.code_btn = button("Показать код", "chip", self.flip_code)
+        self.code_btn = button("Показать код", "unplug", self.flip_code)
         self.net_btn = button("Другой адрес", "chip", self.next_address)
         self.net_btn.setToolTip("Если страница не открывается: у компьютера несколько сетей")
         self.allow_btn = button(ALLOW, "chip", self.allow_access)
@@ -256,7 +257,8 @@ class BridgePage(QWidget):
                      *self.chips.values()):
             item.setParent(self)
             item.setCursor(Qt.PointingHandCursor)
-            tall = 40 if item in (self.add_btn, self.end_btn, self.new_btn) else 32
+            tall = 40 if item in (self.add_btn, self.end_btn, self.new_btn, self.code_btn,
+                                  self.copy_btn) else 32
             # высоту задаём стилем: общий стиль кнопок перебивает setFixedHeight
             item.setStyleSheet(f"QPushButton {{ border-radius: {tall // 2 - 2}px; min-height: {tall - 2}px; "
                                f"max-height: {tall - 2}px; padding: 0 14px; }}")
@@ -544,13 +546,50 @@ class BridgePage(QWidget):
                 self.landed[key] = now
 
     # --- геометрия ---
+    def content(self):
+        """Левый край и ширина содержимого: на большом экране не шире WIDEST, по центру."""
+        wide = min(self.width() - 2 * EDGE, WIDEST)
+        return (self.width() - wide) / 2, wide
+
     def column_width(self):
-        return int(max(188, min(250, self.width() * .27)))
+        return int(max(188, min(420, self.content()[1] * .27)))
+
+    def shelf(self):
+        """Полка внизу во всю ширину содержимого: файлы слева, адрес в центре, код и выход справа."""
+        left, wide = self.content()
+        return QRectF(left, self.height() - 20 - SHELF, wide, SHELF)
 
     def column(self, right):
         wide = self.column_width()
-        x = self.width() - EDGE - wide if right else EDGE
-        return QRectF(x, TOP + 22, wide, self.height() - TOP - 22 - 112)
+        left, full = self.content()
+        x = left + full - wide if right else left
+        top = TOP + 22
+        return QRectF(x, top, wide, self.shelf().top() - 16 - top)
+
+    def send_lines(self):
+        """«Открыть в…» в карточке «Компьютер»: кнопки по ширине карточки, каждая по своему тексту."""
+        shown = [b for b in (*self.chips.values(), self.folder_btn) if not b.isHidden()] \
+            if not self.chips_hidden else []
+        room = self.column(False).width() - 20
+        lines, line, used = [], [], 0
+        for item in shown:
+            item.setMinimumWidth(0)
+            item.setMaximumWidth(16777215)
+            item.adjustSize()
+            if item.width() > room:
+                item.setFixedWidth(int(room))
+            if line and used + 6 + item.width() > room:
+                lines.append(line)
+                line, used = [], 0
+            used += item.width() + (6 if line else 0)
+            line.append(item)
+        if line:
+            lines.append(line)
+        return lines
+
+    def send_height(self):
+        lines = self.send_lines()
+        return 28 + 38 * len(lines) if lines else 0
 
     def middle(self):
         left, right = self.column(False), self.column(True)
@@ -566,7 +605,7 @@ class BridgePage(QWidget):
             items = [(i, True) for i in got if not i["failed"]][::-1]
             items += [(i, False) for i in shared if self.moves.get(i["id"], 0) < 1]
         area = self.column(right).adjusted(10, HEADROOM, -10, -10)
-        room = max(int((area.height() - 46) // ROW), 1)  # снизу кнопка
+        room = max(int((area.height() - (self.send_height() if not right else 0)) // ROW), 1)
         hidden = max(len(items) - room, 0)
         if hidden:
             room -= 1
@@ -575,33 +614,71 @@ class BridgePage(QWidget):
                   for n, (item, incoming) in enumerate(items[:room])]
         return placed, hidden
 
+    chips_hidden = False
+    centre = None   # (адрес, подпись) на полке: где рисовать
+
     def arrange(self):
-        w, h = self.width(), self.height()
+        w = self.width()
         alive = self.state not in ("none", "dead")
-        right = self.column(True)  # зеркально «+ Файлы»
-        self.end_btn.setVisible(alive)
-        self.end_btn.setGeometry(int(right.x() + 10), int(right.bottom() - 50),
-                                 int(right.width() - 20), 40)
+        shelf = self.shelf()
+        mid_y = shelf.center().y()
         waiting = alive and self.state == "wait" and bool(self.ips)
         self.copy_btn.setVisible(waiting)
-        if waiting:  # адрес внизу сам и есть кнопка копирования
+        if waiting:  # адрес на полке сам и есть кнопка копирования
             self.copy_btn.setText("Адрес скопирован" if self.copied
                                   else f"●  {self.ips[self.ip_at]} · копировать")
             self.copy_btn.adjustSize()
-        left = self.column(False)
+        done = self.received()
+        shown = [self.chips[key] for key, _ in ACTIONS
+                 if any(self.fits(key, i["name"]) for i in done)]
+        for item in self.chips.values():
+            item.setVisible(alive and item in shown)
+        self.folder_btn.setVisible(alive and bool(done))
+        # полка: слева «+ Файлы» и «Папка», справа «Код» и «Отключить»
         self.add_btn.setVisible(alive and self.hover < .3)
-        self.add_btn.setGeometry(int(left.x() + 10), int(left.bottom() - 50),
-                                 int(left.width() - 20), 40)
-        middle = self.middle()
         self.code_btn.setVisible(alive and self.state != "wait")
         self.code_btn.setText("Спрятать код" if self.show_code else "Показать код")
-        self.code_btn.adjustSize()
-        self.code_btn.move(int(middle.center().x() - self.code_btn.width() / 2),
-                           int(middle.bottom() - self.code_btn.height() - 12))
+        self.end_btn.setVisible(alive)
+        x = shelf.left() + 8
+        for item in (self.add_btn,):
+            item.adjustSize()
+            item.move(int(x), int(mid_y - item.height() / 2))
+            if not item.isHidden():
+                x += item.width() + 8
+        left_end = x
+        x = shelf.right() - 8
+        for item in (self.end_btn, self.code_btn):
+            item.adjustSize()
+            if not item.isHidden():
+                x -= item.width()
+                item.move(int(x), int(mid_y - item.height() / 2))
+                x -= 8
+        right_start = x
+        # в центре адрес и срок кода; не влезает подпись — убираем её, адрес не трогаем
+        self.centre = None
+        if alive and self.ips:
+            metrics = QFontMetricsF(font(12, False))
+            address = f"●  {self.ips[self.ip_at]}"
+            seconds = int(self.hub.left()) if self.hub else 0
+            hint = ("мост открыт, пока работает программа" if self.hub and self.hub.phone
+                    else f"код сгорит через {seconds // 60}:{seconds % 60:02}")
+            first = self.copy_btn.width() if waiting else metrics.horizontalAdvance(address) + 28
+            second = metrics.horizontalAdvance(hint) + 4
+            free = right_start - left_end - 16
+            if first + 12 + second > free:
+                hint, second = "", 0
+            total = first + (12 + second if hint else 0)
+            start = max(left_end + 8, min(shelf.center().x() - total / 2, right_start - 8 - total))
+            spot = QRectF(start, mid_y - 20, first, 40)
+            self.centre = (spot, address, QRectF(spot.right() + 12, mid_y - 12, second, 24), hint)
+            if waiting:
+                self.copy_btn.move(int(spot.x()), int(mid_y - self.copy_btn.height() / 2))
         self.new_btn.setVisible(not alive)
         self.new_btn.setText("Новый код" if self.state == "dead" else "Попробовать снова")
         self.new_btn.adjustSize()
+        middle = self.middle()
         self.new_btn.move(int((w - self.new_btn.width()) / 2), int(middle.center().y()))
+        # «Другой адрес» и права Windows нужны, только пока ждём: под кодом, как раньше
         self.net_btn.setVisible(alive and self.state == "wait" and len(self.ips) > 1)
         self.net_btn.adjustSize()
         self.allow_btn.setVisible(alive and self.state == "wait" and self.can_allow)
@@ -611,32 +688,16 @@ class BridgePage(QWidget):
         for item in row:
             item.move(int(x), int(middle.bottom() - item.height() - 12))
             x += item.width() + 8
-        done = self.received()
-        shown = [self.chips[key] for key, _ in ACTIONS
-                 if any(self.fits(key, i["name"]) for i in done)]
-        if done:
-            shown.append(self.folder_btn)
-        for item in (*self.chips.values(), self.folder_btn):
-            item.setVisible(item in shown)
-        for item in shown:
-            item.adjustSize()
-        # ряд кнопок по центру, при нехватке места — в две строки
-        lines, line, used = [], [], 0
-        for item in shown:
-            if line and used + 8 + item.width() > w - 2 * EDGE:
-                lines.append(line)
-                line, used = [], 0
-            used += item.width() + (8 if line else 0)
-            line.append(item)
-        if line:
-            lines.append(line)
-        y = h - 54 - 40 * len(lines)
+        # «Открыть в…» внизу карточки «Компьютер»
+        lines = self.send_lines()
+        left = self.column(False)
+        y = left.bottom() - 10 - 38 * len(lines) + 4
         for line in lines:
-            x = (w - sum(i.width() for i in line) - 8 * (len(line) - 1)) / 2
+            x = left.x() + 10
             for item in line:
                 item.move(int(x), int(y))
-                x += item.width() + 8
-            y += 40
+                x += item.width() + 6
+            y += 38
         rows = [r for r in self.rows(False)[0] if not r[2]] if alive else []
         while len(self.crosses) < len(rows):
             cross = Cross(self)
@@ -666,7 +727,7 @@ class BridgePage(QWidget):
         p.fillRect(self.rect(), Qt.transparent)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
-        w, h = self.width(), self.height()
+        w = self.width()
         title, note = WORDS.get(self.state, WORDS["none"])
         title = title.format(phone=self.shape.get("phone") or "Устройство")
         if self.state == "got" and not self.received():
@@ -744,32 +805,40 @@ class BridgePage(QWidget):
         if not left_rows and self.hover < .3:
             self.paint_empty(p, self.column(False), "br:drop", "Брось сюда файлы",
                              "или нажми «+ Файлы»")
-        seconds = int(self.hub.left()) if self.hub else 0
-        texts = [f"●  {self.ips[self.ip_at]}", "Мост открыт, пока работает программа" if self.hub and self.hub.phone
-                 else f"Код сгорит через {seconds // 60}:{seconds % 60:02}"]
-        p.setFont(font(12, False))
-        widths = [p.fontMetrics().horizontalAdvance(t) + 28 for t in texts]
-        button_here = not self.copy_btn.isHidden()
-        if button_here:
-            widths[0] = self.copy_btn.width()
-        x = (w - sum(widths) - 10) / 2
-        for n, (text, wide) in enumerate(zip(texts, widths)):
-            pill = QRectF(x, h - 44, wide, 28)
-            if n == 0 and button_here:
-                self.copy_btn.move(int(x), int(h - 30 - self.copy_btn.height() / 2))
-                x += wide + 10
-                continue
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(pill, 14, 14)
+        self.paint_shelf(p)
+
+    def paint_shelf(self, p):
+        """Полка внизу и подпись «Открыть в…» над кнопками отправки в карточке «Компьютер»."""
+        shelf = self.shelf()
+        p.setPen(QPen(QColor(T["line"]), 1))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(shelf, SHELF / 2, SHELF / 2)
+        lines = self.send_lines()
+        if lines:
+            left = self.column(False)
+            p.setFont(font(11, False))
             p.setPen(QColor(T["mu"]))
-            p.drawText(pill, Qt.AlignCenter, text)
-            x += wide + 10
+            p.drawText(QRectF(left.x() + 14, left.bottom() - 10 - 38 * len(lines) - 20, left.width() - 28, 18),
+                       Qt.AlignLeft | Qt.AlignVCenter, "Открыть в…")
+        if not self.centre:
+            return
+        spot, address, under, hint = self.centre
+        p.setFont(font(12, False))
+        if self.copy_btn.isHidden():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(spot, 20, 20)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(spot, Qt.AlignCenter, address)
+        if hint:
+            p.setPen(QColor(T["mu"]))
+            p.drawText(under, Qt.AlignLeft | Qt.AlignVCenter, hint)
 
     def paint_bridge(self, p):
         middle = self.middle()
         k = ease(self.bridged)
-        side = min(middle.width() - 40, middle.height() - 100, 300)
+        # на большом экране код крупнее: камере проще, середина не пустая
+        side = min(middle.width() - 40, middle.height() - 100, max(300, min(460, self.height() * .32)))
         centre = QPointF(middle.center().x(), middle.top() + (middle.height() - 40) / 2)
         y = centre.y()
         if k > 0:
