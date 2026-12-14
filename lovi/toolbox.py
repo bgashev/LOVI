@@ -1910,6 +1910,79 @@ def glyph(name, colour, size=18):
     return _GLYPHS[key]
 
 
+class NeedNet(QWidget):
+    """Плашка внутри карточки нейро-функции (п.4): нейросети ещё нет — кнопка «Скачать»
+    прямо здесь, с ходом загрузки и отменой. Когда всё скачано, плашка прячется сама.
+    nets: [(готова ли, скачать(progress, cancelled), размер в байтах)]."""
+
+    def __init__(self, nets, width, done=lambda: None):
+        super().__init__()
+        self.nets, self.done = nets, done
+        self.work = Work(self)
+        self.work.progress.connect(self.moved)
+        self.work.finished.connect(self.ended)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(8, 8, 8, 8)
+        column.setSpacing(6)
+        self.text = QLabel("")
+        self.text.setObjectName("sub")
+        self.text.setAlignment(Qt.AlignCenter)
+        self.text.setWordWrap(True)
+        self.go = button("Скачать", "acc", self.press)
+        self.go.setFixedSize(width - 16, 30)
+        column.addWidget(self.text)
+        column.addWidget(self.go)
+        self.setFixedWidth(width)
+        self.sync()
+
+    def missing(self):
+        return [net for net in self.nets if not net[0]()]
+
+    def sync(self):
+        """Показать плашку, только если чего-то не хватает и загрузка не идёт."""
+        if self.work.running:
+            return
+        lack = self.missing()
+        self.setVisible(bool(lack))
+        size = sum(net[2] for net in lack) / 1e6
+        self.text.setText("Нейросеть ещё не скачана")
+        self.go.setText(f"Скачать · {size:.0f} МБ")
+
+    def press(self):
+        if self.work.running:
+            return self.work.cancel()
+        lack = self.missing()
+        total = sum(net[2] for net in lack) or 1
+
+        def job(progress, cancelled):
+            base = 0
+            for _, fetch, size in lack:
+                fetch(lambda s, *_: progress((base + s * size) / total), cancelled)
+                base += size
+        self.go.setText("Отмена")
+        self.text.setText("Качаю 0%")
+        self.work.start(job)
+
+    def moved(self, share, _caption):
+        self.text.setText(f"Качаю {share * 100:.0f}%")
+
+    def ended(self, _result, error, stopped):
+        self.sync()
+        if error and not stopped:
+            self.text.setText("Не скачалась: " + error)
+        if not self.missing():
+            self.done()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(T["ac"]), 1))
+        tint = QColor(T["ac"])
+        tint.setAlpha(26)
+        p.setBrush(tint)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+
+
 class Plate(QWidget):
     """Подложка карточки: тот же молочный (в тёмной теме — приподнятый) тон, что по всей программе."""
 
@@ -2473,6 +2546,7 @@ class PhotoEdit(Studio):
     # --- «Нейро»: заливка, расширение кадра, увеличение, удаление фона ---
 
     def build_ai(self):
+        from .neural import inpaint, upscaler
         body = QWidget()
         box = QVBoxLayout(body)
         box.setContentsMargins(0, 0, 0, 0)
@@ -2505,6 +2579,13 @@ class PhotoEdit(Studio):
             self.ai_cards.append(card)
             return column
 
+        self.needs = []
+
+        def need(column, nets):
+            plate = NeedNet(nets, inside)
+            self.needs.append(plate)
+            column.addWidget(plate)
+
         def wide(text, kind, action, high=34, width=inside):
             item = button(text, kind, action)
             item.setFixedSize(width, high)
@@ -2516,6 +2597,7 @@ class PhotoEdit(Studio):
         fill.setToolTip("Обведи предмет: нейросеть уберёт его и дорисует фон")
         fill.setIcon(fill_icon(False))
         column.addWidget(fill)
+        need(column, [(inpaint.ready, inpaint.prepare, inpaint.SIZE)])
         self.ai_buttons = []
         column = section("list", "Улучшить")
         row = QHBoxLayout()
@@ -2529,6 +2611,11 @@ class PhotoEdit(Studio):
         self.cut_btn = wide("Удалить фон", "soft", self.cut_background)
         self.ai_buttons.append(self.cut_btn)
         column.addWidget(self.cut_btn)
+        fast = upscaler.MODELS["fast"]
+        need(column, [(lambda: upscaler.ready("fast"),
+                       lambda progress, cancelled: upscaler.prepare("fast", progress, cancelled),
+                       fast["size"]),
+                      (toolwork.model_ready, toolwork.fetch_model, toolwork.MODEL_SIZE)])
         self.ai_note = QLabel("")
         self.ai_note.setObjectName("sub")
         self.ai_note.setWordWrap(True)
@@ -2548,6 +2635,8 @@ class PhotoEdit(Studio):
         self.paint_ai()
 
     def paint_ai(self):
+        for plate in getattr(self, "needs", ()):   # нейросеть могли скачать в другом месте программы
+            plate.sync()
         for card in self.ai_cards:  # картинки зависят от темы и акцента
             card.art.setPixmap(QPixmap.fromImage(glyphs.art(card.glyph)))
             # на молочной карточке «мягкие» кнопки сливались с фоном — кладём их тоном окна
@@ -2606,7 +2695,9 @@ class PhotoEdit(Studio):
 
         def job(progress, cancelled):
             from PIL import Image
-            progress(0.1, "Ищу предмет")
+            if not toolwork.model_ready():
+                toolwork.fetch_model(lambda s: progress(s * .6, "Скачиваю нейросеть"), cancelled)
+            progress(0.65, "Ищу предмет")
             flat = Image.new("RGBA", picture.size, "white")
             flat.alpha_composite(picture.convert("RGBA"))
             mask = toolwork.raw_mask(flat)
