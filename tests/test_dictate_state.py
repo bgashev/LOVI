@@ -27,3 +27,53 @@ class AfterChat(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnKey(unittest.TestCase):
+    """Своё сочетание для «Диктовки везде»: запись, разбор и смена на лету."""
+
+    def test_custom_combo(self):
+        from PySide6.QtCore import Qt
+        from lovi.dictate import keys
+        combo = keys.from_qt(Qt.Key_D, Qt.ControlModifier | Qt.AltModifier)
+        self.assertEqual(combo, "custom:ctrl+alt:D")
+        self.assertEqual(keys.label(combo), "Ctrl + Alt + D")
+        key = keys.Hotkey()
+        key.choose(combo)
+        self.assertEqual(key.table[key.combo][2], ord("D"))
+        key.choose("f9")
+        self.assertEqual((key.combo, key.table), ("f9", keys.COMBOS))
+        key.choose("custom::Q")   # одна буква без модификатора не берётся
+        self.assertEqual(key.combo, "f9")
+        self.assertEqual(keys.label("непонятно"), "Ctrl + Пробел")
+
+    def test_chip_records_combo(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from lovi.dictate.page import KeyChips
+        chips = KeyChips("ctrl_space")
+        got, rec = [], []
+        chips.changed.connect(got.append)
+        chips.recording.connect(rec.append)
+        chips.pick(len(chips.options) - 1)
+        self.assertTrue(chips.listening)
+        QTest.keyClick(chips, Qt.Key_J, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertEqual(got, ["custom:ctrl+shift:J"])
+        self.assertEqual(rec, [True, False])
+        self.assertEqual(chips.options[-1][1], "Ctrl + Shift + J")
+        chips.pick(len(chips.options) - 1)
+        QTest.keyClick(chips, Qt.Key_Escape)
+        self.assertFalse(chips.listening)
+
+    def test_stuck_recognition_frees_key(self):
+        window = QWidget()
+        window.settings = {"llm_folder": "/nonexistent"}
+        made = service.Service(window)
+        said = []
+        made.overlay = lambda: type("Screen", (), {"notice": lambda _, text, bad: said.append(text),
+                                                   "work": lambda _: None})()
+        made.finish()
+        self.assertEqual(made.state, "work")
+        made.unstick(made.run)
+        self.assertEqual(made.state, "idle")
+        self.assertEqual(said, ["Не расслышал, попробуй ещё раз"])

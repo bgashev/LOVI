@@ -10,6 +10,7 @@ from . import keys, overlay, typer
 
 DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
             "dictate_view": "plaque", "dictate_appear": "swarm"}
+STUCK_MS = 25000   # дольше распознавание фразы не идёт даже на слабом ПК
 SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
 
 
@@ -26,6 +27,7 @@ class Service(QObject):
         self.ears.words.connect(self.on_words)
         self.screen = None
         self.state, self.where, self.pressed_at = "idle", "world", 0.0
+        self.pressed_before = 0.0   # когда начали прошлую диктовку
         self.words, self.demo_run, self.run = [], False, 0
         self.typed = 0   # сколько твёрдых слов уже напечатано по ходу диктовки
 
@@ -100,8 +102,11 @@ class Service(QObject):
             self.state, self.words, self.run = "idle", [], self.run + 1
         if self.state == "listen":       # режим «нажал и нажал»
             return self.finish()
+        if self.state == "work" and time.monotonic() - self.pressed_before > STUCK_MS / 1000:
+            self.unstick(self.run)
         if self.state != "idle":
             return
+        self.pressed_before = self.pressed_at
         chat = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
         if chat is not None and chat.ears.listening:
             return self.overlay().notice("Уже слушаю в чате", True)
@@ -134,8 +139,21 @@ class Service(QObject):
 
     def finish(self):
         self.state = "work"
+        self.run += 1
+        mine = self.run
         self.ears.stop()
         self.overlay().work()
+        QTimer.singleShot(STUCK_MS, self, lambda: self.unstick(mine))
+
+    def unstick(self, mine):
+        """Распознавание не вернулось: не держим клавишу мёртвой, следующее нажатие снова слушает."""
+        if mine != self.run or self.state != "work":
+            return
+        self.ears.cancel()
+        self.state, self.words = "idle", []
+        if self.screen:
+            self.screen.leave()
+        self.overlay().notice("Не расслышал, попробуй ещё раз", True)
 
     def on_level(self, level):
         if self.screen and self.state == "listen":

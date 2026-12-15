@@ -1,4 +1,6 @@
 """Страница «Диктовка везде»: слева тренажёр с большой клавишей, справа настройки."""
+import sys
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen,
                            QRadialGradient, QRegion)
@@ -39,20 +41,25 @@ class Chips(QWidget):
 
     def __init__(self, options, current, room=462):
         super().__init__()
+        self.room = room
         self.options = [(key, SHORT.get(text, text)) for key, text in options]
         self.current = current
+        self.lay_out()
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+
+    def lay_out(self):
         metrics = QFontMetricsF(plain(13))
         self.rects, x, y, wide = [], 4, 4, 0
         for _, text in self.options:
             w = round(metrics.horizontalAdvance(text)) + 24
-            if x + w + 4 > room and x > 4:
+            if x + w + 4 > self.room and x > 4:
                 x, y = 4, y + 36
             self.rects.append(QRectF(x, y, w, 32))
             x += w + 4
             wide = max(wide, x)
         self.setFixedSize(wide, y + 36)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
+        self.update()
 
     def pick(self, index):
         key = self.options[index % len(self.options)][0]
@@ -73,6 +80,9 @@ class Chips(QWidget):
         keys_ = [key for key, _ in self.options]
         self.pick((keys_.index(self.current) if self.current in keys_ else 0) + step)
 
+    def is_on(self, key):
+        return key == self.current
+
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
@@ -81,11 +91,80 @@ class Chips(QWidget):
         p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
         p.setFont(plain(13))
         for (key, text), rect in zip(self.options, self.rects):
-            on = key == self.current
+            on = self.is_on(key)
             if on:
                 glass_lens(p, rect, 16)
             p.setPen(QColor(T["fg" if on else "mu"]))
             p.drawText(rect, Qt.AlignCenter, text)
+
+
+class KeyChips(Chips):
+    """Клавиша запуска: готовые сочетания и «Своё…» — нажми его и затем свои клавиши."""
+    recording = Signal(bool)
+
+    def __init__(self, current):
+        super().__init__(self.choices(current), current)
+        self.listening = False
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    @staticmethod
+    def choices(current):
+        own = keys.custom(current)
+        return [(k, v[0]) for k, v in keys.COMBOS.items()] + [("record", own[0] if own else "Своё…")]
+
+    def labels(self, word=None):
+        self.options = [(k, SHORT.get(t, t)) for k, t in self.choices(self.current)]
+        if word:
+            self.options[-1] = ("record", word)
+        self.lay_out()
+
+    def pick(self, index):
+        key = self.options[index % len(self.options)][0]
+        if key != "record":
+            self.stop_listening()
+            return super().pick(index)
+        self.listening = True
+        self.labels("\u2002 Нажми клавиши…")
+        self.setFocus()
+        self.recording.emit(True)
+
+    def stop_listening(self):
+        if self.listening:
+            self.listening = False
+            self.labels()
+            self.recording.emit(False)
+
+    def focusOutEvent(self, event):
+        self.stop_listening()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if not self.listening:
+            return super().keyPressEvent(event)
+        if event.key() == Qt.Key_Escape:
+            return self.stop_listening()
+        combo = keys.from_qt(event.key(), event.modifiers(), sys.platform == "darwin")
+        if combo:
+            self.listening = False
+            self.current = combo
+            self.labels()
+            self.recording.emit(False)
+            self.changed.emit(combo)
+        elif event.key() not in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Shift, Qt.Key_Meta):
+            self.setToolTip("Нужно Ctrl, Alt, Shift или Win плюс буква, цифра или пробел; F1–F24 можно одну")
+            self.labels("Ещё раз…")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.listening:   # мигающая точка записи у «Нажми клавиши…»
+            p = painter(self)
+            rect = self.rects[-1]
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(QPointF(rect.left() + 14, rect.center().y()), 3.5, 3.5)
+
+    def is_on(self, key):
+        return key == self.current or (key == "record" and (self.listening or bool(keys.custom(self.current))))
 
 
 class Views(QWidget):
@@ -386,10 +465,26 @@ class DictatePage(FullPage):
         self.service.put(name, key)
         self.service.apply()
         if name == "dictate_key":
-            self.keycaps.show_combo(keys.COMBOS[key][0])
+            self.keycaps.show_combo(keys.label(key))
             self.sync()
         if name in SHOWN:
             self.stage.play()
+
+    def key_chips(self):
+        item = KeyChips(self.service.get("dictate_key"))
+        item.changed.connect(lambda key: self.choose("dictate_key", key))
+        item.recording.connect(self.recording)
+        return item
+
+    def recording(self, on):
+        """Пока пишем своё сочетание, старое не срабатывает и не печатает в чужие окна."""
+        if on:
+            self.service.hotkey.stop()
+            self.note_text = "Нажми своё сочетание: Ctrl, Alt, Shift или Win плюс клавиша · Esc — отмена"
+            return self.update()
+        if self.service.get("dictate_on"):
+            self.service.hotkey.start()
+        self.sync()
 
     def chips(self, name, options):
         item = Chips(options, self.service.get(name))
@@ -402,7 +497,7 @@ class DictatePage(FullPage):
         self.power.toggled.connect(self.toggle)
         self.stage = Stage(self.service, self)
         self.keycaps = Keycaps(self)
-        self.keycaps.show_combo(keys.COMBOS[self.service.get("dictate_key")][0])
+        self.keycaps.show_combo(keys.label(self.service.get("dictate_key")))
         self.keycaps.pressed.connect(self.stage.begin)
         self.keycaps.released.connect(self.stage.release)
         self.full_btn = Pill("На весь экран", self)
@@ -424,7 +519,7 @@ class DictatePage(FullPage):
         appear = self.chips("dictate_appear", overlay.APPEARS)
         appear.setToolTip("Как появляется плашка: только для вида «Плашка»")
         stack.addWidget(Card("keyboard", "Запуск", "клавиша и режим",
-                             self.chips("dictate_key", [(k, v[0]) for k, v in keys.COMBOS.items()]),
+                             self.key_chips(),
                              self.chips("dictate_mode", [("hold", "Держать"), ("tap", "Нажать")])))
         stack.addWidget(Card("eye", "Что видно", "пока слушаю", views, appear))
         stack.addStretch()
@@ -449,7 +544,7 @@ class DictatePage(FullPage):
         elif not model:
             text = "Не хватает модели речи: нажми микрофон в LOVI AI и согласись скачать"
         else:
-            text = "Готова: " + keys.COMBOS[self.service.get("dictate_key")][0]
+            text = "Готова: " + keys.label(self.service.get("dictate_key"))
         self.note_text = text
         self.update()
 
