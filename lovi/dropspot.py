@@ -16,8 +16,10 @@ from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPointF, QRect, QRect
 from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import dropclip
 from .dropgoo import WAKE, Goo, spring
 from .home import renderer
+from .llm.lens import draw
 from .parts import font
 from .radar import picture
 from .widgets import T
@@ -256,8 +258,8 @@ class Card(QWidget):
 
     @staticmethod
     def local(event):
-        data = event.mimeData()
-        return [u.toLocalFile() for u in data.urls() if u.isLocalFile()] if data.hasUrls() else []
+        """Файлы с диска, а ссылки из браузера и выделенный текст — маленькими файлами."""
+        return dropclip.from_mime(event.mimeData())
 
     def take(self, event):
         event.setDropAction(Qt.CopyAction)  # только копия: исходник в папке не трогаем
@@ -363,7 +365,7 @@ class Card(QWidget):
         if self.files and not self.flight:
             p.setPen(QColor(T["mu"]))
             p.setFont(font(11, False))
-            name = (os.path.basename(self.files[0].rstrip("/\\")) if len(self.files) == 1
+            name = (dropclip.title(self.files[0]) if len(self.files) == 1
                     else f"Выбрано: {len(self.files)}")
             name = QFontMetricsF(p.font()).elidedText(name, Qt.ElideMiddle, 108)
             p.drawText(QRectF(middle.x() - 56, middle.y() + 26, 112, 16), Qt.AlignCenter, name)
@@ -433,13 +435,18 @@ class Card(QWidget):
             p.save()
             p.translate(centre + QPointF((number - (len(shown) - 1) / 2) * 14, 0))
             p.rotate((number - (len(shown) - 1) / 2) * 9)
+            kind = dropclip.kind_of(path)
             ext = "ПАПКА" if os.path.isdir(path) else os.path.splitext(path)[1][1:5].upper() or "ФАЙЛ"
+            tint = {"link": dropclip.LINK_COLOUR, "text": dropclip.TEXT_COLOUR}.get(kind)
             p.setPen(QPen(QColor(T["card"]), 2))
-            p.setBrush(QColor.fromHsv(sum(map(ord, ext)) * 37 % 360, 150, 180))
+            p.setBrush(QColor(tint) if tint else QColor.fromHsv(sum(map(ord, ext)) * 37 % 360, 150, 180))
             p.drawRoundedRect(QRectF(-23, -29, 46, 58), 9, 9)
-            p.setPen(QColor("#ffffff"))
-            p.setFont(font(10))
-            p.drawText(QRectF(-23, -29, 46, 58), Qt.AlignCenter, ext)
+            if tint:  # ссылка и текст: значок вместо расширения
+                draw(p, kind, QPointF(0, 0), 22, QColor("#ffffff"), 2.0)
+            else:
+                p.setPen(QColor("#ffffff"))
+                p.setFont(font(10))
+                p.drawText(QRectF(-23, -29, 46, 58), Qt.AlignCenter, ext)
             p.restore()
 
     def paint_peer(self, p, rect, key, title, kind):

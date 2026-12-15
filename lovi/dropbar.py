@@ -17,7 +17,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from .llm.lens import slab
+from . import dropclip
+from .llm.lens import draw, slab
 from .parts import font
 from .widgets import T
 
@@ -202,6 +203,9 @@ KINDS = (
 
 
 def tile_of(path):
+    kind = dropclip.kind_of(path)
+    if kind != "file":  # ссылка и текст: значок вместо расширения
+        return "", QColor(dropclip.LINK_COLOUR if kind == "link" else dropclip.TEXT_COLOUR)
     if os.path.isdir(path):
         return "", QColor("#F5A623")
     ext = os.path.splitext(path)[1][1:].lower()
@@ -214,7 +218,8 @@ def tile_of(path):
 
 class Chip:
     def __init__(self, path):
-        self.path, self.name = path, os.path.basename(path.rstrip("/\\")) or path
+        self.path, self.name = path, dropclip.title(path)
+        self.kind = "folder" if os.path.isdir(path) else dropclip.kind_of(path)
         self.life, self.leaving, self.cross = 0.0, False, 0.0
         self.ext, self.tint = tile_of(path)
 
@@ -269,7 +274,7 @@ class Shelf(QWidget):
             out.append(("more", QFontMetrics(weighted(12, QFont.DemiBold)).horizontalAdvance(text) + 12, text))
         if not live:
             out.append(("hint", QFontMetrics(weighted(13, QFont.Normal)).horizontalAdvance(
-                "Брось файлы сюда") + 20, None))
+                "Брось файл, ссылку или текст") + 20, None))
         out.append(("sep", 1, None))
         out.append(("add", self.ADD, None))
         return out
@@ -371,7 +376,7 @@ class Shelf(QWidget):
             elif kind == "hint":
                 p.setPen(colour("mu"))
                 p.setFont(weighted(13, QFont.Normal))
-                p.drawText(box, Qt.AlignCenter, "Брось файлы сюда")
+                p.drawText(box, Qt.AlignCenter, "Брось файл, ссылку или текст")
             elif kind == "sep":
                 p.fillRect(QRectF(box.left(), box.center().y() - 12, 1, 24), colour("line"))
             elif kind == "add":
@@ -399,13 +404,16 @@ class Shelf(QWidget):
         tile = QRectF(5, 5, 30, 30)
         p.setBrush(item.tint)
         p.drawRoundedRect(tile, 7, 7)
-        fold = QPainterPath(QPointF(tile.right() - 7, tile.top()))
-        fold.lineTo(tile.right(), tile.top() + 7)
-        fold.lineTo(tile.right() - 7, tile.top() + 7)
-        fold.closeSubpath()
-        p.setBrush(QColor(255, 255, 255, 115))
-        p.drawPath(fold)
-        if item.ext:
+        if item.kind not in ("link", "text"):  # загнутый уголок только у файлов
+            fold = QPainterPath(QPointF(tile.right() - 7, tile.top()))
+            fold.lineTo(tile.right(), tile.top() + 7)
+            fold.lineTo(tile.right() - 7, tile.top() + 7)
+            fold.closeSubpath()
+            p.setBrush(QColor(255, 255, 255, 115))
+            p.drawPath(fold)
+        if item.kind in ("link", "text"):
+            draw(p, item.kind, tile.center(), 17, QColor("#ffffff"), 2.0)
+        elif item.ext:
             p.setPen(QColor("#ffffff"))
             p.setFont(weighted(9, QFont.ExtraBold))
             p.drawText(tile.adjusted(0, 2, 0, 0), Qt.AlignCenter, item.ext)
@@ -419,7 +427,8 @@ class Shelf(QWidget):
             p.drawPath(folder.translated(-1, -1))
         p.setPen(colour("fg"))
         p.setFont(self.name_font())
-        short = p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, self.NAME)
+        short = p.fontMetrics().elidedText(item.name, Qt.ElideRight if item.kind == "text" else Qt.ElideMiddle,
+                                            self.NAME)
         p.drawText(QRectF(43, 0, self.NAME + 4, self.HIGH), Qt.AlignLeft | Qt.AlignVCenter, short)
         if item.cross > .02:
             shown = ease(item.cross)
