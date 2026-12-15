@@ -1,7 +1,7 @@
 """Чат «Поток»: капсулы кнопок, рой сбоку от ответа, вылет реплики из поля, цитата и «вниз»."""
 import math
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QPushButton, QWidget)
@@ -79,6 +79,10 @@ class Fly(QWidget):
         self.move_.setEasingCurve(QEasingCurve.OutCubic)
         self.move_.valueChanged.connect(self.step)
         self.move_.finished.connect(self.land)
+        self.landed = False
+        # страховка: если анимация встанет, призрак не должен навсегда закрыть поле ввода
+        # чёрной плашкой со старым вопросом
+        QTimer.singleShot(1400, self, self.land)
         self.show()
         self.raise_()
         self.move_.start()
@@ -88,9 +92,15 @@ class Fly(QWidget):
         self.update()
 
     def land(self):
+        if self.landed:
+            return
+        self.landed = True
+        self.move_.stop()
         self.hide()
-        self.done()
-        self.deleteLater()
+        try:
+            self.done()
+        finally:
+            self.deleteLater()
 
     def paintEvent(self, _):
         k = self.share

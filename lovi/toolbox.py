@@ -3215,6 +3215,18 @@ PAGES = {"cutout": Cutout, "photo": PhotoEdit,
          "voice": VoiceSplit, "split": Split, "join": Join, "order": Order}
 
 
+def body(rect):
+    """Окно без шапки: снизу скруглённые углы окна. Прямоугольная обрезка срезала нижнюю полосу
+    целиком, и в ней на время перехода проглядывала соседняя страница (низ LOVI AI под инструментами)."""
+    radius = WINDOW["radius"]
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(rect.x(), rect.y() + TOP - radius, rect.width(), rect.height() - TOP + radius),
+                        radius, radius)
+    top = QPainterPath()
+    top.addRect(QRectF(rect.x(), rect.y() + TOP, rect.width(), rect.height() - TOP))
+    return path.intersected(top)
+
+
 class Melt(QWidget):
     """Снимок прежнего экрана тает над новым: переход без рывка."""
 
@@ -3240,7 +3252,8 @@ class Melt(QWidget):
         p = painter(self)
         p.setOpacity(1 - self.t)
         # шапку и скруглённые углы окна не трогаем: они настоящие
-        p.setClipRect(QRectF(0, TOP, self.width(), self.height() - TOP - WINDOW["radius"]))
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setClipPath(body(QRectF(self.rect())))
         p.drawPixmap(0, 0, self.picture)
 
 
@@ -3278,8 +3291,8 @@ class Ghost(QWidget):
         p.scale(scale, scale)
         corner = QPointF(-self.width() / 2, -self.height() / 2)
         # верхнюю строку и скруглённые углы окна из снимка не берём
-        p.setClipRect(QRectF(corner.x(), corner.y() + TOP, self.width(),
-                             self.height() - TOP - WINDOW["radius"]))
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setClipPath(body(QRectF(corner.x(), corner.y(), self.width(), self.height())))
         p.drawPixmap(corner, self.picture)
 
 

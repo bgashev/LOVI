@@ -1,10 +1,11 @@
 """«LOVI AI»: один разговор. Текст, картинки, видео и голос считает сам компьютер."""
 import os
 import re
+import threading
 import time
 import uuid
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QRect, QRectF, QSize, QSizeF,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, QSizeF,
                             QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, Signal)
 from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPen,
@@ -307,8 +308,9 @@ class Markdown(QTextBrowser):
                     wide.append((piece, roomy))
                     continue
             pieces.append(piece)
-        self.document().setMarkdown("\n".join(pieces), QTextDocument.MarkdownNoHTML
+        self.document().setMarkdown(chatlook.airy("\n".join(pieces)), QTextDocument.MarkdownNoHTML
                                     | QTextDocument.MarkdownDialectGitHub)
+        self.air()
         self.dress_tables()
         if self.color == "bg":  # в тёмной реплике синяя ссылка не читается
             self.lighten_links()
@@ -340,6 +342,31 @@ class Markdown(QTextBrowser):
             self.strips.append((block, strip))
 
     PAD = 8  # поле внутри ячейки
+
+    def air(self):
+        """Воздух между абзацами, заголовками и пунктами: модель пишет плотно, а читать
+        удобнее, когда у каждого куска своё место."""
+        size = chatlook.px()
+        block = self.document().firstBlock()
+        first, last_list = True, None
+        while block.isValid():
+            cursor = QTextCursor(block)
+            if cursor.currentTable() is None:
+                look = block.blockFormat()
+                listed = block.textList()
+                if look.headingLevel():
+                    look.setTopMargin(0 if first else round(size * .95))
+                    look.setBottomMargin(round(size * .3))
+                elif listed is not None:
+                    look.setTopMargin(round(size * .15) if listed is not last_list and not first else 0)
+                    look.setBottomMargin(round(size * .28))
+                elif block.text().strip():
+                    look.setTopMargin(round(size * .55) if last_list is not None else 0)
+                    look.setBottomMargin(round(size * .6))
+                cursor.setBlockFormat(look)
+                last_list = listed
+                first = first and not block.text().strip()
+            block = block.next()
 
     def dress_tables(self):
         """Таблица в стиле чата: «чернильная» шапка, полосы строк, без решётки.
@@ -1239,6 +1266,7 @@ class LlmPage(FullPage):
             self.chooser = hero.Chooser(self)
             self.chooser.picked.connect(self.picked_form)
             self.chooser.closed.connect(self.form_closed)
+            self.chooser.leaving.connect(self.form_leaving)
         start = orb.mapTo(self, QPoint(orb.width() // 2, orb.height() // 2))
         top = 52
         keep = self.scroll.sizePolicy()
@@ -1246,7 +1274,7 @@ class LlmPage(FullPage):
         self.scroll.setSizePolicy(keep)
         self.scroll.setVisible(False)
         self.chooser.open(QRect(0, top, self.width(), self.holder.mapTo(self, QPoint(0, 0)).y() - top),
-                          start)
+                          start, 72 * orb.zoom, self.form_home)
         self.talk_parts()
 
     def picked_form(self, key):
@@ -1255,7 +1283,26 @@ class LlmPage(FullPage):
         appstore.save_settings(self.box.host.settings)
         self.chooser.update()
 
+    def form_home(self):
+        """Куда садится фигура: центр и радиус сферы, из которой её открыли (в координатах страницы)."""
+        orb = self.chosen_from()
+        if orb is None or not isValid(orb):
+            return None
+        return QPointF(orb.mapTo(self, QPoint(orb.width() // 2, orb.height() // 2))), 72 * orb.zoom
+
+    def form_leaving(self):
+        """Выбор закрывается: переписка встаёт на место сразу, пока фигура летит к своей сфере,
+        а сама маленькая сфера ждёт, пока фигура в неё сядет (иначе было две и рывок)."""
+        self.scroll.setVisible(True)
+        orb = self.chosen_from()
+        if orb is not None and isValid(orb):
+            orb.ghost = True
+
     def form_closed(self):
+        orb = self.chosen_from()
+        if orb is not None and isValid(orb):
+            orb.ghost = False
+            orb.update()
         self.scroll.setVisible(True)
         self.talk_parts()
         self.input.setFocus()
@@ -1750,10 +1797,21 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.squeezer.start(job)
 
     def unload(self):
-        if not self.reply.running:
-            self.server.cool()
-            self.server.stop()
-            self.sync()
+        """Выгрузить модель. Ждать движок (до 13 секунд) — не в окне: иначе раздел замирает."""
+        if self.reply.running:
+            return
+        server, was, page = self.server, self.server.model, self
+
+        def job():
+            server.cool()
+            with server.lock:   # пока ждали, мог начаться новый ответ на той же модели
+                if server.model == was and not page.reply.running:
+                    server.stop()
+
+        threading.Thread(target=job, daemon=True).start()
+        self.unload_btn.hide()
+        for wait in (400, 2500, 6000):
+            QTimer.singleShot(wait, self, self.sync)
 
     # --- вложения --------------------------------------------------------------------
     def add(self, paths):

@@ -19,6 +19,17 @@ def smooth(value):
     return value * value * (3 - 2 * value)
 
 
+def units(text):
+    """Длина в единицах документа Qt (UTF-16)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def pictured(word):
+    """Есть ли в слове эмодзи или пиктограмма: их рисует цветной шрифт, контур ему не годится."""
+    return any(ord(c) > 0xFFFF or 0x2190 <= ord(c) <= 0x2BFF or ord(c) in (0xFE0F, 0x200D)
+               for c in word)
+
+
 class Fog:
     """Новые слова ответа выплывают из дымки. Работает поверх уже набранного документа."""
 
@@ -36,12 +47,15 @@ class Fog:
         now = time.monotonic() if now is None else now
         plain = self.view.document().toPlainText()
         start = min(self.seen, len(plain))
-        at, delay = start, 0.0
+        # позиции документа считаются в UTF-16: эмодзи там два знака, а в строке Python один,
+        # поэтому ведём счёт в единицах документа, иначе дымка режет эмодзи пополам («??»)
+        at, delay = units(plain[:start]), 0.0
         for word in plain[start:].split(" "):
-            if word:
-                self.words.append((at, at + len(word), now + delay))
+            size = units(word)
+            if word and not pictured(word):   # эмодзи без дымки: контур делает их «квадратиками»
+                self.words.append((at, at + size, now + delay))
                 delay += min(.05, .6 / max(1, plain[start:].count(" ")))
-            at += len(word) + 1
+            at += size + 1
         self.seen = len(plain)
         self.apply(now)
         if self.words:

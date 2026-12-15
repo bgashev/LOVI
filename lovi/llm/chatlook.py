@@ -118,3 +118,32 @@ class Panel(QWidget):
 def short_dashes(text):
     """Длинное и среднее тире в ответах — короткой чёрточкой: людей раздражает «ИИ-тире»."""
     return text.replace("\u2014", "-").replace("\u2013", "-")
+
+
+_MARK = ("#", ">", "|", "```", "~~~", "---", "***")
+
+
+def _plain(line):
+    bare = line.lstrip()
+    if bare != line:   # отступ: продолжение пункта списка или код, не трогаем
+        return False
+    return bool(bare) and not bare.startswith(_MARK) and not _item(bare)
+
+
+def _item(line):
+    bare = line.lstrip()
+    return bare.startswith(("- ", "* ", "+ ")) or (bare[:1].isdigit() and ". " in bare[:5])
+
+
+def airy(text):
+    """Две строки простого текста подряд — это два абзаца, а не один слипшийся: модели
+    ставят один перенос там, где имели в виду новый абзац."""
+    lines, out, fence = text.split("\n"), [], False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        out.append(line)
+        if not fence and i + 1 < len(lines) and _plain(lines[i + 1]) and not line.endswith("  ") \
+                and (_plain(line) or _item(line)):
+            out.append("")   # после пункта списка простая строка — уже не продолжение пункта
+    return "\n".join(out)
