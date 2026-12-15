@@ -97,6 +97,8 @@ class IdCard(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(face.card_fill(card))
         p.drawRoundedRect(card, 24, 24)
+        p.setBrush(face.card_glow(card))
+        p.drawRoundedRect(card, 24, 24)
         spot = QRectF(18, 18, 68, 68)
         if self.mix < 1.0:   # прежнее гаснет, новое вырастает из чуть меньшего и проявляется
             p.setOpacity(1.0 - self.mix)
@@ -110,7 +112,8 @@ class IdCard(QWidget):
             face.paint_face(p, spot, self.name, self.pix)
             p.restore()
             p.setOpacity(1.0)
-            halo = QColor(255, 255, 255, int(150 * (1.0 - self.mix)))   # круг расходится от фото
+            halo = QColor(T["fg"])   # круг расходится от фото
+            halo.setAlpha(int(110 * (1.0 - self.mix)))   # круг расходится от фото
             p.setPen(QPen(halo, 2))
             p.setBrush(Qt.NoBrush)
             spread = 6 * self.mix
@@ -120,16 +123,16 @@ class IdCard(QWidget):
             face.paint_face(p, spot, self.name, self.pix)
         if self.turn.state() == QVariantAnimation.Running:
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(255, 255, 255, 230), 2.4, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(T["fg"]), 2.4, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(spot.adjusted(-5, -5, 5, 5), -int(self.turn.currentValue() * 16), 100 * 16)
             p.setPen(Qt.NoPen)
-        p.setPen(QColor("#FFFFFF"))
+        p.setPen(QColor(T["fg"]))
         p.setFont(typeface.display(19, QFont.Black))
         width = self.width() - 124
         p.drawText(QRectF(104, 26, width, 28), Qt.AlignVCenter | Qt.AlignLeft,
                    p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, width))
         p.setFont(typeface.display(12, QFont.Bold))
-        p.setPen(QColor(255, 255, 255, 190))
+        p.setPen(QColor(T["mu"]))
         p.drawText(QRectF(104, 56, width, 20), Qt.AlignVCenter | Qt.AlignLeft,
                    p.fontMetrics().elidedText(self.email, Qt.ElideRight, width))
 

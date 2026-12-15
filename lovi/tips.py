@@ -132,7 +132,13 @@ class Tips(QObject):
         self.look.start()
 
     def scan(self):
-        self.attach(QApplication.widgetAt(QCursor.pos()))
+        spot = QCursor.pos()
+        self.attach(QApplication.widgetAt(spot))
+        # поверх окна бывают прозрачные окна-слои: тогда widgetAt видит слой, а не карточку
+        # под ним, и вылезает системный прямоугольник с острыми углами. Смотрим и в сами окна.
+        for window in QApplication.topLevelWidgets():
+            if window.isVisible() and window.geometry().contains(spot):
+                self.attach(window.childAt(window.mapFromGlobal(spot)))
 
     def attach(self, widget):
         while widget is not None:

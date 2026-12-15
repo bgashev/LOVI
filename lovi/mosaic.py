@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QRadialGradient)
+                           QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from .parts import font
@@ -207,6 +207,52 @@ def blurred(image, amount):
         small = small.scaled(small.width() * 2, small.height() * 2,
                              Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     return small
+
+
+def soft_copy(image, amount):
+    """Та же сила, что у blurred(image, amount), но гауссом: без ступенек и квадратиков."""
+    return gaussian(image, 1.9 * (1 + amount * .75))
+
+
+def gaussian(image, radius):
+    """Честное гауссово размытие без ступенек, для картинок, что рисуются один раз.
+    radius — в пикселях самой картинки; края считаются прозрачными, поэтому рисуйте с запасом."""
+    if radius < .5:
+        return image
+    from PySide6.QtWidgets import QGraphicsBlurEffect, QGraphicsPixmapItem, QGraphicsScene
+    ratio = image.devicePixelRatio()
+    flat = QImage(image)
+    flat.setDevicePixelRatio(1)
+    pad = int(radius * 1.5) + 2 if not flat.hasAlphaChannel() else 0
+    if pad:  # непрозрачная картинка: края продлеваем, иначе к ним размытие светлеет
+        wide = QImage(flat.width() + 2 * pad, flat.height() + 2 * pad, QImage.Format_RGB32)
+        q = QPainter(wide)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        w, h = flat.width(), flat.height()
+        q.drawImage(pad, pad, flat)
+        q.drawImage(QRectF(pad, 0, w, pad), flat.copy(0, 0, w, 1))
+        q.drawImage(QRectF(pad, pad + h, w, pad), flat.copy(0, h - 1, w, 1))
+        q.drawImage(QRectF(0, 0, pad, h + 2 * pad), wide.copy(pad, 0, 1, h + 2 * pad))
+        q.drawImage(QRectF(pad + w, 0, pad, h + 2 * pad), wide.copy(pad + w - 1, 0, 1, h + 2 * pad))
+        q.end()
+        flat = wide
+    scene = QGraphicsScene()
+    item = QGraphicsPixmapItem(QPixmap.fromImage(flat))
+    effect = QGraphicsBlurEffect()
+    effect.setBlurHints(QGraphicsBlurEffect.QualityHint)
+    effect.setBlurRadius(radius)
+    item.setGraphicsEffect(effect)
+    scene.addItem(item)
+    out = QImage(flat.width() - 2 * pad, flat.height() - 2 * pad, QImage.Format_ARGB32_Premultiplied)
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    whole = QRectF(0, 0, flat.width() - 2 * pad, flat.height() - 2 * pad)
+    scene.render(p, whole, QRectF(pad, pad, whole.width(), whole.height()))
+    p.end()
+    scene.clear()
+    out.setDevicePixelRatio(ratio)
+    return out
 
 
 def layer(width, height, ratio, paint):

@@ -722,6 +722,8 @@ class Message(QFrame):
             self.parentWidget().layout().setAlignment(self, Qt.Alignment())
 
     def show_parts(self, content, thought):
+        if self.role != "user" and content:
+            content = chatlook.short_dashes(content)
         changed = content != self.content
         self.content, self.reason = content, thought
         if self.wait:
@@ -1068,7 +1070,9 @@ class LlmPage(FullPage):
         self.rail.raise_()
         self.place_drawer()
         room = wide - 140
-        column = min(760, room)
+        # на большом экране колонка шире, до +18%: текст не ютится посередине пустоты
+        roomy = max(0.0, min(1.0, (wide - 1240) / 460))
+        column = min(round(760 + 140 * roomy), room)
         x = 70 + (room - column) // 2
         self.chip.move(x + column // 2, 0)
         self.center.setGeometry(70, 4, wide - 70, high - 4)
@@ -1928,7 +1932,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         everything = self.chat["messages"]
         recent = len(everything) - self.RECENT if len(everything) > self.RECENT + 6 else 0
         for message in everything[recent:]:
-            self.place(self.make_message(message))
+            self.place(self.make_message(message), fade=False)
         if recent:   # старые реплики достраиваем сверху порциями: длинная переписка открывается сразу
             QTimer.singleShot(0, lambda: self.fill_older(self.older, everything[:recent], 0))
         self.feed.setAlignment(Qt.AlignTop if self.chat["messages"] else Qt.Alignment())
@@ -2059,8 +2063,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
         flow.Fly(self, message.content, start, target, field, land)
 
-    def place(self, message, at=-1):
-        """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец)."""
+    def place(self, message, at=-1, fade=True):
+        """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец).
+        fade — новая плашка мягко проявляется, а не выскакивает разом."""
         message.equip(self)
         if message.page is None:
             message.page = self
@@ -2070,6 +2075,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.launched = 0.0
                 self.set_quote("")
                 QTimer.singleShot(30, self, lambda: self.fly_in(message))
+                fade = False   # своя реплика прилетает из поля ввода
+            if fade and self.isVisible():
+                flow.fade_in(message)
         if message.role == "user":
             message.size_own()
             self.feed.insertWidget(at, message, 0, Qt.AlignRight)

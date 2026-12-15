@@ -3,7 +3,7 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QFont, QColor, QConicalGradient, QImage, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap)
+                           QPainterPath, QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QLineEdit
 
 from .. import typeface
@@ -55,13 +55,31 @@ def card_shade(tone: QColor, light: float) -> QColor:
     return color
 
 
+def pastel(tone, share):
+    """Акцент, разведённый в цвете карточки: share 0 — карточка, 1 — сам акцент."""
+    base, tone = QColor(T["card"]), QColor(tone)
+    return QColor(*(round(a + (b - a) * share) for a, b in
+                    ((base.red(), tone.red()), (base.green(), tone.green()), (base.blue(), tone.blue()))))
+
+
 def card_fill(rect: QRectF) -> QLinearGradient:
-    """Переход пропуска из выбранного акцента: яркий → глубокий → ночь."""
-    tone = QColor(T["ac"])
+    """Пропуск: мягкая пастель в цвет акцента, светлее у фото и тише к правому краю."""
+    dark = QColor(T["bg"]).lightness() < 128
     fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    for at, light in ((0, .56), (.55, .38), (1, .13)):
-        fill.setColorAt(at, card_shade(tone, light))
+    for at, share in ((0, .25 if dark else .30), (.6, .14 if dark else .17), (1, .07 if dark else .09)):
+        fill.setColorAt(at, pastel(T["ac"], share))
     return fill
+
+
+def card_glow(rect: QRectF) -> QRadialGradient:
+    """Тихое свечение акцента за аватаркой."""
+    glow = QRadialGradient(QPointF(rect.x() + 52, rect.y() + 52), 150)
+    tone = QColor(T["ac"])
+    tone.setAlpha(70)
+    glow.setColorAt(0, tone)
+    tone.setAlpha(0)
+    glow.setColorAt(1, tone)
+    return glow
 
 
 def paint_shine(p, rect: QRectF, radius: float):

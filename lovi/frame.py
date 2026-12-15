@@ -115,7 +115,24 @@ class Drop(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)  # кнопки окна не перехватывают фокус
 
+    def full(self):
+        window = self.window()
+        return window.isMaximized() or window.isFullScreen()
+
+    def sync_tip(self):
+        """Средняя капля во весь экран превращается в «Свернуть в окно»."""
+        if self.kind == "max":
+            tip = "Свернуть в окно" if self.full() else "Во весь экран"
+            if self.toolTip() != tip:
+                self.setToolTip(tip)
+                self.setAccessibleName(tip)
+
+    def enterEvent(self, event):
+        self.sync_tip()
+        super().enterEvent(event)
+
     def paintEvent(self, _):
+        self.sync_tip()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         close = self.kind == "close"
@@ -135,6 +152,14 @@ class Drop(QAbstractButton):
         p.translate(-c)
         if self.kind == "min":
             p.drawLine(c + QPointF(-5, 0), c + QPointF(5, 0))
+        elif self.kind == "max" and self.full():   # два окошка друг за другом: вернуть в окно
+            p.drawRoundedRect(QRectF(c.x() - 5, c.y() - 2.5, 7.5, 7.5), 2, 2)
+            back = QPainterPath(QPointF(c.x() - 2.5, c.y() - 4))
+            back.arcTo(QRectF(c.x() - 2.5, c.y() - 5, 2, 2), 180, -90)
+            back.lineTo(c.x() + 3.5, c.y() - 5)
+            back.arcTo(QRectF(c.x() + 2.5, c.y() - 5, 2, 2), 90, -90)
+            back.lineTo(c.x() + 4.5, c.y() + 1.5)
+            p.drawPath(back)
         elif self.kind == "max":
             p.drawRoundedRect(QRectF(c.x() - 4.5, c.y() - 4.5, 9, 9), 2.5, 2.5)
         else:

@@ -113,3 +113,8 @@ class Panel(QWidget):
     def mousePressEvent(self, event):
         if not self.body.geometry().contains(event.position().toPoint()):
             self.hide()
+
+
+def short_dashes(text):
+    """Длинное и среднее тире в ответах — короткой чёрточкой: людей раздражает «ИИ-тире»."""
+    return text.replace("\u2014", "-").replace("\u2013", "-")

@@ -110,6 +110,35 @@ class Fly(QWidget):
         p.drawText(box.adjusted(16, 10, -16, -6), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, self.text)
 
 
+def fade_in(widget, ms=320):
+    """Плашка проявляется за треть секунды. Эффект снимается сразу после: под ним виджет
+    рисуется через лишний слой, а чужой эффект (полёт) не трогаем."""
+    from shiboken6 import isValid
+    effect = QGraphicsOpacityEffect(widget)
+    effect.setOpacity(0.0)
+    widget.setGraphicsEffect(effect)
+    run = QVariantAnimation(widget)
+    run.setDuration(ms)
+    run.setStartValue(0.0)
+    run.setEndValue(1.0)
+    run.setEasingCurve(QEasingCurve.OutCubic)
+
+    def mine():
+        return isValid(widget) and isValid(effect) and widget.graphicsEffect() is effect
+
+    def step(value):
+        if mine():
+            effect.setOpacity(float(value))
+
+    def done():
+        if mine():
+            widget.setGraphicsEffect(None)
+
+    run.valueChanged.connect(step)
+    run.finished.connect(done)
+    run.start(QVariantAnimation.DeleteWhenStopped)
+
+
 def hide_for_flight(widget):
     effect = QGraphicsOpacityEffect(widget)
     effect.setOpacity(0.0)
