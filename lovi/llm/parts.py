@@ -3,7 +3,7 @@ import time
 import wave
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QImage, QLinearGradient, QPainter,
                            QPainterPath, QPen, QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 from ..widgets import T
 from . import lens, dots
 
-FOG = .75  # с: за столько слово выходит из дымки
+FOG = .45  # с: за столько слово всплывает на место
 
 
 def smooth(value):
@@ -31,12 +31,14 @@ def pictured(word):
 
 
 class Fog:
-    """Новые слова ответа выплывают из дымки. Работает поверх уже набранного документа."""
+    """Новые слова ответа всплывают: поднимаются на четверть строки и снимают лёгкое размытие
+    («B · Всплытие слов»). В документе слово прозрачное, пока летит, а рисует его paint() поверх."""
 
     def __init__(self, view):
         self.view = view
         self.seen = 0
         self.words = []  # (начало, конец, когда)
+        view.fog = self
         self.clock = QTimer(view)
         self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
         self.clock.setTimerType(Qt.PreciseTimer)
@@ -47,15 +49,17 @@ class Fog:
         now = time.monotonic() if now is None else now
         plain = self.view.document().toPlainText()
         start = min(self.seen, len(plain))
-        # позиции документа считаются в UTF-16: эмодзи там два знака, а в строке Python один,
-        # поэтому ведём счёт в единицах документа, иначе дымка режет эмодзи пополам («??»)
+        # позиции документа считаются в UTF-16: эмодзи там два знака, а в строке Python один
         at, delay = units(plain[:start]), 0.0
-        for word in plain[start:].split(" "):
-            size = units(word)
-            if word and not pictured(word):   # эмодзи без дымки: контур делает их «квадратиками»
-                self.words.append((at, at + size, now + delay))
-                delay += min(.05, .6 / max(1, plain[start:].count(" ")))
-            at += size + 1
+        fresh = plain[start:]
+        gap = min(.05, .6 / max(1, fresh.count(" ") + fresh.count("\n")))
+        for line in fresh.split("\n"):
+            for word in line.split(" "):
+                size = units(word)
+                if word.strip() and not pictured(word):   # эмодзи цветные: им хватает проявления
+                    self.words.append((at, at + size, now + delay))
+                    delay += gap
+                at += size + 1
         self.seen = len(plain)
         self.apply(now)
         if self.words:
@@ -64,28 +68,77 @@ class Fog:
     def step(self):
         self.apply(time.monotonic())
 
-    def apply(self, now):
+    def ink(self, alpha):
+        colour = QColor(T[self.view.color])
+        colour.setAlphaF(alpha)
+        look = QTextCharFormat()
+        look.setForeground(QBrush(colour))
+        look.setTextOutline(QPen(Qt.NoPen))
+        return look
+
+    def mark(self, start, stop, look):
         document = self.view.document()
         end = document.characterCount() - 1
-        base = QColor(T[self.view.color])
-        keep = []
+        cursor = QTextCursor(document)
+        cursor.setPosition(min(start, end))
+        cursor.setPosition(min(stop, end), QTextCursor.KeepAnchor)
+        cursor.mergeCharFormat(look)
+
+    def apply(self, now):
+        keep, hidden, shown = [], self.ink(0.0), self.ink(1.0)
         for start, stop, born in self.words:
-            share = smooth((now - born) / FOG)
-            ink, haze = QColor(base), QColor(base)
-            ink.setAlphaF(share)
-            haze.setAlphaF(.22 * (1 - share) * min(1.0, max(0.0, (now - born) * 8)))
-            look = QTextCharFormat()
-            look.setForeground(QBrush(ink))
-            look.setTextOutline(QPen(haze, 5 * (1 - share)) if share < 1 else QPen(Qt.NoPen))
-            cursor = QTextCursor(document)
-            cursor.setPosition(min(start, end))
-            cursor.setPosition(min(stop, end), QTextCursor.KeepAnchor)
-            cursor.mergeCharFormat(look)
-            if share < 1:
+            if (now - born) / FOG >= 1:
+                self.mark(start, stop, shown)
+            else:
+                self.mark(start, stop, hidden)
                 keep.append((start, stop, born))
         self.words = keep
+        self.view.viewport().update()
         if not keep:
             self.clock.stop()
+
+    def paint(self, p):
+        """Летящие слова: сами рисуем их поверх документа."""
+        if not self.words:
+            return
+        now = time.monotonic()
+        document = self.view.document()
+        layout = document.documentLayout()
+        base = QColor(T[self.view.color])
+        last = document.characterCount() - 1
+        for start, stop, born in self.words:
+            share = smooth((now - born) / FOG)
+            if share <= 0 or start >= last:
+                continue
+            block = document.findBlock(start)
+            lines = block.layout()
+            if not block.isValid() or lines is None:
+                continue
+            inside = start - block.position()
+            line = lines.lineForTextPosition(inside)
+            if not line.isValid():
+                continue
+            box = layout.blockBoundingRect(block)
+            cursor = QTextCursor(document)
+            cursor.setPosition(min(stop, last))
+            cursor.setPosition(min(start, last), QTextCursor.KeepAnchor)
+            word = cursor.selectedText()
+            probe = QTextCursor(document)
+            probe.setPosition(min(start + 1, last))
+            p.setFont(probe.charFormat().font())
+            x = box.left() + line.cursorToX(inside)[0]
+            y = box.top() + line.y() + line.ascent() + (1 - share) * line.height() * .25
+            soft = 2.2 * (1 - share)
+            if soft > .2:   # размытие: несколько бледных копий вокруг, сходятся к слову
+                haze = QColor(base)
+                haze.setAlphaF(.2 * share)
+                p.setPen(haze)
+                for dx, dy in ((-soft, 0), (soft, 0), (0, -soft), (0, soft)):
+                    p.drawText(QPointF(x + dx, y + dy), word)
+            ink = QColor(base)
+            ink.setAlphaF(share * (1 - .35 * min(1.0, soft / 2.2)))
+            p.setPen(ink)
+            p.drawText(QPointF(x, y), word)
 
 
 class Develop(QWidget):

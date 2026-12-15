@@ -437,6 +437,12 @@ class Markdown(QTextBrowser):
                 p.drawRoundedRect(whole.adjusted(.5, .5, -.5, -.5), 14, 14)
             p.end()
         super().paintEvent(event)
+        fog = getattr(self, "fog", None)
+        if fog is not None and fog.words:
+            p = QPainter(self.viewport())
+            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+            fog.paint(p)
+            p.end()
 
     def lighten_links(self):
         block = self.document().begin()
