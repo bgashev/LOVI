@@ -1,5 +1,6 @@
 """Диктовка в LOVI AI не должна «занимать» горячую клавишу для других программ."""
 import os
+import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -57,7 +58,8 @@ class OwnKey(unittest.TestCase):
         chips.recording.connect(rec.append)
         chips.pick(len(chips.options) - 1)
         self.assertTrue(chips.listening)
-        QTest.keyClick(chips, Qt.Key_J, Qt.ControlModifier | Qt.ShiftModifier)
+        ctrl = Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier  # на Mac у Qt Ctrl — это Cmd
+        QTest.keyClick(chips, Qt.Key_J, ctrl | Qt.ShiftModifier)
         self.assertEqual(got, ["custom:ctrl+shift:J"])
         self.assertEqual(rec, [True, False])
         self.assertEqual(chips.options[-1][1], "Ctrl + Shift + J")
