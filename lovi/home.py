@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 from .accent import shades
 from .parts import font
 from .widgets import T
+from . import tips
 
 CORAL, PEACH = "#ff5c39", "#ffb49c"
 
@@ -172,7 +173,7 @@ def glass_folder(key, lift):
     Тот же рисунок, что у стеклянной папки Загрузчика (loader.folder). Координаты папки 126×108,
     картинка с полями FOLDER_ROOM и втрое крупнее, чтобы стекло было чётким на любом экране.
     lift 0..1: насколько предмет выехал из папки."""
-    from .mosaic import blurred
+    from .mosaic import soft_copy
     step = round(max(-.2, min(lift, 1.4)) * 40)   # мелкий шаг: подъём без рывков
     tone = shades()[0]
     dark = dark_theme()
@@ -218,7 +219,7 @@ def glass_folder(key, lift):
     q = QPainter(base)
     q.drawImage(0, 0, behind)
     q.end()
-    p.drawImage(whole, blurred(base, 16))
+    p.drawImage(whole, soft_copy(base, 16))
     tint = QColor(T["soft"])
     tint.setAlpha(150)
     p.fillRect(front, tint)
@@ -314,6 +315,7 @@ class Row(Lively):
         self.note = note
         self.soon = soon   # инструмент в разработке: карточка неактивна, вместо пояснения капсула
         self.setToolTip(f"{name}: {self.SOON.lower()}" if soon else note)
+        tips.own(self)   # капсула сразу, без системного прямоугольника
         if soon:
             self.setCursor(Qt.ArrowCursor)
             self.setFocusPolicy(Qt.NoFocus)

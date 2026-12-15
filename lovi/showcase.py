@@ -185,7 +185,7 @@ _glass = {}
 
 def glass(key, kind, on, hover, tone=None):
     """Пластинка, шар и матовое стекло со значком (200×200 в двойном размере)."""
-    from .mosaic import blurred
+    from .mosaic import soft_copy
     name = key if key in ("note", "mic", "split", "scissors", "fadein", "fadeout", "volume",
                           "speed") else SIGNS.get(key, KIND_SIGNS[kind])
     cache = (name, on, hover, tone, T["bg"], T["soft"], T["mu"], T["ac"])
@@ -233,7 +233,7 @@ def glass(key, kind, on, hover, tone=None):
     q = QPainter(base)
     q.drawImage(0, 0, behind)
     q.end()
-    p.drawImage(QRectF(0, 0, 100, 100), blurred(base, 7))
+    p.drawImage(QRectF(0, 0, 100, 100), soft_copy(base, 7))
     tint = QColor(T["soft" if dark else "card"])
     tint.setAlpha(135)
     p.fillRect(spot, tint)

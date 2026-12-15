@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from .blade import VOICE
 from .depth import IconButton, icon_path
-from .mosaic import blurred
+from .mosaic import blurred, soft_copy
 from .parts import font
 from .showcase import GlassSegmented, glass_lens, sign
 from .toolparts import DropZone, blend, heading, painter
@@ -107,7 +107,7 @@ def badge(glyph, tone=None):
     q = QPainter(base)
     q.drawImage(0, 0, behind)
     q.end()
-    p.drawImage(QRectF(0, 0, 52, 52), blurred(base, 14))
+    p.drawImage(QRectF(0, 0, 52, 52), soft_copy(base, 14))
     tint = QColor(T["soft" if dark else "card"])
     tint.setAlpha(125)
     p.fillRect(spot, tint)

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QWidget
 from .brand import SHORT, pill, pill_size
 from .typeface import logo
 from .widgets import T, window_shape
+from .mosaic import gaussian
 
 LENGTH = 2.1
 LEAVE = 1.62          # с этого момента заставка растворяется
@@ -133,7 +134,7 @@ class Intro(QWidget):
         p.drawText(QRectF(left, middle - 50, wide + 20, 100), Qt.AlignLeft | Qt.AlignVCenter, SHORT)
         pill(p, left + wide + GAP, middle, TAIL)
         p.end()
-        self.parts = (orb, blur(orb, 22), word, blur(word, 12), ratio)
+        self.parts = (orb, gaussian(orb, 40), word, gaussian(word, 22), ratio)  # гаусс: без квадратиков
 
     def scene(self, t):
         if self.parts is None:

@@ -21,7 +21,7 @@ class SmoothScroll(QScrollArea):
         self.then = 0.0
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(8)
+        self.clock.setInterval(6)   # ~166 шагов в секунду: на экране 144 Гц каждый кадр новый
         self.clock.timeout.connect(self.step)
 
     def rising(self):

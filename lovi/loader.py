@@ -293,7 +293,7 @@ def folder(lift, dark):
         return _folders[key]
     from .accent import shades
     from .home import mix, obj_colour, renderer, things
-    from .mosaic import blurred
+    from .mosaic import soft_copy
 
     def canvas():
         image = QImage(400, 400, QImage.Format_ARGB32_Premultiplied)
@@ -332,7 +332,7 @@ def folder(lift, dark):
     q = QPainter(base)
     q.drawImage(0, 0, behind)
     q.end()
-    p.drawImage(QRectF(0, 0, 200, 200), blurred(base, 11))
+    p.drawImage(QRectF(0, 0, 200, 200), soft_copy(base, 11))
     tint = QColor(T["soft"])
     tint.setAlpha(150)
     p.fillRect(QRectF(22, 94, 156, 80), tint)

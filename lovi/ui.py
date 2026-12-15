@@ -48,7 +48,7 @@ from . import stats
 from . import dictate
 from .radar import Radar
 from .toolbox import SOON, Toolbox
-from . import dropspot, voiceparts
+from . import dropclip, dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
 from .loader import Capsule, Chips, Choice, Levels, folder as glass_folder
 from .frame import Drops, Edge, make_grips, place_grips
@@ -1319,7 +1319,14 @@ class Window(QWidget):
     def paste_here(self, mime):
         """Ctrl+V принадлежит тому, что открыто. True — загрузчику тут делать нечего."""
         if not self.radar.isHidden():
-            self.radar.add(local_files(mime) or pasted_picture(mime))
+            if not self.radar.paste_sheet.isHidden():
+                self.radar.paste_sheet.editor.paste()   # в поле листа с текстом
+                return True
+            files = local_files(mime) or pasted_picture(mime)
+            if files:
+                self.radar.add(files)
+            else:
+                self.radar.paste_clip(mime)  # ссылка или текст
             return True
         if not self.phone_page.isHidden():
             files = local_files(mime)
@@ -2717,6 +2724,8 @@ class Window(QWidget):
         if self.after.escape():
             return
         if not self.radar.isHidden():
+            if not self.radar.paste_sheet.isHidden():
+                return self.radar.paste_sheet.dismiss()
             return self.radar.tuck()
         if not self.phone_page.isHidden():
             return self.phone_page.tuck()
@@ -4439,7 +4448,7 @@ class Window(QWidget):
             return
         data = event.mimeData()
         if not self.radar.isHidden():
-            if local_files(data):
+            if local_files(data) or dropclip.offer_of(data):  # файлы, ссылка или текст
                 event.acceptProposedAction()
             return
         if not self.phone_page.isHidden():  # на мосту брошенные файлы едут на телефон
@@ -4504,7 +4513,7 @@ class Window(QWidget):
         self.hot = False
         files = local_files(data)
         if not self.radar.isHidden():
-            self.radar.dropped(event.position(), files)
+            self.radar.dropped(event.position(), files or dropclip.from_mime(data))
             return event.acceptProposedAction()
         if not self.phone_page.isHidden():
             self.phone_page.dropped(event.position())

@@ -68,6 +68,7 @@ class Hero(QWidget):
 class Chooser(QWidget):
     """Выбор вида: сфера в середине, вокруг — живые образцы. Без окон и рамок."""
     closed = Signal()
+    leaving = Signal()     # начали сворачиваться: под нами уже можно показывать переписку
     picked = Signal(str)
     SPARKS = 130
 
@@ -79,6 +80,8 @@ class Chooser(QWidget):
         self.over = None
         self.share = 0.0       # 0 — только сфера, 1 — образцы разъехались по кругу
         self.start = QPointF()  # откуда сфера приехала
+        self.small = 72 * ZOOM  # каким радиусом она была там
+        self.home = None        # где она сейчас (сфера в переписке могла сдвинуться): (центр, радиус)
         self.closing = False
         self.centre = swarm.Cloud(600)
         self.samples = [(key, name, swarm.Cloud(self.SPARKS, key)) for key, name, _ in swarm.FORMS]
@@ -93,9 +96,11 @@ class Chooser(QWidget):
         self.way.finished.connect(self.arrived)
         self.hide()
 
-    def open(self, area, start):
+    def open(self, area, start, radius=None, home=None):
         self.setGeometry(area)
         self.start = QPointF(start - area.topLeft())
+        self.small = float(radius if radius else 72 * ZOOM)
+        self.home = home
         self.closing = False
         now = time.monotonic()
         for cloud in (self.centre, *(sample[2] for sample in self.samples)):
@@ -110,6 +115,7 @@ class Chooser(QWidget):
         if not self.isVisible() or self.closing:
             return
         self.closing = True
+        self.leaving.emit()
         self.go(self.share, 0.0)
 
     def go(self, start, end):
@@ -185,10 +191,17 @@ class Chooser(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        centre = self.start + (self.middle() - self.start) * min(1.0, self.share * 1.25)
-        radius = 72 * ZOOM + 8 * self.share
+        start, small = self.start, self.small
+        if self.closing and self.home is not None:
+            spot = self.home()   # садимся туда, где маленькая сфера стоит сейчас, и её же размером
+            if spot is not None:
+                start, small = QPointF(spot[0] - QPointF(self.pos())), float(spot[1])
+        travel = min(1.0, self.share * 1.25)
+        centre = start + (self.middle() - start) * travel
+        # размер меняется вместе с дорогой: раньше фигура долетала крупной и потом прыгала в маленькую
+        radius = small + (72 * ZOOM + 8 * self.share - small) * travel
         swarm.paint_halo(p, centre, radius * 1.45)
-        self.centre.paint(p, centre, radius)
+        self.centre.paint(p, centre, radius, radius / 72)   # точки той же толщины, что у сферы на месте
         for i, (key, name, cloud) in enumerate(self.samples):
             k = self.shown(i)
             if k <= .01:

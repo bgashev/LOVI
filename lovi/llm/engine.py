@@ -34,6 +34,49 @@ def server_path():
     return os.environ.get("LOVI_LLAMA") or shutil.which("llama-server")
 
 
+def _pid_file():
+    from ..store import data_dir
+    return data_dir() / "llm-server.pid"
+
+
+def _is_llama(pid):
+    """Жив ли процесс с этим номером и наш ли это движок (номера процессов переиспользуются)."""
+    try:
+        if os.name == "nt":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                 capture_output=True, text=True, timeout=5,
+                                 creationflags=0x08000000).stdout
+        else:
+            out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True,
+                                 text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "llama-server" in out.lower()
+
+
+def clear_stray():
+    """Движок, брошенный прошлым запуском (программа упала или её сняли), держит память,
+    и новая модель уже не помещается: «не загрузилась» на каждый вопрос. Убираем его."""
+    try:
+        pid = int(_pid_file().read_text().strip() or 0)
+    except (OSError, ValueError):
+        return
+    if pid and pid != os.getpid() and _is_llama(pid):
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=8,
+                               creationflags=0x08000000)
+            else:
+                os.kill(pid, 15)
+            time.sleep(.5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        _pid_file().unlink()
+    except OSError:
+        pass
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -140,6 +183,7 @@ class Server:
         self.ctx = CONTEXT * 2
         self.wire = None  # соединение идущего ответа: его можно оборвать из другого потока
         self.wire_lock = threading.Lock()
+        self.cleared = False  # брошенный прошлым запуском движок убираем один раз
         atexit.register(self.stop)
 
     @property
@@ -157,12 +201,21 @@ class Server:
             binary = server_path()
             if not binary:
                 raise Failed("в этой сборке нет движка нейросетей")
-            for extra in ([], ["-ngl", "0"]):  # не вышло на видеокарте — на процессоре
-                if self._try(binary, model, [*extra, *(["--mmproj", mmproj] if mmproj else [])],
-                             progress, cancelled):
+            if not self.cleared:
+                self.cleared = True
+                clear_stray()
+            eyes = ["--mmproj", mmproj] if mmproj and os.path.isfile(mmproj) else []
+            reason = ""
+            # не вышло на видеокарте — на процессоре; память могла освободиться не сразу
+            # (камера, другой инструмент) — ещё раз через секунду
+            for attempt, extra in enumerate(([], ["-ngl", "0"], ["-ngl", "0"])):
+                if attempt == 2:
+                    time.sleep(1.2)
+                if self._try(binary, model, [*extra, *eyes], progress, cancelled):
                     self.model, self.eyes = model, mmproj
                     return
-                reason = self.tail()
+                reason = self.tail() or reason
+                self.keep_log()
                 self.stop()
             raise Failed("модель не загрузилась" + (f": {reason}" if reason else
                          ". Возможно, не хватило памяти: возьми модель поменьше"))
@@ -214,12 +267,17 @@ class Server:
             command, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             env={**os.environ, "LLAMA_API_KEY": self.key}, cwd=os.path.dirname(binary),
             creationflags=flags)
+        try:
+            _pid_file().write_text(str(self.process.pid))
+        except OSError:
+            pass
         began = time.monotonic()
+        process = self.process   # stop() из другого потока обнуляет self.process
         while time.monotonic() - began < 600:
             if cancelled():
                 self.stop()
                 raise Cancelled()
-            if self.process.poll() is not None:
+            if process.poll() is not None or self.process is not process:
                 return False
             progress(min(.95, (time.monotonic() - began) / 40), "Загружаю модель в память")
             try:
@@ -237,8 +295,17 @@ class Server:
             lines = self.log.read().decode("utf-8", "replace").splitlines()
         except (OSError, AttributeError, ValueError):
             return ""
-        bad = [x for x in lines if "error" in x.lower()]
+        bad = [x for x in lines if "error" in x.lower() or "failed" in x.lower()]
         return " ".join(x.strip() for x in bad[-2:])[:300]
+
+    def keep_log(self):
+        """Журнал неудачного запуска сохраняем: по нему видно, почему движок не встал."""
+        try:
+            from ..store import data_dir
+            self.log.seek(0)
+            (data_dir() / "llm-server.log").write_bytes(self.log.read()[-200_000:])
+        except (OSError, AttributeError, ValueError):
+            pass
 
     def stop(self):
         process, self.process, self.model = self.process, None, None
@@ -248,6 +315,11 @@ class Server:
                 process.wait(5)
             except subprocess.TimeoutExpired:
                 process.kill()
+        if process:
+            try:
+                _pid_file().unlink()
+            except OSError:
+                pass
         if self.log:
             self.log.close()
             self.log = None

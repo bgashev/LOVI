@@ -10,13 +10,14 @@ import time
 import zipfile
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
-from . import bridge, nearby
+from . import bridge, dropclip, nearby
 from .accent import shades
 from .account import face, session as account
 from .dropbar import Beacon, Shelf
+from .dropcards import Arrived, ClipCard, PasteSheet, add_menu
 from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
 from .rail import SPOT, HomeBack
@@ -101,7 +102,10 @@ class Incoming(QWidget):
         first = files[0]["name"]
         ext = os.path.splitext(first)[1][1:5].upper()
         self.badge = ext or "ФАЙЛ"
-        self.title = first
+        kind = dropclip.kind_of(first)
+        self.title = first if kind == "file" else f"{'Ссылка' if kind == 'link' else 'Текст'}: {dropclip.title(first)}"
+        if kind != "file":
+            self.badge = "URL" if kind == "link" else "ТЕКСТ"
         self.note = weight(sum(f["size"] for f in files))
         if len(files) > 1:
             self.note += f" · и ещё {len(files) - 1}"
@@ -244,8 +248,16 @@ class Radar(QWidget):
         self.always_btn = Beacon(self)  # «Меня видно»: маячок, раскрывается при наведении
         self.always_btn.clicked.connect(lambda _=False: self.flip_always())
         self.shelf = Shelf(self)  # файлы и «+» на одной стеклянной полке внизу
-        self.shelf.adding.connect(self.browse)
+        self.shelf.adding.connect(self.plus_menu)
         self.shelf.removed.connect(self.drop)
+        # A · ссылка или текст в буфере — карточка над полкой; B · вставка и свой текст
+        self.clip_card = ClipCard(self)
+        self.clip_card.acted.connect(self.clip_acted)
+        self.clip_seen = None   # что уже предлагали: второй раз то же самое не навязываем
+        self.paste_sheet = PasteSheet(self)
+        self.paste_sheet.added.connect(self.add)
+        self.arrived_card = None
+        QGuiApplication.clipboard().dataChanged.connect(self.check_clip)
         self.allow_btn = self.pill(FIREWALL, self.allow)
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)  # обычный таймер Windows даёт ~20 кадров
@@ -305,11 +317,18 @@ class Radar(QWidget):
         self.card = Incoming(self.host, offer, done)
 
     def report(self, paths, name):
-        text = f"От «{name}»: {len(paths)} шт. в папке «LOVI Drop»"
-        if self.host.isVisible():
-            self.host.notice(text)
-        elif self.host.tray:
-            self.host.tray.icon.showMessage("LOVI Drop", text, self.host.tray.icon.icon(), 8000)
+        """Пришло: «Карточка в углу» — открыть, показать в папке, открыть ссылку, скопировать текст."""
+        paths = [p for p in paths if os.path.exists(p)]
+        if not paths:
+            return
+        if self.arrived_card is not None:
+            self.arrived_card.dismiss()
+
+        def closed(card):
+            if self.arrived_card is card:
+                self.arrived_card = None
+
+        self.arrived_card = Arrived(self.host, paths, name, closed)
 
     # --- экран ---
     def open(self, paths=(), errand=False, hide_after=False):
@@ -326,10 +345,13 @@ class Radar(QWidget):
         self.timer.start(16)
         self.arrange()
         self.make_room(at_once=True)
+        QTimer.singleShot(260, self, self.check_clip)  # после того как экран раскрылся
 
     def tuck(self):
         if self.isHidden():
             return
+        self.clip_card.hide()
+        self.paste_sheet.hide()
         self.hide()
         if not self.sending:
             self.timer.stop()
@@ -377,6 +399,52 @@ class Radar(QWidget):
             if os.path.exists(path) and path not in self.files:
                 self.files.append(str(path))
         self.arrange()
+
+    # --- ссылки и текст ---
+    def check_clip(self):
+        """A: в буфере ссылка или текст, которых ещё не предлагали, — карточка над полкой."""
+        if self.isHidden() or not self.paste_sheet.isHidden():
+            return
+        offer = dropclip.offer_of(QGuiApplication.clipboard().mimeData())
+        if not offer or offer[1] == self.clip_seen:
+            return
+        self.clip_seen = offer[1]
+        if set(dropclip.from_text(offer[1])) & set(self.files):  # уже на полке
+            return
+        self.clip_card.offer(*offer)
+
+    def clip_acted(self, key):
+        if key == "add":
+            self.add(dropclip.from_text(self.clip_card.body))
+        self.clip_card.dismiss()
+
+    def plus_menu(self):
+        """B: «+» — файлы, ссылка или текст из буфера, свой текст."""
+        offer = dropclip.offer_of(QGuiApplication.clipboard().mimeData())
+        box = next((b for kind, b, _ in self.shelf.boxes() if kind == "add"), None)
+        at = self.shelf.mapToGlobal(box.topLeft().toPoint()) if box else self.cursor().pos()
+        picked = add_menu(self, at, offer[0] if offer else None)
+        if picked == "files":
+            self.browse()
+        elif picked == "clip":
+            self.paste_clip()
+        elif picked == "write":
+            self.paste_sheet.open("", "Написать текст")
+
+    def paste_clip(self, data=None):
+        """Ctrl+V: файлы — на полку; ссылка — сразу карточкой; текст — в лист для правки."""
+        data = data or QGuiApplication.clipboard().mimeData()
+        files = [u.toLocalFile() for u in data.urls() if u.isLocalFile()] if data.hasUrls() else []
+        if files:
+            return self.add(files)
+        offer = dropclip.offer_of(data)
+        if not offer:
+            return
+        self.clip_seen = offer[1]
+        self.clip_card.dismiss()
+        if offer[0] == "link":
+            return self.add(dropclip.from_text(offer[1]))
+        self.paste_sheet.open(offer[1])
 
     def drop(self, path):
         if path in self.files:
@@ -539,6 +607,10 @@ class Radar(QWidget):
         self.always_btn.move(corner.x() - self.always_btn.width() + self.always_btn.pad,
                              corner.y() - self.always_btn.height() // 2)
         self.make_room(at_once=True)
+        if self.clip_card.isVisible():
+            self.clip_card.place()
+        if self.paste_sheet.isVisible():
+            self.paste_sheet.place()
         self.allow_btn.setStyleSheet(style)
         self.allow_btn.adjustSize()
         self.allow_btn.setVisible(self.needs_access())

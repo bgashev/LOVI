@@ -3,7 +3,7 @@ import ctypes
 import sys
 import threading
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 
 WINDOWS = sys.platform == "win32"
 # ключ: (название, нужные модификаторы, главная клавиша). Правый Ctrl работает сам по себе.
@@ -12,7 +12,72 @@ COMBOS = {"ctrl_space": ("Ctrl + Пробел", (0x11,), 0x20),
           "f9": ("F9", (), 0x78),
           "right_ctrl": ("Правый Ctrl", (), 0xA3)}
 MODIFIER_KEYS = (0xA3, 0xA2, 0xA0, 0xA1, 0xA4, 0xA5)
+# отпускание любого из них прерывает «держу сочетание»: Ctrl, Alt, Shift, Win (левые и правые)
+RELEASING = (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C)
 REHOOK_MS = 4000
+
+# Своё сочетание хранится как «custom:ctrl+alt:T»: модификаторы и одна клавиша
+# (буква, цифра, F1–F24, пробел). Так его пишут и «Диктовка везде», и «Текст на экране».
+MODS = {"ctrl": ("Ctrl", 0x11), "alt": ("Alt", 0x12), "shift": ("Shift", 0x10), "win": ("Win", 0x5B)}
+MAC_KEYS = dict(zip("ASDFHGZXCVBQWERYT123465", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17,
+                                                  18, 19, 20, 21, 22, 23)))
+MAC_KEYS.update({"9": 25, "7": 26, "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "L": 37,
+                 "J": 38, "K": 40, "N": 45, "M": 46})
+
+
+def custom(combo):
+    """«custom:ctrl+alt:T» → (подпись, модификаторы, клавиша) для Windows; None — не сочетание."""
+    if not isinstance(combo, str) or not combo.startswith("custom:"):
+        return None
+    try:
+        _, mods, key = combo.split(":", 2)
+    except ValueError:
+        return None
+    mods = [m for m in mods.split("+") if m]
+    if any(m not in MODS for m in mods):
+        return None
+    if len(key) == 1 and (key.isdigit() or "A" <= key <= "Z"):
+        main = ord(key)
+    elif key == "SPACE":
+        main = 0x20
+    elif key.startswith("F") and key[1:].isdigit() and 1 <= int(key[1:]) <= 24:
+        main = 0x6F + int(key[1:])
+    else:
+        return None
+    if not mods and not key.startswith("F"):   # одна буква без Ctrl/Alt мешала бы печатать
+        return None
+    words = [MODS[m][0] for m in mods] + ["Пробел" if key == "SPACE" else key]
+    return " + ".join(words), tuple(MODS[m][1] for m in mods), main
+
+
+def entry(combo, table=COMBOS):
+    return table.get(combo) or custom(combo)
+
+
+def label(combo, table=COMBOS):
+    """Подпись сочетания для экрана; неизвестное — как «Ctrl + Пробел» по умолчанию."""
+    found = entry(combo, table)
+    return found[0] if found else next(iter(table.values()))[0]
+
+
+def from_qt(key, modifiers, mac=False):
+    """Нажатие в окне записи → «custom:…» или None, если такую клавишу не берём."""
+    names = []
+    control, meta = (Qt.MetaModifier, Qt.ControlModifier) if mac else (Qt.ControlModifier, Qt.MetaModifier)
+    for flag, name in ((control, "ctrl"), (Qt.AltModifier, "alt"), (Qt.ShiftModifier, "shift"),
+                       (meta, "win")):
+        if modifiers & flag:
+            names.append(name)
+    if Qt.Key_A <= key <= Qt.Key_Z or Qt.Key_0 <= key <= Qt.Key_9:
+        token = chr(key)
+    elif key == Qt.Key_Space:
+        token = "SPACE"
+    elif Qt.Key_F1 <= key <= Qt.Key_F24:
+        token = f"F{key - Qt.Key_F1 + 1}"
+    else:
+        return None
+    combo = f"custom:{'+'.join(names)}:{token}"
+    return combo if custom(combo) else None
 
 
 class Hotkey(QObject):
@@ -28,15 +93,22 @@ class Hotkey(QObject):
         self.listener = None
 
     def choose(self, combo):
-        if combo in self.table:
+        base = type(self).table
+        found = custom(combo)
+        if found:
+            self.table = {**base, combo: found}   # сначала таблица, потом ключ: перехват читает их на лету
+            self.combo = combo
+        elif combo in base:
+            self.table = base
             self.combo = combo
 
     def modifiers_up(self):
-        """Отпущены ли Ctrl и Alt: печатать при зажатом Ctrl нельзя, будут сочетания клавиш."""
+        """Отпущены ли Ctrl, Alt, Shift и Win: печатать при зажатых нельзя, будут сочетания клавиш."""
         if not WINDOWS:
             return True
         user = ctypes.windll.user32
-        return not any(user.GetAsyncKeyState(vk) & 0x8000 for vk in (0x11, 0x12))
+        # Shift и Win тоже: в своём сочетании они могут быть, а с ними буквы станут командами
+        return not any(user.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C))
 
     # --- Windows ------------------------------------------------------------------------
     def start(self):
@@ -69,13 +141,16 @@ class Hotkey(QObject):
         self.thread_id = kernel.GetCurrentThreadId()
 
         def down(vk):
+            if vk == 0x5B:   # Win: левая или правая
+                return bool(user.GetAsyncKeyState(0x5B) & 0x8000 or user.GetAsyncKeyState(0x5C) & 0x8000)
             return bool(user.GetAsyncKeyState(vk) & 0x8000)
 
         def proc(code, w, l):
             if code >= 0:
                 info = ctypes.cast(l, ctypes.POINTER(Info)).contents
-                if not info.flags & 0x10:  # свои же нажатия при печати не трогаем
-                    _, mods, main = self.table[self.combo]
+                found = self.table.get(self.combo)
+                if found and not info.flags & 0x10:  # свои же нажатия при печати не трогаем
+                    _, mods, main = found
                     pressing = w in (0x100, 0x104)
                     if info.vk == main:
                         swallow = main not in MODIFIER_KEYS
@@ -90,8 +165,7 @@ class Hotkey(QObject):
                             self.held = False
                             self.released.emit()
                             return 1 if swallow else user.CallNextHookEx(None, code, w, l)
-                    elif self.held and not pressing and mods and info.vk in (
-                            0x11, 0x12, 0xA2, 0xA3, 0xA4, 0xA5):
+                    elif self.held and not pressing and mods and info.vk in RELEASING:
                         self.held = False  # отпустили Ctrl раньше пробела
                         self.released.emit()
             return user.CallNextHookEx(None, code, w, l)
@@ -123,23 +197,41 @@ class Hotkey(QObject):
         except ImportError:
             self.working = False
             return
-        names = {"ctrl_space": ({keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
-                                keyboard.Key.space), "f9": (set(), keyboard.Key.f9),
-                 "ctrl_alt_space": ({keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.alt,
-                                     keyboard.Key.alt_l}, keyboard.Key.space),
-                 "right_ctrl": (set(), keyboard.Key.ctrl_r)}
+        sets = {"ctrl": {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
+                "alt": {keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r,
+                        getattr(keyboard.Key, "alt_gr", keyboard.Key.alt)},
+                "shift": {keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r},
+                "win": {keyboard.Key.cmd, keyboard.Key.cmd_l, keyboard.Key.cmd_r}}
+        fixed = {"ctrl_space": (["ctrl"], "SPACE"), "f9": ([], "F9"),
+                 "ctrl_alt_space": (["ctrl", "alt"], "SPACE"), "right_ctrl": ([], "RCTRL")}
         state = set()
+
+        def wanted():
+            """Сочетание читаем при каждом нажатии: его можно сменить, не перезапуская слушатель."""
+            if self.combo in fixed:
+                return fixed[self.combo]
+            _, mods, token = self.combo.split(":", 2)
+            return [m for m in mods.split("+") if m], token
+
+        def matches(key, token):
+            if token == "SPACE":
+                return key == keyboard.Key.space
+            if token == "RCTRL":
+                return key == keyboard.Key.ctrl_r
+            if token.startswith("F") and token[1:].isdigit():
+                return key == getattr(keyboard.Key, token.lower(), None)
+            return getattr(key, "vk", None) == MAC_KEYS.get(token)   # буква по месту, не по раскладке
 
         def press(key):
             state.add(key)
-            mods, main = names[self.combo]
-            if key == main and not self.held and (not mods or state & mods):
+            need, token = wanted()
+            if matches(key, token) and not self.held and all(state & sets[m] for m in need):
                 self.held = True
                 self.pressed.emit()
 
         def release(key):
             state.discard(key)
-            if self.held and key == names[self.combo][1]:
+            if self.held and matches(key, wanted()[1]):
                 self.held = False
                 self.released.emit()
 
