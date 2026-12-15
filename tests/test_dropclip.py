@@ -58,7 +58,7 @@ class DropClip(unittest.TestCase):
         file.write_text("x")
         data = QMimeData()
         data.setUrls([QUrl.fromLocalFile(str(file))])
-        self.assertEqual(dropclip.from_mime(data), [str(file)])
+        self.assertEqual(dropclip.from_mime(data), [QUrl.fromLocalFile(str(file)).toLocalFile()])  # на Windows Qt даёт путь с «/»
         self.assertIsNone(dropclip.offer_of(data))
         data = QMimeData()
         data.setUrls([QUrl("https://github.com/bgashev")])
