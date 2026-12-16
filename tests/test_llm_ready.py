@@ -12,15 +12,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QObject  # noqa: E402
 
 from lovi.llm import engine, ready  # noqa: E402
 
 APP = QCoreApplication.instance() or QCoreApplication([])
 
 
-class Host:
+class Host(QObject):
+    """Главное окно для Keeper: родитель в Qt должен быть настоящим объектом Qt."""
+
     def __init__(self, settings=None, page=None):
+        super().__init__()
         self.settings = settings if settings is not None else {}
         self.page = page
 
