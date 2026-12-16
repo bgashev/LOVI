@@ -16,12 +16,13 @@ from . import engine, glyphs, service
 SIDE = 22
 WIDE, ROW, GAP = 640, 64, 8
 ROWS = (("key", "Горячая клавиша", "в любой программе"),
+        ("ai", "Читать умом LOVI AI", "колонки, наклонный текст, без мусора"),
         ("lang", "Языки", "чем меньше отмечено, тем точнее"),
         ("copy", "Сразу копировать", "текст уже в буфере, когда появляется карточка"),
         ("qr", "Читать QR-коды", "покажу, что в них зашито"),
         ("line", "Склеивать переносы", "для абзацев из узких колонок"),
         ("chat", "В LOVI AI", "в самом чате то же делает «/текст»"))
-SWITCHES = {"copy": ("screentext_copy", True), "qr": ("screentext_qr", True),
+SWITCHES = {"ai": ("screentext_smart", True), "copy": ("screentext_copy", True), "qr": ("screentext_qr", True),
             "line": ("screentext_join", False)}
 
 

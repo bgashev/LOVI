@@ -9,7 +9,7 @@ MODELS = (
      "Apache 2.0", "Слабый компьютер", "Быстрые ответы, черновики, короткие тексты", True),
     ("phi4-mini", "Phi-4 mini", "unsloth/Phi-4-mini-instruct-GGUF", "Q4_K_M", 2.5,
      "MIT", "Лёгкая", "Логика и английский; по-русски слабее остальных", False),
-    ("qwen35-4b", "Qwen 3.5 · 4B", "lmstudio-community/Qwen3.5-4B-GGUF", "Q4_K_M", 2.7,
+    ("qwen35-4b", "Qwen 3.5 · 4B", "lmstudio-community/Qwen3.5-4B-GGUF", "Q4_K_M", 3.4,
      "Apache 2.0", "Начни с неё", "Разумный баланс для ноутбука с 8 ГБ", True),
     ("gemma4-e2b", "Gemma 4 · E2B", "ggml-org/gemma-4-E2B-it-GGUF", "Q4_0", 2.8,
      "Apache 2.0", "Лёгкая от Google", "Переписать, перевести, ответить на вопрос", True),
@@ -17,7 +17,7 @@ MODELS = (
      "Apache 2.0", "Тексты", "Заметно связнее младшей, всё ещё лёгкая", True),
     ("r1-8b", "DeepSeek R1 · 8B", "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF", "Q4_K_M", 5.0,
      "MIT", "Рассуждения", "Задачи по шагам: расчёты и логика", True),
-    ("qwen35-9b", "Qwen 3.5 · 9B", "lmstudio-community/Qwen3.5-9B-GGUF", "Q4_K_M", 5.6,
+    ("qwen35-9b", "Qwen 3.5 · 9B", "lmstudio-community/Qwen3.5-9B-GGUF", "Q4_K_M", 6.5,
      "Apache 2.0", "Для 16 ГБ", "Сценарии, разбор текста, код", True),
     ("gemma4-12b", "Gemma 4 · 12B", "ggml-org/gemma-4-12B-it-GGUF", "Q4_0", 7.2,
      "Apache 2.0", "Умнее", "Длинные тексты и аккуратные переводы", True),
@@ -47,6 +47,10 @@ RATES = {
 }
 RATE_NAMES = ("Тексты", "Русский язык", "Код", "Рассуждения", "Скорость")
 
+
+# модели чата, которые качаются вместе с «глазом» (mmproj): читают картинки и «Текст с экрана».
+# Вес выше уже с ним: 9B = 5,6 + 0,9 ГБ, 4B = 2,7 + 0,7 ГБ
+SEES = ("qwen35-4b", "qwen35-9b")
 
 TOP = ("qwen35-4b", "qwen35-9b", "gemma4-12b")  # что предлагаем в меню: быстрая, основная, умная
 DEFAULT, SMALL = "qwen35-9b", "qwen35-4b"   # одна модель «из коробки»; малая — только если памяти совсем мало

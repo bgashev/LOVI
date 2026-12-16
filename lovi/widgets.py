@@ -188,6 +188,30 @@ def animate(parent, start, end, ms, on_value, curve=QEasingCurve.OutCubic, done=
     return anim
 
 
+_still = None
+
+
+def reduced_motion():
+    """Попросил ли человек в системе поменьше движения (Windows: «Эффекты анимации», Mac: «Уменьшить движение»)."""
+    global _still
+    if _still is None:
+        _still = False
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                on = ctypes.c_int(1)
+                if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0):
+                    _still = not on.value      # SPI_GETCLIENTAREAANIMATION
+            elif sys.platform == "darwin":
+                import subprocess
+                said = subprocess.run(["defaults", "read", "com.apple.universalaccess", "reduceMotion"],
+                                      capture_output=True, text=True, timeout=1)
+                _still = said.stdout.strip() == "1"
+        except Exception:
+            _still = False
+    return _still
+
+
 class Elided(QLabel):
     """Подпись с многоточием: длинный текст не распирает окно."""
 

@@ -18,12 +18,42 @@ class AfterChat(unittest.TestCase):
         window.settings = {"llm_folder": "/nonexistent"}
         made = service.Service(window)
         said = []
-        made.overlay = lambda: type("Screen", (), {"notice": lambda _, text, bad: said.append(text)})()
+        made.problem = lambda kind, **_: said.append(kind)
         for left in ("app", "app-tap", "demo"):
             made.state = left
             made.on_press()
             self.assertEqual(made.state, "idle", left)
-        self.assertEqual(len(said), 3)   # клавиша дошла до дела: сказала, чего не хватает
+        self.assertEqual(said, ["nomodel"] * 3)   # клавиша дошла до дела: предложила скачать модель
+
+    def test_model_folder_not_file(self):
+        """Store.path отдаёт файл manifest.json, а распознаванию нужна его папка."""
+        from unittest import mock
+        window = QWidget()
+        window.settings = {}
+        made = service.Service(window)
+        with mock.patch.object(service.model_store.Store, "path",
+                               return_value=os.path.join("models", "hear-gigaam-v2", "manifest.json")):
+            self.assertEqual(made.folder(), os.path.join("models", "hear-gigaam-v2"))
+
+    def test_silent_microphone(self):
+        import time
+        window = QWidget()
+        window.settings = {}
+        made = service.Service(window)
+        said = []
+        made.problem = lambda kind, **_: said.append(kind)
+        made.overlay = lambda: type("Screen", (), {"leave": lambda _: None})()
+        made.ears.close_microphone = lambda: None
+        made.state, made.where = "work", "world"
+        made.began, made.ended, made.peak = time.monotonic() - 3, time.monotonic(), .0004
+        made.on_text("", "")
+        self.assertEqual(said, ["silent"])
+        made.state, made.peak = "work", .05     # слышали, но слов нет: молчим
+        made.on_text("", "")
+        self.assertEqual(said, ["silent"])
+        made.state = "work"
+        made.on_text("", "Микрофон не найден")
+        self.assertEqual(said, ["silent", "nomic"])
 
 
 if __name__ == "__main__":
@@ -72,10 +102,10 @@ class OwnKey(unittest.TestCase):
         window.settings = {"llm_folder": "/nonexistent"}
         made = service.Service(window)
         said = []
-        made.overlay = lambda: type("Screen", (), {"notice": lambda _, text, bad: said.append(text),
-                                                   "work": lambda _: None})()
+        made.overlay = lambda: type("Screen", (), {"work": lambda _: None})()
+        made.problem = lambda kind, **_: said.append(kind)
         made.finish()
         self.assertEqual(made.state, "work")
         made.unstick(made.run)
         self.assertEqual(made.state, "idle")
-        self.assertEqual(said, ["Не расслышал, попробуй ещё раз"])
+        self.assertEqual(said, ["stuck"])

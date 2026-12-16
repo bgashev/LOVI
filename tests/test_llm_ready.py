@@ -1,0 +1,143 @@
+"""LOVI AI наготове: фоновый прогрев, выгрузка, слабый ПК только читает файл заранее."""
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QCoreApplication, QObject  # noqa: E402
+
+from lovi.llm import engine, ready  # noqa: E402
+
+APP = QCoreApplication.instance() or QCoreApplication([])
+
+
+class Host(QObject):
+    """Главное окно для Keeper: родитель в Qt должен быть настоящим объектом Qt."""
+
+    def __init__(self, settings=None, page=None):
+        super().__init__()
+        self.settings = settings if settings is not None else {}
+        self.page = page
+
+    def llm_page(self):
+        return self.page
+
+
+class Rules(unittest.TestCase):
+    def test_holds_only_on_big_memory(self):
+        self.assertTrue(ready.holds(15.8, 5.6))      # «16 ГБ» система показывает чуть меньше
+        self.assertTrue(ready.holds(32, 5.6))
+        self.assertFalse(ready.holds(8, 2.7))        # слабый ПК: только кэш
+        self.assertFalse(ready.holds(16, 14.6))      # модель на всю память не держим
+
+    def test_note_says_what_happens(self):
+        self.assertIn("16 ГБ", ready.note(8))
+        self.assertIn("полчаса", ready.note(32))
+
+
+class Warm(unittest.TestCase):
+    def test_gentle_warm_then_person_waits_same_load(self):
+        """Человек пишет, пока идёт фоновый прогрев: ответ ждёт его, второй загрузки нет."""
+        server, starts, gate = engine.Server(), [], threading.Event()
+
+        def fake_start(model, progress, cancelled, mmproj="", gentle=False):
+            starts.append(gentle)
+            gate.wait(2)
+            server.model = model
+
+        with mock.patch.object(server, "start", side_effect=fake_start):
+            server.warm("m.gguf", gentle=True)
+            time.sleep(.05)
+            self.assertTrue(server.gentle and server.warming())
+            server.warm("m.gguf")              # печатает вопрос — новая загрузка не стартует
+            self.assertFalse(server.gentle)    # но она больше не фоновая
+            gate.set()
+            server.await_warm("m.gguf", lambda *_: None, lambda: False)
+        self.assertEqual(starts, [True])
+        self.assertEqual(server.model, "m.gguf")
+
+    def test_uses_sees_model_being_warmed(self):
+        server, gate = engine.Server(), threading.Event()
+        with mock.patch.object(server, "start", side_effect=lambda *a, **k: gate.wait(2)):
+            server.warm("/models/qwen/a.gguf", gentle=True)
+            self.assertTrue(server.uses("/models/qwen"))
+            self.assertFalse(server.uses("/models/gemma"))
+            gate.set()
+            server.heat[1].join(2)
+
+    def test_shared_is_one(self):
+        self.assertIs(engine.shared(), engine.shared())
+
+
+class Keep(unittest.TestCase):
+    def setUp(self):
+        self.server = engine.Server()
+        patch = mock.patch.object(engine, "shared", return_value=self.server)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def keeper(self, ram, settings=None):
+        with mock.patch.object(ready.store, "memory_gb", return_value=ram):
+            return ready.Keeper(Host(settings))
+
+    def test_strong_pc_warms_quietly(self):
+        keeper = self.keeper(32)
+        with mock.patch.object(keeper, "model", return_value="m.gguf"), \
+                mock.patch.object(ready, "file_gb", return_value=5.6), \
+                mock.patch.object(self.server, "warm") as warm:
+            keeper.prepare()
+        warm.assert_called_once_with("m.gguf", gentle=True)
+
+    def test_switch_off_does_nothing(self):
+        keeper = self.keeper(32, {ready.KEY: False})
+        with mock.patch.object(keeper, "model", return_value="m.gguf"), \
+                mock.patch.object(self.server, "warm") as warm:
+            keeper.prepare()
+        warm.assert_not_called()
+
+    def test_weak_pc_only_reads_file(self):
+        keeper = self.keeper(8)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "m.gguf")
+            with open(path, "wb") as out:
+                out.write(os.urandom(3 << 20))
+            with mock.patch.object(keeper, "model", return_value=path), \
+                    mock.patch.object(ready, "file_gb", return_value=2.7), \
+                    mock.patch.object(self.server, "warm") as warm:
+                keeper.prepare()
+                for _ in range(100):
+                    if path in keeper.read_at:
+                        break
+                    time.sleep(.02)
+            warm.assert_not_called()
+            self.assertIn(path, keeper.read_at)
+
+    def test_prefetch_reads_whole_file_and_stops(self):
+        with tempfile.NamedTemporaryFile(delete=False) as out:
+            out.write(b"x" * (5 << 20))
+        try:
+            self.assertEqual(engine.prefetch(out.name, lambda: False, chunk=1 << 20, pause=0), 5 << 20)
+            self.assertEqual(engine.prefetch(out.name, lambda: True), 0)
+        finally:
+            os.unlink(out.name)
+
+    def test_half_hour_without_chat(self):
+        keeper = self.keeper(32)
+        with mock.patch.object(type(self.server), "alive", new_callable=mock.PropertyMock,
+                               return_value=True), \
+                mock.patch.object(ready, "file_gb", return_value=5.6):
+            self.server.model = "m.gguf"
+            keeper.touch()
+        self.assertEqual(keeper.sleep.interval(), ready.SLEEP * 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

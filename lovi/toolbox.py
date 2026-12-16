@@ -179,6 +179,9 @@ def brush_icon(color):
     return QIcon(pix)
 
 
+GAP = 0.1   # с, не чаще сообщать ход работы
+
+
 class Work(QObject):
     """Одна работа в фоне: ход, отмена, итог."""
     progress = Signal(float, str)
@@ -210,9 +213,17 @@ class Work(QObject):
         self.gen += 1
         me = self.gen
 
+        said = [-1.0, None]   # когда и с какой подписью последний раз сообщали ход
+
         def tell(share, caption=""):
-            if me == self.gen:
-                self.progress.emit(share, caption)
+            if me != self.gen:
+                return
+            # не чаще 10 раз в секунду: частые сигналы только дёргают экран
+            now = time.monotonic()
+            if caption == said[1] and share < 1 and now - said[0] < GAP:
+                return
+            said[0], said[1] = now, caption
+            self.progress.emit(share, caption)
 
         def work():
             result, error, stopped = None, "", False

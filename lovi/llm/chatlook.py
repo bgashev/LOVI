@@ -1,4 +1,6 @@
 """Вид переписки: масштаб реплик. Шрифт один — «Круглый». Кнопка «Аа» в шапке открывает плашку масштаба."""
+import re
+
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -133,6 +135,20 @@ def _plain(line):
 def _item(line):
     bare = line.lstrip()
     return bare.startswith(("- ", "* ", "+ ")) or (bare[:1].isdigit() and ". " in bare[:5])
+
+
+# Недописанная строка из одних знаков разметки: «-», «---», «* **», «|--», «1.», «#»…
+_LOOSE = re.compile(r"[ \t]*(?:\d{1,9}[.)]?)?[ \t\-*_=#>|:`~+]*")
+
+
+def steady(text):
+    """Ответ ещё печатается: последнюю строку, пока в ней одни знаки разметки, не показываем.
+    Иначе на кадр мелькает чужое: «* **» (начало пункта «* **Жирное**») Qt рисует как черту
+    поперёк ответа, «---» и «- » под строкой делают из неё заголовок, «#» — пустой заголовок."""
+    head, cut, tail = text.rpartition("\n")
+    if tail and _LOOSE.fullmatch(tail):
+        return head + cut
+    return text
 
 
 def airy(text):

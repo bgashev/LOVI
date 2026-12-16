@@ -64,7 +64,7 @@ from .drafts import Drafts
 from .screentext import service as screentext
 from .taskdock import TaskDock
 from . import switcher
-from .llm import swarm
+from .llm import ready as llm_ready, swarm
 from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
                      GLYPHS)
 from .comet import Shine
@@ -389,6 +389,7 @@ class Window(QWidget):
         self.zoom = None
         self.settings = store.load_settings()
         swarm.choose(self.settings.get("sphere_form", "sphere"))
+        self.ai_keeper = llm_ready.Keeper(self)   # LOVI AI заранее в памяти, без ожидания
         self.tasks = []
         for record in store.load_history():
             if isinstance(record, dict) and isinstance(record.get("url"), str):
@@ -2773,6 +2774,10 @@ class Window(QWidget):
         """Цвет значка в трее: фирменный или тот же акцент, что у программы."""
         return T["ac"] if self.settings.get("tray_sync") else None
 
+    def set_ai_ready(self, on):
+        self.set_option(llm_ready.KEY, bool(on))
+        self.ai_keeper.switched(bool(on))
+
     def set_tray_sync(self, on):
         self.set_option("tray_sync", bool(on))
         self.tray_pick.tint(self.tray_tone())
@@ -3860,6 +3865,15 @@ class Window(QWidget):
         page.addWidget(card)
 
         page = sheet.add_page("AI Модели")
+        card = prefs.Card("spark", "LOVI AI наготове", "Отвечает сразу, без «Загружаю модель»",
+                          prefs.kit.TONES["box"])
+        self.ready_switch = prefs.SwitchRow(
+            "clock", "Держать LOVI AI готовым", llm_ready.note(self.ai_keeper.ram),
+            bool(self.settings.get(llm_ready.KEY, True)), top=False)
+        self.ready_switch.toggled.connect(self.set_ai_ready)
+        card.add(self.ready_switch)
+        card.gap(6)
+        page.addWidget(card)
         self.models_page = prefs.ModelsPage(self.llm_folder, self.confirm_in_settings,
                                             self.forget_llm_model, self.llm_loading)
         self.models_page.changed.connect(sheet.refresh)
@@ -3953,12 +3967,13 @@ class Window(QWidget):
         page = self.llm_page()
         models = llm_store.Store(self.llm_folder() or None)
         try:
-            if page:
-                if page.reply.running or page.work.running:
-                    return "LOVI AI занята: дождись конца работы."
-                if page.server.model and page.server.model.startswith(str(models.place(key))):
-                    page.server.cool()
-                    page.server.stop()
+            if page and (page.reply.running or page.work.running):
+                return "LOVI AI занята: дождись конца работы."
+            server = llm_ready.engine.shared()   # модель могла прогреться и без открытого чата
+            self.ai_keeper.stop_reading()
+            if server.uses(models.place(key)):
+                server.cool()
+                server.stop()
             models.remove(key)
         except OSError:
             return "Файл занят: перезапусти программу и удали ещё раз."

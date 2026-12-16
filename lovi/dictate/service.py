@@ -1,16 +1,53 @@
 """«Диктовка везде»: хоткей → микрофон → распознавание → печать в чужое поле."""
+import os
+import sys
+import threading
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
 from ..llm import ears, hear
 from ..llm import store as model_store
-from . import keys, overlay, typer
+from . import capsule, keys, overlay, problems, typer
 
 DEFAULTS = {"dictate_on": False, "dictate_key": "ctrl_space", "dictate_mode": "hold",
-            "dictate_view": "plaque", "dictate_appear": "swarm"}
+            "dictate_view": "plaque", "dictate_appear": "swarm", "dictate_mic": ""}
 STUCK_MS = 25000   # дольше распознавание фразы не идёт даже на слабом ПК
+SILENT = .002      # громче этого (RMS) шумит даже тихая комната; ниже — микрофон молчит
+MAC = sys.platform == "darwin"
+
+
+class Fetch(QObject):
+    """Скачивание модели речи из капсулы: ход и итог приходят в главный поток сигналами."""
+    moved = Signal(float, str)
+    done = Signal(str)   # пусто — скачалась; иначе текст ошибки; "-" — остановили
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.stop = threading.Event()
+        self.running = False
+
+    def start(self, store):
+        if self.running:
+            return
+        self.running, self.stop = True, threading.Event()
+        stop = self.stop
+
+        def work():
+            try:
+                store.download(hear.KEY, lambda share, line: self.moved.emit(float(share), str(line)),
+                               stop.is_set)
+                self.done.emit("")
+            except Exception as error:   # Cancelled тоже сюда: отличаем по флагу
+                self.done.emit("-" if stop.is_set() else (str(error) or "хранилище не ответило"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def cancel(self):
+        self.stop.set()
+
 SAMPLE = "Завтра в десять созвон с командой, не забыть отправить макеты клиенту."
 
 
@@ -25,7 +62,11 @@ class Service(QObject):
         self.ears.level.connect(self.on_level)
         self.ears.finished.connect(self.on_text)
         self.ears.words.connect(self.on_words)
-        self.screen = None
+        self.screen = self.card = None
+        self.fetch = Fetch(self)
+        self.fetch.moved.connect(self.on_fetch)
+        self.fetch.done.connect(self.on_fetched)
+        self.peak, self.began, self.ended = 0.0, 0.0, 0.0   # громкость и начало записи: ловим молчащий микрофон
         self.state, self.where, self.pressed_at = "idle", "world", 0.0
         self.pressed_before = 0.0   # когда начали прошлую диктовку
         self.words, self.demo_run, self.run = [], False, 0
@@ -49,16 +90,172 @@ class Service(QObject):
             self.screen = overlay.Overlay()
         return self.screen
 
+    # --- капсула «что не так» -------------------------------------------------------------
+    def capsule(self):
+        if self.card is None:
+            self.card = capsule.Capsule()
+            self.card.acted.connect(self.act)
+        return self.card
+
+    def context(self, **extra):
+        made = {"mac": MAC, "key": keys.label(self.get("dictate_key")), "mic": self.mic_name()}
+        made.update(extra)
+        return made
+
+    def problem(self, kind, **extra):
+        self.capsule().present(problems.describe(kind, **self.context(**extra)))
+
+    def microphones(self):
+        try:
+            from PySide6.QtMultimedia import QMediaDevices
+            return list(QMediaDevices.audioInputs())
+        except ImportError:
+            return []
+
+    def microphone(self):
+        """Выбранный в капсуле микрофон, если он ещё подключён; иначе None — возьмём системный."""
+        wanted = self.get("dictate_mic")
+        if not wanted:
+            return None
+        for device in self.microphones():
+            if bytes(device.id()).hex() == wanted:
+                return device
+        return None
+
+    def mic_name(self):
+        device = self.microphone()
+        if device is None:
+            try:
+                from PySide6.QtMultimedia import QMediaDevices
+                device = QMediaDevices.defaultAudioInput()
+            except ImportError:
+                return ""
+        return "" if device.isNull() else device.description()
+
+    def act(self, action):
+        """Кнопка в капсуле."""
+        card = self.capsule()
+        if action == "close":
+            return card.leave()
+        if action in ("download", "stop"):
+            if action == "stop":
+                self.fetch.cancel()
+                return card.leave()
+            chat = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
+            if chat is not None and getattr(getattr(chat, "fetching", None), "running", False):
+                return self.problem("loading", line="Уже качается в LOVI AI, ход виден там", share=-1.0)
+            self.fetch.start(self.store())
+            return self.problem("loading", line="Узнаю размер", share=0.0)
+        if action == "pick":
+            devices = self.microphones()
+            if not devices:
+                return self.problem("nomic")
+            wanted = self.get("dictate_mic")
+            ids = [bytes(device.id()).hex() for device in devices]
+            chosen = ids.index(wanted) if wanted in ids else next(
+                (i for i, device in enumerate(devices) if device.isDefault()), 0)
+            self.choices = ids
+            return card.pick(problems.describe("pick", **self.context()),
+                             [device.description() for device in devices], chosen)
+        if action.startswith("chose:"):
+            index = int(action.split(":", 1)[1])
+            ids = getattr(self, "choices", [])
+            if 0 <= index < len(ids):
+                self.put("dictate_mic", ids[index])
+            return self.problem("micset")
+        if action.startswith("open:"):
+            name = action.split(":", 1)[1]
+            QDesktopServices.openUrl(QUrl(problems.link(name, MAC)))
+            back = card.kind if card.kind and card.kind != "opened" else "denied"
+            return self.problem("opened", back=back)
+        if action.startswith("check:"):
+            return self.check(action.split(":", 1)[1])
+        if action == "key":
+            card.leave()
+            return self.bring(lambda: self.window.open_target("dictate"))
+        if action == "update":
+            card.leave()
+            return self.bring(self.open_update)
+
+    def bring(self, then):
+        window = self.window
+        if window.isMinimized():
+            window.showNormal()
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        then()
+
+    def open_update(self):
+        if hasattr(self.window, "open_settings"):
+            self.window.open_settings()
+        if hasattr(self.window, "app_button"):
+            self.window.app_button()
+
+    def check(self, kind):
+        """«Проверить»: смотрим, ушла ли причина. Ушла — «можно говорить», нет — тот же случай."""
+        if kind == "hotkey":
+            self.hotkey.stop()
+            self.hotkey.choose(self.get("dictate_key"))
+            return self.problem("ready" if self.hotkey.start() else "hotkey")
+        if kind == "denied":
+            return ears.allowed(self, lambda ok: self.problem("ready" if ok else "denied"))
+        if kind in ("nomic", "busy", "silent"):
+            return self.problem(self.probe() or "ready")
+        return self.problem("ready")
+
+    def probe(self):
+        """Микрофон на месте и открывается? None — да, иначе случай."""
+        try:
+            from PySide6.QtMultimedia import QAudioSource, QMediaDevices
+        except ImportError:
+            return None
+        device = self.microphone() or QMediaDevices.defaultAudioInput()
+        if device.isNull():
+            return "nomic"
+        source = QAudioSource(device, device.preferredFormat(), self)
+        pipe = source.start()
+        source.stop()
+        source.deleteLater()
+        return None if pipe is not None else "busy"
+
+    def on_fetch(self, share, line):
+        if self.card is not None and self.card.kind == "loading":
+            self.problem("loading", line=line, share=share)
+
+    def on_fetched(self, error):
+        self.fetch.running = False
+        self.store().refresh()
+        if error == "-":
+            return
+        if not error and self.folder():
+            self.warm()
+            return self.problem("ready")
+        kind, detail = problems.classify_download(error or "модель скачалась не целиком")
+        self.problem(kind, detail=detail)
+
     def start(self):
         """Включить, если так сохранено; True, если клавиша слушается."""
         self.hotkey.choose(self.get("dictate_key"))
-        if self.get("dictate_on"):
-            self.warm()
-        return self.hotkey.start() if self.get("dictate_on") else False
+        if not self.get("dictate_on"):
+            return False
+        self.warm()
+        working = self.hotkey.start()
+        if not working:   # человек нажмёт клавишу, и ничего не будет: скажем сразу, но не в первую секунду
+            QTimer.singleShot(2500, self, self.key_trouble)
+        return working
+
+    def store(self):
+        return model_store.Store(self.window.settings.get("llm_folder") or None)
+
+    def folder(self):
+        """Папка модели речи или None. Store.path отдаёт первый файл модели, а распознаванию нужна папка."""
+        found = self.store().path(hear.KEY)
+        return os.path.dirname(found) if found else None
 
     def warm(self):
         """Модель речи грузим заранее: первое нажатие не должно ждать полгигабайта с диска."""
-        folder = model_store.Store(self.window.settings.get("llm_folder") or None).path(hear.KEY)
+        folder = self.folder()
         if folder:
             self.ears.warm(folder)
 
@@ -67,10 +264,17 @@ class Service(QObject):
         if on:
             self.warm()
             self.hotkey.choose(self.get("dictate_key"))
-            return self.hotkey.start()
+            working = self.hotkey.start()
+            if not working:
+                self.key_trouble()
+            return working
         self.hotkey.stop()
         self.cancel()
         return False
+
+    def key_trouble(self):
+        if self.get("dictate_on") and not self.hotkey.working:
+            self.problem("part" if getattr(self.hotkey, "missing", False) else "hotkey")
 
     def cancel(self):
         self.ears.cancel()
@@ -88,6 +292,8 @@ class Service(QObject):
     # --- клавиша ------------------------------------------------------------------------
     def on_press(self):
         self.pressed_at = time.monotonic()
+        if self.card is not None and self.card.kind and self.card.kind != "loading":
+            self.card.leave()   # клавиша — тоже ответ: пробуем заново
         page = self.llm_page()
         if page is not None and QApplication.activeWindow() is not None:
             self.where = "app"           # внутри LOVI AI: своя диктовка с индиго-полем
@@ -109,19 +315,23 @@ class Service(QObject):
         self.pressed_before = self.pressed_at
         chat = getattr(getattr(self.window, "tools", None), "pages", {}).get("llm")
         if chat is not None and chat.ears.listening:
-            return self.overlay().notice("Уже слушаю в чате", True)
-        folder = model_store.Store(self.window.settings.get("llm_folder") or None).path(hear.KEY)
+            return self.problem("chat")
+        if self.fetch.running:   # модель ещё качается: показываем ход
+            return self.problem("loading", line="Модель речи ещё скачивается", share=-1.0) \
+                if self.card is None or self.card.kind != "loading" else None
+        folder = self.folder()
         if not folder:
-            return self.overlay().notice("Нужна модель речи: нажми микрофон в LOVI AI", True)
+            return self.problem("nomodel", partial=self.store().partial(hear.KEY))
         ears.allowed(self, lambda ok: self.go(ok, folder))
 
     def go(self, granted, folder):
         if not granted:
-            return self.overlay().notice("Нет доступа к микрофону", True)
+            return self.problem("denied")
         self.apply()
         self.state, self.typed = "listen", 0
-        self.ears.start(folder)
-        self.overlay().begin()
+        self.peak, self.began, self.ended = 0.0, time.monotonic(), 0.0
+        self.overlay().begin()   # до start: если микрофон не откроется, плашка сразу уйдёт
+        self.ears.start(folder, self.microphone())
 
     def on_release(self):
         if self.where == "app":
@@ -138,7 +348,7 @@ class Service(QObject):
             self.finish()
 
     def finish(self):
-        self.state = "work"
+        self.state, self.ended = "work", time.monotonic()
         self.run += 1
         mine = self.run
         self.ears.stop()
@@ -153,9 +363,11 @@ class Service(QObject):
         self.state, self.words = "idle", []
         if self.screen:
             self.screen.leave()
-        self.overlay().notice("Не расслышал, попробуй ещё раз", True)
+        self.problem("stuck")
 
     def on_level(self, level):
+        if self.state == "listen":
+            self.peak = max(self.peak, level)
         if self.screen and self.state == "listen":
             self.screen.hear(level)
 
@@ -178,13 +390,21 @@ class Service(QObject):
             self.state = "idle"
             self.overlay().leave()
             if error:
-                self.overlay().notice(error, True)
+                kind, detail = problems.classify(error)
+                self.problem(kind, detail=detail)
+            elif self.silent():
+                self.problem("silent")
             return
         rest = text.split()[self.typed:]   # напечатанное по ходу не повторяем
         if not rest:
             self.state = "idle"
             return self.overlay().leave()
         self.type_out(" ".join(rest), True)
+
+    def silent(self):
+        """Говорили дольше секунды, а микрофон не дал ни звука: выключен, не тот вход или нет доступа."""
+        spoke = (self.ended or time.monotonic()) - self.began
+        return bool(self.began) and spoke > 1.2 and self.peak < SILENT
 
     def type_out(self, text, real):
         """Вставляем остаток фразы целиком обычным системным вводом: без анимаций и темпа."""

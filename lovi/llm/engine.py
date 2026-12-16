@@ -170,6 +170,17 @@ def trim(messages, limit=CONTEXT * 2):
     return system + kept
 
 
+def eyes_beside(model):
+    """«Глаз» (mmproj) в папке модели чата или пустая строка. Недокачанный (.part) не считается."""
+    try:
+        folder = os.path.dirname(model)
+        names = sorted(n for n in os.listdir(folder)
+                       if n.lower().startswith("mmproj") and n.lower().endswith(".gguf"))
+    except (OSError, TypeError):
+        return ""
+    return os.path.join(folder, names[0]) if names else ""
+
+
 class Server:
     def __init__(self):
         self.process = None
@@ -177,9 +188,11 @@ class Server:
         self.port = 0
         self.key = ""
         self.eyes = ""
+        self.bad_eyes = set()   # «глаз», с которым модель не встала: больше не пробуем
         self.log = None
         self.lock = threading.Lock()
         self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
+        self.gentle = False   # идущая загрузка — тихий прогрев в фоне, человек её не ждёт
         self.ctx = CONTEXT * 2
         self.wire = None  # соединение идущего ответа: его можно оборвать из другого потока
         self.wire_lock = threading.Lock()
@@ -190,10 +203,26 @@ class Server:
     def alive(self):
         return bool(self.process) and self.process.poll() is None
 
-    def start(self, model, progress, cancelled, mmproj=""):
+    def start(self, model, progress, cancelled, mmproj=None, gentle=False):
         """Загрузить модель в память (если ещё не загружена эта же).
 
-        mmproj: файл «глаз» для моделей, которые читают картинки."""
+        mmproj: файл «глаз» для моделей, которые читают картинки. None — «глаз» рядом с
+        моделью, если он скачан: чат, прогрев и «Текст с экрана» грузят одно и то же,
+        и движок не перезапускается между ними.
+        gentle: тихий прогрев — движок грузится с пониженным приоритетом, окно не тормозит."""
+        if mmproj is None:
+            mmproj = eyes_beside(model)
+            if mmproj and mmproj not in self.bad_eyes:
+                try:
+                    return self._start(model, progress, cancelled, mmproj, gentle)
+                except Failed:   # чужой или битый «глаз» не должен ломать чат
+                    if cancelled():
+                        raise
+                    self.bad_eyes.add(mmproj)
+            mmproj = ""
+        return self._start(model, progress, cancelled, mmproj, gentle)
+
+    def _start(self, model, progress, cancelled, mmproj, gentle=False):
         with self.lock:
             if self.alive and self.model == model and getattr(self, "eyes", "") == mmproj:
                 return
@@ -211,7 +240,7 @@ class Server:
             for attempt, extra in enumerate(([], ["-ngl", "0"], ["-ngl", "0"])):
                 if attempt == 2:
                     time.sleep(1.2)
-                if self._try(binary, model, [*extra, *eyes], progress, cancelled):
+                if self._try(binary, model, [*extra, *eyes], progress, cancelled, gentle):
                     self.model, self.eyes = model, mmproj
                     return
                 reason = self.tail() or reason
@@ -220,20 +249,46 @@ class Server:
             raise Failed("модель не загрузилась" + (f": {reason}" if reason else
                          ". Возможно, не хватило памяти: возьми модель поменьше"))
 
-    def warm(self, model):
-        """Начать загрузку заранее, пока человек ещё печатает вопрос."""
-        if self.alive and self.model == model or self.heat and self.heat[1].is_alive():
+    def uses(self, folder):
+        """Держит ли движок (или грузит прямо сейчас) модель из этой папки."""
+        heat = self.heat
+        loading = heat[2] if heat and heat[1].is_alive() else ""
+        return any(str(m).startswith(str(folder)) for m in (self.model, loading) if m)
+
+    def warming(self):
+        heat = self.heat
+        return bool(heat and heat[1].is_alive())
+
+    def warm(self, model, gentle=False):
+        """Начать загрузку заранее: пока человек печатает вопрос (gentle=False)
+        или тихо в фоне, чтобы к первому вопросу модель уже была в памяти (gentle=True)."""
+        if self.alive and self.model == model:
+            return
+        if self.warming():
+            if not gentle:
+                self.hurry()   # человек уже пишет: это его загрузка, не фоновая
             return
         flag = threading.Event()
+        self.gentle = gentle
 
         def job():
             try:
-                self.start(model, lambda *_: None, flag.is_set)
+                self.start(model, lambda *_: None, flag.is_set, gentle=gentle)
             except (Failed, Cancelled, OSError):
                 pass  # тот же сбой покажет обычный запрос
+            finally:
+                self.gentle = False
 
         self.heat = (flag, threading.Thread(target=job, daemon=True), model)
         self.heat[1].start()
+
+    def hurry(self):
+        """Человек ждёт фоновую загрузку: она больше не фоновая, приоритет обычный."""
+        if self.gentle:
+            self.gentle = False
+            process = self.process
+            if process is not None:
+                lift(process)
 
     def cool(self):
         """Отменить загрузку, начатую заранее: нужна память или другая модель."""
@@ -249,6 +304,8 @@ class Server:
             return
         if heat[2] != model:
             return self.cool()
+        if heat[1].is_alive():
+            self.hurry()
         while heat[1].is_alive():
             if cancelled():
                 self.cool()
@@ -256,13 +313,15 @@ class Server:
             progress(.5, "Загружаю модель в память")
             heat[1].join(.2)
 
-    def _try(self, binary, model, extra, progress, cancelled):
+    def _try(self, binary, model, extra, progress, cancelled, gentle=False):
         self.port, self.key = free_port(), secrets.token_hex(24)
         self.ctx = context_for(model)
         self.log = tempfile.TemporaryFile()
         command = [binary, "-m", model, "--host", "127.0.0.1", "--port", str(self.port),
                    "-c", str(self.ctx), "-np", "1", "--jinja", *extra]
         flags = 0x08000000 if os.name == "nt" else 0  # без чёрного окна
+        if gentle and self.gentle and os.name == "nt":
+            flags |= BELOW_NORMAL   # фоновый прогрев уступает процессор окну и другим программам
         self.process = subprocess.Popen(
             command, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             env={**os.environ, "LLAMA_API_KEY": self.key}, cwd=os.path.dirname(binary),
@@ -283,6 +342,8 @@ class Server:
             try:
                 with LOCAL.open(f"http://127.0.0.1:{self.port}/health", timeout=3) as answer:
                     if answer.status == 200:
+                        if gentle:
+                            lift(process)   # отвечать будет уже с обычной скоростью
                         return True
             except (OSError, ValueError):
                 pass
@@ -460,6 +521,56 @@ class Server:
             self.calls.append((name, args if isinstance(args, dict) else {}))
         spent = time.monotonic() - began if began else 0
         return "".join(text), (count / spent if spent > .5 else 0)
+
+
+BELOW_NORMAL, NORMAL = 0x00004000, 0x00000020   # классы приоритета процессов Windows
+
+
+def lift(process):
+    """Вернуть движку обычный приоритет после тихой загрузки (только Windows)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(int(process._handle), NORMAL)
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
+def prefetch(path, cancelled, chunk=8 << 20, pause=.012):
+    """Прочитать файл модели целиком и выбросить прочитанное: система положит его в кэш,
+    и загрузка при первом вопросе пойдёт с памяти, а не с диска. Читаем кусками с паузами,
+    чтобы диск не захлёбывался. Возвращает, сколько байт прочитано."""
+    done = 0
+    if os.name == "nt":
+        try:   # поток чтения — самый скромный
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            kernel.SetThreadPriority(kernel.GetCurrentThread(), -2)
+        except (OSError, AttributeError):
+            pass
+    try:
+        with open(path, "rb", buffering=0) as source:
+            while not cancelled():
+                piece = source.read(chunk)
+                if not piece:
+                    break
+                done += len(piece)
+                time.sleep(pause)
+    except OSError:
+        pass
+    return done
+
+
+_SHARED = None
+
+
+def shared():
+    """Один движок на всю программу: его заранее греет фоновая подготовка, им же отвечает чат."""
+    global _SHARED
+    if _SHARED is None:
+        _SHARED = Server()
+    return _SHARED
 
 
 class Overflow(Exception):

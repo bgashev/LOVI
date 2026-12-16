@@ -97,13 +97,15 @@ class Ears(QObject):
 
     warming = False
 
-    def start(self, folder):
-        """Пишем сразу, модель подгружается в фоне: первые слова не теряются."""
+    def start(self, folder, device=None):
+        """Пишем сразу, модель подгружается в фоне: первые слова не теряются.
+        device — выбранный микрофон; нет его (или отключили) — берём системный."""
         from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
         if self.busy:   # прошлая фраза ещё дописывается: второй поток рядом только путает
             return self.finished.emit("", "Ещё дописываю прошлую фразу, подожди секунду")
         self.close_microphone()   # прошлая запись не закрыта: не оставляем её открытой
-        device = QMediaDevices.defaultAudioInput()
+        if device is None or device.isNull():
+            device = QMediaDevices.defaultAudioInput()
         if device.isNull():
             return self.finished.emit("", "Микрофон не найден")
         form = QAudioFormat()

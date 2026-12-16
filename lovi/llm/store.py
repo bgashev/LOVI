@@ -113,12 +113,36 @@ def downloads(model):
             for path, size, digest in remote_files(model)]
 
 
+def pick_eyes(tree):
+    """«Глаз» модели чата (mmproj): с ним она читает картинки и текст с экрана.
+    Берём самый лёгкий из годных: Q8, потом F16, потом BF16. (путь, размер, sha256) или None."""
+    found = []
+    for item in tree:
+        path = item.get("path", "")
+        name = path.lower().rsplit("/", 1)[-1]
+        if item.get("type") == "file" and name.endswith(".gguf") and "mmproj" in name:
+            lfs = item.get("lfs") or {}
+            rank = next((i for i, w in enumerate(("q8_0", "f16", "bf16", "f32")) if w in name), 9)
+            found.append((rank, path, int(lfs.get("size") or item.get("size") or 0),
+                          lfs.get("oid", "")))
+    if not found:
+        return None
+    _, path, size, digest = min(found)
+    return path, size, digest
+
+
+def has_eyes(model):
+    """Модель чата из витрины, у которой бывает «глаз» (умеет смотреть на картинки)."""
+    return bool(model) and model.get("key") in catalog.SEES
+
+
 def remote_files(model):
     tree = remote_tree(model["repo"])
     files = pick(tree, model["quant"])
     if not files:
         raise Failed("в хранилище не нашлось нужного файла модели")
-    return files
+    eyes = pick_eyes(tree) if has_eyes(model) else None
+    return files + [eyes] if eyes else files   # «глаз» последним: первым идёт сама модель
 
 
 RECONNECTS = 25
@@ -239,9 +263,43 @@ class Store:
         if "archive" not in model:  # прошлая сборка под другим именем больше не нужна
             kept = {name for name, _ in names}
             for extra in place.iterdir():
+                if extra.name.lower().startswith("mmproj") and has_eyes(model):
+                    continue   # «глаз», докачанный отдельно, остаётся с моделью
                 if extra.suffix in (".gguf", ".safetensors") and extra.name not in kept:
                     extra.unlink(missing_ok=True)
         return self.path(key)
+
+    def eyes(self, key):
+        """Путь к скачанному «глазу» модели или пустая строка."""
+        path = self.path(key)
+        if not path:
+            return ""
+        from .engine import eyes_beside
+        return eyes_beside(path)
+
+    def fetch_eyes(self, key, progress, cancelled):
+        """Докачать к уже скачанной модели чата один «глаз» (~0,7–0,9 ГБ)."""
+        model = catalog.find(key)
+        if not has_eyes(model) or not self.path(key):
+            raise Failed("эта модель не умеет смотреть на картинки")
+        progress(0.0, "Узнаю размер")
+        found = pick_eyes(remote_tree(model["repo"]))
+        if not found:
+            raise Failed("в хранилище нет «глаза» для этой модели")
+        path, size, digest = found
+        place, name = self.place(key), path.rsplit("/", 1)[-1]
+        if size > shutil.disk_usage(place).free - 300_000_000:
+            raise Failed(f"на диске не хватит места: нужно {size / 1e9:.1f} ГБ")
+        target = place / name
+        if not (target.is_file() and target.stat().st_size == size):
+            url = f"{HOST}/{model['repo']}/resolve/main/{urllib.parse.quote(path)}"
+            self._fetch(url, target, size, digest, 0, size, progress, cancelled)
+        meta = self._meta(key) or {}
+        files = [f for f in meta.get("files", []) if f[0] != name] + [[name, size]]
+        meta.update(files=files, sha={**(meta.get("sha") or {}), **({name: digest} if digest else {})})
+        (place / "model.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        self.refresh()
+        return str(target)
 
     def _fetch_parallel(self, url, target, part, size, digest, done, total, progress,
                         cancelled):
