@@ -1,7 +1,10 @@
 """Детали экрана «Увеличить изображение» в стиле эталона."""
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton
+import math
+
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import (QColor, QFontMetricsF, QLinearGradient, QPainterPath, QPen, QPixmap,
+                           QRegion)
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import cutoutparts, voiceparts
 from .compare import CompareView
@@ -9,7 +12,7 @@ from .cutoutparts import Key, face
 from .depth import IconButton
 from .toolparts import painter
 from .voiceparts import badge, capsule, fill, pick
-from .widgets import T
+from .widgets import T, reduced_motion
 
 PANEL = 316
 GLYPHS = {"photo": "photo", "fast": "spark", "art": "brush", "real": "image", "web": "layers",
@@ -29,30 +32,124 @@ class Empty(voiceparts.Empty):
 
 
 class Shutter(CompareView):
-    """Шторка «было / станет»; пока идёт работа, по фото проходит свет."""
-    sweep = None  # доля сделанного
+    """Шторка «было / станет»; пока идёт работа, по фото ходит сканер.
+
+    Сканер чисто для красоты: идёт по своим часам, а не по ходу работы, и рисуется
+    поверх снятой один раз картинки шторки, так что фото на каждом кадре заново
+    не масштабируется. Ходит только по самой фотографии, туда и обратно."""
+    sweep = None  # не None — работа идёт (сама доля сканер не двигает)
+    LAP = 2200    # мс на проход в одну сторону
+    TAIL = 140    # длина шлейфа
+
+    def __init__(self, parent=None, labels=("ДО", "ПОСЛЕ")):
+        super().__init__(parent, labels)
+        self.phase, self.heading, self.band = 0.0, 1, QRectF()
+        self.base = self.base_key = None
+        self.baking = False
+        self.clock = QVariantAnimation(self)
+        self.clock.setStartValue(0.0)
+        self.clock.setEndValue(2.0)
+        self.clock.setDuration(self.LAP * 2)
+        self.clock.setLoopCount(-1)
+        self.clock.valueChanged.connect(self.tick)
 
     def set_sweep(self, share):
+        was = self.sweep is not None
         self.sweep = share
+        if (share is not None) == was:
+            return
+        if share is None:
+            self.clock.stop()
+            self.base = self.base_key = None
+        elif not reduced_motion():
+            self.phase, self.heading = 0.0, 1
+            self.clock.start()
         self.update()
 
+    def frame(self):
+        """Где на шторке сама фотография."""
+        if self.before is None:
+            return QRectF()
+        return self.target().intersected(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+
+    def band_rect(self):
+        box = self.frame()
+        if box.isEmpty():
+            return QRectF()
+        edge = box.left() + box.width() * self.phase
+        tail = min(self.TAIL, box.width() * .4)
+        left = edge - tail if self.heading > 0 else edge
+        return QRectF(left - 2, box.top(), tail + 4, box.height()).intersected(box)
+
+    def tick(self, value):
+        forward = value < 1
+        share = value if forward else 2 - value
+        self.phase = (1 - math.cos(math.pi * share)) / 2   # плавно тормозит у краёв
+        self.heading = 1 if forward else -1
+        old, self.band = self.band, self.band_rect()
+        self.snapshot(bake=True)
+        self.update(old.united(self.band).toAlignedRect().adjusted(-3, -1, 3, 1))
+
+    def snapshot(self, bake=False):
+        """Шторка без сканера, снятая в картинку; переснимается между кадрами (не во время
+        рисования), только когда что-то поменялось. Пока не переснята — None."""
+        ratio = self.devicePixelRatioF()
+        key = (self.width(), self.height(), ratio, self.zoom_now(), self.center.x(),
+               self.center.y(), id(self.before), id(self.after), id(self.svg), self.hold,
+               self.split, self.message, tuple(T.values()))
+        if key != self.base_key:
+            if not bake:
+                return None
+            shot = QPixmap(QSize(round(self.width() * ratio), round(self.height() * ratio)))
+            shot.setDevicePixelRatio(ratio)
+            shot.fill(Qt.transparent)
+            self.baking = True
+            try:
+                self.render(shot, QPoint(), QRegion(), QWidget.RenderFlag(0))
+            finally:
+                self.baking = False
+            self.base, self.base_key = shot, key
+        return self.base
+
     def paintEvent(self, event):
-        super().paintEvent(event)
-        if self.sweep is None or self.before is None:
+        if self.baking or self.sweep is None or self.before is None:
+            super().paintEvent(event)
             return
-        p = painter(self)
+        shot = self.snapshot()
+        if shot is None:                           # что-то сдвинули: этот кадр рисуем целиком
+            super().paintEvent(event)
+            p = painter(self)
+        else:
+            p = painter(self)
+            p.drawPixmap(0, 0, shot)
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 21, 21)
         p.setClipPath(clip)
-        edge = self.width() * self.sweep
+        box = self.frame()
+        if box.isEmpty():
+            return
+        p.setClipRect(box, Qt.IntersectClip)
+        self.paint_scanner(p, box)
+
+    def paint_scanner(self, p, box):
         tone, clear = QColor(T["ac"]), QColor(T["ac"])
-        tone.setAlphaF(.45)
         clear.setAlphaF(0)
-        glow = QLinearGradient(edge - 140, 0, edge, 0)
+        if reduced_motion():                       # без движения: ровная подсветка
+            tone.setAlphaF(.12)
+            p.fillRect(box, tone)
+            tone.setAlphaF(.9)
+            p.setPen(QPen(tone, 2))
+            p.drawRect(box.adjusted(1, 1, -1, -1))
+            return
+        edge = box.left() + box.width() * self.phase
+        tail = min(self.TAIL, box.width() * .4)
+        tone.setAlphaF(.45)
+        start = edge - tail * self.heading
+        glow = QLinearGradient(start, 0, edge, 0)  # шлейф всегда позади полосы
         glow.setColorAt(0, clear)
         glow.setColorAt(1, tone)
-        p.fillRect(QRectF(edge - 140, 0, 140, self.height()), glow)
-        p.fillRect(QRectF(edge - 1, 0, 2, self.height()), QColor(T["ac"]))
+        p.fillRect(QRectF(min(start, edge), box.top(), tail, box.height()), glow)
+        p.fillRect(QRectF(edge - 1, box.top(), 2, box.height()), QColor(T["ac"]))
 
 
 class ModelRow(QAbstractButton):
