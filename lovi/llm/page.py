@@ -555,7 +555,8 @@ class Message(QFrame):
             box.setContentsMargins(0, 4, 24, 2)
         self.open = False
         self.fog = None
-        self.content = self.reason = ""
+        self.typing = False   # ответ ещё приходит по кусочкам
+        self.content = self.reason = self.shown = ""
         if made:
             self.think_btn.hide()
             self.thought.hide()
@@ -736,6 +737,7 @@ class Message(QFrame):
     def live(self):
         """Ответ пишется прямо сейчас: слова выходят из тумана."""
         self.fog = parts.Fog(self.text)
+        self.typing = True
         self.wait = Wait(self)
         self.wait.bare = True
         self.layout().insertWidget(self.layout().indexOf(self.text), self.wait)
@@ -757,26 +759,36 @@ class Message(QFrame):
     def show_parts(self, content, thought):
         if self.role != "user" and content:
             content = chatlook.short_dashes(content)
-        changed = content != self.content
-        self.content, self.reason = content, thought
+        # пока ответ печатается, недописанную разметку в конце не рисуем: мелькает чертой
+        shown = chatlook.steady(content) if self.fog and self.typing else content
+        changed = shown != self.shown
+        self.content, self.reason, self.shown = content, thought, shown
         if self.wait:
-            if not (content or thought):
+            if not (shown or thought):
                 self.text.hide()
                 return
             self.awake()
-        self.text.set(content or ("" if thought else "…"))
-        self.text.setVisible(bool(content) or not thought)
+        self.text.set(shown or ("" if thought else "…"))
+        self.text.setVisible(bool(shown) or not thought)
         self.think_btn.setVisible(bool(thought))
         self.think_btn.setText("Рассуждение" if content else "Думаю…")
         self.think_btn.setIcon(chain.icon("think", T["mu"]))
         self.thought.setVisible(bool(thought) and self.open)
         if self.thought.isVisibleTo(self):
             self.thought.set(thought)
-        if self.fog and content:
+        if self.fog and shown:
             if changed:
                 self.fog.reveal()
             else:
                 self.fog.step()
+
+    def settle(self):
+        """Ответ дописан: показываем его целиком, вместе с разделителем в самом конце."""
+        if not self.typing:
+            return
+        self.typing = False
+        if self.shown != self.content:
+            self.show_parts(self.content, self.reason)
 
     # --- картинка, видео, голос -------------------------------------------------------
 
@@ -4082,6 +4094,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.run_steps("", calls, asked=False)
         speed = result[1] if result else 0
         self.show_answer()
+        if self.answer:
+            self.answer.settle()
         if text or thought:
             self.chat["messages"].append({"role": "assistant", "content": text,
                                           "thought": thought})
