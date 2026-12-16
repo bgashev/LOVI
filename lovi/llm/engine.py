@@ -170,6 +170,17 @@ def trim(messages, limit=CONTEXT * 2):
     return system + kept
 
 
+def eyes_beside(model):
+    """«Глаз» (mmproj) в папке модели чата или пустая строка. Недокачанный (.part) не считается."""
+    try:
+        folder = os.path.dirname(model)
+        names = sorted(n for n in os.listdir(folder)
+                       if n.lower().startswith("mmproj") and n.lower().endswith(".gguf"))
+    except (OSError, TypeError):
+        return ""
+    return os.path.join(folder, names[0]) if names else ""
+
+
 class Server:
     def __init__(self):
         self.process = None
@@ -177,6 +188,7 @@ class Server:
         self.port = 0
         self.key = ""
         self.eyes = ""
+        self.bad_eyes = set()   # «глаз», с которым модель не встала: больше не пробуем
         self.log = None
         self.lock = threading.Lock()
         self.heat = None  # заранее идущая загрузка: (отмена, поток, модель)
@@ -191,11 +203,26 @@ class Server:
     def alive(self):
         return bool(self.process) and self.process.poll() is None
 
-    def start(self, model, progress, cancelled, mmproj="", gentle=False):
+    def start(self, model, progress, cancelled, mmproj=None, gentle=False):
         """Загрузить модель в память (если ещё не загружена эта же).
 
-        mmproj: файл «глаз» для моделей, которые читают картинки.
+        mmproj: файл «глаз» для моделей, которые читают картинки. None — «глаз» рядом с
+        моделью, если он скачан: чат, прогрев и «Текст с экрана» грузят одно и то же,
+        и движок не перезапускается между ними.
         gentle: тихий прогрев — движок грузится с пониженным приоритетом, окно не тормозит."""
+        if mmproj is None:
+            mmproj = eyes_beside(model)
+            if mmproj and mmproj not in self.bad_eyes:
+                try:
+                    return self._start(model, progress, cancelled, mmproj, gentle)
+                except Failed:   # чужой или битый «глаз» не должен ломать чат
+                    if cancelled():
+                        raise
+                    self.bad_eyes.add(mmproj)
+            mmproj = ""
+        return self._start(model, progress, cancelled, mmproj, gentle)
+
+    def _start(self, model, progress, cancelled, mmproj, gentle=False):
         with self.lock:
             if self.alive and self.model == model and getattr(self, "eyes", "") == mmproj:
                 return

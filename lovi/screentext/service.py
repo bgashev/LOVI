@@ -1,5 +1,6 @@
 """Захват куска экрана, горячая клавиша и связь с LOVI AI."""
 import threading
+import time
 
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath, QPen
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import QWidget
 from ..dictate import keys
 from ..parts import font
 from ..widgets import T
-from . import engine
+from . import engine, smart
 from .card import Card
 
 COMBOS = {"ctrl_alt_t": ("Ctrl + Alt + T", (0x11, 0x12), ord("T")),
@@ -131,18 +132,24 @@ class Picker(QWidget):
 
 
 class ScreenText(QObject):
-    done = Signal(int, str, object, str)    # заказ, текст, QR, ошибка
+    done = Signal(int, str, object, str, object)    # заказ, текст, QR, ошибка, как читали
     step = Signal(int, float, str)
+    stream = Signal(int, str)                       # LOVI AI пишет: текст на сейчас
+    eyes_done = Signal(str)                         # «глаз» докачан ("") или почему нет
 
     def __init__(self, host):
         super().__init__(host)
         self.host = host
         self.pickers, self.card, self.order = [], None, 0
         self.then, self.hid, self.image = None, False, None
+        self.stop = threading.Event()     # «Закрыть» во время чтения обрывает модель
+        self.fetching = None              # идёт докачка «глаза»: событие отмены
         self.hotkey = Hotkey(self)
         self.hotkey.pressed.connect(lambda: self.capture())
         self.done.connect(self.finished)
         self.step.connect(self.progress)
+        self.stream.connect(self.streamed)
+        self.eyes_done.connect(self.eyes_ready)
 
     def apply_hotkey(self):
         """Клавиша из настроек; пока человек не открывал инструмент — не слушаем."""
@@ -217,28 +224,110 @@ class ScreenText(QObject):
             self.card = Card()
             self.card.again.connect(lambda: self.capture())
             self.card.to_chat.connect(self.send_chat)
+            self.card.closed.connect(self.cancel)
+            self.card.want_eyes.connect(self.get_eyes)
         return self.card
 
     def recognize(self, image, spot=None):
         self.order += 1
         order, settings = self.order, dict(self.host.settings)
         self.image = image if isinstance(image, QImage) else None
+        self.last = (image, spot)
+        self.stop = stop = threading.Event()
+        way = smart.plan(settings)
         if not self.then:
             card = self.ensure_card()
             card.spot, card.busy = spot or QPoint(0, 0), False
-            card.working("Читаю")
+            if way[0] == "smart":
+                card.reading(self.image, "LOVI AI смотрит")
+            else:
+                card.working("Читаю")
+        server = smart.shared_server(self.host) if way[0] == "smart" else None
+
+        def step(share, caption=""):
+            self.step.emit(order, share, caption)
+
+        def job():
+            began, info = time.monotonic(), {"smart": False, "reason": way[1], "key": way[2]}
+            try:
+                text = None
+                if way[0] == "smart":
+                    _, key, path, eyes = way
+                    try:
+                        picture = engine.pillow(image)
+                        text = smart.read(picture, path, eyes, server, step, stop.is_set,
+                                          lambda said: self.stream.emit(order, said))
+                        info.update(smart=True, reason="")
+                    except smart.Busy:
+                        info["reason"] = "busy"
+                    except Exception:   # модель не встала или сорвалась — читаем по-быстрому
+                        if stop.is_set():
+                            return
+                        info["reason"] = "busy" if smart.busy(server) else "failed"
+                if stop.is_set():
+                    return
+                if text is None:
+                    text, codes = engine.recognize(image, settings, step)
+                else:
+                    picture = engine.pillow(image)
+                    codes = engine.codes(picture) if settings.get("screentext_qr", True) else []
+                    if settings.get("screentext_join", False):
+                        text = engine.join(text)
+                info["seconds"] = time.monotonic() - began
+                self.done.emit(order, text, codes, "", info)
+            except engine.Failed as problem:
+                self.done.emit(order, "", [], str(problem), info)
+            except Exception as problem:   # непредвиденное тоже должно дойти до человека
+                self.done.emit(order, "", [], f"распознавание сорвалось: {problem}", info)
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def streamed(self, order, text):
+        if order == self.order and not self.then and self.card and self.card.busy:
+            self.card.feed(text)
+
+    # --- «глаз» LOVI AI ---
+    def get_eyes(self):
+        """Кнопка в плашке: докачать «глаз» к скачанной модели и перечитать тот же кусок."""
+        if self.fetching is not None:
+            return
+        from ..llm import store as llm_store
+        settings = dict(self.host.settings)
+        models = llm_store.Store(settings.get("llm_folder") or None)
+        key = smart.model_key(settings, models)
+        if not key:
+            return
+        self.fetching = flag = threading.Event()
+        card = self.ensure_card()
+        card.busy = False
+        card.working("Докачиваю «глаз» LOVI AI")
+        order = self.order
 
         def job():
             try:
-                text, codes = engine.recognize(
-                    image, settings, lambda share, caption="": self.step.emit(order, share, caption))
-                self.done.emit(order, text, codes, "")
-            except engine.Failed as problem:
-                self.done.emit(order, "", [], str(problem))
-            except Exception as problem:   # непредвиденное тоже должно дойти до человека
-                self.done.emit(order, "", [], f"распознавание сорвалось: {problem}")
+                models.fetch_eyes(key, lambda share, caption="": self.step.emit(
+                    order, share, "Докачиваю «глаз» LOVI AI"), flag.is_set)
+                self.eyes_done.emit("")
+            except Exception as problem:
+                self.eyes_done.emit("" if flag.is_set() else str(problem) or "не скачалось")
 
         threading.Thread(target=job, daemon=True).start()
+
+    def cancel(self):
+        """Плашку закрыли: модель перестаёт читать, докачка «глаза» останавливается."""
+        self.stop.set()
+        if self.fetching is not None:
+            self.fetching.set()
+
+    def eyes_ready(self, problem):
+        flag, self.fetching = self.fetching, None
+        if flag is not None and flag.is_set():
+            return
+        if problem:
+            return self.ensure_card().fail(problem)
+        image, spot = getattr(self, "last", (None, None))
+        if image is not None:
+            self.recognize(image, spot)
 
     def progress(self, order, share, caption):
         if order != self.order:
@@ -249,7 +338,7 @@ class ScreenText(QObject):
         elif self.card and self.card.busy:
             self.card.working(caption, share)
 
-    def finished(self, order, text, codes, error):
+    def finished(self, order, text, codes, error, info=None):
         if order != self.order:
             return
         then, self.then = self.then, None
@@ -257,7 +346,12 @@ class ScreenText(QObject):
             return then(text, codes, self.image, error) if error else then(text, codes, self.image)
         if error:
             return self.ensure_card().fail(error)
-        self.ensure_card().result(text, codes, bool(self.host.settings.get("screentext_copy", True)))
+        info = info or {}
+        self.ensure_card().result(text, codes, bool(self.host.settings.get("screentext_copy", True)),
+                                  smart_read=info.get("smart", False),
+                                  seconds=info.get("seconds", 0.0),
+                                  hint=smart.hint(info.get("reason", ""), info.get("key", "")),
+                                  eyes=info.get("reason") == "eyes")
 
     def fail(self, reason):
         then, self.then = self.then, None

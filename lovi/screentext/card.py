@@ -9,6 +9,7 @@ from ..parts import font
 from ..toolparts import heading
 from ..widgets import T
 from . import engine, glyphs
+from .reading import Reading
 
 LIFE = 9.0      # столько карточка ждёт, пока её не трогают
 WIDE, PAD = 380, 18
@@ -71,6 +72,8 @@ class Card(QWidget):
     """Вариант «A»: правый нижний угол, тает сама, если не трогать."""
     again = Signal()
     to_chat = Signal(str)
+    closed = Signal()          # закрыли: идущее чтение больше не нужно
+    want_eyes = Signal()       # «Скачать» под подсказкой про «глаз» LOVI AI
 
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -78,7 +81,7 @@ class Card(QWidget):
         self.setFixedWidth(WIDE + 2 * PAD)
         self.outer = QVBoxLayout(self)
         self.outer.setContentsMargins(PAD + 15, PAD + 15, PAD + 15, PAD + 15)
-        self.body, self.edit, self.copied = None, None, True
+        self.body, self.edit, self.copied, self.reader = None, None, True, None
         self.left, self.share = LIFE, 0.0
         self.busy, self.moved, self.grab = False, False, None
         self.timer = QTimer(self)
@@ -90,7 +93,7 @@ class Card(QWidget):
             self.outer.removeWidget(self.body)
             self.body.hide()
             self.body.deleteLater()
-        self.edit = None
+        self.edit, self.reader = None, None
         self.body = QWidget()
         self.outer.addWidget(self.body)
         box = QVBoxLayout(self.body)
@@ -119,6 +122,11 @@ class Card(QWidget):
 
     def working(self, caption, share=0.0):
         """Пока читаем или качаем языки."""
+        if self.busy and self.reader is not None:   # ход дела LOVI AI: подпись и полоска
+            self.caption, self.share = caption, share
+            self.note.setText(caption)
+            self.update()
+            return
         if self.busy:
             self.note.setText(f"{caption} · {share * 100:.0f}%" if share < 1 else caption)
             self.share = share
@@ -130,6 +138,32 @@ class Card(QWidget):
         self.timer.stop()
         self.appear()
 
+    def reading(self, image, caption):
+        """LOVI AI смотрит на кусок: живая плашка со «Сиянием», потом текст по словам."""
+        box = self.rebuild()
+        self.head(box, "LOVI AI читает", caption)
+        self.caption = caption
+        self.reader = Reading(image, self.ticked)
+        box.addWidget(self.reader)
+        self.busy, self.share = True, 0.0
+        self.timer.stop()
+        self.appear()
+
+    def ticked(self, seconds):
+        if self.busy and self.reader is not None and seconds:
+            self.note.setText(f"{self.caption} · {seconds} с")
+
+    def feed(self, text):
+        """Модель пишет: показываем, что уже прочитано."""
+        if self.reader is None:
+            return
+        grew = not self.reader.text and text
+        self.reader.feed(text)
+        self.caption = "Пишу текст"
+        if grew:
+            self.outer.activate()
+            self.adjustSize()
+
     def fail(self, reason):
         box = self.rebuild()
         self.head(box, "Не получилось", "")
@@ -140,13 +174,15 @@ class Card(QWidget):
         self.bar(box, again=True, rest=False)
         self.finish_build()
 
-    def result(self, text, codes, copy=True):
+    def result(self, text, codes, copy=True, smart_read=False, seconds=0.0, hint="", eyes=False):
         box = self.rebuild()
         lines = len(text.splitlines())
         if text:
             word = "строка" if lines % 10 == 1 and lines % 100 != 11 else \
                 "строки" if lines % 10 in (2, 3, 4) and lines % 100 not in (12, 13, 14) else "строк"
             title, note = ("Скопировано" if copy else "Прочитал"), f"{lines} {word}"
+            if smart_read:
+                note += f" · LOVI AI · {max(1, round(seconds))} с"
         elif codes:
             title, note = "Нашёл QR-код", "вот что внутри"
         else:
@@ -171,6 +207,8 @@ class Card(QWidget):
                 QApplication.clipboard().setText(text)
         for raw in codes:
             self.code(box, raw)
+        if hint:
+            self.tip(box, hint, eyes)
         self.bar(box, again=True, rest=bool(text or codes))
         self.text_found, self.codes_found = text, codes
         self.finish_build()
@@ -214,6 +252,23 @@ class Card(QWidget):
                                      lambda v=value, l=label: self.copy(v, f"{l} в буфере")))
             inner.addLayout(row)
         box.addWidget(plate)
+
+    def tip(self, box, hint, eyes):
+        """Почему прочитал быстрым способом и, если можно, как включить умное чтение."""
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 0, 0, 0)
+        row.setSpacing(8)
+        line = QLabel(hint)
+        line.setWordWrap(True)
+        line.setStyleSheet(f"color: {T['mu']}; font-size: 11px;")
+        row.addWidget(line, 1)
+        if eyes:
+            row.addWidget(action("ai", "Скачать", "Докачать «глаз» LOVI AI и прочитать умно",
+                                 self.ask_eyes, dark=True), 0, Qt.AlignVCenter)
+        box.addLayout(row)
+
+    def ask_eyes(self):
+        self.want_eyes.emit()
 
     def bar(self, box, again, rest):
         """Общая капсула действий."""
@@ -266,6 +321,8 @@ class Card(QWidget):
         self.again.emit()
 
     def dismiss(self):
+        if self.isVisible() or self.busy:
+            self.closed.emit()
         self.timer.stop()
         self.busy, self.moved, self.grab = False, False, None
         self.hide()
@@ -362,6 +419,8 @@ class Card(QWidget):
         p.setBrush(QColor(T["card"]))
         p.setPen(QPen(QColor(T["line"]), 1))
         p.drawRoundedRect(body, 28, 28)
+        if self.busy and self.reader is not None:
+            return   # пока читает LOVI AI, ход дела показывает «Сияние» на плашке
         share = self.share if self.busy else max(0.0, self.left / LIFE)
         p.setPen(QPen(QColor(T["ac"]), 2.6, Qt.SolidLine, Qt.RoundCap))
         wide = (body.width() - 52) * share
