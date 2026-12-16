@@ -540,9 +540,11 @@ class DictatePage(FullPage):
         if not on:
             text = "Включи, чтобы говорить в любом окне"
         elif not self.service.hotkey.working:
-            text = "Клавиша не запустилась: на Mac нужен доступ в «Универсальный доступ»"
+            text = ("Клавиша не слушается: включи LOVI Studio в «Универсальный доступ»"
+                    if sys.platform == "darwin" else
+                    "Клавиша не слушается: похоже, её заняла другая программа, выбери другую")
         elif not model:
-            text = "Не хватает модели речи: нажми микрофон в LOVI AI и согласись скачать"
+            text = "Не хватает модели речи: зажми клавишу, и я предложу скачать её"
         else:
             text = "Готова: " + keys.label(self.service.get("dictate_key"))
         self.note_text = text

@@ -80,6 +80,19 @@ def from_qt(key, modifiers, mac=False):
     return combo if custom(combo) else None
 
 
+def trusted():
+    """Mac: есть ли у программы «Универсальный доступ». Спрашиваем систему каждый раз заново."""
+    if sys.platform != "darwin":
+        return True
+    try:
+        lib = ctypes.cdll.LoadLibrary(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        lib.AXIsProcessTrusted.restype = ctypes.c_bool
+        return bool(lib.AXIsProcessTrusted())
+    except (OSError, AttributeError):
+        return True
+
+
 class Hotkey(QObject):
     pressed = Signal()
     released = Signal()
@@ -89,6 +102,7 @@ class Hotkey(QObject):
         super().__init__(parent)
         self.combo, self.thread, self.thread_id = "ctrl_space", None, 0
         self.working, self.held = False, False
+        self.missing = False   # на Mac не установлен pynput: клавиши не слышим вовсе
         self.up = threading.Event()
         self.listener = None
 
@@ -195,7 +209,7 @@ class Hotkey(QObject):
         try:
             from pynput import keyboard
         except ImportError:
-            self.working = False
+            self.working, self.missing = False, True
             return
         sets = {"ctrl": {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r},
                 "alt": {keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r,
@@ -238,7 +252,8 @@ class Hotkey(QObject):
         self.listener = keyboard.Listener(on_press=press, on_release=release)
         self.listener.daemon = True
         self.listener.start()
-        self.working = True
+        # без «Универсального доступа» слушатель запускается, но клавиш не слышит
+        self.working = trusted()
 
     def stop(self):
         self.working = False
