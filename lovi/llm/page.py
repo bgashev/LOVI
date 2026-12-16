@@ -890,7 +890,7 @@ class LlmPage(FullPage):
         self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
         catalog.overlay(self.shelf["list"])
         self.updating, self.asked_check = "", False
-        self.server = engine.Server()
+        self.server = engine.shared()   # тот же, что греет фоновая подготовка
         self.ram = store.memory_gb()
         self.loading = ""
         self.queue = []             # модели, которые скачаем следом, одну за другой
@@ -1152,8 +1152,8 @@ class LlmPage(FullPage):
     def mood(self):
         """Что происходит, пока разговор пуст: это показывает рой в центре."""
         heat = self.server.heat if hasattr(self.server, "heat") else None
-        if heat and heat[1].is_alive():
-            return "think"
+        if heat and heat[1].is_alive() and not getattr(self.server, "gentle", False):
+            return "think"   # тихий фоновый прогрев роем не показываем: человек его не ждёт
         return "hear" if self.input.toPlainText().strip() else "idle"
 
     def user_name(self):
@@ -1646,7 +1646,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Скачать свежую сборку поверх; пока качается, файлы подменяются по одному."""
         if self.reply.running:
             return self.box.say("Модель сейчас может работать: дождись ответа")
-        if self.server.model and self.server.model.startswith(str(self.models.place(key))):
+        if self.server.uses(self.models.place(key)):
             self.server.cool()
             self.server.stop()
         self.updating = key
@@ -1727,7 +1727,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                  on_yes=lambda: self.drop_model(key))
 
     def drop_model(self, key):
-        if self.server.model and self.server.model.startswith(str(self.models.place(key))):
+        if self.server.uses(self.models.place(key)):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
             self.server.cool()
@@ -1801,6 +1801,24 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
         self.squeezing = (chat, upto, "")
         self.squeezer.start(job)
+
+    def keeper(self):
+        """Фоновая подготовка LOVI AI из главного окна (в тестах её нет)."""
+        return getattr(getattr(self.box, "host", None), "ai_keeper", None)
+
+    def rest(self):
+        """LOVI AI закончил дело: отсчёт до выгрузки модели начинается заново."""
+        keeper = self.keeper()
+        if keeper is None:
+            return self.idle.start(IDLE * 1000)
+        self.idle.stop()
+        keeper.touch()
+
+    def get_ready(self):
+        """Открыли LOVI AI: модель тихо готовится в фоне, к первому вопросу уже в памяти."""
+        keeper = self.keeper()
+        if keeper is not None and self.isVisible():
+            keeper.prepare()
 
     def unload(self):
         """Выгрузить модель. Ждать движок (до 13 секунд) — не в окне: иначе раздел замирает."""
@@ -2160,7 +2178,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         path = self.models.path(self.model)
         if path:
             self.server.warm(path)
-            self.idle.start(IDLE * 1000)
+            self.rest()
 
     def scrolled(self, value):
         self.stick = not self.scroll.rising() and value >= self.scroll.verticalScrollBar().maximum() - 24
@@ -2422,6 +2440,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if call is not None and getattr(call, "mini", None) is not None and call.mini.isVisible():
             call.mini.leave()
         super().showEvent(event)
+        QTimer.singleShot(700, self, self.get_ready)   # после того как экран доехал
 
     def hideEvent(self, event):
         if getattr(self, "chooser", None) is not None:
@@ -3997,10 +4016,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         made = task["made"]
         if task.get("words"):
             self.words_done(task, result, error, stopped)
-            return self.idle.start(IDLE * 1000)
+            return self.rest()
         if task.get("notes"):
             self.notes_done(task, result, error, stopped)
-            return self.idle.start(IDLE * 1000)
+            return self.rest()
         seconds = time.monotonic() - task["began"] + made.get("spent", 0)
         if made.get("plan"):   # цепочку могли продолжить после ошибки: время складываем
             made["spent"] = round(seconds)
@@ -4014,7 +4033,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.hear_tracks(made["listen"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
             self.bridge_here(made["files"])
-        self.idle.start(IDLE * 1000)
+        self.rest()
 
     # --- картинка, видео, голос --------------------------------------------------------
     def out_folder(self):
@@ -4082,7 +4101,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText("Не получилось: " + error if error else
                                  "Остановил" if stopped else "")
         self.save_chats()
-        self.idle.start(IDLE * 1000)
+        self.rest()
         self.sync()
 
     # --- общее с остальными инструментами ----------------------------------------------
