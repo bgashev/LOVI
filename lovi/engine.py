@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import cookiejar, subs, telegram
+from . import cookiejar, links, subs, telegram, threads
 
 QUALITIES = [
     ("best", "Максимум"),
@@ -142,12 +142,8 @@ gate = Gate()
 
 
 def find_urls(text: str) -> list:
-    found = []
-    for url in URL_RE.findall(text or ""):
-        url = url.rstrip(".,;)]}»")
-        if urlparse(url).netloc and url not in found:
-            found.append(url)
-    return found
+    """Ссылки из текста: и без https://, и мобильные, и с метками слежки — в общем виде."""
+    return links.find(text)
 
 
 def platform_of(url: str) -> str:
@@ -299,6 +295,8 @@ class Job:
             return self._playlist(folder)
         if telegram.post_of(self.url):
             order = [self._telegram]
+        elif threads.post_of(self.url):
+            order = [self._threads]
         elif self.quality == "photos":
             order = [self._gallery]
         elif subs.split_quality(self.quality)[0]:
@@ -407,6 +405,39 @@ class Job:
                 self.files.append(str(target))
         if lost:
             self.note = telegram.TOO_BIG
+
+    # --- Threads ------------------------------------------------------
+    def _threads(self, folder):
+        post = threads.post_of(self.url)
+        self.on_update({"state": "Качаю", "detail": "", "progress": None})
+        items, _ = threads_post(post, self.settings)
+        wanted = [(n, item) for n, item in enumerate(items, 1)
+                  if not self.items or n in self.items]
+        from yt_dlp.networking import Request
+        with open_url(self.settings) as ydl:
+            for done, (number, item) in enumerate(wanted):
+                if self.cancel.is_set():
+                    raise Cancelled()
+                target = Path(folder) / threads.file_name(post, number, item)
+                part = target.with_name(target.name + ".part")
+                try:
+                    with ydl.urlopen(Request(item["link"], headers={"User-Agent": threads.AGENT})) \
+                            as answer, open(part, "wb") as out:
+                        total, got = int(answer.headers.get("Content-Length") or 0), 0
+                        while chunk := answer.read(262144):
+                            if self.cancel.is_set():
+                                raise Cancelled()
+                            out.write(chunk)
+                            got += len(chunk)
+                            share = min(got / total, 1.0) if total else 0.0
+                            self.on_update({"state": "Качаю", "title": target.name,
+                                            "progress": (done + share) / len(wanted),
+                                            "detail": f"файл {done + 1} из {len(wanted)}",
+                                            "bytes": got})
+                    os.replace(part, target)
+                finally:
+                    part.unlink(missing_ok=True)
+                self.files.append(str(target))
 
     # --- yt-dlp -------------------------------------------------------
     def video_options(self, folder, log, prefix=""):
@@ -833,6 +864,12 @@ def preview_of(link, meta, image):
 
 def probe(url, settings) -> dict:
     """Ничего не скачивает, только узнаёт, что лежит по ссылке."""
+    url = expand(links.normalize(url), settings)
+    found = threads.post_of(url)
+    if found:
+        items, title = threads_post(found, settings)
+        return {"kind": "photo", "url": url, "title": title, "headers": {},
+                "items": [{"url": item["thumb"], "video": item["video"]} for item in items]}
     post = telegram.post_of(url)
     if post:
         items, title, _ = telegram_post(post, settings)
@@ -874,6 +911,34 @@ def telegram_post(post, settings):
         return telegram.read(page.decode("utf-8", "replace"), post)
     except ValueError as exc:
         raise Failure(str(exc)) from None
+
+
+def threads_post(post, settings):
+    """Медиа поста Threads со страницы поста."""
+    from yt_dlp.networking import Request
+    try:
+        with open_url(settings) as ydl:
+            page = ydl.urlopen(Request(threads.page_address(post),
+                                       headers={"User-Agent": threads.AGENT})).read(6_000_000)
+    except Exception as exc:
+        raise failure(str(exc)) from None
+    try:
+        return threads.read(page.decode("utf-8", "replace"), post)
+    except ValueError as exc:
+        raise Failure(str(exc)) from None
+
+
+def expand(url, settings):
+    """Короткие ссылки «поделиться» (instagram.com/share/…, pin.it) — в настоящий адрес."""
+    if not links.needs_resolve(url):
+        return url
+    from yt_dlp.networking import Request
+    try:
+        ydl = open_url(settings)
+    except Exception:
+        return url
+    with ydl:
+        return links.resolve(url, lambda address: ydl.urlopen(Request(address)))
 
 
 def playlist_of(url):
