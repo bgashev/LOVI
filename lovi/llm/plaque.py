@@ -83,10 +83,6 @@ class Files:
                                              "open"), 0, Qt.AlignLeft)
         if made.get("disk") and state == "done":
             self.rows.addWidget(disk_card(made["disk"], self.disk_open))
-        tracks = [p for p in made.get("listen", []) if os.path.exists(p)]
-        if tracks and self.listen and state == "done":
-            self.rows.addWidget(lens.Capsule("Послушать", lambda: self.listen(tracks), "soft",
-                                             "play"), 0, Qt.AlignLeft)
         text = "\n".join([*made.get("notes", []), made.get("error", "") if error else ""]).strip()
         self.note.setText(text)
         self.note.setVisible(bool(text))
@@ -156,7 +152,7 @@ class Mark(kit.Tile):
 
     def __init__(self):
         super().__init__("star")
-        self.setFixedSize(44, 44)
+        self.setFixedSize(52, 52)   # картинка 52×52 с тенью и шаром: целиком, без обрезки краёв
         self.glyph = "star"
 
     def set(self, glyph):
@@ -168,7 +164,7 @@ class Mark(kit.Tile):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawImage(QRectF(-4, -4, 52, 52), voiceparts.badge(self.glyph))
+        p.drawImage(QRectF(0, 0, 52, 52), voiceparts.badge(self.glyph))
 
 
 class Bar(QWidget):

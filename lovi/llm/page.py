@@ -4041,8 +4041,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
         if made.get("compare") and not stopped and not error:
             self.compare(*made["compare"])
-        elif made.get("listen") and not stopped and not error:
-            self.hear_tracks(made["listen"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
             self.bridge_here(made["files"])
         self.rest()
