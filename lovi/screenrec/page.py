@@ -44,6 +44,9 @@ def inside(outer, rect):
     return (x, y, right - x, bottom - y) if right - x > 16 and bottom - y > 16 else None
 
 
+FRAME_MS = 16   # предпросмотр до 60 кадров в секунду
+
+
 class RecordPage(FullPage):
     key, title, empty = "record", "Запись экрана", ""
     want, least = (1140, 760), (940, 660)
@@ -297,7 +300,7 @@ class RecordPage(FullPage):
         if self.mic_on:
             self.find_mics()
         self.look()
-        self.glance.start(1500)
+        self.glance.start(FRAME_MS)
         self.sync()
 
     def hideEvent(self, event):
@@ -313,6 +316,7 @@ class RecordPage(FullPage):
         if self.state != "idle" or self.denied or not self.isVisible() \
                 or self.box.host.isMinimized():
             return
+        started = time.perf_counter()
         screen = self.screen_now()
         if self.mode == "area" and self.area:
             a = self.area
@@ -321,9 +325,21 @@ class RecordPage(FullPage):
             shot = screen.grabWindow(self.window_item[0])
         else:
             shot = screen.grabWindow(0)
+        size = self.thumb.size()
+        if not self.shot.isNull() and shot.width() > self.shot.width() * 2:
+            # уменьшаем сразу при захвате: рисовать каждый кадр полный 4K дорого
+            ratio = self.devicePixelRatioF()
+            shot = shot.scaled(int(self.shot.width() * ratio), int(self.shot.height() * ratio),
+                               Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            shot.setDevicePixelRatio(1)
         self.thumb = shot
-        self.place()
-        self.update()
+        if shot.size() != size:
+            self.place()
+        self.update(self.shot.toAlignedRect().adjusted(-2, -2, 2, 2) if not self.shot.isNull() else self.rect())
+        # живой предпросмотр: 60 кадров, если снимок дешёвый; на медленном ПК сами реже,
+        # чтобы снимки не съели всё время окна (не больше ~40 % времени на захват)
+        spent = (time.perf_counter() - started) * 1000
+        self.glance.setInterval(int(max(FRAME_MS, min(250, spent * 2.5))))
 
     def layout_page(self, area):
         wide = min(380, area.width())
