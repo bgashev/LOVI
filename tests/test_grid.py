@@ -148,6 +148,17 @@ class Page(unittest.TestCase):
         self.assertEqual(gridio.load(csv_path).sheets[0].raw(2, 0), "200")
         self.assertTrue(self.page.write(os.path.join(folder, "t.pdf")))
 
+    def test_chat_converts_tables(self):
+        from lovi.llm import actions
+        folder = tempfile.mkdtemp()
+        csv_path = os.path.join(folder, "t.csv")
+        with open(csv_path, "w", encoding="utf-8") as handle:
+            handle.write("Город;Сумма\nПавлодар;10\n")
+        made = actions.doc_convert([csv_path], {"format": "xlsx"}, lambda *a: None, lambda: False,
+                                   {"folder": folder, "notes": []})
+        self.assertTrue(made[0].endswith(".xlsx"))
+        self.assertEqual(gridio.load(made[0]).sheets[0].raw(1, 0), "Павлодар")
+
     def test_ribbons_fit(self):
         self.box.resize(self.page.least[0], 720)
         self.page.setGeometry(0, 0, self.page.least[0], 720)

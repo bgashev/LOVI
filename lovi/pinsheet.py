@@ -15,7 +15,7 @@ GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
     ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "screentext")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
-    ("Аудио", ("audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
+    ("Аудио", ("audiolab", "audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
     ("Документы", ("viewpdf", "wordcraft", "gridcraft", "viewcdr")),
     ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
 )

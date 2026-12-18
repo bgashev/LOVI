@@ -340,7 +340,7 @@ DOC_SOURCES, DOC_TARGETS = (".md", ".txt"), ("docx", "pdf", "txt")
 
 def doc_convert(files, args, say, cancelled, ctx):
     """Документы переводит движок LOVI Word: DOCX, Markdown, TXT и HTML в DOCX, PDF, TXT или Markdown.
-    Таблицы переведёт LOVI Grid, он пока в разработке: честно говорим об этом."""
+    Таблицы XLSX и CSV переводит движок LOVI Grid (между собой и в PDF)."""
     from . import docs, officeskills
     target = str(args.get("format") or "pdf").lower().lstrip(".")
     target = "md" if target == "markdown" else target
@@ -354,9 +354,15 @@ def doc_convert(files, args, say, cancelled, ctx):
             say(number / len(files), "Перевожу документ")
             made.append(officeskills.word_convert(path, target, str(ctx["folder"])))
             continue
+        if ext in (".xlsx", ".xlsm", ".csv", ".tsv") and target in ("xlsx", "csv", "pdf") and ext != "." + target:
+            from ..office import gridio
+            say(number / len(files), "Перевожу таблицу")
+            out = docs._free(str(ctx["folder"]), toolwork._stem(path), target)
+            gridio.save(out, gridio.load(path))
+            made.append(out)
+            continue
         if ext not in DOC_SOURCES or target not in DOC_TARGETS or ext == "." + target:
-            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести пока нечем: "
-                                  "таблицы переведёт LOVI Grid, он ещё в разработке")
+            raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести нечем")
         say(number / len(files), "Собираю документ")
         with open(path, encoding="utf-8-sig", errors="replace") as source:
             text = source.read()

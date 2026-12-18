@@ -42,6 +42,7 @@ PATHS = {
     "spc": '<path d="M9 6h11M9 12h11M9 18h11M4 4v16M2 6l2-2 2 2M2 18l2 2 2-2"/>',
     "quote": '<path d="M7 7h4v5c0 3-2 5-4 5M14 7h4v5c0 3-2 5-4 5"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
+    "minus": '<path d="M5 12h14"/>',
     "open": '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
     "print": '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
     "rows": '<path d="M3 6h18M3 12h18M3 18h18"/>',

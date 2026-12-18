@@ -66,6 +66,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
          ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
+         ("audiolab", "LOVI Audio Editor", "Дорожки, эффекты, голос", "tool.audiolab"),
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
@@ -108,7 +109,8 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
          "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
          "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft договор счёт акт письмо шаблон txt markdown",
-         "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft"}
+         "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft",
+         "audiolab": "аудиоредактор звуковой редактор студия звукозаписи дорожки мультитрек микшер эффекты реверб эхо компрессор эквалайзер голос обработка тональность питч fl studio cubase audition подкаст запись микрофон сведение мастеринг"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -117,7 +119,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
-    ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
+    ("audio", "Аудио", "", "", ("audiolab", "loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "vector", "screentext", "viewcdr", "convert", "compress")),
     ("other", "Прочее", "", "", ("viewpdf", "wordcraft", "gridcraft", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
@@ -141,6 +143,8 @@ def suits(key, path):
         return ext in (".docx", ".txt", ".md", ".markdown", ".html", ".htm")
     if key == "gridcraft":
         return ext in (".xlsx", ".xlsm", ".csv", ".tsv")
+    if key == "audiolab":
+        return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
@@ -3305,7 +3309,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "audiolab": ("audiolab.page", "AudioPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "viewpdf": ("office.pdfpage", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
         "gridcraft": ("office.grid", "GridPage"),
