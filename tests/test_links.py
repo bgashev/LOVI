@@ -1,6 +1,5 @@
 import json
-
-import pytest
+import unittest
 
 from lovi import engine, links, threads
 
@@ -8,7 +7,7 @@ V = "dQw4w9WgXcQ"
 YT = f"https://www.youtube.com/watch?v={V}"
 
 
-@pytest.mark.parametrize("raw, want", [
+CASES_YOUTUBE = [
     (f"https://youtu.be/{V}?si=abc", YT),
     (f"youtu.be/{V}", YT),
     (f"https://m.youtube.com/watch?v={V}&feature=share", YT),
@@ -23,12 +22,15 @@ YT = f"https://www.youtube.com/watch?v={V}"
     ("https://www.youtube.com/attribution_link?u=%2Fwatch%3Fv%3D" + V + "%26feature%3Dshare", YT),
     ("https://m.youtube.com/playlist?list=PL123&si=x", "https://www.youtube.com/playlist?list=PL123"),
     ("https://youtube.com/@mkbhd/videos?si=x", "https://www.youtube.com/@mkbhd/videos"),
-])
-def test_youtube(raw, want):
-    assert links.find(raw) == [want]
+]
 
 
-@pytest.mark.parametrize("raw, want", [
+def test_youtube():
+    for raw, want in CASES_YOUTUBE:
+        assert links.find(raw) == [want], raw
+
+
+CASES_INSTAGRAM = [
     ("https://www.instagram.com/reel/C1AbCdEfGh/?igsh=xyz", "https://www.instagram.com/reel/C1AbCdEfGh/"),
     ("https://www.instagram.com/reels/C1AbCdEfGh/", "https://www.instagram.com/reel/C1AbCdEfGh/"),
     ("https://instagram.com/p/C1AbCdEfGh?img_index=2&utm_source=ig_web_copy_link",
@@ -38,12 +40,15 @@ def test_youtube(raw, want):
     ("https://www.ddinstagram.com/reel/C1AbCdEfGh/", "https://www.instagram.com/reel/C1AbCdEfGh/"),
     ("https://m.instagram.com/tv/C1AbCdEfGh", "https://www.instagram.com/tv/C1AbCdEfGh/"),
     ("instagram.com/nasa?igsh=1", "https://www.instagram.com/nasa/"),
-])
-def test_instagram(raw, want):
-    assert links.find(raw) == [want]
+]
 
 
-@pytest.mark.parametrize("raw, want", [
+def test_instagram():
+    for raw, want in CASES_INSTAGRAM:
+        assert links.find(raw) == [want], raw
+
+
+CASES_TIKTOK = [
     ("https://www.tiktok.com/@user/video/7312345678901234567?is_from_webapp=1&sender_device=pc",
      "https://www.tiktok.com/@user/video/7312345678901234567"),
     ("https://vm.tiktok.com/ZMabcdef/", "https://vm.tiktok.com/ZMabcdef/"),
@@ -52,9 +57,12 @@ def test_instagram(raw, want):
     ("https://www.tiktok.com/embed/v2/7312345678901234567", "https://www.tiktok.com/@/video/7312345678901234567"),
     ("https://www.tiktok.com/@user/photo/7312345678901234567?_r=1",
      "https://www.tiktok.com/@user/photo/7312345678901234567"),
-])
-def test_tiktok(raw, want):
-    assert links.find(raw) == [want]
+]
+
+
+def test_tiktok():
+    for raw, want in CASES_TIKTOK:
+        assert links.find(raw) == [want], raw
 
 
 def test_threads_links():
@@ -125,5 +133,18 @@ def test_threads_reads_video_and_carousel():
 def test_threads_text_only_post():
     post = {"pk": "3", "code": "Ctext1", "carousel_media": None, "video_versions": None,
             "image_versions2": {"candidates": []}}
-    with pytest.raises(ValueError, match="только текст"):
+    try:
         threads.read(_page(post), ("zuck", "Ctext1"))
+    except ValueError as exc:
+        assert "только текст" in str(exc)
+    else:
+        raise AssertionError("ждали ошибку про пост без медиа")
+
+
+class Links(unittest.TestCase):
+    pass
+
+
+for _name, _func in list(globals().items()):
+    if _name.startswith("test_") and callable(_func):
+        setattr(Links, _name, staticmethod(_func))
