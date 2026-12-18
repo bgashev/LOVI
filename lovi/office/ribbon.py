@@ -51,7 +51,7 @@ class RButton(QAbstractButton):
             f.setWeight(f.Weight.Medium)
         self.setFont(f)
         if kind == "big":
-            self.setFixedSize(max(60, self.fontMetrics().horizontalAdvance(text) + (24 if caret else 14)), 64)
+            self.setFixedSize(max(60, self.fontMetrics().horizontalAdvance(text) + (34 if caret else 22)), 64)
         elif kind == "small":
             wide = 16 + 6 + self.fontMetrics().horizontalAdvance(text) + 18 + (14 if caret else 0)
             self.setFixedSize(wide, 31)
