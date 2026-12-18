@@ -2921,7 +2921,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
-        made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": []}
+        made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
+                "key": steps[0][0] if steps else ""}   # по ключу карточка берёт значок и итоговый заголовок
         problem = "" if steps or opening else "Не понял, каким инструментом это сделать."
         for key, _ in steps[:1]:
             if skills.SKILLS[key].need_files and not skills.inputs(key, (attached, earlier)):

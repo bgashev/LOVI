@@ -17,6 +17,21 @@ from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
 
+# итог в заголовке готовой карточки: что получилось, а не что делалось
+DONE = {
+    "download": "Скачано", "convert": "Переведено", "compress": "Сжато", "trim": "Обрезано",
+    "sound": "Звук обработан", "remove_voice": "Голос убран", "remove_background": "Фон убран",
+    "upscale": "Увеличено", "erase_object": "Объект убран", "vectorize": "Вектор готов",
+    "pdf_join": "PDF склеен", "pdf_split": "Листы достал", "pdf_pages": "Листы готовы",
+    "pdf_rotate": "Листы повёрнуты", "pdf_stamp": "Надпись поставлена", "pdf_password": "Готово с паролем",
+    "pdf_ocr": "Скан распознан", "read_aloud": "Озвучено", "analyze_audio": "Звук разобран",
+    "piano_notes": "Ноты готовы", "make_qr": "QR-код готов", "draw": "Нарисовано",
+    "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
+    "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
+    "doc_convert": "Документ готов", "edit_document": "Ошибки исправлены", "lovi_word": "Документ готов",
+    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "disk_usage": "Диск разобран",
+}
+
 WORD_KINDS = (".docx", ".md", ".txt")
 OPEN_WORD = None   # page.py подставляет: открыть документ в LOVI Word
 
@@ -91,34 +106,29 @@ class Files:
         self.note.setVisible(bool(text))
 
     def row(self, path):
+        """Строка файла: значок, имя и размер, справа кнопки на одной капсуле."""
         there = os.path.exists(path)
-        widget = QWidget()
+        widget = Well()
         row = QHBoxLayout(widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
+        row.setContentsMargins(10, 6, 6, 6)
+        row.setSpacing(10)
         row.addWidget(chips.Badge(path))
-        name = QLabel()
-        name.setText(name.fontMetrics().elidedText(os.path.basename(path), Qt.ElideMiddle,
-                                                   210 if self.icons else 240))
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        name = kit.FileName(os.path.basename(path), 13)
         name.setToolTip(path)
-        row.addWidget(name, 1)
-        if there and miniplayer.kind(path):   # слушать и смотреть прямо здесь
-            row.addWidget(lens.Round("play", miniplayer.verb(path), lambda: self.watch(path), 30, "glass")
-                          if self.icons else
-                          lens.Capsule(miniplayer.verb(path), lambda: self.watch(path), "ink", "play"))
-        if there and path.lower().endswith(WORD_KINDS) and OPEN_WORD:   # документ — сразу в редактор
-            row.addWidget(lens.Round("pencil", "Править в LOVI Word", lambda: OPEN_WORD(path), 30, "glass"))
+        names.addWidget(name)
+        names.addWidget(kit.Elide(_size(path) if there else "удалён", 11, muted=True))
+        row.addLayout(names, 1)
         if there:
-            if self.icons:
-                row.addWidget(lens.Round("open", "Открыть", lambda: self.reveal(path), 30, "glass"))
-            elif not miniplayer.kind(path):
-                row.addWidget(lens.Capsule("Открыть", lambda: self.reveal(path), "ink", "open"))
-            row.addWidget(lens.Round("folder", "Показать в папке",
-                                     lambda: self.reveal(os.path.dirname(path)), 30, "glass"))
-        else:
-            gone = QLabel("удалён")
-            gone.setObjectName("muted")
-            row.addWidget(gone)
+            group = kit.Group()
+            if miniplayer.kind(path):   # слушать и смотреть прямо здесь
+                group.add(kit.Glyph("play", miniplayer.verb(path), lambda: self.watch(path), main=True))
+            if path.lower().endswith(WORD_KINDS) and OPEN_WORD:   # документ — сразу в редактор
+                group.add(kit.Glyph("pencil", "Править в LOVI Word", lambda: OPEN_WORD(path)))
+            group.add(kit.Glyph("open", "Открыть", lambda: self.reveal(path)))
+            group.add(kit.Glyph("folder", "Показать в папке", lambda: self.reveal(os.path.dirname(path))))
+            row.addWidget(group)
         return widget
 
     def watch(self, path):
@@ -316,7 +326,7 @@ class Plaque(Files, kit.Card):
     def look(self, made):
         """Значок шага берём у «Нити»: у неё на каждый инструмент свой."""
         from . import chain
-        key = next((entry.get("key") for entry in made.get("chain") or [] if entry.get("key")), None)
+        key = made.get("key") or next((entry.get("key") for entry in made.get("chain") or [] if entry.get("key")), None)
         if not key and made.get("plan"):
             key = made["plan"][0][0]
         return chain.look(key)[1] if key else "star"
@@ -345,7 +355,10 @@ class Plaque(Files, kit.Card):
         self.last = made
         state = made.get("state", "run")
         self.tile.set(self.look(made))
-        self.title.put(made.get("title", ""))
+        title = made.get("title", "")
+        if state == "done":
+            title = DONE.get(made.get("key", ""), title)
+        self.title.put(title)
         scanning = state == "run" and bool(made.get("scan"))
         self.line.setVisible(state == "run" and not scanning)
         self.scan.setVisible(scanning)
@@ -360,31 +373,6 @@ class Plaque(Files, kit.Card):
                           "stop": "Остановил"}.get(state, "Не вышло"))
         self.show_files(made, state)
         self.note.setStyleSheet(f"color: {T['bad']};" if state == "fail" else "")
-
-    def row(self, path):
-        """Строка файла: значок, имя и размер, справа кнопки на одной капсуле."""
-        there = os.path.exists(path)
-        widget = Well()
-        row = QHBoxLayout(widget)
-        row.setContentsMargins(10, 6, 6, 6)
-        row.setSpacing(10)
-        row.addWidget(chips.Badge(path))
-        names = QVBoxLayout()
-        names.setSpacing(0)
-        name = kit.Elide(os.path.basename(path), 13, True)
-        name.setToolTip(path)
-        names.addWidget(name)
-        names.addWidget(kit.Elide(_size(path) if there else "удалён", 11, muted=True))
-        row.addLayout(names, 1)
-        if there:
-            group = kit.Group()
-            if miniplayer.kind(path):   # слушать и смотреть прямо здесь
-                group.add(kit.Glyph("play", miniplayer.verb(path), lambda: self.watch(path), main=True))
-            group.add(kit.Glyph("open", "Открыть", lambda: self.reveal(path)))
-            group.add(kit.Glyph("folder", "Показать в папке", lambda: self.reveal(os.path.dirname(path))))
-            row.addWidget(group)
-        return widget
-
 
 class Well(QWidget):
     """Светлый «колодец» под строкой файла."""
