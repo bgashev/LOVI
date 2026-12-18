@@ -1,42 +1,10 @@
-"""Команды чата, у которых нет своей плашки: рисование, простой монтаж, листы PDF картинками,
+"""Команды чата, у которых нет своей плашки: простой монтаж, листы PDF картинками,
 надпись на PDF, вектор из макета CorelDRAW. Каждая: run(files, args, say, cancelled, ctx)."""
 import os
 import subprocess
 import tempfile
 
 from .. import convert, toolwork
-
-DRAW_MODEL = "flux2k"
-SHAPES = ("1:1", "4:5", "16:9", "9:16")
-
-
-def draw(files, args, say, cancelled, ctx):
-    """«Нарисуй…»: по умолчанию FLUX.2 klein. Модель картинок качается при первом обращении."""
-    from .. import fillgen
-    from . import media, store as model_store
-    prompt = str(args.get("prompt") or "").strip()
-    if not prompt:
-        raise toolwork.Failed("не понял, что нарисовать: опиши словами")
-    if media.forbidden(prompt):
-        raise toolwork.Failed(media.FORBIDDEN)
-    problem = media.engine_problem()
-    if problem:
-        raise toolwork.Failed(problem)
-    store = model_store.Store(ctx["settings"].get("llm_folder") or None)
-    # какую выбрал человек в списке моделей; не выбирал — рекомендуемую
-    wanted = str(ctx["settings"].get("media_image") or "")
-    model = wanted if any(m["key"] == wanted for m in media.IMAGE) else DRAW_MODEL
-    chosen = fillgen.choose(store, model)
-    if not chosen or chosen["key"] != model:
-        chosen = None
-        store.download(model, lambda s, *_: say(s * .6, "Скачиваю модель картинок"), cancelled)
-    shape = args.get("shape") if args.get("shape") in SHAPES else "1:1"
-    target = convert.free_path(ctx["folder"], "Рисунок LOVI", "png")
-    base = 0.0 if chosen else .6
-    media.make_picture(store, model, prompt, shape, target, "",
-                       lambda s, cap="Рисую": say(base + s * (1 - base), cap), cancelled)
-    return [target]
-
 
 # --- простой монтаж ---------------------------------------------------------
 VIDEO_OPS = ("join", "rotate", "vertical", "square", "mute")
@@ -371,18 +339,24 @@ DOC_SOURCES, DOC_TARGETS = (".md", ".txt"), ("docx", "pdf", "txt")
 
 
 def doc_convert(files, args, say, cancelled, ctx):
-    """Текст .md и .txt в DOCX, PDF или TXT собирает сама студия. Остальные документы и таблицы
-    переводят LOVI Word и LOVI Grid, а они пока в разработке: честно говорим об этом."""
-    from . import docs
+    """Документы переводит движок LOVI Word: DOCX, Markdown, TXT и HTML в DOCX, PDF, TXT или Markdown.
+    Таблицы переведёт LOVI Grid, он пока в разработке: честно говорим об этом."""
+    from . import docs, officeskills
     target = str(args.get("format") or "pdf").lower().lstrip(".")
+    target = "md" if target == "markdown" else target
     made = []
     for number, path in enumerate(files):
         if cancelled():
             break
         ext = os.path.splitext(path)[1].lower()
+        if ext in officeskills.WORD_SOURCES and target in officeskills.WORD_TARGETS and ext != "." + target \
+                and (ext not in DOC_SOURCES or target == "md"):
+            say(number / len(files), "Перевожу документ")
+            made.append(officeskills.word_convert(path, target, str(ctx["folder"])))
+            continue
         if ext not in DOC_SOURCES or target not in DOC_TARGETS or ext == "." + target:
             raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести пока нечем: "
-                                  "LOVI Word и LOVI Grid ещё в разработке")
+                                  "таблицы переведёт LOVI Grid, он ещё в разработке")
         say(number / len(files), "Собираю документ")
         with open(path, encoding="utf-8-sig", errors="replace") as source:
             text = source.read()

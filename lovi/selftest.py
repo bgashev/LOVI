@@ -486,9 +486,6 @@ def run_selftest(report_path) -> int:
 
     check("phone-camera", phone_camera)
     def voice_check():
-        from .llm import media
-        if media.engine_path() is None:
-            raise RuntimeError("в сборке нет движка картинок")
         command = [sys.executable, "--voice-check"] if getattr(sys, "frozen", False) else \
             [sys.executable, "-c", "import sherpa_onnx"]
         flags = 0x08000000 if os.name == "nt" else 0

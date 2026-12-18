@@ -5,6 +5,7 @@ imageio-ffmpeg
 Pillow>=11.3
 pi-heif
 pikepdf
+python-docx>=1.1
 segno
 tesserocr>=2.13
 zxing-cpp

@@ -1,45 +1,13 @@
-"""Картинки (stable-diffusion.cpp) на своём компьютере: три модели, первая — рекомендуемая."""
+"""Модели LOVI AI кроме чатовой: распознавание текста с картинок (OCR). Рисования больше нет."""
 import os
-import platform
 import re
-import shutil
-import subprocess
-import sys
-from collections import deque
-from pathlib import Path
-
-from ..toolwork import Cancelled, Failed
 
 
-# части: (репозиторий Hugging Face, путь в нём, ключ командной строки)
-IMAGE = (
-    dict(key="flux2k", name="FLUX.2 klein 4B", gb=5.3, ram=16, license="Apache 2.0",
-         tag="Быстрое качество", about="Новое поколение: чёткие картинки за 4 шага",
-         tip="Запросы лучше по-английски. Нужна видеокарта, иначе очень долго.",
-         args=("--cfg-scale", "1.0", "--steps", "4"), side=1024, new=True,
-         rate=(("Реализм", 4), ("Детали", 5), ("Скорость", 4), ("Слабый ПК", 2)),
-         parts=(("leejet/FLUX.2-klein-4B-GGUF", "flux-2-klein-4b-Q4_0.gguf",
-                 "--diffusion-model"),
-                ("Comfy-Org/flux2-klein-4B", "split_files/vae/flux2-vae.safetensors", "--vae"),
-                ("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", "--llm"))),
-    dict(key="zimage", name="Z-Image Turbo", gb=6.7, ram=16, license="Apache 2.0",
-         tag="Лучшее качество", about="Фотореализм и надписи на английском",
-         tip="Нужна видеокарта от 4 ГБ, без неё картинка рисуется очень долго.",
-         args=("--cfg-scale", "1.0", "--steps", "8"), side=1024,
-         rate=(("Реализм", 5), ("Детали", 4), ("Скорость", 3), ("Слабый ПК", 2)),
-         parts=(("leejet/Z-Image-Turbo-GGUF", "z_image_turbo-Q4_K.gguf", "--diffusion-model"),
-                ("Comfy-Org/z_image_turbo", "split_files/vae/ae.safetensors", "--vae"),
-                ("unsloth/Qwen3-4B-Instruct-2507-GGUF",
-                 "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--llm"))),
-    dict(key="sd15", name="Stable Diffusion 1.5", gb=1.8, ram=8, license="OpenRAIL-M",
-         tag="Слабый компьютер", about="Старая, но лёгкая: эскизы и фоны",
-         tip="Запросы лучше писать по-английски. Лица и руки выходят слабо.",
-         args=("--cfg-scale", "7", "--steps", "20"), side=512,
-         rate=(("Реализм", 2), ("Детали", 2), ("Скорость", 4), ("Слабый ПК", 4)),
-         parts=(("second-state/stable-diffusion-v1-5-GGUF",
-                 "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf", "-m"),)),
-)
 
+# Рисование картинок убрано (18 дек 2026): модели FLUX.2 klein, Z-Image Turbo и SD 1.5 больше не
+# предлагаются, а скачанные раньше папки этих моделей удаляются при запуске LOVI AI.
+IMAGE = ()
+RETIRED = ("flux2k", "zimage", "sd15")
 
 # музыка: движок audio.cpp (Apache 2.0), модели одним файлом GGUF. ACE-Step берём в bf16:
 # в q8_0 его планировщик сбивается и сочиняет не то (так написано в документации движка)
@@ -86,9 +54,7 @@ OCR = (
                 ("ggml-org/Qwen2.5-VL-7B-Instruct-GGUF", "mmproj-Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
                  "--mmproj"))),
 )
-KINDS = {"image": IMAGE}
-SHAPES = {"1:1": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "9:16": (9, 16)}
-STEP = re.compile(r"(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
+KINDS = {}
 
 
 # Сексуальное с участием детей не рисуем никакой моделью. Проверка простая, по словам.
@@ -128,119 +94,3 @@ def mmproj_of(path):
     return ""
 
 
-def size_for(shape, side, step=64):
-    """Ширина и высота под формат: длинная сторона side, кратно step."""
-    wide, high = SHAPES.get(shape, (1, 1))
-    scale = side / max(wide, high)
-    return tuple(max(step, round(v * scale / step) * step) for v in (wide, high))
-
-
-def engine_path():
-    exe = "sd-cli.exe" if os.name == "nt" else "sd-cli"
-    if getattr(sys, "frozen", False):
-        here = Path(sys.executable).parent
-        base = here.parent / "Resources" if sys.platform == "darwin" else here
-        own = base / "sd" / exe
-        return str(own) if own.is_file() else None
-    return os.environ.get("LOVI_SD") or shutil.which("sd-cli")
-
-
-def engine_problem():
-    """Почему картинки и видео здесь не запустятся, или пустая строка."""
-    if sys.platform == "darwin":
-        major = int((platform.mac_ver()[0] or "0").split(".")[0])
-        if major < 26:
-            return "картинки и видео на Mac работают только с macOS 26 и новее"
-    return "" if engine_path() else "в этой сборке нет движка картинок"
-
-
-def command(binary, model, files, prompt, shape, output, preview="", seed=-1, side=0):
-    video = kind_of(model["key"]) == "video"
-    wide, high = size_for(shape, side or model["side"], 32 if video else 64)
-    line = [binary, *model["args"]]
-    for (_, path, flag) in model["parts"]:
-        line += [flag, files[path.rsplit("/", 1)[-1]]]
-    line += ["-p", prompt, "-W", str(wide), "-H", str(high), "--seed", str(seed),
-             "-o", output, "--offload-to-cpu", "--vae-tiling", "--diffusion-fa"]
-    if preview:
-        line += ["--preview", "proj", "--preview-path", preview, "--preview-interval", "1"]
-    return line
-
-
-def lines(stream):
-    """Строки вывода движка: ход он переписывает через \\r."""
-    buffer = b""
-    while True:
-        chunk = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
-        if not chunk:
-            break
-        buffer += chunk
-        *done, buffer = re.split(rb"[\r\n]", buffer)
-        for line in done:
-            if line:
-                yield line.decode("utf-8", "replace")
-    if buffer:
-        yield buffer.decode("utf-8", "replace")
-
-
-NO_MEMORY = re.compile(r"OutOfDeviceMemory|OutOfHostMemory|allocateMemory|out of memory", re.I)
-
-
-def run_engine(line, progress, cancelled, popen=subprocess.Popen, env=None):
-    flags = 0x08000000 if os.name == "nt" else 0
-    extra = {"env": {**os.environ, **env}} if env else {}
-    process = popen(line, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL, cwd=os.path.dirname(line[0]) or None,
-                    creationflags=flags, **extra)
-    tail, share = deque(maxlen=40), .03
-    progress(share, "Загружаю модель")
-    import threading
-    done = threading.Event()
-
-    def watch():  # «Стоп» должен действовать, даже когда движок молчит
-        while not done.wait(.3):
-            if cancelled():
-                process.kill()
-                return
-
-    threading.Thread(target=watch, daemon=True).start()
-    try:
-        for text in lines(process.stdout):
-            tail.append(text)
-            step = STEP.search(text)
-            if step:
-                now, total = int(step[1]), max(1, int(step[2]))
-                share = max(share, .1 + .82 * min(1.0, now / total))
-                progress(share, f"Рисую: шаг {now} из {total}")
-        code = process.wait()
-    finally:
-        done.set()
-        if process.poll() is None:
-            process.kill()
-    if cancelled():
-        raise Cancelled()
-    if code != 0:
-        bad = [t.strip() for t in tail if "error" in t.lower()]
-        reason = " ".join(bad[-2:])[:250]
-        raise Failed("движок не справился" + (f": {reason}" if reason else
-                     ". Возможно, не хватило памяти"))
-
-
-def model_files(store, key):
-    place = store.place(key)
-    return {f.name: str(f) for f in place.rglob("*") if f.is_file()}
-
-
-def make_picture(store, key, prompt, shape, output, preview, progress, cancelled, side=0):
-    if forbidden(prompt):
-        raise Failed(FORBIDDEN)
-    problem = engine_problem()
-    if problem:
-        raise Failed(problem)
-    model = find(key)
-    run_engine(command(engine_path(), model, model_files(store, key), prompt, shape, output,
-                       preview, side=side), progress, cancelled)
-    if not os.path.isfile(output):
-        raise Failed("движок закончил, но файла нет")
-    progress(1.0, "Готово")
-    return output

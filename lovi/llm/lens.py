@@ -22,7 +22,7 @@ from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
-SHEET_TABS = {"text": "Ум", "image": "Для фоторедактора"}   # вкладки шторки моделей
+SHEET_TABS = {"text": "Ум"}   # вкладки шторки моделей (рисования больше нет)
 
 
 def dark():
@@ -345,7 +345,7 @@ def draw(p, name, centre, size, colour, width=1.7):
     pen = QPen(QColor(colour), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     p.setBrush(QColor(colour) if name == "play" else Qt.NoBrush)
-    for line in ICONS[name]:
+    for line in ICONS.get(name, ()):   # незнакомый значок не роняет отрисовку всей карточки
         path = QPainterPath(QPointF(*line[0]))
         for point in line[1:]:
             path.lineTo(QPointF(*point))

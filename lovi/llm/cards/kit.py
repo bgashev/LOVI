@@ -218,6 +218,35 @@ class Slide(QWidget):
         glass_lens(p, QRectF(x - 13, 4, 26, 16), 8)
 
 
+class FileName(QWidget):
+    """Имя файла: начало обрезается многоточием, а хвост («— минус.mp3» или расширение) виден всегда."""
+
+    def __init__(self, name, size=13):
+        super().__init__()
+        self.name, self.size = name, size
+        self.setFixedHeight(size + 7)
+        self.setMinimumWidth(40)
+        self.setToolTip(name)
+
+    def parts(self):
+        cut = self.name.rfind(" — ")
+        if cut > 0:
+            return self.name[:cut], self.name[cut:]
+        stem, dot, ext = self.name.rpartition(".")
+        return (stem, dot + ext) if dot and len(ext) <= 5 else (self.name, "")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setFont(lens.font(self.size, True))
+        p.setPen(QColor(T["fg"]))
+        metrics = p.fontMetrics()
+        stem, tail = self.parts()
+        tail_w = metrics.horizontalAdvance(tail)
+        room = max(12, self.width() - tail_w)
+        shown = metrics.elidedText(stem, Qt.ElideRight, room)
+        p.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, shown + tail)
+
+
 class Elide(QLabel):
     """Подпись в одну строку с многоточием, ширину берёт какую дали."""
 

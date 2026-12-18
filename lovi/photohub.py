@@ -1,25 +1,26 @@
-"""«LOVI Фото»: всё про одну картинку в одном месте — увеличить, убрать фон. Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
+"""«LOVI Photo»: всё про одну картинку в одном месте — правки, увеличить, убрать фон. Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
 from . import toolbox
-from .toolbox import TOP
+from .toolbox import SWITCH_CELL, SWITCH_COUNT, TOP
 from .voiceparts import Segments
 
-MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"))
-TITLE = "LOVI Фото"
+assert SWITCH_COUNT == 3
+MODES = (("photo", "Редактор"), ("upscale", "Увеличить"), ("cutout", "Убрать фон"))
+TITLE = "LOVI Photo"
 
 
 class PhotoHub(QWidget):
     key, title, empty = "lphoto", TITLE, "Брось сюда фото"
     full = True
-    want, least = (1100, 760), (900, 640)
+    want, least = (1100, 760), (940, 640)   # уже — переключатель режимов цепляет колонку настроек
 
     def __init__(self, box):
         super().__init__(box)
         self.box = box
         self.kids, self.mode, self.files = {}, MODES[0][0], []
-        self.seg = Segments(MODES, self.mode, 124, 40, True)
+        self.seg = Segments(MODES, self.mode, SWITCH_CELL, 40, True)
         self.seg.setParent(self)
         for item in (self.seg, *self.seg.buttons):   # без коралловой рамки фокуса вокруг режима
             item.setFocusPolicy(Qt.NoFocus)
@@ -33,6 +34,7 @@ class PhotoHub(QWidget):
             page = cls(self.box)
             page.setParent(self)
             page.title = TITLE
+            page.in_hub = True   # шапка уступает место переключателю
             page.setGeometry(self.rect())
             page.hide()
             self.kids[key] = page

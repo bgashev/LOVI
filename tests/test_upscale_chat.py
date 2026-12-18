@@ -59,10 +59,10 @@ class SheetShape(unittest.TestCase):
         w.open_target("llm")
         page = w.findChild(LlmPage)
         page.panel.hide()
-        page.open_models("image")
-        self.assertTrue(page.rows("image"))
+        page.open_models("text")
+        self.assertEqual(page.rows("image"), [])   # моделей рисования больше нет
         self.assertTrue(page.panel.isVisible())   # меню моделей из поля
-        self.assertEqual([r.kind for r in page.panel.rows], ["text"] * 3 + ["image"] * 3)
+        self.assertEqual({r.kind for r in page.panel.rows}, {"text"})
         self.assertTrue(page.panel.body.isVisible())
         w.close()
 
@@ -355,7 +355,8 @@ class MetroChat(unittest.TestCase):
 class InlinePlayer(unittest.TestCase):
     def test_plaque_shows_watch_and_expands(self):
         from lovi.llm import miniplayer, plaque
-        with tempfile.TemporaryDirectory() as folder:
+        # Windows отпускает файл плеера не сразу: папку чистим без ошибки
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             song = os.path.join(folder, "a.mp3")
             clip = os.path.join(folder, "b.mp4")
             for path in (song, clip):

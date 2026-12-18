@@ -889,7 +889,7 @@ class GenFill(QObject):
         if not e.paths or e.small is None:
             return "Сначала открой фото"
         if photo_framed(e):
-            return "Заливка работает на целом кадре: сбрось поворот, наклон и обрезку"
+            return "«Убрать объект» работает на целом кадре: сбрось поворот, наклон и обрезку"
         problem = toolwork.unsupported()
         return ("Здесь не получится: нужна macOS 14 или новее" if problem else "")
 

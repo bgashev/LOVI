@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 
-from . import actions, qrwords
+from . import actions, officeskills, qrwords
 from .. import compress as press
 from .. import convert, pdfmaker, toolwork
 
@@ -23,14 +23,14 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
 ВИДЕО: LOVI Cut (полный монтаж с дорожками) пока в разработке, открыть его нельзя. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
 ЗВУК И МУЗЫКА: Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
-ФОТО И ДИЗАЙН: LOVI Фото (из чата photo_show: слайд-шоу, сравнить два фото), четыре режима: Увеличить (upscale, ×2 и ×4 нейросетью), Убрать фон (remove_background), Расширить (дорисовать края, только руками), Заливка (кисть или рамка: убрать лишнее, продолжить фон, свой текст; из чата erase_object и fill_photo). Фоторедактор — кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust). Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF и документы: LOVI PDF, LOVI Word и LOVI Grid пока в разработке, их окна не открываются, говори об этом честно. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый предмет и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2 и ×4 нейросетью). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
+PDF и документы: LOVI Word — свой редактор документов (open_tool tool=wordcraft): DOCX, TXT, Markdown, лента как в Office, шрифты, стили, списки, таблицы, картинки, QR-код, ссылки, разрывы страниц, шаблоны (договор, счёт, акт, письмо), поиск и замена, сохранить как DOCX или PDF, печать. LOVI PDF и LOVI Grid пока в разработке, их окна не открываются, говори об этом честно. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
-LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки рисует локальная модель, по умолчанию FLUX.2 klein, в списке моделей можно выбрать Z-Image Turbo или SD 1.5 (вызывай draw, описание по-английски). Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
+LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки по описанию программа не рисует: так и скажи. Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
 
-ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в Фоторедакторе, «Расширить»: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
+ЦЕПОЧКИ. Задача из нескольких действий: вызывай инструменты по порядку, результат шага идёт на вход следующему. Звук из сжатого видео снимай с оригинала. Нельзя вызвать из чата: дорожки и титры Видеоредактора, правку кадра в LOVI Photo: скажи, что это руками. Если нужного файла или настройки нет, спроси одним вопросом.
 
 ПРАВИЛА:
 1. Спрашивают, чем что-то сделать: назови инструмент и в двух-трёх шагах объясни, как.
@@ -509,13 +509,13 @@ def transcribe(files, args, say, cancelled, ctx):
 
 
 def lovi_word(files, args, say, cancelled, ctx):
-    """Шаг «в LOVI Word»: сам LOVI Word пока в разработке, поэтому DOCX или PDF собирает студия."""
+    """Шаг «в LOVI Word»: текст собирается в DOCX или PDF; править его дальше можно в LOVI Word."""
     from . import docs
     fmt = str(args.get("format") or "docx").lower().lstrip(".")
     fmt = fmt if fmt in ("docx", "pdf") else "docx"
     made = []
     for path in files:
-        say(.85, "LOVI Word в разработке, собираю документ сам")
+        say(.85, "Собираю документ")
         with open(path, encoding="utf-8-sig") as source:
             made.append(docs.write(source.read(), fmt, str(ctx["folder"])))
     return made
@@ -782,12 +782,12 @@ def disk_usage(files, args, say, cancelled, ctx):
 # --- открыть инструмент (то, что без окна не делается) ---------------------
 PLACES = {
     "loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор", "qr": "QR-код",
-    "cutout": "Удалить фон", "photo": "Фоторедактор", "editor": "LOVI Cut",
+    "cutout": "Удалить фон", "photo": "LOVI Photo", "editor": "LOVI Cut",
     "video": "Быстрая обрезка", "audio": "Обрезать звук", "analysis": "Анализ звука",
     "voice": "Удалить голос", "record": "Запись экрана", "upscale": "Увеличить изображение",
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
-    "order": "Порядок страниц", "viewphoto": "LOVI Фото", "viewplayer": "LOVI Плеер",
+    "order": "Порядок страниц", "viewphoto": "LOVI Photo", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "wordcraft": "LOVI Word", "gridcraft": "LOVI Grid", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
     "screentext": "Текст с экрана",
@@ -868,7 +868,7 @@ SKILLS = {skill.key: skill for skill in (
     Skill("to_phone", "LOVI Drop", ANY, to_phone,
           "Передать файлы на телефон или принять с телефона (QR-код прямо в чате)", need_files=False),
     Skill("fill_photo", "Открываю заливку", PHOTO, None,
-          "Открыть Фоторедактор в режиме заливки: человек сам выделяет область лассо, рамкой или кистью "
+          "Открыть LOVI Photo во вкладке «Убрать»: человек сам выделяет область лассо, рамкой или кистью "
           "и убирает лишнее; если названо, что выделить, оно выделится само",
           {"what": _text("что выделить, словами пользователя")}),
     Skill("erase_object", "Стираю лишнее", PHOTO, erase_object,
@@ -901,10 +901,6 @@ SKILLS = {skill.key: skill for skill in (
            "height": _number("качество видео, например 1080"),
            "start": _number("скачать кусок: начало, секунды"),
            "end": _number("скачать кусок: конец, секунды")}, need_files=False),
-    Skill("draw", "Рисую", ANY, actions.draw,
-          "Нарисовать картинку по описанию (на этом компьютере)",
-          {"prompt": _text("что нарисовать: подробное описание ПО-АНГЛИЙСКИ"),
-           "shape": _text("формат кадра", *actions.SHAPES)}, need_files=False),
     Skill("video_edit", "Обрабатываю видео", VIDEO, actions.video_edit,
           "Простой монтаж: склеить видео по порядку (join), повернуть (rotate), сделать вертикальным "
           "9:16 (vertical) или квадратным (square), убрать звук (mute)",
@@ -937,10 +933,21 @@ SKILLS = {skill.key: skill for skill in (
     Skill("doc_convert", "Перевожу документ",
           (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex",
            ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".xlsb"), actions.doc_convert,
-          "Собрать из текста .md или .txt документ DOCX, PDF или TXT. Другие документы и таблицы "
-          "переводят LOVI Word и LOVI Grid, они пока в разработке: шаг честно скажет, что нечем",
+          "Перевести документ: DOCX, MD, TXT, HTML в DOCX, PDF, TXT или MD (движок LOVI Word, оформление "
+          "сохраняется). Таблицы XLSX и CSV переведёт LOVI Grid, он пока в разработке: шаг честно скажет",
           {"format": _text("во что", "pdf", "docx", "odt", "rtf", "md", "html", "txt", "xlsx", "csv",
                            "tsv", "json")}),
+    Skill("edit_document", "Правлю документ", (".docx", ".txt", ".md"), officeskills.edit_document,
+          "Исправить в документе ошибки, слова или числа. Сначала прочитай текст документа, потом передай "
+          "правки строками «было => стало», дословно как в документе. Оригинал не меняется, рядом копия",
+          {"changes": _text("правки: по строке «было => стало»")}),
+    Skill("pdf_password", "Ставлю пароль", PDF, officeskills.pdf_password,
+          "Поставить пароль на PDF (action=set) или снять его (action=remove, нужен старый пароль)",
+          {"action": _text("что сделать", "set", "remove"), "password": _text("пароль")}),
+    Skill("pdf_ocr", "Распознаю скан", PDF + PHOTO, officeskills.pdf_ocr,
+          "Распознать текст со скана PDF или фото документа и сложить в DOCX, TXT или PDF "
+          "(русский, казахский, английский)",
+          {"format": _text("во что", "docx", "txt", "pdf", "md")}),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
           "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
     Skill("app_settings", "Меняю настройки", ANY, None,
@@ -948,7 +955,7 @@ SKILLS = {skill.key: skill for skill in (
           {"theme": _text("тема", "light", "dark", "system"), "tray": _text("трей", "on", "off"),
            "folder": _text("папка загрузок", "open", "change")}, need_files=False),
     Skill("photo_show", "Открываю фото", PHOTO, None,
-          "LOVI Фото: слайд-шоу приложенных фото или сравнить два фото (до и после)",
+          "LOVI Photo: слайд-шоу приложенных фото или сравнить два фото (до и после)",
           {"action": _text("что сделать", "open", "slideshow", "compare")}, need_files=False),
     Skill("dictation", "Диктовка везде", ANY, None,
           "Диктовка везде: открыть её настройки, включить, выключить или сменить горячую клавишу",
@@ -965,8 +972,8 @@ SKILLS = {skill.key: skill for skill in (
           {"format": _text("формат", "docx", "txt", "pdf"),
            "language": _text("язык речи", "auto", "ru", "en", "kk")}),
     Skill("lovi_word", "Собираю документ", (".md", ".txt"), lovi_word,
-          "Поместить готовый текст в документ DOCX или PDF и отдать файл в чат (сам LOVI Word пока в "
-          "разработке, документ собирает студия). Ставится после transcribe (format=md)",
+          "Поместить готовый текст в документ DOCX или PDF и отдать файл в чат; править его дальше "
+          "можно в LOVI Word. Ставится после transcribe (format=md)",
           {"format": _text("формат файла", "docx", "pdf")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
           "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
@@ -1027,8 +1034,6 @@ def _gives(key, args):
         return ("." + str(args.get("format") or "docx"),)
     if key == "transcribe":
         return ("." + str(args.get("format") or "docx"),)
-    if key == "draw":
-        return (".png",)
     if key == "video_edit":
         return (".mp4",)
     if key == "cdr_export":
@@ -1623,6 +1628,11 @@ RULES = (
     ("convert", r"(конверт|переделай|переведи(?:\s+\w+){0,2}\s+в\b|сделай из|сохрани как|преобразуй|формат)", _convert_args),
     ("to_phone", r"((отправ|скинь|перекинь|передай|кинь)\w*[^.]{0,20}на телефон|на телефон\w* (отправ|скинь|перекинь)\w*)",
      lambda t: {}),
+    ("pdf_password", r"((постав|сними|убери|сбрось|защити)\w*[^.]{0,25}парол|парол\w*[^.]{0,15}(на|с) (pdf|пдф))",
+     lambda t: {"action": "remove" if re.search(r"(сними|убери|сбрось)", t) else "set",
+                **({"password": m[1]} if (m := re.search(r"парол\w*\s+[«\"]?([^\s«»\"]+)", t)) else {})}),
+    ("pdf_ocr", r"(распознай|оцифруй|вытащи текст из скан|скан\w* в (текст|word|ворд|docx))",
+     lambda t: {"format": "txt" if "txt" in t else "pdf" if re.search(r"в (pdf|пдф)", t) else "docx"}),
 )
 DOC_WORDS = (("pdf", r"пдф|pdf"), ("docx", r"docx|ворд|word"), ("xlsx", r"xlsx|эксел|excel"),
              ("csv", r"csv"), ("tsv", r"tsv"), ("json", r"json"), ("html", r"html"),

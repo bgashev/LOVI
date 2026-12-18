@@ -105,7 +105,8 @@ class ShutterPage(PicturePage):
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE)
+        from .toolbox import SIDE as HEAD_SIDE, hub_room   # одно место шапки во всех режимах «LOVI Photo»
+        header(p, self.title, self.status(), TOP, HEAD_SIDE, hub_room(self))
         if not self.items:
             return
         flat(p, self.panel, 26)

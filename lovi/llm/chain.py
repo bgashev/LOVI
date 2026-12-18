@@ -10,7 +10,7 @@ import time
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import clip, voiceparts
@@ -39,7 +39,7 @@ LOOKS = {
     "photo_filter": ("Фильтр", "drop", PHOTO),
     "photo_adjust": ("Цвет и свет", "eye", PHOTO),
     "vectorize": ("В вектор", "lens:shape", PHOTO),
-    "fill_photo": ("Заливка", "lens:brush", PHOTO),
+    "fill_photo": ("Убрать объект", "lens:brush", PHOTO),
     "pdf_pages": ("Страницы PDF", "doc", PDF),
     "pdf_join": ("Склеить PDF", "layers", PDF),
     "pdf_split": ("Разделить PDF", "split", PDF),
@@ -231,8 +231,20 @@ class Step(QWidget):
         self.paint_rail(p, h)
         dim = self.state in ("wait", "off", "skip", "stop")
         p.save()
-        p.setOpacity(.5 if dim else 1.0)
-        p.drawImage(QRectF(6, 8, 31, 31), voiceparts.badge(self.glyph, self.tone))
+        if self.state == "done":   # сделанный шаг: зелёная галочка в кружке, а не бледный значок
+            ok = QColor(T["ok"])
+            ring = QColor(ok)
+            ring.setAlphaF(.55)
+            back = QColor(ok)
+            back.setAlphaF(.16)
+            p.setPen(QPen(ring, 1.5))
+            p.setBrush(back)
+            p.drawEllipse(QRectF(7, 9.5, 29, 29))
+            p.setPen(QPen(ok, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(QPolygonF([QPointF(15.5, 24), QPointF(19.5, 28), QPointF(27.5, 20)]))
+        else:
+            p.setOpacity(.5 if dim else 1.0)
+            p.drawImage(QRectF(6, 8, 31, 31), voiceparts.badge(self.glyph, self.tone))
         p.restore()
         right = self.paint_right(p, w)
         title = font(13, False)
@@ -282,23 +294,12 @@ class Step(QWidget):
             return rect.left()
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        if self.state == "done":
-            size = 20 * (.6 + .4 * self.pop)
-            centre = QPointF(w - 22, 23.5)
-            soft = QColor(T["ok"])
-            soft.setAlphaF(.16)
-            p.save()
-            p.setOpacity(min(1.0, max(0.0, self.pop)))
-            p.setPen(Qt.NoPen)
-            p.setBrush(soft)
-            p.drawEllipse(centre, size / 2, size / 2)
-            lens.draw(p, "check", centre, size * .62, T["ok"], 2.6)
-            p.restore()
+        if self.state == "done":   # галочка уже слева, справа только время шага
             if self.took:
                 p.setFont(font(12, False))
                 p.setPen(QColor(T["mu"]))
-                p.drawText(QRectF(w - 84, 13, 48, 21), Qt.AlignRight | Qt.AlignVCenter, clock(self.took))
-            return w - 88
+                p.drawText(QRectF(w - 60, 13, 48, 21), Qt.AlignRight | Qt.AlignVCenter, clock(self.took))
+            return w - 62
         if self.state == "live":
             p.drawText(QRectF(w - 60, 13, 48, 21), Qt.AlignRight | Qt.AlignVCenter,
                        f"{self.share * 100:.0f}%")
@@ -523,7 +524,10 @@ class Thread(Files, QFrame):
         took = made.get("time", "")
         skipped = sum(s.state == "skip" for s in steps)
         sub = count(number - skipped) + (f", {skipped} пропущено" if skipped else "")
-        return (f"Готово за {took}" if took else "Готово"), sub + " · всё на этом компьютере"
+        from .plaque import DONE
+        results = [DONE[s.key].lower() for s in steps if s.state == "done" and s.key in DONE][-2:]
+        head = ("Готово: " + " и ".join(results)) if results else "Готово"
+        return head, sub + (f" · {took}" if took else "") + " · всё на этом компьютере"
 
     def breathe(self):
         for step in self.steps:

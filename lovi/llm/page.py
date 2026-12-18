@@ -894,11 +894,15 @@ class LlmPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
+        plaque.OPEN_WORD = self.open_in_word   # кнопка «Править в LOVI Word» у готовых документов
         self.back_btn.setAccessibleName("Назад на главный экран")
         self.nav_btn.hide()
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
+        for key in media.RETIRED:   # модели рисования больше не нужны: освобождаем гигабайты
+            if self.models.place(key).exists():
+                self.models.remove(key)
         self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
         catalog.overlay(self.shelf["list"])
         self.updating, self.asked_check = "", False
@@ -1486,7 +1490,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                 "music": "Музыка"}[kind],),
                          rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
                          adult=m.get("adult", False))
-                    for m in media.KINDS[kind]]
+                    for m in media.KINDS.get(kind, ())]
         rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
                      tip="Умеет рассуждать перед ответом." if m["thinks"]
@@ -2920,7 +2924,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         opening = [args for key, args in steps if key == "open_tool"]
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
-        made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": []}
+        made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
+                "key": steps[0][0] if steps else ""}   # по ключу карточка берёт значок и итоговый заголовок
         problem = "" if steps or opening else "Не понял, каким инструментом это сделать."
         for key, _ in steps[:1]:
             if skills.SKILLS[key].need_files and not skills.inputs(key, (attached, earlier)):
@@ -3154,7 +3159,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
         if action == "slideshow" and photos and not window.slides.isActive():
             window.slideshow()
-        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Фото.")
+        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Photo.")
 
     def timer_here(self, args):
         """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
@@ -3253,7 +3258,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         work.start(job)
 
     def fill_here(self, path, args):
-        """«Выдели и залей»: Фоторедактор открывается на этом фото в режиме заливки; если названо,
+        """«Выдели и залей»: LOVI Photo открывается на этом фото во вкладке «Убрать»; если названо,
         что убрать, оно выделяется само, а человеку остаётся нажать на искру."""
         host = self.box.host
         made = {"kind": "tool", "title": "Открываю заливку", "state": "run", "files": [], "notes": []}
@@ -3263,7 +3268,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         host.open_target("photo")
         page = getattr(host.tools, "page", None)
         if page is None or not hasattr(page, "fill"):
-            return self.task_end(made, "fail", error="Не получилось открыть «Фоторедактор».")
+            return self.task_end(made, "fail", error="Не получилось открыть LOVI Photo.")
         if path not in page.paths:
             page.add([path])
         page.show_at(page.paths.index(path))
@@ -3850,18 +3855,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if question in self.hinted or self.reply.running or self.work.running or self.loading:
             return False
         has = lambda key: bool(self.models.path(key))
-        if steps:
-            if len(steps) != 1 or steps[0][0] != "draw" or ("kind", "image") in self.hinted:
-                return False
-            prompt = str(steps[0][1].get("prompt") or "")
-            if not prompt or any(has(m["key"]) for m in media.IMAGE) or media.forbidden(prompt) \
-                    or media.engine_problem():
-                return False
-            hint, kind = modelhint.pictures("image", has, self.ram), "image"
-        else:
-            if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
-                return False
-            hint, kind = modelhint.code(self.model, has, self.ram), "code"
+        if steps:   # рисования больше нет: подсказка нужна только про код на слабой модели
+            return False
+        if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
+            return False
+        hint, kind = modelhint.code(self.model, has, self.ram), "code"
         if not hint or not hint["options"]:
             return False
         self.hinted.add(("kind", kind))
@@ -3984,6 +3982,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 else:
                     page.want_brush = True     # откроется, как только фон будет снят
 
+    def open_in_word(self, path):
+        """Готовый документ из разговора — в LOVI Word."""
+        host = self.box.host
+        host.open_target("wordcraft")
+        page = getattr(host.tools, "page", None)
+        if page is not None and getattr(page, "key", "") == "wordcraft":
+            page.add([path])
+
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «LOVI Плеер» с того же места."""
         window = viewers.open_viewer(self.box.host, "player", path)
@@ -4041,8 +4047,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.task_end(made, "stop" if stopped else "fail" if error else "done", error)
         if made.get("compare") and not stopped and not error:
             self.compare(*made["compare"])
-        elif made.get("listen") and not stopped and not error:
-            self.hear_tracks(made["listen"])
         if task.get("phone") and not stopped and not error:  # «сожми и отправь на телефон»
             self.bridge_here(made["files"])
         self.rest()
