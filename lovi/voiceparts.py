@@ -48,14 +48,17 @@ def place_header(page, top, side):
                              page.nav_btn.width(), 40)
 
 
-def header(p, title, hint, top, side):
-    """Название инструмента и строка-подсказка под ним."""
+def header(p, title, hint, top, side, room=None):
+    """Название инструмента и строка-подсказка под ним. room — сколько места у подсказки (рядом переключатель)."""
     p.setFont(heading(20))
     p.setPen(QColor(T["fg"]))
     p.drawText(QRectF(side + 52, top - 1, 500, 26), Qt.AlignLeft | Qt.AlignVCenter, title)
     p.setFont(font(11, False))
     p.setPen(QColor(T["mu"]))
-    p.drawText(QRectF(side + 52, top + 25, 500, 16), Qt.AlignLeft | Qt.AlignVCenter, hint)
+    wide = 500 if room is None else room
+    if room is not None:
+        hint = p.fontMetrics().elidedText(hint, Qt.ElideMiddle, int(room))
+    p.drawText(QRectF(side + 52, top + 25, wide, 16), Qt.AlignLeft | Qt.AlignVCenter, hint)
 
 
 def flat(p, rect, radius):

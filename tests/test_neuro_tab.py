@@ -32,15 +32,14 @@ class NeuroTab(unittest.TestCase):
         self.page = self.win.findChild(toolbox.PhotoEdit)
         self.page.add([self.src])
         app.processEvents()
-        self.page.tab.select("ai")
-        self.page.pick_tab(None)
 
     def tearDown(self):
         self.win.close()
 
-    def test_tab_shows_area(self):
-        self.page.refresh()
-        self.assertEqual(self.page.ai_area.isVisibleTo(self.page), self.page.tab.key() == "ai")
+    def test_tabs_without_ai(self):
+        """Вкладка «Убрать» ушла: убрать объект — кнопка внизу, три вкладки."""
+        self.assertEqual(self.page.tab.keys, ["edit", "filters", "crop"])
+        self.assertEqual(self.page.erase_btn.text(), "Убрать объект")
 
     def test_need_net_plate_downloads(self):
         """п.4: нет нейросети — в карточке плашка с кнопкой «Скачать», после загрузки она прячется."""

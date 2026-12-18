@@ -36,6 +36,14 @@ from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Laye
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
+SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «LOVI Photo»: ширина ячейки и число режимов
+
+
+def hub_room(page):
+    """Сколько места у подсказки шапки слева от переключателя режимов «LOVI Photo»; вне него ограничения нет."""
+    if not getattr(page, "in_hub", False):
+        return None
+    return max(120, (page.width() - SWITCH_CELL * SWITCH_COUNT) // 2 - (SIDE + 52) - 16)
 COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка настроек, её содержимое и отступ справа
 # ключ, название, подсказка, событие статистики
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
@@ -501,8 +509,10 @@ class Page(QWidget):
         p = painter(self)
         if getattr(self, "new_head", False):   # общая шапка эталона: «назад», название, подсказка
             from .voiceparts import header
+            room = hub_room(self)
+            limit = self.head_width() if room is None else min(room, self.head_width())
             header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle,
-                                                             int(self.head_width())), TOP, SIDE)
+                                                             int(limit)), TOP, SIDE, room)
             return
         p.setPen(QColor(T["fg"]))
         named = draw_name(p, QRectF(SIDE + 44, TOP + 4, self.width() - 260, 28), self.title, 20)
@@ -2046,6 +2056,7 @@ def fill_icon(closing):
 class PhotoEdit(Studio):
     key, title, empty = "photo", "Фоторедактор", "Брось сюда фото"
     SIDE_VIEW = 900  # до какого размера уменьшать для показа
+    new_head = True  # шапка как у остальных режимов «LOVI Photo»: одно место названия и подсказки
 
     def __init__(self, box):
         super().__init__(box)
@@ -2067,8 +2078,8 @@ class PhotoEdit(Studio):
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.render)
         self.dest.set_cell(INNER // 3)
-        self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр"),
-                              ("ai", "Убрать")), "edit", 62, 36, True)
+        self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр")),
+                             "edit", 82, 36, True)   # убирать объект — кнопка внизу, отдельной вкладки нет
         self.tab.setParent(self)
         self.tab.changed.connect(self.pick_tab)
         self.build_edits()
@@ -2096,7 +2107,8 @@ class PhotoEdit(Studio):
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
         self.fill = GenFill(self)
-        self.erase_btn = button("Заливка", "acc", self.fill.toggle)
+        self.erase_btn = button("Убрать объект", "acc", self.fill.toggle)
+        self.erase_btn.setToolTip("Обведи предмет: нейросеть уберёт его и дорисует фон")
         self.erase_btn.setParent(self)
         self.refresh()
 
@@ -2828,7 +2840,7 @@ class PhotoEdit(Studio):
                                      "padding: 0 20px;")
         self.erase_btn.ensurePolished()
         wide = self.erase_btn.sizeHint().width()
-        self.erase_btn.setText("Закрыть" if self.fill.on else "Заливка")
+        self.erase_btn.setText("Закрыть" if self.fill.on else "Убрать объект")
         self.erase_btn.setIcon(fill_icon(self.fill.on))
         self.erase_btn.setIconSize(QSize(20, 20))
         self.erase_btn.ensurePolished()

@@ -39,7 +39,7 @@ LOOKS = {
     "photo_filter": ("Фильтр", "drop", PHOTO),
     "photo_adjust": ("Цвет и свет", "eye", PHOTO),
     "vectorize": ("В вектор", "lens:shape", PHOTO),
-    "fill_photo": ("Заливка", "lens:brush", PHOTO),
+    "fill_photo": ("Убрать объект", "lens:brush", PHOTO),
     "pdf_pages": ("Страницы PDF", "doc", PDF),
     "pdf_join": ("Склеить PDF", "layers", PDF),
     "pdf_split": ("Разделить PDF", "split", PDF),
