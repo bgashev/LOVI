@@ -78,18 +78,7 @@ def _picture(can, cant, ask, avoid=CYRILLIC):
     return _guide(can, cant + " " + NO_PHOTO, ask, avoid, PICTURE)
 
 
-MEDIA = {
-    "zimage": _picture("Фотореализм, предметные кадры, короткие надписи по-английски.",
-                       "Русские буквы часто искажает.",
-                       "«product photo of a coffee cup on marble, soft window light, 50mm»."),
-    "sd15": _picture("Эскизы и фоны на слабом компьютере, 512 точек.",
-                     "Лица, руки и надписи выходят плохо.",
-                     "По-английски, словами через запятую: «mountain lake, sunset, oil painting».",
-                     "Люди крупным планом, любой текст, длинные русские фразы."),
-    "flux2k": _picture("Чёткие картинки всего за 4 шага, хорошие детали.",
-                       "Без хорошей видеокарты очень долго.",
-                       "Предложением по-английски: кто, где, какой свет и стиль."),
-}
+MEDIA = {}   # моделей рисования больше нет
 
 # --- голос, музыка, диктовка ---------------------------------------------------------
 
@@ -132,7 +121,7 @@ ASKING = re.compile(
     r"(рисовать|картинк|видео|музык|песн|озвуч)", re.I)
 LIMIT = 3  # подробных памяток за раз: памяти у модели немного
 # как модели называют без версии
-SHORT = {"flux2k": ("flux",), "zimage": ("z-image turbo",), "sd15": ("sd 1.5",)}
+SHORT = {}
 
 
 def named(question):
@@ -159,10 +148,5 @@ def context(question, have=lambda key: False):
         guide = find(key)
         lines.append(f"{_name(key)}:" + "".join(f" {t}: {guide[p]}" for p, t in PARTS))
     if not keys:
-        for kind, title in (("image", "Картинки"),):
-            lines.append(title + ":")
-            for m in media.KINDS[kind]:
-                mark = " [есть]" if have(m["key"]) else ""
-                lines.append(f"- {m['name']}{mark}: {find(m['key'])['can']}")
-        lines.append("Запрос: «нарисуй…» или выбрать режим внизу. Видео, музыки, озвучки и 3D в программе нет.")
+        lines.append("Картинок по описанию, видео, музыки, озвучки и 3D в программе нет.")
     return "\n".join(lines)

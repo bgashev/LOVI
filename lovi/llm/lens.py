@@ -22,7 +22,7 @@ from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
                "music": "Музыка"}
-SHEET_TABS = {"text": "Ум", "image": "Для фоторедактора"}   # вкладки шторки моделей
+SHEET_TABS = {"text": "Ум"}   # вкладки шторки моделей (рисования больше нет)
 
 
 def dark():

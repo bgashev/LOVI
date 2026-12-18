@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QWidget
 
 from .. import voiceparts
 from ..widgets import T
-from . import catalog, lens, media, store
+from . import catalog, lens, store
 from .cards import kit
 from .erasecard import Chip
 
@@ -34,17 +34,6 @@ def _option(model, about, have, ram, rec=False):
 
 def _memory(ram):
     return f" · {ram:g} ГБ памяти".replace(".", ",") if ram else ""
-
-
-def pictures(kind, has, ram):
-    """Нет модели картинок: что скачать, сначала те, что пойдут."""
-    order = {"ok": 0, "tight": 1, "no": 2}
-    found = sorted(media.KINDS[kind], key=lambda m: order[store.fit(m["gb"], ram)])[:3]
-    options = [_option(m, m["about"], has(m["key"]), ram, i == 0 and len(found) > 2)
-               for i, m in enumerate(found)]
-    return {"title": "Чем рисовать?", "icon": "brush",
-            "sub": "Подобрал под этот компьютер" + _memory(ram), "foot": "Скачается один раз",
-            "options": options}
 
 
 def code(current, has, ram):

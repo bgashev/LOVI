@@ -1,4 +1,4 @@
-"""Меню моделей из чипа в поле: две колонки, «Ум» и «Рисунок». Заменяет старую шторку с каталогом.
+"""Меню моделей из чипа в поле: колонка «Ум». Заменяет старую шторку с каталогом.
 
 Интерфейс как у прежней шторки (open_for, build, sync, hide, kind), чтобы страница не менялась."""
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
@@ -10,8 +10,8 @@ from ..voiceparts import badge, cool, pick
 from ..widgets import T
 from . import lens
 
-TITLES = {"text": "Ум", "image": "Рисунок"}
-GLYPHS = {"text": "letters", "image": "photo"}
+TITLES = {"text": "Ум"}          # рисования больше нет: одна колонка
+GLYPHS = {"text": "letters"}
 COLUMN = 392      # ширина колонки
 GAP = 12
 WIDE = 2 * COLUMN + GAP + 24
@@ -178,7 +178,7 @@ class ModelPop(QWidget):
             column.addStretch()
             self.grid.addLayout(column, spot if self.narrow else 0, 0 if self.narrow else spot)
             line = spot if self.narrow else 0
-        self.grid.addWidget(self.hint, line + 1, 0, 1, 1 if self.narrow else 2)
+        self.grid.addWidget(self.hint, line + 1, 0, 1, 1 if self.narrow else len(TITLES))
         self.body.setFixedWidth(wide)
         self.sync()
         self.place()

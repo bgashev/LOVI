@@ -51,9 +51,10 @@ class Phrases(unittest.TestCase):
 
     def test_every_tool_has_a_skill(self):
         names = {s["function"]["name"] for s in skills.schemas()}
-        for key in ("draw", "video_edit", "pdf_stamp", "cdr_export", "app_settings",
-                    "photo_show", "dictation"):
+        for key in ("video_edit", "pdf_stamp", "cdr_export", "app_settings",
+                    "photo_show", "dictation", "edit_document", "pdf_password", "pdf_ocr"):
             self.assertIn(key, names)
+        self.assertNotIn("draw", names)   # рисования больше нет
         self.assertEqual(skills.PLACES["phone"], "LOVI Drop")
         self.assertIn("dictate", skills.PLACES)
 

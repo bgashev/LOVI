@@ -72,8 +72,6 @@ jobs:
         run: |
           python installer/get_llama.py dist/LOVI/llm
           if ($LASTEXITCODE) { exit 1 }
-          python installer/get_sd.py dist/LOVI/sd
-          if ($LASTEXITCODE) { exit 1 }
           python installer/get_audio.py dist/LOVI/audio
           if ($LASTEXITCODE) { exit 1 }
 

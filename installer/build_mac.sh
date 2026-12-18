@@ -104,11 +104,6 @@ find "$APP/Contents/Resources/llm" -type f \( -name '*.dylib' -o -name llama-ser
   -exec codesign --force --sign - {} \;
 env -i "$APP/Contents/Resources/llm/llama-server" --version
 
-# картинки и видео: движок рядом с языковым; сам он требует macOS 26
-python installer/get_sd.py "$APP/Contents/Resources/sd"
-find "$APP/Contents/Resources/sd" -type f \( -name '*.dylib' -o -name sd-cli \) \
-  -exec codesign --force --sign - {} \;
-
 # музыка: audio.cpp
 python installer/get_audio.py "$APP/Contents/Resources/audio"
 find "$APP/Contents/Resources/audio" -type f \( -name '*.dylib' -o -name audiocpp_cli \) \

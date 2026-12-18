@@ -900,6 +900,9 @@ class LlmPage(FullPage):
         self.consent.hide()
         settings = box.host.settings
         self.models = store.Store(settings.get("llm_folder") or None)
+        for key in media.RETIRED:   # модели рисования больше не нужны: освобождаем гигабайты
+            if self.models.place(key).exists():
+                self.models.remove(key)
         self.shelf = shelf.read(self.models.folder)  # список и метки с прошлой проверки
         catalog.overlay(self.shelf["list"])
         self.updating, self.asked_check = "", False
@@ -1487,7 +1490,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                 "music": "Музыка"}[kind],),
                          rate=m["rate"], weight=size_text(m["gb"]), new=m.get("new", False),
                          adult=m.get("adult", False))
-                    for m in media.KINDS[kind]]
+                    for m in media.KINDS.get(kind, ())]
         rows = [dict(key=m["key"], name=m["name"], tag=m["tag"], license=m["license"],
                      line=f"{size_text(m['gb'])} · {m['tag']}", about=m["about"],
                      tip="Умеет рассуждать перед ответом." if m["thinks"]
@@ -3852,18 +3855,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if question in self.hinted or self.reply.running or self.work.running or self.loading:
             return False
         has = lambda key: bool(self.models.path(key))
-        if steps:
-            if len(steps) != 1 or steps[0][0] != "draw" or ("kind", "image") in self.hinted:
-                return False
-            prompt = str(steps[0][1].get("prompt") or "")
-            if not prompt or any(has(m["key"]) for m in media.IMAGE) or media.forbidden(prompt) \
-                    or media.engine_problem():
-                return False
-            hint, kind = modelhint.pictures("image", has, self.ram), "image"
-        else:
-            if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
-                return False
-            hint, kind = modelhint.code(self.model, has, self.ram), "code"
+        if steps:   # рисования больше нет: подсказка нужна только про код на слабой модели
+            return False
+        if ("kind", "code") in self.hinted or not re.search(modelhint.CODE, question, re.I):
+            return False
+        hint, kind = modelhint.code(self.model, has, self.ram), "code"
         if not hint or not hint["options"]:
             return False
         self.hinted.add(("kind", kind))
