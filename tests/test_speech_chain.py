@@ -44,7 +44,7 @@ class SpeechChainTest(unittest.TestCase):
             open(table, "wb").write(b"x")
             with self.assertRaises(toolwork.Failed) as caught:
                 actions.doc_convert([table], {"format": "csv"}, lambda *_: None, lambda: False, {"folder": folder})
-            self.assertIn("в разработке", str(caught.exception))
+            self.assertIn("не открылась", str(caught.exception))   # битая таблица: честно, без падения
             note = os.path.join(folder, "Заметка.md")
             open(note, "w", encoding="utf-8").write("# Заметка\n\nТекст.")
             out = actions.doc_convert([note], {"format": "docx"}, lambda *_: None, lambda: False, {"folder": folder})

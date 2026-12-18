@@ -70,7 +70,7 @@ class GenFillFlow(unittest.TestCase):
         self.assertTrue(fill.island.shown)
         spin(.7)
         self.assertTrue(fill.island.isVisible())
-        self.assertGreater(fill.island.width(), 300)
+        self.assertGreater(fill.island.width(), 150)   # «Убрать» и крестик
 
     def test_rect_and_brush(self):
         fill = self.page.fill

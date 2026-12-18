@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import time
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QShortcut,
                            QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat,
                            QTextImageFormat, QTextLength, QTextListFormat)
@@ -22,13 +22,15 @@ from ..studio import TOP, FullPage
 from ..toolparts import blend, painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
-from . import docxio, glyphs, ribbon
+from . import ai as officeai, docxio, glyphs, ribbon, wordkit
 from .ribbon import RButton, Ribbon
 
 SIDE = 22
 PAGE_W, PAGE_H, MARGIN = 794, 1123, 76     # A4 при 96 точках на дюйм, поля 2 см
 INK = "#1E1C19"
-TABS = (("file", "Файл"), ("home", "Главная"), ("ins", "Вставка"))
+TABS = (("file", "Файл"), ("home", "Главная"), ("ins", "Вставка"), ("layout", "Макет"), ("view", "Вид"),
+        ("ai", "LOVI AI"))
+TABLE_TAB = ("table", "Таблица")   # появляется сама, когда курсор в таблице — как в Office
 FONTS = ("Georgia", "Times New Roman", "Arial", "Calibri", "Segoe UI", "Verdana", "Courier New")
 SIZES = ("8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36", "48", "72")
 SYMBOLS = list("₸€$₽№©®™§°±×÷≈≠≤≥→←↑↓•…«»—–½¼∞√∑πӘҒҚҢӨҰҮҺ")
@@ -73,68 +75,70 @@ class Sheet(QGraphicsTextItem):
         super().mouseReleaseEvent(event)
         self.page.after_mouse()
 
+    def mousePressEvent(self, event):
+        self.page.mini.hide()
+        if event.button() == Qt.RightButton and self.textCursor().hasSelection():
+            return event.accept()      # правый щелчок по выделению не сбрасывает его
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        super().mouseDoubleClickEvent(event)
+        self.page.after_mouse()
+
+    def contextMenuEvent(self, event):
+        if not self.textCursor().hasSelection():
+            cursor = self.document().documentLayout().hitTest(event.pos(), Qt.FuzzyHit)
+            if cursor >= 0:
+                here = self.textCursor()
+                here.setPosition(cursor)
+                self.setTextCursor(here)
+        wordkit.context_menu(self.page, event.screenPos())
+        event.accept()
+
     def paint(self, p, option, widget=None):
         from PySide6.QtWidgets import QStyle
         option.state &= ~(QStyle.State_HasFocus | QStyle.State_Selected)   # без пунктирной рамки вокруг текста
         super().paint(p, option, widget)
 
     def keyPressEvent(self, event):
+        self.page.mini.hide()
         if event.key() == Qt.Key_Tab and self.page.next_field():
+            return
+        if wordkit.autoformat(self.page, event):
             return
         super().keyPressEvent(event)
 
 
 class Paper(QGraphicsObject):
-    """Белый лист с мягкой тенью; границы страниц и разрывы видны пунктиром."""
+    """Белый лист с мягкой тенью; страницы разделяет Seams (щели поверх листа)."""
 
-    def __init__(self, sheet):
+    def __init__(self, page):
         super().__init__()
-        self.sheet = sheet
+        self.page = page
         self.high = PAGE_H
 
     def pages(self):
-        body = self.sheet.document().size().height()
-        return max(1, math.ceil(body / (PAGE_H - 2 * MARGIN)))
+        return max(1, self.page.doc.pageCount())
 
     def relayout(self):
-        high = self.pages() * PAGE_H
+        high = self.pages() * wordkit.page_px(self.page.setup)[1]
         if high != self.high:
             self.prepareGeometryChange()
             self.high = high
         self.update()
 
     def boundingRect(self):
-        return QRectF(-16, -12, PAGE_W + 32, self.high + 34)
+        return QRectF(-16, -12, self.page.page_w() + 32, self.high + 34)
 
     def paint(self, p, *_):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
+        wide = self.page.page_w()
         for grow, alpha in ((10, 6), (6, 8), (3, 10), (1, 14)):
             p.setBrush(QColor(40, 25, 10, alpha))
-            p.drawRoundedRect(QRectF(-grow, -grow + 4, PAGE_W + 2 * grow, self.high + 2 * grow), 6 + grow, 6 + grow)
+            p.drawRoundedRect(QRectF(-grow, -grow + 4, wide + 2 * grow, self.high + 2 * grow), 6 + grow, 6 + grow)
         p.setBrush(QColor("#FFFFFF"))
-        p.drawRoundedRect(QRectF(0, 0, PAGE_W, self.high), 4, 4)
-        dash = QPen(QColor("#D7CFC3"), 1.2, Qt.DashLine)
-        p.setFont(font(11, False))
-        for index in range(1, self.pages()):
-            y = index * PAGE_H
-            p.setPen(dash)
-            p.drawLine(QPointF(0, y), QPointF(PAGE_W, y))
-            p.setPen(QColor("#B0A798"))
-            p.drawText(QRectF(PAGE_W - 120, y + 4, 110, 16), Qt.AlignRight, f"стр. {index + 1}")
-        doc = self.sheet.document()
-        layout = doc.documentLayout()
-        block = doc.begin()
-        accent = QColor(T["ac"])
-        accent.setAlpha(150)
-        while block.isValid():
-            if block.blockFormat().property(docxio.PAGE_BREAK):
-                y = MARGIN + layout.blockBoundingRect(block).top() - 6
-                p.setPen(QPen(accent, 1.4, Qt.DashLine))
-                p.drawLine(QPointF(MARGIN - 30, y), QPointF(PAGE_W - MARGIN + 30, y))
-                p.setPen(accent)
-                p.drawText(QRectF(PAGE_W / 2 - 80, y - 16, 160, 14), Qt.AlignCenter, "разрыв страницы")
-            block = block.next()
+        p.drawRoundedRect(QRectF(0, 0, wide, self.high), 4, 4)
 
 
 class Desk(QGraphicsView):
@@ -337,7 +341,7 @@ class WordPage(FullPage):
     key, title = "wordcraft", "LOVI Word"
     empty = "Открыть документ"
     masks = "Документы (*.docx *.txt *.md *.markdown *.html *.htm)"
-    want, least = (1140, 780), (1090, 680)   # уже — лента «Главная» не помещается
+    want, least = (1200, 800), (1150, 700)   # уже — лента «Главная» не помещается
 
     def __init__(self, box):
         super().__init__(box)
@@ -348,21 +352,36 @@ class WordPage(FullPage):
         self.painter_fmt = None
         self.tab_key = "home"
         self.doc = docxio.new_document()
+        self.setup = wordkit.default_setup()
+        wordkit.apply_setup(self.doc, self.setup)
         self.desk = Desk(self)
         self.desk.setParent(self)
         self.sheet = Sheet(self)
         self.sheet.setDocument(self.doc)
         self.sheet.setTextInteractionFlags(Qt.TextEditorInteraction)
         self.sheet.setDefaultTextColor(QColor(INK))
-        self.sheet.setTextWidth(PAGE_W - 2 * MARGIN)
-        self.paper = Paper(self.sheet)
+        self.fit_sheet()
+        self.paper = Paper(self)
         self.desk.scene().addItem(self.paper)
         self.sheet.setParentItem(self.paper)
-        self.sheet.setPos(MARGIN, MARGIN)
+        self.sheet.setPos(0, 0)
+        self.seams = wordkit.Seams(self)
+        self.seams.setParentItem(self.paper)
+        self.mini = wordkit.MiniBar(self)
+        self.outline = wordkit.Outline(self)
+        self.outline.jump.connect(self.go_to)
+        self.desk.verticalScrollBar().valueChanged.connect(lambda _: self.mini.hide())
+        self.desk.horizontalScrollBar().valueChanged.connect(lambda _: self.mini.hide())
+        self.focus_mode = False
+        from ..toolbox import Work
+        self.thinker = Work(self)
+        self.thinker.progress.connect(lambda share, caption: self.say_ai(caption))
+        self.thinker.finished.connect(self.ai_done)
+        self.ai_target = None
+        self.ticks = 0
         self.doc.contentsChanged.connect(self.changed)
-        self.tabs = Segments(TABS, "home", 96, 40, True)
-        self.tabs.setParent(self)
-        self.tabs.changed.connect(self.pick_tab)
+        self.tab_list = TABS
+        self.make_tabs()
         self.ribbon = Ribbon(self.act, self.pick, self)
         self.cap = Capsule((("undo", "Отменить", "Ctrl+Z", self.undo), ("redo", "Вернуть", "Ctrl+Y", self.redo),
                             ("share", "Отправить · LOVI Drop", "", self.to_drop)), self)
@@ -382,6 +401,113 @@ class WordPage(FullPage):
         self.build_ribbon()
         self.relayout()
         self.arrange()
+
+    # --- страница ---
+    def page_w(self):
+        return wordkit.page_px(self.setup)[0]
+
+    def page_h(self):
+        return wordkit.page_px(self.setup)[1]
+
+    def text_room(self):
+        return self.page_w() - 2 * wordkit.margin_px(self.setup)
+
+    def fit_sheet(self):
+        """Ширина текста = ширине листа; setTextWidth сбрасывает высоту страницы, поэтому разбивку
+        на страницы возвращаем сразу же."""
+        self.sheet.setTextWidth(self.page_w())
+        wordkit.apply_setup(self.doc, self.setup)
+
+    def desk_colour(self):
+        return blend(T["bg"], cool().name(), .55)
+
+    def set_setup(self, **change):
+        self.setup.update(change)
+        wordkit.apply_setup(self.doc, self.setup)
+        self.fit_sheet()
+        self.paper.prepareGeometryChange()
+        self.seams.prepareGeometryChange()
+        self.relayout()
+        self.seams.update()
+        if not getattr(self, "loading", False):
+            self.dirty = True
+        if "portrait" in change or "size" in change:
+            self.fit_width()
+        self.update()
+
+    def make_tabs(self):
+        old = getattr(self, "tabs", None)
+        current = self.tab_key if any(k == self.tab_key for k, _ in self.tab_list) else "home"
+        self.tab_key = current
+        self.tabs = Segments(self.tab_list, current, 84, 38, True)
+        self.tabs.setParent(self)
+        self.tabs.changed.connect(self.pick_tab)
+        self.tabs.show()
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        if hasattr(self, "ribbon"):
+            self.arrange()
+
+    def go_to(self, position):
+        cursor = QTextCursor(self.doc)
+        cursor.setPosition(position)
+        self.sheet.setTextCursor(cursor)
+        rect = self.doc.documentLayout().blockBoundingRect(cursor.block())
+        self.desk.centerOn(QPointF(self.page_w() / 2, rect.top() + self.desk.height() / (3 * self.zoom)))
+        self.focus_sheet()
+
+    # --- LOVI AI в тексте ---
+    def ai(self, mode):
+        if self.thinker.running:
+            return self.box.say("LOVI AI ещё пишет предыдущий ответ")
+        cursor = self.sheet.textCursor()
+        if not cursor.hasSelection() and mode not in ("more", "sum", "title"):
+            cursor.select(QTextCursor.BlockUnderCursor)
+            if not cursor.selectedText().strip():
+                return self.box.say("Выдели текст, который нужно переписать")
+        if mode in ("more", "sum", "title") and not cursor.hasSelection():
+            cursor = QTextCursor(self.doc)
+            cursor.select(QTextCursor.Document)
+        text = cursor.selection().toPlainText()
+        try:
+            job = officeai.job(self.box.host.settings, mode, text)
+        except Exception as problem:
+            return self.box.say(str(problem).capitalize())
+        self.ai_target = (QTextCursor(cursor), mode)
+        self.say_ai("LOVI AI думает")
+        self.thinker.start(job)
+
+    def say_ai(self, caption):
+        self.note = f"✦ {caption}…" if caption and caption != "Готово" else ""
+        self.update()
+
+    def ai_done(self, result, error, stopped):
+        self.note = ""
+        target, self.ai_target = self.ai_target, None
+        self.update()
+        if error or stopped or not result or target is None:
+            if error:
+                self.box.say("LOVI AI: " + error)
+            return
+        cursor, mode = target
+        cursor.beginEditBlock()
+        if mode in ("more",):
+            end = QTextCursor(self.doc)
+            end.setPosition(cursor.selectionEnd())
+            end.insertBlock()
+            end.insertText(result)
+        elif mode in ("sum", "title") and cursor.selectionStart() == 0 and cursor.selectionEnd() >= self.doc.characterCount() - 1:
+            end = QTextCursor(self.doc)
+            end.movePosition(QTextCursor.End)
+            end.insertBlock()
+            end.insertText(("Кратко\n" if mode == "sum" else "") + result)
+        else:
+            fmt = cursor.charFormat()
+            cursor.insertText(result, fmt)
+        cursor.endEditBlock()
+        self.box.say("LOVI AI: готово · Ctrl+Z — вернуть как было")
+        self.focus_sheet()
 
     # --- то, что ждёт витрина ---
     def loaded(self):
@@ -438,7 +564,6 @@ class WordPage(FullPage):
             return
         w, h = self.width(), self.height()
         place_header(self, TOP, SIDE)
-        self.tabs.move((w - self.tabs.width()) // 2, TOP)
         self.save_btn.setFixedHeight(40)
         self.save_btn.setIcon(QIcon(glyphs.pixmap("save", "#FFFFFF", 18)))
         self.save_btn.setIconSize(QSize(18, 18))
@@ -448,13 +573,19 @@ class WordPage(FullPage):
         right = w - SIDE - self.save_btn.width()
         self.save_btn.move(right, TOP)
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
-        self.ribbon.setGeometry(SIDE, TOP + 52, w - 2 * SIDE, self.ribbon.height())
-        y = self.ribbon.geometry().bottom() + 8
+        self.tabs.move((w - self.tabs.width()) // 2, TOP + 50)
+        self.ribbon.setVisible(not self.focus_mode)
+        self.ribbon.setGeometry(SIDE, TOP + 96, w - 2 * SIDE, self.ribbon.height())
+        y = (self.ribbon.geometry().bottom() + 8) if not self.focus_mode else TOP + 96
         if self.find.isVisible():
             wide = min(760, w - 2 * SIDE)
             self.find.setGeometry((w - wide) // 2, y, wide, 44)
             y += 52
-        self.desk.setGeometry(SIDE, y, w - 2 * SIDE, h - y - 56)
+        left = SIDE
+        if self.outline.isVisible():
+            self.outline.setGeometry(SIDE, y, wordkit.Outline.WIDTH, h - y - 56)
+            left = SIDE + wordkit.Outline.WIDTH + 4
+        self.desk.setGeometry(left, y, w - left - SIDE, h - y - 56)
         bottom = h - 44
         x = SIDE
         for pill in (self.pages_pill, self.words_pill, self.state_pill):
@@ -466,15 +597,20 @@ class WordPage(FullPage):
         super().resizeEvent(event)
         self.arrange()
         if not getattr(self, "zoom_set", False) and self.desk.width() > 100:
-            self.set_zoom(min(1.0, (self.desk.width() - 60) / PAGE_W))
+            self.set_zoom(min(1.0, (self.desk.width() - 60) / self.page_w()))
+            self.zoom_set = False
+
+    def fit_width(self):
+        if self.desk.width() > 100:
+            self.set_zoom(min(1.25, (self.desk.width() - 60) / self.page_w()))
 
     def paintEvent(self, _):
         p = painter(self)
-        room = self.tabs.x() - (SIDE + 52) - 16
+        room = self.cap.x() - (SIDE + 52) - 24
         header(p, self.title, self.status(), TOP, SIDE, room)
         area = QRectF(self.desk.geometry())
         p.setPen(Qt.NoPen)
-        p.setBrush(blend(T["bg"], cool().name(), .55))
+        p.setBrush(self.desk_colour())
         p.drawRoundedRect(area, 20, 20)
 
     # --- лента ---
@@ -511,6 +647,48 @@ class WordPage(FullPage):
                     ("Текст", [("col", [("small", "omega", "Символ", "symbol", "", True),
                                         ("small", "dt", "Дата", "date", "", False)])])]
         icon = lambda g, tip, a, keys="", bar=None: ("icon", g, tip, a, keys, bar)
+        if tab == "layout":
+            return [("Страница", [("big", "margin", "Поля", "margins", "", True),
+                                  ("big", "orient", "Ориентация", "orient", "", True),
+                                  ("big", "paper", "Размер", "papersize", "", True)]),
+                    ("Колонтитулы", [("big", "head", "Верхний", "header", "", False),
+                                     ("big", "foot", "Нижний", "footer", "", False),
+                                     ("big", "num", "Номера", "pagenums", "", False)]),
+                    ("Абзац", [("col", [("small", "spc", "Интервал", "spacing", "", True),
+                                        ("small", "rows", "До и после", "paraspace", "", True)])]),
+                    ("Разрывы", [("big", "pb", "Разрыв", "pagebreak", "Ctrl+Enter", False)])]
+        if tab == "view":
+            return [("Показ", [("big", "nav", "Навигация", "nav", "", False),
+                               ("big", "focus", "Фокус", "focus", "F11", False)]),
+                    ("Масштаб", [("big", "zoom", "100 %", "z100", "", False),
+                                 ("big", "aj", "По ширине", "zfit", "", False),
+                                 ("col", [("small", "up", "Крупнее", "zin", "Ctrl+=", False),
+                                          ("small", "dn", "Мельче", "zout", "Ctrl+-", False)])]),
+                    ("Документ", [("big", "count", "Статистика", "stats", "", False)])]
+        if tab == "ai":
+            return [("Текст", [("big", "spark", "Улучшить", "ai-better", "", False),
+                               ("big", "clear", "Ошибки", "ai-fix", "", False),
+                               ("col", [("small", "out", "Короче", "ai-short", "", False),
+                                        ("small", "ind", "Подробнее", "ai-long", "", False)])]),
+                    ("Тон", [("col", [("small", "tpl", "Деловой", "ai-formal", "", False),
+                                      ("small", "quote", "Проще", "ai-simple", "", False)])]),
+                    ("Перевод", [("big", "lang", "Перевести", "translate", "", True)]),
+                    ("Документ", [("big", "rows", "Выжимка", "ai-sum", "", False),
+                                  ("big", "plus", "Продолжить", "ai-more", "", False),
+                                  ("big", "head", "Заголовок", "ai-title", "", False)])]
+        if tab == "table":
+            return [("Строки", [("col", [("small", "rowup", "Выше", "row-up", "", False),
+                                         ("small", "rowdn", "Ниже", "row-down", "", False)])]),
+                    ("Столбцы", [("col", [("small", "colle", "Слева", "col-left", "", False),
+                                          ("small", "colri", "Справа", "col-right", "", False)])]),
+                    ("Ячейки", [("col", [("small", "merge", "Объединить", "merge", "", False),
+                                         ("small", "split", "Разделить", "split", "", False)]),
+                                ("big", "fillc", "Заливка", "cell-fill", "", True)]),
+                    ("Вид", [("col", [("small", "aj", "По ширине", "fit", "", False),
+                                      ("small", "border", "Рамка", "borderless", "", False)])]),
+                    ("Удалить", [("col", [("small", "trash", "Строку", "row-del", "", False),
+                                          ("small", "trash", "Столбец", "col-del", "", False)]),
+                                 ("big", "trash", "Таблицу", "tbl-del", "", False)])]
         return [("Буфер", [("big", "paste", "Вставить", "paste", "Ctrl+V", True),
                            ("col", [icon("cut", "Вырезать", "cut", "Ctrl+X"), icon("copy", "Копировать", "copy", "Ctrl+C")]),
                            ("col", [icon("brush", "Формат по образцу", "painter"), icon("undo", "Отменить", "undo", "Ctrl+Z")])]),
@@ -581,7 +759,9 @@ class WordPage(FullPage):
             "left": align in (int(Qt.AlignLeft), 0), "center": align == int(Qt.AlignHCenter),
             "right": align == int(Qt.AlignRight), "justify": align == int(Qt.AlignJustify),
             "bullets": style == QTextListFormat.ListDisc, "numbers": style == QTextListFormat.ListDecimal,
-            "painter": self.painter_fmt is not None, "find": self.find.isVisible()})
+            "painter": self.painter_fmt is not None, "find": self.find.isVisible(),
+            "nav": self.outline.isVisible(), "focus": self.focus_mode,
+            "pagenums": self.setup.get("numbers", True)})
 
     def sync(self):
         if not self.isVisible():
@@ -591,7 +771,23 @@ class WordPage(FullPage):
         words = len(text.split())
         cursor = self.sheet.textCursor()
         rect = self.doc.documentLayout().blockBoundingRect(cursor.block())
-        here = min(self.paper.pages(), int(rect.top() // (PAGE_H - 2 * MARGIN)) + 1)
+        here = min(self.paper.pages(), int(rect.top() // self.page_h()) + 1)
+        in_table = cursor.currentTable() is not None
+        want = TABS + ((TABLE_TAB,) if in_table else ())
+        if want != self.tab_list:
+            self.tab_list = want
+            if in_table and self.tab_key != "table":
+                self.tab_key = "table"     # как в Office: вкладка таблицы сразу под рукой
+                self.build_ribbon()
+            elif not in_table and self.tab_key == "table":
+                self.tab_key = "home"
+                self.build_ribbon()
+            self.make_tabs()
+        if not cursor.hasSelection() and self.mini.isVisible():
+            self.mini.hide()
+        self.ticks += 1
+        if self.outline.isVisible() and self.ticks % 5 == 0:
+            self.outline.collect()
         self.pages_pill.say(f"Страница <b style='color:{T['fg']}'>{here}</b> из <b style='color:{T['fg']}'>{self.paper.pages()}</b>")
         self.words_pill.say(f"Слов <b style='color:{T['fg']}'>{words}</b> · знаков <b style='color:{T['fg']}'>{len(text)}</b>")
         self.state_pill.glyph = "save" if not self.dirty else "dt"
@@ -604,7 +800,10 @@ class WordPage(FullPage):
                 "Ctrl+R": "right", "Ctrl+J": "justify", "Ctrl+S": "save", "Ctrl+O": "open", "Ctrl+N": "new",
                 "Ctrl+P": "print", "Ctrl+F": "find", "Ctrl+H": "replace", "Ctrl+K": "link",
                 "Ctrl+Return": "pagebreak", "Ctrl+Y": "redo", "Ctrl+Shift+Z": "redo", "Ctrl+=": "sub",
-                "Ctrl++": "sup", "Ctrl+Shift+L": "bullets", "Escape": "escape"}
+                "Ctrl+Shift++": "sup", "Ctrl+Shift+L": "bullets", "Escape": "escape",
+                "Ctrl+1": "h1", "Ctrl+2": "h2", "Ctrl+3": "h3", "Ctrl+0": "p", "Ctrl+Shift+V": "paste-text",
+                "Ctrl+]": "bigger", "Ctrl+[": "smaller", "Ctrl+Shift+>": "bigger", "Ctrl+Shift+<": "smaller",
+                "F11": "focus", "Ctrl+-": "zout", "Ctrl+Alt+=": "zin"}
         for combo, action in keys.items():
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
@@ -686,7 +885,20 @@ class WordPage(FullPage):
             "as-txt": lambda: self.save_as("txt"), "as-md": lambda: self.save_as("md"),
             "cover": self.cover, "pagebreak": self.page_break, "image": self.image, "qr": self.qr,
             "link": self.link, "rule": self.rule, "date": self.date,
+            "header": lambda: self.ask_margin_text("header"), "footer": lambda: self.ask_margin_text("footer"),
+            "pagenums": lambda: self.set_setup(numbers=not self.setup.get("numbers", True)),
+            "nav": self.toggle_nav, "focus": self.toggle_focus, "z100": lambda: self.set_zoom(1.0),
+            "zfit": self.fit_width, "zin": lambda: self.set_zoom(self.zoom * 1.15),
+            "zout": lambda: self.set_zoom(self.zoom / 1.15), "stats": self.stats,
+            "h1": lambda: self.apply_style("h1"), "h2": lambda: self.apply_style("h2"),
+            "h3": lambda: self.apply_style("h3"), "p": lambda: self.apply_style("p"),
+            "paste-text": lambda: self.paste("text"), "bigger": lambda: self.step_size(1),
+            "smaller": lambda: self.step_size(-1),
         }
+        if action.startswith("ai-"):
+            return self.ai(action[3:])
+        if action in [k for k, _, _ in wordkit.TABLE_ACTIONS if k] + ["fit", "borderless"]:
+            return wordkit.table_action(self, action)
         if action in simple:
             return simple[action]()
         if anchor is None:
@@ -705,9 +917,72 @@ class WordPage(FullPage):
             return ribbon.table_menu(anchor, self.table)
         if action == "symbol":
             return ribbon.chars_menu(anchor, SYMBOLS, self.insert_text)
+        if action == "translate":
+            return ribbon.glass_menu(anchor, [("lang", "На английский", "en"), ("lang", "На казахский", "kk"),
+                                              ("lang", "На русский", "ru")], self.ai)
+        if action == "margins":
+            return ribbon.glass_menu(anchor, [("margin", text, key) for key, (text, _) in wordkit.MARGINS.items()],
+                                     lambda key: self.set_setup(margin=key))
+        if action == "orient":
+            return ribbon.glass_menu(anchor, [("page", "Книжная", True), ("orient", "Альбомная", False)],
+                                     lambda value: self.set_setup(portrait=value))
+        if action == "papersize":
+            return ribbon.glass_menu(anchor, [("paper", f"{key} · {w}×{h} мм", key)
+                                              for key, (w, h) in wordkit.SIZES.items()],
+                                     lambda key: self.set_setup(size=key))
+        if action == "paraspace":
+            return ribbon.glass_menu(anchor, [(None, "Без отступов", 0), (None, "Небольшие · 6 пт", 6),
+                                              (None, "Обычные · 12 пт", 12), (None, "Крупные · 18 пт", 18)],
+                                     self.para_space)
+        if action == "cell-fill":
+            return ribbon.palette_menu(anchor, "Заливка ячеек", lambda colour: wordkit.shade_cells(self, colour),
+                                       ("Без заливки", ""))
         if action == "templates":
             return ribbon.glass_menu(anchor, [("tpl", name, name) for name in TEMPLATES] + [None, ("plus", "Пустой документ", "")],
                                      self.template)
+
+    def ask_margin_text(self, which):
+        title = "Верхний колонтитул" if which == "header" else "Нижний колонтитул"
+        text, ok = QInputDialog.getText(self.window(), title,
+                                        "Текст на каждой странице ({n} — номер страницы, {N} — всего страниц):",
+                                        text=self.setup.get(which, ""))
+        if ok:
+            self.set_setup(**{which: text.strip()})
+
+    def toggle_nav(self):
+        self.outline.setVisible(not self.outline.isVisible())
+        self.outline.collect()
+        self.arrange()
+        self.mark()
+
+    def toggle_focus(self):
+        self.focus_mode = not self.focus_mode
+        self.arrange()
+        self.mark()
+        if self.focus_mode:
+            self.box.say("Режим фокуса: лента спрятана · F11 — вернуть")
+
+    def stats(self):
+        text = self.doc.toPlainText()
+        words = len(text.split())
+        paragraphs = sum(1 for line in text.split("\n") if line.strip())
+        minutes = max(1, round(words / 180))
+        QMessageBox.information(self.window(), "Статистика",
+                                f"Страниц: {self.paper.pages()}\nСлов: {words}\nЗнаков: {len(text)}\n"
+                                f"Знаков без пробелов: {len(text.replace(' ', '').replace(chr(10), ''))}\n"
+                                f"Абзацев: {paragraphs}\nЧтение вслух: ≈ {minutes} мин")
+
+    def para_space(self, points):
+        px = points * 96 / 72
+        self.block(lambda f: (f.setTopMargin(px * .5), f.setBottomMargin(px)))
+
+    def step_size(self, direction):
+        now = float(self.font_size().replace(",", "."))
+        sizes = [float(x) for x in SIZES]
+        bigger = [x for x in sizes if x > now]
+        smaller = [x for x in sizes if x < now]
+        target = (bigger[0] if bigger else now + 4) if direction > 0 else (smaller[-1] if smaller else max(6, now - 1))
+        self.set_points(f"{target:g}")
 
     def pick(self, key, anchor):
         if key == "font":
@@ -830,9 +1105,15 @@ class WordPage(FullPage):
             fmt.setForeground(QColor("#5E5850" if key == "quote" else INK))
             fmt.setFontFamilies(["Courier New" if key == "code" else self.doc.defaultFont().family()])
             whole.mergeCharFormat(fmt)
+            walk.mergeBlockCharFormat(fmt)     # и для того, что будут печатать в этой строке
+            last = fmt
             if walk.block().position() + walk.block().length() > end or not walk.movePosition(QTextCursor.NextBlock):
                 break
         cursor.endEditBlock()
+        if not cursor.hasSelection():
+            here = self.sheet.textCursor()
+            here.mergeCharFormat(last)
+            self.sheet.setTextCursor(here)
         self.focus_sheet()
 
     # --- буфер ---
@@ -884,6 +1165,24 @@ class WordPage(FullPage):
             self.sheet.textCursor().setCharFormat(self.painter_fmt)
             self.painter_fmt = None
             self.mark()
+            return
+        cursor = self.sheet.textCursor()
+        if cursor.hasSelection() and cursor.selectedText().strip():
+            start = QTextCursor(cursor)
+            start.setPosition(cursor.selectionStart())
+            line = self.doc.documentLayout().blockBoundingRect(start.block())
+            layout = start.block().layout()
+            spot = layout.lineForTextPosition(start.positionInBlock()) if layout else None
+            y = line.top() + (spot.y() if spot is not None and spot.isValid() else 0)
+            x = line.left() + (spot.cursorToX(start.positionInBlock())[0] if spot is not None and spot.isValid() else 0)
+            view = self.desk.mapFromScene(self.paper.mapToScene(QPointF(x, y)))
+            point = self.desk.mapTo(self, view)
+            self.mini.lit = {"bold": cursor.charFormat().fontWeight() >= QFont.Bold,
+                             "italic": cursor.charFormat().fontItalic(),
+                             "underline": cursor.charFormat().fontUnderline()}
+            self.mini.show_at(QPointF(point.x() + 40, point.y()))
+        else:
+            self.mini.hide()
 
     def escape(self):
         if self.find.isVisible():
@@ -922,7 +1221,7 @@ class WordPage(FullPage):
         self.doc.addResource(QTextDocument.ImageResource, QUrl(name), image)
         fmt = QTextImageFormat()
         fmt.setName(name)
-        room = PAGE_W - 2 * MARGIN
+        room = self.text_room()
         shown = min(wide or image.width(), room)
         fmt.setWidth(shown)
         fmt.setHeight(image.height() * shown / max(1, image.width()))
@@ -1120,6 +1419,8 @@ class WordPage(FullPage):
     # --- масштаб и раскладка листа ---
     def set_zoom(self, value):
         self.zoom_set = True
+        if hasattr(self, "mini"):
+            self.mini.hide()
         self.zoom = max(ZoomGlass.LOW, min(ZoomGlass.HIGH, value))
         self.desk.resetTransform()
         self.desk.scale(self.zoom, self.zoom)
@@ -1127,7 +1428,10 @@ class WordPage(FullPage):
 
     def relayout(self):
         self.paper.relayout()
-        self.desk.scene().setSceneRect(QRectF(-40, -28, PAGE_W + 80, self.paper.high + 72))
+        self.desk.scene().setSceneRect(QRectF(-40, -28, self.page_w() + 80, self.paper.high + 72))
+        if hasattr(self, "seams"):
+            self.seams.prepareGeometryChange()
+            self.seams.update()
 
     def changed(self):
         self.relayout()
@@ -1154,6 +1458,9 @@ class WordPage(FullPage):
         self.loading = True
         self.doc.clear()
         self.doc.setDefaultFont(docxio.new_document().defaultFont())
+        self.setup = wordkit.default_setup()
+        wordkit.apply_setup(self.doc, self.setup)
+        self.fit_sheet()
         if html:
             self.doc.setHtml(html)
         self.doc.clearUndoRedoStacks()
@@ -1185,6 +1492,9 @@ class WordPage(FullPage):
             self.loading = False
             return self.box.say(f"Не получилось открыть: {problem}"[:160])
         self.doc.setDefaultFont(docxio.new_document().defaultFont())
+        self.setup = wordkit.read_setup(path) if path.lower().endswith(".docx") else wordkit.default_setup()
+        wordkit.apply_setup(self.doc, self.setup)
+        self.fit_sheet()
         self.doc.clearUndoRedoStacks()
         self.loading = False
         self.path, self.dirty, self.note = path, False, note
@@ -1203,7 +1513,12 @@ class WordPage(FullPage):
                 os.makedirs(folder, exist_ok=True)
                 shutil.copy2(path, os.path.join(folder, time.strftime("%Y%m%d-%H%M%S-") + os.path.basename(path)))
                 self.backed.add(path)
-            docxio.save(path, self.doc)
+            if path.lower().endswith(".pdf"):
+                wordkit.save_pdf(path, self.doc, self.setup)
+            else:
+                docxio.save(path, self.doc)
+                if path.lower().endswith(".docx"):
+                    wordkit.write_setup(path, self.setup)
             return True
         except Exception as problem:
             self.box.say(f"Не получилось сохранить: {problem}"[:160])
@@ -1246,7 +1561,7 @@ class WordPage(FullPage):
         dialog = QPrintDialog(printer, self.window())
         dialog.setWindowTitle("Печать")
         if dialog.exec():
-            docxio.print_document(self.doc, printer)
+            wordkit.print_pages(self.doc, self.setup, printer)
 
     def to_drop(self):
         path = self.path

@@ -69,7 +69,7 @@ def window(box, size):
     """Квадрат вокруг пятна с запасом на окружение, насколько позволяет картинка."""
     wide, high = size
     side = max(box[2] - box[0], box[3] - box[1])
-    side = int(max(side * 2.2, side + 128, SIDE * .75))
+    side = int(max(side * 2.5, side + 160, SIDE))   # больше окружения — заплатка точнее по фону
     w, h = min(side, wide), min(side, high)
     left = max(0, min(wide - w, (box[0] + box[2] - w) // 2))
     top = max(0, min(high - h, (box[1] + box[3] - h) // 2))

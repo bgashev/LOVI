@@ -66,7 +66,7 @@ class WordTest(unittest.TestCase):
         self.page.sheet.setTextCursor(cursor)
 
     def test_ribbon_tabs_build(self):
-        for key in ("file", "home", "ins"):
+        for key in ("file", "home", "ins", "layout", "view", "ai", "table"):
             self.page.pick_tab(key)
             spin(.05)
             self.assertTrue(self.page.ribbon.buttons, key)
@@ -79,7 +79,7 @@ class WordTest(unittest.TestCase):
         wide = self.page.least[0]
         self.box.resize(wide, 720)
         self.page.setGeometry(0, 0, wide, 720)
-        for key in ("file", "home", "ins"):
+        for key in ("file", "home", "ins", "layout", "view", "ai", "table"):
             self.page.pick_tab(key)
             spin(.05)
             self.assertLessEqual(self.page.ribbon.sizeHint().width(), self.page.ribbon.width(), key)
