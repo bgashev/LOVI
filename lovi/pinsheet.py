@@ -15,8 +15,8 @@ GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
     ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "screentext")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
-    ("Аудио", ("audiolab", "audio", "analysis", "voice", "dictate", "metro", "tuner", "notes")),
-    ("Документы", ("viewpdf", "wordcraft", "gridcraft", "viewcdr")),
+    ("Аудио", ("audiolab", "audio", "analysis", "voice", "metro", "tuner", "notes")),
+    ("Документы", ("viewpdf", "wordcraft", "gridcraft", "viewcdr", "dictate")),
     ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
 )
 WIDE, HIGH = 660, 336

@@ -358,7 +358,11 @@ def doc_convert(files, args, say, cancelled, ctx):
             from ..office import gridio
             say(number / len(files), "Перевожу таблицу")
             out = docs._free(str(ctx["folder"]), toolwork._stem(path), target)
-            gridio.save(out, gridio.load(path))
+            try:
+                book = gridio.load(path)
+            except Exception:
+                raise toolwork.Failed(f"{os.path.basename(path)} не открылась: файл повреждён или это не таблица") from None
+            gridio.save(out, book)
             made.append(out)
             continue
         if ext not in DOC_SOURCES or target not in DOC_TARGETS or ext == "." + target:
