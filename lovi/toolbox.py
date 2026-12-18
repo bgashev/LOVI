@@ -71,12 +71,12 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "В разработке", "tool.view_pdf"),
          ("wordcraft", "LOVI Word", "DOCX, PDF, шаблоны", "tool.wordcraft"),
-         ("gridcraft", "LOVI Grid", "В разработке", "tool.gridcraft"),
+         ("gridcraft", "LOVI Grid", "XLSX, CSV, формулы", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
-SOON = ("editor", "viewpdf", "gridcraft", "notes")  # капсула «В разработке»; у notes страницы нет
+SOON = ("editor", "viewpdf", "notes")  # капсула «В разработке»; у notes страницы нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -139,6 +139,8 @@ def suits(key, path):
         return ext in PHOTO or ext == ".gif"
     if key == "wordcraft":
         return ext in (".docx", ".txt", ".md", ".markdown", ".html", ".htm")
+    if key == "gridcraft":
+        return ext in (".xlsx", ".xlsm", ".csv", ".tsv")
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
@@ -3306,7 +3308,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "viewpdf": ("soon", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
-        "gridcraft": ("soon", "GridPage"),
+        "gridcraft": ("office.grid", "GridPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине

@@ -85,7 +85,7 @@ PATHS = {
     "freeze": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18" stroke-width="2.6"/>',
     "wrap": '<path d="M4 6h16M4 12h13a3 3 0 010 6h-4M4 18h5M14 16l-2 2 2 2"/>',
     "pct": '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
-    "money": '<path d="M7 5h7a4 4 0 010 8H7zM7 13h8M7 17h8M7 5v15"/>',
+    "money": '<path d="M6 5h12M6 9.5h12M12 9.5V20"/>',
     "dec": '<path d="M4 17h.01M8 9a3 3 0 016 0v6a3 3 0 01-6 0zM17 9v9"/>',
     "border": '<rect x="4" y="4" width="16" height="16" rx="1" stroke-width="2.4"/><path d="M12 4v16M4 12h16" opacity=".45"/>',
     "sheet": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/>',
