@@ -371,18 +371,24 @@ DOC_SOURCES, DOC_TARGETS = (".md", ".txt"), ("docx", "pdf", "txt")
 
 
 def doc_convert(files, args, say, cancelled, ctx):
-    """Текст .md и .txt в DOCX, PDF или TXT собирает сама студия. Остальные документы и таблицы
-    переводят LOVI Word и LOVI Grid, а они пока в разработке: честно говорим об этом."""
-    from . import docs
+    """Документы переводит движок LOVI Word: DOCX, Markdown, TXT и HTML в DOCX, PDF, TXT или Markdown.
+    Таблицы переведёт LOVI Grid, он пока в разработке: честно говорим об этом."""
+    from . import docs, officeskills
     target = str(args.get("format") or "pdf").lower().lstrip(".")
+    target = "md" if target == "markdown" else target
     made = []
     for number, path in enumerate(files):
         if cancelled():
             break
         ext = os.path.splitext(path)[1].lower()
+        if ext in officeskills.WORD_SOURCES and target in officeskills.WORD_TARGETS and ext != "." + target \
+                and (ext not in DOC_SOURCES or target == "md"):
+            say(number / len(files), "Перевожу документ")
+            made.append(officeskills.word_convert(path, target, str(ctx["folder"])))
+            continue
         if ext not in DOC_SOURCES or target not in DOC_TARGETS or ext == "." + target:
             raise toolwork.Failed(f"{os.path.basename(path)} в {target.upper()} перевести пока нечем: "
-                                  "LOVI Word и LOVI Grid ещё в разработке")
+                                  "таблицы переведёт LOVI Grid, он ещё в разработке")
         say(number / len(files), "Собираю документ")
         with open(path, encoding="utf-8-sig", errors="replace") as source:
             text = source.read()

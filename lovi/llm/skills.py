@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 
-from . import actions, qrwords
+from . import actions, officeskills, qrwords
 from .. import compress as press
 from .. import convert, pdfmaker, toolwork
 
@@ -937,10 +937,21 @@ SKILLS = {skill.key: skill for skill in (
     Skill("doc_convert", "Перевожу документ",
           (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex",
            ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".xlsb"), actions.doc_convert,
-          "Собрать из текста .md или .txt документ DOCX, PDF или TXT. Другие документы и таблицы "
-          "переводит LOVI Grid, он пока в разработке: шаг честно скажет, что нечем; DOCX открывается в LOVI Word",
+          "Перевести документ: DOCX, MD, TXT, HTML в DOCX, PDF, TXT или MD (движок LOVI Word, оформление "
+          "сохраняется). Таблицы XLSX и CSV переведёт LOVI Grid, он пока в разработке: шаг честно скажет",
           {"format": _text("во что", "pdf", "docx", "odt", "rtf", "md", "html", "txt", "xlsx", "csv",
                            "tsv", "json")}),
+    Skill("edit_document", "Правлю документ", (".docx", ".txt", ".md"), officeskills.edit_document,
+          "Исправить в документе ошибки, слова или числа. Сначала прочитай текст документа, потом передай "
+          "правки строками «было => стало», дословно как в документе. Оригинал не меняется, рядом копия",
+          {"changes": _text("правки: по строке «было => стало»")}),
+    Skill("pdf_password", "Ставлю пароль", PDF, officeskills.pdf_password,
+          "Поставить пароль на PDF (action=set) или снять его (action=remove, нужен старый пароль)",
+          {"action": _text("что сделать", "set", "remove"), "password": _text("пароль")}),
+    Skill("pdf_ocr", "Распознаю скан", PDF + PHOTO, officeskills.pdf_ocr,
+          "Распознать текст со скана PDF или фото документа и сложить в DOCX, TXT или PDF "
+          "(русский, казахский, английский)",
+          {"format": _text("во что", "docx", "txt", "pdf", "md")}),
     Skill("cdr_export", "Достаю вектор из макета", (".cdr",), actions.cdr_export,
           "Выгрузить вектор (PDF) из макета CorelDRAW через сам CorelDRAW"),
     Skill("app_settings", "Меняю настройки", ANY, None,
@@ -1623,6 +1634,11 @@ RULES = (
     ("convert", r"(конверт|переделай|переведи(?:\s+\w+){0,2}\s+в\b|сделай из|сохрани как|преобразуй|формат)", _convert_args),
     ("to_phone", r"((отправ|скинь|перекинь|передай|кинь)\w*[^.]{0,20}на телефон|на телефон\w* (отправ|скинь|перекинь)\w*)",
      lambda t: {}),
+    ("pdf_password", r"((постав|сними|убери|сбрось|защити)\w*[^.]{0,25}парол|парол\w*[^.]{0,15}(на|с) (pdf|пдф))",
+     lambda t: {"action": "remove" if re.search(r"(сними|убери|сбрось)", t) else "set",
+                **({"password": m[1]} if (m := re.search(r"парол\w*\s+[«\"]?([^\s«»\"]+)", t)) else {})}),
+    ("pdf_ocr", r"(распознай|оцифруй|вытащи текст из скан|скан\w* в (текст|word|ворд|docx))",
+     lambda t: {"format": "txt" if "txt" in t else "pdf" if re.search(r"в (pdf|пдф)", t) else "docx"}),
 )
 DOC_WORDS = (("pdf", r"пдф|pdf"), ("docx", r"docx|ворд|word"), ("xlsx", r"xlsx|эксел|excel"),
              ("csv", r"csv"), ("tsv", r"tsv"), ("json", r"json"), ("html", r"html"),

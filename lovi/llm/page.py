@@ -894,6 +894,7 @@ class LlmPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
+        plaque.OPEN_WORD = self.open_in_word   # кнопка «Править в LOVI Word» у готовых документов
         self.back_btn.setAccessibleName("Назад на главный экран")
         self.nav_btn.hide()
         self.consent.hide()
@@ -3983,6 +3984,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     page.open_brush()
                 else:
                     page.want_brush = True     # откроется, как только фон будет снят
+
+    def open_in_word(self, path):
+        """Готовый документ из разговора — в LOVI Word."""
+        host = self.box.host
+        host.open_target("wordcraft")
+        page = getattr(host.tools, "page", None)
+        if page is not None and getattr(page, "key", "") == "wordcraft":
+            page.add([path])
 
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «LOVI Плеер» с того же места."""

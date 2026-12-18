@@ -17,6 +17,9 @@ from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
 
+WORD_KINDS = (".docx", ".md", ".txt")
+OPEN_WORD = None   # page.py подставляет: открыть документ в LOVI Word
+
 class Field(QWidget):
     """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
 
@@ -103,6 +106,8 @@ class Files:
             row.addWidget(lens.Round("play", miniplayer.verb(path), lambda: self.watch(path), 30, "glass")
                           if self.icons else
                           lens.Capsule(miniplayer.verb(path), lambda: self.watch(path), "ink", "play"))
+        if there and path.lower().endswith(WORD_KINDS) and OPEN_WORD:   # документ — сразу в редактор
+            row.addWidget(lens.Round("pencil", "Править в LOVI Word", lambda: OPEN_WORD(path), 30, "glass"))
         if there:
             if self.icons:
                 row.addWidget(lens.Round("open", "Открыть", lambda: self.reveal(path), 30, "glass"))
