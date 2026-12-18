@@ -58,11 +58,12 @@ MEMOS = (
      "PDF: склеить (pdf_join), достать листы (pdf_split, например 1-3, 5), удалить или переставить "
      "(pdf_pages: delete, order, reverse), повернуть 90/180/270 (pdf_rotate), надпись или картинка-подпись (pdf_stamp), прочитать вслух в MP3 (read_aloud). Сам LOVI PDF (окно-редактор) пока в разработке."),
     ("soon", r"lovi (cut|pdf|word|grid)|ворд|\bword\b|docx|эксел|excel|xlsx|таблиц|видеоредактор",
-     "LOVI Cut, LOVI PDF, LOVI Word и LOVI Grid сейчас в разработке: окна этих программ открыть нельзя, "
-     "скажи об этом честно. Что есть уже сейчас: речь из видео или звука в DOCX, PDF или TXT (transcribe, "
-     "документ собирает сама студия), текст .md или .txt в DOCX или PDF (doc_convert), действия над PDF "
-     "из чата (pdf_join, pdf_split, pdf_pages, pdf_rotate, pdf_stamp), монтаж из чата (video_edit). "
-     "Таблицы XLSX и перевод DOCX в другие форматы появятся вместе с LOVI Word и LOVI Grid."),
+     "LOVI Word готов: свой редактор документов (open_tool tool=wordcraft) — DOCX, TXT, Markdown, шаблоны "
+     "договора, счёта, акта и письма, сохранить как PDF. LOVI Cut, LOVI PDF и LOVI Grid сейчас в разработке: окна "
+     "этих программ открыть нельзя, скажи об этом честно. Что есть уже сейчас: речь из видео или звука в DOCX, "
+     "PDF или TXT (transcribe), текст .md или .txt в DOCX или PDF (doc_convert), действия над PDF из чата "
+     "(pdf_join, pdf_split, pdf_pages, pdf_rotate, pdf_stamp), монтаж из чата (video_edit). Таблицы XLSX "
+     "появятся вместе с LOVI Grid."),
     ("archive", r"архив|zip|7z|rar|распакова|запакова|упакова|пароль|торрент",
      "LOVI Архив: упаковать (zip, 7z, можно с паролем: pack), распаковать ZIP, 7z, RAR, TAR, GZ (unpack). "
      "LOVI Торрент: загрузки, руками."),

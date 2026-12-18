@@ -285,6 +285,7 @@ class Plaque(Files, kit.Card):
         self.began = time.monotonic()
         self.share, self.caption = 0.0, ""
         old = self.tile
+        old.hide()                 # старая плитка не успевает нарисоваться до удаления
         self.tile = Mark()
         self.head.replaceWidget(old, self.tile)
         old.deleteLater()
