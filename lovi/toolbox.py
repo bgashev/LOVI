@@ -69,14 +69,14 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "В разработке", "tool.view_pdf"),
+         ("viewpdf", "LOVI PDF", "Листы, подпись, пометки", "tool.view_pdf"),
          ("wordcraft", "LOVI Word", "DOCX, PDF, шаблоны", "tool.wordcraft"),
          ("gridcraft", "LOVI Grid", "XLSX, CSV, формулы", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
-SOON = ("editor", "viewpdf", "notes")  # капсула «В разработке»; у notes страницы нет
+SOON = ("editor", "notes")  # капсула «В разработке»; у notes страницы нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -3307,7 +3307,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
-        "viewpdf": ("soon", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
+        "viewpdf": ("office.pdfpage", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
         "gridcraft": ("office.grid", "GridPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
@@ -3606,7 +3606,7 @@ class Toolbox(QWidget):
             key = "viewpdf"
         if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: ничего не открываем
             return
-        if key in VIEWERS:  # просмотрщики — отдельные окна
+        if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; LOVI PDF живёт внутри
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)

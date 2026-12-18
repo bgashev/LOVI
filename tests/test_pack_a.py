@@ -55,7 +55,7 @@ class SoonCards(unittest.TestCase):
     def test_soon_card_does_not_click(self):
         from lovi.home import Row
         from lovi.toolbox import SOON
-        self.assertEqual(set(SOON), {"editor", "viewpdf", "gridcraft", "notes"})   # LOVI Word готов
+        self.assertEqual(set(SOON), {"editor", "notes"})   # LOVI Word, Grid и PDF готовы
         holder = QWidget()
         pressed = []
         for soon in (True, False):
