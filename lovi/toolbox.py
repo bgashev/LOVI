@@ -40,7 +40,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 # ключ, название, подсказка, событие статистики
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
-         ("photo", "Фоторедактор", "Кадр, цвет, зерно", "tool.photo"),
+         ("photo", "Редактор фото", "Кадр, цвет, зерно", "tool.photo"),
          ("editor", "LOVI Cut", "В разработке", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
@@ -59,7 +59,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
          ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
-         ("viewphoto", "LOVI Фото", "Увеличить, убрать фон", "tool.view_photo"),
+         ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "В разработке", "tool.view_pdf"),
          ("wordcraft", "LOVI Word", "В разработке", "tool.wordcraft"),
@@ -67,7 +67,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
-INSIDE_PHOTO = ("cutout", "upscale")  # теперь режимы «LOVI Фото», отдельных карточек нет
+INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
 SOON = ("editor", "viewpdf", "wordcraft", "gridcraft", "notes")  # капсула «В разработке»; у notes страницы нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
@@ -93,7 +93,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "record": "скринкаст запись видео микрофон", "upscale": "апскейл качество резкость увеличить",
          "vector": "трассировка svg вектор логотип corel", "split": "pdf листы разрезать",
          "join": "pdf склеить объединить", "order": "pdf повернуть переставить",
-         "viewphoto": "просмотрщик изображений фото картинки открыть heic gif увеличить апскейл качество резкость удалить фон вырезать прозрачный png",
+         "viewphoto": "lovi photo фото фоторедактор редактор просмотрщик изображений картинки открыть heic gif увеличить апскейл качество резкость удалить фон вырезать прозрачный png кадр обрезать цвет яркость зерно фильтры стереть объект ластик убрать лишнее",
          "viewplayer": "медиаплеер видео музыка аудио смотреть слушать",
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
@@ -110,7 +110,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
-    ("photo", "Фото", "", "", ("photo", "vector", "screentext", "viewphoto", "viewcdr", "convert", "compress")),
+    ("photo", "Фото", "", "", ("viewphoto", "vector", "screentext", "viewcdr", "convert", "compress")),
     ("other", "Прочее", "", "", ("viewpdf", "wordcraft", "gridcraft", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
@@ -1157,7 +1157,7 @@ class Cutout(Studio):
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
     WIDE = 320        # колонка «Слои»
-    ONWARD = (("photo", "photo", "Фоторедактор"), ("convert", "conv", "Конвертер"),
+    ONWARD = (("photo", "photo", "Редактор · LOVI Photo"), ("convert", "conv", "Конвертер"),
               ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · LOVI Drop"))
     PLACES = (("near", "image", "Рядом с фото"), ("lovi", "folder", "В папку LOVI"),
               ("pick", "plus", "Выбрать папку…"))
@@ -1537,7 +1537,7 @@ class Cutout(Studio):
         panel = self.panel()
         return QRect(SIDE, panel.y(), panel.x() - 14 - SIDE, panel.height() - 58)   # внизу лента фото
 
-    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Фото»
+    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Photo»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
 
     def arrange(self):
@@ -2068,7 +2068,7 @@ class PhotoEdit(Studio):
         self.later.timeout.connect(self.render)
         self.dest.set_cell(INNER // 3)
         self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр"),
-                              ("ai", "Нейро")), "edit", 62, 36, True)
+                              ("ai", "Убрать")), "edit", 62, 36, True)
         self.tab.setParent(self)
         self.tab.changed.connect(self.pick_tab)
         self.build_edits()
@@ -2557,7 +2557,7 @@ class PhotoEdit(Studio):
     # --- «Нейро»: заливка, расширение кадра, увеличение, удаление фона ---
 
     def build_ai(self):
-        from .neural import inpaint, upscaler
+        from .neural import inpaint
         body = QWidget()
         box = QVBoxLayout(body)
         box.setContentsMargins(0, 0, 0, 0)
@@ -2609,24 +2609,7 @@ class PhotoEdit(Studio):
         fill.setIcon(fill_icon(False))
         column.addWidget(fill)
         need(column, [(inpaint.ready, inpaint.prepare, inpaint.SIZE)])
-        self.ai_buttons = []
-        column = section("list", "Улучшить")
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        for factor in (2, 4):
-            item = wide(f"×{factor} крупнее", "soft",
-                        lambda factor=factor: self.enlarge_photo(factor), 34, (inside - 6) // 2)
-            self.ai_buttons.append(item)
-            row.addWidget(item)
-        column.addLayout(row)
-        self.cut_btn = wide("Удалить фон", "soft", self.cut_background)
-        self.ai_buttons.append(self.cut_btn)
-        column.addWidget(self.cut_btn)
-        fast = upscaler.MODELS["fast"]
-        need(column, [(lambda: upscaler.ready("fast"),
-                       lambda progress, cancelled: upscaler.prepare("fast", progress, cancelled),
-                       fast["size"]),
-                      (toolwork.model_ready, toolwork.fetch_model, toolwork.MODEL_SIZE)])
+        self.ai_buttons = [fill]
         self.ai_note = QLabel("")
         self.ai_note.setObjectName("sub")
         self.ai_note.setWordWrap(True)
@@ -2680,43 +2663,6 @@ class PhotoEdit(Studio):
         self.ai_note.setText(note)
         self.neuro_busy(True)
         self.neuro.start(job)
-
-    def enlarge_photo(self, factor):
-        from .neural import upscaler
-        try:
-            picture = self.neuro_source()
-        except Exception as problem:
-            return self.box.say(str(problem).capitalize())
-        key = "fast"
-
-        def job(progress, cancelled):
-            progress(0.0, "Готовлю нейросеть")
-            if not upscaler.ready(key):
-                upscaler.prepare(key, lambda s, *_: progress(s * .2, "Скачиваю нейросеть"),
-                                 cancelled)
-            return upscaler.upscale(picture, key, factor,
-                                    lambda s: progress(.2 + s * .8, "Увеличиваю"), cancelled)
-        self.neuro_start(job, f"Увеличиваю ×{factor}")
-
-    def cut_background(self):
-        try:
-            picture = self.neuro_source()
-        except Exception as problem:
-            return self.box.say(str(problem).capitalize())
-
-        def job(progress, cancelled):
-            from PIL import Image
-            if not toolwork.model_ready():
-                toolwork.fetch_model(lambda s: progress(s * .6, "Скачиваю нейросеть"), cancelled)
-            progress(0.65, "Ищу предмет")
-            flat = Image.new("RGBA", picture.size, "white")
-            flat.alpha_composite(picture.convert("RGBA"))
-            mask = toolwork.raw_mask(flat)
-            if cancelled():
-                raise toolwork.Cancelled()
-            progress(0.9, "Вырезаю")
-            return toolwork.compose(picture.convert("RGBA"), mask, "clear")
-        self.neuro_start(job, "Удаляю фон")
 
     def neuro_done(self, result, error, stopped):
         self.neuro_busy(False)
@@ -3605,8 +3551,11 @@ class Toolbox(QWidget):
         self.update()
 
     def open(self, key, start=False):
-        if key == "viewphoto":  # «LOVI Фото» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
+        mode = None
+        if key == "viewphoto":  # «LOVI Photo» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
             key = "lphoto"
+        elif key in INSIDE_PHOTO:  # правки, увеличение и фон — режимы одного инструмента
+            key, mode = "lphoto", key
         self.pin_mode(False)
         self.search.clear()
         if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
@@ -3621,6 +3570,8 @@ class Toolbox(QWidget):
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
         page = self.screen(key)
+        if mode:
+            page.open_mode(mode)
         if start:  # стартовый экран: список моделей сам не выскакивает
             page.quiet = True
         if self.page is page and not self.waiting:

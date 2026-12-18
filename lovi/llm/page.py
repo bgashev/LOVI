@@ -3154,7 +3154,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
         if action == "slideshow" and photos and not window.slides.isActive():
             window.slideshow()
-        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Фото.")
+        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Photo.")
 
     def timer_here(self, args):
         """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
@@ -3253,7 +3253,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         work.start(job)
 
     def fill_here(self, path, args):
-        """«Выдели и залей»: Фоторедактор открывается на этом фото в режиме заливки; если названо,
+        """«Выдели и залей»: LOVI Photo открывается на этом фото во вкладке «Убрать»; если названо,
         что убрать, оно выделяется само, а человеку остаётся нажать на искру."""
         host = self.box.host
         made = {"kind": "tool", "title": "Открываю заливку", "state": "run", "files": [], "notes": []}
@@ -3263,7 +3263,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         host.open_target("photo")
         page = getattr(host.tools, "page", None)
         if page is None or not hasattr(page, "fill"):
-            return self.task_end(made, "fail", error="Не получилось открыть «Фоторедактор».")
+            return self.task_end(made, "fail", error="Не получилось открыть LOVI Photo.")
         if path not in page.paths:
             page.add([path])
         page.show_at(page.paths.index(path))

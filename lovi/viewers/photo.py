@@ -1,4 +1,4 @@
-"""LOVI Фото: листать папку, приближать, крутить, и сразу отдать снимок инструментам LOVI."""
+"""LOVI Photo: листать папку, приближать, крутить, и сразу отдать снимок инструментам LOVI."""
 import math
 import os
 import threading
@@ -359,7 +359,7 @@ class Viewer(ViewerWindow):
         self.info.setVisible(not full)
 
     def lovi_entries(self):
-        return [self.tool_entry("Фоторедактор", "photo"), self.tool_entry("Удалить фон", "cutout"),
+        return [self.tool_entry("Править в LOVI Photo", "photo"), self.tool_entry("Удалить фон", "cutout"),
                 self.tool_entry("Увеличить изображение", "upscale"),
                 self.tool_entry("Растр в вектор", "vector"), None,
                 ("Скопировать картинку", self.copy), self.tool_entry("Конвертировать", "convert"),

@@ -72,7 +72,8 @@ wait(700)
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)
-    assert tools.page.key == key and tools.page.isVisible(), key
+    want = "lphoto" if key in INSIDE_PHOTO else key   # правки, увеличение и фон — режимы «LOVI Photo»
+    assert tools.page.key == want and tools.page.isVisible(), key
     w.escape()
     wait(700 if key == "llm" else 250)   # разговор сворачивается шторкой, это дольше
     assert tools.page is None, key

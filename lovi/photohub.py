@@ -1,4 +1,4 @@
-"""«LOVI Фото»: всё про одну картинку в одном месте — увеличить, убрать фон. Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
+"""«LOVI Photo»: всё про одну картинку в одном месте — правки, увеличить, убрать фон. Это тонкая оболочка: каждый режим — готовая страница, а сверху общий переключатель."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
@@ -6,8 +6,8 @@ from . import toolbox
 from .toolbox import TOP
 from .voiceparts import Segments
 
-MODES = (("upscale", "Увеличить"), ("cutout", "Убрать фон"))
-TITLE = "LOVI Фото"
+MODES = (("photo", "Редактор"), ("upscale", "Увеличить"), ("cutout", "Убрать фон"))
+TITLE = "LOVI Photo"
 
 
 class PhotoHub(QWidget):
@@ -19,7 +19,7 @@ class PhotoHub(QWidget):
         super().__init__(box)
         self.box = box
         self.kids, self.mode, self.files = {}, MODES[0][0], []
-        self.seg = Segments(MODES, self.mode, 124, 40, True)
+        self.seg = Segments(MODES, self.mode, 116, 40, True)
         self.seg.setParent(self)
         for item in (self.seg, *self.seg.buttons):   # без коралловой рамки фокуса вокруг режима
             item.setFocusPolicy(Qt.NoFocus)
