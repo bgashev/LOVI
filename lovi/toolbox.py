@@ -70,13 +70,13 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "В разработке", "tool.view_pdf"),
-         ("wordcraft", "LOVI Word", "В разработке", "tool.wordcraft"),
+         ("wordcraft", "LOVI Word", "DOCX, PDF, шаблоны", "tool.wordcraft"),
          ("gridcraft", "LOVI Grid", "В разработке", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
-SOON = ("editor", "viewpdf", "wordcraft", "gridcraft", "notes")  # капсула «В разработке»; у notes страницы нет
+SOON = ("editor", "viewpdf", "gridcraft", "notes")  # капсула «В разработке»; у notes страницы нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -107,7 +107,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
          "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
-         "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft",
+         "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft договор счёт акт письмо шаблон txt markdown",
          "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
@@ -137,6 +137,8 @@ def suits(key, path):
         return ext in PHOTO
     if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
+    if key == "wordcraft":
+        return ext in (".docx", ".txt", ".md", ".markdown", ".html", ".htm")
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
@@ -3275,7 +3277,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
-        "viewpdf": ("soon", "PdfPage"), "wordcraft": ("soon", "WordPage"),
+        "viewpdf": ("soon", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
         "gridcraft": ("soon", "GridPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
