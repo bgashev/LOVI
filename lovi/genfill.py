@@ -6,8 +6,9 @@ import random
 import numpy as np
 from PIL import Image, ImageFilter
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QConicalGradient, QFontMetricsF, QImage, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPolygonF)
+from PySide6.QtGui import (QBitmap, QColor, QConicalGradient, QFontMetricsF, QImage, QLinearGradient,
+                           QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QRegion,
+                           QTransform)
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from . import stats, toolwork
@@ -70,6 +71,8 @@ class FillLayer(QWidget):
         self.start, self.result_at, self.patch, self.payload = 0.0, 0.0, None, None
         self.trail, self.origin, self.here, self.drawing = [], None, QPointF(), False
         self.parts = []
+        self.shape = QPainterPath()      # выделение векторами в точках превью: чёткое при любом зуме
+        self.stroke = []                 # точки текущего мазка кисти (в точках превью)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
         self.setMouseTracking(True)
@@ -82,6 +85,7 @@ class FillLayer(QWidget):
         self.mask = QImage(size[0], size[1], QImage.Format_Grayscale8)
         self.mask.fill(0)
         self.alpha = self.inside = self.bounds = None
+        self.shape = QPainterPath()
         self.phase, self.patch = "idle", None
         self.setGeometry(self.view.rect())
         self.show()
@@ -99,6 +103,7 @@ class FillLayer(QWidget):
     def clear(self):
         if self.mask is not None:
             self.mask.fill(0)
+        self.shape = QPainterPath()
         self.alpha = self.inside = self.bounds = None
         self.parts = []
         self.selected.emit(False)
@@ -110,20 +115,32 @@ class FillLayer(QWidget):
             (self.mask.width(), self.mask.height()), Image.BILINEAR), np.uint8))
         self.mask = QImage(data.data, data.shape[1], data.shape[0], data.shape[1],
                            QImage.Format_Grayscale8).copy()
+        self.shape = outline_of(data > 110)
         self.measure()
 
     def clear_quiet(self):
         """Снять выделение, не трогая остров (после заливки он показывает «Готово»)."""
         if self.mask is not None:
             self.mask.fill(0)
+        self.shape = QPainterPath()
         self.alpha = self.inside = self.bounds = None
         self.parts = []
         self.update()
 
     def full_mask(self, size):
-        """Выделение в размере исходного фото: белое — стереть."""
-        small = Image.fromarray(gray(self.mask), "L")
-        return small.resize(size, Image.BILINEAR)
+        """Выделение в размере исходного фото: белое — стереть. Рисуем векторы сразу в полный
+        размер, поэтому край маски чёткий, а не растянутый из превью."""
+        if self.shape.isEmpty():
+            small = Image.fromarray(gray(self.mask), "L")
+            return small.resize(size, Image.BILINEAR)
+        big = QImage(size[0], size[1], QImage.Format_Grayscale8)
+        big.fill(0)
+        paint = QPainter(big)
+        paint.setRenderHint(QPainter.Antialiasing)
+        paint.scale(size[0] / self.mask.width(), size[1] / self.mask.height())
+        paint.fillPath(self.shape, QColor(255, 255, 255))
+        paint.end()
+        return Image.fromarray(gray(big), "L")
 
     # --- перевод координат ---
     def frame(self):
@@ -144,6 +161,7 @@ class FillLayer(QWidget):
             return
         self.drawing, self.here = True, event.position()
         self.origin, self.trail = event.position(), [event.position()]
+        self.stroke = []
         if self.tool == "brush":
             self.dab(event.position())
         self.update()
@@ -167,15 +185,23 @@ class FillLayer(QWidget):
         paint.setRenderHint(QPainter.Antialiasing)
         paint.setPen(Qt.NoPen)
         paint.setBrush(QColor(0, 0, 0) if self.rubber else QColor(255, 255, 255))
+        piece = QPainterPath()
         if self.tool == "lasso" and len(self.trail) > 3:
-            paint.drawPolygon(QPolygonF([self.to_image(p) for p in self.trail]))
+            piece.addPolygon(QPolygonF([self.to_image(p) for p in self.trail]))
+            piece.closeSubpath()
         elif self.tool == "rect":
             a, b = self.to_image(self.origin), self.to_image(event.position())
             box = QRectF(a, b).normalized()
             if box.width() > 6 and box.height() > 6:
-                paint.drawRoundedRect(box, 5, 5)
+                piece.addRoundedRect(box, 5, 5)
+        elif self.tool == "brush" and self.stroke:
+            piece = brush_path(self.stroke, self.size * self.mask.width() / max(1.0, self.frame().width()))
+        if not piece.isEmpty() and self.tool != "brush":
+            paint.drawPath(piece)
         paint.end()
-        self.trail, self.origin = [], None
+        if not piece.isEmpty():
+            self.shape = (self.shape.subtracted(piece) if self.rubber else self.shape.united(piece)).simplified()
+        self.trail, self.origin, self.stroke = [], None, []
         if self.rubber and not (gray(self.mask) > 0).any():
             return self.clear()
         self.measure()
@@ -189,8 +215,13 @@ class FillLayer(QWidget):
         paint.setBrush(QColor(0, 0, 0) if self.rubber else QColor(255, 255, 255))
         k = self.mask.width() / max(1.0, area.width())
         centre = self.to_image(point)
+        if self.stroke:      # между событиями мыши — сплошная полоса, а не бусы из кругов
+            paint.setPen(QPen(paint.brush().color(), self.size * k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            paint.drawLine(self.stroke[-1], centre)
+            paint.setPen(Qt.NoPen)
         paint.drawEllipse(centre, self.size * k / 2, self.size * k / 2)
         paint.end()
+        self.stroke.append(centre)
 
     def wheelEvent(self, event):
         if self.tool == "brush" and event.modifiers() & Qt.AltModifier:
@@ -270,7 +301,9 @@ class FillLayer(QWidget):
                 self.phase, self.patch = "idle", None
                 payload, self.payload = self.payload, None
                 QTimer.singleShot(0, lambda: self.finished.emit(payload))
-        if self.alpha is not None and self.bounds is not None:
+        if self.bounds is not None and self.phase == "idle":
+            self.crisp(p, area, t)
+        if self.alpha is not None and self.bounds is not None and self.phase != "idle":
             self.glow(p, area, t, power)
             if self.phase == "busy":
                 self.swarm(p, area, t - self.start, 1.0)
@@ -284,6 +317,34 @@ class FillLayer(QWidget):
             p.setBrush(QColor(255, 255, 255, 40))
             p.drawEllipse(self.here, self.size / 2, self.size / 2)
         p.end()
+
+    def crisp(self, p, area, t):
+        """Выделение как в настоящем редакторе: лёгкая заливка и тонкий бегущий контур. Векторы,
+        поэтому при любом приближении край ровный."""
+        if self.shape.isEmpty():
+            return
+        k = area.width() / self.mask.width()
+        path = QTransform(k, 0, 0, k, area.left(), area.top()).map(self.shape)
+        tint = QColor(T["ac"])
+        tint.setAlpha(46)
+        p.save()
+        p.fillPath(path, tint)
+        p.setBrush(Qt.NoBrush)
+        glow = QConicalGradient(area.center(), -t * 40 % 360)
+        for i, name in enumerate(RAINBOW):
+            colour = QColor(name)
+            colour.setAlphaF(.32)
+            glow.setColorAt(i / (len(RAINBOW) - 1), colour)
+        p.setPen(QPen(glow, 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(path)
+        p.setPen(QPen(QColor(0, 0, 0, 150), 1.6))
+        p.drawPath(path)
+        ants = QPen(QColor(255, 255, 255, 240), 1.6, Qt.CustomDashLine, Qt.FlatCap, Qt.RoundJoin)
+        ants.setDashPattern([4, 4])
+        ants.setDashOffset(-t * 14 % 8)
+        p.setPen(ants)
+        p.drawPath(path)
+        p.restore()
 
     def glow(self, p, area, t, power):
         w, h = self.alpha.width(), self.alpha.height()
@@ -370,6 +431,39 @@ class FillLayer(QWidget):
         p.restore()
 
 
+def brush_path(points, width):
+    """Мазок кисти контуром: линия с круглыми концами нужной толщины."""
+    line = QPainterPath(points[0])
+    if len(points) == 1:
+        line.addEllipse(points[0], width / 2, width / 2)
+        return line
+    for point in points[1:]:
+        line.lineTo(point)
+    pen = QPainterPathStroker()
+    pen.setWidth(max(1.0, width))
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    return pen.createStroke(line).simplified()
+
+
+def outline_of(inside, side=640):
+    """Растровое выделение (numpy bool) → контур QPainterPath в тех же точках. Для скорости
+    контур строится по уменьшенной копии и растягивается обратно."""
+    high, wide = inside.shape
+    k = min(1.0, side / max(high, wide))
+    small = Image.fromarray((inside * 255).astype(np.uint8), "L")
+    if k < 1:
+        small = small.resize((max(1, round(wide * k)), max(1, round(high * k))), Image.BILINEAR)
+    bits = np.ascontiguousarray((np.asarray(small) > 127).astype(np.uint8) * 255)
+    image = QImage(bits.data, bits.shape[1], bits.shape[0], bits.shape[1], QImage.Format_Grayscale8).copy()
+    mono = image.convertToFormat(QImage.Format_Mono, Qt.ThresholdDither)
+    mono.invertPixels()    # в QBitmap единица — закрашено
+    path = QPainterPath()
+    path.addRegion(QRegion(QBitmap.fromImage(mono)))
+    path = path.simplified()
+    return QTransform.fromScale(wide / bits.shape[1], high / bits.shape[0]).map(path)
+
+
 def _now():
     import time
     return time.monotonic()
@@ -412,8 +506,8 @@ def solid(p, box, radius):
     for i, alpha in enumerate((10, 14, 18)):
         p.setBrush(QColor(20, 12, 6, alpha))
         p.drawRoundedRect(inner.adjusted(-3 + i, 3 - i, 3 - i, 5 - i), radius, radius)
-    p.setBrush(QColor("#fffdf9"))
-    p.setPen(QPen(QColor(230, 222, 213), 1))
+    p.setBrush(QColor(T["card"]))
+    p.setPen(QPen(QColor(T["line"]), 1))
     p.drawRoundedRect(inner, radius, radius)
     p.restore()
 
@@ -441,7 +535,7 @@ class Island(QWidget):
         self.preset, self.thumb_from, self.thumb_at = "rm", 0.0, -1.0
         self.change_at, self.came_at = -1.0, -1.0
         self.share, self.caption = 0.0, ""
-        self.model = "LaMa"
+        self.model = ""
         self.hits = []
         self.prompt = QLineEdit(self)   # что нарисовать: нужно только для «Фон» и «Заменить»
         self.prompt.setFrame(False)
@@ -469,10 +563,10 @@ class Island(QWidget):
             return 8 + 36 + 150 + 82 + 8
         if state == "done":
             return 8 + 36 + 70 + (86 if self.generative() else 0) + 126 + 8
-        return 8 + self.seg_width() + (self.FREE + 8 if self.generative() else 0) \
-            + 10 + 118 + 8 + 42 + 4 + 34 + 8
+        return 8 + self.GO + 6 + 34 + 8
 
     FREE = 196   # поле «что нарисовать»
+    GO = 116     # кнопка «Убрать»
 
     def generative(self):
         return False   # генерации по описанию больше нет
@@ -579,80 +673,34 @@ class Island(QWidget):
         p.restore()
 
     def ink(self):
-        return QColor(28, 25, 23)
+        return QColor(T["fg"])
+
+    def tone(self, alpha):
+        """Полупрозрачная подложка цвета текста: тёмная в светлой теме, светлая в тёмной."""
+        colour = QColor(T["fg"])
+        colour.setAlpha(alpha)
+        return colour
 
     def draw_choose(self, p, box, t):
-        ink = self.ink()
-        # ложка под выбранным пунктом
-        seg = QRectF(8, 8, self.seg_width(), 40)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(28, 25, 23, 18))
-        p.drawRoundedRect(seg, 20, 20)
-        move = ease((t - self.thumb_at) / .45, OUT) if self.thumb_at > 0 else 1.0
-        x_now = self.thumb_from + (self.thumb_x(self.preset) - self.thumb_from) * move
-        label = next(n for k, _, n in PRESETS if k == self.preset)
-        wide = 40 + self.label_width(label) + 8
-        p.setBrush(ink)
-        p.drawRoundedRect(QRectF(x_now, 12, wide, 32), 16, 16)
-        x = 16
-        for key, icon, name in PRESETS:
-            on = key == self.preset
-            width = 40 + (self.label_width(name) + 8 if on else 0)
-            rect = QRectF(x, 12, width, 32)
-            self.hits.append((rect, key))
-            dim = key != "rm"
-            colour = QColor("#ffffff") if on else QColor(74, 66, 61, 120 if dim else 255)
-            lens.draw(p, icon, QPointF(x + 20, 28), 19, colour)
-            if on:
-                p.setPen(colour)
-                p.setFont(font(12, True))
-                p.drawText(QRectF(x + 36, 12, width - 36, 32), Qt.AlignVCenter | Qt.AlignLeft, name)
-            x += width
-        x = seg.right() + 10
-        if self.generative():
-            free = QRectF(x, 8, self.FREE, 40)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(28, 25, 23, 14))
-            p.drawRoundedRect(free, 20, 20)
-            spot = free.adjusted(16, 0, -12, 0).toRect()
-            if self.prompt.geometry() != spot:
-                self.prompt.setGeometry(spot)
-            x = free.right() + 8
-        chip = QRectF(x, 8, 118, 40)
-        self.hits.append((chip, "model"))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(28, 25, 23, 18))
-        p.drawRoundedRect(chip, 20, 20)
-        orb = QRectF(chip.left() + 5, chip.top() + 5, 30, 30)
-        p.save()
-        p.translate(orb.center())
-        p.setBrush(rainbow(200))
-        p.drawEllipse(QPointF(0, 0), 15, 15)
-        p.restore()
-        sparkle(p, orb.center(), 17, "#ffffff")
-        p.setPen(ink)
-        p.setFont(font(12, True))
-        p.drawText(QRectF(chip.left() + 42, chip.top(), 72, 40), Qt.AlignVCenter | Qt.AlignLeft,
-                   QFontMetricsF(font(12, True)).elidedText(self.model, Qt.ElideRight, 70))
-        gx = chip.right() + 8
-        goer = QRectF(gx, 7, 42, 42)
+        """Одна главная кнопка «Убрать» (акцент, искра) и крестик «снять выделение»."""
+        goer = QRectF(8, 8, self.GO, 40)
         self.hits.append((goer, "go"))
         p.setPen(Qt.NoPen)
-        p.setBrush(ink)
-        grow = 1.1 if self.hover == "go" else 1.0
-        p.save()
-        p.translate(goer.center())
-        p.scale(grow, grow)
-        p.drawEllipse(QPointF(0, 0), 21, 21)
-        p.restore()
-        lens.draw(p, "send", goer.center(), 22, QColor("#ffffff"), 2.0)
-        kill = QRectF(goer.right() + 4, 11, 34, 34)
+        lift = QColor(T["ac"])
+        if self.hover == "go":
+            lift = lift.lighter(108)
+        p.setBrush(lift)
+        p.drawRoundedRect(goer, 20, 20)
+        sparkle(p, QPointF(goer.left() + 24, goer.center().y()), 18, T["on"])
+        p.setPen(QColor(T["on"]))
+        p.setFont(font(13, True))
+        p.drawText(goer.adjusted(42, 0, -14, 0), Qt.AlignVCenter | Qt.AlignLeft, "Убрать")
+        kill = QRectF(goer.right() + 6, 11, 34, 34)
         self.hits.append((kill, "clear"))
-        if self.hover == "clear":
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(28, 25, 23, 25))
-            p.drawEllipse(kill)
-        lens.draw(p, "close", kill.center(), 15, QColor(122, 113, 107))
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.tone(30 if self.hover == "clear" else 0))
+        p.drawEllipse(kill)
+        lens.draw(p, "close", kill.center(), 15, QColor(T["mu"]))
 
     def draw_busy(self, p, box, t):
         ink = self.ink()
@@ -669,7 +717,7 @@ class Island(QWidget):
         p.drawText(QRectF(54, 8, 150, 22), Qt.AlignVCenter | Qt.AlignLeft, self.caption or "Рисую заплатку")
         bar = QRectF(54, 36, 134, 4)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(28, 25, 23, 30))
+        p.setBrush(self.tone(30))
         p.drawRoundedRect(bar, 2, 2)
         fill = QRectF(bar.left(), bar.top(), max(6.0, bar.width() * self.share), bar.height())
         line = QLinearGradient(bar.left(), 0, bar.right(), 0)
@@ -680,7 +728,7 @@ class Island(QWidget):
         stop = QRectF(self.width() - 8 - 70, 10, 70, 36)
         self.hits.append((stop, "stop"))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(28, 25, 23, 28 if self.hover != "stop" else 45))
+        p.setBrush(self.tone(28 if self.hover != "stop" else 45))
         p.drawRoundedRect(stop, 18, 18)
         p.setPen(ink)
         p.setFont(font(12, True))
@@ -705,7 +753,7 @@ class Island(QWidget):
             more = QRectF(self.width() - 8 - 118 - 8 - 78, 10, 78, 36)
             self.hits.append((more, "again"))
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(28, 25, 23, 28 if self.hover != "again" else 45))
+            p.setBrush(self.tone(28 if self.hover != "again" else 45))
             p.drawRoundedRect(more, 18, 18)
             lens.draw(p, "retry", QPointF(more.left() + 20, more.center().y()), 15, ink)
             p.setPen(ink)
@@ -714,7 +762,7 @@ class Island(QWidget):
         back = QRectF(self.width() - 8 - 118, 10, 118, 36)
         self.hits.append((back, "revert"))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(28, 25, 23, 28 if self.hover != "revert" else 45))
+        p.setBrush(self.tone(28 if self.hover != "revert" else 45))
         p.drawRoundedRect(back, 18, 18)
         lens.draw(p, "undo", QPointF(back.left() + 22, back.center().y()), 16, ink)
         p.setPen(ink)
@@ -795,21 +843,25 @@ class Tools(QWidget):
             self.hits.append((rect, key))
             on = key == self.tool
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(28, 25, 23) if on else QColor(28, 25, 23, 22 if self.hover == key else 0))
+            hover = QColor(T["fg"])
+            hover.setAlpha(22 if self.hover == key else 0)
+            p.setBrush(QColor(T["ac"]) if on else hover)
             p.drawEllipse(rect)
-            lens.draw(p, self.ICONS[key], rect.center(), 21, QColor("#ffffff") if on else QColor(74, 66, 61))
+            lens.draw(p, self.ICONS[key], rect.center(), 21, QColor(T["on"] if on else T["fg"]))
         if self.has_slider():
             top = 8 + 44 * len(self.ITEMS) + 6
             self.track = QRectF(18, top, 16, self.SLIDER)
             mid = self.track.center().x()
-            p.setPen(QPen(QColor(28, 25, 23, 40), 4, Qt.SolidLine, Qt.RoundCap))
+            groove = QColor(T["fg"])
+            groove.setAlpha(40)
+            p.setPen(QPen(groove, 4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(mid, self.track.top() + 6), QPointF(mid, self.track.bottom() - 6))
             share = (self.size - 10) / 110
             y = self.track.bottom() - 6 - share * (self.SLIDER - 12)
             p.setPen(QPen(QColor(T["ac"]), 4, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(mid, self.track.bottom() - 6), QPointF(mid, y))
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(28, 25, 23))
+            p.setPen(QPen(QColor(T["ac"]), 2))
+            p.setBrush(QColor(T["card"]))
             p.drawEllipse(QPointF(mid, y), 7, 7)
         p.end()
 
@@ -854,7 +906,7 @@ class Tools(QWidget):
 
 
 class GenFill(QObject):
-    """Режим заливки внутри PhotoEdit: слой, остров, инструменты и LaMa в фоне."""
+    """Режим «Убрать объект» внутри PhotoEdit: слой, остров, инструменты и нейросеть в фоне."""
 
     def __init__(self, editor):
         super().__init__(editor)
@@ -938,13 +990,12 @@ class GenFill(QObject):
         from PySide6.QtWidgets import QMenu
         from .neural import inpaint
         menu = QMenu(self.editor)
-        lama = menu.addAction("LaMa · «Убрать»" + ("" if inpaint.ready() else " (скачается при первом запуске)"))
+        lama = menu.addAction("Убрать объект" + ("" if inpaint.ready() else " (нейросеть скачается при первом запуске)"))
         lama.setEnabled(False)
         menu.exec(where.toPoint())
 
     def label(self):
-        """Что написано на плашке модели в острове."""
-        self.island.model = "LaMa"
+        """Модель в интерфейсе не называем: человеку важен результат, а не имя нейросети."""
         self.island.update()
 
     def choose_tool(self, key):

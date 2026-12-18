@@ -2036,8 +2036,8 @@ def paint_glyph(btn):
     btn.setIconSize(QSize(size, size))
 
 
-def fill_icon(closing):
-    """Настоящая иконка на кнопке заливки: искра или крестик, нарисованные, а не символом."""
+def fill_icon(closing, colour="#ffffff"):
+    """Настоящая иконка на кнопке «Убрать объект»: искра, а в режиме — галочка «Готово»."""
     from PySide6.QtGui import QIcon, QPixmap, QPainter
     from PySide6.QtCore import QPointF
     from .genfill import sparkle
@@ -2047,9 +2047,9 @@ def fill_icon(closing):
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
     if closing:
-        lens.draw(p, "close", QPointF(20, 20), 28, "#ffffff", 2.6)
+        lens.draw(p, "check", QPointF(20, 20), 28, colour, 2.8)
     else:
-        sparkle(p, QPointF(20, 20), 34, "#ffffff")
+        sparkle(p, QPointF(20, 20), 34, colour)
     p.end()
     pix.setDevicePixelRatio(2)
     return QIcon(pix)
@@ -2101,7 +2101,7 @@ class PhotoEdit(Studio):
         self.open_btn = iconic(button("Открыть другое", "soft", self.open_other), "folder")
         self.open_btn.setToolTip("Открыть другое фото для новой правки")
         self.overlay = (self.open_btn, self.hold_btn, self.reset_btn, self.next_btn)
-        for item in (*self.overlay, self.prev, self.next):
+        for item in (self.prev, self.next):
             item.setParent(self)
         self.another.setParent(self.edits_body)
         self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
@@ -2109,9 +2109,18 @@ class PhotoEdit(Studio):
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
         self.fill = GenFill(self)
-        self.erase_btn = button("Убрать объект", "acc", self.fill.toggle)
+        self.erase_btn = button("Убрать объект", "soft", self.fill.toggle)
         self.erase_btn.setToolTip("Обведи предмет: нейросеть уберёт его и дорисует фон")
-        self.erase_btn.setParent(self)
+        # все действия над фото — одна капсула над снимком, по эталону: файл и «До»/«Сбросить»,
+        # черта, «Убрать объект», черта, главная «Дальше»
+        from .voiceparts import Pill
+        self.bar = Pill(self)
+        self.bar.add(self.open_btn, self.hold_btn, self.reset_btn)
+        self.bar.divider()
+        self.bar.add(self.erase_btn)
+        self.bar.divider()
+        self.bar.add(self.next_btn)
+        self.bar_look = None
         self.refresh()
 
     # «Стереть объект» теперь режим «Убрать» внутри заливки (genfill)
@@ -2798,7 +2807,7 @@ class PhotoEdit(Studio):
         many = [self.prev, self.next] if len(self.paths) > 1 else []
         for item in (self.prev, self.next):
             item.setVisible(False)
-        return [self.view, self.tab, self.erase_btn, *self.overlay, *many]
+        return [self.view, self.tab, self.bar, *many]
 
     def refresh(self):
         super().refresh()
@@ -2828,30 +2837,13 @@ class PhotoEdit(Studio):
         self.dest.move(x + (INNER - self.dest.width()) // 2, low - 42)
         area = self.photo_area()
         # в «Кадре» фото спускается ниже кнопок, чтобы они не накрывали углы рамки
-        self.view.setGeometry(area.adjusted(0, 50, 0, 0) if self.tab.key() == "crop" else area)
+        self.view.setGeometry(area.adjusted(0, 50, 0, 0))   # сверху место для капсулы действий
         self.cropper.setGeometry(self.view.rect())
-        right = area.right() - 9
-        for item in reversed(self.overlay):  # кнопки лежат на фото, заголовку не мешают
-            item.adjustSize()
-            item.setFixedHeight(32)
-            right -= item.width()
-            item.move(right, area.top() + 10)
-            right -= 8
-            item.raise_()
-        self.erase_btn.setStyleSheet("min-height: 44px; max-height: 44px; border-radius: 22px; "
-                                     "padding: 0 20px;")
-        self.erase_btn.ensurePolished()
-        wide = self.erase_btn.sizeHint().width()
-        self.erase_btn.setText("Закрыть" if self.fill.on else "Убрать объект")
-        self.erase_btn.setIcon(fill_icon(self.fill.on))
-        self.erase_btn.setIconSize(QSize(20, 20))
-        self.erase_btn.ensurePolished()
-        wide = self.erase_btn.sizeHint().width()
-        if self.fill.on:  # по центру живёт остров, кнопка уходит в угол
-            self.erase_btn.setGeometry(area.left() + 12, area.bottom() - 52, wide, 44)
-        else:
-            self.erase_btn.setGeometry(area.center().x() - wide // 2, area.bottom() - 52, wide, 44)
-        self.erase_btn.raise_()
+        self.style_bar()
+        self.bar.fit()
+        # капсула стоит над снимком справа и не закрывает фото
+        self.bar.move(area.right() - self.bar.width() + 8, area.top() - 8)
+        self.bar.raise_()
         self.zoombar.move(area.right() - self.zoombar.width() - 10, area.bottom() - self.zoombar.height() - 10)
         self.zoombar.setVisible(self.loaded() and self.tab.key() != "crop")
         self.zoombar.raise_()
@@ -2863,6 +2855,42 @@ class PhotoEdit(Studio):
             item.raise_()
         if self.menu.isVisible():
             self.menu.raise_()
+
+    def style_bar(self):
+        """Кнопки капсулы: плоские на общей подложке, «Убрать объект» горит, пока режим включён."""
+        on = self.fill.on
+        look = (T["fg"], T["ac"], T["soft"], on)
+        if look == self.bar_look:
+            return
+        self.bar_look = look
+        flat = (f"QPushButton {{ background: transparent; border: none; border-radius: 17px; "
+                f"padding: 0 13px; color: {T['fg']}; font-size: 13px; font-weight: 600; "
+                f"min-height: 34px; max-height: 34px; }} "
+                f"QPushButton:hover {{ background: {T['soft']}; }} "
+                f"QPushButton:disabled {{ color: {T['mu']}; }}")
+        lit = (f"QPushButton {{ background: {T['ac']}; border: none; border-radius: 17px; "
+               f"padding: 0 15px; color: {T['on']}; font-size: 13px; font-weight: 700; "
+               f"min-height: 34px; max-height: 34px; }} "
+               f"QPushButton:hover {{ background: {T['ac2']}; }}")
+        round_ = flat.replace("padding: 0 13px;", "padding: 0; min-width: 34px; max-width: 34px;")
+        for item, tip in ((self.open_btn, "Открыть другое фото"), (self.hold_btn, "До: держи, чтобы увидеть оригинал"),
+                          (self.reset_btn, "Сбросить все правки")):
+            item.setText("")          # по эталону: значки вместо слов, подсказка при наведении
+            item.setToolTip(tip)
+            item.setAccessibleName(tip)
+            item.setStyleSheet(round_)
+            paint_glyph(item)
+        self.erase_btn.setStyleSheet(lit if on else flat)
+        self.erase_btn.setText("Готово" if on else "Убрать объект")
+        self.erase_btn.setIcon(fill_icon(on, T["on"] if on else T["fg"]))
+        self.erase_btn.setIconSize(QSize(18, 18))
+        self.erase_btn.setToolTip("Вернуться к правкам" if on else
+                                  "Обведи предмет: нейросеть уберёт его и дорисует фон")
+        self.next_btn.setStyleSheet(lit)
+        paint_glyph(self.next_btn)
+        for item in (self.open_btn, self.hold_btn, self.reset_btn, self.erase_btn, self.next_btn):
+            item.setFixedHeight(34)
+            item.adjustSize()
 
     def paintEvent(self, event):
         super().paintEvent(event)

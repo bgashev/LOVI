@@ -135,6 +135,13 @@ class Pill(Cap):
         p.setPen(Qt.NoPen)
         p.setBrush(self.tone())
         p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        if self.cuts:
+            line = QColor(T["fg"])
+            line.setAlpha(34)
+            p.setPen(QPen(line, 1.2))
+            for cut in self.cuts:
+                c = QPointF(cut.geometry().center())
+                p.drawLine(c + QPointF(.5, -10), c + QPointF(.5, 10))
 
 
 class Segments(GlassSegmented):
