@@ -367,3 +367,61 @@ def seconds_text(value, fine=True):
     value = max(0.0, value)
     minutes, rest = divmod(value, 60)
     return f"{int(minutes)}:{rest:06.3f}".replace(".", ",") if fine else f"{int(minutes)}:{int(rest):02d}"
+
+
+def _biquads(rate=RATE):
+    """Фильтры K-взвешивания по BS.1770: полка около 1,7 кГц и высокочастотный срез."""
+    k = math.tan(math.pi * 1681.974450955533 / rate)
+    vh, q = 10 ** (3.999843853973347 / 20), 0.7071752369554196
+    vb = vh ** 0.4996667741545416
+    a0 = 1 + k / q + k * k
+    shelf = ([(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+             [1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0])
+    k = math.tan(math.pi * 38.13547087602444 / rate)
+    q = 0.5003270373238773
+    d = 1 + k / q + k * k
+    high = ([1.0, -2.0, 1.0], [1.0, 2 * (k * k - 1) / d, (1 - k / q + k * k) / d])
+    return shelf, high
+
+
+def loud_blocks(audio):
+    """Энергия K-взвешенного звука по блокам в 100 мс (сумма каналов): из неё считаются и «сейчас», и общая громкость."""
+    from scipy.signal import lfilter
+    if audio.shape[1] < RATE // 10:
+        return np.zeros(0, np.float64)
+    shelf, high = _biquads()
+    weighted = lfilter(*high, lfilter(*shelf, audio.astype(np.float64), axis=1), axis=1)
+    step = RATE // 10
+    count = weighted.shape[1] // step
+    squares = (weighted[:, :count * step] ** 2).reshape(weighted.shape[0], count, step).mean(axis=2)
+    return squares.sum(axis=0)
+
+
+def lufs_of(energy):
+    return -0.691 + 10 * math.log10(max(energy, 1e-12))
+
+
+def loud_now(blocks, second):
+    """Кратковременная громкость (окно 400 мс, оканчивается в данный момент); None, пока звука нет."""
+    if blocks is None or not len(blocks):
+        return None
+    end = int(second * 10) + 1
+    window = blocks[max(0, end - 4):end]
+    if not len(window):
+        return None
+    value = lufs_of(float(window.mean()))
+    return value if value > -70 else None
+
+
+def loud_total(blocks):
+    """Интегральная громкость с двойным порогом (-70 LUFS и -10 относительно)."""
+    if blocks is None or len(blocks) < 4:
+        return None
+    windows = np.convolve(blocks, np.ones(4) / 4, mode="valid")
+    loud = -0.691 + 10 * np.log10(np.maximum(windows, 1e-12))
+    kept = windows[loud > -70]
+    if not len(kept):
+        return None
+    relative = lufs_of(float(kept.mean())) - 10
+    kept = windows[loud > max(-70, relative)]
+    return lufs_of(float(kept.mean())) if len(kept) else None

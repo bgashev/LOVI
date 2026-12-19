@@ -218,6 +218,7 @@ class AudioPage(FullPage):
         self.ticker.setInterval(8)          # ~120 раз в секунду: движение головки ограничено только экраном
         self.ticker.timeout.connect(self.tick)
         self.clock_raw, self.clock_pos, self.clock_at, self.meter_at = None, 0.0, 0.0, 0.0
+        self.loud = None        # блоки громкости последнего сведения (для LUFS мастера)
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.rerender)
@@ -544,29 +545,48 @@ class AudioPage(FullPage):
             self.meter()
 
     def meter(self):
-        """Уровни дорожек под головкой. Только по готовому кэшу: считать фильтры в такте проигрывания нельзя —
-        окно замирало бы после каждой правки ползунка. Пока дорожка не пересчитана, уровень плавно спадает."""
+        """Уровни дорожек (левый и правый канал) под головкой. Только по готовому кэшу: считать фильтры в такте
+        проигрывания нельзя. Пока дорожка не пересчитана, уровень плавно спадает. Пики держатся ~1,2 с,
+        перегруз (≥ 0 дБ) зажигает красную лампу."""
         import math
-        levels = dict(self.mixer.levels)
+        now = time.perf_counter()
+        levels = self.mixer.levels
         spot = int(self.playhead * core.RATE)
         project = self.project
         total = int((project.length() + .5) * core.RATE) + (core.RATE * 2 if any(t["fx"] for t in project.tracks) else 0)
-        loud = 0.0
+
+        def share(value):
+            return max(0.0, min(1.0, 1 + 20 * math.log10(max(value, 1e-5)) / 60))
+
+        def put(key, left, right):
+            old = levels.get(key, {"l": 0.0, "r": 0.0, "hold": 0.0, "at": 0.0, "clip": -9.0})
+            left, right = max(left, old["l"] * .9), max(right, old["r"] * .9)
+            top = max(left, right)
+            if top >= old["hold"]:
+                old["hold"], old["at"] = top, now
+            elif now - old["at"] > 1.2:
+                old["hold"] = max(top, old["hold"] - .012)
+            if top >= .995:
+                old["clip"] = now
+            old["l"], old["r"] = left, right
+            levels[key] = old
+
+        loud_l = loud_r = 0.0
         for t in project.tracks:
             audio = project.peek(t, total)
-            if audio is None:
-                level = levels.get(t["id"], 0.0) * .9
-            elif spot >= audio.shape[1]:
-                level = 0.0
-            else:
+            left = right = 0.0
+            if audio is not None and not t["mute"] and spot < audio.shape[1]:
+                gain = 10 ** (t["volume"] / 20)
                 piece = audio[:, spot:spot + 2048]
-                rms = float((piece ** 2).mean() ** .5) * 10 ** (t["volume"] / 20) if piece.size else 0.0
-                level = max(0.0, 1 + 20 * math.log10(max(rms, 1e-5)) / 60)
-            level = 0.0 if t["mute"] else level
-            levels[t["id"]] = level
-            loud = max(loud, level)
-        levels["master"] = loud
-        self.mixer.levels = levels
+                if piece.size:
+                    pan = max(-1.0, min(1.0, t["pan"]))
+                    gl = math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+                    gr = math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+                    left = share(float((piece[0] ** 2).mean() ** .5) * gain * gl)
+                    right = share(float((piece[1] ** 2).mean() ** .5) * gain * gr)
+            put(t["id"], left, right)
+            loud_l, loud_r = max(loud_l, left), max(loud_r, right)
+        put("master", loud_l, loud_r)
         self.mixer.update()
 
     # --- сведение для прослушивания ---
@@ -594,6 +614,7 @@ class AudioPage(FullPage):
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, f"mix-{time.time_ns()}.wav")
             core.write(audio, path)
+            self.loud = core.loud_blocks(audio)
             return path
         self.render_stale = False
         self.work.start(job)

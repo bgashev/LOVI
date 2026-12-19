@@ -1,5 +1,6 @@
 """Детали LOVI Audio Editor: ползунок «Стекло», шкала времени, заголовки дорожек, микшер."""
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
@@ -13,6 +14,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
 from .core import RATE, seconds_text
+from .core import loud_now as core_loud_now, loud_total as core_loud_total
 
 ROW, RULER, HEAD = 88, 30, 214
 
@@ -649,90 +651,228 @@ class Heads(QWidget):
 
 
 class Mixer(QWidget):
-    """Микшер: полоса на каждую дорожку и мастер — фейдер, индикатор уровня, панорама, M/S."""
+    """Микшер «Пульт»: узкая полоса на дорожку и мастер справа. Шапка (значок, имя), панорама, шкала дБ,
+    фейдер «Стекло», стерео-измеритель с удержанием пика и лампой перегруза, M / S / запись, у мастера — LUFS."""
+    SIDE, GAP, WIDTH, MASTER = 14, 8, 104, 132
 
     def __init__(self, page):
         super().__init__(page)
         self.page, self.drag, self.hits, self.levels = page, None, [], {}
+        self._total = (None, None)
         self.setMouseTracking(True)
 
     def strips(self):
         tracks = self.page.project.tracks
-        width = 108
-        return [(QRectF(16 + i * (width + 10), 12, width, self.height() - 24), t) for i, t in enumerate(tracks)]
+        return [(QRectF(self.SIDE + i * (self.WIDTH + self.GAP), 12, self.WIDTH, self.height() - 24), t)
+                for i, t in enumerate(tracks)]
+
+    def master_rect(self):
+        return QRectF(self.width() - self.SIDE - self.MASTER, 12, self.MASTER, self.height() - 24)
+
+    @staticmethod
+    def capsule():
+        return QColor("#3A3938") if QColor(T["bg"]).lightness() < 128 else QColor(T["card"])
+
+    def paint_icon(self, p, kind, box, colour):
+        """Значки кнопок: динамик с крестом, наушники, точка записи."""
+        c = box.center()
+        p.save()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(colour, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if kind == "mute":
+            body = QPainterPath()
+            body.moveTo(c.x() - 7, c.y() - 2.5)
+            body.lineTo(c.x() - 3.5, c.y() - 2.5)
+            body.lineTo(c.x() + 1, c.y() - 6)
+            body.lineTo(c.x() + 1, c.y() + 6)
+            body.lineTo(c.x() - 3.5, c.y() + 2.5)
+            body.lineTo(c.x() - 7, c.y() + 2.5)
+            body.closeSubpath()
+            p.drawPath(body)
+            p.drawLine(QPointF(c.x() + 4, c.y() - 3), QPointF(c.x() + 8, c.y() + 3))
+            p.drawLine(QPointF(c.x() + 8, c.y() - 3), QPointF(c.x() + 4, c.y() + 3))
+        elif kind == "solo":
+            p.drawArc(QRectF(c.x() - 7, c.y() - 7, 14, 14), 0, 180 * 16)
+            p.setBrush(colour)
+            p.drawRoundedRect(QRectF(c.x() - 8.5, c.y() + .5, 4, 6.5), 1.6, 1.6)
+            p.drawRoundedRect(QRectF(c.x() + 4.5, c.y() + .5, 4, 6.5), 1.6, 1.6)
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(colour)
+            p.drawEllipse(c, 5, 5)
+        p.restore()
 
     def paintEvent(self, _):
         p = painter(self)
         p.fillRect(self.rect(), QColor(T["card"]))
         self.hits = []
-        for rect, t in self.strips() + [(QRectF(self.width() - 136, 12, 120, self.height() - 24), None)]:
-            master = t is None
-            p.setPen(Qt.NoPen)
-            p.setBrush(cool())
-            p.drawRoundedRect(rect, 18, 18)
-            colour = QColor(T["ac"] if master else t["colour"])
-            p.setBrush(colour)
-            p.drawRoundedRect(QRectF(rect.left() + 14, rect.top() + 12, rect.width() - 28, 4), 2, 2)
-            p.setPen(QColor(T["fg"]))
-            p.setFont(font(11, True))
-            name = "Мастер" if master else t["name"]
-            p.drawText(QRectF(rect.left() + 6, rect.top() + 20, rect.width() - 12, 20), Qt.AlignCenter,
-                       p.fontMetrics().elidedText(name, Qt.ElideRight, int(rect.width() - 12)))
-            groove = QRectF(rect.center().x() - 22, rect.top() + 52, 16, rect.height() - 140)
+        now = time.perf_counter()
+        for k, (rect, t) in enumerate(self.strips() + [(self.master_rect(), None)]):
+            self.paint_strip(p, rect, t, k, now)
+
+    def paint_strip(self, p, rect, t, k, now):
+        master = t is None
+        project = self.page.project
+        chosen = (not master) and self.page.track_index == k
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(rect, 18, 18)
+        colour = QColor(T["ac"] if master else t["colour"])
+        key = "master" if master else t["id"]
+        self.hits.append((rect, t, "select", rect))
+        # шапка: цветная метка, значок и имя
+        p.setBrush(colour)
+        p.drawRoundedRect(QRectF(rect.left() + 14, rect.top() + 10, rect.width() - 28, 4), 2, 2)
+        badge = QRectF(rect.left() + 12, rect.top() + 22, 22, 22)
+        glass_lens(p, badge, 11)
+        p.setPen(QPen(colour, 1.8, Qt.SolidLine, Qt.RoundCap))
+        for dx, h in ((-3.5, 3), (0, 7), (3.5, 4.5)):
+            p.drawLine(QPointF(badge.center().x() + dx, badge.center().y() - h / 2),
+                       QPointF(badge.center().x() + dx, badge.center().y() + h / 2))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(11, True))
+        name = "Мастер" if master else t["name"]
+        p.drawText(QRectF(badge.right() + 6, rect.top() + 20, rect.width() - 52, 26), Qt.AlignVCenter | Qt.AlignLeft,
+                   p.fontMetrics().elidedText(name, Qt.ElideRight, int(rect.width() - 52)))
+        top = rect.top() + 54
+        if not master:                                  # панорама
+            pan = QRectF(rect.left() + 16, top, rect.width() - 32, 20)
+            groove = QRectF(pan.left(), pan.center().y() - 3, pan.width(), 6)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(groove, 8, 8)
-            volume = self.page.project.master_volume if master else t["volume"]
-            share = (volume + 48) / 60
-            y = groove.bottom() - share * groove.height()
-            glass_lens(p, QRectF(groove.left() - 8, y - 11, 32, 22), 8)
-            self.hits.append((groove.adjusted(-14, -12, 14, 12), t, "fader", groove))
-            meter = QRectF(rect.center().x() + 10, rect.top() + 52, 10, groove.height())
+            p.drawRoundedRect(groove, 3, 3)
+            p.setBrush(QColor(255, 255, 255, 40))
+            p.drawRoundedRect(QRectF(groove.center().x() - 1, pan.top() + 3, 2, 14), 1, 1)
+            at = groove.left() + 10 + (max(-1.0, min(1.0, t["pan"])) + 1) / 2 * (groove.width() - 20)
+            glass_lens(p, QRectF(at - 10, pan.top() + 2, 20, 16), 8)
+            self.hits.append((pan.adjusted(-6, -4, 6, 4), t, "pan", pan))
+            top += 26
+        bottom = rect.bottom() - (74 if master else 76)
+        body = QRectF(rect.left(), top, rect.width(), bottom - top)
+        groove = QRectF(rect.center().x() - 12, body.top() + 14, 16, body.height() - 28)
+        volume = project.master_volume if master else t["volume"]
+        # шкала дБ по ходу фейдера
+        p.setFont(font(9, True))
+        for mark in (12, 0, -6, -12, -24, -48):
+            y = groove.bottom() - (mark + 48) / 60 * groove.height()
+            p.setPen(QColor(T["fg"]) if mark == 0 else QColor(T["mu"]))
+            p.drawText(QRectF(groove.left() - 40, y - 7, 26, 14), Qt.AlignRight | Qt.AlignVCenter,
+                       ("0" if mark == 0 else f"{mark:+d}".replace("-", "−")))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(groove, 8, 8)
+        y = groove.bottom() - (volume + 48) / 60 * groove.height()
+        glass_lens(p, QRectF(groove.center().x() - 17, y - 11, 34, 22), 8)
+        self.hits.append((groove.adjusted(-18, -14, 18, 14), t, "fader", groove))
+        # стерео-измеритель
+        state = self.levels.get(key)
+        left = right = hold = 0.0
+        lit = False
+        if state:
+            left, right, hold, lit = state["l"], state["r"], state["hold"], now - state["clip"] < 1.5
+        meter_h = groove.height()
+        for j, value in enumerate((left, right)):
+            bar = QRectF(groove.right() + 10 + j * 9, groove.top(), 7, meter_h)
+            p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(meter, 5, 5)
-            level = self.levels.get("master" if master else t["id"], 0.0)
-            fill = QLinearGradient(0, meter.bottom(), 0, meter.top())
+            p.drawRoundedRect(bar, 3.5, 3.5)
+            fill = QLinearGradient(0, bar.bottom(), 0, bar.top())
             fill.setColorAt(0, QColor("#2F9E6E"))
-            fill.setColorAt(.7, QColor("#F2A13C"))
+            fill.setColorAt(.62, QColor("#2F9E6E"))
+            fill.setColorAt(.84, QColor("#F2A13C"))
             fill.setColorAt(1, QColor("#E5484D"))
-            high = meter.height() * max(0.0, min(1.0, level))
-            p.setBrush(fill)
-            p.drawRoundedRect(QRectF(meter.left(), meter.bottom() - high, meter.width(), high), 5, 5)
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(10, True))
-            p.drawText(QRectF(rect.left(), groove.bottom() + 10, rect.width(), 16), Qt.AlignCenter,
-                       f"{volume:+.1f} дБ".replace(".", ","))
-            if not master:
-                for k, (key, letter, tone) in enumerate((("mute", "M", "#9B9388"), ("solo", "S", "#F2A13C"))):
-                    box = QRectF(rect.center().x() - 30 + k * 34, rect.bottom() - 42, 28, 26)
+            high = meter_h * max(0.0, min(1.0, value))
+            if high > 1:
+                p.setBrush(fill)
+                p.drawRoundedRect(QRectF(bar.left(), bar.bottom() - high, bar.width(), high), 3.5, 3.5)
+            if hold > .02:
+                p.setBrush(QColor("#FFFFFF"))
+                p.drawRoundedRect(QRectF(bar.left(), bar.bottom() - meter_h * min(1.0, hold) - 1, bar.width(), 2), 1, 1)
+        led = QRectF(groove.right() + 10, groove.top() - 12, 16, 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#E5484D") if lit else QColor(T["card"]))
+        p.drawRoundedRect(led, 2.5, 2.5)
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(10, True))
+        p.drawText(QRectF(rect.left(), bottom + 2, rect.width(), 16), Qt.AlignCenter,
+                   f"{volume:+.1f} дБ".replace(".", ",").replace("-", "−"))
+        if master:
+            self.paint_loudness(p, rect, bottom + 20)
+        else:
+            cap = QRectF(rect.center().x() - 47, rect.bottom() - 50, 94, 32)
+            p.setPen(Qt.NoPen)
+            p.setBrush(self.capsule())
+            p.drawRoundedRect(cap, 12, 12)
+            for j, (what, on_colour) in enumerate((("mute", "#9B9388"), ("solo", "#F2A13C"), ("arm", "#E5484D"))):
+                box = QRectF(cap.left() + 3 + j * 30, cap.top() + 3, 28, 26)
+                active = (self.page.armed == t["id"]) if what == "arm" else t[what]
+                if active:
+                    p.setBrush(QColor(on_colour))
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(tone) if t[key] else QColor(T["card"]))
                     p.drawRoundedRect(box, 9, 9)
-                    p.setPen(QColor("#FFFFFF" if t[key] else T["mu"]))
-                    p.drawText(box, Qt.AlignCenter, letter)
-                    self.hits.append((box, t, key, box))
+                self.paint_icon(p, "rec" if what == "arm" else what, box,
+                                QColor("#1C1A18" if what != "arm" else "#FFFFFF") if active else QColor(T["mu"]))
+                self.hits.append((box, t, what, box))
+        if chosen:
+            p.setPen(QPen(QColor(T["ac"]), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 17, 17)
+
+    def paint_loudness(self, p, rect, y):
+        """У мастера: громкость в LUFS сейчас и по всему проекту (по последнему сведению)."""
+        blocks = self.page.loud
+        now = core_loud_now(blocks, self.page.playhead)
+        if self._total[0] is not blocks:      # общая громкость считаем один раз на сведение
+            self._total = (blocks, core_loud_total(blocks))
+        total = self._total[1]
+        p.setFont(font(9, True))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(rect.left(), y, rect.width(), 14), Qt.AlignCenter, "LUFS")
+        p.setFont(font(15, True))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(rect.left(), y + 12, rect.width(), 22), Qt.AlignCenter,
+                   "—" if now is None else f"{now:.1f}".replace(".", ",").replace("-", "−"))
+        p.setFont(font(9, True))
+        p.setPen(QColor(T["mu"]))
+        p.drawText(QRectF(rect.left(), y + 34, rect.width(), 14), Qt.AlignCenter,
+                   "всего " + ("—" if total is None else f"{total:.1f}".replace(".", ",").replace("-", "−")))
 
     def mousePressEvent(self, event):
         for rect, t, key, groove in self.hits:
-            if rect.contains(event.position()):
-                self.page.before_edit()
-                if key in ("mute", "solo"):
-                    t[key] = not t[key]
-                    self.page.edited(record=False)
-                else:
-                    self.drag = (t, groove)
-                    self.slide(event.position())
+            if not rect.contains(event.position()):
+                continue
+            if key == "select":
+                if t is not None:
+                    self.page.track_index = self.page.project.tracks.index(t)
+                    self.page.refresh_inspector()
                 self.update()
                 return
+            self.page.before_edit()
+            if key in ("mute", "solo"):
+                t[key] = not t[key]
+                self.page.edited(record=False)
+            elif key == "arm":
+                self.page.armed = None if self.page.armed == t["id"] else t["id"]
+                self.page.sync_transport()
+            else:
+                self.drag = (t, groove, key)
+                self.slide(event.position())
+            self.update()
+            return
 
     def slide(self, pos):
-        t, groove = self.drag
-        share = max(0.0, min(1.0, (groove.bottom() - pos.y()) / groove.height()))
-        value = round(-48 + share * 60, 1)
-        if t is None:
-            self.page.project.master_volume = value
+        t, groove, kind = self.drag
+        if kind == "pan":
+            share = (pos.x() - groove.left() - 10) / max(1.0, groove.width() - 20)
+            value = max(-1.0, min(1.0, share * 2 - 1))
+            t["pan"] = 0.0 if abs(value) < .06 else round(value, 2)
         else:
-            t["volume"] = value
+            share = max(0.0, min(1.0, (groove.bottom() - pos.y()) / groove.height()))
+            value = round(-48 + share * 60, 1)
+            if t is None:
+                self.page.project.master_volume = value
+            else:
+                t["volume"] = value
         self.page.live_change()
         self.update()
 
@@ -747,8 +887,10 @@ class Mixer(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         for rect, t, key, _ in self.hits:
-            if rect.contains(event.position()) and key == "fader":
-                if t is None:
+            if rect.contains(event.position()) and key in ("fader", "pan"):
+                if key == "pan":
+                    t["pan"] = 0.0
+                elif t is None:
                     self.page.project.master_volume = 0.0
                 else:
                     t["volume"] = 0.0
