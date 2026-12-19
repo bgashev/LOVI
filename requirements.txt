@@ -11,6 +11,7 @@ segno
 tesserocr>=2.13
 zxing-cpp
 numpy
+scipy>=1.11
 mutagen
 cryptography
 vtracer>=1.0
