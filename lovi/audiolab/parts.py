@@ -1022,7 +1022,7 @@ class EqGraph(QWidget):
     def __init__(self, card, params):
         super().__init__(card)
         self.card, self.params, self.drag = card, params, None
-        self.setFixedHeight(150)
+        self.setFixedHeight(190)
         self.setMouseTracking(True)
 
     def values(self):

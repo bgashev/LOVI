@@ -112,13 +112,13 @@ class Card(QWidget):
         lay.addLayout(top)
         values = {**core.default_params(fx["kind"]), **fx.get("params", {})}
         self.sliders, self.graph = {}, None
-        if fx["kind"] == "eq":                      # кривая над ползунками и меню пресетов
+        if fx["kind"] == "eq":                      # только кривая (точки тянутся мышью) и меню пресетов
             self.graph = EqGraph(self, values)
             lay.addWidget(self.graph)
             presets = Chip("tune", "Пресет", "Готовые настройки тембра")
             presets.clicked.connect(self.preset_menu)
             lay.addWidget(presets, 0, Qt.AlignLeft)
-        for key, text, low, high, default, unit in params:
+        for key, text, low, high, default, unit in (() if fx["kind"] == "eq" else params):
             slider = Glass(text, low, high, values[key], unit, None, self, default)
             slider.moved.connect(lambda value, key=key: self.set(key, value))
             slider.settled.connect(lambda _: self.page.edited(record=False))
