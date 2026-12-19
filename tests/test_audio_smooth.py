@@ -89,3 +89,20 @@ class Tools(Base):
         p.denoise()
         self.assertNotEqual(t["clips"][0]["source"], before)
         p.undo()
+
+
+class Stereo(Base):
+    def test_stereo_lanes(self):
+        import numpy as np
+        from lovi.audiolab import core
+        p = self.page
+        c = p.project.tracks[0]["clips"][0]
+        self.assertFalse(p.project.is_stereo(c["source"]))          # тон одинаковый в обоих каналах
+        audio = p.project.sources[c["source"]].copy()
+        audio[1] *= .3
+        c["source"] = p.project.add_source(audio, "стерео")
+        self.assertTrue(p.project.is_stereo(c["source"]))
+        p.timeline.baked.clear()
+        p.timeline.grab()
+        self.assertTrue(p.timeline.baked)
+        self.assertEqual(p.project.peaks(c["source"], 0, 1, 10, 0).shape, (10, 2))

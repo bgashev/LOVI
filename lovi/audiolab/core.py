@@ -379,27 +379,40 @@ class Project:
         t["clips"].append(twin)
         return twin
 
-    def mono_of(self, source, audio):
-        """Моно-версия источника для волны: считаем один раз, а не при каждой перерисовке."""
+    def mono_of(self, source, audio, channel=None):
+        """Моно-версия источника (или один канал) для волны: считаем один раз, а не при каждой перерисовке."""
         monos = self.__dict__.setdefault("monos", {})
-        known = monos.get(source)
+        known = monos.get((source, channel))
         if known is None or known[0] is not audio:
-            known = (audio, audio.mean(axis=0).astype(np.float32))
-            monos[source] = known
+            line = audio.mean(axis=0) if channel is None else audio[min(channel, audio.shape[0] - 1)]
+            known = (audio, line.astype(np.float32))
+            monos[(source, channel)] = known
         return known[1]
+
+    def is_stereo(self, source):
+        """Каналы заметно различаются: тогда волну рисуем двумя дорожками."""
+        audio = self.sources.get(source)
+        flags = self.__dict__.setdefault("stereo", {})
+        if audio is None or audio.shape[0] < 2:
+            return False
+        if source not in flags or flags[source][0] is not audio:
+            step = max(1, audio.shape[1] // 200000)
+            diff = float(np.abs(audio[0, ::step] - audio[1, ::step]).max())
+            flags[source] = (audio, diff > 2e-3)
+        return flags[source][1]
 
     def peek(self, t, total):
         """Готовая дорожка из кэша или None: для измерителя, который не должен ничего пересчитывать."""
         key = hashlib.md5(json.dumps([t["clips"], t["fx"], total], sort_keys=True).encode()).hexdigest()
         return self.cache.get(key)
 
-    def peaks(self, source, start, length, count):
+    def peaks(self, source, start, length, count, channel=None):
         """Огибающая для рисования волны: count пар (мин, макс)."""
         audio = self.sources.get(source)
         if audio is None or count <= 0:
             return np.zeros((count, 2), np.float32)
         a, b = int(start * RATE), int((start + length) * RATE)
-        whole = self.mono_of(source, audio)
+        whole = self.mono_of(source, audio, channel)
         a, b = max(0, a), min(audio.shape[1], b)
         mono = whole[a:b]
         if mono.size < count:

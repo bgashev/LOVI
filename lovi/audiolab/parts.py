@@ -394,23 +394,34 @@ class Timeline(QWidget):
         count = max(1, int(visible.width()))
         start = c["offset"] + (visible.left() - local.left()) / self.pps
         length = visible.width() / self.pps
-        peaks = self.project.peaks(c["source"], start, length, count)
-        if c.get("reverse"):
-            peaks = self.project.peaks(c["source"], c["offset"] + c["length"] - (visible.right() - local.left()) / self.pps,
-                                       length, count)[::-1]
         gain = 10 ** (c.get("gain", 0) / 20)
-        mid = 18 + (rect.height() - 18) / 2
-        half = (rect.height() - 22) / 2
         xs = np.arange(count) + visible.left()
-        top = np.clip(peaks[:, 1] * gain, -1, 1) * half
-        low = np.clip(peaks[:, 0] * gain, -1, 1) * half
         rel = xs - local.left()
         k = np.ones(count)
         if fade_in > 1:
             k = np.where(rel < fade_in, (rel / fade_in) ** 2, k)
         if fade_out > 1:
             k = np.minimum(k, np.where(local.right() - xs < fade_out, ((local.right() - xs) / fade_out) ** 2, 1.0))
-        lines = [QLineF(x, mid - a * m, x, mid - b * m + .5) for x, a, b, m in zip(xs, top, low, k)]
+        stereo = self.project.is_stereo(c["source"]) and rect.height() >= 60
+        body_top, body_bottom = 18, rect.height() - 4
+        if stereo:          # два канала: левый сверху, правый снизу
+            middle = (body_top + body_bottom) / 2
+            jobs = ((0, (body_top + middle) / 2, (middle - body_top) / 2 - 1),
+                    (1, (middle + body_bottom) / 2, (body_bottom - middle) / 2 - 1))
+        else:
+            jobs = ((None, (body_top + body_bottom) / 2, (rect.height() - 22) / 2),)
+        lines = []
+        for channel, mid, half in jobs:
+            peaks = self.project.peaks(c["source"], start, length, count, channel)
+            if c.get("reverse"):
+                peaks = self.project.peaks(c["source"], c["offset"] + c["length"] - (visible.right() - local.left()) / self.pps,
+                                           length, count, channel)[::-1]
+            top = np.clip(peaks[:, 1] * gain, -1, 1) * half
+            low = np.clip(peaks[:, 0] * gain, -1, 1) * half
+            lines += [QLineF(x, mid - a * m, x, mid - b * m + .5) for x, a, b, m in zip(xs, top, low, k)]
+        if stereo:
+            p.setPen(QPen(QColor(255, 255, 255, 38), 1))
+            p.drawLine(QPointF(local.left(), (body_top + body_bottom) / 2), QPointF(local.right(), (body_top + body_bottom) / 2))
         p.setPen(QPen(soft(QColor(T["fg"]), 170 if not dim else 80), 1))
         p.drawLines(lines)
         for length_px, at_left in ((fade_in, True), (fade_out, False)):
