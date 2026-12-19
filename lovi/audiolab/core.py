@@ -510,6 +510,31 @@ def denoise(audio, strength=.6):
     return out.astype(np.float32)
 
 
+def cut_pauses(audio, spans, fade=.02):
+    """Склеить куски со звуком вплотную; на стыках короткие плавные края, чтобы не щёлкало."""
+    pieces = []
+    for a, b in spans:
+        piece = audio[:, int(a * RATE):int(b * RATE)].copy()
+        n = min(int(fade * RATE), piece.shape[1] // 3)
+        if n > 0:
+            piece[:, :n] *= np.linspace(0, 1, n, dtype=np.float32)
+            piece[:, -n:] *= np.linspace(1, 0, n, dtype=np.float32)
+        pieces.append(piece)
+    return np.concatenate(pieces, axis=1) if pieces else audio
+
+
+def to_loudness(audio, target=-14.0, ceiling=-1.0):
+    """Выровнять до целевых LUFS; пик не выше ceiling дБ (грубая защита от перегруза). Возвращает (звук, было LUFS)."""
+    now = loud_total(loud_blocks(audio))
+    if now is None:
+        return audio, None
+    gain = 10 ** ((target - now) / 20)
+    peak = float(np.abs(audio).max())
+    if peak > 0:
+        gain = min(gain, 10 ** (ceiling / 20) / peak)
+    return (audio * gain).astype(np.float32), now
+
+
 def speech_spans(audio, threshold_db=-42.0, pause=.4, pad=.08):
     """Куски со звуком: [(начало, конец)] в секундах. Пауза короче pause не режется, вокруг речи остаётся pad."""
     mono = np.abs(audio).max(axis=0) if audio.size else np.zeros(0)
