@@ -22,6 +22,7 @@ from ..toolparts import painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import core
+from .clicks import track as clicks_track
 from .parts import HEAD, ROW, RULER, Chip, Glass, Heads, Mixer, Timeline
 
 SIDE = 22
@@ -187,14 +188,15 @@ class AudioPage(FullPage):
         for key, glyph, tip in (("start", "back", "В начало · Home"), ("play", "play", "Играть · Пробел"),
                                 ("stop", "stop", "Стоп"), ("rec", "rec", "Запись с микрофона · R"),
                                 ("loop", "loop", "Повтор области · L (тяни по линейке)"),
-                                ("snap", "magnet", "Магнит: липнуть к долям и краям")):
-            chip = Chip(glyph, "", tip, self, toggle=key in ("loop", "snap"))
+                                ("snap", "magnet", "Магнит: липнуть к долям и краям"),
+                                ("click", "metro", "Метроном: щелчки по долям при проигрывании")):
+            chip = Chip(glyph, "", tip, self, toggle=key in ("loop", "snap", "click"))
             chip.clicked.connect(lambda key=key: self.transport(key))
             self.chips[key] = chip
         self.chips["snap"].on = True
         self.clock = QLabel(self)
         self.clock.setAlignment(Qt.AlignCenter)
-        self.bpm_chip = Chip("metro", "120 BPM", "Темп для сетки и магнита · щёлкни, чтобы задать", self)
+        self.bpm_chip = Chip("tune", "120 BPM", "Темп для сетки и магнита · щёлкни, чтобы задать", self)
         self.bpm_chip.clicked.connect(self.ask_bpm)
         self.cap = Capsule((("undo", "Отменить", "Ctrl+Z", self.undo), ("redo", "Вернуть", "Ctrl+Y", self.redo),
                             ("share", "Отправить · LOVI Drop", "", self.to_drop)), self)
@@ -219,6 +221,7 @@ class AudioPage(FullPage):
         self.ticker.timeout.connect(self.tick)
         self.clock_raw, self.clock_pos, self.clock_at, self.meter_at = None, 0.0, 0.0, 0.0
         self.loud = None        # блоки громкости последнего сведения (для LUFS мастера)
+        self.metronome = False  # щелчки по долям подмешиваются в сведение для прослушивания
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.rerender)
@@ -333,7 +336,7 @@ class AudioPage(FullPage):
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
         row = TOP + 54
         self.views.move(SIDE, row)
-        order = ("start", "play", "stop", "rec", "loop", "snap")
+        order = ("start", "play", "stop", "rec", "loop", "snap", "click")
         x = (w - (len(order) * 40 + 150 + 12 + self.bpm_chip.width())) // 2
         for key in order[:4]:
             self.chips[key].move(x, row + 1)
@@ -433,6 +436,7 @@ class AudioPage(FullPage):
         self.chips["rec"].on = self.recorder is not None
         self.chips["loop"].on = self.looping
         self.chips["snap"].on = self.project.snap
+        self.chips["click"].on = self.metronome
         for chip in self.chips.values():
             chip.update()
         self.clock.setText(core.seconds_text(self.playhead))
@@ -460,6 +464,11 @@ class AudioPage(FullPage):
             self.looping = not self.looping
         if key == "snap":
             self.project.snap = not self.project.snap
+        if key == "click":
+            self.metronome = not self.metronome
+            self.render_stale = True
+            if self.player.playbackState() == QMediaPlayer.PlayingState or self.want_play:
+                self.later.start(80)
         self.sync_transport()
         self.timeline.update()
 
@@ -621,17 +630,20 @@ class AudioPage(FullPage):
             return self.later.start(200)
         project = self.project
         master = project.master_volume
+        clicks, bpm = self.metronome, project.bpm
 
         def job(progress, cancelled):
             progress(.1, "Свожу")
             audio = project.mix()
             if master:
                 audio = audio * (10 ** (master / 20))
+            self.loud = core.loud_blocks(audio)        # громкость считаем без щелчков метронома
+            if clicks and audio.shape[1]:
+                audio = audio + clicks_track(audio.shape[1], bpm)[None, :]
             folder = os.path.join(tempfile.gettempdir(), "lovi-audiolab")
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, f"mix-{time.time_ns()}.wav")
             core.write(audio, path)
-            self.loud = core.loud_blocks(audio)
             return path
         self.render_stale = False
         self.work.start(job)

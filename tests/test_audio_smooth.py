@@ -52,3 +52,19 @@ class Marks(Base):
         self.assertEqual(len(p.project.markers), 0)
         p.redo()
         p.timeline.grab()
+
+
+class Click(Base):
+    def test_clicks_track_and_toggle(self):
+        from lovi.audiolab import clicks, core
+        x = clicks.track(core.RATE * 3, 120)
+        self.assertEqual(x.shape[0], core.RATE * 3)
+        self.assertGreater(float(abs(x[:2000]).max()), .3)                     # первая доля
+        spots = [i for i in range(0, len(x), 100) if abs(x[i:i + 100]).max() > .05]
+        self.assertGreater(len(spots), 3)
+        self.assertGreater(float(abs(x[:4000]).max()), float(abs(x[core.RATE // 2:core.RATE // 2 + 4000]).max()))
+        p = self.page
+        p.transport("click")
+        self.assertTrue(p.metronome)
+        p.transport("click")
+        self.assertFalse(p.metronome)
