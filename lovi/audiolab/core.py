@@ -332,19 +332,33 @@ class Project:
         t["clips"].append(twin)
         return twin
 
+    def mono_of(self, source, audio):
+        """Моно-версия источника для волны: считаем один раз, а не при каждой перерисовке."""
+        monos = self.__dict__.setdefault("monos", {})
+        known = monos.get(source)
+        if known is None or known[0] is not audio:
+            known = (audio, audio.mean(axis=0).astype(np.float32))
+            monos[source] = known
+        return known[1]
+
+    def peek(self, t, total):
+        """Готовая дорожка из кэша или None: для измерителя, который не должен ничего пересчитывать."""
+        key = hashlib.md5(json.dumps([t["clips"], t["fx"], total], sort_keys=True).encode()).hexdigest()
+        return self.cache.get(key)
+
     def peaks(self, source, start, length, count):
         """Огибающая для рисования волны: count пар (мин, макс)."""
         audio = self.sources.get(source)
         if audio is None or count <= 0:
             return np.zeros((count, 2), np.float32)
         a, b = int(start * RATE), int((start + length) * RATE)
-        piece = audio[:, max(0, a):min(audio.shape[1], b)]
-        if piece.shape[1] < count:
-            mono = piece.mean(axis=0) if piece.size else np.zeros(1, np.float32)
+        whole = self.mono_of(source, audio)
+        a, b = max(0, a), min(audio.shape[1], b)
+        mono = whole[a:b]
+        if mono.size < count:
             idx = np.linspace(0, max(0, mono.size - 1), count).astype(int) if mono.size else np.zeros(count, int)
             values = mono[idx] if mono.size else np.zeros(count, np.float32)
             return np.stack([np.minimum(values, 0), np.maximum(values, 0)], axis=1)
-        mono = piece.mean(axis=0)
         usable = mono[: mono.size // count * count].reshape(count, -1)
         return np.stack([usable.min(axis=1), usable.max(axis=1)], axis=1)
 

@@ -214,8 +214,10 @@ class AudioPage(FullPage):
         self.player.setAudioOutput(self.output)
         self.player.mediaStatusChanged.connect(self.media_status)
         self.ticker = QTimer(self)
-        self.ticker.setInterval(30)
+        self.ticker.setTimerType(Qt.PreciseTimer)
+        self.ticker.setInterval(8)          # ~120 раз в секунду: движение головки ограничено только экраном
         self.ticker.timeout.connect(self.tick)
+        self.clock_raw, self.clock_pos, self.clock_at, self.meter_at = None, 0.0, 0.0, 0.0
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.rerender)
@@ -231,7 +233,8 @@ class AudioPage(FullPage):
                             ("Home", lambda: self.seek(0)), ("End", lambda: self.seek(self.project.length())),
                             ("R", lambda: self.transport("rec")), ("L", lambda: self.transport("loop")),
                             ("Ctrl+E", self.export_menu), ("Ctrl+I", self.browse), ("Ctrl+=", lambda: self.zoom(1.4)),
-                            ("Ctrl+-", lambda: self.zoom(1 / 1.4)), ("M", self.mute_track), ("Ctrl+A", self.select_all)):
+                            ("Ctrl+-", lambda: self.zoom(1 / 1.4)), ("M", self.mute_track), ("Ctrl+A", self.select_all),
+                            ("Escape", self.deselect)):
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
             short.activated.connect(slot)
@@ -392,6 +395,19 @@ class AudioPage(FullPage):
         self.timeline.update()
 
     # --- транспорт ---
+    def deselect(self):
+        """Снять выделение: сначала отрезок цикла, потом выбранные клипы."""
+        if self.loop:
+            self.loop, self.looping = None, False
+        else:
+            self.chosen_clips = set()
+        self.sync_transport()
+        self.timeline.update()
+        self.picked_refresh()
+
+    def picked_refresh(self):
+        self.refresh_inspector()
+
     def sync_transport(self):
         playing = self.player.playbackState() == QMediaPlayer.PlayingState or self.want_play
         self.chips["play"].glyph = "pause" if playing else "play"
@@ -443,6 +459,7 @@ class AudioPage(FullPage):
         self.playhead = max(0.0, second)
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.setPosition(int(self.playhead * 1000))
+            self.anchor(self.playhead)
         self.follow_view()
         self.sync_transport()
         self.timeline.update()
@@ -469,6 +486,7 @@ class AudioPage(FullPage):
         self.player.setSource(QUrl.fromLocalFile(self.render_file))
         self.player.setPosition(int(self.playhead * 1000))
         self.player.play()
+        self.anchor(self.playhead)
         self.ticker.start()
         self.sync_transport()
 
@@ -476,6 +494,7 @@ class AudioPage(FullPage):
         if status == QMediaPlayer.LoadedMedia and self.want_play:
             self.player.setPosition(int(self.playhead * 1000))
             self.player.play()
+            self.anchor(self.playhead)
         if status == QMediaPlayer.EndOfMedia:
             if self.looping and self.loop:
                 self.seek(self.loop[0])
@@ -491,41 +510,61 @@ class AudioPage(FullPage):
             self.toggle_record()
         self.sync_transport()
 
+    def anchor(self, second):
+        """Привязать «часы» головки к моменту: между показаниями плеера время считаем сами."""
+        self.clock_raw, self.clock_pos, self.clock_at = self.player.position() / 1000, second, time.perf_counter()
+
     def tick(self):
         if self.player.playbackState() != QMediaPlayer.PlayingState:
             return
-        self.playhead = self.player.position() / 1000
+        now = time.perf_counter()
+        raw = self.player.position() / 1000
+        if raw != self.clock_raw:           # плеер сообщает позицию редкими шагами
+            self.clock_raw, self.clock_pos, self.clock_at = raw, raw, now
+        guess = self.clock_pos + (now - self.clock_at)
+        before = self.playhead
+        # между показаниями идём по своим часам; назад без перемотки не прыгаем
+        self.playhead = max(before, guess) if abs(guess - before) < .15 else guess
         if self.looping and self.loop and self.playhead >= self.loop[1] > self.loop[0]:
             self.playhead = self.loop[0]
             self.player.setPosition(int(self.playhead * 1000))
+            self.anchor(self.playhead)
+        line = self.timeline
+        scrolled = line.x0
         self.follow_view()
-        self.clock.setText(core.seconds_text(self.playhead))
-        self.timeline.update()
-        if self.view_mode == "mix":
+        if line.x0 != scrolled or self.playhead < before:
+            line.update()
+        else:
+            line.playhead_moved(line.x_of(before), line.x_of(self.playhead))
+        text = core.seconds_text(self.playhead)
+        if text != self.clock.text():
+            self.clock.setText(text)
+        if self.view_mode == "mix" and now - self.meter_at > .033:
+            self.meter_at = now
             self.meter()
 
     def meter(self):
-        levels = {}
+        """Уровни дорожек под головкой. Только по готовому кэшу: считать фильтры в такте проигрывания нельзя —
+        окно замирало бы после каждой правки ползунка. Пока дорожка не пересчитана, уровень плавно спадает."""
+        import math
+        levels = dict(self.mixer.levels)
         spot = int(self.playhead * core.RATE)
-        size = 2048
-        total = int((self.project.length() + .5) * core.RATE) + (core.RATE * 2 if any(t["fx"] for t in self.project.tracks) else 0)
+        project = self.project
+        total = int((project.length() + .5) * core.RATE) + (core.RATE * 2 if any(t["fx"] for t in project.tracks) else 0)
         loud = 0.0
-        for t in self.project.tracks:
-            audio = None
-            for key, value in self.project.cache.items():
-                pass
-            try:
-                audio = self.project.track_audio(t, total)
-            except Exception:
-                audio = None
-            if audio is None or spot >= audio.shape[1]:
-                levels[t["id"]] = 0.0
-                continue
-            piece = audio[:, spot:spot + size]
-            rms = float((piece ** 2).mean() ** .5) * 10 ** (t["volume"] / 20) if piece.size else 0.0
-            level = max(0.0, 1 + 20 * __import__("math").log10(max(rms, 1e-5)) / 60)
-            levels[t["id"]] = 0.0 if t["mute"] else level
-            loud = max(loud, levels[t["id"]])
+        for t in project.tracks:
+            audio = project.peek(t, total)
+            if audio is None:
+                level = levels.get(t["id"], 0.0) * .9
+            elif spot >= audio.shape[1]:
+                level = 0.0
+            else:
+                piece = audio[:, spot:spot + 2048]
+                rms = float((piece ** 2).mean() ** .5) * 10 ** (t["volume"] / 20) if piece.size else 0.0
+                level = max(0.0, 1 + 20 * math.log10(max(rms, 1e-5)) / 60)
+            level = 0.0 if t["mute"] else level
+            levels[t["id"]] = level
+            loud = max(loud, level)
         levels["master"] = loud
         self.mixer.levels = levels
         self.mixer.update()

@@ -83,7 +83,8 @@ def things(dark, paper, hole):
         "wordcraft": _box(10, 6, 28, 36, 7, D) + _line("M16 18l4 14 4-9 4 9 4-14", K, 3),
         "gridcraft": _box(6, 9, 36, 30, 7, D) + _line("M6 19h36M6 29h36M18 19v20M30 19v20", Q, 2)
         + _box(19, 20, 10, 8, 2, K),
-        "viewpdf": page(13, 7) + _shape("M27 7l8 8h-8z", K) + _line("M18 22h12M18 28h12M18 34h7", "#2c2825", 2.5),
+        "viewpdf": _box(10, 6, 28, 36, 7, D) + _shape("M27 6h4a7 7 0 0 1 7 7v3h-7a4 4 0 0 1-4-4z", K)
+        + _line("M17 25h14M17 31h14M17 37h8", Q, 3),
         "split": '<g transform="rotate(-10 14 26)">' + page(4, 9) + '</g><g transform="rotate(10 34 26)">'
         + page(23, 9) + "</g>" + _line("M24 5v38", K, 2.5),
         "join": page(7, 5) + page(19, 11) + _dot(35, 35, 9, K) + _line("M31 35h8M35 31v8", "#ffffff"),

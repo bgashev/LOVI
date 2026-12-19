@@ -2,8 +2,8 @@
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ..office import glyphs
@@ -163,6 +163,7 @@ class Timeline(QWidget):
         self.drag = None
         self.hover = None
         self.peaks = {}
+        self.baked = {}     # готовые картинки клипов: ключ — всё, что влияет на вид
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
 
@@ -290,67 +291,31 @@ class Timeline(QWidget):
             second += step
 
     def paint_clip(self, p, i, t, c):
+        """Клип рисуется в картинку один раз; пока ничего не менялось, кадр — это просто вставка картинки."""
         rect = self.clip_rect(i, c)
         if rect.right() < 0 or rect.left() > self.width():
             return
         colour = QColor(t["colour"])
         chosen = c["id"] in self.page.chosen_clips
         dim = t["mute"]
-        p.setPen(Qt.NoPen)
-        p.setBrush(soft(colour, 70 if dim else 120))
-        p.drawRoundedRect(rect, 10, 10)
-        p.save()
-        clip_path = QPainterPath()
-        clip_path.addRoundedRect(rect, 10, 10)
-        p.setClipPath(clip_path)
-        p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 18), soft(colour, 200 if not dim else 110))
-        visible = rect.intersected(QRectF(0, rect.top(), self.width(), rect.height()))
-        count = max(1, int(visible.width()))
-        start = c["offset"] + (visible.left() - rect.left()) / self.pps
-        length = visible.width() / self.pps
-        peaks = self.project.peaks(c["source"], start, length, count)
-        if c.get("reverse"):
-            peaks = self.project.peaks(c["source"], c["offset"] + c["length"] - (visible.right() - rect.left()) / self.pps,
-                                       length, count)[::-1]
-        gain = 10 ** (c.get("gain", 0) / 20)
-        mid = rect.top() + 18 + (rect.height() - 18) / 2
-        half = (rect.height() - 22) / 2
-        p.setPen(QPen(soft(QColor(T["fg"]), 170 if not dim else 80), 1))
-        xs = np.arange(count) + visible.left()
-        top = np.clip(peaks[:, 1] * gain, -1, 1) * half
-        low = np.clip(peaks[:, 0] * gain, -1, 1) * half
         fade_in = c["fade_in"] * self.pps
         fade_out = c["fade_out"] * self.pps
-        lines = []
-        for x, a, b in zip(xs, top, low):
-            k = 1.0
-            rel = x - rect.left()
-            if fade_in > 1 and rel < fade_in:
-                k = (rel / fade_in) ** 2
-            if fade_out > 1 and rect.right() - x < fade_out:
-                k = min(k, ((rect.right() - x) / fade_out) ** 2)
-            lines.append((QPointF(x, mid - a * k), QPointF(x, mid - b * k + .5)))
-        for a, b in lines:
-            p.drawLine(a, b)
-        for edge, length_px, left in ((rect.left(), fade_in, True), (rect.right(), fade_out, False)):
-            if length_px > 1:
-                path = QPainterPath()
-                if left:
-                    path.moveTo(rect.left(), rect.bottom())
-                    path.quadTo(rect.left() + length_px * .5, rect.bottom(), rect.left() + length_px, rect.top() + 18)
-                else:
-                    path.moveTo(rect.right(), rect.bottom())
-                    path.quadTo(rect.right() - length_px * .5, rect.bottom(), rect.right() - length_px, rect.top() + 18)
-                p.setPen(QPen(QColor("#FFFFFF"), 1.4))
-                p.drawPath(path)
-        p.setPen(QColor("#FFFFFF"))
-        p.setFont(font(10, True))
+        left, right = max(rect.left(), 0.0), min(rect.right(), float(self.width()))
+        shown = max(1, int(math.ceil(right - left)))
+        ratio = self.devicePixelRatioF()
         name = c.get("name") or self.project.names.get(c["source"], "")
-        label = p.fontMetrics().elidedText(name + (" · ⟲" if c.get("reverse") else "") +
-                                           (f" · {c['gain']:+.0f} дБ" if abs(c.get("gain", 0)) >= .5 else ""),
-                                           Qt.ElideRight, int(max(0, rect.width() - 16)))
-        p.drawText(QRectF(rect.left() + 8, rect.top(), rect.width() - 12, 18), Qt.AlignVCenter | Qt.AlignLeft, label)
-        p.restore()
+        key = (c["id"], c["source"], round(c["offset"], 3), round(c["length"], 3), round(self.pps, 3),
+               round(c["fade_in"], 3), round(c["fade_out"], 3), round(c.get("gain", 0), 2), bool(c.get("reverse")),
+               t["colour"], dim, name, int(rect.width()), int(rect.height()), int(max(0, -rect.left())), shown,
+               ratio, T["fg"])
+        cache = self.baked
+        picture = cache.pop(key, None)
+        if picture is None:
+            picture = self.bake_clip(colour, dim, c, name, rect, fade_in, fade_out, shown, ratio)
+            while len(cache) >= 48:
+                cache.pop(next(iter(cache)))
+        cache[key] = picture
+        p.drawPixmap(QPointF(round(left), rect.top()), picture)
         for spot in (rect.left() + fade_in, rect.right() - fade_out):   # ручки затуханий
             p.setPen(QPen(QColor("#FFFFFF"), 1.5))
             p.setBrush(colour)
@@ -359,6 +324,69 @@ class Timeline(QWidget):
             p.setPen(QPen(QColor(T["fg"]), 2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 9, 9)
+
+    def bake_clip(self, colour, dim, c, name, rect, fade_in, fade_out, shown, ratio):
+        """Тело клипа без ручек и рамки выбора: подложка, шапка, волна, затухания, название."""
+        picture = QPixmap(max(1, int(shown * ratio)), max(1, int(rect.height() * ratio)))
+        picture.setDevicePixelRatio(ratio)
+        picture.fill(Qt.transparent)
+        p = QPainter(picture)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        local = QRectF(min(0.0, rect.left()), 0, rect.width(), rect.height())    # слева часть может быть за краем
+        p.setPen(Qt.NoPen)
+        p.setBrush(soft(colour, 70 if dim else 120))
+        p.drawRoundedRect(local, 10, 10)
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(local, 10, 10)
+        p.setClipPath(clip_path)
+        p.fillRect(QRectF(local.left(), 0, local.width(), 18), soft(colour, 200 if not dim else 110))
+        visible = local.intersected(QRectF(0, 0, shown, rect.height()))
+        count = max(1, int(visible.width()))
+        start = c["offset"] + (visible.left() - local.left()) / self.pps
+        length = visible.width() / self.pps
+        peaks = self.project.peaks(c["source"], start, length, count)
+        if c.get("reverse"):
+            peaks = self.project.peaks(c["source"], c["offset"] + c["length"] - (visible.right() - local.left()) / self.pps,
+                                       length, count)[::-1]
+        gain = 10 ** (c.get("gain", 0) / 20)
+        mid = 18 + (rect.height() - 18) / 2
+        half = (rect.height() - 22) / 2
+        xs = np.arange(count) + visible.left()
+        top = np.clip(peaks[:, 1] * gain, -1, 1) * half
+        low = np.clip(peaks[:, 0] * gain, -1, 1) * half
+        rel = xs - local.left()
+        k = np.ones(count)
+        if fade_in > 1:
+            k = np.where(rel < fade_in, (rel / fade_in) ** 2, k)
+        if fade_out > 1:
+            k = np.minimum(k, np.where(local.right() - xs < fade_out, ((local.right() - xs) / fade_out) ** 2, 1.0))
+        lines = [QLineF(x, mid - a * m, x, mid - b * m + .5) for x, a, b, m in zip(xs, top, low, k)]
+        p.setPen(QPen(soft(QColor(T["fg"]), 170 if not dim else 80), 1))
+        p.drawLines(lines)
+        for length_px, at_left in ((fade_in, True), (fade_out, False)):
+            if length_px > 1:
+                path = QPainterPath()
+                if at_left:
+                    path.moveTo(local.left(), local.bottom())
+                    path.quadTo(local.left() + length_px * .5, local.bottom(), local.left() + length_px, 18)
+                else:
+                    path.moveTo(local.right(), local.bottom())
+                    path.quadTo(local.right() - length_px * .5, local.bottom(), local.right() - length_px, 18)
+                p.setPen(QPen(QColor("#FFFFFF"), 1.4))
+                p.drawPath(path)
+        p.setPen(QColor("#FFFFFF"))
+        p.setFont(font(10, True))
+        label = p.fontMetrics().elidedText(name + (" · ⟲" if c.get("reverse") else "") +
+                                           (f" · {c['gain']:+.0f} дБ" if abs(c.get("gain", 0)) >= .5 else ""),
+                                           Qt.ElideRight, int(max(0, rect.width() - 16)))
+        p.drawText(QRectF(local.left() + 8, 0, local.width() - 12, 18), Qt.AlignVCenter | Qt.AlignLeft, label)
+        p.end()
+        return picture
+
+    def playhead_moved(self, before, after):
+        """Только головка сдвинулась: перерисовываем узкую полосу, а не весь таймлайн."""
+        left = int(min(before, after)) - 10
+        self.update(left, 0, int(abs(after - before)) + 21, self.height())
 
     # --- мышь ---
     def mousePressEvent(self, event):
@@ -377,6 +405,9 @@ class Timeline(QWidget):
             if i >= 0:
                 self.page.track_index = i
             self.page.chosen_clips = set()
+            if self.page.loop:                      # клик в пустом месте снимает отрезок цикла
+                self.page.loop, self.page.looping = None, False
+                self.page.sync_transport()
             self.page.seek(self.snap(self.sec_of(pos.x())))
             self.picked.emit()
             self.update()
@@ -396,7 +427,7 @@ class Timeline(QWidget):
         if self.drag is None:
             kind, _, _ = self.hit(pos)
             cursor = {"left": Qt.SizeHorCursor, "right": Qt.SizeHorCursor, "fadein": Qt.SizeHorCursor,
-                      "fadeout": Qt.SizeHorCursor, "clip": Qt.OpenHandCursor, "ruler": Qt.IBeamCursor}.get(kind, Qt.ArrowCursor)
+                      "fadeout": Qt.SizeHorCursor, "clip": Qt.OpenHandCursor, "ruler": Qt.PointingHandCursor}.get(kind, Qt.ArrowCursor)
             self.setCursor(cursor)
             return
         if self.drag[0] == "loop":
@@ -441,7 +472,11 @@ class Timeline(QWidget):
         self.page.live_change()
         self.update()
 
-    def mouseReleaseEvent(self, _):
+    def mouseReleaseEvent(self, event):
+        if self.drag and self.drag[0] == "loop" and abs(event.position().x() - self.drag[2].x()) <= 6 and self.page.loop:
+            self.page.loop, self.page.looping = None, False      # простой клик по линейке — снять отрезок
+            self.page.sync_transport()
+            self.update()
         if self.drag and self.drag[0] != "loop":
             self.changed.emit()
         self.drag = None
