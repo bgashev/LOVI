@@ -393,7 +393,8 @@ class Segmented(QWidget):
         self.changed.emit(key)
 
     def _move(self, value):
-        self.pos_ = value
+        # OutBack перелетает цель: на крайних пунктах линза выходила бы за край капсулы
+        self.pos_ = max(0.0, min(len(self.keys) - 1.0, value))
         self.update()
 
     def _mark(self):

@@ -20,6 +20,7 @@ from ..toolparts import blend, painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import ai as officeai, glyphs, ribbon
+from .pdfrender import Renderer
 from .ribbon import Ribbon
 from .word import Capsule, Pill, ZoomGlass
 
@@ -38,10 +39,51 @@ class Canvas(QWidget):
     def __init__(self, page):
         super().__init__()
         self.page = page
-        self.cache = {}
         self.rects = []
+        self.fast = False   # идёт зум: рисуем то, что уже есть, а резкий кадр — когда остановился
+        self.settle = QTimer(self)
+        self.settle.setSingleShot(True)
+        self.settle.setInterval(140)
+        self.settle.timeout.connect(self.sharpen)
+        self.warm_timer = QTimer(self)
+        self.warm_timer.setSingleShot(True)
+        self.warm_timer.setInterval(90)
+        self.warm_timer.timeout.connect(self.warm)
         self.drag, self.trail, self.here = None, [], QPointF()
         self.setMouseTracking(True)
+
+    def sharpen(self):
+        self.fast = False
+        self.update()
+
+    def wheelEvent(self, event):
+        """Ctrl + колёсико — зум к месту под мышью; без Ctrl — обычная прокрутка."""
+        if not event.modifiers() & Qt.ControlModifier:
+            return event.ignore()
+        page = self.page
+        steps = event.angleDelta().y() / 120 or event.pixelDelta().y() / 120
+        if not steps or not self.rects:
+            return event.accept()
+        pos = event.position()
+        i = next((n for n, r in enumerate(self.rects) if pos.y() < r.bottom() + GAP), len(self.rects) - 1)
+        rect = self.rects[i]
+        fy, fx = (pos.y() - rect.top()) / max(1, rect.height()), (pos.x() - rect.left()) / max(1, rect.width())
+        bar_v, bar_h = page.scroll.verticalScrollBar(), page.scroll.horizontalScrollBar()
+        seen = pos - QPointF(bar_h.value(), bar_v.value())
+        page.set_zoom(page.zoom * 1.1 ** steps)
+        now = self.rects[i]
+        bar_v.setValue(int(now.top() + fy * now.height() - seen.y()))
+        bar_h.setValue(int(now.left() + fx * now.width() - seen.x()))
+        event.accept()
+
+    def warm(self):
+        """В тишине заказываем соседние листы заранее (в конец очереди), чтобы прокрутка не спотыкалась."""
+        if not self.rects or not self.isVisible() or self.fast:
+            return
+        here = self.page.current_page()
+        for i in (here + 1, here - 1, here + 2):
+            if 0 <= i < len(self.rects):
+                self.image(i, self.rects[i], low=True)
 
     def layout_pages(self, width):
         doc = self.page.doc
@@ -54,19 +96,22 @@ class Canvas(QWidget):
             x = max(GAP, (width - w) / 2)
             self.rects.append(QRectF(x, y, w, h))
             y += h + GAP
-        self.setMinimumSize(int(max(width, (self.rects[0].width() + 2 * GAP) if self.rects else width)), int(y))
+        # точный размер, а не минимум: после «Мельче» холст должен сжиматься, иначе внизу остаётся пустота
+        self.setFixedSize(int(max(width, (self.rects[0].width() + 2 * GAP) if self.rects else width)), int(y))
         self.update()
 
-    def image(self, i, rect):
+    def image(self, i, rect, low=False):
+        """Готовая картинка листа; пока резкая рисуется в фоне, — прежняя, растянутая под размер."""
+        renderer = self.page.renderer
+        if self.fast:
+            return renderer.stale(i)
         ratio = self.devicePixelRatioF()
-        key = (i, int(rect.width()), self.page.version)
-        if key not in self.cache:
-            if len(self.cache) > 40:
-                self.cache.clear()
-            picture = self.page.doc.render(i, QSize(int(rect.width() * ratio), int(rect.height() * ratio)))
-            picture.setDevicePixelRatio(ratio)
-            self.cache[key] = picture
-        return self.cache[key]
+        picture = renderer.get(i, rect.width() * ratio, rect.height() * ratio, ratio, low)
+        return picture if picture is not None else renderer.stale(i)
+
+    def repaint_page(self, i):
+        if 0 <= i < len(self.rects):
+            self.update(self.rects[i].toAlignedRect().adjusted(-10, -10, 10, 14))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -81,7 +126,9 @@ class Canvas(QWidget):
                 p.setBrush(QColor(40, 25, 10, alpha))
                 p.drawRoundedRect(rect.adjusted(-grow, -grow + 3, grow, grow + 3), 4 + grow, 4 + grow)
             p.fillRect(rect, QColor("#FFFFFF"))
-            p.drawImage(rect, self.image(i, rect))
+            picture = self.image(i, rect)
+            if picture is not None:
+                p.drawImage(rect, picture)
             for hit_page, box in self.page.hits:
                 if hit_page == i:
                     k = rect.width() / self.page.doc.pagePointSize(i).width()
@@ -188,6 +235,7 @@ class Rail(QWidget):
         p.setBrush(cool())
         p.drawRoundedRect(QRectF(self.rect()), 18, 18)
         doc = self.page.doc
+        now = self.page.current_page()
         y = 12 - self.scroll
         for i in range(doc.pageCount()):
             size = doc.pagePointSize(i)
@@ -195,14 +243,11 @@ class Rail(QWidget):
             h = w * size.height() / max(1, size.width())
             rect = QRectF((self.width() - w) / 2, y, w, h)
             if rect.bottom() > 0 and rect.top() < self.height():
-                key = (i, self.page.version)
-                if key not in self.cache:
-                    picture = doc.render(i, QSize(int(w * 2), int(h * 2)))
-                    picture.setDevicePixelRatio(2)
-                    self.cache[key] = picture
+                picture = self.page.renderer.get(i, w * 2, h * 2, 2.0, low=True)
                 p.fillRect(rect, QColor("#FFFFFF"))
-                p.drawImage(rect, self.cache[key])
-                if i == self.page.current_page():
+                if picture is not None:
+                    p.drawImage(rect, picture)
+                if i == now:
                     p.setPen(QPen(QColor(T["ac"]), 2))
                     p.setBrush(Qt.NoBrush)
                     p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 4, 4)
@@ -261,11 +306,7 @@ class Tiles(QWidget):
             k = min(cell.width() / max(1, size.width()), (cell.height() - 34) / max(1, size.height()))
             w, h = size.width() * k, size.height() * k
             rect = QRectF(cell.center().x() - w / 2, cell.top() + (cell.height() - 34 - h) / 2, w, h)
-            key = (i, self.page.version)
-            if key not in self.cache:
-                picture = doc.render(i, QSize(int(w * 2), int(h * 2)))
-                picture.setDevicePixelRatio(2)
-                self.cache[key] = picture
+            picture = self.page.renderer.get(i, w * 2, h * 2, 2.0, low=True)
             on = i in self.picked
             if on:
                 p.setPen(Qt.NoPen)
@@ -275,7 +316,8 @@ class Tiles(QWidget):
             p.setBrush(QColor(40, 25, 10, 18))
             p.drawRoundedRect(rect.adjusted(-2, 0, 2, 4), 4, 4)
             p.fillRect(rect, QColor("#FFFFFF"))
-            p.drawImage(rect, self.cache[key])
+            if picture is not None:
+                p.drawImage(rect, picture)
             if on:
                 p.setPen(QPen(QColor(T["ac"]), 2))
                 p.setBrush(Qt.NoBrush)
@@ -412,6 +454,8 @@ class PdfPage(FullPage):
         super().__init__(box)
         self.consent.hide()
         self.doc = QPdfDocument(self)
+        self.renderer = Renderer(self, self.doc)      # листы рисует фоновый поток, окно не замирает
+        self.renderer.arrived.connect(self.drawn)
         self.edits, self.path, self.version = None, "", 0
         self.zoom, self.mode, self.tool = 1.0, "read", "highlight"
         self.ink, self.marker, self.signature = "#C93A1B", "#FFE48A", None
@@ -430,7 +474,10 @@ class PdfPage(FullPage):
         self.scroll.setWidgetResizable(False)
         self.scroll.setAlignment(Qt.AlignHCenter)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.sync())
+        self.sync_timer = QTimer(self)      # прокрутка шлёт десятки событий в секунду: пересчитываем раз в 40 мс
+        self.sync_timer.setSingleShot(True)
+        self.sync_timer.timeout.connect(self.sync)
+        self.scroll.verticalScrollBar().valueChanged.connect(self.scrolled)
         self.tiles = Tiles(self)
         self.tile_scroll = QScrollArea(self)
         self.tile_scroll.setWidget(self.tiles)
@@ -452,7 +499,14 @@ class PdfPage(FullPage):
         self.after = None
         for combo, slot in (("Ctrl+Z", self.undo), ("Ctrl+S", self.save), ("Ctrl+O", self.browse),
                             ("Ctrl+F", lambda: self.search.setFocus()), ("Ctrl+=", lambda: self.set_zoom(self.zoom * 1.15)),
-                            ("Ctrl+-", lambda: self.set_zoom(self.zoom / 1.15)), ("Escape", self.escape)):
+                            ("Ctrl+-", lambda: self.set_zoom(self.zoom / 1.15)), ("Escape", self.escape),
+                            ("Ctrl++", lambda: self.set_zoom(self.zoom * 1.15)),
+                            ("Ctrl+0", lambda: self.set_zoom(1.0)), ("Ctrl+9", self.fit_width),
+                            ("Ctrl+P", lambda: self.act("print", None)), ("F3", self.find_next),
+                            ("Ctrl+G", lambda: self.search.setFocus()),
+                            ("Home", lambda: self.go_to(0)), ("End", lambda: self.go_to(self.doc.pageCount() - 1)),
+                            ("PgDown", lambda: self.page_step(1)), ("PgUp", lambda: self.page_step(-1)),
+                            ("Ctrl+Shift+S", self.save)):
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
             short.activated.connect(slot)
@@ -524,8 +578,8 @@ class PdfPage(FullPage):
         right = w - SIDE - self.save_btn.width()
         self.save_btn.move(right, TOP)
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
-        self.modes.move((w - self.modes.width()) // 2, TOP + 50)
-        self.ribbon.setGeometry(SIDE, TOP + 96, w - 2 * SIDE, self.ribbon.height())
+        top = ribbon.place_tabs(self, self.modes, TOP, SIDE, w)
+        self.ribbon.setGeometry(SIDE, top, w - 2 * SIDE, self.ribbon.height())
         y = self.ribbon.geometry().bottom() + 10
         body = h - y - 56
         sheets = self.mode == "sheets"
@@ -553,7 +607,7 @@ class PdfPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        room = self.cap.x() - (SIDE + 52) - 24
+        room = (self.modes.x() if getattr(self, "tabs_inline", False) else self.cap.x()) - (SIDE + 52) - 24
         header(p, self.title, self.status(), TOP, SIDE, room)
         if not self.path and self.mode != "sheets":
             area = QRectF(self.scroll.geometry())
@@ -698,7 +752,7 @@ class PdfPage(FullPage):
         self.doc.close()
         self.doc.load(self.edits.current)
         self.version += 1
-        self.canvas.cache.clear()
+        self.renderer.reset(self.edits.current, self.version)
         self.hits = []
         self.arrange()
         if keep:
@@ -777,6 +831,8 @@ class PdfPage(FullPage):
     def set_zoom(self, value):
         self.zoom = max(.3, min(3.0, value))
         self.zoom_glass.set_value(min(2.0, max(.5, self.zoom)))
+        self.canvas.fast = True
+        self.canvas.settle.start()
         self.canvas.layout_pages(self.scroll.viewport().width())
 
     def fit_width(self):
@@ -795,6 +851,22 @@ class PdfPage(FullPage):
         if 0 <= i < len(self.canvas.rects):
             self.scroll.verticalScrollBar().setValue(int(self.canvas.rects[i].top() - GAP))
         self.sync()
+
+    def drawn(self, i):
+        """Фон дорисовал лист: перерисовать его и миниатюры."""
+        self.canvas.repaint_page(i)
+        self.rail.update()
+        self.tiles.update()
+
+    def page_step(self, direction):
+        """PgUp/PgDown: на высоту окна без одной строки."""
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.value() + direction * int(self.scroll.viewport().height() * .9))
+
+    def scrolled(self, _=0):
+        if not self.sync_timer.isActive():
+            self.sync_timer.start(40)
+        self.canvas.warm_timer.start()
 
     def sync(self):
         total = self.doc.pageCount()

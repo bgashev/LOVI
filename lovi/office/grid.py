@@ -207,6 +207,12 @@ class GridView(QTableView):
         p.drawRect(QRectF(rect.right() - 3, rect.bottom() - 3, 6, 6))   # «ручка» как в Excel
         p.end()
 
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier:      # Ctrl + колёсико — масштаб, как в Excel
+            self.page.set_zoom(self.page.zoom * (1.1 if event.angleDelta().y() > 0 else 1 / 1.1))
+            return event.accept()
+        super().wheelEvent(event)
+
     def keyPressEvent(self, event):
         page = self.page
         key, mods = event.key(), event.modifiers()
@@ -523,8 +529,8 @@ class GridPage(FullPage):
         right = w - SIDE - self.save_btn.width()
         self.save_btn.move(right, TOP)
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
-        self.tabs.move((w - self.tabs.width()) // 2, TOP + 50)
-        self.ribbon.setGeometry(SIDE, TOP + 96, w - 2 * SIDE, self.ribbon.height())
+        top = ribbon.place_tabs(self, self.tabs, TOP, SIDE, w)
+        self.ribbon.setGeometry(SIDE, top, w - 2 * SIDE, self.ribbon.height())
         y = self.ribbon.geometry().bottom() + 10
         self.name_box.setGeometry(SIDE, y, 92, 34)
         self.formula.setGeometry(SIDE + 92 + 40, y, w - 2 * SIDE - 92 - 40, 34)
@@ -543,7 +549,7 @@ class GridPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        room = self.cap.x() - (SIDE + 52) - 24
+        room = (self.tabs.x() if getattr(self, "tabs_inline", False) else self.cap.x()) - (SIDE + 52) - 24
         header(p, self.title, self.status(), TOP, SIDE, room)
         box = QRectF(self.view.geometry()).adjusted(-1, -1, 1, 1)
         p.setPen(QPen(QColor(T["line"]), 1))
@@ -657,7 +663,8 @@ class GridPage(FullPage):
         keys = {"Ctrl+B": "bold", "Ctrl+I": "italic", "Ctrl+U": "underline", "Ctrl+S": "save", "Ctrl+O": "open",
                 "Ctrl+N": "new", "Ctrl+Z": "undo", "Ctrl+Y": "redo", "Ctrl+Shift+Z": "redo", "Ctrl+C": "copy",
                 "Ctrl+X": "cut", "Ctrl+V": "paste", "Ctrl+D": "fill-down", "Ctrl+R": "fill-right", "Alt+=": "autosum",
-                "Ctrl+;": "date", "Ctrl+F": "find", "F2": "edit", "Ctrl+Home": "home", "Escape": "escape"}
+                "Ctrl+;": "date", "Ctrl+F": "find", "F2": "edit", "Ctrl+Home": "home", "Escape": "escape",
+                "Ctrl+=": "zin", "Ctrl++": "zin", "Ctrl+-": "zout", "Ctrl+0": "z100", "Ctrl+Shift+S": "save"}
         for combo, action in keys.items():
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)

@@ -9,8 +9,13 @@
   ("drop", ключ, ширина, текст_по_вызову)  — выпадающий список
   ("col", [пункты]) / ("row", [пункты])    — столбик или ряд
   ("widget", готовый_виджет)
+
+Группы, где только «big» и «small» (в том числе в столбиках), рисуются в одну строку: значок + подпись
+в строке, высота 36. Если лента не помещается, такие группы сжимаются справа налево: сначала теряют подписи
+(остаются значки с подсказками), потом сворачиваются в одну кнопку с меню. Группы со списками, рядами значков
+и виджетами не сжимаются.
 """
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
                                QMenu, QVBoxLayout, QWidget, QWidgetAction)
@@ -21,14 +26,29 @@ from ..voiceparts import cool
 from ..widgets import T, round_menu
 from . import glyphs
 
-BOX = 72        # высота подложки группы
-LABEL = 14      # подпись группы под ней
+BOX = 72        # высота подложки группы, если в ленте есть двухрядные группы
+LINE_BOX = 44   # высота подложки, когда все группы в одну строку
+LABEL = 14      # подпись группы под ней (только в высокой ленте)
 
 
 def lens_tone():
     """Подсветка под мышью: светлее подложки, в тёмной теме — чуть ярче."""
     dark = QColor(T["bg"]).lightness() < 128
     return QColor(255, 255, 255, 30 if dark else 200)
+
+
+def place_tabs(page, tabs, top, side, width):
+    """Вкладки: в строке заголовка по центру, если там хватает места (под названием документа и до
+    кнопок справа), иначе строкой ниже. Возвращает y, с которого начинается лента."""
+    left = side + 52 + 200
+    right = page.cap.x() - 16
+    x = max((width - tabs.width()) // 2, left)
+    page.tabs_inline = x + tabs.width() <= right
+    if page.tabs_inline:
+        tabs.move(x, top + (40 - tabs.height()) // 2)
+        return top + 56
+    tabs.move((width - tabs.width()) // 2, top + 50)
+    return top + 96
 
 
 class RButton(QAbstractButton):
@@ -46,6 +66,8 @@ class RButton(QAbstractButton):
         self.setToolTip(f"{name}  ·  {keys}" if keys else name)
         self.setAccessibleName(name)
         self.on = False
+        self.compact = False
+        self.action = None
         f = font(11 if kind in ("big", "word") else 12, kind == "word")
         if kind != "word":
             f.setWeight(f.Weight.Medium)
@@ -57,8 +79,18 @@ class RButton(QAbstractButton):
             self.setFixedSize(wide, 31)
         elif kind == "word":
             self.setFixedSize(self.fontMetrics().horizontalAdvance(text) + 16, 31)
+        elif kind == "line":
+            self.full_w = 10 + 18 + 7 + self.fontMetrics().horizontalAdvance(text) + 13 + (13 if caret else 0)
+            self.setFixedSize(self.full_w, 36)
         else:
             self.setFixedSize(31, 31)
+
+    def set_compact(self, on):
+        """Только значок (подпись уходит в подсказку)."""
+        if self.kind == "line" and on != self.compact:
+            self.compact = on
+            self.setFixedSize(36 if on else self.full_w, 36)
+            self.update()
 
     def set_on(self, on):
         if on != self.on:
@@ -106,6 +138,17 @@ class RButton(QAbstractButton):
                        self.text())
             if self.caret:
                 self.paint_caret(p, self.width() - 9, 16, ink)
+        elif self.kind == "line":
+            if self.compact:
+                glyphs.draw(p, self.glyph, QRectF(9, 9, 18, 18), ink)
+                if self.caret:
+                    self.paint_caret(p, 29, 29, ink)
+            else:
+                glyphs.draw(p, self.glyph, QRectF(10, 9, 18, 18), ink)
+                p.drawText(QRectF(35, 0, self.width() - 35, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                           self.text())
+                if self.caret:
+                    self.paint_caret(p, self.width() - 12, 18, ink)
         elif self.kind == "word":
             p.drawText(self.rect(), Qt.AlignCenter, self.text())
         else:
@@ -173,27 +216,73 @@ class Box(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(cool())
-        p.drawRoundedRect(QRectF(self.rect()), 18, 18)
+        radius = min(18, self.height() / 2 - 2)
+        p.drawRoundedRect(QRectF(self.rect()), radius, radius)
+
+
+def flat(entries):
+    """Пункты группы одним списком, если там только big и small (в столбиках тоже); иначе None."""
+    out = []
+    for entry in entries:
+        if entry[0] in ("big", "small"):
+            out.append(entry)
+        elif entry[0] in ("col", "row") and all(sub[0] in ("big", "small") for sub in entry[1]):
+            out.extend(entry[1])
+        else:
+            return None
+    return out
 
 
 class Group(QWidget):
-    def __init__(self, name, parent=None):
+    """Группа ленты. Однострочная (squeezable) умеет сжиматься: 0 — значки с подписями, 1 — только значки,
+    2 — одна кнопка с меню."""
+
+    def __init__(self, name, box_h, caption=True, squeezable=False, parent=None):
         super().__init__(parent)
+        self.name, self.level, self.squeezable = name, 0, squeezable
+        self.items = []     # однострочные кнопки
+        self.head = None    # кнопка свёрнутой группы
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(3)
         self.box = Box()
-        self.box.setFixedHeight(BOX)
+        self.box.setFixedHeight(box_h)
         self.row = QHBoxLayout(self.box)
         self.row.setContentsMargins(4, 4, 4, 4)
         self.row.setSpacing(2)
+        if squeezable:
+            self.row.setAlignment(Qt.AlignVCenter)
         column.addWidget(self.box)
-        label = QLabel(name)
-        label.setAlignment(Qt.AlignCenter)
-        label.setFixedHeight(LABEL - 2)
-        label.setFont(font(10, False))
-        label.setStyleSheet(f"color: {T['mu']}; background: transparent;")
-        column.addWidget(label)
+        if caption:
+            label = QLabel(name)
+            label.setAlignment(Qt.AlignCenter)
+            label.setFixedHeight(LABEL - 2)
+            label.setFont(font(10, False))
+            label.setStyleSheet(f"color: {T['mu']}; background: transparent;")
+            column.addWidget(label)
+
+    def width_at(self, level):
+        if not self.squeezable:
+            return self.sizeHint().width()
+        gaps = 2 * (len(self.items) - 1)
+        if level == 0:
+            return 8 + sum(b.full_w for b in self.items) + gaps
+        if level == 1:
+            return 8 + 36 * len(self.items) + gaps
+        return 8 + self.head.full_w
+
+    def set_level(self, level):
+        if not self.squeezable:
+            return
+        self.level = level
+        for item in self.items:
+            item.set_compact(level == 1)
+            item.setVisible(level < 2)
+        self.head.setVisible(level == 2)
+
+    def refresh(self):
+        if self.head is not None:
+            self.head.set_on(any(item.on for item in self.items))
 
 
 class Ribbon(QWidget):
@@ -208,7 +297,48 @@ class Ribbon(QWidget):
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(5)
+        self.groups = []
         self.setFixedHeight(BOX + LABEL + 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        """Сжать группы справа налево, пока лента не поместится: сначала без подписей, потом в меню."""
+        if not self.groups:
+            return
+        room = self.width() - 2 * self.row.spacing()
+        for group in self.groups:
+            group.set_level(0)
+
+        def need():
+            return sum(g.width_at(g.level) for g in self.groups) + self.row.spacing() * (len(self.groups) - 1)
+
+        for level in (1, 2):
+            for group in reversed(self.groups):
+                if need() <= room:
+                    return
+                if group.squeezable:
+                    group.set_level(level)
+
+    def make_head(self, group):
+        glyph = group.items[0].glyph
+        head = RButton("line", glyph, group.name, tip=group.name, caret=True)
+        head.clicked.connect(lambda _=False, group=group, head=head: self.open_group(group, head))
+        return head
+
+    def open_group(self, group, head):
+        box = round_menu(QMenu(head))
+        box.setStyleSheet(menu_style())
+        for item in group.items:
+            action = box.addAction(item.text())
+            action.setIcon(QIcon(glyphs.pixmap(item.glyph, T["fg"], 16)))
+            if item.on:
+                action.setCheckable(True)
+                action.setChecked(True)
+            action.triggered.connect(lambda _=False, name=item.action: self.act(name, head))
+        popup(head, box)
 
     def build(self, spec):
         while self.row.count():
@@ -218,13 +348,35 @@ class Ribbon(QWidget):
                 widget.hide()
                 widget.deleteLater()
         self.buttons, self.drops = {}, {}
+        self.groups = []
         self.row.addStretch(1)
-        for name, items in spec:
-            group = Group(name)
-            for entry in items:
-                group.row.addWidget(self.make(entry))
+        self.groups = []
+        lines = [flat(items) for _, items in spec]
+        tall = any(line is None for line in lines)      # есть двухрядные группы: лента высокая, с подписями
+        box_h = BOX if tall else LINE_BOX
+        for (name, items), line in zip(spec, lines):
+            group = Group(name, box_h, caption=tall, squeezable=line is not None)
+            if line is None:
+                for entry in items:
+                    group.row.addWidget(self.make(entry))
+            else:
+                for entry in line:
+                    button = self.make(("line",) + entry[1:])
+                    group.items.append(button)
+                    group.row.addWidget(button)
+                group.head = self.make_head(group)
+                group.row.addWidget(group.head)
+                group.set_level(0)
+            self.groups.append(group)
             self.row.addWidget(group, 0, Qt.AlignTop)
         self.row.addStretch(1)
+        height = box_h + (LABEL + 2 if tall else 2)
+        if height != self.height():
+            self.setFixedHeight(height)
+            host = self.parentWidget()
+            if host is not None and hasattr(host, "arrange"):
+                QTimer.singleShot(0, host.arrange)      # окно пересчитает места под новую высоту ленты
+        self.fit()
         effect = QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(effect)
         fade = QPropertyAnimation(effect, b"opacity", self)
@@ -266,6 +418,7 @@ class Ribbon(QWidget):
         else:
             _, glyph, text, action, keys, caret = entry
             item = RButton(kind, glyph, text, keys=keys or "", caret=caret)
+        item.action = action
         item.clicked.connect(lambda _=False, action=action, item=item: self.act(action, item))
         self.buttons[action] = item
         return item
@@ -277,6 +430,8 @@ class Ribbon(QWidget):
                 self.buttons[action].set_on(bool(on))
         for item in self.drops.values():
             item.update()
+        for group in self.groups:
+            group.refresh()
 
 
 # --- всплывающие меню ------------------------------------------------------------------------
