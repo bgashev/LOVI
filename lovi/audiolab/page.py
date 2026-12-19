@@ -430,9 +430,12 @@ class AudioPage(FullPage):
         self.timeline.update()
 
     def ask_bpm(self):
-        value, ok = QInputDialog.getDouble(self.window(), "Темп", "Ударов в минуту:", self.project.bpm, 30, 300, 1)
-        if ok:
-            self.project.bpm = value
+        from .tempo import TempoDialog
+        has_sound = any(t["clips"] for t in self.project.tracks)
+        dialog = TempoDialog(self.window(), self.project.bpm,
+                             (lambda: self.project.mix(master=False)) if has_sound else None)
+        if dialog.exec():
+            self.project.bpm = dialog.value()
             self.sync_transport()
             self.timeline.update()
 
