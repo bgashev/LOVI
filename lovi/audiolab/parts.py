@@ -1002,3 +1002,109 @@ class Mixer(QWidget):
                     t["volume"] = 0.0
                 self.page.edited()
                 return
+
+
+class EqGraph(QWidget):
+    """Кривая эквалайзера: четыре точки (низы, середина, верха, воздух) тянутся вверх и вниз вместе с ползунками."""
+    NAMES = {"low": "Низы", "mid": "Середина", "high": "Верха", "air": "Воздух"}
+
+    def __init__(self, card, params):
+        super().__init__(card)
+        self.card, self.params, self.drag = card, params, None
+        self.setFixedHeight(150)
+        self.setMouseTracking(True)
+
+    def values(self):
+        return {key: self.card.fx.get("params", {}).get(key, 0.0) for _, _, key in __import__("lovi.audiolab.core",
+                fromlist=["x"]).EQ_BANDS}
+
+    def x_of(self, freq):
+        return 12 + math.log(freq / 20) / math.log(1000) * (self.width() - 24)
+
+    def y_of(self, gain):
+        return self.height() / 2 - gain / 15 * (self.height() / 2 - 16)
+
+    def paintEvent(self, _):
+        from . import core
+        p = painter(self)
+        w, h = self.width(), self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(QRectF(0, 0, w, h), 14, 14)
+        p.setFont(font(9, False))
+        for freq, label in ((100, "100"), (1000, "1к"), (10000, "10к")):
+            x = self.x_of(freq)
+            p.setPen(QPen(soft(T["fg"], 22), 1.5))
+            p.drawLine(QPointF(x, 10), QPointF(x, h - 18))
+            p.setPen(QColor(T["mu"]))
+            p.drawText(QRectF(x - 20, h - 18, 40, 14), Qt.AlignCenter, label)
+        p.setPen(QPen(soft(T["fg"], 48), 1.5))
+        p.drawLine(QPointF(10, self.y_of(0)), QPointF(w - 10, self.y_of(0)))
+        values = self.values()
+        on = self.card.fx.get("on", True)
+        curve = QPainterPath()
+        for i in range(0, int(w - 24) + 1, 3):
+            freq = 20 * 1000 ** (i / (w - 24))
+            point = QPointF(12 + i, self.y_of(core.eq_response(values, freq)))
+            curve.moveTo(point) if i == 0 else curve.lineTo(point)
+        fill = QPainterPath(curve)
+        fill.lineTo(QPointF(w - 12, self.y_of(0)))
+        fill.lineTo(QPointF(12, self.y_of(0)))
+        fill.closeSubpath()
+        colour = QColor(T["ac"] if on else T["mu"])
+        p.setPen(Qt.NoPen)
+        p.setBrush(soft(colour, 36))
+        p.drawPath(fill)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(colour, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(curve)
+        for centre, _, key in core.EQ_BANDS:
+            spot = QPointF(self.x_of(centre), self.y_of(values[key]))
+            glass_lens(p, QRectF(spot.x() - 10, spot.y() - 10, 20, 20), 10)
+            p.setPen(Qt.NoPen)
+            p.setBrush(colour)
+            p.drawEllipse(spot, 3.5, 3.5)
+        if self.drag:
+            centre, _, key = self.drag
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(10, True))
+            p.drawText(QRectF(0, 4, w, 16), Qt.AlignCenter,
+                       f"{self.NAMES[key]} · {values[key]:+.1f} дБ".replace(".", ",").replace("-", "−"))
+
+    def pick(self, pos):
+        from . import core
+        best = min(core.EQ_BANDS, key=lambda band: abs(self.x_of(band[0]) - pos.x()))
+        return best if abs(self.x_of(best[0]) - pos.x()) < 34 else None
+
+    def set_gain(self, key, pos):
+        gain = round(max(-15.0, min(15.0, (self.height() / 2 - pos.y()) / (self.height() / 2 - 16) * 15)) * 2) / 2
+        gain = 0.0 if abs(gain) < .3 else gain
+        self.card.set(key, gain)
+        slider = self.card.sliders.get(key)
+        if slider is not None:
+            slider.set_value(max(slider.low, min(slider.high, gain)))
+        self.update()
+
+    def mousePressEvent(self, event):
+        band = self.pick(event.position())
+        if band is not None:
+            self.drag = band
+            self.set_gain(band[2], event.position())
+
+    def mouseMoveEvent(self, event):
+        if self.drag:
+            self.set_gain(self.drag[2], event.position())
+        else:
+            self.setCursor(Qt.OpenHandCursor if self.pick(event.position()) else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, _):
+        if self.drag:
+            self.drag = None
+            self.card.page.edited(record=False)
+            self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        band = self.pick(event.position())
+        if band is not None:
+            self.set_gain(band[2], QPointF(event.position().x(), self.y_of(0)))
+            self.card.page.edited(record=False)

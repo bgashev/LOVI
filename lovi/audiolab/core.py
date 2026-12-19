@@ -97,6 +97,31 @@ EFFECTS = {
 }
 
 
+EQ_BANDS = ((100, 1.0, "low"), (1000, 1.0, "mid"), (5000, 1.0, "high"), (12000, .8, "air"))
+EQ_PRESETS = {"Плоско": (0, 0, 0, 0), "Голос": (-3, -1, 3, 2), "Радио": (-4, 3, 4, 2),
+              "Тёплый": (3, 1, -2, -2), "Светлый": (-1, 0, 3, 4)}
+
+
+def eq_response(params, freq):
+    """Суммарная АЧХ эквалайзера в дБ на частоте freq: пиковые фильтры с шириной в октавах, как у FFmpeg equalizer."""
+    total = 0.0
+    for centre, width, key in EQ_BANDS:
+        gain = params.get(key, 0.0)
+        if abs(gain) < .05:
+            continue
+        a = 10 ** (gain / 40)
+        w0 = 2 * math.pi * centre / RATE
+        q = 1 / (2 * math.sinh(math.log(2) / 2 * width * w0 / math.sin(w0)))
+        alpha = math.sin(w0) / (2 * q)
+        b = [1 + alpha * a, -2 * math.cos(w0), 1 - alpha * a]
+        d = [1 + alpha / a, -2 * math.cos(w0), 1 - alpha / a]
+        w = 2 * math.pi * freq / RATE
+        num = complex(b[0] + b[1] * math.cos(w) + b[2] * math.cos(2 * w), -(b[1] * math.sin(w) + b[2] * math.sin(2 * w)))
+        den = complex(d[0] + d[1] * math.cos(w) + d[2] * math.cos(2 * w), -(d[1] * math.sin(w) + d[2] * math.sin(2 * w)))
+        total += 20 * math.log10(max(abs(num / den), 1e-9))
+    return total
+
+
 def default_params(kind):
     return {key: default for key, _, _, _, default, _ in EFFECTS[kind][2]}
 
@@ -106,7 +131,7 @@ def chain_of(fx):
     kind, p = fx["kind"], {**default_params(fx["kind"]), **fx.get("params", {})}
     if kind == "eq":
         parts = []
-        for freq, width, key in ((100, 1.0, "low"), (1000, 1.0, "mid"), (5000, 1.0, "high"), (12000, .8, "air")):
+        for freq, width, key in EQ_BANDS:
             if abs(p[key]) > .05:
                 parts.append(f"equalizer=f={freq}:t=o:w={width}:g={p[key]:.2f}")
         return ",".join(parts)

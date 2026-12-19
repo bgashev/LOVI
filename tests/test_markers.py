@@ -53,3 +53,10 @@ class Clean(unittest.TestCase):
         spans = core.speech_spans(a)
         self.assertEqual(len(spans), 2)
         self.assertAlmostEqual(spans[0][0], .42, delta=.05)
+
+
+class Eq(unittest.TestCase):
+    def test_response(self):
+        self.assertAlmostEqual(core.eq_response({"mid": 6.0}, 1000), 6.0, delta=.3)
+        self.assertAlmostEqual(core.eq_response({}, 1000), 0.0, places=3)
+        self.assertLess(abs(core.eq_response({"mid": 6.0}, 50)), 1.0)

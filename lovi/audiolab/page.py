@@ -23,7 +23,7 @@ from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import core
 from .clicks import track as clicks_track
-from .parts import HEAD, ROW, RULER, Chip, Glass, Heads, Mixer, Timeline
+from .parts import HEAD, ROW, RULER, Chip, EqGraph, Glass, Heads, Mixer, Timeline
 
 SIDE = 22
 PANEL = 312
@@ -111,10 +111,18 @@ class Card(QWidget):
             top.addWidget(chip)
         lay.addLayout(top)
         values = {**core.default_params(fx["kind"]), **fx.get("params", {})}
+        self.sliders, self.graph = {}, None
+        if fx["kind"] == "eq":                      # кривая над ползунками и меню пресетов
+            self.graph = EqGraph(self, values)
+            lay.addWidget(self.graph)
+            presets = Chip("tune", "Пресет", "Готовые настройки тембра")
+            presets.clicked.connect(self.preset_menu)
+            lay.addWidget(presets, 0, Qt.AlignLeft)
         for key, text, low, high, default, unit in params:
             slider = Glass(text, low, high, values[key], unit, None, self, default)
             slider.moved.connect(lambda value, key=key: self.set(key, value))
             slider.settled.connect(lambda _: self.page.edited(record=False))
+            self.sliders[key] = slider
             lay.addWidget(slider)
         self.setStyleSheet("background: transparent;")
 
@@ -127,7 +135,26 @@ class Card(QWidget):
     def chain(self):
         return self.t["fx"] if self.t is not None else self.page.project.master
 
+    def preset_menu(self):
+        menu = round_menu(QMenu(self))
+        menu.setStyleSheet(menu_style())
+        for name, gains in core.EQ_PRESETS.items():
+            menu.addAction(name).triggered.connect(lambda _=False, g=gains: self.apply_preset(g))
+        menu.popup(self.cursor().pos())
+
+    def apply_preset(self, gains):
+        self.page.before_edit()
+        for (_, _, key), gain in zip(core.EQ_BANDS, gains):
+            self.fx.setdefault("params", {})[key] = float(gain)
+            if key in self.sliders:
+                self.sliders[key].set_value(gain)
+        if self.graph is not None:
+            self.graph.update()
+        self.page.edited(record=False)
+
     def set(self, key, value):
+        if self.graph is not None:
+            self.graph.update()
         if not getattr(self, "touched", False):
             self.page.before_edit()
             self.touched = True
