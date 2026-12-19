@@ -69,6 +69,17 @@ class Click(Base):
         p.transport("click")
         self.assertFalse(p.metronome)
 
+    def test_count_in_before_record(self):
+        p = self.page
+        p.transport("click")
+        p.project.bpm = 240
+        p.transport("rec")                       # метроном включён: сначала предсчёт
+        self.assertIsNotNone(p.counting)
+        self.assertIsNone(p.recorder)
+        p.transport("rec")                       # повторное R отменяет
+        self.assertIsNone(p.counting)
+        self.assertFalse(p.counted)
+
 
 class Tools(Base):
     def test_pauses_and_noise(self):

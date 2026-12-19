@@ -249,6 +249,8 @@ class AudioPage(FullPage):
         self.clock_raw, self.clock_pos, self.clock_at, self.meter_at = None, 0.0, 0.0, 0.0
         self.loud = None        # блоки громкости последнего сведения (для LUFS мастера)
         self.metronome = False  # щелчки по долям подмешиваются в сведение для прослушивания
+        self.counting = None  # предсчёт перед записью идёт
+        self.counted = False
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.rerender)
@@ -460,7 +462,7 @@ class AudioPage(FullPage):
         playing = self.player.playbackState() == QMediaPlayer.PlayingState or self.want_play
         self.chips["play"].glyph = "pause" if playing else "play"
         self.chips["play"].on = playing
-        self.chips["rec"].on = self.recorder is not None
+        self.chips["rec"].on = self.recorder is not None or self.counting is not None
         self.chips["loop"].on = self.looping
         self.chips["snap"].on = self.project.snap
         self.chips["click"].on = self.metronome
@@ -1084,6 +1086,11 @@ class AudioPage(FullPage):
             QTimer.singleShot(600, lambda: self.take_recording(path, start))
             self.sync_transport()
             return
+        if self.counting is not None:
+            return self.cancel_count()
+        if self.metronome and not self.counted:
+            return self.count_in()
+        self.counted = False
         try:
             from PySide6.QtMultimedia import QAudioInput, QMediaCaptureSession, QMediaFormat, QMediaRecorder
         except ImportError:
@@ -1111,6 +1118,53 @@ class AudioPage(FullPage):
             self.want_play = True
             self.rerender() if self.render_stale or not self.render_file else self.start_player()
         self.box.say("Идёт запись · R или «Стоп» — закончить")
+        self.sync_transport()
+
+    def count_in(self):
+        """Предсчёт 1-2-3-4 щелчками метронома перед записью (когда метроном включён)."""
+        import numpy as np
+        from scipy.io import wavfile
+        bpm = max(20.0, self.project.bpm)
+        gap = 60.0 / bpm
+        samples = int(gap * 4 * core.RATE)
+        folder = os.path.join(tempfile.gettempdir(), "lovi-audiolab")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "count-in.wav")
+        wavfile.write(path, core.RATE, (np.clip(clicks_track(samples, bpm), -1, 1) * 32767).astype(np.int16))
+        self.stop()
+        player = QMediaPlayer(self)
+        out = QAudioOutput(self)
+        player.setAudioOutput(out)
+        player.setSource(QUrl.fromLocalFile(path))
+        player.play()
+        timers = []
+        for i in range(4):
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda n=i + 1: self.box.say(f"Предсчёт · {n}"))
+            t.start(int(i * gap * 1000))
+            timers.append(t)
+        done = QTimer(self)
+        done.setSingleShot(True)
+        done.timeout.connect(self.finish_count)
+        done.start(int(4 * gap * 1000))
+        self.counting = (player, out, timers, done)
+        self.sync_transport()
+
+    def finish_count(self):
+        if self.counting is None:
+            return
+        self.counting = None
+        self.counted = True
+        self.toggle_record()
+
+    def cancel_count(self):
+        player, _, timers, done = self.counting
+        self.counting = None
+        for t in (*timers, done):
+            t.stop()
+        player.stop()
+        self.box.say("Запись отменена")
         self.sync_transport()
 
     def take_recording(self, path, start):
