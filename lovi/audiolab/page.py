@@ -22,7 +22,8 @@ from ..toolparts import painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import core
-from .parts import HEAD, ROW, RULER, Chip, Glass, Heads, Mixer, Timeline
+from .clicks import track as clicks_track
+from .parts import HEAD, ROW, RULER, Chip, EqGraph, Glass, Heads, Mixer, Timeline
 
 SIDE = 22
 PANEL = 312
@@ -110,10 +111,18 @@ class Card(QWidget):
             top.addWidget(chip)
         lay.addLayout(top)
         values = {**core.default_params(fx["kind"]), **fx.get("params", {})}
-        for key, text, low, high, default, unit in params:
+        self.sliders, self.graph = {}, None
+        if fx["kind"] == "eq":                      # только кривая (точки тянутся мышью) и меню пресетов
+            self.graph = EqGraph(self, values)
+            lay.addWidget(self.graph)
+            presets = Chip("tune", "Пресет", "Готовые настройки тембра")
+            presets.clicked.connect(self.preset_menu)
+            lay.addWidget(presets, 0, Qt.AlignLeft)
+        for key, text, low, high, default, unit in (() if fx["kind"] == "eq" else params):
             slider = Glass(text, low, high, values[key], unit, None, self, default)
             slider.moved.connect(lambda value, key=key: self.set(key, value))
             slider.settled.connect(lambda _: self.page.edited(record=False))
+            self.sliders[key] = slider
             lay.addWidget(slider)
         self.setStyleSheet("background: transparent;")
 
@@ -126,7 +135,26 @@ class Card(QWidget):
     def chain(self):
         return self.t["fx"] if self.t is not None else self.page.project.master
 
+    def preset_menu(self):
+        menu = round_menu(QMenu(self))
+        menu.setStyleSheet(menu_style())
+        for name, gains in core.EQ_PRESETS.items():
+            menu.addAction(name).triggered.connect(lambda _=False, g=gains: self.apply_preset(g))
+        menu.popup(self.cursor().pos())
+
+    def apply_preset(self, gains):
+        self.page.before_edit()
+        for (_, _, key), gain in zip(core.EQ_BANDS, gains):
+            self.fx.setdefault("params", {})[key] = float(gain)
+            if key in self.sliders:
+                self.sliders[key].set_value(gain)
+        if self.graph is not None:
+            self.graph.update()
+        self.page.edited(record=False)
+
     def set(self, key, value):
+        if self.graph is not None:
+            self.graph.update()
         if not getattr(self, "touched", False):
             self.page.before_edit()
             self.touched = True
@@ -187,14 +215,15 @@ class AudioPage(FullPage):
         for key, glyph, tip in (("start", "back", "В начало · Home"), ("play", "play", "Играть · Пробел"),
                                 ("stop", "stop", "Стоп"), ("rec", "rec", "Запись с микрофона · R"),
                                 ("loop", "loop", "Повтор области · L (тяни по линейке)"),
-                                ("snap", "magnet", "Магнит: липнуть к долям и краям")):
-            chip = Chip(glyph, "", tip, self, toggle=key in ("loop", "snap"))
+                                ("snap", "magnet", "Магнит: липнуть к долям и краям"),
+                                ("click", "metro", "Метроном: щелчки по долям при проигрывании")):
+            chip = Chip(glyph, "", tip, self, toggle=key in ("loop", "snap", "click"))
             chip.clicked.connect(lambda key=key: self.transport(key))
             self.chips[key] = chip
         self.chips["snap"].on = True
         self.clock = QLabel(self)
         self.clock.setAlignment(Qt.AlignCenter)
-        self.bpm_chip = Chip("metro", "120 BPM", "Темп для сетки и магнита · щёлкни, чтобы задать", self)
+        self.bpm_chip = Chip("tune", "120 BPM", "Темп для сетки и магнита · щёлкни, чтобы задать", self)
         self.bpm_chip.clicked.connect(self.ask_bpm)
         self.cap = Capsule((("undo", "Отменить", "Ctrl+Z", self.undo), ("redo", "Вернуть", "Ctrl+Y", self.redo),
                             ("share", "Отправить · LOVI Drop", "", self.to_drop)), self)
@@ -214,8 +243,14 @@ class AudioPage(FullPage):
         self.player.setAudioOutput(self.output)
         self.player.mediaStatusChanged.connect(self.media_status)
         self.ticker = QTimer(self)
-        self.ticker.setInterval(30)
+        self.ticker.setTimerType(Qt.PreciseTimer)
+        self.ticker.setInterval(8)          # ~120 раз в секунду: движение головки ограничено только экраном
         self.ticker.timeout.connect(self.tick)
+        self.clock_raw, self.clock_pos, self.clock_at, self.meter_at = None, 0.0, 0.0, 0.0
+        self.loud = None        # блоки громкости последнего сведения (для LUFS мастера)
+        self.metronome = False  # щелчки по долям подмешиваются в сведение для прослушивания
+        self.counting = None  # предсчёт перед записью идёт
+        self.counted = False
         self.later = QTimer(self)
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.rerender)
@@ -231,7 +266,9 @@ class AudioPage(FullPage):
                             ("Home", lambda: self.seek(0)), ("End", lambda: self.seek(self.project.length())),
                             ("R", lambda: self.transport("rec")), ("L", lambda: self.transport("loop")),
                             ("Ctrl+E", self.export_menu), ("Ctrl+I", self.browse), ("Ctrl+=", lambda: self.zoom(1.4)),
-                            ("Ctrl+-", lambda: self.zoom(1 / 1.4)), ("M", self.mute_track), ("Ctrl+A", self.select_all)):
+                            ("Ctrl+-", lambda: self.zoom(1 / 1.4)), ("M", self.mute_track), ("Ctrl+A", self.select_all),
+                            ("Escape", self.deselect), ("Ctrl+M", self.add_marker),
+                            ("]", lambda: self.jump_marker(1)), ("[", lambda: self.jump_marker(-1))):
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
             short.activated.connect(slot)
@@ -328,7 +365,7 @@ class AudioPage(FullPage):
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
         row = TOP + 54
         self.views.move(SIDE, row)
-        order = ("start", "play", "stop", "rec", "loop", "snap")
+        order = ("start", "play", "stop", "rec", "loop", "snap", "click")
         x = (w - (len(order) * 40 + 150 + 12 + self.bpm_chip.width())) // 2
         for key in order[:4]:
             self.chips[key].move(x, row + 1)
@@ -392,13 +429,43 @@ class AudioPage(FullPage):
         self.timeline.update()
 
     # --- транспорт ---
+    def add_marker(self, at=None):
+        """Метка на шкале в точке головки (или в указанной): навигация и привязка клипов."""
+        at = round(self.playhead if at is None else at, 3)
+        if any(abs(m["at"] - at) < .02 for m in self.project.markers):
+            return
+        self.before_edit()
+        number = max([int(m["name"]) for m in self.project.markers if m["name"].isdigit()] + [0]) + 1
+        self.project.markers.append({"id": core.new_id(), "at": at, "name": str(number)})
+        self.edited()
+
+    def jump_marker(self, way):
+        marks = sorted(m["at"] for m in self.project.markers)
+        spots = [m for m in marks if (m > self.playhead + .01 if way > 0 else m < self.playhead - .01)]
+        if spots:
+            self.seek(min(spots) if way > 0 else max(spots))
+
+    def deselect(self):
+        """Снять выделение: сначала отрезок цикла, потом выбранные клипы."""
+        if self.loop:
+            self.loop, self.looping = None, False
+        else:
+            self.chosen_clips = set()
+        self.sync_transport()
+        self.timeline.update()
+        self.picked_refresh()
+
+    def picked_refresh(self):
+        self.refresh_inspector()
+
     def sync_transport(self):
         playing = self.player.playbackState() == QMediaPlayer.PlayingState or self.want_play
         self.chips["play"].glyph = "pause" if playing else "play"
         self.chips["play"].on = playing
-        self.chips["rec"].on = self.recorder is not None
+        self.chips["rec"].on = self.recorder is not None or self.counting is not None
         self.chips["loop"].on = self.looping
         self.chips["snap"].on = self.project.snap
+        self.chips["click"].on = self.metronome
         for chip in self.chips.values():
             chip.update()
         self.clock.setText(core.seconds_text(self.playhead))
@@ -426,13 +493,21 @@ class AudioPage(FullPage):
             self.looping = not self.looping
         if key == "snap":
             self.project.snap = not self.project.snap
+        if key == "click":
+            self.metronome = not self.metronome
+            self.render_stale = True
+            if self.player.playbackState() == QMediaPlayer.PlayingState or self.want_play:
+                self.later.start(80)
         self.sync_transport()
         self.timeline.update()
 
     def ask_bpm(self):
-        value, ok = QInputDialog.getDouble(self.window(), "Темп", "Ударов в минуту:", self.project.bpm, 30, 300, 1)
-        if ok:
-            self.project.bpm = value
+        from .tempo import TempoDialog
+        has_sound = any(t["clips"] for t in self.project.tracks)
+        dialog = TempoDialog(self.window(), self.project.bpm,
+                             (lambda: self.project.mix(master=False)) if has_sound else None)
+        if dialog.exec():
+            self.project.bpm = dialog.value()
             self.sync_transport()
             self.timeline.update()
 
@@ -440,6 +515,7 @@ class AudioPage(FullPage):
         self.playhead = max(0.0, second)
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.setPosition(int(self.playhead * 1000))
+            self.anchor(self.playhead)
         self.follow_view()
         self.sync_transport()
         self.timeline.update()
@@ -466,6 +542,7 @@ class AudioPage(FullPage):
         self.player.setSource(QUrl.fromLocalFile(self.render_file))
         self.player.setPosition(int(self.playhead * 1000))
         self.player.play()
+        self.anchor(self.playhead)
         self.ticker.start()
         self.sync_transport()
 
@@ -473,6 +550,7 @@ class AudioPage(FullPage):
         if status == QMediaPlayer.LoadedMedia and self.want_play:
             self.player.setPosition(int(self.playhead * 1000))
             self.player.play()
+            self.anchor(self.playhead)
         if status == QMediaPlayer.EndOfMedia:
             if self.looping and self.loop:
                 self.seek(self.loop[0])
@@ -488,43 +566,82 @@ class AudioPage(FullPage):
             self.toggle_record()
         self.sync_transport()
 
+    def anchor(self, second):
+        """Привязать «часы» головки к моменту: между показаниями плеера время считаем сами."""
+        self.clock_raw, self.clock_pos, self.clock_at = self.player.position() / 1000, second, time.perf_counter()
+
     def tick(self):
         if self.player.playbackState() != QMediaPlayer.PlayingState:
             return
-        self.playhead = self.player.position() / 1000
+        now = time.perf_counter()
+        raw = self.player.position() / 1000
+        if raw != self.clock_raw:           # плеер сообщает позицию редкими шагами
+            self.clock_raw, self.clock_pos, self.clock_at = raw, raw, now
+        guess = self.clock_pos + (now - self.clock_at)
+        before = self.playhead
+        # между показаниями идём по своим часам; назад без перемотки не прыгаем
+        self.playhead = max(before, guess) if abs(guess - before) < .15 else guess
         if self.looping and self.loop and self.playhead >= self.loop[1] > self.loop[0]:
             self.playhead = self.loop[0]
             self.player.setPosition(int(self.playhead * 1000))
+            self.anchor(self.playhead)
+        line = self.timeline
+        scrolled = line.x0
         self.follow_view()
-        self.clock.setText(core.seconds_text(self.playhead))
-        self.timeline.update()
-        if self.view_mode == "mix":
+        if line.x0 != scrolled or self.playhead < before:
+            line.update()
+        else:
+            line.playhead_moved(line.x_of(before), line.x_of(self.playhead))
+        text = core.seconds_text(self.playhead)
+        if text != self.clock.text():
+            self.clock.setText(text)
+        if self.view_mode == "mix" and now - self.meter_at > .033:
+            self.meter_at = now
             self.meter()
 
     def meter(self):
-        levels = {}
+        """Уровни дорожек (левый и правый канал) под головкой. Только по готовому кэшу: считать фильтры в такте
+        проигрывания нельзя. Пока дорожка не пересчитана, уровень плавно спадает. Пики держатся ~1,2 с,
+        перегруз (≥ 0 дБ) зажигает красную лампу."""
+        import math
+        now = time.perf_counter()
+        levels = self.mixer.levels
         spot = int(self.playhead * core.RATE)
-        size = 2048
-        total = int((self.project.length() + .5) * core.RATE) + (core.RATE * 2 if any(t["fx"] for t in self.project.tracks) else 0)
-        loud = 0.0
-        for t in self.project.tracks:
-            audio = None
-            for key, value in self.project.cache.items():
-                pass
-            try:
-                audio = self.project.track_audio(t, total)
-            except Exception:
-                audio = None
-            if audio is None or spot >= audio.shape[1]:
-                levels[t["id"]] = 0.0
-                continue
-            piece = audio[:, spot:spot + size]
-            rms = float((piece ** 2).mean() ** .5) * 10 ** (t["volume"] / 20) if piece.size else 0.0
-            level = max(0.0, 1 + 20 * __import__("math").log10(max(rms, 1e-5)) / 60)
-            levels[t["id"]] = 0.0 if t["mute"] else level
-            loud = max(loud, levels[t["id"]])
-        levels["master"] = loud
-        self.mixer.levels = levels
+        project = self.project
+        total = int((project.length() + .5) * core.RATE) + (core.RATE * 2 if any(t["fx"] for t in project.tracks) else 0)
+
+        def share(value):
+            return max(0.0, min(1.0, 1 + 20 * math.log10(max(value, 1e-5)) / 60))
+
+        def put(key, left, right):
+            old = levels.get(key, {"l": 0.0, "r": 0.0, "hold": 0.0, "at": 0.0, "clip": -9.0})
+            left, right = max(left, old["l"] * .9), max(right, old["r"] * .9)
+            top = max(left, right)
+            if top >= old["hold"]:
+                old["hold"], old["at"] = top, now
+            elif now - old["at"] > 1.2:
+                old["hold"] = max(top, old["hold"] - .012)
+            if top >= .995:
+                old["clip"] = now
+            old["l"], old["r"] = left, right
+            levels[key] = old
+
+        loud_l = loud_r = 0.0
+        for t in project.tracks:
+            audio = project.peek(t, total)
+            left = right = 0.0
+            if audio is not None and not t["mute"] and spot < audio.shape[1]:
+                gain = 10 ** (t["volume"] / 20)
+                piece = audio[:, spot:spot + 2048]
+                if piece.size:
+                    pan = max(-1.0, min(1.0, t["pan"]))
+                    gl = math.cos((pan + 1) * math.pi / 4) * math.sqrt(2)
+                    gr = math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
+                    left = share(float((piece[0] ** 2).mean() ** .5) * gain * gl)
+                    right = share(float((piece[1] ** 2).mean() ** .5) * gain * gr)
+            put(t["id"], left, right)
+            loud_l, loud_r = max(loud_l, left), max(loud_r, right)
+        put("master", loud_l, loud_r)
         self.mixer.update()
 
     # --- сведение для прослушивания ---
@@ -542,12 +659,16 @@ class AudioPage(FullPage):
             return self.later.start(200)
         project = self.project
         master = project.master_volume
+        clicks, bpm = self.metronome, project.bpm
 
         def job(progress, cancelled):
             progress(.1, "Свожу")
             audio = project.mix()
             if master:
                 audio = audio * (10 ** (master / 20))
+            self.loud = core.loud_blocks(audio)        # громкость считаем без щелчков метронома
+            if clicks and audio.shape[1]:
+                audio = audio + clicks_track(audio.shape[1], bpm)[None, :]
             folder = os.path.join(tempfile.gettempdir(), "lovi-audiolab")
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, f"mix-{time.time_ns()}.wav")
@@ -717,6 +838,8 @@ class AudioPage(FullPage):
                                   ("copy", "Дублировать\tCtrl+D", self.duplicate),
                                   ("loop", "Задом наперёд", self.reverse),
                                   ("gain", "Нормализовать громкость", self.normalize),
+                                  ("noise", "Убрать шум", self.denoise),
+                                  ("split", "Убрать паузы", self.remove_pauses),
                                   ("fadein", "Плавное начало 1 с", lambda: self.set_fade("fade_in", 1.0)),
                                   ("fadeout", "Плавный конец 1 с", lambda: self.set_fade("fade_out", 1.0)),
                                   ("export", "Сохранить клип в файл…", self.export_clip), None,
@@ -743,6 +866,58 @@ class AudioPage(FullPage):
             if peak > 1e-4:
                 c["gain"] = round(20 * __import__("math").log10(.891 / peak), 1)
         self.edited(record=False)
+
+    def denoise(self):
+        """Шумодав для выбранных клипов: чистая копия звука становится новым источником клипа."""
+        from PySide6.QtWidgets import QApplication
+        done = 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.before_edit()
+            for _, c in self.chosen():
+                audio = self.project.sources.get(c["source"])
+                if audio is None:
+                    continue
+                a = int(c["offset"] * core.RATE)
+                piece = audio[:, a:a + int(c["length"] * core.RATE)]
+                cleaned = core.denoise(piece)
+                name = (c.get("name") or self.project.names.get(c["source"], "звук")) + " · без шума"
+                c["source"] = self.project.add_source(cleaned, name)
+                c["name"], c["offset"] = name, 0.0
+                done += 1
+        finally:
+            QApplication.restoreOverrideCursor()
+        if done:
+            self.edited(record=False)
+            self.box.say("Шум убран" if done == 1 else f"Шум убран в клипах: {done}")
+
+    def remove_pauses(self):
+        """Режет клип на куски с речью и сдвигает их вплотную; клипы правее не двигаются."""
+        self.before_edit()
+        made, removed = [], 0.0
+        for t, c in self.chosen():
+            if c.get("reverse"):
+                continue
+            spans = core.speech_spans(self.project.clip_audio(dict(c, fade_in=0.0, fade_out=0.0, gain=0.0)))
+            if len(spans) < 2 and not (spans and (spans[0][0] > .2 or c["length"] - spans[0][1] > .2)):
+                continue
+            at, pieces = c["start"], []
+            for a, b in spans:
+                twin = dict(c, id=core.new_id(), start=at, offset=c["offset"] + a, length=b - a,
+                            fade_in=min(.02, (b - a) / 3), fade_out=min(.02, (b - a) / 3))
+                pieces.append(twin)
+                at += b - a
+            removed += c["length"] - sum(p["length"] for p in pieces)
+            t["clips"].remove(c)
+            t["clips"].extend(pieces)
+            made += [p["id"] for p in pieces]
+        if made:
+            self.chosen_clips = set(made)
+            self.edited(record=False)
+            self.box.say(f"Убрал пауз: {removed:.1f} с")
+        else:
+            self.pending = None
+            self.box.say("Пауз не нашёл")
 
     def set_fade(self, key, value):
         self.before_edit()
@@ -911,6 +1086,11 @@ class AudioPage(FullPage):
             QTimer.singleShot(600, lambda: self.take_recording(path, start))
             self.sync_transport()
             return
+        if self.counting is not None:
+            return self.cancel_count()
+        if self.metronome and not self.counted:
+            return self.count_in()
+        self.counted = False
         try:
             from PySide6.QtMultimedia import QAudioInput, QMediaCaptureSession, QMediaFormat, QMediaRecorder
         except ImportError:
@@ -938,6 +1118,53 @@ class AudioPage(FullPage):
             self.want_play = True
             self.rerender() if self.render_stale or not self.render_file else self.start_player()
         self.box.say("Идёт запись · R или «Стоп» — закончить")
+        self.sync_transport()
+
+    def count_in(self):
+        """Предсчёт 1-2-3-4 щелчками метронома перед записью (когда метроном включён)."""
+        import numpy as np
+        from scipy.io import wavfile
+        bpm = max(20.0, self.project.bpm)
+        gap = 60.0 / bpm
+        samples = int(gap * 4 * core.RATE)
+        folder = os.path.join(tempfile.gettempdir(), "lovi-audiolab")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "count-in.wav")
+        wavfile.write(path, core.RATE, (np.clip(clicks_track(samples, bpm), -1, 1) * 32767).astype(np.int16))
+        self.stop()
+        player = QMediaPlayer(self)
+        out = QAudioOutput(self)
+        player.setAudioOutput(out)
+        player.setSource(QUrl.fromLocalFile(path))
+        player.play()
+        timers = []
+        for i in range(4):
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda n=i + 1: self.box.say(f"Предсчёт · {n}"))
+            t.start(int(i * gap * 1000))
+            timers.append(t)
+        done = QTimer(self)
+        done.setSingleShot(True)
+        done.timeout.connect(self.finish_count)
+        done.start(int(4 * gap * 1000))
+        self.counting = (player, out, timers, done)
+        self.sync_transport()
+
+    def finish_count(self):
+        if self.counting is None:
+            return
+        self.counting = None
+        self.counted = True
+        self.toggle_record()
+
+    def cancel_count(self):
+        player, _, timers, done = self.counting
+        self.counting = None
+        for t in (*timers, done):
+            t.stop()
+        player.stop()
+        self.box.say("Запись отменена")
         self.sync_transport()
 
     def take_recording(self, path, start):

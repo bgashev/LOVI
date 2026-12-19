@@ -22,10 +22,11 @@ URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
 СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
 ВИДЕО: LOVI Cut (полный монтаж с дорожками) пока в разработке, открыть его нельзя. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
-ЗВУК И МУЗЫКА: LOVI Audio Editor (open_tool tool=audiolab) — студия: дорожки на таймлайне, клипы режутся и двигаются, плавные края, микшер (громкость, панорама, M/S), эффекты (эквалайзер, компрессор, гейт, лимитер, реверб, эхо, хорус, флэнжер, перегруз, лоу-фай, ширина стерео), обработка голоса (чистый голос, подкаст, радио, телефон, робот, тональность ±12, скорость без смены тона, шумодав, де-эссер), запись с микрофона поверх, повтор области, экспорт MP3/WAV/FLAC и дорожек по отдельности. Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
+ЗВУК И МУЗЫКА: LOVI Audio Editor (open_tool tool=audiolab) — студия: дорожки на таймлайне, клипы режутся и двигаются, плавные края, микшер (громкость, панорама, M/S), эффекты (эквалайзер, компрессор, гейт, лимитер, реверб, эхо, хорус, флэнжер, перегруз, лоу-фай, ширина стерео), обработка голоса (чистый голос, подкаст, радио, телефон, робот, тональность ±12, скорость без смены тона, шумодав, де-эссер), запись с микрофона поверх (при включённом метрономе сначала предсчёт 1-2-3-4), повтор области, экспорт MP3/WAV/FLAC и дорожек по отдельности. Ещё в студии: микшер-пульт с индикаторами уровня и громкостью LUFS, автоматические кроссфейды на стыках клипов, маркеры (Ctrl+M, ] и [ — переход), метроном «Тугой» по темпу проекта (только для прослушивания, в экспорт не попадает), эквалайзер с кривой и пресетами (Голос, Радио, Тёплый, Светлый), «Убрать шум» и «Убрать паузы» в меню клипа, стерео-волна двумя дорожками. Очистка голоса прямо из чата (clean_voice) — шумодав, вырезать паузы, громкость по стандарту LUFS, без открытия студии. Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
 ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый предмет и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2 и ×4 нейросетью). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
 PDF и документы: LOVI Word — свой редактор документов (open_tool tool=wordcraft): DOCX, TXT, Markdown, лента как в Office, шрифты, стили, списки, таблицы, картинки, QR-код, ссылки, разрывы страниц, шаблоны (договор, счёт, акт, письмо), поиск и замена, сохранить как DOCX или PDF, печать. Там же страницы по отдельности, поля и ориентация, колонтитулы и номера, автосписки, меню правой кнопки, мини-панель над выделением, навигация по заголовкам, вкладка «LOVI AI» (улучшить, исправить, сократить, перевести выделенное). LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. LOVI Grid (open_tool tool=gridcraft) — таблицы как Excel: формулы (СУММ, ЕСЛИ, ВПР…), листы, сортировка, фильтр, графики, XLSX/CSV/PDF, LOVI AI пишет формулу словами. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
+ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ (edit_document) — .docx, .txt, .md. Собрать документ (lovi_word) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки по описанию программа не рисует: так и скажи. Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
@@ -255,6 +256,39 @@ def process_audio(files, args, say, cancelled, ctx):
             form = "mp3"
         return toolwork.export_edit(path, edit, form, ctx["folder"],
                                     lambda v: part(v, "Обрабатываю звук"), cancelled)
+
+    return _each(files, say, one)
+
+
+def clean_voice(files, args, say, cancelled, ctx):
+    """Очистка записи голоса: шумодав, вырезание пауз, громкость по стандарту (LUFS)."""
+    from ..audiolab import core
+    noise, pauses = args.get("noise", True), args.get("pauses", False)
+    target = args.get("loudness")
+
+    def one(path, part):
+        part(.05, "Читаю запись")
+        audio = core.read(path)
+        if noise:
+            part(.2, "Убираю шум")
+            audio = core.denoise(audio, {"light": .3, "strong": .9}.get(str(args.get("strength")), .6))
+        if cancelled():
+            raise toolwork.Failed("остановлено")
+        if pauses:
+            part(.5, "Убираю паузы")
+            spans = core.speech_spans(audio, pause=max(.1, float(args.get("pause") or .4)))
+            if spans:
+                audio = core.cut_pauses(audio, spans)
+        if target:
+            part(.7, "Выравниваю громкость")
+            audio, _ = core.to_loudness(audio, max(-30.0, min(-6.0, float(target))))
+        own = os.path.splitext(path)[1].lower().lstrip(".")
+        form = str(args.get("format") or ("wav" if own in ("wav", "flac") else "mp3")).lower()
+        form = form if form in core.FORMATS else "mp3"
+        out = convert.free_path(ctx["folder"], f"{toolwork._stem(path)} — чистый", form)
+        part(.85, "Сохраняю")
+        core.write(audio, out)
+        return out
 
     return _each(files, say, one)
 
@@ -862,6 +896,15 @@ SKILLS = {skill.key: skill for skill in (
            "mono": {"type": "boolean"}, "fade_in": _number("секунды"),
            "fade_out": _number("секунды"), "volume": _number("во сколько раз громче, 1 — как было"),
            "speed": _number("от 0.5 до 2"), "format": _text("формат", "mp3", "wav", "m4a", "flac")}),
+    Skill("clean_voice", "Чищу голос", AUDIO + VIDEO, clean_voice,
+          "Очистить запись голоса: убрать шум, вырезать паузы, выровнять громкость по стандарту (−14 LUFS — "
+          "YouTube и Spotify, −16 — подкасты)",
+          {"noise": {"type": "boolean", "description": "убрать шум, по умолчанию да"},
+           "strength": _text("сила шумодава", "light", "medium", "strong"),
+           "pauses": {"type": "boolean", "description": "вырезать паузы между фразами"},
+           "pause": _number("паузы длиннее скольки секунд резать, по умолчанию 0.4"),
+           "loudness": _number("целевая громкость в LUFS, например -14; не указывай, если не просили"),
+           "format": _text("формат", "mp3", "wav", "flac", "m4a")}),
     Skill("pdf_pages", "Меняю страницы", PDF, pdf_pages, "Удалить или переставить страницы PDF",
           {"delete": _text("какие убрать, например 2, 4-6"), "order": _text("новый порядок: 3,1,2"),
            "reverse": {"type": "boolean"}}),
@@ -1726,6 +1769,30 @@ def _speech_chain(url, rest):
     return [("download", {"url": url, "what": "audio"}), *_speech_steps(rest)]
 
 
+def _voice_args(text):
+    """«Убери шум и паузы», «почисти голос», «сделай громкость −14»: очистка записи голоса. Иначе None."""
+    noise = re.search(r"(шум|шипен|фон\w* гул|пощелк|почисти\w* (голос|запис|звук)|очисти\w* (голос|запис|звук))", text)
+    pauses = re.search(r"(пауз|затяжк)", text)
+    level = re.search(r"(-|−|минус )\s?(\d{1,2})\s?(lufs|лафс|люфс)|(lufs|лафс|люфс)", text)
+    if not (noise or pauses or level):
+        return None
+    if re.search(r"(минус\w* (из|от)|убери\w* (голос|вокал)|удали\w* (голос|вокал)|без (голоса|вокала)|ноты|аккорд|темп\b)", text):
+        return None
+    args = {"noise": bool(noise)}
+    if pauses:
+        args["pauses"] = True
+    if level:
+        number = re.search(r"(\d{1,2})", level.group(0))
+        args["loudness"] = -float(number.group(1)) if number else -14.0
+    elif re.search(r"(подкаст)", text):
+        args["loudness"] = -16.0
+    if re.search(r"(сильн|жестк|жёстк|максимальн)", text):
+        args["strength"] = "strong"
+    elif re.search(r"(слегка|чуть|аккуратн|мягк)", text):
+        args["strength"] = "light"
+    return args
+
+
 def understand(question, files=()):
     """[(действие, настройки)] по простым правилам. Пустой список — пусть думает модель.
 
@@ -1768,6 +1835,9 @@ def understand(question, files=()):
         return _speech_steps(text)
     media = [p for p in files if p.lower().endswith(AUDIO + VIDEO)]
     songs = [p for p in files if p.lower().endswith(AUDIO)]
+    cleaning = _voice_args(text) if media else None
+    if cleaning:
+        return [("clean_voice", cleaning)]
     play = re.search(r" (включи|поставь|проиграй|сыграй|воспроизведи)\w* (мне )?(что[- ]нибудь |немного )?"
                      r"(музык|трек|песн|минус\b|плейлист)", text)
     if play or (songs and re.search(r" (включи|проиграй|сыграй|воспроизведи|дай послушать)\b", text)

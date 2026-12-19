@@ -314,7 +314,7 @@ class Strip(QWidget):
         self.update()
 
     def put(self, value):
-        self.place = value
+        self.place = max(0.0, min(len(self.keys) - 1.0, value))     # перелёт OutBack не выходит за дорожку
         self.update()
 
     def track(self):

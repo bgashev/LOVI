@@ -573,10 +573,10 @@ class WordPage(FullPage):
         right = w - SIDE - self.save_btn.width()
         self.save_btn.move(right, TOP)
         self.cap.move(right - 8 - self.cap.width(), TOP + (40 - self.cap.height()) // 2)
-        self.tabs.move((w - self.tabs.width()) // 2, TOP + 50)
+        top = ribbon.place_tabs(self, self.tabs, TOP, SIDE, w)
         self.ribbon.setVisible(not self.focus_mode)
-        self.ribbon.setGeometry(SIDE, TOP + 96, w - 2 * SIDE, self.ribbon.height())
-        y = (self.ribbon.geometry().bottom() + 8) if not self.focus_mode else TOP + 96
+        self.ribbon.setGeometry(SIDE, top, w - 2 * SIDE, self.ribbon.height())
+        y = (self.ribbon.geometry().bottom() + 8) if not self.focus_mode else top
         if self.find.isVisible():
             wide = min(760, w - 2 * SIDE)
             self.find.setGeometry((w - wide) // 2, y, wide, 44)
@@ -606,7 +606,7 @@ class WordPage(FullPage):
 
     def paintEvent(self, _):
         p = painter(self)
-        room = self.cap.x() - (SIDE + 52) - 24
+        room = (self.tabs.x() if getattr(self, "tabs_inline", False) else self.cap.x()) - (SIDE + 52) - 24
         header(p, self.title, self.status(), TOP, SIDE, room)
         area = QRectF(self.desk.geometry())
         p.setPen(Qt.NoPen)
@@ -803,7 +803,8 @@ class WordPage(FullPage):
                 "Ctrl+Shift++": "sup", "Ctrl+Shift+L": "bullets", "Escape": "escape",
                 "Ctrl+1": "h1", "Ctrl+2": "h2", "Ctrl+3": "h3", "Ctrl+0": "p", "Ctrl+Shift+V": "paste-text",
                 "Ctrl+]": "bigger", "Ctrl+[": "smaller", "Ctrl+Shift+>": "bigger", "Ctrl+Shift+<": "smaller",
-                "F11": "focus", "Ctrl+-": "zout", "Ctrl+Alt+=": "zin"}
+                "F11": "focus", "Ctrl+-": "zout", "Ctrl+Alt+=": "zin", "Ctrl+Alt+0": "z100",
+                "Ctrl+Shift+S": "save"}
         for combo, action in keys.items():
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
