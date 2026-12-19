@@ -447,3 +447,54 @@ def loud_total(blocks):
     relative = lufs_of(float(kept.mean())) - 10
     kept = windows[loud > max(-70, relative)]
     return lufs_of(float(kept.mean())) if len(kept) else None
+
+
+def denoise(audio, strength=.6):
+    """Шумодав по спектру: шум оцениваем по самым тихим кадрам и вычитаем его из каждого кадра, не трогая громкое."""
+    from scipy.signal import istft, stft
+    if audio.shape[1] < 4096:
+        return audio
+    out = np.empty_like(audio)
+    for ch in range(audio.shape[0]):
+        _, _, spec = stft(audio[ch], RATE, nperseg=2048, noverlap=1536)
+        mag = np.abs(spec)
+        frames = mag.mean(axis=0)
+        quiet = frames <= np.quantile(frames, .15)
+        noise = mag[:, quiet].mean(axis=1, keepdims=True) if quiet.any() else mag.min(axis=1, keepdims=True)
+        gain = np.clip(1 - (1 + 2 * strength) * noise / np.maximum(mag, 1e-9), 0.08, 1.0)
+        # сглаживание во времени, чтобы не было «булькающего» шума
+        kernel = np.ones(3) / 3
+        gain = np.apply_along_axis(lambda row: np.convolve(row, kernel, mode="same"), 1, gain)
+        _, cleaned = istft(spec * gain, RATE, nperseg=2048, noverlap=1536)
+        cleaned = cleaned[:audio.shape[1]]
+        out[ch, :cleaned.size] = cleaned
+        out[ch, cleaned.size:] = 0
+    return out.astype(np.float32)
+
+
+def speech_spans(audio, threshold_db=-42.0, pause=.4, pad=.08):
+    """Куски со звуком: [(начало, конец)] в секундах. Пауза короче pause не режется, вокруг речи остаётся pad."""
+    mono = np.abs(audio).max(axis=0) if audio.size else np.zeros(0)
+    window = RATE // 50
+    count = len(mono) // window
+    if count == 0:
+        return []
+    level = mono[:count * window].reshape(count, window).max(axis=1)
+    loud = level > 10 ** (threshold_db / 20)
+    spans, start = [], None
+    for i, on in enumerate(loud):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            spans.append([start, i])
+            start = None
+    if start is not None:
+        spans.append([start, count])
+    merged = []
+    for a, b in spans:
+        if merged and (a - merged[-1][1]) * .02 < pause:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    total = len(mono) / RATE
+    return [(max(0.0, a * .02 - pad), min(total, b * .02 + pad)) for a, b in merged]

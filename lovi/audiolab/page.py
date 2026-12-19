@@ -809,6 +809,8 @@ class AudioPage(FullPage):
                                   ("copy", "Дублировать\tCtrl+D", self.duplicate),
                                   ("loop", "Задом наперёд", self.reverse),
                                   ("gain", "Нормализовать громкость", self.normalize),
+                                  ("noise", "Убрать шум", self.denoise),
+                                  ("split", "Убрать паузы", self.remove_pauses),
                                   ("fadein", "Плавное начало 1 с", lambda: self.set_fade("fade_in", 1.0)),
                                   ("fadeout", "Плавный конец 1 с", lambda: self.set_fade("fade_out", 1.0)),
                                   ("export", "Сохранить клип в файл…", self.export_clip), None,
@@ -835,6 +837,58 @@ class AudioPage(FullPage):
             if peak > 1e-4:
                 c["gain"] = round(20 * __import__("math").log10(.891 / peak), 1)
         self.edited(record=False)
+
+    def denoise(self):
+        """Шумодав для выбранных клипов: чистая копия звука становится новым источником клипа."""
+        from PySide6.QtWidgets import QApplication
+        done = 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.before_edit()
+            for _, c in self.chosen():
+                audio = self.project.sources.get(c["source"])
+                if audio is None:
+                    continue
+                a = int(c["offset"] * core.RATE)
+                piece = audio[:, a:a + int(c["length"] * core.RATE)]
+                cleaned = core.denoise(piece)
+                name = (c.get("name") or self.project.names.get(c["source"], "звук")) + " · без шума"
+                c["source"] = self.project.add_source(cleaned, name)
+                c["name"], c["offset"] = name, 0.0
+                done += 1
+        finally:
+            QApplication.restoreOverrideCursor()
+        if done:
+            self.edited(record=False)
+            self.box.say("Шум убран" if done == 1 else f"Шум убран в клипах: {done}")
+
+    def remove_pauses(self):
+        """Режет клип на куски с речью и сдвигает их вплотную; клипы правее не двигаются."""
+        self.before_edit()
+        made, removed = [], 0.0
+        for t, c in self.chosen():
+            if c.get("reverse"):
+                continue
+            spans = core.speech_spans(self.project.clip_audio(dict(c, fade_in=0.0, fade_out=0.0, gain=0.0)))
+            if len(spans) < 2 and not (spans and (spans[0][0] > .2 or c["length"] - spans[0][1] > .2)):
+                continue
+            at, pieces = c["start"], []
+            for a, b in spans:
+                twin = dict(c, id=core.new_id(), start=at, offset=c["offset"] + a, length=b - a,
+                            fade_in=min(.02, (b - a) / 3), fade_out=min(.02, (b - a) / 3))
+                pieces.append(twin)
+                at += b - a
+            removed += c["length"] - sum(p["length"] for p in pieces)
+            t["clips"].remove(c)
+            t["clips"].extend(pieces)
+            made += [p["id"] for p in pieces]
+        if made:
+            self.chosen_clips = set(made)
+            self.edited(record=False)
+            self.box.say(f"Убрал пауз: {removed:.1f} с")
+        else:
+            self.pending = None
+            self.box.say("Пауз не нашёл")
 
     def set_fade(self, key, value):
         self.before_edit()

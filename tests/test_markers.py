@@ -30,3 +30,26 @@ class Page(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Clean(unittest.TestCase):
+    def test_denoise_lowers_noise_keeps_tone(self):
+        rng = np.random.default_rng(1)
+        n = core.RATE * 3
+        t = np.arange(n) / core.RATE
+        tone = (np.sin(2 * np.pi * 440 * t) * (t > 1.0) * (t < 2.0)).astype(np.float32) * .5
+        noisy = (tone + rng.standard_normal(n).astype(np.float32) * .02)[None, :].repeat(2, 0)
+        out = core.denoise(noisy)
+        quiet = slice(0, core.RATE // 2)
+        self.assertLess(float(np.abs(out[0, quiet]).mean()), float(np.abs(noisy[0, quiet]).mean()) * .5)
+        loud = slice(int(1.2 * core.RATE), int(1.8 * core.RATE))
+        self.assertGreater(float(np.abs(out[0, loud]).max()), .4)
+
+    def test_speech_spans(self):
+        n = core.RATE
+        a = np.zeros((2, n * 4), np.float32)
+        a[:, n // 2:n] = .3
+        a[:, 3 * n:3 * n + n // 2] = .3
+        spans = core.speech_spans(a)
+        self.assertEqual(len(spans), 2)
+        self.assertAlmostEqual(spans[0][0], .42, delta=.05)

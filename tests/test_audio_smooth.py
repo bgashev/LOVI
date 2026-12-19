@@ -68,3 +68,24 @@ class Click(Base):
         self.assertTrue(p.metronome)
         p.transport("click")
         self.assertFalse(p.metronome)
+
+
+class Tools(Base):
+    def test_pauses_and_noise(self):
+        import numpy as np
+        from lovi.audiolab import core
+        p = self.page
+        p.box.say = lambda *a, **k: None
+        t = p.project.tracks[0]
+        c = t["clips"][0]
+        audio = p.project.sources[c["source"]].copy()
+        audio[:, core.RATE:int(1.8 * core.RATE)] = 0           # тишина посреди клипа
+        c["source"] = p.project.add_source(audio, "с паузой")
+        p.chosen_clips = {c["id"]}
+        p.remove_pauses()
+        self.assertGreaterEqual(len(t["clips"]), 2)
+        p.chosen_clips = {t["clips"][0]["id"]}
+        before = t["clips"][0]["source"]
+        p.denoise()
+        self.assertNotEqual(t["clips"][0]["source"], before)
+        p.undo()
