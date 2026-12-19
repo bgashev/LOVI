@@ -235,7 +235,8 @@ class AudioPage(FullPage):
                             ("R", lambda: self.transport("rec")), ("L", lambda: self.transport("loop")),
                             ("Ctrl+E", self.export_menu), ("Ctrl+I", self.browse), ("Ctrl+=", lambda: self.zoom(1.4)),
                             ("Ctrl+-", lambda: self.zoom(1 / 1.4)), ("M", self.mute_track), ("Ctrl+A", self.select_all),
-                            ("Escape", self.deselect)):
+                            ("Escape", self.deselect), ("Ctrl+M", self.add_marker),
+                            ("]", lambda: self.jump_marker(1)), ("[", lambda: self.jump_marker(-1))):
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
             short.activated.connect(slot)
@@ -396,6 +397,22 @@ class AudioPage(FullPage):
         self.timeline.update()
 
     # --- транспорт ---
+    def add_marker(self, at=None):
+        """Метка на шкале в точке головки (или в указанной): навигация и привязка клипов."""
+        at = round(self.playhead if at is None else at, 3)
+        if any(abs(m["at"] - at) < .02 for m in self.project.markers):
+            return
+        self.before_edit()
+        number = max([int(m["name"]) for m in self.project.markers if m["name"].isdigit()] + [0]) + 1
+        self.project.markers.append({"id": core.new_id(), "at": at, "name": str(number)})
+        self.edited()
+
+    def jump_marker(self, way):
+        marks = sorted(m["at"] for m in self.project.markers)
+        spots = [m for m in marks if (m > self.playhead + .01 if way > 0 else m < self.playhead - .01)]
+        if spots:
+            self.seek(min(spots) if way > 0 else max(spots))
+
     def deselect(self):
         """Снять выделение: сначала отрезок цикла, потом выбранные клипы."""
         if self.loop:

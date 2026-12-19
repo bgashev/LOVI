@@ -218,7 +218,7 @@ class Timeline(QWidget):
         beat = 60.0 / max(20, self.project.bpm)
         grid = beat if self.pps > 30 else beat * 4
         best, room = round(second / grid) * grid, 8 / self.pps
-        options = [best, self.page.playhead]
+        options = [best, self.page.playhead] + [m["at"] for m in self.project.markers]
         for t in self.project.tracks:
             for c in t["clips"]:
                 if c is not skip:
@@ -242,6 +242,7 @@ class Timeline(QWidget):
             p.drawLine(QPointF(0, row.bottom()), QPointF(w, row.bottom()))
             for c in t["clips"]:
                 self.paint_clip(p, i, t, c)
+            self.paint_crossfades(p, i, t)
         self.paint_ruler(p, w)
         loop = self.page.loop
         if loop and loop[1] > loop[0]:
@@ -291,6 +292,53 @@ class Timeline(QWidget):
             p.drawLine(QPointF(x, RULER - 8), QPointF(x, RULER))
             p.drawText(QRectF(x + 4, 4, 80, 16), Qt.AlignLeft | Qt.AlignVCenter, seconds_text(second, step < 1))
             second += step
+        self.paint_markers(p, w)
+
+    def marker_rect(self, m, metrics=None):
+        x = self.x_of(m["at"])
+        text = m["name"]
+        width = (metrics.horizontalAdvance(text) if metrics else 8 * len(text)) + 14
+        return QRectF(x, 13, width, 15)
+
+    def paint_markers(self, p, w):
+        """Флажки меток в линейке и тонкая линия вниз через все дорожки."""
+        p.setFont(font(9, True))
+        metrics = p.fontMetrics()
+        colour = QColor(T["ac"])
+        for m in self.project.markers:
+            x = self.x_of(m["at"])
+            if x < -120 or x > w + 4:
+                continue
+            p.setPen(QPen(soft(colour, 70), 1.5, Qt.DashLine))
+            p.drawLine(QPointF(x, RULER), QPointF(x, self.height()))
+            tag = self.marker_rect(m, metrics)
+            p.setPen(Qt.NoPen)
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.addRoundedRect(tag, 5, 5)
+            p.drawPath(path)
+            p.fillRect(QRectF(x, 13, 2, RULER - 13), colour)
+            p.setPen(QColor("#1C0E0A"))
+            p.drawText(tag.adjusted(6, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, m["name"])
+
+    def paint_crossfades(self, p, i, t):
+        """Где два клипа дорожки перекрываются, звук плавно переходит из одного в другой: рисуем крест."""
+        clips = sorted(t["clips"], key=lambda c: c["start"])
+        for earlier, later in zip(clips, clips[1:]):
+            end = min(earlier["start"] + earlier["length"], later["start"] + later["length"])
+            if end - later["start"] <= .002:
+                continue
+            a, b = self.x_of(later["start"]), self.x_of(end)
+            if b < 0 or a > self.width():
+                continue
+            row = self.row_rect(i)
+            box = QRectF(a, row.top() + 22, max(3.0, b - a), row.height() - 30)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 38))
+            p.drawRoundedRect(box, 5, 5)
+            p.setPen(QPen(QColor("#FFFFFF"), 1.6))
+            p.drawLine(box.bottomLeft(), box.topRight())
+            p.drawLine(box.topLeft(), box.bottomRight())
 
     def paint_clip(self, p, i, t, c):
         """Клип рисуется в картинку один раз; пока ничего не менялось, кадр — это просто вставка картинки."""
@@ -399,6 +447,17 @@ class Timeline(QWidget):
             self.page.select_clip(c["id"], i)
             return self.page.clip_menu(event.globalPosition().toPoint())
         if kind == "ruler":
+            flag = self.marker_at(pos)
+            if flag is not None:
+                if event.button() == Qt.RightButton:
+                    self.page.before_edit()
+                    self.project.markers.remove(flag)
+                    self.page.edited()
+                    return
+                self.page.before_edit()
+                self.drag = ("marker", flag, pos)
+                self.page.seek(flag["at"])
+                return
             second = self.sec_of(pos.x())
             self.drag = ("loop", second, pos)
             self.page.seek(second)
@@ -431,6 +490,12 @@ class Timeline(QWidget):
             cursor = {"left": Qt.SizeHorCursor, "right": Qt.SizeHorCursor, "fadein": Qt.SizeHorCursor,
                       "fadeout": Qt.SizeHorCursor, "clip": Qt.OpenHandCursor, "ruler": Qt.PointingHandCursor}.get(kind, Qt.ArrowCursor)
             self.setCursor(cursor)
+            return
+        if self.drag[0] == "marker":
+            _, flag, origin = self.drag
+            if abs(pos.x() - origin.x()) > 3:
+                flag["at"] = round(max(0.0, self.snap(self.sec_of(pos.x()))), 3)
+                self.update()
             return
         if self.drag[0] == "loop":
             _, start, origin = self.drag
@@ -474,7 +539,20 @@ class Timeline(QWidget):
         self.page.live_change()
         self.update()
 
+    def marker_at(self, pos):
+        if pos.y() < 12:
+            return None
+        metrics = self.fontMetrics()
+        for m in reversed(self.project.markers):
+            if self.marker_rect(m, metrics).adjusted(-3, 0, 3, 2).contains(pos):
+                return m
+        return None
+
     def mouseReleaseEvent(self, event):
+        if self.drag and self.drag[0] == "marker":
+            self.page.edited()
+            self.drag = None
+            return
         if self.drag and self.drag[0] == "loop" and abs(event.position().x() - self.drag[2].x()) <= 6 and self.page.loop:
             self.page.loop, self.page.looping = None, False      # простой клик по линейке — снять отрезок
             self.page.sync_transport()
@@ -484,7 +562,35 @@ class Timeline(QWidget):
         self.drag = None
         self.setCursor(Qt.ArrowCursor)
 
+    def rename_marker(self, flag):
+        from PySide6.QtWidgets import QLineEdit
+        box = QLineEdit(flag["name"], self)
+        box.setStyleSheet(f"QLineEdit {{ background: {T['card']}; color: {T['fg']}; border: 2px solid {T['ac']}; "
+                          "border-radius: 9px; padding: 2px 8px; font-weight: 700; }")
+        tag = self.marker_rect(flag, self.fontMetrics())
+        box.setGeometry(int(tag.left()), 8, 110, 24)
+        box.setMaxLength(24)
+        box.show()
+        box.setFocus()
+        box.selectAll()
+
+        def done():
+            text = box.text().strip()
+            if text and text != flag["name"]:
+                self.page.before_edit()
+                flag["name"] = text
+                self.page.edited()
+            box.deleteLater()
+            self.update()
+        box.returnPressed.connect(done)
+        box.editingFinished.connect(lambda: box.parent() and done() if box.isVisible() else None)
+
     def mouseDoubleClickEvent(self, event):
+        if event.position().y() < RULER:
+            flag = self.marker_at(event.position())
+            if flag is not None:
+                return self.rename_marker(flag)
+            return self.page.add_marker(self.sec_of(event.position().x()))
         kind, i, c = self.hit(event.position())
         if c is not None:
             self.page.select_clip(c["id"], i)

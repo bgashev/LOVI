@@ -223,6 +223,7 @@ class Project:
         self.tracks = [track("Дорожка 1")]
         self.master = [{"kind": "limit", "params": {"ceiling": -1}, "on": True}]
         self.bpm, self.snap = 120.0, True
+        self.markers = []          # метки на шкале: {"id", "at", "name"}
         self.cache = {}
 
     def add_source(self, audio, name):
@@ -236,10 +237,11 @@ class Project:
         return max(ends, default=0.0)
 
     def state(self):
-        return copy.deepcopy({"tracks": self.tracks, "master": self.master, "bpm": self.bpm})
+        return copy.deepcopy({"tracks": self.tracks, "master": self.master, "bpm": self.bpm, "markers": self.markers})
 
     def restore(self, state):
         self.tracks, self.master, self.bpm = copy.deepcopy(state["tracks"]), copy.deepcopy(state["master"]), state["bpm"]
+        self.markers = copy.deepcopy(state.get("markers", []))
 
     def find_clip(self, cid):
         for t in self.tracks:
@@ -249,7 +251,18 @@ class Project:
         return None, None
 
     # --- сведение ---
-    def clip_audio(self, c):
+    def crossings(self, t):
+        """Длины перекрытий соседних клипов дорожки: {id клипа: (вход, выход)} в секундах — там идёт кроссфейд."""
+        clips = sorted(t["clips"], key=lambda c: c["start"])
+        result = {}
+        for earlier, later in zip(clips, clips[1:]):
+            overlap = min(earlier["start"] + earlier["length"], later["start"] + later["length"]) - later["start"]
+            if overlap > .002:
+                result.setdefault(earlier["id"], [0.0, 0.0])[1] = overlap
+                result.setdefault(later["id"], [0.0, 0.0])[0] = overlap
+        return result
+
+    def clip_audio(self, c, cross=(0.0, 0.0)):
         audio = self.sources.get(c["source"])
         if audio is None:
             return np.zeros((2, 0), np.float32)
@@ -270,6 +283,14 @@ class Project:
                     piece[:, :k] *= ramp
                 else:
                     piece[:, -k:] *= ramp[::-1]
+        for k, rising in ((int(cross[0] * RATE), True), (int(cross[1] * RATE), False)):
+            k = min(n, k)
+            if k > 1:       # равная мощность: сумма двух клипов в перекрытии не прибавляет громкости
+                ramp = np.sin(np.linspace(0, math.pi / 2, k, dtype=np.float32))
+                if rising:
+                    piece[:, :k] *= ramp
+                else:
+                    piece[:, -k:] *= ramp[::-1]
         return piece
 
     def track_audio(self, t, total):
@@ -278,8 +299,9 @@ class Project:
         if key in self.cache:
             return self.cache[key]
         out = np.zeros((2, total), np.float32)
+        cross = self.crossings(t)
         for c in t["clips"]:
-            piece = self.clip_audio(c)
+            piece = self.clip_audio(c, cross.get(c["id"], (0.0, 0.0)))
             at = int(c["start"] * RATE)
             end = min(total, at + piece.shape[1])
             if end > at:

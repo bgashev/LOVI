@@ -36,3 +36,19 @@ class Smooth(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Marks(Base):
+    def test_marker_flow(self):
+        p = self.page
+        p.playhead = 1.5
+        p.add_marker()
+        p.add_marker()                       # дубль на том же месте не создаётся
+        self.assertEqual(len(p.project.markers), 1)
+        p.playhead = 0.0
+        p.jump_marker(1)
+        self.assertAlmostEqual(p.playhead, 1.5, 2)
+        p.undo()
+        self.assertEqual(len(p.project.markers), 0)
+        p.redo()
+        p.timeline.grab()
