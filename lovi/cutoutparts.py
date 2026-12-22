@@ -47,6 +47,8 @@ ICONS = {
     'zip': '<path d="M7 4h10v16H7z"/><path d="M12 7v1M12 10v1M12 13v1"/>',
     'phone': '<rect x="7" y="3.5" width="10" height="17" rx="2.5"/><path d="M11 17.5h2"/>',
     'person': '<circle cx="12" cy="8" r="3.4"/><path d="M5.5 20c.8-3.6 3.4-5.6 6.5-5.6s5.7 2 6.5 5.6"/>',
+    'play': '<path d="M8 5l11 7-11 7z"/>',
+    'copy': '<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M15 5H7a3 3 0 0 0-3 3v7"/>',
     'handle': '<path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/>',
 }
 

@@ -368,7 +368,8 @@ class Canvas(QWidget):
         if self.image.isNull():
             if self.note.startswith("Брось сюда"):
                 from ..toolparts import paint_field
-                return paint_field(p, self, "cut:image", self.note)
+                return paint_field(p, self, "cut:image", self.note,
+                                   area=self.rect().adjusted(14, 52, -14, -14))    # ниже кнопок окна
             p.setPen(QColor(T["mu"]))
             p.setFont(font(14, False))
             p.drawText(self.rect(), Qt.AlignCenter, self.note)
