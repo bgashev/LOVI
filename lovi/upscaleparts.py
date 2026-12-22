@@ -15,8 +15,7 @@ from .voiceparts import badge, capsule, fill, pick
 from .widgets import T, reduced_motion
 
 PANEL = 316
-GLYPHS = {"photo": "photo", "fast": "spark", "art": "brush", "real": "image", "web": "layers",
-          "natural": "person"}
+GLYPHS = {"natural": "person", "web": "image", "art": "brush"}
 cutoutparts.ICONS.setdefault("minus", '<path d="M5 12h14"/>')
 cutoutparts.ICONS.setdefault("copy", '<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M15 5H7a3 3 0 0 0-3 3v7"/>')
 cutoutparts.ICONS.setdefault("fit", '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')

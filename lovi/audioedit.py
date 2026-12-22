@@ -16,7 +16,7 @@ from .glide import Glide, plain
 from .parts import ActButton, font
 from .showcase import glass_lens
 from .toolbox import TOP, Page
-from .toolparts import heading, painter, read_stamp, stamp
+from .toolparts import field_rect, heading, painter, read_stamp, stamp
 from .voiceparts import Empty, Icons, Segments, capsule, flat, fill
 from .widgets import T
 
@@ -668,7 +668,7 @@ class AudioEdit(Page):
         self.back_btn.setGeometry(SIDE, TOP, 40, 40)
         self.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
                                     "border-radius: 20px; }")
-        self.zone.setGeometry(SIDE, TOP + 56, w - 2 * SIDE, max(h - TOP - 56 - 20, 40))
+        self.zone.setGeometry(field_rect(w, h))
         right = w - SIDE + 8
         for item in (self.another, self.past_cap):
             right -= item.width()

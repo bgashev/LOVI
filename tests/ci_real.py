@@ -281,7 +281,7 @@ if __name__ == "__main__":
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     application = QApplication([])
     step("стереть объект (LaMa)", eraser)
-    for key in ("fast", "art", "photo"):
+    for key in ("natural", "art", "web"):
         step("увеличение " + key, lambda key=key: upscale(key))
     step("просмотрщики", viewers_check)
     step("удаление голоса и ускорение", voice_speed)

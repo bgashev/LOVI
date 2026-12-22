@@ -27,7 +27,7 @@ def free_path(folder, stem, ext):
 class PicturePage(FullPage):
     many = True
     masks = "Картинки (%s);;Все файлы (*)" % " ".join("*" + e for e in PHOTO)
-    invite_text = ("", "", "")
+    invite_text = ("Брось сюда картинки", "")
     want, least = (1180, 780), (940, 660)
 
     def __init__(self, box):

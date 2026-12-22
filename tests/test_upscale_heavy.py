@@ -31,7 +31,7 @@ class Heavy(unittest.TestCase):
             return piece.repeat(4, 2).repeat(4, 3)
 
         with mock.patch.object(upscaler, "run_net", lambda key: run):
-            made = upscaler.upscale(Image.new("RGB", (40, 30), (9, 8, 7)), "fast", 8)
+            made = upscaler.upscale(Image.new("RGB", (40, 30), (9, 8, 7)), "natural", 8)
         self.assertEqual(made.size, (320, 240))
         self.assertEqual(seen, [40, 80])
         self.assertEqual(upscaler.plan((40, 30), 8), [(40, 30), (80, 60)])
@@ -41,7 +41,7 @@ class Heavy(unittest.TestCase):
             self.assertEqual(len(model["sha"]), 64, key)
             self.assertTrue(model["url"].startswith(("https://github.com/",
                                                      "https://huggingface.co/")), key)
-            self.assertIn(model.get("group", "base"), ("base", "max"))
+        self.assertEqual(list(upscaler.MODELS), ["natural", "web", "art"])
 
     def test_old_esrgan_names(self):
         got = {}

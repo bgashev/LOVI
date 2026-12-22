@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 
 from ..parts import font
 from ..studio import TOP, FullPage
-from ..toolparts import blend, painter
+from ..toolparts import DropZone, field_rect, blend, painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import ai as officeai, glyphs, ribbon
@@ -511,6 +511,9 @@ class PdfPage(FullPage):
             short = QShortcut(QKeySequence(combo), self)
             short.setContext(Qt.WidgetWithChildrenShortcut)
             short.activated.connect(slot)
+        self.zone = DropZone("", "Брось сюда PDF", self)
+        self.zone.glyph = "cut:copy"
+        self.zone.clicked.connect(lambda _=False: self.browse())
         self.restyle()
         self.build_ribbon()
         self.arrange()
@@ -601,6 +604,11 @@ class PdfPage(FullPage):
         self.state_pill.move(SIDE + self.page_pill.width() + 8, bottom)
         self.search.setGeometry(w - SIDE - self.zoom_glass.width() - 12 - 240, bottom, 240, 30)
         self.zoom_glass.move(w - SIDE - self.zoom_glass.width(), bottom)
+        self.zone.setGeometry(field_rect(w, h))
+        self.zone.setVisible(not self.path)
+        for item in (self.page_pill, self.state_pill, self.search, self.zoom_glass):
+            item.setVisible(bool(self.path))
+        self.zone.raise_()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

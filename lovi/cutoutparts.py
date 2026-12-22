@@ -838,39 +838,7 @@ class Stage(Compare):
 
 
 class Drop(Empty):
-    """Пусто: стекло с человечком, «Брось сюда фото» и примеры."""
     glyph = "cut:person"
-    CHIPS = ("Человек", "Товар", "Кот")
-
-    def paintEvent(self, _):
-        p = painter(self)
-        k = self.heat * self.heat * (3 - 2 * self.heat)
-        pen = QPen(blend(T["line"], T["ac"], k), 2)
-        pen.setDashPattern([4, 4])
-        pen.setDashOffset(-self.march)
-        p.setPen(pen)
-        p.setBrush(blend(T["bg"], T["card"], k))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 26, 26)
-        middle = self.height() / 2 - 40
-        p.drawImage(QRectF(self.width() / 2 - 56, middle - 96, 112, 112), badge(self.glyph))
-        p.setFont(face(19, 600))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, middle + 30, self.width(), 28), Qt.AlignCenter, self.title)
-        p.setFont(face(13, 400))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(0, middle + 62, self.width(), 20), Qt.AlignCenter, "или нажми, чтобы выбрать")
-        p.setFont(face(12, 400))
-        metrics = QFontMetricsF(p.font())
-        sizes = [metrics.horizontalAdvance(c) + 24 for c in self.CHIPS]
-        x = (self.width() - sum(sizes) - 8 * (len(sizes) - 1)) / 2
-        for chip, wide in zip(self.CHIPS, sizes):
-            pill = QRectF(x, middle + 102, wide, 29)
-            p.setPen(Qt.NoPen)
-            p.setBrush(fill())
-            p.drawRoundedRect(pill, 14.5, 14.5)
-            p.setPen(QColor(T["mu"]))
-            p.drawText(pill, Qt.AlignCenter, chip)
-            x += wide + 8
 
 
 # --- панель «Слои» ---

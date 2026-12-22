@@ -9,12 +9,12 @@ from ..loader import card
 from ..parts import font
 from ..screenrec.keys import Key, ModeSwitch
 from ..screenrec.tiles import icon as draw
-from ..toolparts import painter
+from ..toolparts import paint_field, painter
 from ..touchpad.page import Switch
 from ..typeface import DISPLAY
 from ..widgets import T, label, tick
 from .archive import weight
-from .sheet import Face, Group, pill, scrollbar
+from .sheet import Group, pill, scrollbar
 from .stage import Fader
 
 ROW = 84
@@ -457,36 +457,17 @@ class Limits(QWidget):
 
 
 class Empty(QWidget):
-    """Пустой экран: матовый магнит, подсказка и две кнопки на общей подложке."""
+    """Поле «Брось сюда» и две кнопки под ним."""
 
     def __init__(self, browse, magnet):
         super().__init__()
-        box = QVBoxLayout(self)
-        box.setSpacing(8)
-        box.addStretch()
-        self.face = Face("torrent", 128)
-        box.addWidget(self.face, 0, Qt.AlignHCenter)
-        for text, style in (("Брось сюда .torrent",
-                             f"font-family: '{DISPLAY}'; font-size: 19px; font-weight: 800;"),
-                            ("или вставь magnet-ссылку: Ctrl+V", f"color: {T['mu']};")):
-            item = label(text)
-            item.setStyleSheet(style)
-            box.addWidget(item, 0, Qt.AlignHCenter)
-        box.addWidget(Group(pill("Открыть .torrent", browse, "go"), pill("Magnet", magnet)),
-                      0, Qt.AlignHCenter)
-        box.addStretch()
+        self.keys = Group(pill("Открыть .torrent", browse, "go"), pill("Magnet", magnet))
+        self.keys.setParent(self)
 
-    def enterEvent(self, _):
-        self.face.hover = True
-        self.face.update()
-
-    def leaveEvent(self, _):
-        self.face.hover = False
-        self.face.update()
+    def resizeEvent(self, _):
+        self.keys.adjustSize()
+        self.keys.move((self.width() - self.keys.width()) // 2, self.height() // 2 + 50)
 
     def paintEvent(self, _):
-        p = painter(self)
-        pen = QPen(QColor(T["line"]), 2, Qt.DashLine)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(7, 3, -7, -9), 24, 24)
+        paint_field(painter(self), self, "cut:layers", "Брось сюда .torrent",
+                    "или вставь magnet-ссылку: Ctrl+V", lift=30)

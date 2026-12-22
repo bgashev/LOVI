@@ -18,9 +18,7 @@ from ..widgets import T, button, label
 from . import kit
 
 AI, STUDIO = "#ff5c39", "#8d6bd8"
-BASIC = ("photo", "fast", "art")
-HEAVY = "Тяжёлые сети для увеличения фото в «Скачать всё» не входят: они скачаются, если " \
-        "выберешь такой режим."
+BASIC = ("natural", "web", "art")
 
 
 def size_text(size):
@@ -74,7 +72,7 @@ def tools():
         item("click", "Выделение кликом", "MobileSAM", sum(m[1] for m in brush.MODELS),
              [m[0] for m in brush.MODELS], brush.ready, lambda p, c: brush.fetch(p, c),
              "Выделение одним кликом в редакторе не заработает"),
-        item("up", "Увеличить фото", "Real-ESRGAN, три основные",
+        item("up", "Увеличить фото", "Фото, сжатое фото, логотипы",
              sum(upscaler.MODELS[k]["size"] for k in BASIC),
              [upscaler.MODELS[k]["name"] + ".onnx" for k in BASIC],
              lambda: all(upscaler.ready(k) for k in BASIC), upscale,
@@ -319,7 +317,6 @@ class ModelsPage(QWidget):
         elif self.erased:
             column.addWidget(label(self.erased, "accent"))
         column.addSpacing(10)
-        column.addWidget(kit.note(HEAVY))
         self.changed.emit()
 
     def paint_live(self, share, stage, size):

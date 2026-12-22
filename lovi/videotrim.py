@@ -9,7 +9,7 @@ from .analysis.icons import IconButton
 from .audioedit import PAD, SIDE, Chip, SaveButton, Wave, iconize
 from .glide import plain
 from .toolbox import TOP
-from .toolparts import Timeline, heading, painter, pixmap_in, stamp
+from .toolparts import field_rect, Timeline, heading, painter, pixmap_in, stamp
 from .voiceparts import Empty, Icons, Segments, capsule, flat
 from .widgets import T
 
@@ -177,7 +177,7 @@ class VideoTrim(toolbox.VideoTrim):
         self.back_btn.setGeometry(SIDE, TOP, 40, 40)
         self.back_btn.setStyleSheet(f"QPushButton {{ background: {T['card']}; border: none; "
                                     "border-radius: 20px; }")
-        self.zone.setGeometry(SIDE, TOP + 56, w - 2 * SIDE, max(h - TOP - 56 - 20, 40))
+        self.zone.setGeometry(field_rect(w, h))
         self.another.move(w - SIDE + 8 - self.another.width(), TOP + 20 - self.another.height() // 2)
         left, wide = SIDE, w - 2 * SIDE
         foot = h - 20 - 48

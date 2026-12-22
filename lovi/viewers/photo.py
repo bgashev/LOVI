@@ -200,6 +200,11 @@ class Canvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if self.image.isNull():
+            if self.note.startswith("Брось сюда"):
+                from ..toolparts import paint_field
+                title, _, line = self.note.partition(" или ")
+                paint_field(p, self, "cut:image", title, "или " + line)
+                return
             p.setPen(QColor(T["mu"]))
             p.setFont(font(14, False))
             p.drawText(self.rect(), Qt.AlignCenter, self.note)

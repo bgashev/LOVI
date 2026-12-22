@@ -1,11 +1,11 @@
 """Детали LOVI PDF в стиле эталона: капсулы действий, стол «Страницы» и пустой экран."""
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QBoxLayout, QWidget
 
+from ..toolparts import paint_field
 from ..loader import card
 from ..parts import font
-from ..showcase import glass
 from ..widgets import T
 
 COLOURS = ("#FF5C39", "#2F9E6E", "#6D7BD8", "#E0A12E", "#C4539B", "#3D9BB5")
@@ -225,26 +225,5 @@ class Empty(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform
-                         | QPainter.TextAntialiasing)
-        middle, top = self.width() / 2, max((self.height() - 300) / 2, 0)
-        p.drawImage(QRectF(middle - 85, top, 170, 170), glass("PDF", "img", True, False))
-        p.setFont(font(22))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, top + 178, self.width(), 34), Qt.AlignCenter, "Брось сюда PDF")
-        p.setFont(font(13, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(0, top + 214, self.width(), 20), Qt.AlignCenter,
-                   "один — читать и править, несколько — соединить")
-        p.setFont(font(11))
-        names = ("Читать", "Разделить", "Соединить", "Порядок")
-        wide = [p.fontMetrics().horizontalAdvance(n) + 26 for n in names]
-        x = middle - (sum(wide) + 18) / 2
-        for name, w in zip(names, wide):
-            pill = QRectF(x, top + 252, w, 28)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["card"]))
-            p.drawRoundedRect(pill, 12, 12)
-            p.setPen(QColor(T["mu"]))
-            p.drawText(pill, Qt.AlignCenter, name)
-            x += w + 6
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        paint_field(p, self, "cut:copy", "Брось сюда PDF")

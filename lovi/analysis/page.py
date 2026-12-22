@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 from .. import convert, engine as downloader, stats, store, toolwork, voice
 from ..store import data_dir
 from ..studio import TOP, FullPage, Invite, card, drop_menu, text
-from ..toolparts import painter
+from ..toolparts import field_rect, painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label
 from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
@@ -229,9 +229,8 @@ class AnalysisPage(FullPage):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.slowed.connect(self.slow_ready)
-        self.invite = Invite(self, "Разберём трек по косточкам", "Перетащи сюда аудио или видео",
-                             "Аккорды, тональности, модуляции, разделы, темп и громкость · до 15 минут",
-                             self.browse)
+        self.invite = Invite(self, "Брось сюда песню или видео",
+                             "Аккорды, тональности, разделы, темп и ноты · до 15 минут", self.browse)
         self.stats = Stats(self)
         self.stats.tempo.connect(lambda: self.select(self.result["bpm"], False))
         self.stats.keys.connect(self.next_move)
@@ -408,8 +407,10 @@ class AnalysisPage(FullPage):
 
     def layout_page(self, area):
         empty = self.result is None
-        under = area.adjusted(0, 48, 0, 0) if empty else area
-        self.kind.move(area.x() + (area.width() - self.kind.width()) // 2, area.y())
+        under = field_rect(self.width(), self.height()) if empty else area
+        self.kind.move((self.width() - self.kind.width()) // 2, TOP + 4)     # в шапке, как режимы LOVI Photo
+        if empty:
+            self.head_edge = min(self.head_edge, self.kind.x() - 14)       # подпись не заезжает под него
         self.words.setGeometry(under)
         self.invite.setGeometry(under)
         x, y, w, h = area.x(), area.y(), area.width(), area.height()

@@ -2,7 +2,7 @@
 import math
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QRect, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImage, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap, QTransform)
 from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
@@ -249,12 +249,49 @@ def blend(a, b, t):
     return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(a.getRgbF(), b.getRgbF())))
 
 
+def field_rect(width, height):
+    """Поле «Брось сюда» на странице инструмента: у всех на одном месте и одного размера."""
+    return QRect(22, 110, width - 44, max(40, height - 110 - 18))
+
+
+def paint_field(p, widget, glyph, title, line="или нажми, чтобы выбрать", note="", heat=0.0, march=0.0,
+                lift=0):
+    """Единственный рисунок поля «Брось сюда»: рамка, стеклянный значок, две строки.
+
+    note — третья строка, lift — на сколько поднять середину, если ниже стоят кнопки."""
+    from . import cutoutparts, voiceparts
+    if glyph.startswith("cut:"):
+        voiceparts.EXTRA.setdefault(glyph, cutoutparts._sign)
+    k = heat * heat * (3 - 2 * heat)
+    w, h = widget.width(), widget.height()
+    p.fillRect(widget.rect(), QColor(T["bg"]))      # под полем не просвечивает то, что пока не нужно
+    pen = QPen(blend(T["line"], T["ac"], k), 2)
+    pen.setDashPattern([4, 4])
+    pen.setDashOffset(-march)  # контур начинается слева и идёт по часовой
+    p.setPen(pen)
+    p.setBrush(blend(T["bg"], T["card"], k))
+    p.drawRoundedRect(QRectF(2, 2, w - 4, h - 4), 28, 28)
+    middle = h / 2 - lift
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawImage(QRectF(w / 2 - 56, middle - 112, 112, 112), voiceparts.badge(glyph))
+    p.setFont(heading(19))
+    p.setPen(QColor(T["fg"]))
+    p.drawText(QRectF(12, middle + 12, w - 24, 30), Qt.AlignCenter, title)
+    p.setFont(font(13, False))
+    p.setPen(QColor(T["mu"]))
+    p.drawText(QRectF(12, middle + 44, w - 24, 22), Qt.AlignCenter, line)
+    if note:
+        p.setFont(font(12, False))
+        p.drawText(QRectF(12, middle + 68, w - 24, 20), Qt.AlignCenter, note)
+
+
 class DropZone(QAbstractButton):
     """Пустой инструмент: пунктирная рамка, сюда бросают или нажимают.
 
     Под курсором рамка плавно разогревается, а пунктир не спеша бежит по кругу."""
     FADE = .35   # секунд на проявление
     PACE = 5.0   # бег пунктира, в толщинах пера за секунду (около 10 px)
+    glyph = "cut:image"
 
     def __init__(self, kind, title, parent):
         super().__init__(parent)
@@ -306,27 +343,7 @@ class DropZone(QAbstractButton):
         super().hideEvent(event)
 
     def paintEvent(self, _):
-        p = painter(self)
-        k = self.heat * self.heat * (3 - 2 * self.heat)
-        box = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        p.setBrush(blend(T["bg"], T["card"], k))
-        pen = QPen(blend(T["line"], T["ac"], k), 2)
-        pen.setDashPattern([4, 4])
-        pen.setDashOffset(-self.march)  # контур начинается слева и идёт по часовой
-        p.setPen(pen)
-        p.drawRoundedRect(box, 28, 28)
-        middle = box.center() - QPointF(0, 40)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(middle, 34, 34)
-        draw_icon(p, self.kind, middle, 36, QColor(T["on"]))
-        p.setFont(heading(19))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, middle.y() + 50, self.width(), 30), Qt.AlignCenter, self.title)
-        p.setFont(font(13, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(0, middle.y() + 82, self.width(), 22), Qt.AlignCenter,
-                   "или нажми, чтобы выбрать")
+        paint_field(painter(self), self, self.glyph, self.title, heat=self.heat, march=self.march)
 
 
 class Tile:

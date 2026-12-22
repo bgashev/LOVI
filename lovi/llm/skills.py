@@ -142,7 +142,7 @@ def upscale(files, args, say, cancelled, ctx):
     factor = min(upscaler.FACTORS, key=lambda f: abs(f - factor))
     key = args.get("model")
     if key not in upscaler.MODELS:
-        key = next((k for k in upscaler.MODELS if upscaler.ready(k)), "fast")
+        key = next((k for k in upscaler.MODELS if upscaler.ready(k)), upscaler.DEFAULT)
 
     def one(path, part):
         upscaler.prepare(key, part, cancelled)
@@ -886,8 +886,7 @@ SKILLS = {skill.key: skill for skill in (
            "edge": _number("край: от −4 (уже) до 4 (шире)"), "clean": {"type": "boolean"}}),
     Skill("upscale", "Увеличиваю", PHOTO, upscale, "Увеличить картинку нейросетью",
           {"factor": _number("2, 4 или 8"),
-           "model": _text("нейросеть", "photo", "fast", "art", "real", "web", "natural",
-                          "hat", "swin")}),
+           "model": _text("нейросеть", "natural", "web", "art")}),
     Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO + PDF, convert_files,
           "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…); "
           "листы PDF в картинки JPG или PNG",

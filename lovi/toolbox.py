@@ -27,7 +27,7 @@ from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSh
 from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
-from .toolparts import (draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (field_rect, draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .depth import IconButton
 from .voiceparts import Empty, Icons, Segments, Track, capsule
@@ -488,7 +488,7 @@ class Page(QWidget):
         self.back_btn.setGeometry()
         self.another.adjustSize()
         self.another.move(w - SIDE - self.another.width(), TOP + 8)
-        self.zone.setGeometry(SIDE, TOP + 60, w - 2 * SIDE, h - TOP - 60 - BOTTOM)
+        self.zone.setGeometry(field_rect(w, h))
         bottom = h - BOTTOM - 56
         self.go_btn.setGeometry(w - SIDE - 296, bottom, 296, 56)
         self.dest.move(SIDE, bottom + 12)
@@ -1561,9 +1561,10 @@ class Cutout(Studio):
         self.another.move(self.nav_btn.x() - self.another.width() - 4, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()
         self.view.setGeometry(area)
-        self.zone.setGeometry(area.adjusted(14, 14, -14, -14))
+        self.zone.setGeometry(field_rect(w, self.height()))
         self.canvas.setGeometry(area.adjusted(14, 14, -14, -14))
         self.canvas.raise_()
+        self.zone.raise_()      # пока фото нет, поле закрывает и колонку настроек
         low = side.bottom() + 1 - 52
         self.go_btn.setGeometry(side.x(), low, self.WIDE, 52)
         self.where.setGeometry(side.x(), low, 76, 52)
