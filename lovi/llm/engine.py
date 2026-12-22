@@ -21,6 +21,17 @@ CONTEXT = 8192        # память модели, если не знаем ра
 ANSWER = 3072         # столько токенов держим свободными под ответ
 IMAGE = 700           # картинка в запросе стоит примерно столько токенов
 OVERFLOW = "текст не помещается в память модели: укороти или начни новый разговор"
+# Движок опрашивает видеокарту через Vulkan даже с «-ngl 0», а туда встраиваются чужие оверлеи
+# (запись экрана, магазины игр). Сбой там роняет его молча, до чтения модели, поэтому запасные
+# запуски идут от обычного к самому осторожному. Оверлеи движку без окна не нужны никогда.
+QUIET = {"VK_LOADER_LAYERS_DISABLE": "~implicit~"}
+CAREFUL = {**QUIET, "GGML_VK_DISABLE_COOPMAT": "1", "GGML_VK_DISABLE_COOPMAT2": "1",
+           "GGML_VK_DISABLE_BFLOAT16": "1", "GGML_VK_DISABLE_INTEGER_DOT_PRODUCT": "1"}
+PLAIN = {**QUIET, "VK_LOADER_DRIVERS_DISABLE": "*"}      # видеокарты как будто нет
+WAYS = {"card": ([], QUIET), "careful": ([], CAREFUL),
+        "first": ([], {**CAREFUL, "GGML_VK_VISIBLE_DEVICES": "0"}),     # встроенная и отдельная карты
+        "second": ([], {**CAREFUL, "GGML_VK_VISIBLE_DEVICES": "1"}),    # не всегда ладят
+        "processor": (["--device", "none", "-ngl", "0", "-fit", "off"], PLAIN)}
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # мимо прокси
 
 
@@ -181,6 +192,47 @@ def eyes_beside(model):
     return os.path.join(folder, names[0]) if names else ""
 
 
+def code_text(code):
+    """Код завершения так, как его ищут: 0xC0000005, а не 3221225477."""
+    if code is None:
+        return "нет"
+    return f"0x{code & 0xFFFFFFFF:08X}" if code < 0 or code > 0xFFFF else str(code)
+
+
+def failure(reason, code):
+    """Что сказать человеку. Память виним, только когда о ней сказал сам движок."""
+    if reason:
+        low = reason.lower()
+        hint = ". Не хватило памяти: возьми модель поменьше" if "alloc" in low or "memory" in low else ""
+        return f"модель не загрузилась: {reason}{hint}"
+    return (f"движок упал при запуске, код {code_text(code)}. Модель ни при чём, качать заново не нужно. "
+            "Подробности в журнале llm-server.log")
+
+
+def _way_file():
+    from ..store import data_dir
+    return data_dir() / "llm-way.json"
+
+
+def known_way():
+    """Каким запуском движок встал раньше. После обновления LOVI пробуем с начала."""
+    from .. import __version__
+    try:
+        kept = json.loads(_way_file().read_text(encoding="utf-8"))
+        return kept["way"] if kept["version"] == __version__ else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def remember_way(way):
+    from .. import __version__
+    try:
+        if way:
+            _way_file().write_text(json.dumps({"way": way, "version": __version__}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 class Server:
     def __init__(self):
         self.process = None
@@ -188,6 +240,8 @@ class Server:
         self.port = 0
         self.key = ""
         self.eyes = ""
+        self.way = None         # каким запуском движок встал в этот раз
+        self.code = None        # с каким кодом он закончил неудачный
         self.bad_eyes = set()   # «глаз», с которым модель не встала: больше не пробуем
         self.log = None
         self.lock = threading.Lock()
@@ -234,20 +288,31 @@ class Server:
                 self.cleared = True
                 clear_stray()
             eyes = ["--mmproj", mmproj] if mmproj and os.path.isfile(mmproj) else []
-            reason = ""
-            # не вышло на видеокарте — на процессоре; память могла освободиться не сразу
-            # (камера, другой инструмент) — ещё раз через секунду
-            for attempt, extra in enumerate(([], ["-ngl", "0"], ["-ngl", "0"])):
-                if attempt == 2:
+            reason, code, first = "", None, True
+            ways = list(WAYS) if os.name == "nt" else ["card", "processor"]
+            known = self.way or known_way()
+            if known in ways:       # прошлый раз встал так: с падений не начинаем
+                ways = ways[ways.index(known):]
+            # память могла освободиться не сразу (камера, другой инструмент): в конце ещё раз
+            ways.append("processor")
+            while ways:
+                way = ways.pop(0)
+                if not ways:
                     time.sleep(1.2)
-                if self._try(binary, model, [*extra, *eyes], progress, cancelled, gentle):
+                extra, env = WAYS[way]
+                if self._try(binary, model, [*extra, *eyes], progress, cancelled, gentle, env):
                     self.model, self.eyes = model, mmproj
+                    if way != known:
+                        remember_way(way if not reason else "")
+                    self.way = way if not reason else None
                     return
-                reason = self.tail() or reason
-                self.keep_log()
+                said, code = self.tail(), self.code
+                self.keep_log(way, first)
+                first, reason = False, said or reason
                 self.stop()
-            raise Failed("модель не загрузилась" + (f": {reason}" if reason else
-                         ". Возможно, не хватило памяти: возьми модель поменьше"))
+                if said:        # движок назвал причину (обычно память): другой драйвер не поможет
+                    ways = [w for w in ways if w == "processor"]
+            raise Failed(failure(reason, code))
 
     def uses(self, folder):
         """Держит ли движок (или грузит прямо сейчас) модель из этой папки."""
@@ -313,7 +378,8 @@ class Server:
             progress(.5, "Загружаю модель в память")
             heat[1].join(.2)
 
-    def _try(self, binary, model, extra, progress, cancelled, gentle=False):
+    def _try(self, binary, model, extra, progress, cancelled, gentle=False, env=None):
+        self.code = None
         self.port, self.key = free_port(), secrets.token_hex(24)
         self.ctx = context_for(model)
         self.log = tempfile.TemporaryFile()
@@ -324,7 +390,7 @@ class Server:
             flags |= BELOW_NORMAL   # фоновый прогрев уступает процессор окну и другим программам
         self.process = subprocess.Popen(
             command, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            env={**os.environ, "LLAMA_API_KEY": self.key}, cwd=os.path.dirname(binary),
+            env={**os.environ, **(env or {}), "LLAMA_API_KEY": self.key}, cwd=os.path.dirname(binary),
             creationflags=flags)
         try:
             _pid_file().write_text(str(self.process.pid))
@@ -337,6 +403,7 @@ class Server:
                 self.stop()
                 raise Cancelled()
             if process.poll() is not None or self.process is not process:
+                self.code = process.poll()
                 return False
             progress(min(.95, (time.monotonic() - began) / 40), "Загружаю модель в память")
             try:
@@ -359,12 +426,14 @@ class Server:
         bad = [x for x in lines if "error" in x.lower() or "failed" in x.lower()]
         return " ".join(x.strip() for x in bad[-2:])[:300]
 
-    def keep_log(self):
-        """Журнал неудачного запуска сохраняем: по нему видно, почему движок не встал."""
+    def keep_log(self, way="", first=True):
+        """Журнал неудачных запусков сохраняем все подряд: по ним видно, почему движок не встал."""
         try:
             from ..store import data_dir
             self.log.seek(0)
-            (data_dir() / "llm-server.log").write_bytes(self.log.read()[-200_000:])
+            head = f"=== {way}, код {code_text(self.code)}\n".encode("utf-8")
+            with open(data_dir() / "llm-server.log", "wb" if first else "ab") as out:
+                out.write(head + self.log.read()[-60_000:] + b"\n")
         except (OSError, AttributeError, ValueError):
             pass
 
