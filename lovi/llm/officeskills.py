@@ -1,10 +1,10 @@
-"""Навыки чата для документов и PDF: перевод DOCX движком LOVI Word, правка документа словами,
+"""Навыки чата для документов и PDF: перевод DOCX в другие форматы, правка документов и таблиц словами,
 пароль на PDF и распознавание скана в текст."""
 import os
 import re
 
 from .. import toolwork
-from . import docs
+from . import docs, tableedit
 
 WORD_SOURCES = (".docx", ".md", ".markdown", ".txt", ".html", ".htm")
 WORD_TARGETS = ("docx", "pdf", "txt", "md")
@@ -19,7 +19,7 @@ def _each(files, say, one):
 
 # --- DOCX и текст в другие форматы ------------------------------------------------------------
 def word_convert(path, target, folder):
-    """Тот же движок, что у LOVI Word: оформление, таблицы и картинки доезжают до PDF."""
+    """Через движок docxio: оформление, таблицы и картинки доезжают до PDF."""
     from ..office import docxio
     doc = docxio.new_document()
     docxio.load(path, doc)
@@ -70,13 +70,18 @@ def _paragraphs(document):
 
 
 def edit_document(files, args, say, cancelled, ctx):
-    pairs = parse_changes(args.get("changes"))
-    if not pairs:
-        raise toolwork.Failed("не понял, что менять: нужны строки «было => стало»")
+    changes = args.get("changes")
+    pairs = parse_changes(changes)
 
     def one(path, part):
         ext = os.path.splitext(path)[1].lower()
         out = docs._free(str(ctx["folder"]), toolwork._stem(path) + " — исправлено", ext.lstrip("."))
+        if ext in tableedit.KINDS:
+            part(.2, "Правлю таблицу")
+            ctx["notes"].extend(f"{os.path.basename(path)}: {line}" for line in tableedit.edit(path, out, changes))
+            return [out]
+        if not pairs:
+            raise toolwork.Failed("не понял, что менять: нужны строки «было => стало»")
         total = 0
         part(.2, "Правлю документ")
         if ext == ".docx":

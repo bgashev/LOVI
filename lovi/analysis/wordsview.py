@@ -81,22 +81,20 @@ class WordsView(QWidget):
             bar.addWidget(item)
         self.note = label("")
         self.note.setWordWrap(True)
-        self.invite = Invite(self, "Речь — в текст", "Перетащи сюда аудио или видео",
-                             "Русский, казахский, английский · до 3 часов · всё на этом компьютере",
-                             page.browse)
+        self.invite = Invite(self, "Брось сюда запись голоса или видео",
+                             "Русский, казахский, английский · до 3 часов", page.browse, "letters")
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        top = QHBoxLayout()  # кнопки на отдельной строке: в узком окне не наезжают на языки
+        self.top = top = QHBoxLayout()  # кнопки на отдельной строке: в узком окне не наезжают на языки
         top.addStretch(1)
         top.addWidget(self.language)
         top.addStretch(1)
         box.addLayout(top)
         box.addLayout(bar)
         box.addWidget(self.note)
-        box.addWidget(self.invite, 1)
         box.addWidget(self.scroll, 1)
         self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
         self.player.setAudioOutput(self.output)
@@ -118,9 +116,29 @@ class WordsView(QWidget):
                             .encode("utf-8")).hexdigest()[:20]
         return os.path.join(str(data_dir()), "analysis", "words", mark + ".json")
 
+    def place_language(self, ready):
+        """Пока файла нет, выбор языка лежит внутри поля: само поле у всех инструментов одинаковое."""
+        if ready and self.language.parentWidget() is not self:
+            self.top.insertWidget(1, self.language)
+        elif not ready:
+            if self.language.parentWidget() is not self.invite:
+                self.top.removeWidget(self.language)
+                self.language.setParent(self.invite)
+            self.invite.setGeometry(self.rect())
+            self.invite.raise_()
+            self.language.move((self.invite.width() - self.language.width()) // 2,
+                               self.invite.height() // 2 + 124)
+        self.language.show()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self, lambda: self.place_language(self.result is not None and not self.busy))
+
     def show_state(self):
         ready = self.result is not None and not self.busy
         self.invite.setVisible(not ready)
+        self.note.setVisible(ready or bool(self.note.text()))
+        self.place_language(ready)
         self.scroll.setVisible(ready)
         for item in (self.proof_btn, self.brief_btn, self.copy_btn, self.save_btn, self.other_btn):
             item.setVisible(ready)

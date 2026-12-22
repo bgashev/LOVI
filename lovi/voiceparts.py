@@ -195,28 +195,8 @@ def capsule(parent, *items):
 
 
 class Empty(DropZone):
-    """Пустой экран: матовое стекло со значком инструмента."""
+    """Поле «Брось сюда» со значком своего инструмента."""
     glyph = "split"
-
-    def paintEvent(self, _):
-        p = painter(self)
-        k = self.heat * self.heat * (3 - 2 * self.heat)
-        pen = QPen(blend(T["line"], T["ac"], k), 2)
-        pen.setDashPattern([4, 4])
-        pen.setDashOffset(-self.march)
-        p.setPen(pen)
-        p.setBrush(blend(T["bg"], T["card"], k))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 28, 28)
-        middle = self.height() / 2
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawImage(QRectF(self.width() / 2 - 56, middle - 112, 112, 112), badge(self.glyph))
-        p.setFont(heading(19))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(0, middle + 12, self.width(), 30), Qt.AlignCenter, self.title)
-        p.setFont(font(13, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(0, middle + 44, self.width(), 22), Qt.AlignCenter,
-                   "или нажми, чтобы выбрать")
 
 
 def minutes(seconds):

@@ -9,56 +9,30 @@ from . import onnxbuild
 
 _RELEASE = "https://github.com/xinntao/Real-ESRGAN/releases/download/"
 _PHHOFM = "https://github.com/Phhofm/models/releases/download/"  # Philip Hofmann, CC BY 4.0
-_HF = "https://huggingface.co/"
 SCALE = 4  # все сети увеличивают вчетверо; ×2 получается уменьшением, ×8 — двумя проходами
 LIMIT = 120_000_000  # больше стольких пикселей на выходе не делаем: не хватит памяти
 
+# Выбраны сравнением на сжатом снимке 22 дек 2026. Real-ESRGAN (x4plus, general) делал кожу
+# пластиковой, 4xNomos2 DAT2 разваливался на следах JPEG, HAT и Swin2SR были медленны без выигрыша.
 MODELS = {
-    "photo": dict(
-        title="Фото: максимум деталей", note="кожа, ткань, пейзаж · медленно",
-        credit="Real-ESRGAN x4plus", build=onnxbuild.rrdb, tile=160,
-        url=_RELEASE + "v0.1.0/RealESRGAN_x4plus.pth", name="RealESRGAN_x4plus", size=67040989,
-        sha="4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"),
-    "fast": dict(
-        title="Быстро: обычные фото", note="снимки из мессенджеров · быстрее всех",
-        credit="Real-ESRGAN general x4v3", build=onnxbuild.compact, tile=256,
-        url=_RELEASE + "v0.2.5.0/realesr-general-x4v3.pth", name="realesr-general-x4v3",
-        size=4885111, sha="8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"),
+    "natural": dict(
+        title="Фото", note="живая кожа и волосы, без пластика",
+        credit="4xNomos8kSC · CC BY 4.0", build=onnxbuild.esrgan, tile=160,
+        url=_PHHOFM + "4xNomos8kSC/4xNomos8kSC.pth", name="4xNomos8kSC",
+        size=67076350, sha="d73b89267320411c7eb0ec7ab56ab17f1044f2408fed211588cee845bee48407"),
+    "web": dict(
+        title="Сильно сжатое фото", note="из мессенджеров и соцсетей · медленно",
+        credit="4xRealWebPhoto v4 DAT2 · CC BY 4.0", build=None, tile=128, square=True,
+        url=_PHHOFM + "4xRealWebPhoto_v4_dat2/4xRealWebPhoto_v4_dat2_fp32_opset17.onnx",
+        name="4xRealWebPhoto_v4_dat2", size=48760847, sha="a9a3a9099e0108b793556ed9cf2123a61a727bbc611dd8d93475f7144596589e"),
     "art": dict(
-        title="Рисунок и логотипы", note="чистые линии и заливки",
+        title="Логотип и рисунок", note="чистые линии и заливки",
         credit="Real-ESRGAN x4plus anime 6B", build=onnxbuild.rrdb, tile=192,
         url=_RELEASE + "v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
         name="RealESRGAN_x4plus_anime_6B", size=17938799,
         sha="f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da"),
-    # тяжёлые: заметно медленнее, зато больше фактуры и меньше «пластика»
-    "real": dict(
-        title="Реализм: чистые фото", note="камера, студия · очень тяжёлая", group="max",
-        credit="4xNomos2 HQ DAT2 · CC BY 4.0", build=None, tile=128, square=True,
-        url=_PHHOFM + "4xNomos2_hq_dat2/4xNomos2_hq_dat2_fp32.onnx", name="4xNomos2_hq_dat2",
-        size=52855546, sha="f5b0b05f767ebc4b85431df6743f52995824eb3f965a8b9b97d94e5b896df5ca"),
-    "web": dict(
-        title="Реализм: сжатые фото", note="из соцсетей, с шумом · очень тяжёлая", group="max",
-        credit="4xRealWebPhoto v4 DAT2 · CC BY 4.0", build=None, tile=128, square=True,
-        url=_PHHOFM + "4xRealWebPhoto_v4_dat2/4xRealWebPhoto_v4_dat2_fp32_opset17.onnx",
-        name="4xRealWebPhoto_v4_dat2", size=48760847, sha="a9a3a9099e0108b793556ed9cf2123a61a727bbc611dd8d93475f7144596589e"),
-    "natural": dict(
-        title="Натурально: фактура", note="мягче и без перешарпа · тяжёлая", group="max",
-        credit="4xNomos8kSC · CC BY 4.0", build=onnxbuild.esrgan, tile=160,
-        url=_PHHOFM + "4xNomos8kSC/4xNomos8kSC.pth", name="4xNomos8kSC",
-        size=67076350, sha="d73b89267320411c7eb0ec7ab56ab17f1044f2408fed211588cee845bee48407"),
-    "hat": dict(
-        title="HAT: самая детальная", note="резко и подробно · самая медленная", group="max",
-        credit="Real-HAT-GAN sharper · Apache 2.0", build=None, tile=192, square=True,
-        url=_HF + "MahoCommerce/Real_HAT_GAN_sharper-ONNX/resolve/main/onnx/model.onnx",
-        name="Real_HAT_GAN_sharper", size=161105121,
-        sha="b3df277d8f68cf440eca120d39aa659fb08e2537a22d368646e79acfc2062db6"),
-    "swin": dict(
-        title="Swin2SR: бережная", note="без выдуманной фактуры · тяжёлая", group="max",
-        credit="Swin2SR real-world · Apache 2.0", build=None, tile=128, square=True,
-        url=_HF + "Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/main/onnx/model.onnx",
-        name="swin2SR_realworld_x4", size=52772645,
-        sha="f496dc73dcc01d778b1a12eb4c4038d6b27cd1c0b5bcd4258455ed6d7816c835"),
 }
+DEFAULT = "natural"
 FACTORS = (2, 4, 8)
 OVERLAP = 12
 _lock = threading.Lock()

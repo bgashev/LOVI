@@ -41,6 +41,27 @@ def beat_number(result, t):
     return max(1, min(size, number)), size
 
 
+def keyboard(p, area, chord, tone=None):
+    """Две октавы, ноты аккорда залиты цветом."""
+    found = harmony.read(chord["val"])
+    lit = {(found.root + t) % 12 for t in found.tones} if found else set()
+    unit = area.width() / 14
+    p.setPen(QPen(QColor(T["line"]), 1))
+    for octave in range(2):
+        for i, note in enumerate(WHITE):
+            on = note in lit
+            p.setBrush(QColor(tone or T["ac"]) if on else QColor(T["card"]))
+            p.drawRoundedRect(QRectF(area.x() + (octave * 7 + i) * unit, area.y(), unit - 1,
+                                     area.height()), 3, 3)
+    p.setPen(Qt.NoPen)
+    for octave in range(2):
+        for note, place in BLACK.items():
+            on = note in lit
+            p.setBrush(QColor(tone or T["ac"]) if on else QColor(T["fg"]))
+            p.drawRoundedRect(QRectF(area.x() + (octave * 7 + place) * unit + unit * .68, area.y(),
+                                     unit * .64, area.height() * .6), 2.5, 2.5)
+
+
 class Now(QWidget):
     """Одна плашка: аккорд и его роль, клавиши с нотами, счёт долей. Щелчок по аккорду
     открывает его, по строке «тональность с…» — послушать переход."""
@@ -89,27 +110,6 @@ class Now(QWidget):
         elif self.box.contains(event.position()) and self.changes:
             self.jumped.emit(self.upcoming())
 
-    def keys(self, p, area, chord):
-        found = harmony.read(chord["val"])
-        lit = {(found.root + t) % 12 for t in found.tones} if found else set()
-        bass = found.low if found else None
-        unit = area.width() / 14
-        p.setPen(QPen(QColor(T["line"]), 1))
-        for octave in range(2):
-            for i, note in enumerate(WHITE):
-                on = note in lit
-                p.setBrush(QColor(T["ac"]) if on else QColor(T["card"]))
-                p.drawRoundedRect(QRectF(area.x() + (octave * 7 + i) * unit, area.y(), unit - 1,
-                                         area.height()), 3, 3)
-        p.setPen(Qt.NoPen)
-        for octave in range(2):
-            for note, place in BLACK.items():
-                on = note in lit
-                p.setBrush(QColor(T["ac"]) if on else QColor(T["fg"]))
-                p.drawRoundedRect(QRectF(area.x() + (octave * 7 + place) * unit + unit * .68, area.y(),
-                                         unit * .64, area.height() * .6), 2.5, 2.5)
-        return bass
-
     def paintEvent(self, _):
         p = painter(self)
         r = self.result
@@ -156,7 +156,7 @@ class Now(QWidget):
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(panel, 18, 18)
             key_area = QRectF(panel.x() + 14, panel.y() + (inner - 46) / 2, 14 * 10.5, 46)
-            self.keys(p, key_area, chord)
+            keyboard(p, key_area, chord)
             found = harmony.read(chord["val"])
             low = spelling.text(*found.bass_spelled(0, False)) if found else ""
             names = note_names(r, chord)

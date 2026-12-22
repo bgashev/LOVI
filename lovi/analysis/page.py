@@ -5,16 +5,16 @@ import tempfile
 import threading
 import wave
 
-from PySide6.QtCore import QEasingCurve, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
-from .. import convert, engine as downloader, stats, toolwork, voice
+from .. import convert, engine as downloader, stats, store, toolwork, voice
 from ..store import data_dir
 from ..studio import TOP, FullPage, Invite, card, drop_menu, text
-from ..toolparts import painter
-from ..voiceparts import cool
+from ..toolparts import field_rect, painter
+from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label
 from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
 from .cosmos import NoteBeam, StarDust
@@ -25,7 +25,7 @@ from .scoreview import ScoreView, split_name
 from .vocalcard import VocalCard
 from .wordsview import WordsView
 from .deck import Now
-from .lanes import LEFT, Stats, Timeline, warn
+from .lanes import LEFT, Stats, Timeline
 
 RATES = (1.0, .85, .7, .5)
 
@@ -208,6 +208,7 @@ class FragmentBar(QWidget):
 class AnalysisPage(FullPage):
     key, title, empty = "analysis", "Анализ звука", "Аудио или видео"
     want, least = (1180, 780), (900, 640)
+    result = None          # окно может спрятаться раньше, чем страница собрана
     masks = "Звук и видео (%s);;Все файлы (*)" % " ".join(
         "*" + e for e in (*convert.AUDIO_TYPES, *convert.VIDEO_TYPES))
     slowed = Signal(int, float, str)
@@ -228,9 +229,8 @@ class AnalysisPage(FullPage):
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
         self.slowed.connect(self.slow_ready)
-        self.invite = Invite(self, "Разберём трек по косточкам", "Перетащи сюда аудио или видео",
-                             "Аккорды, тональности, модуляции, разделы, темп и громкость · до 15 минут",
-                             self.browse)
+        self.invite = Invite(self, "Брось сюда песню или видео",
+                             "Аккорды, тональности, разделы, темп и ноты · до 15 минут", self.browse)
         self.stats = Stats(self)
         self.stats.tempo.connect(lambda: self.select(self.result["bpm"], False))
         self.stats.keys.connect(self.next_move)
@@ -279,13 +279,16 @@ class AnalysisPage(FullPage):
         self.clock_text.setParent(self)
         self.clock_text.setStyleSheet("font-family: 'LOVI Head'; font-size: 12px; "
                                       "font-weight: 800;")
-        self.notes_btn = IconButton("notes", "Ноты", self.open_notes, "go", self)
+        # «Партитура» главная, «Клавиши» по желанию, «Разбор» — дорожки со всеми правками
+        self.views = Segments([("sheet", "Партитура"), ("keys", "Клавиши"), ("desk", "Разбор")], "desk", 100, 44, True)
+        self.views.setParent(self)
+        self.views.changed.connect(self.show_view)
         self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, "flat", self)
         self.another_btn = IconButton("file", "Другой файл", self.browse, "flat", self)
         self.export_btn = IconButton("export", "Экспорт ▾", self.export_menu, "flat", self)
         self.group = (self.voice_btn, self.another_btn, self.export_btn)
         self.group_box = QRect()
-        self.actions += [self.notes_btn]
+        self.actions += [self.views]
         self.transport_box = QRect()
         self.capsules = []
         self.found = []
@@ -300,6 +303,8 @@ class AnalysisPage(FullPage):
         self.score.built.connect(self.on_score)
         self.score.stepped.connect(lambda share, line: self.beam.progress(share, line))
         self.score.closed.connect(self.close_notes)
+        self.score.changed.connect(self.save)
+        self.score.opened.connect(self.open_chord)
         self.card = VocalCard(self)
         self.vocal_step.connect(self.on_vocal_step)
         self.vocal_done.connect(self.on_vocal_done)
@@ -363,9 +368,10 @@ class AnalysisPage(FullPage):
             item.setGeometry(x, TOP + 8, wide, 36)
             x += wide + 2
         x = left - 8
-        if not self.notes_btn.isHidden():
-            x -= self.notes_btn.width()
-            self.notes_btn.move(x, TOP + 4)
+        if not self.views.isHidden():
+            self.views.set_cell(84 if tight else 100)
+            x -= self.views.width()
+            self.views.move(x, TOP + 4)
             x -= 8
         self.head_edge = x
         self.layout_page(self.body())
@@ -376,14 +382,15 @@ class AnalysisPage(FullPage):
         writing = self.writing()
         self.kind.setVisible(self.result is None)
         self.words.setVisible(writing)
-        self.words_btn.setVisible(ready and not notes and not writing)
+        self.words_btn.setVisible(ready and not writing)
         self.invite.setVisible(not ready and not writing)
         ready = ready and not writing
         notes = notes and not writing
         for item in (self.stats, self.lanes, self.clock_text, *self.transport):
             item.setVisible(ready and not notes)
-        for item in (self.notes_btn, self.voice_btn, self.another_btn, self.export_btn):
-            item.setVisible(ready and not notes)
+        for item in (self.views, self.voice_btn, self.another_btn, self.export_btn):
+            item.setVisible(ready)
+        self.pick_view(self.score.look if notes else "desk")
         self.listen_to.setVisible(ready and not notes and bool(self.minus_file))
         self.now.setVisible(ready and not notes)
         if not ready:
@@ -400,8 +407,10 @@ class AnalysisPage(FullPage):
 
     def layout_page(self, area):
         empty = self.result is None
-        under = area.adjusted(0, 48, 0, 0) if empty else area
-        self.kind.move(area.x() + (area.width() - self.kind.width()) // 2, area.y())
+        under = field_rect(self.width(), self.height()) if empty else area
+        self.kind.move((self.width() - self.kind.width()) // 2, TOP + 4)     # в шапке, как режимы LOVI Photo
+        if empty:
+            self.head_edge = min(self.head_edge, self.kind.x() - 14)       # подпись не заезжает под него
         self.words.setGeometry(under)
         self.invite.setGeometry(under)
         x, y, w, h = area.x(), area.y(), area.width(), area.height()
@@ -480,6 +489,8 @@ class AnalysisPage(FullPage):
         super().retheme()
         self.skin()
         self.words.retheme()
+        self.score.skin()
+        self.score.update()
         self.lanes.redraw()
         self.now.update()
 
@@ -576,7 +587,10 @@ class AnalysisPage(FullPage):
             self.show_result(*result)
             stats.track("tool.analysis")
         self.show_state()
-        if self.result and not self.dust.isHidden():
+        if self.result and not error and not stopped and store.load_settings().get("notes_view") != "desk":
+            self.dust.stop()        # сразу к нотам; кто ушёл в «Разбор», тому открываем его
+            self.open_notes()
+        elif self.result and not self.dust.isHidden():
             top, high = self.lanes.rows()["wave"]
             self.dust.land(QRectF(self.lanes.pos().x() + LEFT, self.lanes.y() + top, self.lanes.track(), high),
                            self.result["wave"])
@@ -909,7 +923,6 @@ class AnalysisPage(FullPage):
         self.stats.result = self.lanes.result = other
         self.lanes.fresh = backing.differences(other, self.versions["voice"]) if mode == "clean" else []
         self.now.show_result(other)
-        self.seek_bar.show_result(other)
         self.now.follow(self.lanes.position, force=True)
         self.voice_btn.set_on(mode == "clean")
         self.voice_btn.setText("Вокал убран" if mode == "clean" else "Убрать вокал")
@@ -920,16 +933,47 @@ class AnalysisPage(FullPage):
         self.arrange()
         self.changed()
         self.show_state()
+        if not self.score.isHidden():
+            self.open_notes()
 
     # --- ноты --------------------------------------------------------------------------
+    def pick_view(self, key):
+        """Показать в шапке, какой вид открыт, никуда не переходя."""
+        if self.views.key() != key:
+            self.views.blockSignals(True)
+            self.views.select(key)
+            self.views.blockSignals(False)
+
+    def show_view(self, key):
+        settings = store.load_settings()
+        if settings.get("notes_view") != key:
+            store.save_settings({**settings, "notes_view": key})
+        if key == "desk":
+            return self.score.close_view()
+        self.score.set_look(key)
+        self.pick_view(key)
+        if self.score.isHidden():
+            self.open_notes()
+
+    def open_chord(self, chord):
+        """Аккорд из карточки «Сейчас»: открыть его в разборе, чтобы проверить или поправить."""
+        self.score.close_view()
+        if any(c is chord for c in self.result["chords"]):
+            self.select(chord)
+            self.lanes.reveal_marker(chord)
+
     def open_notes(self):
         if not self.result:
             return
         self.pause()
+        if self.score.isHidden():
+            self.score.moment = self.lanes.position
         self.card.setVisible(False)
         if self.written == self.revision and self.score.level in self.score.made:
             self.score.show()
             self.score.raise_()
+            self.score.seek(self.score.moment)
+            self.score.setFocus()
             return self.show_state()
         names = []
         for chord in self.result["chords"]:
@@ -941,10 +985,21 @@ class AnalysisPage(FullPage):
         self.score.open(self.result, self.path)
 
     def on_score(self, token, *_):
-        if token != self.score.token or self.beam.isHidden():
+        if token != self.score.token:
+            return
+        if self.score.tuned:       # ноты поправили аккорды: пульт показывает уже исправленные
+            self.score.tuned = 0
+            if self.selected and self.selected["kind"] == "chord":
+                self.selected = None
+            self.changed()
+            self.written = self.revision
+        elif self.score.level == 4:      # услышанные ноты лежат в разборе: второй раз слушать не придётся
+            self.save()
+        if self.beam.isHidden():
             return
         self.score.show()
         self.score.raise_()
+        self.score.setFocus()
         self.show_state()
         self.beam.raise_()
         self.beam.finish()
@@ -952,6 +1007,9 @@ class AnalysisPage(FullPage):
     def close_notes(self):
         self.beam.stop()
         self.score.hide()
+        if self.result and self.score.made:
+            self.set_position(self.score.moment)
+            self.move_head(self.score.moment)
         if not self.score.made:
             self.written = -1
         self.show_state()
@@ -1030,8 +1088,11 @@ class AnalysisPage(FullPage):
         self.lanes.redraw()
         self.now.refresh()
         self.move_btn.setVisible(bool(model.changes(r)) and self.score.isHidden())
+        self.save()
+
+    def save(self):
         try:
-            model.save(self.session_file(self.mode), r)
+            model.save(self.session_file(self.mode), self.result)
         except OSError:
             self.toast("Правки не сохранились: проверь диск")
 
@@ -1090,6 +1151,12 @@ class AnalysisPage(FullPage):
     def export_midi(self):
         self.export(" (маркеры).mid", "MIDI (*.mid)", model.midi(self.result))
 
+    def export_notes(self):
+        from ..llm import notesjob
+        made = self.score.made.get(self.score.level)
+        if made:
+            self.export(" (ноты).mid", "MIDI (*.mid)", notesjob.midi(made["score"]))
+
     def report_text(self):
         return model.report(self.result, os.path.basename(self.path))
 
@@ -1107,7 +1174,10 @@ class AnalysisPage(FullPage):
         self.toast(what + " скопирован")
 
     def export_menu(self):
+        sheet = [] if self.score.isHidden() else [("Ноты в PDF", self.score.export),
+                                                   ("Ноты в MIDI", self.export_notes)]
         drop_menu(self.export_btn, [
+            *sheet,
             ("Маркеры в MIDI", self.export_midi),
             ("Лист аккордов по тактам", self.export_sheet),
             ("Полный отчёт", self.export_report),
@@ -1137,8 +1207,12 @@ class AnalysisPage(FullPage):
         if self.writing() and self.result is not None:
             self.words.close_view()
             return True
-        if not self.score.isHidden() or not self.beam.isHidden():
+        if not self.beam.isHidden():
             self.score.close_view()
+            return True
+        if not self.score.isHidden():
+            if not self.score.escape():
+                self.score.close_view()
             return True
         if not self.card.isHidden() and not self.vocal_busy:
             self.card.hide()

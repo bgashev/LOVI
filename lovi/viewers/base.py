@@ -46,6 +46,8 @@ class ViewerWindow(QWidget):
     hint = "Брось сюда файл или нажми «Открыть»"
     least = (720, 500)
     usual = (1060, 720)
+    floating = False      # шапки нет: название и капли плавают поверх и уходят вместе с капсулой
+    cap = None
 
     def __init__(self, host=None):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
@@ -87,8 +89,15 @@ class ViewerWindow(QWidget):
         self.lovi.setStyleSheet("min-height: 34px; max-height: 34px; border-radius: 17px; "
                                 "padding: 0 14px;")
         row.addWidget(self.lovi)
-        self.root.addWidget(self.header)
         self.drops = Drops(self, self.showMinimized, self.toggle_max, self.close)
+        if self.floating:
+            from .capsule import Title
+            self.header.setParent(self)
+            self.header.hide()
+            self.title = Title(self)
+            self.drops.glass()
+        else:
+            self.root.addWidget(self.header)
         self.grips = make_grips(self)
         self.setMinimumSize(*self.least)
         room = QApplication.primaryScreen().availableGeometry()
@@ -112,7 +121,13 @@ class ViewerWindow(QWidget):
         self.setWindowTitle(f"{os.path.basename(path)} — LOVI {TITLES[self.kind]}")
         self.elide()
 
+    def about(self):
+        """Сведения о файле рядом с названием."""
+        return ""
+
     def elide(self):
+        if self.floating:
+            return self.title.show_text(os.path.basename(self.path) if self.path else "", self.about())
         text = os.path.basename(self.path) if self.path else ""
         self.name.setText(self.name.fontMetrics().elidedText(
             text, Qt.ElideMiddle, max(40, self.name.width() - 4)))
@@ -124,13 +139,18 @@ class ViewerWindow(QWidget):
             return []
         from ..converter import natural
         folder = os.path.dirname(self.path)
-        try:
+        try:        # папку перечитываем, только когда она изменилась
+            mark = (folder, os.stat(folder).st_mtime_ns)
+            if getattr(self, "seen", (None,))[0] == mark and self.path in self.seen[1]:
+                return self.seen[1]
             names = os.listdir(folder)
         except OSError:
             return [self.path]
         found = [os.path.join(folder, n) for n in names
                  if kind_of(n) == self.kind and not n.startswith(".")]
-        return sorted(found, key=lambda p: natural(os.path.basename(p))) or [self.path]
+        found = sorted(found, key=lambda p: natural(os.path.basename(p))) or [self.path]
+        self.seen = (mark, found)
+        return found
 
     def step(self, direction):
         files = self.siblings()
@@ -145,6 +165,8 @@ class ViewerWindow(QWidget):
             self.load(path)
 
     def say(self, text):
+        if self.cap is not None:
+            return self.cap.say(text)
         self.name.setText(text)
         QTimer.singleShot(3500, self.elide)
 
@@ -192,7 +214,7 @@ class ViewerWindow(QWidget):
         entries = [*self.lovi_entries()] if self.path else []
         if self.path:
             entries += [None, ("✦ Спросить LOVI AI про файл", lambda: self.to_tool("ai")),
-                        ("Отправить на телефон (Мост)", lambda: self.to_tool("phone")),
+                        ("Отправить на телефон", lambda: self.to_tool("phone")),
                         ("Показать в папке", self.reveal)]
         entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
                     ("Окно LOVI Studio", self.main_window)]
@@ -202,9 +224,17 @@ class ViewerWindow(QWidget):
                 menu.addSeparator()
             else:
                 actions[menu.addAction(entry[0])] = entry[1]
-        chosen = menu.exec(self.lovi.mapToGlobal(self.lovi.rect().bottomLeft()))
+        chosen = menu.exec(self.menu_spot(menu, self.lovi))
         if chosen:
             actions[chosen]()
+
+    def menu_spot(self, menu, anchor):
+        """Где раскрыть меню: под кнопкой шапки или над кнопкой капсулы."""
+        if self.cap is None:
+            return anchor.mapToGlobal(anchor.rect().bottomLeft())
+        size = menu.sizeHint()
+        spot = anchor.mapToGlobal(anchor.rect().topRight())
+        return QPoint(spot.x() - size.width() + 8, spot.y() - size.height() - 14)
 
     def make_default(self):
         from . import defaults
@@ -229,7 +259,7 @@ class ViewerWindow(QWidget):
             self.showFullScreen()
 
     def full_changed(self, full):
-        self.header.setVisible(not full)
+        self.header.setVisible(not full and not self.floating)
         self.drops.setVisible(not full)
 
     def shape(self):
@@ -239,7 +269,9 @@ class ViewerWindow(QWidget):
             grip.setVisible(not full)
             grip.raise_()
         place_grips(self.grips, self.width(), self.height())
-        self.drops.move(self.width() - self.drops.width() - 14, 8)
+        self.drops.move(self.width() - self.drops.width() - (4 if self.floating else 14), 8)
+        if self.floating:
+            self.title.raise_()
         self.drops.raise_()
 
     def resizeEvent(self, _):

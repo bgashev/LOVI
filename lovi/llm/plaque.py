@@ -28,12 +28,10 @@ DONE = {
     "piano_notes": "Ноты готовы", "make_qr": "QR-код готов", "draw": "Нарисовано",
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
-    "doc_convert": "Документ готов", "edit_document": "Ошибки исправлены", "lovi_word": "Документ готов",
+    "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
     "cdr_export": "Вектор готов", "to_phone": "Отправлено", "disk_usage": "Диск разобран",
 }
 
-WORD_KINDS = (".docx", ".md", ".txt")
-OPEN_WORD = None   # page.py подставляет: открыть документ в LOVI Word
 
 class Field(QWidget):
     """Пока инструмент работает — та же сетка точек, что у картинок и звука."""
@@ -124,8 +122,6 @@ class Files:
             group = kit.Group()
             if miniplayer.kind(path):   # слушать и смотреть прямо здесь
                 group.add(kit.Glyph("play", miniplayer.verb(path), lambda: self.watch(path), main=True))
-            if path.lower().endswith(WORD_KINDS) and OPEN_WORD:   # документ — сразу в редактор
-                group.add(kit.Glyph("pencil", "Править в LOVI Word", lambda: OPEN_WORD(path)))
             group.add(kit.Glyph("open", "Открыть", lambda: self.reveal(path)))
             group.add(kit.Glyph("folder", "Показать в папке", lambda: self.reveal(os.path.dirname(path))))
             row.addWidget(group)

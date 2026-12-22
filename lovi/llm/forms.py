@@ -101,8 +101,7 @@ def _upscale(args, files):
     if args.get("model"):
         return None
     rows = [row("model", "Модель", (
-        ("fast", "Быстро"), ("photo", "Фото"), ("art", "Рисунок"), ("real", "Реализм"),
-        ("hat", "HAT")), 1)]
+        ("natural", "Фото"), ("web", "Сжатое фото"), ("art", "Логотип")), 1)]
     if not args.get("factor"):
         rows.append(row("factor", "Увеличить", (("2", "×2"), ("4", "×4"), ("8", "×8")), 1))
     return {"button": "Улучшить", "rows": rows, "note": "Недостающую модель скачаю сам"}

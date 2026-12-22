@@ -103,6 +103,26 @@ def draw(p, kind, box, color):
         path.cubicTo(22, 9, 22, 19, 14, 19)
         path.lineTo(10, 19)
         p.drawPath(path)
+    elif kind in ("up", "down"):
+        if kind == "down":
+            p.translate(0, 24)
+            p.scale(1, -1)
+        line((12, 19), (12, 5))
+        line((6, 11), (12, 5), (18, 11))
+    elif kind == "bin":
+        line((5, 7), (19, 7))
+        line((9, 7), (10, 4), (14, 4), (15, 7))
+        line((7, 7), (8, 20), (16, 20), (17, 7))
+    elif kind == "hands":
+        line((4, 9), (18, 9), (14, 5))
+        line((20, 15), (6, 15), (10, 19))
+    elif kind == "tune":
+        line((4, 8), (12, 8))
+        line((17, 8), (20, 8))
+        line((14.5, 5.5), (14.5, 10.5))
+        line((4, 16), (7, 16))
+        line((12, 16), (20, 16))
+        line((9.5, 13.5), (9.5, 18.5))
     elif kind == "stop":
         fill((7, 7), (17, 7), (17, 17), (7, 17))
     elif kind in ("keep", "cut"):

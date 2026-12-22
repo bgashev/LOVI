@@ -66,6 +66,9 @@ IDLE = 10 * 60        # секунд без дела — модель уходи
 # роли, в которых ассистент знает программу и берётся за инструменты
 ACTIONISH = re.compile(r"(нарисуй|сгенерир|подпиши|напиши на|диктовк|тему|трей|слайд|сравни|сдела|убер|удал|сожм|обреж|конверт|переведи в|увелич|скача|раздел|"
                        r"соедин|склей|поверн|распак|запак|открой|запусти|вырежь|вырежи|включи|поставь|проиграй|нарежь|порежь|паспорт|тональност|темп\b|торрент|раздач)", re.I)
+# правка документа или таблицы словами: сами по себе эти слова про файл не говорят
+EDITISH = re.compile(r"\b(исправ|поправ|замен|поменя|измени|впиши|допиши|добав|вставь|заполн|обнов|переимен|очист|"
+                     r"(по|рас)считай[^.]{0,30}(столб|колон|строк|ячей|итог))", re.I)
 FIT = {"ok": "На этом компьютере пойдёт легко", "tight": "На этом компьютере впритык по памяти",
        "no": "На этом компьютере не хватит памяти"}
 FRESH = re.compile(r"(?i)^\s*/?(нов(ый|ого)\s+(разговор|чат)|новый)\s*[.!]?\s*$")
@@ -91,7 +94,10 @@ def read_word(path):
             xml = part.read(8_000_000).decode("utf-8", "replace")
     except (OSError, KeyError, zipfile.BadZipFile) as error:
         raise ValueError("документ Word не открылся") from error
-    xml = re.sub(r"</w:p>|<w:br[^>]*/>", "\n", xml)
+    # вычеркнутое в режиме правок и коды полей — не текст документа
+    xml = re.sub(r"<w:(delText|instrText)\b[^>]*>.*?</w:\1>", "", xml, flags=re.S)
+    xml = re.sub(r"</w:p>\s*</w:tc>", "\t", xml)      # ячейки таблицы — в одну строку
+    xml = re.sub(r"</w:p>|</w:tr>|<w:br[^>]*/>", "\n", xml)
     xml = re.sub(r"<w:tab[^>]*/>", "\t", xml)
     return html.unescape(re.sub(r"<[^>]+>", "", xml))
 
@@ -102,8 +108,8 @@ def read_document(path):
     if low.endswith(BLIND):
         raise ValueError("картинки, звук и видео модель пока не читает. "
                          "Приложи текст, PDF, Word, Excel или PowerPoint")
-    if low.endswith((".xls", ".ppt")):
-        raise ValueError("старый формат Office: сохрани как .xlsx или .pptx")
+    if low.endswith((".doc", ".xls", ".ppt")):
+        raise ValueError("старый формат Office: сохрани как .docx, .xlsx или .pptx")
     if low.endswith(tuple(office.KINDS)):
         content = office.read(path, ATTACH_LIMIT)
     elif low.endswith(".docx"):
@@ -894,7 +900,6 @@ class LlmPage(FullPage):
 
     def __init__(self, box):
         super().__init__(box)
-        plaque.OPEN_WORD = self.open_in_word   # кнопка «Править в LOVI Word» у готовых документов
         self.back_btn.setAccessibleName("Назад на главный экран")
         self.nav_btn.hide()
         self.consent.hide()
@@ -2562,7 +2567,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                    "paths": self.paths + self.loose}
         tools = None
         if not document and not link and (self.loose or skills.URL.search(question)
-                                          or ACTIONISH.search(question)):
+                                          or ACTIONISH.search(question) or self.wants_edit(question)):
             tools = skills.schemas()
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
@@ -2583,13 +2588,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         guide = memos.context(question)
         if guide:
             system += "\n\n" + guide
-        system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
-        if document:
-            system += docs.instruction(document[0])
-        else:
-            system += "\n\n" + TABLES
+        extra = "\n\n".join(filter(None, (memo, guide)))
+        ending = docs.instruction(document[0]) if document else "\n\n" + TABLES
+        system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "") + ending
+        # процессору полные указания — минуты чтения: даём выжимку, каталог только к вопросу о LOVI
+        brief = "\n\n".join(filter(None, (
+            persona.BRIEF, skills.BRIEF if tools or skills.ASKS_LOVI.search(question) else "",
+            extra, skills.IN_CHAT if tools else ""))) + (ending if document else "")
         self.document = (document[0], question) if document else None
-        chat = self.chat
+        chat, given_files = self.chat, list(message["paths"])
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
@@ -2616,10 +2623,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     raise Cancelled()
             progress(1.0, "Читаю вопрос")
             note = recap.note(chat)
-            history = [{"role": "system", "content": system + ("\n\n" + note if note else "")}] \
+            given = brief if server.slow else system
+            server.reading = lambda share: progress(1.0, f"Читаю вопрос · {share * 100:.0f}%")
+            history = [{"role": "system", "content": given + ("\n\n" + note if note else "")}] \
                 + spoken(chat["messages"][recap.start(chat):])
             if tools:
-                result = server.chat(history, think, emit, cancelled, tools=tools)
+                result = server.chat(history, think, emit, cancelled,
+                                     tools=skills.near(question, given_files) if server.slow else tools)
             else:
                 result = server.chat(history, think, emit, cancelled)
             if cancelled():
@@ -2798,6 +2808,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.place(Message("assistant", made=made, page=self))
         self.stick = True
 
+    def wants_edit(self, question):
+        """«Исправь ошибки», «добавь столбец» про документ или таблицу: модели нужен инструмент правки."""
+        fits = skills.SKILLS["edit_document"].fits
+        return bool(EDITISH.search(question)) and any(map(fits, self.paths or self.earlier_files()))
+
     # --- инструменты LOVI из разговора -------------------------------------------------
     def earlier_files(self):
         """Последнее, с чем работали в этом разговоре: «а теперь сожми его»."""
@@ -2812,6 +2827,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def run_steps(self, question, steps, asked=True, using=None, planned=False):
         """steps: [(действие, настройки)]. asked=False: вопрос уже в разговоре (позвала модель)."""
+        steps = skills.renamed(steps)
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
         if len(steps) == 1 and steps[0][0] == "screen_text":
@@ -3698,7 +3714,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         elif key == "chords":
             pick["task"] = "chords"
         elif key == "relisten":
-            pick["net"] = "fast" if pick["net"] == "piano" else "piano"
+            return self.add_note_step("net", pick, path)      # три нейросети: пусть выберет человек
         self.notes_run(pick, path)
 
     def notes_open(self, made, what):
@@ -3717,7 +3733,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText(notesjob.ready(pick))
         if not os.path.isfile(path):
             return self.task_end(tool, "fail", error="Файл переместили или удалили.")
-        if notesjob.needs_ears(pick) and pick["net"] == "piano" and self.server.alive:
+        if notesjob.needs_ears(pick) and pick["net"] in ("piano", "song") and self.server.alive:
             self.server.stop()  # нейросети рояля нужна память
         self.task = {"made": tool, "began": time.monotonic(), "phone": False,
                      "notes": (dict(pick), path)}
@@ -3981,14 +3997,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     page.open_brush()
                 else:
                     page.want_brush = True     # откроется, как только фон будет снят
-
-    def open_in_word(self, path):
-        """Готовый документ из разговора — в LOVI Word."""
-        host = self.box.host
-        host.open_target("wordcraft")
-        page = getattr(host.tools, "page", None)
-        if page is not None and getattr(page, "key", "") == "wordcraft":
-            page.add([path])
 
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «LOVI Плеер» с того же места."""

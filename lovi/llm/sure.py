@@ -1,5 +1,5 @@
 """Свой вопрос «Точно?» вместо системного окна: карточка поверх приглушённого окна."""
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -12,8 +12,9 @@ class Ask(QWidget):
 
     W, H = 400, 214
 
-    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True):
+    def __init__(self, host, title, text, yes="Удалить", no="Оставить", on_yes=None, danger=True, high=214):
         super().__init__(host)
+        self.H = high
         self.on_yes, self.danger = on_yes, danger
         self.title, self.text, self.labels = title, text, (no, yes)
         self.hover = -1
@@ -74,21 +75,18 @@ class Ask(QWidget):
         p.drawRoundedRect(tile, 14, 14)
         p.setPen(QPen(tone, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         m = tile.center()
-        p.drawLine(m.x() - 8, m.y() - 6, m.x() + 8, m.y() - 6)
-        p.drawLine(m.x() - 3, m.y() - 9, m.x() + 3, m.y() - 9)
-        body = QPainterPath()
-        body.moveTo(m.x() - 6, m.y() - 2)
-        body.lineTo(m.x() - 5, m.y() + 9)
-        body.lineTo(m.x() + 5, m.y() + 9)
-        body.lineTo(m.x() + 6, m.y() - 2)
-        p.drawPath(body)
+        if not self.danger:      # не удаление: вместо корзины — «i»
+            p.drawPoint(m + QPointF(0, -8))
+            p.drawLine(m + QPointF(0, -2), m + QPointF(0, 9))
+        else:
+            self.bin(p, m)
         p.setPen(QColor(T["fg"]))
         p.setFont(font(19))
         p.drawText(QRectF(tile.right() + 14, tile.top(), c.width() - 100, 44),
                    Qt.AlignVCenter | Qt.TextWordWrap, self.title)
         p.setPen(QColor(T["mu"]))
         p.setFont(font(14, False))
-        p.drawText(QRectF(c.left() + 24, c.top() + 80, c.width() - 48, 56),
+        p.drawText(QRectF(c.left() + 24, c.top() + 80, c.width() - 48, self.H - 158),
                    Qt.AlignTop | Qt.TextWordWrap, self.text)
         for i, box in enumerate(self.buttons()):
             yes = i == 1
@@ -106,6 +104,17 @@ class Ask(QWidget):
             p.setPen(ink)
             p.setFont(font(14))
             p.drawText(box, Qt.AlignCenter, self.labels[i])
+
+    @staticmethod
+    def bin(p, m):
+        p.drawLine(m.x() - 8, m.y() - 6, m.x() + 8, m.y() - 6)
+        p.drawLine(m.x() - 3, m.y() - 9, m.x() + 3, m.y() - 9)
+        body = QPainterPath()
+        body.moveTo(m.x() - 6, m.y() - 2)
+        body.lineTo(m.x() - 5, m.y() + 9)
+        body.lineTo(m.x() + 5, m.y() + 9)
+        body.lineTo(m.x() + 6, m.y() - 2)
+        p.drawPath(body)
 
     def mouseMoveEvent(self, event):
         pos = event.position()

@@ -1,7 +1,7 @@
 """Бесшовная рамка: окно без полосы заголовка."""
 import sys
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -136,6 +136,8 @@ class Drop(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         close = self.kind == "close"
+        fade = getattr(self.parentWidget(), "alpha", 1.0)      # в просмотре фото капли уходят с капсулой
+        p.setOpacity(fade)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
         c = QPointF(self.width() / 2, self.height() / 2)
@@ -143,7 +145,7 @@ class Drop(QAbstractButton):
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
-        p.setOpacity(alpha)
+        p.setOpacity(alpha * fade)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(T["on" if close else "fg"]), 2, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
@@ -176,6 +178,7 @@ class Drops(QWidget):
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setAttribute(Qt.WA_Hover)
         self.grow, self.anim = 0.0, None
+        self.alpha, self.glassy = 1.0, False     # glassy: своя подложка, когда под каплями картинка
         self.items = []
         for kind, tip, slot in (("min", "Свернуть", minimize), ("max", "Во весь экран", maximize),
                                 ("close", "Закрыть", close)):
@@ -185,6 +188,18 @@ class Drops(QWidget):
             # область нажатия чуть шире самой капли
             item.setGeometry(self.WIDTH - (3 - i) * step + 5, 0, step, self.HEIGHT)
             self.items.append(item)
+
+    def paintEvent(self, _):
+        if self.glassy and self.alpha > .01:
+            from .viewers.capsule import plate
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            plate(p, QRectF(20, 4, self.width() - 26, self.height() - 10), self.alpha)
+
+    def glass(self):
+        """Своя подложка под каплями: просмотр фото и плеер."""
+        self.glassy = True
+        self.setFixedSize(self.WIDTH + 20, self.HEIGHT)
 
     def big(self, on):
         """В больших инструментах капли крупнее, а область нажатия 44 пикселя."""
@@ -219,6 +234,46 @@ class Drops(QWidget):
         self._to(0.0)
 
 
+def button_down():
+    """Держит ли человек левую кнопку: пока Windows тянет окно, Qt про мышь не знает."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    user = ctypes.windll.user32
+    key = 0x02 if user.GetSystemMetrics(23) else 0x01      # кнопки мыши могут быть поменяны местами
+    return bool(user.GetAsyncKeyState(key) & 0x8000)
+
+
+class Steady(QObject):
+    """Пока окно тянут за край, каждый кадр рисует его целиком.
+
+    Windows меняет размер прозрачного окна раньше, чем о нём узнаёт Qt. Если в этот миг анимация
+    обновит только свой кусок, всё остальное на кадр становится прозрачным: окно мелькает."""
+
+    def __init__(self, window, held=button_down):
+        super().__init__(window)
+        self.window, self.held = window, held
+        self.watch = QTimer(self)
+        self.watch.setInterval(80)
+        self.watch.timeout.connect(self.check)
+
+    def begin(self):
+        if not self.watch.isActive():
+            self.window.installEventFilter(self)
+            self.watch.start()
+
+    def check(self):
+        if not self.held():
+            self.watch.stop()
+            self.window.removeEventFilter(self)
+            self.window.update()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.UpdateRequest:
+            self.window.update()
+        return False
+
+
 class Grip(QWidget):
     """Невидимая кромка, за которую меняют размер окна."""
 
@@ -231,6 +286,11 @@ class Grip(QWidget):
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
         if event.button() == Qt.LeftButton and handle:
+            if sys.platform == "win32":
+                window = self.window()
+                if getattr(window, "steady", None) is None:
+                    window.steady = Steady(window)
+                window.steady.begin()
             if not handle.startSystemResize(self.edges):  # macOS так не умеет: тянем сами
                 self.held = (event.globalPosition().toPoint(), self.window().geometry())
 

@@ -9,7 +9,7 @@ from .compare import qimage
 from .neural import upscaler
 from .shutterpage import ShutterPage
 from .upscaleparts import ModelRow
-from .cutoutparts import Choice, Soft
+from .cutoutparts import Soft
 from .voiceparts import Segments
 from .widgets import T
 
@@ -59,20 +59,17 @@ def save(picture, path, quality=95):
 
 class UpscalePage(ShutterPage):
     key, title, empty = "upscale", "Увеличить изображение", "Картинки"
-    invite_text = ("Увеличим изображение", "Перетащи сюда фото, рисунки или логотипы",
-                   "×2 или ×4 нейросетью, прямо на этом компьютере")
 
     def __init__(self, box):
         super().__init__(box)
-        self.model = self.setting("model", "photo")
+        self.model = self.setting("model", upscaler.DEFAULT)
         self.factor = self.setting("factor", 2)
         if self.factor not in upscaler.FACTORS:
             self.factor = 2
         self.format = self.setting("format", "same")
         self.probing = False
         if self.model not in upscaler.MODELS:
-            self.model = "photo"
-        self.group = upscaler.MODELS[self.model].get("group", "base")
+            self.model = upscaler.DEFAULT
         self.dress()
         self.sync()
         self.show_state()
@@ -82,10 +79,6 @@ class UpscalePage(ShutterPage):
 
     def dress(self):
         super().dress()
-        self.groups = Choice([("base", "spark", "Обычные"), ("max", "wand", "Максимум")],
-                             self.group, 118, 244)
-        self.groups.setParent(self)
-        self.groups.changed.connect(self.set_group)
         self.cards = [ModelRow(key, m["title"], m["note"], self) for key, m in upscaler.MODELS.items()]
         for card in self.cards:
             card.clicked.connect(lambda _=False, key=card.key: self.set_model(key))
@@ -100,22 +93,13 @@ class UpscalePage(ShutterPage):
         self.whole_btn = Soft("reset", "Вся картинка", self)
         self.whole_btn.clicked.connect(lambda _=False: self.whole())
         self.whole_btn.hide()
-        self.controls_list = [self.groups, *self.cards, self.factors, self.formats, self.probe_btn]
+        self.controls_list = [*self.cards, self.factors, self.formats, self.probe_btn]
 
     # --- настройки -------------------------------------------------------------------
     def set_model(self, key):
         self.model = key
         self.remember("model", key)
         self.reset_results()
-
-    def set_group(self, group):
-        """Переключить набор нейросетей; выбранной становится первая из набора."""
-        if group != self.group:
-            self.group = group
-            self.set_model(next(k for k, m in upscaler.MODELS.items()
-                                if m.get("group", "base") == group))
-        self.arrange()
-        self.sync()
 
     def set_factor(self, factor):
         self.factor = factor
@@ -200,14 +184,10 @@ class UpscalePage(ShutterPage):
     # --- расстановка -----------------------------------------------------------------
     def place_controls(self, px, top, pw):
         self.whole_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 54, 170, 40)
-        self.groups.move(px + (pw - self.groups.width()) // 2, top)
-        top += 44
         for card in self.cards:
-            own = upscaler.MODELS[card.key].get("group", "base") == self.group
-            card.setVisible(own and bool(self.items))
-            if own:
-                card.setGeometry(px, top, pw, 50)
-                top += 54
+            card.setVisible(bool(self.items))
+            card.setGeometry(px, top, pw, 50)
+            top += 54
         self.factor_title = top + 6
         self.factors.move(px + (pw - self.factors.width()) // 2, top + 24)
         top += 24 + 34

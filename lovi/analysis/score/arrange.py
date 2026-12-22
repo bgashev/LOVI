@@ -27,6 +27,7 @@ class Note:
     fermata: bool = False
     velocity: float = .7
     triplet: bool = False
+    hidden: bool = False      # пауза второго голоса: место занимает, но не печатается
 
 
 @dataclass
@@ -39,9 +40,18 @@ class Measure:
     symbols: list = field(default_factory=list)   # [(позиция, Chord)]
     right: list = field(default_factory=list)
     left: list = field(default_factory=list)
+    right2: list = field(default_factory=list)    # второй голос руки; пусто — его в такте нет
+    left2: list = field(default_factory=list)
     pedal: list = field(default_factory=list)     # позиции, где педаль берётся заново
     dynamic: str = ""
     pickup: bool = False
+    tempo: list = field(default_factory=list)     # [(доля, вид, темп)] — см. tempo.py
+    spans: list = field(default_factory=list)     # сколько секунд длилась каждая доля в записи
+
+    @property
+    def lines(self):
+        """Все голоса такта; место в списке у голоса постоянное."""
+        return self.left, self.right, self.left2, self.right2
 
 
 @dataclass
@@ -52,7 +62,48 @@ class Score:
     measures: list
     fixed: int = 0
     hall: bool = False        # «педаль»: звук тянется в большом зале
-    unit: int = BEAT          # во скольких долях времени записана четверть
+    unit: int = BEAT          # во скольких долях времени записан удар
+    compound: bool = False    # удар — четверть с точкой: 6/8, 9/8, 12/8
+    swing: bool = False       # восьмые записаны ровно, играются «длинная-короткая»
+    live: bool = False        # прослушивание дышит вместе с записью
+    begin: float = 0.0        # с какой секунды записи начинаются ноты
+    origins: dict = field(default_factory=dict)   # (тик, midi) → услышанная нота: по ней нота правится
+
+    def notes(self):
+        """[(такт, голос, место, тик от начала, длина с лигами, [midi], [id на листе])] — каждая нота один раз."""
+        out, offset = [], 0
+        for index, m in enumerate(self.measures):
+            for line, notes in enumerate(m.lines):
+                for spot, note in enumerate(notes):
+                    if note.pitches and not note.tie_from:
+                        parts = self.chain(index, line, spot)
+                        out.append((index, line, spot, offset + note.start,
+                                    sum(self.measures[i].lines[line][k].length for i, k in parts),
+                                    [p[0] for p in note.pitches],
+                                    [[name(i, line, k, n) for i, k in parts] for n in range(len(note.pitches))]))
+            offset += m.beats * self.unit
+        return out
+
+    def chain(self, index, line, spot):
+        """Нота и всё, что привязано к ней лигами, в том числе за тактовой чертой: [(такт, место)]."""
+        notes = self.measures[index].lines[line]
+        pitches, parts = notes[spot].pitches, [(index, spot)]
+        while notes[spot].tie_to:
+            spot += 1
+            if spot >= len(notes):
+                index, spot = index + 1, 0
+                if index >= len(self.measures) or not self.measures[index].lines[line]:
+                    break
+                notes = self.measures[index].lines[line]
+            if not notes[spot].tie_from or notes[spot].pitches != pitches:
+                break
+            parts.append((index, spot))
+        return parts
+
+
+def name(measure, line, spot, pitch):
+    """Имя головки ноты на листе."""
+    return f"n{measure}-{line}-{spot}-{pitch}"
 
 
 def role(bar_section):
@@ -257,7 +308,7 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
+def arrange(result, level, repeat=True, pedal=True, net="fast", full=False, live=True):
     """Разбор песни → Score выбранного уровня."""
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
@@ -309,16 +360,25 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
         phrase = 0 if measure.pickup else (phrase + 1) % 4
-    unit = BEAT
+    unit, mood, origins = BEAT, "", {}
     if level == 4:
         from . import detail, record
-        heard = result.get("heard_piano" if net == "piano" else "heard") or {}
+        from ..transcribe import slot
+        heard = result.get(slot(net)) or {}
         if full:
-            detail.write(out, bars, heard, result["beats"])
+            mood = detail.write(out, bars, heard, result["beats"], origins)
             unit = detail.TICKS
         else:
-            record.write(out, bars, heard)
+            record.write(out, bars, heard, result["beats"])
     if out and out[0].pickup:
         for m in out:
             m.number -= 1
-    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit)
+    if bars:
+        from . import tempo
+        spans_of = tempo.lengths(bars, result["beats"])
+        found = tempo.marks(spans_of, bpm) if level == 4 else {}
+        for n, (measure, lengths) in enumerate(zip(out, spans_of)):
+            measure.spans, measure.tempo = lengths, found.get(n, [])
+    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit,
+                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
+                 begin=bars[0].start if bars else 0.0, origins=origins)

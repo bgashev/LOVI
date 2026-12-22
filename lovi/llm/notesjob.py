@@ -11,7 +11,7 @@ import struct
 import numpy as np
 
 from .. import toolwork, voice
-from ..analysis import backing, beatnet, chordnet, crosscheck, dsp, engine, model, pianonet, transcribe
+from ..analysis import backing, beatnet, chordnet, dsp, engine, model, pianonet, rechord, songnet, transcribe
 from ..analysis.score import arrange, harmony, piano
 
 MEDIA = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".mp4", ".mkv",
@@ -133,10 +133,14 @@ def transpose(result, steps):
         item["val"] = _shifted(item["val"], steps)
         if item.get("alt"):
             item["alt"] = [_shifted(v, steps) for v in item["alt"]]
-    for slot in ("heard", "heard_piano"):
+    for slot in ("heard", "heard_piano", "heard_song"):
         for hand in ("voice", "back"):
             for note in (out.get(slot) or {}).get(hand, []):
                 note[2] = int(note[2]) + steps
+        moved = (out.get(slot) or {}).get("hands")
+        if moved:
+            out[slot]["hands"] = {f"{start}|{int(midi) + steps}": hand for (start, midi), hand in
+                                  ((key.split("|"), hand) for key, hand in moved.items())}
     return out
 
 
@@ -144,7 +148,7 @@ def transpose(result, steps):
 def midi(score):
     """Ноты партитуры одним MIDI-файлом (то же, что играет «Слушать»)."""
     ppq = 480
-    notes, _ = piano.events(score)
+    notes, _ = piano.events(score, live=False)
     events = []
     for at, seconds, pitch, velocity in notes:
         start = round(at * score.bpm / 60 * ppq)
@@ -197,6 +201,8 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
         if slot not in result:
             if pick["net"] == "piano":
                 result[slot] = transcribe.hear_piano(audio, part(share, .9), cancelled)
+            elif pick["net"] == "song":
+                result[slot] = transcribe.hear_song(audio, part(share, .9), cancelled)
             else:
                 result[slot] = transcribe.hear(
                     audio, backing.cache(model.session(home, path)), part(share, .9), cancelled)
@@ -206,9 +212,9 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     if ears and result.get(transcribe.slot(pick["net"])):
         heard = result[transcribe.slot(pick["net"])]
         try:
-            crosscheck.check(result["chords"], heard.get("back", []))
+            rechord.apply(result, heard, transcribe.TRUST[pick["net"]])
         except (KeyError, TypeError, ValueError):
-            pass   # сверка — подсказка: сбой её не должен ронять разбор
+            pass   # поправка аккордов — помощь: её сбой не должен ронять разбор
     result = transpose(result, pick["shift"])
     score = None
     if pick["task"] in ("notes", "all", "midi"):
@@ -288,4 +294,6 @@ def ready(pick):
     """Что ещё придётся скачать перед работой, словами."""
     if needs_ears(pick) and pick["net"] == "piano" and not pianonet.ready():
         return f"Разово скачаю {pianonet.MEGABYTES} МБ"
+    if needs_ears(pick) and pick["net"] == "song" and not songnet.ready():
+        return f"Разово скачаю {songnet.MEGABYTES} МБ. {songnet.TERMS}"
     return ""

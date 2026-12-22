@@ -45,7 +45,7 @@ class Office(unittest.TestCase):
                 "xl/worksheets/sheet1.xml": f'<worksheet {MAIN}><sheetData><row r="1">'
                     '<c r="A1" t="s"><v>0</v></c><c r="C1"><v>1500</v></c>'
                     '<c r="D1" s="1"><v>45658</v></c></row></sheetData></worksheet>'})
-            self.assertEqual(page.read_document(path), "Лист «Цены»:\nЛак\t\t1500\t01.01.2025")
+            self.assertEqual(page.read_document(path), "Лист «Цены»:\n№\tA\tB\tC\tD\n1\tЛак\t\t1500\t01.01.2025")
 
     def test_slides_and_broken(self):
         a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'

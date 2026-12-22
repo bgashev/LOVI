@@ -1,3 +1,3 @@
-"""Офисные инструменты LOVI: LOVI Word (документы) и LOVI Grid (таблицы).
+"""Документы LOVI: окно LOVI PDF и движки DOCX (docxio) и XLSX (gridcore, gridio) для чата LOVI AI.
 
-Общая лента с вкладками и группами команд живёт в ribbon.py, значки — в glyphs.py."""
+Лента с вкладками живёт в ribbon.py (ею же пользуется LOVI Audio Editor), значки — в glyphs.py."""

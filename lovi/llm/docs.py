@@ -41,7 +41,9 @@ def wanted(question, attached=False):
 
 
 def instruction(fmt):
-    table = (" Данные дай таблицей Markdown (| столбец | столбец |)." if fmt == "xlsx" else
+    table = (" Данные дай таблицей Markdown (| столбец | столбец |). Шапка таблицы — строка 1, столбцы A, B, C… "
+             "Суммы и расчёты не считай сам, пиши формулой Excel прямо в ячейку: =B2*C2, =СУММ(D2:D9)."
+             if fmt == "xlsx" else
              " Оформи в Markdown: заголовок, подзаголовки, списки, при необходимости таблицы.")
     return ("\n\nСейчас программа сама сохранит твой ответ в файл ." + fmt + ". Напиши только "
             "содержимое документа, без вступлений и без слов про файл." + table +
@@ -275,16 +277,52 @@ def _column(index):
     return name
 
 
+def _formulas(rows):
+    """{(строка, столбец): (формула, значение)} для ячеек, начинающихся с «=». Непонятные остаются текстом."""
+    if not any(str(cell).strip(" `*").startswith("=") for row in rows for cell in row):
+        return {}
+    from ..office import gridcore
+    from ..toolwork import Failed
+    from . import tableedit
+    book, made = gridcore.Book(), {}
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            text = str(cell).strip(" `*")
+            if text.startswith("="):
+                try:
+                    made[r, c] = text = tableedit.formula(text)
+                except Failed:
+                    continue
+            book.sheets[0].cells[r, c] = text if (r, c) in made else number(plain(text)) or plain(text)
+    return {spot: (text, book.value(book.sheets[0], *spot)) for spot, text in made.items()}
+
+
+def _counted(ref, formula, value):
+    """Ячейка с формулой и уже посчитанным значением: его видно и в предпросмотре, без Excel."""
+    from ..office import gridcore
+    if isinstance(value, bool):
+        kind, shown = ' t="b"', int(value)
+    elif isinstance(value, (int, float)):
+        kind, shown = "", value
+    else:
+        kind, shown = ' t="str"', "" if value in gridcore.ERRORS else gridcore.shown(value)
+    shown = f"<v>{_x(str(shown))}</v>" if shown != "" else ""
+    return f'<c r="{ref}"{kind if shown else ""}><f>{_x(formula[1:])}</f>{shown}</c>'
+
+
 def _sheet(rows, header):
     wide = [max((len(plain(row[i])) for row in rows if i < len(row)), default=0)
             for i in range(max(map(len, rows)))]
     columns = "".join(f'<col min="{i}" max="{i}" width="{min(60, max(10, n + 3))}" customWidth="1"/>'
                       for i, n in enumerate(wide, 1))
-    data = []
+    data, formulas = [], _formulas(rows)
     for r, row in enumerate(rows, 1):
         cells = []
         for c, value in enumerate(row):
             ref, text = f"{_column(c)}{r}", plain(value)
+            if (r - 1, c) in formulas:
+                cells.append(_counted(ref, *formulas[r - 1, c]))
+                continue
             style = ' s="1"' if header and r == 1 else ""
             amount = None if style else number(text)
             if amount is None:  # строка внутри ячейки: формулой Excel её не посчитает

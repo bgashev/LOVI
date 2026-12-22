@@ -42,13 +42,14 @@ class Page:
     inner: float             # во сколько раз крупнее внутренние координаты
     texts: list              # (x, y, якорь, кегль, строка, вид)
     measures: list           # [(номер такта по порядку, QRectF)]
+    notes: dict = None       # имя ноты → QRectF головки
 
 
 def _flatten(source):
     root = ET.fromstring(source)
     defs = {g.get("id"): g for d in root.findall(NS + "defs") for g in d}
     inner = root.find(NS + "svg")
-    texts, measures = [], []
+    texts, measures, heads = [], [], {}
 
     def collect(el, kind):
         x, y = float(el.get("x", 0)), float(el.get("y", 0))
@@ -83,8 +84,9 @@ def _flatten(source):
                 continue
             if tag == "use":
                 group = ET.Element(NS + "g", {"transform": child.get("transform", "")})
-                for part in defs.get(child.get(HREF, "")[1:], []):
-                    group.append(part)
+                shape = defs.get(child.get(HREF, "")[1:])
+                if shape is not None:   # до Verovio 6.5 контур лежал внутри группы, теперь сам по себе
+                    group.extend(list(shape) if len(shape) else [shape])
                 el[i] = group
                 continue
             if tag in ("path", "polygon", "polyline", "rect", "ellipse") and child.get("stroke-width"):
@@ -106,7 +108,21 @@ def _flatten(source):
             if xs:
                 measures.append((min(xs), min(ys), max(xs), max(ys)))
 
+    def notes(el):
+        """Головки: у каждой своё имя из MusicXML, по нему нота подсвечивается и правится."""
+        for child in el.iter(NS + "g"):
+            if child.get("class") != "note" or not child.get("id", "").startswith("n"):
+                continue
+            use = next((u for g in child.findall(NS + "g") if g.get("class") == "notehead"
+                        for u in g.iter(NS + "use")), None)
+            if use is not None:
+                move, _, size = use.get("transform", "").partition(")")
+                x, y = (float(v) for v in move.split("(")[1].split(","))
+                k = float(size.split("(")[1].split(",")[0])
+                heads[child.get("id")] = (x, y - 128 * k, 300 * k, 256 * k)
+
     boxes(inner)
+    notes(inner)
     walk(inner, "")
     width, height = (float(v) for v in root.get("viewBox").split()[2:])
     scale = width / float(inner.get("viewBox").split()[2])
@@ -123,7 +139,9 @@ def _flatten(source):
              for x, y, anchor, size, line, kind in texts]
     rects = [QRectF((a + dx) * scale, (b + dy) * scale, (c - a) * scale, (d - b) * scale)
              for a, b, c, d in measures]
-    return ET.tostring(out), width, height, texts, rects
+    heads = {key: QRectF((x + dx) * scale, (y + dy) * scale, w * scale, h * scale)
+             for key, (x, y, w, h) in heads.items()}
+    return ET.tostring(out), width, height, texts, rects, heads
 
 
 def layout(xml, options):
@@ -193,12 +211,13 @@ def _layout(xml, options):
         raise RuntimeError("ноты не разложились по листам")
     pages, count = [], 0
     for number in range(1, kit.getPageCount() + 1):
-        svg, width, height, texts, rects = _flatten(kit.renderToSVG(number))
+        svg, width, height, texts, rects, heads = _flatten(kit.renderToSVG(number))
         unit = width / wide                       # единиц SVG на десятую миллиметра
         top = (FIRST if number == 1 else TOP) * unit
         measures = [(count + i, rect.translated(0, top)) for i, rect in enumerate(rects)]
         count += len(rects)
-        pages.append(Page(svg, width, tall * unit, top, unit, texts, measures))
+        pages.append(Page(svg, width, tall * unit, top, unit, texts, measures,
+                          {key: box.translated(0, top) for key, box in heads.items()}))
     return pages
 
 

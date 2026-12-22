@@ -133,7 +133,7 @@ class Documents(unittest.TestCase):
         with zipfile.ZipFile(made["xlsx"]) as archive:
             sheet = archive.read("xl/worksheets/sheet1.xml").decode()
         self.assertIn("<v>1250.5</v>", sheet)
-        self.assertNotIn("<f>", sheet)
+        self.assertIn("<f>1+1</f>", sheet)      # известные функции живые, чужие остаются текстом
         self.assertIn(">007<", sheet)
         self.assertIn(">87001234567890<", sheet)
         self.assertTrue(docs.write(self.TEXT, "txt", folder).endswith("План на неделю 2.txt"))

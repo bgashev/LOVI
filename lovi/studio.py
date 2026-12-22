@@ -8,7 +8,7 @@ from . import toolbox
 from .island import KEYS
 from .parts import font
 from .rail import NoNav
-from .toolparts import draw_name, painter
+from .toolparts import DropZone, paint_field, draw_name, painter
 from .typeface import DISPLAY
 from .widgets import T, button, raised, round_menu
 
@@ -177,60 +177,33 @@ class FullPage(toolbox.Page):
              align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
 
 
-class Invite(QWidget):
-    """Пустое состояние большого инструмента: приглашение принести файл и ход работы."""
+class Invite(DropZone):
+    """То же поле «Брось сюда», которое умеет показать ход работы."""
 
-    def __init__(self, parent, title, line, note, clicked):
-        super().__init__(parent)
-        self.title, self.line, self.note = title, line, note
+    def __init__(self, parent, title, note, clicked, glyph="bars"):
+        super().__init__("", title, parent)
+        self.note, self.glyph = note, glyph
         self.share, self.step, self.problem = None, "", ""
-        self.clicked = clicked
-        self.over = False
-        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(lambda _=False: self.share is None and clicked())
 
     def busy(self, share, step=""):
         self.share, self.step = share, step
         self.setCursor(Qt.ArrowCursor if share is not None else Qt.PointingHandCursor)
         self.update()
 
-    def enterEvent(self, _):
-        self.over = True
-        self.update()
-
-    def leaveEvent(self, _):
-        self.over = False
-        self.update()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and self.share is None:
-            self.clicked()
-
     def paintEvent(self, _):
         p = painter(self)
-        w, h = self.width(), self.height()
-        box = QRectF(1, 1, w - 2, h - 2)
-        p.setBrush(QColor(T["card"]))
-        p.setPen(QPen(QColor(T["ac"] if self.over or self.share is not None else T["line"]), 2,
-                      Qt.DashLine))
-        p.drawRoundedRect(box, 28, 28)
-        mid = h / 2
-        text(p, QRectF(20, mid - 92, w - 40, 40), self.title, 25, None, 900, True)
-        text(p, QRectF(20, mid - 38, w - 40, 22), self.line, 15, None, 700)
-        text(p, QRectF(20, mid - 12, w - 40, 20), self.note, 12, T["mu"], 500)
-        if self.share is not None:
-            bar = QRectF(w / 2 - 190, mid + 40, 380, 8)
+        w, middle = self.width(), self.height() / 2
+        busy = self.share is not None
+        paint_field(p, self, self.glyph, self.title if not busy else self.step or "Работаю",
+                    "или нажми, чтобы выбрать" if not busy else f"{self.share * 100:.0f}%",
+                    "" if busy else self.note, 1.0 if busy else self.heat, self.march)
+        if busy:
+            bar = QRectF(w / 2 - 190, middle + 78, 380, 8)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["soft"]))
             p.drawRoundedRect(bar, 4, 4)
             bar.setWidth(max(8.0, 380 * self.share))
             p.setBrush(QColor(T["ac"]))
             p.drawRoundedRect(bar, 4, 4)
-            text(p, QRectF(20, mid + 60, w - 40, 22), f"{self.step} · {self.share * 100:.0f}%", 13,
-                 None, 800)
-        else:
-            pill = QRectF(w / 2 - 96, mid + 30, 192, 48)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"]))
-            p.drawRoundedRect(pill, 24, 24)
-            text(p, pill, "Выбрать файл", 14, T["on"], 800)
-        text(p, QRectF(20, mid + 96, w - 40, 22), self.problem, 12, T["bad"], 700)
+        text(p, QRectF(20, middle + 96, w - 40, 22), self.problem, 12, T["bad"], 700)

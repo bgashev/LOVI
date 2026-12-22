@@ -19,13 +19,13 @@ class UpscaleChat(unittest.TestCase):
         self.assertEqual(found["sub"], "Улучшение качества")
 
     def test_form_skips_what_is_said(self):
-        self.assertIsNone(forms.form("upscale", {"model": "fast"}, ["/tmp/a.jpg"], ""))
+        self.assertIsNone(forms.form("upscale", {"model": "web"}, ["/tmp/a.jpg"], ""))
         found = forms.form("upscale", {"factor": 4}, ["/tmp/a.jpg"], "")
         self.assertEqual([r["key"] for r in found["rows"]], ["model"])
 
     def test_apply_keeps_choice(self):
-        args = forms.apply("upscale", {}, {"model": "hat", "factor": "4"})
-        self.assertEqual((args["model"], args["factor"]), ("hat", "4"))
+        args = forms.apply("upscale", {}, {"model": "art", "factor": "4"})
+        self.assertEqual((args["model"], args["factor"]), ("art", "4"))
 
     def test_window_opens_with_pair(self):
         from PIL import Image

@@ -27,7 +27,7 @@ from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSh
 from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
-from .toolparts import (draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
+from .toolparts import (field_rect, draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
                         heading, image_from_png, painter, pixmap_in, read_stamp, stamp)
 from .depth import IconButton
 from .voiceparts import Empty, Icons, Segments, Track, capsule
@@ -71,8 +71,6 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
          ("viewpdf", "LOVI PDF", "Листы, подпись, пометки", "tool.view_pdf"),
-         ("wordcraft", "LOVI Word", "DOCX, PDF, шаблоны", "tool.wordcraft"),
-         ("gridcraft", "LOVI Grid", "XLSX, CSV, формулы", "tool.gridcraft"),
          ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
@@ -108,8 +106,6 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
          "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
-         "wordcraft": "ворд word документ docx текстовый редактор lovi word wordcraft договор счёт акт письмо шаблон txt markdown",
-         "gridcraft": "эксель excel таблица xlsx csv формулы lovi grid gridcraft",
          "audiolab": "аудиоредактор звуковой редактор студия звукозаписи дорожки мультитрек микшер эффекты реверб эхо компрессор эквалайзер голос обработка тональность питч fl studio cubase audition подкаст запись микрофон сведение мастеринг"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
@@ -121,7 +117,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("audiolab", "loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "vector", "screentext", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "wordcraft", "gridcraft", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
+    ("other", "Прочее", "", "", ("viewpdf", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -139,10 +135,6 @@ def suits(key, path):
         return ext in PHOTO
     if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
-    if key == "wordcraft":
-        return ext in (".docx", ".txt", ".md", ".markdown", ".html", ".htm")
-    if key == "gridcraft":
-        return ext in (".xlsx", ".xlsm", ".csv", ".tsv")
     if key == "audiolab":
         return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "editor":
@@ -496,7 +488,7 @@ class Page(QWidget):
         self.back_btn.setGeometry()
         self.another.adjustSize()
         self.another.move(w - SIDE - self.another.width(), TOP + 8)
-        self.zone.setGeometry(SIDE, TOP + 60, w - 2 * SIDE, h - TOP - 60 - BOTTOM)
+        self.zone.setGeometry(field_rect(w, h))
         bottom = h - BOTTOM - 56
         self.go_btn.setGeometry(w - SIDE - 296, bottom, 296, 56)
         self.dest.move(SIDE, bottom + 12)
@@ -1569,9 +1561,10 @@ class Cutout(Studio):
         self.another.move(self.nav_btn.x() - self.another.width() - 4, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()
         self.view.setGeometry(area)
-        self.zone.setGeometry(area.adjusted(14, 14, -14, -14))
+        self.zone.setGeometry(field_rect(w, self.height()))
         self.canvas.setGeometry(area.adjusted(14, 14, -14, -14))
         self.canvas.raise_()
+        self.zone.raise_()      # пока фото нет, поле закрывает и колонку настроек
         low = side.bottom() + 1 - 52
         self.go_btn.setGeometry(side.x(), low, self.WIDE, 52)
         self.where.setGeometry(side.x(), low, 76, 52)
@@ -3311,8 +3304,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "audiolab": ("audiolab.page", "AudioPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
-        "viewpdf": ("office.pdfpage", "PdfPage"), "wordcraft": ("office.word", "WordPage"),
-        "gridcraft": ("office.grid", "GridPage"),
+        "viewpdf": ("office.pdfpage", "PdfPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
@@ -3608,7 +3600,7 @@ class Toolbox(QWidget):
         self.search.clear()
         if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: ничего не открываем
+        if key in SOON:   # LOVI Cut в разработке: ничего не открываем
             return
         if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; LOVI PDF живёт внутри
             files = [p for p in self.waiting if suits(key, p)]

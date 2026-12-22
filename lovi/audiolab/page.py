@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QLabel, Q
 
 from ..office import glyphs, ribbon
 from ..office.ribbon import menu_style, round_menu
-from ..office.word import Capsule, Pill
+from ..office.details import Capsule, Pill
 from ..parts import font
 from ..studio import TOP, FullPage
 from ..toolparts import painter

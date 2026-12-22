@@ -11,7 +11,7 @@ from ..parts import font
 from ..screenrec.keys import ring
 from ..screenrec.tiles import icon
 from ..showcase import glass
-from ..toolparts import painter
+from ..toolparts import paint_field, painter
 from ..typeface import DISPLAY
 from ..widgets import T, label
 from .pdfview import Cap
@@ -384,21 +384,10 @@ class Hollow(QWidget):
 
     def resizeEvent(self, _):
         self.cap.fit()
-        self.cap.move((self.width() - self.cap.width()) // 2, self.height() // 2 + 76)
+        self.cap.move((self.width() - self.cap.width()) // 2, self.height() // 2 + 52)
 
     def paintEvent(self, _):
-        p = painter(self)
-        box = QRectF(self.rect()).adjusted(6, 6, -6, -6)
-        card(p, box, 22)
-        middle = self.height() / 2
-        p.drawImage(QRectF(self.width() / 2 - 62, middle - 126, 124, 124),
-                    glass("arc_box", "img", True, False))
-        p.setFont(display(24))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(20, middle + 6, self.width() - 40, 34), Qt.AlignCenter, self.title)
-        p.setFont(font(13, False))
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(20, middle + 42, self.width() - 40, 22), Qt.AlignCenter, self.note)
+        paint_field(painter(self), self, "cut:layers", self.title, self.note, lift=30)
 
 
 def entry(parent, title, note, value="", secret=False, ok="Готово", mark="arc_box"):

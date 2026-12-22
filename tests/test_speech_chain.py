@@ -11,17 +11,17 @@ URL = "https://youtu.be/2bGgjyX6044"
 
 
 class SpeechChainTest(unittest.TestCase):
-    ASK = f"Скачай из этого видео текст: {URL} Потом этот текст помести в LOVI Word и выдай мне файл"
+    ASK = f"Скачай из этого видео текст: {URL} Потом этот текст помести в ворд и выдай мне файл"
 
     def test_three_steps(self):
         self.assertEqual([key for key, _ in skills.understand(self.ASK)],
-                         ["download", "transcribe", "lovi_word"])
-        self.assertEqual([key for key, _ in skills.understand("расшифруй и положи в LOVI Word", ["a.mp3"])],
-                         ["transcribe", "lovi_word"])
+                         ["download", "transcribe", "make_document"])
+        self.assertEqual([key for key, _ in skills.understand("расшифруй и положи в ворд", ["a.mp3"])],
+                         ["transcribe", "make_document"])
         self.assertEqual([key for key, _ in skills.understand(f"скачай {URL}")], ["download"])
 
     def test_word_step_makes_the_document_itself(self):
-        """LOVI Word пока в разработке: шаг собирает DOCX сам, и файл — итог цепочки."""
+        """Шаг собирает DOCX сам, и файл — итог цепочки."""
         with tempfile.TemporaryDirectory() as folder:
             sound = os.path.join(folder, "Ролик.mp3")
             open(sound, "wb").write(b"x")

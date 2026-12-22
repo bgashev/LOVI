@@ -339,8 +339,8 @@ DOC_SOURCES, DOC_TARGETS = (".md", ".txt"), ("docx", "pdf", "txt")
 
 
 def doc_convert(files, args, say, cancelled, ctx):
-    """Документы переводит движок LOVI Word: DOCX, Markdown, TXT и HTML в DOCX, PDF, TXT или Markdown.
-    Таблицы XLSX и CSV переводит движок LOVI Grid (между собой и в PDF)."""
+    """Документы переводит движок docxio: DOCX, Markdown, TXT и HTML в DOCX, PDF, TXT или Markdown.
+    Таблицы XLSX и CSV — gridio (между собой и в PDF)."""
     from . import docs, officeskills
     target = str(args.get("format") or "pdf").lower().lstrip(".")
     target = "md" if target == "markdown" else target
