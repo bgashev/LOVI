@@ -41,7 +41,7 @@ class Heavy(unittest.TestCase):
             self.assertEqual(len(model["sha"]), 64, key)
             self.assertTrue(model["url"].startswith(("https://github.com/",
                                                      "https://huggingface.co/")), key)
-        self.assertEqual(list(upscaler.MODELS), ["natural", "web", "art"])
+        self.assertEqual(list(upscaler.MODELS), ["redraw", "natural", "web", "art"])
 
     def test_old_esrgan_names(self):
         got = {}

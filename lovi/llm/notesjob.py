@@ -11,7 +11,7 @@ import struct
 import numpy as np
 
 from .. import toolwork, voice
-from ..analysis import backing, beatnet, chordnet, dsp, engine, model, pianonet, rechord, songnet, transcribe
+from ..analysis import apart, backing, beatnet, chordnet, dsp, engine, model, pianonet, rechord, songnet, transcribe
 from ..analysis.score import arrange, harmony, piano
 
 MEDIA = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".mp4", ".mkv",
@@ -171,9 +171,17 @@ def midi(score):
 def analysed(path, home, progress, cancelled):
     """(звук, разбор). Разбор общий с «Анализом звука»: тот открывает его мгновенно."""
     progress(0.0, "Читаю файл")
-    audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
     target = model.session(home, path)
-    result = model.load(target)
+    result, audio = model.load(target), None
+    if result is None:
+        try:        # в отдельном процессе: чат в это время не дёргается
+            result, audio = apart.run("read", {"path": path, "bpm": None}, None, progress, cancelled)
+            result = model.prepare(result)
+            model.save(target, result)
+            return audio, result
+        except apart.Unavailable:
+            pass
+    audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
     if result is None:
         try:
             result = model.prepare(engine.analyze(
@@ -199,13 +207,8 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     if ears:
         slot = transcribe.slot(pick["net"])
         if slot not in result:
-            if pick["net"] == "piano":
-                result[slot] = transcribe.hear_piano(audio, part(share, .9), cancelled)
-            elif pick["net"] == "song":
-                result[slot] = transcribe.hear_song(audio, part(share, .9), cancelled)
-            else:
-                result[slot] = transcribe.hear(
-                    audio, backing.cache(model.session(home, path)), part(share, .9), cancelled)
+            result[slot] = apart.listen(audio, pick["net"], backing.cache(model.session(home, path)),
+                                        part(share, .9), cancelled)
             model.save(model.session(home, path), result)
     if cancelled():
         raise toolwork.Cancelled()

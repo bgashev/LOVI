@@ -58,7 +58,8 @@ def read(folder, ask, progress, cancelled):
         raise toolwork.Cancelled() from None
     except engine.TooShort as problem:
         raise toolwork.Failed(str(problem)) from None
-    write_wav(audio, ask["wav"])
+    if ask.get("wav"):
+        write_wav(audio, ask["wav"])
     np.save(os.path.join(folder, "audio.npy"), audio)
     return result
 
@@ -72,6 +73,20 @@ def hear(folder, ask, progress, cancelled):
     if ask["net"] == "song":
         return transcribe.hear_song(audio, progress, cancelled)
     return transcribe.hear(audio, ask["minus"], progress, cancelled)
+
+
+def listen(audio, net, minus, progress, cancelled):
+    """Услышать ноты в отдельном процессе, а если он не поднялся — прямо здесь."""
+    try:
+        return run("hear", {"net": net, "minus": minus}, audio, progress, cancelled)[0]
+    except Unavailable:
+        pass
+    from . import transcribe
+    if net == "piano":
+        return transcribe.hear_piano(audio, progress, cancelled)
+    if net == "song":
+        return transcribe.hear_song(audio, progress, cancelled)
+    return transcribe.hear(audio, minus, progress, cancelled)
 
 
 JOBS = {"read": read, "hear": hear}

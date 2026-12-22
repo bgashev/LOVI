@@ -101,10 +101,10 @@ def _upscale(args, files):
     if args.get("model"):
         return None
     rows = [row("model", "Модель", (
-        ("natural", "Фото"), ("web", "Сжатое фото"), ("art", "Логотип")), 1)]
+        ("natural", "Фото"), ("web", "Сжатое"), ("art", "Логотип"), ("redraw", "Дорисовать")), 1)]
     if not args.get("factor"):
         rows.append(row("factor", "Увеличить", (("2", "×2"), ("4", "×4"), ("8", "×8")), 1))
-    return {"button": "Улучшить", "rows": rows, "note": "Недостающую модель скачаю сам"}
+    return {"button": "Улучшить", "rows": rows, "note": "Дорисовать: резче всего, но детали придумывает, только для себя"}
 
 
 def _cutout(args, files):
@@ -115,6 +115,15 @@ def _cutout(args, files):
         row("edge", "Край", (("", "Как есть"), ("-1", "Чуть уже"), ("-2", "Уже")), 0),
         row("clean", "Кайма", (("", "Оставить"), ("1", "Убрать цветную"))),
     ], "note": "В конце покажу «до / после»"}
+
+
+def _style(args, files):
+    if args.get("style") or args.get("semitones"):
+        return None
+    return {"button": "Обработать", "rows": [
+        row("style", "Голос", (("podcast", "Подкаст"), ("radio", "Радио"), ("phone", "Телефон"), ("hall", "Зал"),
+                               ("robot", "Робот"), ("deep", "Глубокий"), ("chip", "Бурундук"))),
+    ], "note": "или напиши: «подними на 2 полутона»"}
 
 
 def _vector(args, files):
@@ -186,6 +195,8 @@ def form(key, args, files, said):
         found = _cutout(args, files)
     elif key == "vectorize":
         found = _vector(args, files)
+    elif key == "voice_style":
+        found = _style(args, files)
     elif key == "remove_voice":
         found = _voice(args, files)
     elif key == "pdf_rotate":
@@ -204,7 +215,7 @@ def form(key, args, files, said):
                         "pdf_rotate": "Повернуть PDF", "pdf_split": "Разделить PDF",
                         "pdf_pages": "Страницы PDF", "upscale": "Улучшение качества",
                         "remove_background": "Удаление фона", "vectorize": "Растр в вектор",
-                        "remove_voice": "Удаление голоса"}[key]
+                        "remove_voice": "Удаление голоса", "voice_style": "Обработка голоса"}[key]
     return found
 
 

@@ -4,9 +4,9 @@ import time
 
 from PySide6.QtCore import QRect, Qt
 
-from . import stats, toolwork
+from . import stats, store, toolwork
 from .compare import qimage
-from .neural import upscaler
+from .neural import redraw, upscaler
 from .shutterpage import ShutterPage
 from .upscaleparts import ModelRow
 from .cutoutparts import Soft
@@ -36,6 +36,8 @@ def tile_count(size, tile):
 
 def passes(size, factor, model):
     """Сколько плиток всего: у ×8 два прохода."""
+    if model == "redraw":
+        return redraw.tile_count(size, factor)
     return sum(tile_count(step, upscaler.MODELS[model]["tile"])
                for step in upscaler.plan(size, factor))
 
@@ -98,6 +100,14 @@ class UpscalePage(ShutterPage):
 
     # --- настройки -------------------------------------------------------------------
     def set_model(self, key):
+        if key == "redraw" and not redraw.agreed():     # чужая модель со своими условиями
+            from .llm.sure import Ask
+
+            def agreed():
+                store.save_settings({**store.load_settings(), redraw.AGREED: True})
+                self.set_model(key)
+            return Ask(self.window(), "Условия HYPIR", redraw.TERMS, yes="Согласен", no="Отмена",
+                       on_yes=agreed, danger=False, high=270)
         self.model = key
         self.remember("model", key)
         self.reset_results()

@@ -25,7 +25,7 @@ DONE = {
     "pdf_join": "PDF склеен", "pdf_split": "Листы достал", "pdf_pages": "Листы готовы",
     "pdf_rotate": "Листы повёрнуты", "pdf_stamp": "Надпись поставлена", "pdf_password": "Готово с паролем",
     "pdf_ocr": "Скан распознан", "read_aloud": "Озвучено", "analyze_audio": "Звук разобран",
-    "piano_notes": "Ноты готовы", "make_qr": "QR-код готов", "draw": "Нарисовано",
+    "piano_notes": "Ноты готовы", "voice_style": "Голос обработан", "pdf_marks": "Листы оформлены", "make_qr": "QR-код готов", "draw": "Нарисовано",
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",

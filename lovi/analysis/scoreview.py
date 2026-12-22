@@ -12,11 +12,12 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHB
 
 from .. import store, toolwork, voice
 from ..llm.sure import Ask
-from . import apart, backing, model, rechord, songnet, transcribe
+from . import backing, model, rechord, songnet, transcribe
 from ..studio import face, card, sheet, text
 from ..toolparts import painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label, restyle
+from .apart import listen
 from .cosmos import Layers
 from .icons import IconButton
 from .pulse import Metronome
@@ -47,19 +48,6 @@ def build(result, level, options, progress=lambda *_: None, cancelled=lambda: Fa
     pages = engrave.layout(musicxml.write(score), options)
     progress(1.0, "Готово")
     return {"score": score, "pages": pages, "timing": Timing(score)}
-
-
-def listen(audio, net, minus, progress, cancelled):
-    """Услышать ноты в отдельном процессе, а если он не поднялся — прямо здесь."""
-    try:
-        return apart.run("hear", {"net": net, "minus": minus}, audio, progress, cancelled)[0]
-    except apart.Unavailable:
-        pass
-    if net == "piano":
-        return transcribe.hear_piano(audio, progress, cancelled)
-    if net == "song":
-        return transcribe.hear_song(audio, progress, cancelled)
-    return transcribe.hear(audio, minus, progress, cancelled)
 
 
 def picture(page, number, total, options, width, ratio):
