@@ -1,5 +1,4 @@
 """Запуск движка: падение видеодрайвера не должно оставлять LOVI AI без модели."""
-import json
 import os
 import stat
 import sys
