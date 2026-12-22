@@ -88,7 +88,17 @@ class Flights(unittest.TestCase):
         self.assertEqual(gone, [1])
 
 
+def lively(test, module):
+    """На сборочных машинах анимации системы бывают выключены: здесь проверяем именно движение."""
+    patch = mock.patch.object(module, "reduced_motion", return_value=False)
+    patch.start()
+    test.addCleanup(patch.stop)
+
+
 class Deeds(unittest.TestCase):
+    def setUp(self):
+        lively(self, deed)
+
     def test_picture_sound_and_plain_bar(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             photo = os.path.join(folder, "фото.png")
@@ -117,6 +127,9 @@ class Deeds(unittest.TestCase):
 
 
 class Rope(unittest.TestCase):
+    def setUp(self):
+        lively(self, chain)
+
     def test_sags_on_failure_and_pulls_back(self):
         card = chain.Thread(run_card("live"))
         card.show()
