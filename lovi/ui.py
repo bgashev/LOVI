@@ -33,6 +33,7 @@ from .freshcard import VersionCard
 from . import healer as healing
 from . import clip, compress, shellmenu, smart, subs
 from .sheet import Sheet
+from .showcase import GlassSegmented
 from .trim import Trim
 from .smart import SmartField, bolt, halt
 from .nod import ArrowButton
@@ -1625,8 +1626,8 @@ class Window(QWidget):
         inner = QVBoxLayout(self.codec_row)
         inner.setContentsMargins(0, 2, 0, 0)
         inner.setSpacing(5)
-        self.codec = Segmented([("compat", "Совместимый"), ("best", "Лучшее качество")],
-                               "best", 138, 30, track=True)
+        self.codec = GlassSegmented([("compat", "Совместимый"), ("best", "Лучшее качество")],
+                                    "best", 138, 34, track=True)
         self.codec.changed.connect(self.codec_picked)
         self.codec_note = label("", "muted")
         self.codec_note.setAlignment(Qt.AlignCenter)
