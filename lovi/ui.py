@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
-               trayicon, tips, viewers)
+               trayicon, tips, upkeep, viewers)
 from . import caught
 from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
@@ -4827,6 +4827,7 @@ def run():
         time.sleep(.2)
         lock = clip.claim()
     app.lock = lock
+    upkeep.start(app)
     window = Window()
     shadow.attach(window)   # лёгкая тень вокруг окна
     window.ensure_server()

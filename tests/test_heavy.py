@@ -68,8 +68,13 @@ class Heavy(unittest.TestCase):
         patch = mock.patch.object(apart, "_spawn", spawn)
         patch.start()
         self.addCleanup(patch.stop)
-        self.addCleanup(lambda: [t.join(8) for t in __import__("threading").enumerate()
-                                 if t.name.startswith("Thread") and t.daemon])
+        self.addCleanup(self.quiet)
+
+    def quiet(self):
+        """Дочерние процессы дотушены, их папки убраны."""
+        until = time.monotonic() + 8
+        while apart.live and time.monotonic() < until:
+            time.sleep(.05)
 
     def photo(self, name="фото.png", size=(200, 120), alpha=False):
         rng = np.random.default_rng(1)
