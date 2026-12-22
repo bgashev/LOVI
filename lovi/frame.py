@@ -136,6 +136,8 @@ class Drop(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         close = self.kind == "close"
+        fade = getattr(self.parentWidget(), "alpha", 1.0)      # в просмотре фото капли уходят с капсулой
+        p.setOpacity(fade)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
         c = QPointF(self.width() / 2, self.height() / 2)
@@ -143,7 +145,7 @@ class Drop(QAbstractButton):
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
-        p.setOpacity(alpha)
+        p.setOpacity(alpha * fade)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(T["on" if close else "fg"]), 2, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
@@ -176,6 +178,7 @@ class Drops(QWidget):
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setAttribute(Qt.WA_Hover)
         self.grow, self.anim = 0.0, None
+        self.alpha, self.glassy = 1.0, False     # glassy: своя подложка, когда под каплями картинка
         self.items = []
         for kind, tip, slot in (("min", "Свернуть", minimize), ("max", "Во весь экран", maximize),
                                 ("close", "Закрыть", close)):
@@ -185,6 +188,18 @@ class Drops(QWidget):
             # область нажатия чуть шире самой капли
             item.setGeometry(self.WIDTH - (3 - i) * step + 5, 0, step, self.HEIGHT)
             self.items.append(item)
+
+    def paintEvent(self, _):
+        if self.glassy and self.alpha > .01:
+            from .viewers.capsule import plate
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            plate(p, QRectF(20, 4, self.width() - 26, self.height() - 10), self.alpha)
+
+    def glass(self):
+        """Своя подложка под каплями: просмотр фото и плеер."""
+        self.glassy = True
+        self.setFixedSize(self.WIDTH + 20, self.HEIGHT)
 
     def big(self, on):
         """В больших инструментах капли крупнее, а область нажатия 44 пикселя."""
