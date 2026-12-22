@@ -984,7 +984,7 @@ class Window(QWidget):
 
     def open_target(self, key):
         """Раздел или инструмент по ключу."""
-        if key in SOON:   # LOVI PDF, Word, Grid и Cut в разработке: никуда не переходим
+        if key in SOON:   # LOVI Cut в разработке: никуда не переходим
             return
         if key in KEYS:
             self.set_section(KEYS.index(key))

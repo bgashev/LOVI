@@ -1,4 +1,4 @@
-"""Плашка «В разработке» для LOVI Cut, LOVI PDF, LOVI Word и LOVI Grid.
+"""Плашка «В разработке» для LOVI Cut.
 
 Своих программ у этих инструментов пока нет: страница честно говорит, что инструмент в работе.
 Стиль эталона: шапка, одна плоская плашка, иллюстрация с матовым стеклом и капсула-статус
@@ -25,8 +25,6 @@ STATUS = "В разработке"
 TEXTS = {
     "editor": ("LOVI Cut", "Свой видеоредактор", "Монтаж в стиле LOVI: дорожки, титры, звук"),
     "viewpdf": ("LOVI PDF", "Свой редактор PDF", "Читать, править страницы, защищать паролем"),
-    "wordcraft": ("LOVI Word", "Свой редактор документов", "Тексты, стили и таблицы в DOCX"),
-    "gridcraft": ("LOVI Grid", "Свои таблицы", "Формулы, сортировка, XLSX и CSV"),
 }
 
 
@@ -177,11 +175,3 @@ class CutPage(SoonPage):
 
 class PdfPage(SoonPage):
     key, title = "viewpdf", "LOVI PDF"
-
-
-class WordPage(SoonPage):
-    key, title = "wordcraft", "LOVI Word"
-
-
-class GridPage(SoonPage):
-    key, title = "gridcraft", "LOVI Grid"

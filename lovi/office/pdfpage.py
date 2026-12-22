@@ -8,8 +8,9 @@ import shutil
 import tempfile
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen,
+                           QShortcut)
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
                                QMessageBox, QScrollArea, QVBoxLayout, QWidget)
@@ -20,9 +21,9 @@ from ..toolparts import blend, painter
 from ..voiceparts import Segments, cool, header, place_header
 from ..widgets import T, button
 from . import ai as officeai, glyphs, ribbon
+from .details import Capsule, Pill, ZoomGlass
 from .pdfrender import Renderer
 from .ribbon import Ribbon
-from .word import Capsule, Pill, ZoomGlass
 
 SIDE = 22
 MODES = (("read", "Читать"), ("sheets", "Листы"), ("mark", "Пометки"), ("sign", "Подпись"), ("guard", "Защита"),
@@ -666,7 +667,7 @@ class PdfPage(FullPage):
             return [("Документ", [("big", "spark", "Пересказать", "ai-sum", "", False),
                                   ("big", "fn", "Спросить", "ai-ask", "", False)]),
                     ("Страница", [("big", "lang", "Перевести", "ai-translate", "", True),
-                                  ("big", "tpl", "В LOVI Word", "to-word", "", False)])]
+                                  ("big", "tpl", "Сохранить в Word", "to-word", "", False)])]
         return [("Файл", [("big", "open", "Открыть", "open", "Ctrl+O", False),
                           ("big", "print", "Печать", "print", "", False)]),
                 ("Масштаб", [("big", "zoom", "100 %", "z100", "", False),
@@ -1218,8 +1219,8 @@ class PdfPage(FullPage):
             files = result if isinstance(result, list) else []
             path = files[0] if files else ""
             if path and os.path.exists(path):
-                self.box.say("Текст распознан: открываю в LOVI Word")
-                self.box.send([path], "wordcraft")
+                self.box.say(f"Текст распознан: {os.path.basename(path)}")
+                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         self.run(job, done)
 
     # --- LOVI AI ---
@@ -1260,25 +1261,28 @@ class PdfPage(FullPage):
         box.setWindowTitle(f"LOVI AI · {title}")
         box.setText(text)
         box.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        word = box.addButton("В LOVI Word", QMessageBox.ActionRole)
+        word = box.addButton("Сохранить в Word", QMessageBox.ActionRole)
         box.addButton("Закрыть", QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is word:
-            self.send_text(text, title)
+            self.save_word(text, title)
 
-    def send_text(self, text, name):
-        folder = os.path.join(tempfile.gettempdir(), "lovi-pdf-out")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, f"{name}.txt")
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        self.box.send([path], "wordcraft")
+    def save_word(self, text, name):
+        """Текст в DOCX рядом с PDF и сразу открыть тем, чем человек открывает документы."""
+        from ..llm import docs
+        folder = os.path.dirname(self.path) or tempfile.gettempdir()
+        try:
+            path = docs.write(text, "docx", folder, name)
+        except (OSError, ValueError) as problem:
+            return self.box.say(f"Документ не сохранился: {problem}")
+        self.box.say(f"Готово: {os.path.basename(path)}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def to_word(self):
         text = self.text_of(range(self.doc.pageCount()))
         if not text.strip():
             return self.box.say("В PDF нет текста — сначала «Распознать скан»")
-        self.send_text(text, os.path.splitext(os.path.basename(self.path))[0] or "PDF")
+        self.save_word(text, os.path.splitext(os.path.basename(self.path))[0] or "PDF")
 
     # --- фоновые работы ---
     def run(self, job, done):

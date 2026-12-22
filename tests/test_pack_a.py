@@ -55,11 +55,11 @@ class SoonCards(unittest.TestCase):
     def test_soon_card_does_not_click(self):
         from lovi.home import Row
         from lovi.toolbox import SOON
-        self.assertEqual(set(SOON), {"editor", "notes"})   # LOVI Word, Grid и PDF готовы
+        self.assertEqual(set(SOON), {"editor", "notes"})
         holder = QWidget()
         pressed = []
         for soon in (True, False):
-            card = Row("wordcraft", "LOVI Word", "В разработке", holder, soon=soon)
+            card = Row("editor", "LOVI Cut", "В разработке", holder, soon=soon)
             card.resize(240, 64)
             card.clicked.connect(lambda _=False, s=soon: pressed.append(s))
             card.grab()

@@ -1,4 +1,4 @@
-"""Ядро LOVI Grid: книга, листы, ячейки и формулы — без Qt, чтобы проверять тестами.
+"""Ядро таблиц: книга, листы, ячейки и формулы — без Qt, чтобы проверять тестами.
 
 Формулы как в Excel: =A1+B2*2, =SUM(A1:A10), =ЕСЛИ(A1>0;"да";"нет"), ссылки на другой лист
 'Лист 2'!B3. Разделитель аргументов — «;» или «,». Названия функций — английские и русские."""
@@ -85,6 +85,8 @@ def literal(raw):
     number = plain.replace("\u00a0", "").replace(" ", "")
     percent = number.endswith("%")
     number = number.rstrip("%").replace("₸", "")
+    if re.match(r"\+|-?0\d|\d{16}", number):   # телефон, код с нулём впереди, длинный номер: не число
+        return text
     if re.fullmatch(r"[-+]?\d+([.,]\d+)?([eE][-+]?\d+)?", number):
         value = float(number.replace(",", "."))
         value = value / 100 if percent else value
@@ -678,31 +680,3 @@ def shown(value, fmt="auto", decimals=None):
 def _group(number, decimals):
     text = f"{abs(number):,.{int(decimals)}f}".replace(",", "\u00a0").replace(".", ",")
     return ("-" if number < 0 and float(text.replace("\u00a0", "").replace(",", ".")) else "") + text
-
-
-def series(values, count):
-    """Продолжить ряд: 1,2,3 → 4,5…; «Пн» → «Вт»…; текст с числом → «Пункт 4»…"""
-    days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-    months = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
-              "Ноябрь", "Декабрь"]
-    if not values:
-        return []
-    numbers = [literal(v) for v in values]
-    if all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in numbers):
-        step = (numbers[-1] - numbers[-2]) if len(numbers) > 1 else 1
-        last = numbers[-1]
-        made = []
-        for i in range(count):
-            last = last + step
-            made.append(int(last) if float(last).is_integer() else round(last, 10))
-        return made
-    for names in (days, months):
-        if str(values[-1]) in names:
-            start = names.index(str(values[-1]))
-            return [names[(start + i + 1) % len(names)] for i in range(count)]
-    found = re.search(r"(\d+)(?!.*\d)", str(values[-1]))
-    if found:
-        number = int(found.group(1))
-        return [str(values[-1])[:found.start()] + str(number + i + 1) + str(values[-1])[found.end():]
-                for i in range(count)]
-    return [values[i % len(values)] for i in range(count)]

@@ -1,4 +1,4 @@
-"""Файлы LOVI Grid: XLSX (формулы, оформление, ширины, закрепление), CSV/TSV, PDF."""
+"""Файлы таблиц: XLSX (формулы, оформление, ширины, закрепление), CSV/TSV, PDF."""
 import csv
 import datetime
 import io
@@ -190,13 +190,18 @@ def english(formula):
     """Русские имена функций → английские и «;» → «,», чтобы Excel понял формулу."""
     from .gridcore import ALIASES
     import re
-    out, quoted = [], False
-    for piece in re.split(r'("(?:[^"]|"")*")', formula):
+    out, pieces = [], re.split(r'("(?:[^"]|"")*")', formula)
+    bare = "".join(p for p in pieces if not p.startswith('"'))
+    # «ОКРУГЛ(2,5;0)» и «B2*0,12»: запятая здесь десятичная, а не между аргументами
+    decimal = ";" in bare or not re.search(r"[A-Za-zА-Яа-яЁё.]\s*\(", bare)
+    for piece in pieces:
         if piece.startswith('"'):
             out.append(piece)
             continue
         piece = re.sub(r"([A-Za-zА-Яа-яЁё.]+)\s*\(", lambda m: ALIASES.get(m.group(1).upper(), m.group(1).upper()) + "(",
                        piece)
+        if decimal:
+            piece = re.sub(r"(?<=\d),(?=\d)", ".", piece)
         piece = piece.replace(";", ",")
         out.append(piece)
     return "".join(out)
@@ -211,7 +216,7 @@ def save_pdf(path, book):
     writer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape, QMarginsF(12, 12, 12, 12),
                                      QPageLayout.Millimeter))
     writer.setResolution(96)
-    writer.setCreator("LOVI Grid")
+    writer.setCreator("LOVI Studio")
     p = QPainter(writer)
     try:
         page = writer.pageLayout().paintRectPixels(96)

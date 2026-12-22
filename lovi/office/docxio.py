@@ -1,4 +1,4 @@
-"""Документы LOVI Word на диске: DOCX, TXT, Markdown, HTML и PDF.
+"""Документы на диске: DOCX, TXT, Markdown, HTML и PDF.
 
 Внутри редактора документ — QTextDocument. DOCX читается и пишется через python-docx: абзацы,
 заголовки, списки, жирный, курсив, подчёркнутый, зачёркнутый, цвет, маркер, шрифт, размер,
@@ -500,7 +500,7 @@ def save_pdf(path, doc, margin_mm=20):
     writer.setPageSize(QPageSize(QPageSize.A4))
     writer.setPageMargins(QMarginsF(margin_mm, margin_mm, margin_mm, margin_mm), QPageLayout.Millimeter)
     writer.setResolution(96)
-    writer.setCreator("LOVI Word")
+    writer.setCreator("LOVI Studio")
     copy = doc.clone()
     copy.setDocumentMargin(0)
     rect = writer.pageLayout().paintRectPixels(writer.resolution())

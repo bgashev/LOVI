@@ -82,7 +82,17 @@ def _number(raw, date):
     return str(int(value)) if value == int(value) and abs(value) < 1e15 else f"{value:.10g}"
 
 
+def _computed(path):
+    """Книга с нашим расчётом: нужна, когда в файле формула есть, а посчитанного значения нет."""
+    from ..office import gridio
+    try:
+        return gridio.load(path) if posixpath.splitext(path.lower())[1] in (".xlsx", ".xlsm") else None
+    except Exception:
+        return None
+
+
 def read_excel(path, limit):
+    """Листы текстом: сверху буквы столбцов, слева номер строки — по ним модель правит ячейки."""
     with zipfile.ZipFile(path) as box:
         shared = []
         for node in _walk(_part(box, "xl/sharedStrings.xml")):
@@ -97,11 +107,11 @@ def read_excel(path, limit):
         links = _links(box, "xl/workbook.xml")
         sheets = [(n.get("name", "Лист"), links.get(_rid(n)))
                   for n in _walk(_part(box, "xl/workbook.xml")) if n.tag == "sheet"]
-        out, size = [], 0
+        out, size, book, formulas = [], 0, None, 0
         for title, part in sheets:
             if size > limit or not part:
                 break
-            rows = []
+            rows, wide = [], 0
             for node in _walk(_part(box, part)):
                 if node.tag != "row":
                     continue
@@ -119,18 +129,31 @@ def read_excel(path, limit):
                         value = _number(raw, int(cell.get("s", 0)) in dates)
                     else:
                         value = raw
+                    formula = cell.findtext("f") or ""
+                    if formula and not raw and cell.get("r"):
+                        from ..office import gridcore
+                        book = book or _computed(path)
+                        sheet, spot = book and book.sheet_named(title), gridcore.parse_ref(cell.get("r"))
+                        if sheet and spot:
+                            value = gridcore.shown(book.value(sheet, *spot), sheet.style(*spot).get("fmt", "auto"))
+                    if formula and formulas < 40:   # дальше формулы обычно те же, а место в памяти модели дорогое
+                        formulas += 1
+                        value += f" [={formula}]"
                     at = _column(cell.get("r", "")) if cell.get("r") else len(cells)
                     cells += [""] * (min(at, 200) - len(cells))
                     cells.append(re.sub(r"\s+", " ", value).strip())
                 node.clear()
                 line = "\t".join(cells).rstrip()
                 if line:
-                    rows.append(line)
+                    wide = max(wide, len(cells))
+                    rows.append(f"{node.get('r') or len(rows) + 1}\t{line}")
                     size += len(line)
                 if size > limit:
                     break
             if rows:
-                out.append(f"Лист «{title}»:\n" + "\n".join(rows))
+                from ..office.gridcore import col_name
+                head = "№\t" + "\t".join(map(col_name, range(wide)))
+                out.append(f"Лист «{title}»:\n" + "\n".join([head, *rows]))
     return "\n\n".join(out)
 
 

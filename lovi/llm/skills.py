@@ -24,9 +24,9 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 ВИДЕО: LOVI Cut (полный монтаж с дорожками) пока в разработке, открыть его нельзя. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
 ЗВУК И МУЗЫКА: LOVI Audio Editor (open_tool tool=audiolab) — студия: дорожки на таймлайне, клипы режутся и двигаются, плавные края, микшер (громкость, панорама, M/S), эффекты (эквалайзер, компрессор, гейт, лимитер, реверб, эхо, хорус, флэнжер, перегруз, лоу-фай, ширина стерео), обработка голоса (чистый голос, подкаст, радио, телефон, робот, тональность ±12, скорость без смены тона, шумодав, де-эссер), запись с микрофона поверх (при включённом метрономе сначала предсчёт 1-2-3-4), повтор области, экспорт MP3/WAV/FLAC и дорожек по отдельности. Ещё в студии: микшер-пульт с индикаторами уровня и громкостью LUFS, автоматические кроссфейды на стыках клипов, маркеры (Ctrl+M, ] и [ — переход), метроном «Тугой» по темпу проекта (только для прослушивания, в экспорт не попадает), эквалайзер с кривой и пресетами (Голос, Радио, Тёплый, Светлый), «Убрать шум» и «Убрать паузы» в меню клипа, стерео-волна двумя дорожками. Очистка голоса прямо из чата (clean_voice) — шумодав, вырезать паузы, громкость по стандарту LUFS, без открытия студии. Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
 ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый предмет и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2 и ×4 нейросетью). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF и документы: LOVI Word — свой редактор документов (open_tool tool=wordcraft): DOCX, TXT, Markdown, лента как в Office, шрифты, стили, списки, таблицы, картинки, QR-код, ссылки, разрывы страниц, шаблоны (договор, счёт, акт, письмо), поиск и замена, сохранить как DOCX или PDF, печать. Там же страницы по отдельности, поля и ориентация, колонтитулы и номера, автосписки, меню правой кнопки, мини-панель над выделением, навигация по заголовкам, вкладка «LOVI AI» (улучшить, исправить, сократить, перевести выделенное). LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. LOVI Grid (open_tool tool=gridcraft) — таблицы как Excel: формулы (СУММ, ЕСЛИ, ВПР…), листы, сортировка, фильтр, графики, XLSX/CSV/PDF, LOVI AI пишет формулу словами. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+PDF и документы: LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. Word и Excel — форматы, с которыми ты работаешь прямо в чате, отдельного редактора в программе нет: прочитать DOCX, XLSX, CSV и PPTX, пересказать, ответить по содержимому, создать DOCX или XLSX (с формулами) с нуля, поправить готовый файл (edit_document: слова в DOCX, ячейки, формулы, строки и столбцы в XLSX). Готовый файл человек открывает своей программой. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
-ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ (edit_document) — .docx, .txt, .md. Собрать документ (lovi_word) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
+ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ или таблицу (edit_document) — .docx, .xlsx, .txt, .md. Собрать документ (make_document) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card).
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки по описанию программа не рисует: так и скажи. Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
@@ -532,7 +532,7 @@ def transcribe(files, args, say, cancelled, ctx):
         result = words.transcribe(path, store, language, say, cancelled)
         name = os.path.splitext(os.path.basename(path))[0]
         text = f"# {name}\n\n{words.plain(result)}"
-        if fmt == "md":   # черновик для следующего шага — LOVI Word
+        if fmt == "md":   # черновик для следующего шага — make_document
             out = convert.free_path(ctx["folder"], toolwork._stem(path), "md")
             with open(out, "w", encoding="utf-8") as file:
                 file.write(text + "\n")
@@ -542,8 +542,8 @@ def transcribe(files, args, say, cancelled, ctx):
     return made
 
 
-def lovi_word(files, args, say, cancelled, ctx):
-    """Шаг «в LOVI Word»: текст собирается в DOCX или PDF; править его дальше можно в LOVI Word."""
+def make_document(files, args, say, cancelled, ctx):
+    """Шаг «в Word»: готовый текст собирается в DOCX или PDF."""
     from . import docs
     fmt = str(args.get("format") or "docx").lower().lstrip(".")
     fmt = fmt if fmt in ("docx", "pdf") else "docx"
@@ -822,7 +822,7 @@ PLACES = {
     "vector": "Растр в вектор", "touchpad": "LOVI TouchPad", "webcam": "LOVI Камера",
     "disk": "LOVI Память", "metro": "Метроном", "tuner": "Тюнер", "split": "Разделить PDF", "join": "Соединить PDF",
     "order": "Порядок страниц", "viewphoto": "LOVI Photo", "viewplayer": "LOVI Плеер",
-    "viewpdf": "LOVI PDF", "wordcraft": "LOVI Word", "gridcraft": "LOVI Grid", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
+    "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
     "screentext": "Текст с экрана", "audiolab": "LOVI Audio Editor",
 }
@@ -976,14 +976,16 @@ SKILLS = {skill.key: skill for skill in (
     Skill("doc_convert", "Перевожу документ",
           (".docx", ".doc", ".odt", ".rtf", ".md", ".txt", ".html", ".tex",
            ".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".ods", ".xlsb"), actions.doc_convert,
-          "Перевести документ: DOCX, MD, TXT, HTML в DOCX, PDF, TXT или MD (движок LOVI Word, оформление "
-          "сохраняется). Таблицы XLSX и CSV переводит LOVI Grid: XLSX↔CSV и в PDF",
+          "Перевести документ: DOCX, MD, TXT, HTML в DOCX, PDF, TXT или MD (оформление "
+          "сохраняется). Таблицы: XLSX↔CSV и в PDF",
           {"format": _text("во что", "pdf", "docx", "odt", "rtf", "md", "html", "txt", "xlsx", "csv",
                            "tsv", "json")}),
-    Skill("edit_document", "Правлю документ", (".docx", ".txt", ".md"), officeskills.edit_document,
-          "Исправить в документе ошибки, слова или числа. Сначала прочитай текст документа, потом передай "
-          "правки строками «было => стало», дословно как в документе. Оригинал не меняется, рядом копия",
-          {"changes": _text("правки: по строке «было => стало»")}),
+    Skill("edit_document", "Вношу правки", (".docx", ".txt", ".md", ".xlsx", ".xlsm"), officeskills.edit_document,
+          "Поправить документ или таблицу Excel. Сначала прочитай содержимое, потом передай правки, каждую с новой "
+          "строки. Слова: «было => стало», дословно как в файле. В Excel ещё: ячейка «D5 => 1200», формула на "
+          "столбец «E2:E9 => =C2*D2» (номера строк сдвинутся сами), новая строка в конец «+ Лак | 3 | 1500», другой "
+          "лист «Склад!B2 => 10». Оригинал не меняется, рядом копия",
+          {"changes": _text("правки: по одной на строку")}),
     Skill("pdf_password", "Ставлю пароль", PDF, officeskills.pdf_password,
           "Поставить пароль на PDF (action=set) или снять его (action=remove, нужен старый пароль)",
           {"action": _text("что сделать", "set", "remove"), "password": _text("пароль")}),
@@ -1014,9 +1016,9 @@ SKILLS = {skill.key: skill for skill in (
           "сначала download со what=audio, потом этот шаг",
           {"format": _text("формат", "docx", "txt", "pdf"),
            "language": _text("язык речи", "auto", "ru", "en", "kk")}),
-    Skill("lovi_word", "Собираю документ", (".md", ".txt"), lovi_word,
-          "Поместить готовый текст в документ DOCX или PDF и отдать файл в чат; править его дальше "
-          "можно в LOVI Word. Ставится после transcribe (format=md)",
+    Skill("make_document", "Собираю документ", (".md", ".txt"), make_document,
+          "Поместить готовый текст в документ Word (DOCX) или PDF и отдать файл в чат. "
+          "Ставится после transcribe (format=md)",
           {"format": _text("формат файла", "docx", "pdf")}),
     Skill("photo_filter", "Накладываю фильтр", PHOTO, photo_filter,
           "Применить к фото фильтр фоторедактора по названию или описанию (как в кино, вечерний, ч/б)",
@@ -1053,7 +1055,7 @@ def _checked(skill, result, last):
 # после этих шагов исходный файл больше не нужен: есть его новая версия
 REPLACES = ("compress", "trim", "sound", "upscale", "remove_background", "erase_object",
             "photo_filter", "photo_adjust", "pdf_pages", "pdf_rotate", "pdf_join", "pdf_stamp",
-            "video_edit", "lovi_word")   # lovi_word: черновик .md в итог не нужен
+            "video_edit", "make_document")   # make_document: черновик .md в итог не нужен
 LISTENS = ("analyze_audio", "piano_notes", "metro_song")   # им нужна песня, а не минусовка
 SOUND_FORMATS = ("MP3", "WAV", "FLAC", "M4A", "OGG", "OPUS")
 
@@ -1073,7 +1075,7 @@ def _gives(key, args):
         return (".svg", ".pdf")
     if key == "read_aloud":
         return (".mp3",)
-    if key == "lovi_word":
+    if key == "make_document":
         return ("." + str(args.get("format") or "docx"),)
     if key == "transcribe":
         return ("." + str(args.get("format") or "docx"),)
@@ -1125,7 +1127,7 @@ def tidy(steps, files=()):
         kept.append((key, args))
         if key in ("download", "convert", "sound", "vectorize", "remove_voice", "draw", "video_edit",
                    "cdr_export", "doc_convert", "read_aloud", "transcribe",
-                   "lovi_word", *PDF_OUT):
+                   "make_document", *PDF_OUT):
             gave = _gives(key, args)
             made = True if gave is None else gave
         elif key not in REPLACES and made is None:
@@ -1134,6 +1136,11 @@ def tidy(steps, files=()):
         notes.append(f"В цепочке {len(kept)} шагов, оставил первые {MAX_STEPS}: остальное скажи отдельно.")
         kept = kept[:MAX_STEPS]
     return kept, notes
+
+
+def renamed(steps):
+    """Старые разговоры помнят шаг под прежним именем: «Повторить» в них должно работать."""
+    return [("make_document" if key == "lovi_word" else key, args) for key, args in steps]
 
 
 def run_plan(steps, attached, earlier, context, progress, cancelled, made):
@@ -1694,8 +1701,7 @@ def _doc_target(text, files):
 
 
 OPENERS = (
-    ("viewpdf", r"(lovi pdf|pdfcraft)"), ("wordcraft", r"(lovi word|wordcraft|\bворд)"),
-    ("gridcraft", r"(lovi grid|gridcraft|эксель|excel)"),
+    ("viewpdf", r"(lovi pdf|pdfcraft)"),
     ("audiolab", r"(audio editor|аудиоредактор|звуков\w* редактор|студи\w* звукозапис|мультитрек|свести (трек|дорожк)|сведени)"),
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),
     ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(lovi память)"),
@@ -1748,11 +1754,11 @@ SEQUEL = (r"\b(потом|затем|после (этого|чего)|а дал�
           r"сохран|напиши|перескаж|открой|добав)")
 
 
-IN_WORD = re.compile(r"(lovi word|wordcraft|\bворд)", re.I)
+IN_WORD = re.compile(r"(lovi word|\bворд)", re.I)
 
 
 def _speech_steps(rest):
-    """Расшифровка и, если нужен документ, LOVI Word отдельным шагом."""
+    """Расшифровка и, если нужен документ, сборка DOCX отдельным шагом."""
     fmt = "pdf" if re.search(r"pdf|пдф", rest) else \
         "txt" if re.search(r"\btxt\b|простой текст|блокнот", rest) else "docx"
     language = next((code for stem, code in (("на русск", "ru"), ("на англ", "en"), ("на казах", "kk"))
@@ -1760,7 +1766,7 @@ def _speech_steps(rest):
     if fmt == "txt" and not IN_WORD.search(rest):
         return [("transcribe", {"format": "txt", "language": language})]
     return [("transcribe", {"format": "md", "language": language}),
-            ("lovi_word", {"format": "pdf" if fmt == "pdf" else "docx"})]
+            ("make_document", {"format": "pdf" if fmt == "pdf" else "docx"})]
 
 
 def _speech_chain(url, rest):
