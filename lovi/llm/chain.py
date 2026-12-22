@@ -10,13 +10,13 @@ import time
 from urllib.parse import urlparse
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import clip, voiceparts
 from ..parts import font
 from ..showcase import glass_lens
-from ..widgets import T
+from ..widgets import T, reduced_motion
 from . import dots, glasscard, lens, skills
 from .plaque import Files
 
@@ -143,6 +143,7 @@ class Step(QWidget):
         self.name, self.glyph, self.tone = look(key)
         self.state, self.share, self.took, self.out, self.error = "plan", 0.0, 0, "", ""
         self.on, self.knob, self.pop = True, 1.0, 1.0
+        self.slack = 0.0    # 0 — нить натянута, 1 — провисла: шаг не вышел
         self.setFocusPolicy(Qt.NoFocus)
         self.acts = QWidget(self)   # «Повторить / Пропустить / Стоп» под шагом, который не вышел
         row = QHBoxLayout(self.acts)
@@ -160,6 +161,12 @@ class Step(QWidget):
             self.pop = 0.0   # галочка всплывает с отскоком
             tween(self, 0, 1, 450, self.popped, QEasingCurve.OutBack)
         changed = state != self.state
+        if changed and "err" in (state, self.state):
+            goal = 1.0 if state == "err" else 0.0
+            if self.thread.live and not reduced_motion():     # провисает мягко, натягивается с дрожью
+                tween(self, self.slack, goal, 900 if goal else 700, self.sagged, QEasingCurve.OutElastic)
+            else:
+                self.slack = goal
         self.state = state
         for name, value in (("share", share), ("took", took), ("out", out), ("error", error)):
             if value is not None:
@@ -176,6 +183,10 @@ class Step(QWidget):
 
     def popped(self, value):
         self.pop = value
+        self.update()
+
+    def sagged(self, value):
+        self.slack = value
         self.update()
 
     def flip(self):
@@ -277,6 +288,8 @@ class Step(QWidget):
             p.drawRoundedRect(QRectF(x - 1, 0, 2, 6), 1, 1)
         if self.index < self.thread.last_index:
             top, end = 43.0, float(h)
+            if abs(self.slack) > .01:
+                return self.paint_slack(p, x, top, end)
             p.setBrush(voiceparts.cool())
             p.drawRoundedRect(QRectF(x - 1, top, 2, end - top), 1, 1)
             share = 1.0 if self.state in ("done", "skip") else self.share if self.state == "live" else 0.0
@@ -288,6 +301,16 @@ class Step(QWidget):
                     glow.setAlphaF(.35)
                     p.setBrush(glow)
                     p.drawEllipse(QPointF(x, top + (end - top) * share), 4, 4)
+
+    def paint_slack(self, p, x, top, end):
+        """Нить без натяжения: дугой висит под шагом, который не вышел."""
+        bend, high = 15 * self.slack, end - top
+        line = QPainterPath(QPointF(x, top))
+        line.cubicTo(QPointF(x + bend, top + high * .3), QPointF(x + bend, top + high * .72), QPointF(x, end))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(voiceparts.cool().darker(112), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawPath(line)
+        p.setPen(Qt.NoPen)
 
     def paint_right(self, p, w):
         """Правый край строки; возвращает, где он начинается."""

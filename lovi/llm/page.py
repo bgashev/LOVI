@@ -24,7 +24,7 @@ from .. import viewers
 from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
-from ..widgets import T, button
+from ..widgets import T, button, reduced_motion
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -45,7 +45,7 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
-from . import flow, history, route, trust, web
+from . import flight, flow, history, route, shapes, trust, web
 from .. import voiceparts
 from ..screentext import service as screentext
 from ..screentext import engine as screenengine
@@ -1185,6 +1185,10 @@ class LlmPage(FullPage):
             return "think"   # тихий фоновый прогрев роем не показываем: человек его не ждёт
         return "hear" if self.input.toPlainText().strip() else "idle"
 
+    def sign(self):
+        """Во что сложиться рою: в приложенный файл или ссылку. Пока модель занята, он ждёт с ней."""
+        return "" if reduced_motion() else shapes.of(self.paths + self.loose, self.input.toPlainText())
+
     def user_name(self):
         saved = str(self.box.host.settings.get("user_name", "")).strip()
         if saved:
@@ -1263,6 +1267,7 @@ class LlmPage(FullPage):
         """Пустой экран: приветствие, сфера и приглашение."""
         ready = bool(self.ready_models())
         card = hero.Hero(self.welcome(), self.mood, ready, self.choose_form)
+        card.orb.sign = self.sign
         self.hero = card
         QTimer.singleShot(0, self, self.fit_hero)
         if not getattr(self, "hero_wired", False):
@@ -2189,6 +2194,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 fade = False   # своя реплика прилетает из поля ввода
             if fade and self.isVisible():
                 flow.fade_in(message)
+            if message.role == "user":
+                self.saying = message
+            else:
+                self.send_words(message)
         if message.role == "user":
             message.size_own()
             self.feed.insertWidget(at, message, 0, Qt.AlignRight)
@@ -2198,11 +2207,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.feed.insertWidget(at, message)
         return message
 
+    def send_words(self, message):
+        """Слова просьбы улетают в карточку, которая по ней появилась."""
+        steps, self.flying = getattr(self, "flying", None), None
+        mine, self.saying = getattr(self, "saying", None), None
+        card = message.plaque or getattr(message, "card", None)
+        if not steps or mine is None or card is None or not self.isVisible() or reduced_motion():
+            return
+        question = mine.content
+
+        def go():       # своя реплика уже села на место
+            if isValid(mine) and isValid(card) and card.isVisible():
+                flight.launch(self, mine, card, question, steps)
+
+        QTimer.singleShot(560, self, go)
+
     def warm_up(self):
         """Человек печатает вопрос: модель грузим сразу, чтобы потом не ждать."""
         text = self.input.toPlainText().strip()
         if (not text or not self.isVisible() or not self.model or self.reply.running
-                or self.work.running or skills.understand(text, self.paths + self.loose)):
+                or self.work.running or skills.understand(text, self.paths + self.loose)
+                or route.guess(text, self.paths + self.loose or self.earlier_files())[0]):
             return
         path = self.models.path(self.model)
         if path:
@@ -2875,6 +2900,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
         steps, fixes = skills.tidy(steps, attached or earlier)
+        self.flying = steps if asked else None
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]
@@ -2959,6 +2985,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
         made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
                 "key": steps[0][0] if steps else ""}   # по ключу карточка берёт значок и итоговый заголовок
+        if len(steps) == 1:      # работа видна на самом файле
+            made["src"] = next(iter(skills.inputs(steps[0][0], (attached, earlier))), "")
         problem = "" if steps or opening else "Не понял, каким инструментом это сделать."
         for key, _ in steps[:1]:
             if skills.SKILLS[key].need_files and not skills.inputs(key, (attached, earlier)):

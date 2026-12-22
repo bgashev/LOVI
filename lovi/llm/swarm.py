@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..accent import shades
 from ..widgets import T
+from . import shapes
 
 STATES = ("idle", "hear", "think")
 SPHERE = 96.0   # радиус сферы в расчётных единицах
@@ -120,6 +121,7 @@ FORMS = (("sphere", "Рой", _sphere), ("galaxy", "Галактика", _galaxy
          ("stroke", "Росчерк", _stroke), ("fork", "Камертон", _fork),
          ("gyro", "Гироскоп", _gyro), ("drop", "Капля", _drop))
 SHAPES = {key: shape for key, _, shape in FORMS}
+SHAPES.update({"file:" + name: shapes.shape(name) for name in shapes.LINES})   # приложенный файл
 CHOSEN = "sphere"   # вид из настроек; choose() меняет его для всех роёв сразу
 MORPH = .9          # секунд на перетекание из вида в вид
 
@@ -145,6 +147,7 @@ class Cloud:
         self.fixed = form     # свой вид (образцы в выборе); None — выбранный человеком
         self.form = self.was = form or CHOSEN
         self.changed = -MORPH
+        self.sign = ""       # на время: рой складывается в приложенный файл
         self.seen = 0.0      # когда рой рисовали: спрятанный переход не показывает
         chance = random.Random(7)
         self.sparks = []
@@ -184,7 +187,7 @@ class Cloud:
     def spots(self, radius):
         """Где сейчас каждая искра относительно центра: (номер цвета, x, y, близость 0…1)."""
         t, spin, w = time.monotonic(), self.spin, self.weight
-        wanted = self.fixed or CHOSEN
+        wanted = self.sign or self.fixed or CHOSEN
         if wanted != self.form:
             if t - self.seen > .25:   # вид сменили, пока этот рой не был виден: сразу новый
                 self.was = self.form = wanted
@@ -237,6 +240,9 @@ class Cloud:
             bins.setdefault((kind, int(depth * 4.99)), []).append(
                 QPointF(centre.x() + x, centre.y() + y))
         colours = colours or spark_colours()
+        far = min(1.0, (time.monotonic() - self.changed) / MORPH)     # линии из искр тоньше самого роя
+        slim = [.62 if form.startswith("file:") else 1.0 for form in (self.was, self.form)]
+        size *= slim[0] + (slim[1] - slim[0]) * far
         for (kind, level), points in sorted(bins.items(), key=lambda item: item[0][1]):
             depth = (level + .5) / 5
             if kind == 3:   # ещё не прилетела: серая и тусклая
@@ -286,6 +292,7 @@ class Swarm(QWidget):
         self.zoom = zoom
         self.ghost = False
         self.mood = mood or (lambda: "idle")
+        self.sign = lambda: ""      # во что сложиться сейчас
         self.setFixedSize(round(240 * zoom), round(210 * zoom))
         self.cloud = Cloud(600)
         self.clock = QTimer(self)
@@ -301,6 +308,7 @@ class Swarm(QWidget):
         self.clock.stop()
 
     def step(self):
+        self.cloud.sign = self.sign()
         self.cloud.advance(self.mood())
         self.update()
 

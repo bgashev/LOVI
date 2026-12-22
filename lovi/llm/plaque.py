@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from .. import voiceparts
 from ..widgets import T
 from . import chips, dots, lens, miniplayer, resultparts, trust
+from .deed import Deed
 from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
@@ -308,6 +309,8 @@ class Plaque(Files, kit.Card):
         meter = QVBoxLayout(self.line)
         meter.setContentsMargins(0, 2, 0, 0)
         meter.setSpacing(8)
+        self.deed = Deed()      # ход работы на самом файле; нечего показать — обычная полоса
+        meter.addWidget(self.deed)
         self.bar = Bar()
         meter.addWidget(self.bar)
         self.facts = Facts()
@@ -319,6 +322,8 @@ class Plaque(Files, kit.Card):
         self.clock.setInterval(1000)
         self.clock.timeout.connect(self.count)
         self.files_setup(self.body, compare, listen, disk_open, in_player)
+        self.bar.setVisible(not (made.get("state", "run") == "run" and self.deed.begin(made.get("key", ""), made.get("src", ""))))
+        self.deed.setVisible(not self.bar.isVisibleTo(self.line))
         self.show_made(made)
 
     def look(self, made):
@@ -335,6 +340,7 @@ class Plaque(Files, kit.Card):
         self.share = max(0.0, min(1.0, share))
         self.caption = caption.rstrip(" ·")
         self.bar.set(self.share)
+        self.deed.set(self.share)
         self.scan.set(self.share)
         self.count()
 
