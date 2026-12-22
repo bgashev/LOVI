@@ -1569,9 +1569,27 @@ class Cutout(Studio):
         self.go_btn.setGeometry(side.x(), low, self.WIDE, 52)
         self.where.setGeometry(side.x(), low, 76, 52)
         self.go_btn.setGeometry(side.x() + 76 + 8, low, self.WIDE - 76 - 8, 52)
+        if self.fronted():
+            self.front(area)
         self.fill_layers()
         self.place_layers()
         self.place_glass()
+
+    def fronted(self):
+        """Фон ещё не убран: главная кнопка стоит на самом фото, а не в углу колонки."""
+        return (self.loaded() and not self.brushing and not self.outputs
+                and any(p not in self.masks for p in self.paths))
+
+    def front(self, area):
+        wide = 76 + 8 + 272
+        x = area.center().x() - wide // 2
+        y = area.bottom() - 24 - 52
+        if x + wide > area.right() - 28 - self.zoomer.width():   # узкое окно: не заезжаем на лупу
+            y -= self.zoomer.height() + 12
+        self.where.setGeometry(x, y, 76, 52)
+        self.go_btn.setGeometry(x + 84, y, 272, 52)
+        self.where.raise_()
+        self.go_btn.raise_()
 
     def fill_layers(self):
         """Что лежит внутри карточек и сколько места оно занимает."""

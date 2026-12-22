@@ -49,6 +49,10 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.prober import serve
         sys.exit(serve())
+    if len(sys.argv) > 2 and sys.argv[1] == "--analysis":
+        attach_streams()
+        from lovi.analysis.apart import serve
+        sys.exit(serve(sys.argv[2]))
     if len(sys.argv) > 2 and sys.argv[1] == "--speak":
         attach_streams()
         from lovi.llm.media import speak_child

@@ -5,14 +5,14 @@ import threading
 from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QPropertyAnimation, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import store, toolwork, voice
 from ..llm.sure import Ask
-from . import backing, model, rechord, songnet, transcribe
+from . import apart, backing, model, rechord, songnet, transcribe
 from ..studio import face, card, sheet, text
 from ..toolparts import painter
 from ..voiceparts import Segments, cool
@@ -46,6 +46,19 @@ def build(result, level, options, progress=lambda *_: None, cancelled=lambda: Fa
     pages = engrave.layout(musicxml.write(score), options)
     progress(1.0, "Готово")
     return {"score": score, "pages": pages, "timing": Timing(score)}
+
+
+def listen(audio, net, minus, progress, cancelled):
+    """Услышать ноты в отдельном процессе, а если он не поднялся — прямо здесь."""
+    try:
+        return apart.run("hear", {"net": net, "minus": minus}, audio, progress, cancelled)[0]
+    except apart.Unavailable:
+        pass
+    if net == "piano":
+        return transcribe.hear_piano(audio, progress, cancelled)
+    if net == "song":
+        return transcribe.hear_song(audio, progress, cancelled)
+    return transcribe.hear(audio, minus, progress, cancelled)
 
 
 def picture(page, number, total, options, width, ratio):
@@ -224,10 +237,13 @@ class Sheets(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 22))
             p.drawRoundedRect(rect.translated(0, 3), 18, 18)
-            brush = QBrush(self.cache[key])
-            brush.setTransform(QTransform.fromTranslate(rect.x(), rect.y()))
-            p.setBrush(brush)
-            p.drawRoundedRect(rect, 18, 18)
+            # сдвигаем рисовальщик, а не кисть: при масштабе экрана 125 % сдвиг кисти умножается
+            # на масштаб, и лист уезжает из-под бегунка
+            p.save()
+            p.translate(rect.topLeft())
+            p.setBrush(QBrush(self.cache[key]))
+            p.drawRoundedRect(QRectF(0, 0, rect.width(), rect.height()), 18, 18)
+            p.restore()
         if self.route:
             for note in self.route.timing.sounding(self.q) if self.q >= 0 else ():
                 self.tint(p, note[4], "#E2401C")
@@ -535,13 +551,8 @@ class ScoreView(QWidget):
                 heard = transcribe.slot(how["net"])
                 if level == 4 and heard not in result:
                     say = lambda share, line: self.stepped.emit(share * .8, line)
-                    if how["net"] == "piano":
-                        result[heard] = transcribe.hear_piano(page.audio, say, stop)
-                    elif how["net"] == "song":
-                        result[heard] = transcribe.hear_song(page.audio, say, stop)
-                    else:
-                        result[heard] = transcribe.hear(
-                            page.audio, backing.cache(model.session(page.home, page.path)), say, stop)
+                    result[heard] = listen(page.audio, how["net"],
+                                           backing.cache(model.session(page.home, page.path)), say, stop)
                 with LOCK:
                     if stop():
                         return

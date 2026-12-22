@@ -81,6 +81,7 @@ class UpscalePage(ShutterPage):
         super().dress()
         self.cards = [ModelRow(key, m["title"], m["note"], self) for key, m in upscaler.MODELS.items()]
         for card in self.cards:
+            card.setToolTip(f"{upscaler.MODELS[card.key]['credit']}\n{upscaler.MODELS[card.key]['note']}")
             card.clicked.connect(lambda _=False, key=card.key: self.set_model(key))
         self.factors = Segments([(str(n), f"×{n}") for n in upscaler.FACTORS], str(self.factor), 62, 34)
         self.factors.setParent(self)

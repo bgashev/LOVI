@@ -31,6 +31,7 @@ class Show(QWidget):
         super().__init__(parent)
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
         self.share, self.caption, self.line = 0.0, "", ""

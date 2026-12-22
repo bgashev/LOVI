@@ -3,7 +3,6 @@ import os
 import subprocess
 import tempfile
 import threading
-import wave
 
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
@@ -16,7 +15,8 @@ from ..studio import TOP, FullPage, Invite, card, drop_menu, text
 from ..toolparts import field_rect, painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label
-from . import backing, beatnet, chordnet, dsp, engine, model, rhythm
+from . import apart, backing, beatnet, chordnet, dsp, engine, model, rhythm
+from .apart import write_wav
 from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
 from . import pulse
@@ -28,17 +28,6 @@ from .deck import Now
 from .lanes import LEFT, Stats, Timeline
 
 RATES = (1.0, .85, .7, .5)
-
-
-def write_wav(audio, target):
-    """Своя копия для плеера: перемотка по ней точна до отсчёта, в отличие от MP3."""
-    with wave.open(target, "wb") as out:
-        out.setnchannels(2)
-        out.setsampwidth(2)
-        out.setframerate(dsp.RATE)
-        for i in range(0, audio.shape[1], dsp.RATE * 10):
-            piece = audio[:, i:i + dsp.RATE * 10].T.clip(-1, 1)
-            out.writeframes((piece * 32767).astype("<i2").tobytes())
 
 
 def stretch(source, target, rate):
@@ -544,8 +533,17 @@ class AnalysisPage(FullPage):
             except OSError:
                 pass
 
+        wav = os.path.join(self.temp.name, f"{number}.wav")
+
         def job(progress, cancelled):
             progress(0.0, "Читаем файл")
+            if not saved:       # считает отдельный процесс: пыль летит без рывков
+                try:
+                    result, audio = apart.run("read", {"path": path, "bpm": forced_bpm, "wav": wav},
+                                              None, progress, cancelled)
+                    return [audio, result]
+                except apart.Unavailable:
+                    pass
             try:
                 audio = voice.read_audio(path)[:, :engine.LONGEST * dsp.RATE]
                 result = saved or engine.analyze(
@@ -556,7 +554,7 @@ class AnalysisPage(FullPage):
                 raise toolwork.Cancelled()
             except engine.TooShort as problem:
                 raise toolwork.Failed(str(problem))
-            write_wav(audio, os.path.join(self.temp.name, f"{number}.wav"))
+            write_wav(audio, wav)
             return [audio, result]
 
         self.invite.busy(0.0, "Читаем файл")
