@@ -66,6 +66,44 @@ class Score:
     compound: bool = False    # удар — четверть с точкой: 6/8, 9/8, 12/8
     swing: bool = False       # восьмые записаны ровно, играются «длинная-короткая»
     live: bool = False        # прослушивание дышит вместе с записью
+    begin: float = 0.0        # с какой секунды записи начинаются ноты
+    origins: dict = field(default_factory=dict)   # (тик, midi) → услышанная нота: по ней нота правится
+
+    def notes(self):
+        """[(такт, голос, место, тик от начала, длина с лигами, [midi], [id на листе])] — каждая нота один раз."""
+        out, offset = [], 0
+        for index, m in enumerate(self.measures):
+            for line, notes in enumerate(m.lines):
+                for spot, note in enumerate(notes):
+                    if note.pitches and not note.tie_from:
+                        parts = self.chain(index, line, spot)
+                        out.append((index, line, spot, offset + note.start,
+                                    sum(self.measures[i].lines[line][k].length for i, k in parts),
+                                    [p[0] for p in note.pitches],
+                                    [[name(i, line, k, n) for i, k in parts] for n in range(len(note.pitches))]))
+            offset += m.beats * self.unit
+        return out
+
+    def chain(self, index, line, spot):
+        """Нота и всё, что привязано к ней лигами, в том числе за тактовой чертой: [(такт, место)]."""
+        notes = self.measures[index].lines[line]
+        pitches, parts = notes[spot].pitches, [(index, spot)]
+        while notes[spot].tie_to:
+            spot += 1
+            if spot >= len(notes):
+                index, spot = index + 1, 0
+                if index >= len(self.measures) or not self.measures[index].lines[line]:
+                    break
+                notes = self.measures[index].lines[line]
+            if not notes[spot].tie_from or notes[spot].pitches != pitches:
+                break
+            parts.append((index, spot))
+        return parts
+
+
+def name(measure, line, spot, pitch):
+    """Имя головки ноты на листе."""
+    return f"n{measure}-{line}-{spot}-{pitch}"
 
 
 def role(bar_section):
@@ -322,24 +360,25 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False, live
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
         phrase = 0 if measure.pickup else (phrase + 1) % 4
-    unit, mood = BEAT, ""
+    unit, mood, origins = BEAT, "", {}
     if level == 4:
         from . import detail, record
         from ..transcribe import slot
         heard = result.get(slot(net)) or {}
         if full:
-            mood = detail.write(out, bars, heard, result["beats"])
+            mood = detail.write(out, bars, heard, result["beats"], origins)
             unit = detail.TICKS
         else:
             record.write(out, bars, heard, result["beats"])
     if out and out[0].pickup:
         for m in out:
             m.number -= 1
-    if level == 4 and bars:
+    if bars:
         from . import tempo
         spans_of = tempo.lengths(bars, result["beats"])
-        found = tempo.marks(spans_of, bpm)
+        found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
     return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit,
-                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4)
+                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
+                 begin=bars[0].start if bars else 0.0, origins=origins)

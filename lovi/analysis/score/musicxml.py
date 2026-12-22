@@ -2,7 +2,7 @@
 import xml.etree.ElementTree as ET
 
 from . import spelling, tempo
-from .arrange import BEAT
+from .arrange import BEAT, name
 
 SHARPS, FLATS = "FCGDAEB", "BEADGCF"
 TYPES = {16: ("whole", 0), 12: ("half", 1), 8: ("half", 0), 6: ("quarter", 1), 4: ("quarter", 0),
@@ -118,8 +118,9 @@ def _accidentals(lines, signs):
     return out
 
 
-def _staff(node, lines, staff, voice, signs, total, unit, compound=False):
+def _staff(node, lines, staff, voice, signs, total, unit, compound=False, bar=0):
     """Стан руки: первый голос, а если есть второй — он следом с начала такта."""
+    places = [n for n, notes in enumerate(lines) if notes]
     lines = [notes for notes in lines if notes]
     marks = _accidentals(lines, signs)
     for n, notes in enumerate(lines):
@@ -127,10 +128,11 @@ def _staff(node, lines, staff, voice, signs, total, unit, compound=False):
             sub(sub(node, "backup"), "duration", total)
         shown = {(i, midi): sign for (at, i, midi), sign in marks.items() if at == n}
         stem = ("up", "down")[n] if len(lines) > 1 else ""
-        _voice(node, notes, staff, voice + n, shown, total, unit, stem, compound)
+        _voice(node, notes, staff, voice + n, shown, total, unit, stem, compound,
+               (bar, places[n] * 2 + (staff == 1)))
 
 
-def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", compound=False):
+def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", compound=False, where=(0, 0)):
     four = total == 4 * unit
     beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit, compound)
     tuplets = _tuplets(notes)
@@ -138,7 +140,8 @@ def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", 
         kind, dots = (DOTTED if compound else TRIPLET if note.triplet else TYPES if unit == BEAT else FINE)[note.length]
         whole_rest = not note.pitches and note.start == 0 and note.length == total
         for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
-            node = sub(measure_node, "note", **({"print_object": "no"} if note.hidden else {}))
+            node = sub(measure_node, "note", **({"print_object": "no"} if note.hidden else {}),
+                       **({"id": name(*where, i, n)} if midi is not None else {}))
             if n:
                 sub(node, "chord")
             if midi is None:
@@ -243,9 +246,9 @@ def write(score, chords=True, sections=True, per_line=0):
                 _harmony(node, chord, at, m.signs, m.minor)
         if index == 0 and score.level == 3:
             _words(node, "педаль менять на каждый аккорд", "below", 2, font_style="italic")
-        _staff(node, (m.right, m.right2), 1, 1, m.signs, total, score.unit, score.compound)
+        _staff(node, (m.right, m.right2), 1, 1, m.signs, total, score.unit, score.compound, index)
         sub(sub(node, "backup"), "duration", total)
-        _staff(node, (m.left, m.left2), 2, 5, m.signs, total, score.unit, score.compound)
+        _staff(node, (m.left, m.left2), 2, 5, m.signs, total, score.unit, score.compound, index)
         if index == len(score.measures) - 1:
             sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")

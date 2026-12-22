@@ -64,7 +64,7 @@ class Detail(unittest.TestCase):
     def test_held_chord_sings_under_melody(self):
         beat = .6
         notes = [(i * beat, (i + 1) * beat - .03, 72 + i, .8) for i in range(4)] + \
-                [(0.01, 2.35, 60, .6), (0.015, 2.36, 64, .6)]
+                [(0.01, 2.35, 60, .6), (0.015, 2.36, 64, .6), (0.0, 2.35, 36, .6)]
         measure = self.written(notes)
         held = [n for n in measure.right2 if n.pitches]
         self.assertEqual([(n.start, n.length, [p[0] for p in n.pitches]) for n in held], [(0, 48, [60, 64])])

@@ -43,7 +43,7 @@ def together(notes):
         if group:
             weight = sum(n[3] + .05 for n in group)
             at = sum(n[0] * (n[3] + .05) for n in group) / weight
-            out.extend((at, max(n[1], at + .03), n[2], n[3]) for n in group)
+            out.extend((at, max(n[1], at + .03), *n[2:]) for n in group)
         group.clear()
 
     for note in sorted(notes):
@@ -127,30 +127,68 @@ def release(x, cuts, compound=False):
     return snap(x, cuts)
 
 
+REST = (48, 72)         # где руки лежат сами собой
+CROWD = 24              # сколько раскладок по рукам держим в памяти
+
+
 def split(chords):
-    """[(тик, [ноты])] → [(тик, левая, правая)]. Руки не пересекаются и не растягиваются."""
-    centre = [45.0, 72.0]
-    out = []
+    """[(тик, [ноты])] → [(тик, левая, правая)].
+
+    По одной высоте руки не разделить: альбертиевы басы часто играются в первой октаве. Поэтому
+    для всей пьесы ищется раскладка, где руки мало прыгают, не растягиваются и не скрещиваются, а
+    рука, которая держит ноту, не играет чужую фигуру, пока другая свободна."""
+    beam = [(0.0, (46.0, 72.0), ((), ()), None)]
     for tick, notes in chords:
         notes = sorted(notes, key=lambda n: n["midi"])
-
-        def cost(k):
-            total = 0.0
-            for hand, part in enumerate((notes[:k], notes[k:])):
-                if not part:
-                    continue
-                total += sum(abs(n["midi"] - centre[hand]) for n in part)
-                total += max(0, part[-1]["midi"] - part[0]["midi"] - SPAN) * 30
-                total += max(0, len(part) - FINGERS) * 30
-            return total
-
-        k = min(range(len(notes) + 1), key=cost)
-        left, right = notes[:k], notes[k:]
-        for hand, part, rest in ((0, left, 45), (1, right, 72)):
-            if part:
-                middle = sum(n["midi"] for n in part) / len(part)
-                centre[hand] += (middle - centre[hand]) * .35 + (rest - centre[hand]) * .08
-        out.append((tick, left, right))
+        now, grown = tick / TICKS + .12, []
+        for price, centre, held, path in beam:
+            alive = [[h for h in held[x] if h[1] > now] for x in (0, 1)]
+            for k in range(len(notes) + 1):
+                parts, cost, where, holds = (notes[:k], notes[k:]), price, list(centre), []
+                for x in (0, 1):
+                    part = parts[x]
+                    if not part:
+                        holds.append(tuple(alive[x]))
+                        continue
+                    low, high = part[0]["midi"], part[-1]["midi"]
+                    middle = (low + high) / 2
+                    cost += .09 * min(abs(middle - centre[x]), 24) + .07 * abs(middle - REST[x])
+                    cost += .1 * max(0, middle - 64 if x == 0 else 55 - middle)
+                    down = [h[0] for h in alive[x]]
+                    cost += 2.1 * max(0, max([high, *down]) - min([low, *down]) - 14)
+                    cost += 17 * max(0, high - low - SPAN) + 20 * max(0, len(part) - FINGERS)
+                    if down:
+                        cost += 2.4 if not alive[1 - x] and not parts[1 - x] else 1.0
+                    where[x] = centre[x] + (middle - centre[x]) * .2
+                    holds.append(tuple(alive[x] + [(n["midi"], n["off"]) for n in part])[-6:])
+                left, right = [h[0] for h in holds[0]], [h[0] for h in holds[1]]
+                if left and right:
+                    cost += max(0, max(left) - min(right))
+                if parts[0] and not right:
+                    cost += .5
+                if not parts[0] and len(notes) > 1:
+                    cost += 1.6
+                grown.append((cost, tuple(where), tuple(holds), (path, k)))
+        grown.sort(key=lambda state: state[0])
+        seen, beam = set(), []
+        for state in grown:
+            key = (round(state[1][0]), round(state[1][1]))
+            if key not in seen:
+                seen.add(key)
+                beam.append(state)
+                if len(beam) == CROWD:
+                    break
+    cut, path = [], beam[0][3]
+    while path:
+        cut.append(path[1])
+        path = path[0]
+    out = []
+    for (tick, notes), k in zip(chords, reversed(cut)):
+        notes = sorted(notes, key=lambda n: n["midi"])
+        hands = ([], [])
+        for n, note in enumerate(notes):       # что человек переложил сам, то и остаётся
+            hands[note["hand"] if note.get("hand") is not None else int(n >= k)].append(note)
+        out.append((tick, *hands))
     return out
 
 
@@ -338,16 +376,18 @@ def put(measures, bars, cuts, hand, found, spell, second=False, compound=False):
         first += bar.beats
 
 
-def write(measures, bars, heard, beats):
+def write(measures, bars, heard, beats, origins=None):
     """Заполняет такты всеми услышанными нотами. Позиции аккордов переводятся в те же тики.
-    Возвращает «compound», «swing» или "": каким оказался счёт внутри доли."""
+    Возвращает «compound», «swing» или "": каким оказался счёт внутри доли.
+    origins — сюда кладётся, из какой услышанной ноты вышла каждая: {(тик, midi): [партия, начало, midi]}."""
     ruler = Ruler(bars, beats)
     count = len(ruler.marks) - 1
-    raw = [(ruler.at(a), ruler.at(b), midi, power)
-           for part in ("voice", "back") for a, b, midi, power in together(heard.get(part, []))
+    raw = [(ruler.at(a), ruler.at(b), midi, power, part, start)
+           for part in ("voice", "back")
+           for a, b, midi, power, start in together([(*n[:4], n[0]) for n in heard.get(part, [])])
            if bars and bars[0].start - .15 <= a < bars[-1].end]
     late = lag([x for x, *_ in raw])
-    raw = [(max(0.0, x - late), max(0.0, y - late), midi, power) for x, y, midi, power in raw]
+    raw = [(max(0.0, x - late), max(0.0, y - late), *rest) for x, y, *rest in raw]
     beat = (ruler.marks[-1] - ruler.marks[0]) / max(count, 1)
     sigma = min(.075, max(.035, .022 / max(beat, .1)))
     cuts = grids([x for x, *_ in raw], count, sigma)
@@ -360,19 +400,21 @@ def write(measures, bars, heard, beats):
         def even(x):
             part = x - int(x)
             return int(x) + (part * .75 if part < 2 / 3 else .5 + (part - 2 / 3) * 1.5)
-        raw = [(even(x), even(y), midi, power) for x, y, midi, power in raw]
+        raw = [(even(x), even(y), *rest) for x, y, *rest in raw]
         cuts = grids([x for x, *_ in raw], count, sigma)
     compound = mood == "compound"
     if compound:
         cuts = grids([x for x, *_ in raw], count, sigma, EIGHTHS)
-    columns = {}
-    for a, b, midi, power in raw:
+    columns, moved = {}, heard.get("hands") or {}
+    for a, b, midi, power, part, start in raw:
         tick = snap(a, cuts)
         if tick >= count * TICKS:
             continue
         column = columns.setdefault(tick, {})
         if midi not in column or power > column[midi]["power"]:
-            column[midi] = {"midi": midi, "off": b, "power": power}
+            column[midi] = {"midi": midi, "off": b, "power": power, "hand": moved.get(f"{start}|{midi}")}
+            if origins is not None:
+                origins[tick, midi] = [part, start, midi]
     divided = split([(tick, list(column.values())) for tick, column in sorted(columns.items())])
 
     def spell(midi, bar, beat):

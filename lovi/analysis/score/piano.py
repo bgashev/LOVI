@@ -59,23 +59,6 @@ def tone(midi, seconds, velocity, bank):
     return out.astype(np.float32) * velocity ** 1.4
 
 
-def held(measures, index, line, spot):
-    """Длина ноты со всеми её лигами, в том числе через тактовую черту."""
-    notes = measures[index].lines[line]
-    pitches, length = notes[spot].pitches, notes[spot].length
-    while notes[spot].tie_to:
-        spot += 1
-        if spot >= len(notes):
-            index, spot = index + 1, 0
-            if index >= len(measures) or not measures[index].lines[line]:
-                break
-            notes = measures[index].lines[line]
-        if not notes[spot].tie_from or notes[spot].pitches != pitches:
-            break
-        length += notes[spot].length
-    return length
-
-
 def clock(score, live):
     """(место в такте → секунды от начала, начала тактов). live — доли длятся, как в записи."""
     even, marks, starts = 60 / score.bpm, [0.0], []
@@ -95,18 +78,20 @@ def clock(score, live):
     return when, [marks[k] for k in starts] + [marks[-1]]
 
 
-def events(score, live=None):
+def events(score, live=None, hands=(True, True)):
     """[(секунда, длительность, midi, сила)] и начала тактов в секундах.
-    live=False — ровно по метроному, как нужно для MIDI."""
+    live=False — ровно по метроному, как нужно для MIDI. hands — играть ли левую и правую."""
     when, starts = clock(score, score.live if live is None else live)
     out = []
     for index, m in enumerate(score.measures):
         changes = sorted(m.pedal) + [m.beats * score.unit]
         for line, hand in enumerate(m.lines):
+            if not hands[line % 2]:
+                continue
             for spot, note in enumerate(hand):
                 if not note.pitches or note.tie_from:
                     continue
-                length = held(score.measures, index, line, spot)
+                length = sum(score.measures[i].lines[line][k].length for i, k in score.chain(index, line, spot))
                 if m.pedal:     # педаль держит звук до своей смены
                     until = next((p for p in changes if p > note.start), changes[-1])
                     length = max(length, until - note.start)
@@ -138,12 +123,12 @@ def room(audio, seconds=1.1, wet=.16, seed=3):
     return out
 
 
-def render(score, progress=lambda *_: None, cancelled=lambda: False):
+def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True)):
     """Score → (звук (2, N), начала тактов в секундах)."""
     bank = available()
     if not bank:
         raise toolwork.Failed("звуки рояля не найдены")
-    notes, starts = events(score)
+    notes, starts = events(score, hands=hands)
     out = np.zeros((2, int((starts[-1] + 3) * RATE)), np.float32)
     made = {}
     for n, (at, seconds, midi, velocity) in enumerate(notes):

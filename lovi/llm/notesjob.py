@@ -137,6 +137,10 @@ def transpose(result, steps):
         for hand in ("voice", "back"):
             for note in (out.get(slot) or {}).get(hand, []):
                 note[2] = int(note[2]) + steps
+        moved = (out.get(slot) or {}).get("hands")
+        if moved:
+            out[slot]["hands"] = {f"{start}|{int(midi) + steps}": hand for (start, midi), hand in
+                                  ((key.split("|"), hand) for key, hand in moved.items())}
     return out
 
 
