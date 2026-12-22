@@ -45,6 +45,8 @@ class Measure:
     pedal: list = field(default_factory=list)     # позиции, где педаль берётся заново
     dynamic: str = ""
     pickup: bool = False
+    tempo: list = field(default_factory=list)     # [(доля, вид, темп)] — см. tempo.py
+    spans: list = field(default_factory=list)     # сколько секунд длилась каждая доля в записи
 
     @property
     def lines(self):
@@ -60,7 +62,10 @@ class Score:
     measures: list
     fixed: int = 0
     hall: bool = False        # «педаль»: звук тянется в большом зале
-    unit: int = BEAT          # во скольких долях времени записана четверть
+    unit: int = BEAT          # во скольких долях времени записан удар
+    compound: bool = False    # удар — четверть с точкой: 6/8, 9/8, 12/8
+    swing: bool = False       # восьмые записаны ровно, играются «длинная-короткая»
+    live: bool = False        # прослушивание дышит вместе с записью
 
 
 def role(bar_section):
@@ -265,7 +270,7 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
+def arrange(result, level, repeat=True, pedal=True, net="fast", full=False, live=True):
     """Разбор песни → Score выбранного уровня."""
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
@@ -317,16 +322,24 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
         phrase = 0 if measure.pickup else (phrase + 1) % 4
-    unit = BEAT
+    unit, mood = BEAT, ""
     if level == 4:
         from . import detail, record
-        heard = result.get("heard_piano" if net == "piano" else "heard") or {}
+        from ..transcribe import slot
+        heard = result.get(slot(net)) or {}
         if full:
-            detail.write(out, bars, heard, result["beats"])
+            mood = detail.write(out, bars, heard, result["beats"])
             unit = detail.TICKS
         else:
             record.write(out, bars, heard, result["beats"])
     if out and out[0].pickup:
         for m in out:
             m.number -= 1
-    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit)
+    if level == 4 and bars:
+        from . import tempo
+        spans_of = tempo.lengths(bars, result["beats"])
+        found = tempo.marks(spans_of, bpm)
+        for n, (measure, lengths) in enumerate(zip(out, spans_of)):
+            measure.spans, measure.tempo = lengths, found.get(n, [])
+    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit,
+                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4)

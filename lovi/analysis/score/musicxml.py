@@ -1,7 +1,7 @@
 """Score → MusicXML. Знаки альтерации расставляются по правилам такта."""
 import xml.etree.ElementTree as ET
 
-from . import spelling
+from . import spelling, tempo
 from .arrange import BEAT
 
 SHARPS, FLATS = "FCGDAEB", "BEADGCF"
@@ -17,6 +17,9 @@ KINDS = {"": ("major", ""), "m": ("minor", "m"), "7": ("dominant", "7"), "m7": (
 FINE = {48: ("whole", 0), 36: ("half", 1), 24: ("half", 0), 18: ("quarter", 1), 12: ("quarter", 0),
         9: ("eighth", 1), 6: ("eighth", 0), 3: ("16th", 0)}
 TRIPLET = {8: ("quarter", 0), 4: ("eighth", 0)}
+# удар — четверть с точкой (6/8, 9/8, 12/8): в ней те же двенадцать частей
+DOTTED = {48: ("whole", 1), 24: ("half", 1), 12: ("quarter", 1), 8: ("quarter", 0), 6: ("eighth", 1),
+          4: ("eighth", 0), 2: ("16th", 0)}
 SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
 PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4}
 
@@ -56,13 +59,15 @@ def _harmony(measure_node, chord, at, signs, minor):
     sub(node, "staff", 1)
 
 
-def _words(measure_node, text, placement="above", staff=1, **style):
+def _words(measure_node, text, placement="above", staff=1, offset=0, **style):
     node = sub(measure_node, "direction", placement=placement)
     sub(sub(node, "direction-type"), "words", text, **style)
+    if offset:
+        sub(node, "offset", offset)
     sub(node, "staff", staff)
 
 
-def _beams(notes, group, unit=BEAT):
+def _beams(notes, group, unit=BEAT, compound=False):
     """{номер ноты: begin/continue/end} для восьмых и мельче внутри одной группы долей."""
     out, run = {}, []
 
@@ -75,7 +80,8 @@ def _beams(notes, group, unit=BEAT):
         run.clear()
 
     for i, note in enumerate(notes):
-        short = note.pitches and note.length * BEAT <= 3 * unit and not (note.triplet and note.length == 8)
+        short = note.pitches and (note.length < 8 if compound else
+                                  note.length * BEAT <= 3 * unit and not (note.triplet and note.length == 8))
         if run and (not short or note.start // group != notes[run[0]].start // group):
             close()
         if short:
@@ -112,7 +118,7 @@ def _accidentals(lines, signs):
     return out
 
 
-def _staff(node, lines, staff, voice, signs, total, unit):
+def _staff(node, lines, staff, voice, signs, total, unit, compound=False):
     """Стан руки: первый голос, а если есть второй — он следом с начала такта."""
     lines = [notes for notes in lines if notes]
     marks = _accidentals(lines, signs)
@@ -121,15 +127,15 @@ def _staff(node, lines, staff, voice, signs, total, unit):
             sub(sub(node, "backup"), "duration", total)
         shown = {(i, midi): sign for (at, i, midi), sign in marks.items() if at == n}
         stem = ("up", "down")[n] if len(lines) > 1 else ""
-        _voice(node, notes, staff, voice + n, shown, total, unit, stem)
+        _voice(node, notes, staff, voice + n, shown, total, unit, stem, compound)
 
 
-def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem=""):
+def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", compound=False):
     four = total == 4 * unit
-    beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit)
+    beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit, compound)
     tuplets = _tuplets(notes)
     for i, note in enumerate(notes):
-        kind, dots = (TRIPLET if note.triplet else TYPES if unit == BEAT else FINE)[note.length]
+        kind, dots = (DOTTED if compound else TRIPLET if note.triplet else TYPES if unit == BEAT else FINE)[note.length]
         whole_rest = not note.pitches and note.start == 0 and note.length == total
         for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
             node = sub(measure_node, "note", **({"print_object": "no"} if note.hidden else {}))
@@ -191,6 +197,7 @@ def write(score, chords=True, sections=True, per_line=0):
     sub(info, "part-name", "Фортепиано", print_object="no")
     part = sub(root, "part", id="P1")
     signs = beats = None
+    pulse = "♩." if score.compound else "♩"
     in_line = 0
     for index, m in enumerate(score.measures):
         node = sub(part, "measure", number=m.number, **({"implicit": "yes"} if m.pickup else {}))
@@ -204,13 +211,13 @@ def write(score, chords=True, sections=True, per_line=0):
         if index == 0 or m.signs != signs or time != beats:
             attributes = sub(node, "attributes")
             if index == 0:
-                sub(attributes, "divisions", score.unit)
+                sub(attributes, "divisions", 8 if score.compound else score.unit)
             if m.signs != signs:
                 sub(sub(attributes, "key"), "fifths", m.signs)
             if time != beats:
                 block = sub(attributes, "time")
-                sub(block, "beats", time)
-                sub(block, "beat-type", 4)
+                sub(block, "beats", time * 3 if score.compound else time)
+                sub(block, "beat-type", 8 if score.compound else 4)
             if index == 0:
                 sub(attributes, "staves", 2)
                 for number, (sign, line) in enumerate((("G", 2), ("F", 4)), 1):
@@ -219,7 +226,12 @@ def write(score, chords=True, sections=True, per_line=0):
                     sub(clef, "line", line)
             signs, beats = m.signs, time
         if index == 0:
-            _words(node, f"♩ = {score.bpm}", font_weight="bold")
+            _words(node, f"{pulse} = {score.bpm}" + ("  swing" if score.swing else ""), font_weight="bold")
+        for beat, kind, value in m.tempo:
+            if kind == "tempo" and index:
+                _words(node, f"{pulse} = {value}", font_weight="bold", offset=beat * score.unit)
+            elif kind != "tempo":
+                _words(node, tempo.WORDS[kind], font_style="italic", offset=beat * score.unit)
         if m.section and sections:
             mark = sub(node, "direction", placement="above")
             sub(sub(mark, "direction-type"), "rehearsal", m.section)
@@ -231,9 +243,9 @@ def write(score, chords=True, sections=True, per_line=0):
                 _harmony(node, chord, at, m.signs, m.minor)
         if index == 0 and score.level == 3:
             _words(node, "педаль менять на каждый аккорд", "below", 2, font_style="italic")
-        _staff(node, (m.right, m.right2), 1, 1, m.signs, total, score.unit)
+        _staff(node, (m.right, m.right2), 1, 1, m.signs, total, score.unit, score.compound)
         sub(sub(node, "backup"), "duration", total)
-        _staff(node, (m.left, m.left2), 2, 5, m.signs, total, score.unit)
+        _staff(node, (m.left, m.left2), 2, 5, m.signs, total, score.unit, score.compound)
         if index == len(score.measures) - 1:
             sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")

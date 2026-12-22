@@ -1,15 +1,20 @@
 """Ноты «по записи»: голос и сопровождение разбираются по отдельности. Без Qt."""
 from .. import toolwork
-from . import backing, beatnet, dsp, notenet, pianonet
+from . import backing, beatnet, dsp, notenet, pianonet, songnet
 
 # чем слушать ноты: ключ → (название, пояснение)
 NETS = {"fast": ("Быстрая", "Любая музыка, голос отдельно"),
+        "song": ("MuScriptor · песни", "Микс целиком: голос, бас, гитары, клавиши. 340 МБ, песня идёт минуты"),
         "piano": ("Transkun · рояль", "Только рояль, с педалью. 57 МБ и около 2 ГБ памяти")}
+
+
+# насколько верить нотам, когда они спорят с аккордами
+TRUST = {"fast": .6, "song": .9, "piano": 1.0}
 
 
 def slot(net):
     """Где в разборе лежат ноты этой нейросети."""
-    return "heard_piano" if net == "piano" else "heard"
+    return {"piano": "heard_piano", "song": "heard_song"}.get(net, "heard")
 
 
 def hear_piano(audio, progress=lambda *_: None, cancelled=lambda: False, sessions=None):
@@ -23,6 +28,29 @@ def hear_piano(audio, progress=lambda *_: None, cancelled=lambda: False, session
     notes, pedal = pianonet.listen(
         audio, *sessions, lambda v: progress(.25 + .7 * v, "Transkun слушает рояль"), cancelled)
     return {"voice": [], "back": notes, "pedal": pedal}
+
+
+def hear_song(audio, progress=lambda *_: None, cancelled=lambda: False, net=None):
+    """То же, что hear, но микс слушает MuScriptor: он сам отличает голос от инструментов."""
+    if net is None:
+        if not songnet.ready():
+            songnet.fetch(lambda v: progress(
+                .3 * v, f"Скачиваю MuScriptor ({songnet.MEGABYTES} МБ, один раз)"), cancelled)
+        progress(.3, "Открываю MuScriptor")
+        net = songnet.Net()
+    found = songnet.transcribe(audio, net, lambda v: progress(.3 + .65 * v, "MuScriptor слушает песню"), cancelled)
+    voice = [[round(a, 3), round(b, 3), midi, .9] for a, b, midi, program in found if program == songnet.VOICE]
+    # гитара и клавиши в унисон — одна нота на листе, а не две
+    back = {}
+    for a, b, midi, program in found:
+        if program == songnet.VOICE:
+            continue
+        near = next((n for n in reversed(back.get(midi, [])[-3:]) if abs(n[0] - a) < .06), None)
+        if near:
+            near[1] = max(near[1], round(b, 3))
+        else:
+            back.setdefault(midi, []).append([round(a, 3), round(b, 3), midi, .7])
+    return {"voice": voice, "back": sorted(n for notes in back.values() for n in notes)}
 
 
 def hear(audio, minus_cache, progress=lambda *_: None, cancelled=lambda: False,

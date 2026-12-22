@@ -3709,7 +3709,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         elif key == "chords":
             pick["task"] = "chords"
         elif key == "relisten":
-            pick["net"] = "fast" if pick["net"] == "piano" else "piano"
+            return self.add_note_step("net", pick, path)      # три нейросети: пусть выберет человек
         self.notes_run(pick, path)
 
     def notes_open(self, made, what):
@@ -3728,7 +3728,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.status_line.setText(notesjob.ready(pick))
         if not os.path.isfile(path):
             return self.task_end(tool, "fail", error="Файл переместили или удалили.")
-        if notesjob.needs_ears(pick) and pick["net"] == "piano" and self.server.alive:
+        if notesjob.needs_ears(pick) and pick["net"] in ("piano", "song") and self.server.alive:
             self.server.stop()  # нейросети рояля нужна память
         self.task = {"made": tool, "began": time.monotonic(), "phone": False,
                      "notes": (dict(pick), path)}

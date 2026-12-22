@@ -943,6 +943,12 @@ class AnalysisPage(FullPage):
     def on_score(self, token, *_):
         if token != self.score.token or self.beam.isHidden():
             return
+        if self.score.tuned:       # ноты поправили аккорды: пульт показывает уже исправленные
+            self.score.tuned = 0
+            if self.selected and self.selected["kind"] == "chord":
+                self.selected = None
+            self.changed()
+            self.written = self.revision
         self.score.show()
         self.score.raise_()
         self.show_state()

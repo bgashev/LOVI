@@ -76,12 +76,31 @@ def held(measures, index, line, spot):
     return length
 
 
-def events(score):
-    """[(секунда, длительность, midi, сила)] и начала тактов в секундах."""
-    tick = 60 / score.bpm / score.unit
-    out, starts, at = [], [], 0.0
+def clock(score, live):
+    """(место в такте → секунды от начала, начала тактов). live — доли длятся, как в записи."""
+    even, marks, starts = 60 / score.bpm, [0.0], []
+    for m in score.measures:
+        starts.append(len(marks) - 1)
+        spans = m.spans if live and len(m.spans) == m.beats else [even] * m.beats
+        for span in spans:
+            marks.append(marks[-1] + span)
+
+    def when(index, spot):
+        beat = min(starts[index] + spot / score.unit, len(marks) - 1)
+        whole = min(int(beat), len(marks) - 2)
+        part = beat - whole
+        if score.swing and part:             # записано ровно, звучит «длинная-короткая»
+            part = part * 4 / 3 if part < .5 else 2 / 3 + (part - .5) * 2 / 3
+        return marks[whole] + (marks[whole + 1] - marks[whole]) * part
+    return when, [marks[k] for k in starts] + [marks[-1]]
+
+
+def events(score, live=None):
+    """[(секунда, длительность, midi, сила)] и начала тактов в секундах.
+    live=False — ровно по метроному, как нужно для MIDI."""
+    when, starts = clock(score, score.live if live is None else live)
+    out = []
     for index, m in enumerate(score.measures):
-        starts.append(at)
         changes = sorted(m.pedal) + [m.beats * score.unit]
         for line, hand in enumerate(m.lines):
             for spot, note in enumerate(hand):
@@ -91,12 +110,12 @@ def events(score):
                 if m.pedal:     # педаль держит звук до своей смены
                     until = next((p for p in changes if p > note.start), changes[-1])
                     length = max(length, until - note.start)
-                seconds = length * tick * (1.8 if note.fermata else .98)
+                begin = when(index, note.start)
+                seconds = (when(index, note.start + length) - begin) * (1.8 if note.fermata else .98)
                 for n, (midi, _, _) in enumerate(sorted(note.pitches)):
                     late = n * .045 if note.roll else n * .004
-                    out.append((at + note.start * tick + late, seconds, midi, note.velocity))
-        at += m.beats * score.unit * tick
-    return sorted(out), starts + [at]
+                    out.append((begin + late, seconds, midi, note.velocity))
+    return sorted(out), starts
 
 
 def room(audio, seconds=1.1, wet=.16, seed=3):

@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from .. import store
+from ..analysis import songnet
 from ..widgets import T
 from . import lens, notesjob, glasscard
 from .ask import SHADOW, WIDE, Card
@@ -25,7 +27,7 @@ def rows(made):
     if step == "level":
         return [[(str(k), v) for k, v in notesjob.LEVELS]]
     if step == "net":
-        return [[("piano", "Transkun · рояль"), ("fast", "Быстрая")]]
+        return [[("song", "MuScriptor · песни"), ("piano", "Transkun · рояль"), ("fast", "Быстрая")]]
     return [[("full", "Подробно · все ноты"), ("simple", "Упрощённо · легче")]]
 
 
@@ -40,7 +42,7 @@ def question(made):
         return "Какие ноты?", "«По записи» повторяет звучание, остальные по аккордам"
     if step == "net":
         return "Чем слушать?", "Советую Transkun: тут один рояль" if piano else \
-            "Transkun только для соло рояля, быстрая для любой музыки"
+            "MuScriptor: некоммерчески и только для музыки, на которую есть права"
     return "Как записать?", "Все услышанные ноты или чтобы легче играть"
 
 
@@ -105,6 +107,10 @@ class StepCard(Card):
         if self.key or not self.isEnabled():
             return
         self.key = self.current = key
+        if self.made["step"] == "net" and key == "song":   # условия написаны на самой плашке
+            settings = store.load_settings()
+            settings[songnet.AGREED] = True
+            store.save_settings(settings)
         self.go()
 
     def ready(self):

@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHB
                                QScrollArea, QVBoxLayout, QWidget)
 
 from .. import store, toolwork, voice
-from . import backing, model, transcribe
+from ..llm.sure import Ask
+from . import backing, model, rechord, songnet, transcribe
 from ..studio import face, sheet, text
 from ..widgets import T, Segmented, button, label, restyle
 from .icons import IconButton
@@ -150,6 +151,7 @@ class ScoreView(QWidget):
         self.page = page
         self.result, self.level, self.token, self.made = None, 2, 0, {}
         self.busy = False
+        self.tuned = 0          # сколько долей поправили ноты: пульту пора перерисовать аккорды
         self.title, self.artist = "", ""
         self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
         self.player.setAudioOutput(self.output)
@@ -163,15 +165,20 @@ class ScoreView(QWidget):
         # «По записи»: чем слушать (net) и записывать ли все ноты (full) — выбор запоминается
         kept = store.load_settings()
         self.how = {"repeat": True, "pedal": True,
-                    "net": "piano" if kept.get("notes_net") == "piano" else "fast",
-                    "full": bool(kept.get("notes_full", True))}
-        self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 150, 36, True)
+                    "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
+                    "full": bool(kept.get("notes_full", True)), "live": True}
+        if self.how["net"] == "song" and not kept.get(songnet.AGREED):
+            self.how["net"] = "fast"
+        self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 142, 36, True)
         self.full = Segmented([("simple", "Упрощённо"), ("full", "Подробно")],
                               "full" if self.how["full"] else "simple", 112, 36, True)
-        for item in (self.net, self.full):
+        self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 104, 36, True)
+        self.live.setToolTip("Темп прослушивания: дышит вместе с записью или идёт по метроному")
+        for item in (self.net, self.full, self.live):
             item.setParent(self)
             item.hide()
-        self.net.changed.connect(lambda key: self.change_how("net", key))
+        self.net.changed.connect(self.pick_net)
+        self.live.changed.connect(lambda key: self.change_how("live", key == "live"))
         self.full.changed.connect(lambda key: self.change_how("full", key == "full"))
         self.hint = label("")
         self.hint.setParent(self)
@@ -219,6 +226,20 @@ class ScoreView(QWidget):
         names = " · ".join(x for x in (self.artist, arrange.LEVELS[level]) if x)
         return engrave.Options(title=self.title, subtitle=names)
 
+    def pick_net(self, key):
+        """MuScriptor — чужая модель со своими условиями: до первой загрузки человек их видит."""
+        if key == "song" and not store.load_settings().get(songnet.AGREED):
+            self.net.select(self.how["net"])
+
+            def agreed():
+                settings = store.load_settings()
+                settings[songnet.AGREED] = True
+                store.save_settings(settings)
+                self.net.select("song")
+            return Ask(self.window(), "Условия MuScriptor", songnet.TERMS, yes="Согласен", no="Отмена",
+                       on_yes=agreed, danger=False, high=270)
+        self.change_how("net", key)
+
     def change_how(self, name, value):
         if self.how[name] != value:
             self.how[name] = value
@@ -228,7 +249,7 @@ class ScoreView(QWidget):
                 store.save_settings(settings)
                 self.made.pop(4, None)
             else:
-                self.made.pop(5, None)
+                self.made.pop(4 if name == "live" else 5, None)
             self.choose(self.level)
 
     def choose(self, level):
@@ -236,7 +257,7 @@ class ScoreView(QWidget):
         self.level = level
         self.repeat.setVisible(level == 5)
         self.pedal.setVisible(level == 5)
-        for item in (self.net, self.full, self.hint):
+        for item in (self.net, self.full, self.live, self.hint):
             item.setVisible(level == 4)
         self.hint.setText(transcribe.NETS[self.how["net"]][1])
         self.arrange_rows()
@@ -266,9 +287,13 @@ class ScoreView(QWidget):
                     stop = lambda: token != self.token
                     if how["net"] == "piano":
                         result[heard] = transcribe.hear_piano(page.audio, say, stop)
+                    elif how["net"] == "song":
+                        result[heard] = transcribe.hear_song(page.audio, say, stop)
                     else:
                         result[heard] = transcribe.hear(
                             page.audio, backing.cache(model.session(page.home, page.path)), say, stop)
+                if level == 4:
+                    self.tuned = rechord.apply(result, result[heard], transcribe.TRUST[how["net"]])
                 made = build(result, level, options, target,
                              lambda share, line: self.stepped.emit(share, line),
                              lambda: token != self.token, how)
@@ -385,7 +410,9 @@ class ScoreView(QWidget):
         if self.level == 4:
             self.net.move(0, top)
             self.full.move(self.net.width() + 12, top)
-            left = self.net.width() + self.full.width() + 26
+            self.live.move(self.net.width() + self.full.width() + 24, top)
+            left = self.live.x() + self.live.width() + 14
+            self.hint.setVisible(self.width() - left >= 170)     # тесно — пояснение не втискиваем
             self.hint.setGeometry(left, top, max(0, self.width() - left), 36)
             top += 48
         self.scroll.setGeometry(0, top, self.width(), self.height() - top)

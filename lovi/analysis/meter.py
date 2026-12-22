@@ -9,7 +9,8 @@ STEP = .03                                   # шаг сетки темпов, �
 SKIPS = np.array([1, 2, 3, 4, 6, 8])         # сколько долей может оказаться в одном промежутке
 SKIP_PRICE = np.array([0, 1.0, 1.7, 2.2, 3.2, 4.0])
 LEAP = 9.0                                   # дороже этого внезапный скачок темпа не бывает
-SIZES = (2, 3, 4)
+SIZES = (2, 3, 4, 5, 6, 7)
+RARE = {5: .3, 6: .25, 7: .3}                 # доплата за такт редкого размера: сперва пусть докажет
 MISSED, FALSE = 1.0, 1.0                     # начало такта не услышано / услышано не там
 TORN, RESIZE = 2.6, 4.0                      # оборвать такт / сменить размер
 
@@ -82,7 +83,7 @@ def barlines(count, strong):
         if place + 1 < size:
             price[index[size, place + 1], n] = 0
         for other in SIZES:                                       # новый такт
-            cost = (0 if place + 1 == size else TORN) + (0 if other == size else RESIZE)
+            cost = (0 if place + 1 == size else TORN) + (0 if other == size else RESIZE) + RARE.get(other, 0)
             price[index[other, 0], n] = min(price[index[other, 0], n], cost)
     first = np.array([place == 0 for _, place in states])
     total, back = np.where(first, MISSED * (not heard[0]), FALSE * heard[0]).astype(float), []
@@ -111,7 +112,7 @@ def grid(beats, downs):
         return None
     raw, votes = np.unique(np.diff(strong), return_counts=True)
     if not any(int(raw[votes.argmax()]) % size == 0 for size in SIZES):
-        return None          # пять, семь и прочее: такой счёт мы не ведём
+        return None          # одиннадцать и прочее: такой счёт мы не ведём
     starts = barlines(len(times), strong)
     if len(starts) < 2:
         return None

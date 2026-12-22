@@ -4,7 +4,7 @@
 выбирается своя сетка, руки делятся по высоте с памятью о том, где они были. В каждой руке
 до двух голосов: выдержанные ноты звучат под мелодией столько, сколько их держали."""
 from . import arrange as base
-from . import spelling
+from . import spelling, tempo
 
 TICKS = 12
 GRIDS = ((1, .0), (2, .5), (4, 1.6), (3, 1.9))   # (частей в ударе, цена сложности)
@@ -61,7 +61,10 @@ def lag(places):
     return near[len(near) // 2] if len(near) >= 12 else 0.0
 
 
-def grids(places, count, sigma=.05):
+EIGHTHS = ((1, .0), (3, .4), (6, 1.4))              # то же, когда удар — четверть с точкой
+
+
+def grids(places, count, sigma=.05, table=GRIDS):
     """Сетка каждого удара: на сколько частей он поделён (1, 2, 4 или 3).
 
     Решается для всей песни сразу: простое деление дешевле мелкого, а триоли среди ровных
@@ -73,7 +76,7 @@ def grids(places, count, sigma=.05):
             inside[beat].append(x - beat)
     if not count:
         return []
-    kinds = [parts for parts, _ in GRIDS]
+    kinds, prices = [parts for parts, _ in table], dict(table)
 
     def cost(found, parts, price):
         if not found:
@@ -85,15 +88,16 @@ def grids(places, count, sigma=.05):
                                          for x, s in zip(found, spots))
 
     # память о последнем непустом делении: четверть между триолями их не прерывает
-    states = [(parts, feel) for parts in kinds for feel in (2, 3) if parts in (1, feel) or (parts == 4 and feel == 2)]
-    total, back = [cost(inside[0], p, dict(GRIDS)[p]) for p, _ in states], []
+    states = [(parts, feel) for parts in kinds for feel in (2, 3) if parts == 1 or parts % feel == 0 and parts != 6
+              or parts == 6 and feel == 3]
+    total, back = [cost(inside[0], p, prices[p]) for p, _ in states], []
     for found in inside[1:]:
         row, best = [], []
         for parts, feel in states:
             ways = [total[k] + (1.2 if states[k][1] != feel else 0.0) for k in range(len(states))]
             k = min(range(len(ways)), key=ways.__getitem__)
             best.append(k)
-            row.append(ways[k] + cost(found, parts, dict(GRIDS)[parts]))
+            row.append(ways[k] + cost(found, parts, prices[parts]))
         total = row
         back.append(best)
     at = min(range(len(states)), key=total.__getitem__)
@@ -111,11 +115,13 @@ def snap(x, cuts):
     return beat * TICKS + round((x - beat) * parts) * (TICKS // parts)
 
 
-def release(x, cuts):
+def release(x, cuts, compound=False):
     """Где нота кончилась, в тиках. На ударе без деления различаем и половину: иначе восьмая
     с паузой превращается в четверть. Чуть недодержанная нота считается целой."""
     beat = min(int(x), len(cuts) - 1)
     part = x - beat
+    if compound and cuts[beat] == 1 and part < 1:
+        return beat * TICKS + (0 if part < .15 else 4 if part < .5 else 8 if part < .82 else TICKS)
     if cuts[beat] == 1 and part < 1:
         return beat * TICKS + (0 if part < .15 else TICKS // 2 if part < .62 else TICKS)
     return snap(x, cuts)
@@ -165,7 +171,7 @@ MIXED = .6             # цена удара разницы в длине у н�
 JOINED = .66            # нота прозвучала такую часть времени до следующей — пишем слитно, без паузы
 
 
-def voices(columns, hand, cuts):
+def voices(columns, hand, cuts, compound=False):
     """Два голоса одной руки: [[(начало, конец, [midi], сила)], [...]].
 
     Верхний голос первый. Выдержанный аккорд под мелодией уходит во второй голос, а не
@@ -177,8 +183,8 @@ def voices(columns, hand, cuts):
         part = reachable(left if hand == 0 else right, hand == 1)
         if part:
             beat = min(tick // TICKS, len(cuts) - 1)
-            least = tick + TICKS // max(2, cuts[beat])
-            steps.append((tick, [(n["midi"], min(finish, max(release(n["off"], cuts), least)), n["power"],
+            least = tick + TICKS // max(3 if compound else 2, cuts[beat])
+            steps.append((tick, [(n["midi"], min(finish, max(release(n["off"], cuts, compound), least)), n["power"],
                                   n["off"] * TICKS) for n in part]))
 
     def middle(ends):
@@ -257,6 +263,21 @@ def legato(line, cuts, finish):
     return out
 
 
+def eighths(start, length, total):
+    """То же для 6/8, 9/8, 12/8: удар — четверть с точкой, триолей нет."""
+    out, at, end = [], start, start + length
+    while at < end:
+        left = end - at
+        if at % TICKS == 0 and left >= TICKS:
+            size = 48 if at == 0 and left >= 48 == total else 24 if left >= 24 and at % 24 == 0 else TICKS
+        else:
+            left = min(left, TICKS - at % TICKS)
+            size = next(s for s in (8, 6, 4, 2) if s <= left and (s not in (8, 6) or at % 4 == 0))
+        out.append((at, size, False))
+        at += size
+    return out
+
+
 def pieces(start, length, total, cuts):
     """Длительность → записываемые части внутри такта: [(начало, длина, триоль)].
 
@@ -283,7 +304,7 @@ def pieces(start, length, total, cuts):
     return out
 
 
-def put(measures, bars, cuts, hand, found, spell, second=False):
+def put(measures, bars, cuts, hand, found, spell, second=False, compound=False):
     """second — второй голос: в тактах, где его нет, не пишется, паузы в нём не печатаются."""
     first = 0
     for measure, bar in zip(measures, bars):
@@ -295,7 +316,7 @@ def put(measures, bars, cuts, hand, found, spell, second=False):
         notes, at = getattr(measure, hand), 0
 
         def add(start, length, pitches, tie_in=False, tie_out=False, velocity=.7):
-            parts = pieces(start, length, total, local)
+            parts = eighths(start, length, total) if compound else pieces(start, length, total, local)
             for n, (spot, size, triplet) in enumerate(parts):
                 notes.append(base.Note(
                     spot, size, list(pitches), velocity=velocity, triplet=triplet, hidden=second and not pitches,
@@ -318,7 +339,8 @@ def put(measures, bars, cuts, hand, found, spell, second=False):
 
 
 def write(measures, bars, heard, beats):
-    """Заполняет такты всеми услышанными нотами. Позиции аккордов переводятся в те же тики."""
+    """Заполняет такты всеми услышанными нотами. Позиции аккордов переводятся в те же тики.
+    Возвращает «compound», «swing» или "": каким оказался счёт внутри доли."""
     ruler = Ruler(bars, beats)
     count = len(ruler.marks) - 1
     raw = [(ruler.at(a), ruler.at(b), midi, power)
@@ -327,7 +349,22 @@ def write(measures, bars, heard, beats):
     late = lag([x for x, *_ in raw])
     raw = [(max(0.0, x - late), max(0.0, y - late), midi, power) for x, y, midi, power in raw]
     beat = (ruler.marks[-1] - ruler.marks[0]) / max(count, 1)
-    cuts = grids([x for x, *_ in raw], count, min(.075, max(.035, .022 / max(beat, .1))))
+    sigma = min(.075, max(.035, .022 / max(beat, .1)))
+    cuts = grids([x for x, *_ in raw], count, sigma)
+    inside = [[] for _ in range(count)]
+    for x, *_ in raw:
+        if int(x) < count:
+            inside[int(x)].append(x - int(x))
+    mood = tempo.feel(cuts, inside)
+    if mood == "swing":                    # «длинная-короткая» → две ровные восьмые
+        def even(x):
+            part = x - int(x)
+            return int(x) + (part * .75 if part < 2 / 3 else .5 + (part - 2 / 3) * 1.5)
+        raw = [(even(x), even(y), midi, power) for x, y, midi, power in raw]
+        cuts = grids([x for x, *_ in raw], count, sigma)
+    compound = mood == "compound"
+    if compound:
+        cuts = grids([x for x, *_ in raw], count, sigma, EIGHTHS)
     columns = {}
     for a, b, midi, power in raw:
         tick = snap(a, cuts)
@@ -354,6 +391,7 @@ def write(measures, bars, heard, beats):
         measure.pedal = sorted(marks)
         first += bar.beats
     for hand, name in ((1, "right"), (0, "left")):
-        upper, lower = voices(divided, hand, cuts)
-        put(measures, bars, cuts, name, upper, spell)
-        put(measures, bars, cuts, name + "2", lower, spell, second=True)
+        upper, lower = voices(divided, hand, cuts, compound)
+        put(measures, bars, cuts, name, upper, spell, compound=compound)
+        put(measures, bars, cuts, name + "2", lower, spell, second=True, compound=compound)
+    return mood
