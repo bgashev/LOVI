@@ -21,17 +21,13 @@ CONTEXT = 8192        # память модели, если не знаем ра
 ANSWER = 3072         # столько токенов держим свободными под ответ
 IMAGE = 700           # картинка в запросе стоит примерно столько токенов
 OVERFLOW = "текст не помещается в память модели: укороти или начни новый разговор"
-# Движок опрашивает видеокарту через Vulkan даже с «-ngl 0», а туда встраиваются чужие оверлеи
-# (запись экрана, магазины игр). Сбой там роняет его молча, до чтения модели, поэтому запасные
-# запуски идут от обычного к самому осторожному. Оверлеи движку без окна не нужны никогда.
+# Движок опрашивает видеокарту через Vulkan даже с «-ngl 0», и сбой драйвера роняет его молча, до
+# чтения модели (NVIDIA 621.40, nvoglv64.dll, 0xC0000005). Настройки Vulkan тут не помогают:
+# спасает только запуск, где видеокарты для движка нет совсем. Чужие оверлеи ему не нужны никогда.
 QUIET = {"VK_LOADER_LAYERS_DISABLE": "~implicit~"}
-CAREFUL = {**QUIET, "GGML_VK_DISABLE_COOPMAT": "1", "GGML_VK_DISABLE_COOPMAT2": "1",
-           "GGML_VK_DISABLE_BFLOAT16": "1", "GGML_VK_DISABLE_INTEGER_DOT_PRODUCT": "1"}
-PLAIN = {**QUIET, "VK_LOADER_DRIVERS_DISABLE": "*"}      # видеокарты как будто нет
-WAYS = {"card": ([], QUIET), "careful": ([], CAREFUL),
-        "first": ([], {**CAREFUL, "GGML_VK_VISIBLE_DEVICES": "0"}),     # встроенная и отдельная карты
-        "second": ([], {**CAREFUL, "GGML_VK_VISIBLE_DEVICES": "1"}),    # не всегда ладят
-        "processor": (["--device", "none", "-ngl", "0", "-fit", "off"], PLAIN)}
+WAYS = {"card": ([], QUIET),
+        "processor": (["--device", "none", "-ngl", "0", "-fit", "off"],
+                      {**QUIET, "VK_LOADER_DRIVERS_DISABLE": "*"})}
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # мимо прокси
 
 
@@ -214,21 +210,35 @@ def _way_file():
     return data_dir() / "llm-way.json"
 
 
-def known_way():
-    """Каким запуском движок встал раньше. После обновления LOVI пробуем с начала."""
+def machine():
+    """Версия LOVI и видеодрайвера: сменилось хоть что-то — видеокарту пробуем снова."""
     from .. import __version__
+    drivers = []
+    if os.name == "nt":
+        import winreg
+        root = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        for n in range(8):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{root}\\{n:04d}") as key:
+                    drivers.append(str(winreg.QueryValueEx(key, "DriverVersion")[0]))
+            except OSError:
+                continue
+    return " ".join([__version__, *drivers])
+
+
+def known_way():
+    """Каким запуском движок встал раньше на этом же драйвере."""
     try:
         kept = json.loads(_way_file().read_text(encoding="utf-8"))
-        return kept["way"] if kept["version"] == __version__ else None
+        return kept["way"] if kept["machine"] == machine() else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def remember_way(way):
-    from .. import __version__
     try:
         if way:
-            _way_file().write_text(json.dumps({"way": way, "version": __version__}), encoding="utf-8")
+            _way_file().write_text(json.dumps({"way": way, "machine": machine()}), encoding="utf-8")
     except OSError:
         pass
 
@@ -289,7 +299,7 @@ class Server:
                 clear_stray()
             eyes = ["--mmproj", mmproj] if mmproj and os.path.isfile(mmproj) else []
             reason, code, first = "", None, True
-            ways = list(WAYS) if os.name == "nt" else ["card", "processor"]
+            ways = list(WAYS)
             known = self.way or known_way()
             if known in ways:       # прошлый раз встал так: с падений не начинаем
                 ways = ways[ways.index(known):]
@@ -310,8 +320,6 @@ class Server:
                 self.keep_log(way, first)
                 first, reason = False, said or reason
                 self.stop()
-                if said:        # движок назвал причину (обычно память): другой драйвер не поможет
-                    ways = [w for w in ways if w == "processor"]
             raise Failed(failure(reason, code))
 
     def uses(self, folder):

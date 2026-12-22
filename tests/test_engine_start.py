@@ -72,11 +72,12 @@ class Start(unittest.TestCase):
         with open(os.path.join(self.folder.name, "llm-server.log"), encoding="utf-8") as file:
             self.assertIn("=== card, код 0xFFFFFFF5", file.read())
 
-    def test_every_windows_way_is_tried(self):
-        self.assertEqual(list(engine.WAYS)[0], "card")
-        self.assertEqual(list(engine.WAYS)[-1], "processor")
-        for _, env in engine.WAYS.values():
-            self.assertEqual(env["VK_LOADER_LAYERS_DISABLE"], "~implicit~")
+    def test_new_driver_gets_the_card_back(self):
+        self.run_in("driver")[0].stop()
+        with mock.patch.object(engine, "machine", lambda: "другой драйвер"):
+            self.run_in("fine")[0].stop()
+        self.assertEqual(len(self.lines), 1)
+        self.assertNotIn("--device", self.lines[0])
 
     def test_silent_crash_does_not_blame_the_model(self):
         _, error = self.run_in("dead")
