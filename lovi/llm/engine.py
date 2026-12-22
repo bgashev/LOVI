@@ -250,6 +250,8 @@ class Server:
         self.port = 0
         self.key = ""
         self.eyes = ""
+        self.slow = False       # считает процессор: длинные указания он читает минутами
+        self.reading = None     # reading(доля) — сколько вопроса уже прочитано
         self.way = None         # каким запуском движок встал в этот раз
         self.code = None        # с каким кодом он закончил неудачный
         self.bad_eyes = set()   # «глаз», с которым модель не встала: больше не пробуем
@@ -315,6 +317,7 @@ class Server:
                     if way != known:
                         remember_way(way if not reason else "")
                     self.way = way if not reason else None
+                    self.slow = way == "processor"
                     return
                 said, code = self.tail(), self.code
                 self.keep_log(way, first)
@@ -524,7 +527,7 @@ class Server:
     def _chat(self, messages, think, on_piece, cancelled, temperature, tools):
         self.calls, wanted = [], {}
         body = {"messages": messages, "stream": True, "temperature": temperature,
-                "max_tokens": 4096, "chat_template_kwargs": {"enable_thinking": bool(think)}}
+                "max_tokens": 4096, "return_progress": True, "chat_template_kwargs": {"enable_thinking": bool(think)}}
         if tools:
             body["tools"] = tools
         text, count, began = [], 0, None
@@ -555,6 +558,10 @@ class Server:
                 packet = json.loads(data)
                 if packet.get("error"):
                     raise_problem(400, json.dumps(packet))
+                read = packet.get("prompt_progress")
+                if read and self.reading and read.get("total"):
+                    old = read.get("cache") or 0        # уже прочитанное в прошлый раз не считаем
+                    self.reading(((read.get("processed") or 0) - old) / max(1, read["total"] - old))
                 choices = packet.get("choices") or []
                 delta = choices[0].get("delta", {}) if choices else {}
                 for call in delta.get("tool_calls") or []:  # приходит по кусочкам

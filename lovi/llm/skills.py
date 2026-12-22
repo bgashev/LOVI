@@ -38,6 +38,13 @@ LOVI AI — этот чат: одна локальная модель, счит�
 2. Не выдумывай функций и не говори, что сделал, если инструмент не вызывал.
 3. Не хватает файла или настройки — спроси."""
 
+BRIEF = """ИНСТРУМЕНТЫ LOVI STUDIO: Загрузчик (видео, звук, фото по ссылке), Конвертер, Компрессор, Архив, Торрент, LOVI Drop (передать файл на другое устройство); Быстрая обрезка, Запись экрана, Плеер; Audio Editor, Обрезать звук, Удалить голос, Анализ звука (аккорды, темп, ноты в PDF), Расшифровка, Диктовка, Метроном, Тюнер; LOVI Photo (правка, увеличение, убрать фон или предмет), Растр в вектор, QR-код, LOVI CDR; LOVI PDF; TouchPad, Камера из телефона; LOVI Память (что занимает диск), LOVI Timer (выключить компьютер), Текст с экрана.
+Картинки, видео и музыку по описанию программа не создаёт. Спрашивают, чем сделать: назови инструмент и объясни в двух-трёх шагах."""
+
+# вопрос про саму программу или про то, чем и как что-то сделать: тут нужен каталог
+ASKS_LOVI = re.compile(r"lovi|лови\b|программ|инструмент|функци|умеешь|можешь|\bчем\b|\bкак\b|\bгде\b|настро|"
+                       r"видео|звук|аудио|фото|картин|pdf|файл|нот[ыау]\b|музык|песн", re.I)
+
 IN_CHAT = ("Прямо из чата ты можешь вызывать инструменты. Когда человек просит что-то сделать "
            "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать.")
 
@@ -1240,6 +1247,25 @@ def _brief(result):
             return name
         return f"{name} · " + f"{size:.1f}".replace(".", ",") + " МБ" if size >= .1 else name
     return f"{len(files)} файлов" if len(files) > 4 else f"{len(files)} файла"
+
+
+def near(question, files=(), most=10):
+    """Описания только тех действий, что похожи на просьбу и подходят к файлам: для процессора,
+    который полный список читает минутами. Ничего похожего — отдаём все."""
+    def stems(text):
+        return {w[:4] for w in re.findall(r"[a-zа-яё]{3,}", text.lower())}
+
+    asked, found = stems(question), []
+    sure = {key for key, pattern, _ in RULES if re.search(pattern, question.lower())}
+    for n, skill in enumerate(SKILLS.values()):
+        if files and skill.need_files and not any(skill.fits(p) for p in files):
+            continue
+        score = 3 * len(asked & stems(skill.title)) + len(asked & stems(skill.say))
+        if skill.key in sure or (skill.key == "download" and URL.search(question)):
+            score += 9
+        if score:
+            found.append((-score, n, skill))
+    return [skill.schema() for _, _, skill in sorted(found, key=lambda f: f[:2])[:most]] or schemas()
 
 
 def schemas():

@@ -2588,13 +2588,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         guide = memos.context(question)
         if guide:
             system += "\n\n" + guide
-        system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "")
-        if document:
-            system += docs.instruction(document[0])
-        else:
-            system += "\n\n" + TABLES
+        extra = "\n\n".join(filter(None, (memo, guide)))
+        ending = docs.instruction(document[0]) if document else "\n\n" + TABLES
+        system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "") + ending
+        # процессору полные указания — минуты чтения: даём выжимку, каталог только к вопросу о LOVI
+        brief = "\n\n".join(filter(None, (
+            persona.BRIEF, skills.BRIEF if tools or skills.ASKS_LOVI.search(question) else "",
+            extra, skills.IN_CHAT if tools else ""))) + (ending if document else "")
         self.document = (document[0], question) if document else None
-        chat = self.chat
+        chat, given_files = self.chat, list(message["paths"])
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
@@ -2621,10 +2623,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     raise Cancelled()
             progress(1.0, "Читаю вопрос")
             note = recap.note(chat)
-            history = [{"role": "system", "content": system + ("\n\n" + note if note else "")}] \
+            given = brief if server.slow else system
+            server.reading = lambda share: progress(1.0, f"Читаю вопрос · {share * 100:.0f}%")
+            history = [{"role": "system", "content": given + ("\n\n" + note if note else "")}] \
                 + spoken(chat["messages"][recap.start(chat):])
             if tools:
-                result = server.chat(history, think, emit, cancelled, tools=tools)
+                result = server.chat(history, think, emit, cancelled,
+                                     tools=skills.near(question, given_files) if server.slow else tools)
             else:
                 result = server.chat(history, think, emit, cancelled)
             if cancelled():

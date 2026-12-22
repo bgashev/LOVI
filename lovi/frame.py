@@ -1,7 +1,7 @@
 """Бесшовная рамка: окно без полосы заголовка."""
 import sys
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -219,6 +219,46 @@ class Drops(QWidget):
         self._to(0.0)
 
 
+def button_down():
+    """Держит ли человек левую кнопку: пока Windows тянет окно, Qt про мышь не знает."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    user = ctypes.windll.user32
+    key = 0x02 if user.GetSystemMetrics(23) else 0x01      # кнопки мыши могут быть поменяны местами
+    return bool(user.GetAsyncKeyState(key) & 0x8000)
+
+
+class Steady(QObject):
+    """Пока окно тянут за край, каждый кадр рисует его целиком.
+
+    Windows меняет размер прозрачного окна раньше, чем о нём узнаёт Qt. Если в этот миг анимация
+    обновит только свой кусок, всё остальное на кадр становится прозрачным: окно мелькает."""
+
+    def __init__(self, window, held=button_down):
+        super().__init__(window)
+        self.window, self.held = window, held
+        self.watch = QTimer(self)
+        self.watch.setInterval(80)
+        self.watch.timeout.connect(self.check)
+
+    def begin(self):
+        if not self.watch.isActive():
+            self.window.installEventFilter(self)
+            self.watch.start()
+
+    def check(self):
+        if not self.held():
+            self.watch.stop()
+            self.window.removeEventFilter(self)
+            self.window.update()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.UpdateRequest:
+            self.window.update()
+        return False
+
+
 class Grip(QWidget):
     """Невидимая кромка, за которую меняют размер окна."""
 
@@ -231,6 +271,11 @@ class Grip(QWidget):
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
         if event.button() == Qt.LeftButton and handle:
+            if sys.platform == "win32":
+                window = self.window()
+                if getattr(window, "steady", None) is None:
+                    window.steady = Steady(window)
+                window.steady.begin()
             if not handle.startSystemResize(self.edges):  # macOS так не умеет: тянем сами
                 self.held = (event.globalPosition().toPoint(), self.window().geometry())
 
