@@ -1,14 +1,14 @@
 """«Фрагмент»: скачать не весь ролик, а кусок между двумя отметками.
 
-Включается ножницами в капсуле действий: времена «с» и «по» и дорожка с ручками.
-Времена можно вписать руками (130, 2:10, 1:02:03) или подвинуть ручки."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+Включается ножницами в капсуле действий: времена «с» и «по» и ползунок «Стекло».
+Времена можно вписать руками (130, 2:10, 1:02:03) или потянуть края линзы, за середину она едет целиком."""
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from .converter import Range
 from .playlist import clock
-from .widgets import T, Segmented
+from .widgets import Segmented
 
 LEAST = 1        # секунда: короче вырезать нечего
 START = 60       # сколько отмерено, пока ничего не двигали
@@ -26,13 +26,13 @@ def read_time(text):
 
 
 class Track(Range):
-    """Те же две ручки, что у GIF в конвертере, но во всю ширину и по целым секундам."""
+    """Тот же ползунок «Стекло», что у GIF в конвертере, но во всю ширину и по целым секундам."""
     moved = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAccessibleName("Границы фрагмента")
-        self.setFixedHeight(22)
+        self.setFixedHeight(34)
 
     def track(self):
         return max(self.width(), 60)
@@ -53,17 +53,18 @@ class Track(Range):
         end = "a" if event.modifiers() & Qt.ShiftModifier else "b"
         self.move_end(end, getattr(self, end) + step)
 
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        if self.grab_end == "all":      # кусок едет целиком: тоже по целым секундам
+            long = round(self.b - self.a)
+            self.a = float(min(round(self.a), int(self.length) - long))
+            self.b = self.a + long
+            self.moved.emit()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        middle = self.height() / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(QRectF(0, middle - 3, self.width(), 6), 3, 3)
-        p.setBrush(QColor(T["ac"]))
-        p.drawRect(QRectF(self.x(self.a), middle - 3, self.x(self.b) - self.x(self.a), 6))
-        for value in (self.a, self.b):
-            p.drawEllipse(QPointF(self.x(value), middle), 9, 9)
+        self.paint_glass(p)
 
 
 class Trim(QWidget):

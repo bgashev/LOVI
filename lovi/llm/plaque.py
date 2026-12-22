@@ -12,7 +12,8 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import voiceparts
 from ..widgets import T
-from . import chips, dots, lens, miniplayer, resultparts
+from . import chips, dots, lens, miniplayer, resultparts, trust
+from .deed import Deed
 from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
@@ -25,7 +26,7 @@ DONE = {
     "pdf_join": "PDF склеен", "pdf_split": "Листы достал", "pdf_pages": "Листы готовы",
     "pdf_rotate": "Листы повёрнуты", "pdf_stamp": "Надпись поставлена", "pdf_password": "Готово с паролем",
     "pdf_ocr": "Скан распознан", "read_aloud": "Озвучено", "analyze_audio": "Звук разобран",
-    "piano_notes": "Ноты готовы", "make_qr": "QR-код готов", "draw": "Нарисовано",
+    "piano_notes": "Ноты готовы", "voice_style": "Голос обработан", "pdf_marks": "Листы оформлены", "make_qr": "QR-код готов", "draw": "Нарисовано",
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
@@ -93,6 +94,8 @@ class Files:
             self.rows.addWidget(self.row(path))
             if path in self.players and state == "done":
                 self.rows.addWidget(self.players[path])
+        if made.get("trust") and state == "done":     # «Примерно» и «Придумано»; точное не помечаем
+            self.rows.addWidget(trust.Badge(*made["trust"]))
         pair = made.get("compare")
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",
@@ -306,6 +309,8 @@ class Plaque(Files, kit.Card):
         meter = QVBoxLayout(self.line)
         meter.setContentsMargins(0, 2, 0, 0)
         meter.setSpacing(8)
+        self.deed = Deed()      # ход работы на самом файле; нечего показать — обычная полоса
+        meter.addWidget(self.deed)
         self.bar = Bar()
         meter.addWidget(self.bar)
         self.facts = Facts()
@@ -317,6 +322,8 @@ class Plaque(Files, kit.Card):
         self.clock.setInterval(1000)
         self.clock.timeout.connect(self.count)
         self.files_setup(self.body, compare, listen, disk_open, in_player)
+        self.bar.setVisible(not (made.get("state", "run") == "run" and self.deed.begin(made.get("key", ""), made.get("src", ""))))
+        self.deed.setVisible(not self.bar.isVisibleTo(self.line))
         self.show_made(made)
 
     def look(self, made):
@@ -333,6 +340,7 @@ class Plaque(Files, kit.Card):
         self.share = max(0.0, min(1.0, share))
         self.caption = caption.rstrip(" ·")
         self.bar.set(self.share)
+        self.deed.set(self.share)
         self.scan.set(self.share)
         self.count()
 

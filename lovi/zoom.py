@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QWidget
 
 from .widgets import animate
 
+_leaving = set()     # отыгравшие снимки: удалять их прямо из сигнала собственной анимации нельзя
+
 
 class Zoom(QWidget):
     def __init__(self, window, done):
@@ -86,5 +88,11 @@ class Zoom(QWidget):
         self.over = True
         self.window_.setWindowOpacity(1.0)
         self.window_.update()
-        QTimer.singleShot(50, self, self.close)  # даём окну нарисоваться под снимком
+        _leaving.add(self)
+        QTimer.singleShot(50, self, self.retire)  # даём окну нарисоваться под снимком
         self.done()
+
+    def retire(self):
+        self.close()
+        self.old = self.new = None
+        QTimer.singleShot(0, lambda: _leaving.discard(self))

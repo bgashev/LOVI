@@ -25,15 +25,19 @@ def enabled() -> bool:
     return (os.name == "nt" or MAC) and bool(getattr(sys, "frozen", False))
 
 
-def _open(url):
+def certificates():
     context = ssl.create_default_context()  # сертификаты Windows
     try:
         import certifi
         context.load_verify_locations(certifi.where())  # и запасной набор
     except Exception:
         pass
+    return context
+
+
+def _open(url):
     request = urllib.request.Request(url, headers={"User-Agent": "LOVI"})
-    return urllib.request.urlopen(request, timeout=30, context=context)
+    return urllib.request.urlopen(request, timeout=30, context=certificates())
 
 
 def number(version: str) -> tuple:

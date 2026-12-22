@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
-               trayicon, tips, viewers)
+               trayicon, tips, upkeep, viewers)
 from . import caught
 from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
@@ -33,6 +33,7 @@ from .freshcard import VersionCard
 from . import healer as healing
 from . import clip, compress, shellmenu, smart, subs
 from .sheet import Sheet
+from .showcase import GlassSegmented
 from .trim import Trim
 from .smart import SmartField, bolt, halt
 from .nod import ArrowButton
@@ -1537,6 +1538,7 @@ class Window(QWidget):
         self.pictures, self.tiles, self.choices, self.picked = [], {}, {}, {}
         self.mode_row, self.action = None, None
         self.gauge = self.weight = self.rate = self.sheet_subs = self.trim = None
+        self.codec_row = None
         self.cue_cache, self.cue_jobs = {}, set()
         if video:
             pictures.append((poster, info.get("thumb")))
@@ -1611,12 +1613,28 @@ class Window(QWidget):
             self.weight.setFixedHeight(22)
             self.weight.setTextFormat(Qt.RichText)
             page.addWidget(self.weight)
+            page.addWidget(self.make_codec_row())
         self.add_actions(page, info["url"])
         self.add_receipt(page, 1)
         self.choose("video" if video else "photos")
         self.shape_panel()
         page.activate()
         self.present(panel, pictures)
+
+    def make_codec_row(self):
+        self.codec_row = QWidget()
+        inner = QVBoxLayout(self.codec_row)
+        inner.setContentsMargins(0, 2, 0, 0)
+        inner.setSpacing(5)
+        self.codec = GlassSegmented([("compat", "Совместимый"), ("best", "Лучшее качество")],
+                                    "best", 138, 34, track=True)
+        self.codec.changed.connect(self.codec_picked)
+        self.codec_note = label("", "muted")
+        self.codec_note.setAlignment(Qt.AlignCenter)
+        inner.addWidget(self.codec, 0, Qt.AlignHCenter)
+        inner.addWidget(self.codec_note)
+        self.codec_row.hide()
+        return self.codec_row
 
     def add_actions(self, box, url=None):
         """Строка ошибки и капсула действий: общие для всех окон действий."""
@@ -1796,7 +1814,7 @@ class Window(QWidget):
         self.size_label = self.trim = self.rate = None
         self.choices = {"video": [(k, n, "") for k, n in VIDEO],
                         "audio": [(k, n, "") for k, n in AUDIO]}
-        self.action, self.weight = None, None
+        self.action, self.weight, self.codec_row = None, None, None
         deck = self.poster = Deck()
         channel = info.get("channel")
         self.videos = self.video_list(info)
@@ -2249,8 +2267,53 @@ class Window(QWidget):
         height = self.info.get("top", 0) if res == "best" else int(res)
         top = self.info.get("h264_top", 0)
         mov = f"до {top}p" if top and height > top else "для Apple"
-        notes = {"mp4": "везде", "mkv": "всё внутри", "webm": "для веба", "mov": mov}
+        easy = self.codec_of(height) in ("", "H.264") or self.plain_top(res)
+        notes = {"mp4": "везде" if easy else "для новых", "mkv": "всё внутри", "webm": "для веба", "mov": mov}
         return [notes[k] for k in self.video_boxes()]
+
+    # --- кодек: совместимый или лучшее качество ---------------------------
+    def height_of(self, res):
+        return self.info.get("top", 0) if res == "best" else int(res)
+
+    def codec_of(self, height):
+        return (self.info.get("codecs") or {}).get(height, "")
+
+    def codec_choice(self, res):
+        """Высота, до которой у ролика есть H.264, если выбранная выше неё; иначе 0 — выбирать
+        не из чего."""
+        if self.videos or self.video_box() not in ("mp4", "mkv"):
+            return 0
+        plain = max((h for h, name in (self.info.get("codecs") or {}).items()
+                     if name == "H.264"), default=0)
+        height = self.height_of(res)
+        return plain if height > plain and self.codec_of(height) else 0
+
+    def plain_top(self, res):
+        """Высота, которую качаем вместо выбранной: включён «Совместимый»."""
+        return self.codec_choice(res) if self.settings.get("video_codec") == "compat" else 0
+
+    def codec_picked(self, key):
+        self.set_option("video_codec", key)
+        self.choose("video")
+
+    def show_codec(self):
+        """Переключатель виден, только когда H.264 и выбранная высота расходятся."""
+        res = self.choices["video"][self.picked["video"]][0] if self.action == "video" else ""
+        plain = self.codec_choice(res) if res else 0
+        self.codec_row.setVisible(bool(plain))
+        if not plain:
+            return
+        key = "compat" if self.plain_top(res) else "best"
+        if self.codec.key() != key:
+            self.codec.blockSignals(True)
+            self.codec.select(key)
+            self.codec.blockSignals(False)
+        height = self.height_of(res)
+        self.codec_note.setText(
+            f"H.264, {plain}p вместо {height}p: откроется почти на любом устройстве"
+            if self.plain_top(res) else
+            f"{height}p приходит в {self.codec_of(height)}: старые телевизоры, компьютеры "
+            "и монтажные программы могут не открыть")
 
     def rate_picked(self, index):
         if self.action == "video":
@@ -2311,7 +2374,9 @@ class Window(QWidget):
                 quality = self.audio_quality(quality)
                 name = audio_title(quality)
             if self.action == "video":
-                box = self.video_box()
+                box, plain = self.video_box(), self.plain_top(quality)
+                if plain:   # та же загрузка, что и у этой высоты: H.264 там в приоритете
+                    quality, name = str(plain), f"{plain}p"
                 quality = engine.join_video(quality, box)
                 if box != "mp4":
                     name += " · " + box.upper()
@@ -2382,7 +2447,11 @@ class Window(QWidget):
                 self.gauge.notes = [c[2] for c in self.choices[action]]
             self.gauge.update()
             if self.weight:
-                size = self.choices[action][index][2]
+                size, shown = self.choices[action][index][2], self.choices[action][index][1]
+                plain = self.plain_top(self.choices[action][index][0]) if action == "video" else 0
+                if plain:
+                    heavy = next((v for k, _, v in self.info["qualities"] if k == str(plain)), 0)
+                    size, shown = megabytes(heavy * share) if heavy else "", f"{plain}p"
                 if action == "audio":
                     quality = self.audio_quality(self.choices[action][index][0])
                     part = self.trim.share() if self.trim else 1.0
@@ -2399,7 +2468,7 @@ class Window(QWidget):
                 if cut:
                     tail = f"фрагмент {clock(cut[1] - cut[0])} · {tail}"
                 self.weight.setText(
-                    f"<b>{head} {self.choices[action][index][1]}</b>"
+                    f"<b>{head} {shown}</b>"
                     f"<span style='color:{T['mu']}'> · {tail}</span>")
         if action == "photos":
             self.all_btn.setText("Снять все" if all(p.isChecked() for p in self.pictures)
@@ -2412,6 +2481,8 @@ class Window(QWidget):
             same = self.running_list() or same
         self.current = same
         self.sync()
+        if self.codec_row:
+            self.show_codec()
         self.show_subs(action == "subs")
         if switched:
             self.appear()
@@ -4756,6 +4827,7 @@ def run():
         time.sleep(.2)
         lock = clip.claim()
     app.lock = lock
+    upkeep.start(app)
     window = Window()
     shadow.attach(window)   # лёгкая тень вокруг окна
     window.ensure_server()

@@ -235,6 +235,33 @@ class Screen(unittest.TestCase):
         self.assertFalse(view.card.can)
         self.shot("level2")
 
+    def test_layers_animation_while_listening(self):
+        """«По записи» слушает долго: на сцене «Расслоение», а когда ноты готовы, его нет."""
+        import threading
+        view, go = self.page.score, threading.Event()
+
+        def slow(audio, net, minus, progress, cancelled):
+            progress(.3, "Убираю вокал")
+            go.wait(20)
+            return {"voice": [], "back": [[0.0, 1.0, 60, .9]]}
+
+        view.choose(1)
+        spin(lambda: 1 in view.made)
+        view.result.pop("heard", None)
+        view.made.pop(4, None)
+        view.how["net"] = "fast"
+        with mock.patch("lovi.analysis.scoreview.listen", slow):
+            view.choose(4)
+            spin(lambda: view.layers.caption == "Убираю вокал")
+            self.assertFalse(view.layers.isHidden())
+            self.assertFalse(view.note.isVisible())
+            self.assertEqual(view.layers.geometry(), view.scroll.geometry())
+            view.layers.near = .3
+            view.layers.grab()
+            go.set()
+            spin(lambda: 4 in view.made)
+        self.assertTrue(view.layers.isHidden())
+
     def test_minus_switch_keeps_working(self):
         self.page.versions["clean"] = model.prepare(sonata())
         self.page.switch("clean")

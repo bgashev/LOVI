@@ -226,4 +226,4 @@ class Empty(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        paint_field(p, self, "cut:copy", "Брось сюда PDF")
+        paint_field(p, self, "cut:copy", "Брось сюда PDF", area=self.rect().adjusted(14, 2, -14, -14))

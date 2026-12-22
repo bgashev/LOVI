@@ -685,6 +685,14 @@ class Range(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        self.paint_glass(p)
+        p.setFont(font(12))
+        p.setPen(QColor(T["fg"]))
+        p.drawText(QRectF(self.track() + 10, 0, 108, self.height()), Qt.AlignRight | Qt.AlignVCenter,
+                   f"{clock(self.a)} – {clock(self.b)} · {self.b - self.a:.0f} с")
+
+    def paint_glass(self, p):
+        """Дорожка с засечками и линза над выбранным куском."""
         groove(p, QRectF(0, 0, self.track(), self.height()), 14)
         lens = self.window_rect()
         mark = QColor(T["mu"])
@@ -698,10 +706,6 @@ class Range(QWidget):
         p.setPen(QPen(QColor(T["ac"]), 2.4, Qt.SolidLine, Qt.RoundCap))
         for x in (lens.left() + 7, lens.right() - 7):
             p.drawLine(QPointF(x, lens.center().y() - 6), QPointF(x, lens.center().y() + 6))
-        p.setFont(font(12))
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(self.track() + 10, 0, 108, self.height()), Qt.AlignRight | Qt.AlignVCenter,
-                   f"{clock(self.a)} – {clock(self.b)} · {self.b - self.a:.0f} с")
 
 
 class Converter(QWidget):

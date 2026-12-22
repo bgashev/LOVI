@@ -22,9 +22,9 @@ URL = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+")
 ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в программе сейчас). Пометка «из чата» — ты вызываешь это сам инструментом, без пометки — человек делает руками в окне программы.
 СКАЧАТЬ И ФАЙЛЫ: Загрузчик (из чата download) — видео, звук, фото, субтитры по ссылке, плейлисты, кусок по времени (start, end). Конвертер (convert) — формат картинки, видео, звука, картинки в PDF, листы PDF в картинки JPG/PNG. Компрессор (compress) — уменьшить вес фото, видео, звука, PDF, можно до нужных МБ. LOVI Архив (pack, unpack) — ZIP, 7z, RAR и другие. LOVI Торрент — загрузки. LOVI Drop (to_phone) — файлы между компьютерами и телефоном. LOVI Память (disk_usage) — что занимает диск и одинаковые файлы (find=dupes), удаляет человек кнопкой в карточке.
 ВИДЕО: LOVI Cut (полный монтаж с дорожками) пока в разработке, открыть его нельзя. Из чата video_edit: склеить, повернуть, сделать 9:16 или квадрат, убрать звук; GIF и звук из видео — через convert. Быстрая обрезка (trim) — отрезать начало или конец без монтажа. Запись экрана (record_screen). LOVI Плеер — смотреть и слушать.
-ЗВУК И МУЗЫКА: LOVI Audio Editor (open_tool tool=audiolab) — студия: дорожки на таймлайне, клипы режутся и двигаются, плавные края, микшер (громкость, панорама, M/S), эффекты (эквалайзер, компрессор, гейт, лимитер, реверб, эхо, хорус, флэнжер, перегруз, лоу-фай, ширина стерео), обработка голоса (чистый голос, подкаст, радио, телефон, робот, тональность ±12, скорость без смены тона, шумодав, де-эссер), запись с микрофона поверх (при включённом метрономе сначала предсчёт 1-2-3-4), повтор области, экспорт MP3/WAV/FLAC и дорожек по отдельности. Ещё в студии: микшер-пульт с индикаторами уровня и громкостью LUFS, автоматические кроссфейды на стыках клипов, маркеры (Ctrl+M, ] и [ — переход), метроном «Тугой» по темпу проекта (только для прослушивания, в экспорт не попадает), эквалайзер с кривой и пресетами (Голос, Радио, Тёплый, Светлый), «Убрать шум» и «Убрать паузы» в меню клипа, стерео-волна двумя дорожками. Очистка голоса прямо из чата (clean_voice) — шумодав, вырезать паузы, громкость по стандарту LUFS, без открытия студии. Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне ещё счёт долей, повторы разделов, голос по разделам и метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI. Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Нотный редактор ещё не готов.
-ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый предмет и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2 и ×4 нейросетью). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
-PDF и документы: LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. Word и Excel — форматы, с которыми ты работаешь прямо в чате, отдельного редактора в программе нет: прочитать DOCX, XLSX, CSV и PPTX, пересказать, ответить по содержимому, создать DOCX или XLSX (с формулами) с нуля, поправить готовый файл (edit_document: слова в DOCX, ячейки, формулы, строки и столбцы в XLSX). Готовый файл человек открывает своей программой. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
+ЗВУК И МУЗЫКА: LOVI Audio Editor (open_tool tool=audiolab) — студия: дорожки на таймлайне, клипы режутся и двигаются, плавные края, микшер (громкость, панорама, M/S), эффекты (эквалайзер, компрессор, гейт, лимитер, реверб, эхо, хорус, флэнжер, перегруз, лоу-фай, ширина стерео), обработка голоса (чистый голос, подкаст, радио, телефон, робот, тональность ±12, скорость без смены тона, шумодав, де-эссер), запись с микрофона поверх (при включённом метрономе сначала предсчёт 1-2-3-4), повтор области, экспорт MP3/WAV/FLAC и дорожек по отдельности. Ещё в студии: микшер-пульт с индикаторами уровня и громкостью LUFS, автоматические кроссфейды на стыках клипов, маркеры (Ctrl+M, ] и [ — переход), метроном «Тугой» по темпу проекта (только для прослушивания, в экспорт не попадает), эквалайзер с кривой и пресетами (Голос, Радио, Тёплый, Светлый), «Убрать шум» и «Убрать паузы» в меню клипа, стерео-волна двумя дорожками. Очистка голоса прямо из чата (clean_voice) — шумодав, вырезать паузы, громкость по стандарту LUFS, без открытия студии. Готовая обработка голоса и тональность ±12 полутонов тоже из чата (voice_style). Обрезать звук (trim). Обработка звука (sound) — громкость, тишина по краям, плавные края, скорость, моно. Удалить голос (remove_voice) — минусовка и вокал. Анализ звука (analyze_audio) — темп, тональность, аккорды, MIDI; в окне три вида: Партитура (бегунок идёт по нотам), Клавиши, Разбор; там же «Убрать вокал» для точных аккордов, правка нот щелчком, живой темп, метроном следом за песней. Ноты для фортепиано (piano_notes) — PDF и MIDI, уровни от простого до «По записи». Метроном (metronome, metro_song). Тюнер (tuner). Диктовка везде (dictation) — голос в любое поле. Отдельного нотного редактора нет, ноты правятся в «Анализе звука».
+ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый предмет и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2, ×4, ×8): Фото, Сильно сжатое, Логотип и «Дорисовать» (redraw, HYPIR: самая резкая, но детали придумывает, только для себя, не для заказов). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
+PDF и документы: LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. Word и Excel — форматы, с которыми ты работаешь прямо в чате, отдельного редактора в программе нет: прочитать DOCX, XLSX, CSV и PPTX, пересказать, ответить по содержимому, создать DOCX или XLSX (с формулами) с нуля, поправить готовый файл (edit_document: слова в DOCX, ячейки, формулы, строки и столбцы в XLSX). Готовый файл человек открывает своей программой. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_marks (водяной знак, номера страниц), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
 ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ или таблицу (edit_document) — .docx, .xlsx, .txt, .md. Собрать документ (make_document) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
@@ -46,7 +46,8 @@ ASKS_LOVI = re.compile(r"lovi|лови\b|программ|инструмент|�
                        r"видео|звук|аудио|фото|картин|pdf|файл|нот[ыау]\b|музык|песн", re.I)
 
 IN_CHAT = ("Прямо из чата ты можешь вызывать инструменты. Когда человек просит что-то сделать "
-           "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать.")
+           "с файлом или ссылкой, вызови подходящий инструмент, а не объясняй, как это сделать. "
+           "Вызываешь инструмент — ничего при этом не пиши: результат человек увидит в карточке.")
 
 
 class Skill:
@@ -142,7 +143,8 @@ def upscale(files, args, say, cancelled, ctx):
     factor = min(upscaler.FACTORS, key=lambda f: abs(f - factor))
     key = args.get("model")
     if key not in upscaler.MODELS:
-        key = next((k for k in upscaler.MODELS if upscaler.ready(k)), upscaler.DEFAULT)
+        # «Дорисовать» придумывает детали и только для себя: сама собой не включается
+        key = next((k for k in upscaler.MODELS if k != "redraw" and upscaler.ready(k)), upscaler.DEFAULT)
 
     def one(path, part):
         upscaler.prepare(key, part, cancelled)
@@ -300,6 +302,41 @@ def clean_voice(files, args, say, cancelled, ctx):
     return _each(files, say, one)
 
 
+def _semitones(args):
+    return max(-12.0, min(12.0, float(args.get("semitones") or 0)))
+
+
+def voice_style(files, args, say, cancelled, ctx):
+    """Готовые обработки голоса из Audio Editor и сдвиг тональности без смены скорости."""
+    from ..audiolab import core
+    style, steps = args.get("style"), _semitones(args)
+    effects = [{"kind": kind, "params": {**core.default_params(kind), **params}, "on": True}
+               for kind, params in (core.PRESETS[style][1] if style in core.PRESETS else ())]
+    if steps:
+        effects.insert(0, {"kind": "pitch", "params": {"semitones": steps}, "on": True})
+    if not effects:
+        raise toolwork.Failed("какую обработку сделать?")
+    name = core.PRESETS[style][0].lower() if style in core.PRESETS else f"тон {steps:+g}"
+
+    def one(path, part):
+        part(.05, "Читаю звук")
+        audio = core.read(path)
+        if cancelled():
+            raise toolwork.Cancelled()
+        part(.3, "Обрабатываю")
+        audio = core.run_filter(audio, core.chain(effects))
+        if cancelled():
+            raise toolwork.Cancelled()
+        own = os.path.splitext(path)[1].lower().lstrip(".")
+        form = str(args.get("format") or (own if own in ("wav", "flac") else "mp3")).lower()
+        out = convert.free_path(ctx["folder"], f"{toolwork._stem(path)} — {name}", form if form in core.FORMATS else "mp3")
+        part(.85, "Сохраняю")
+        core.write(audio, out)
+        return out
+
+    return _each(files, say, one)
+
+
 def pdf_pages(files, args, say, cancelled, ctx):
     """Убрать листы или переставить их."""
     def one(path, part):
@@ -429,11 +466,15 @@ def _heard(ctx):
 
 
 def piano_notes(files, args, say, cancelled, ctx):
-    from ..analysis import scoreview
+    from .. import store
+    from ..analysis import scoreview, songnet
     from ..analysis.score import engrave, musicxml
     from . import notesjob
     level = int(float(args.get("level") or 4))
-    pick = {"task": "notes", "level": level if level in (1, 2, 3, 4) else 4, "net": "fast",
+    net = args.get("net") if args.get("net") in ("fast", "song", "piano") else "fast"
+    if net == "song" and not store.load_settings().get(songnet.AGREED):
+        raise toolwork.Failed("сначала прими условия MuScriptor: «Анализ звука» → «По записи» → «Как писать»")
+    pick = {"task": "notes", "level": level if level in (1, 2, 3, 4) else 4, "net": net,
             "full": True, "shift": 0, "piano": None}
 
     def one(path, part):
@@ -882,11 +923,11 @@ SKILLS = {skill.key: skill for skill in (
            "format": _text("формат", "mp3", "wav")}),
     Skill("remove_background", "Убираю фон", PHOTO, remove_background,
           "Удалить фон с картинки",
-          {"background": _text("чем заменить", "clear", "white", "black"),
+          {"background": _text("чем заменить: clear (прозрачный), white, black или цвет #rrggbb"),
            "edge": _number("край: от −4 (уже) до 4 (шире)"), "clean": {"type": "boolean"}}),
     Skill("upscale", "Увеличиваю", PHOTO, upscale, "Увеличить картинку нейросетью",
           {"factor": _number("2, 4 или 8"),
-           "model": _text("нейросеть", "natural", "web", "art")}),
+           "model": _text("нейросеть: redraw дорисовывает детали", "natural", "web", "art", "redraw")}),
     Skill("convert", "Конвертирую", PHOTO + VIDEO + AUDIO + PDF, convert_files,
           "Переделать файл в другой формат (MP3, WAV, MP4, GIF, JPG, PNG, WEBP, PDF…); "
           "листы PDF в картинки JPG или PNG",
@@ -911,6 +952,16 @@ SKILLS = {skill.key: skill for skill in (
            "pause": _number("паузы длиннее скольки секунд резать, по умолчанию 0.4"),
            "loudness": _number("целевая громкость в LUFS, например -14; не указывай, если не просили"),
            "format": _text("формат", "mp3", "wav", "flac", "m4a")}),
+    Skill("voice_style", "Меняю звучание", AUDIO + VIDEO, voice_style,
+          "Готовая обработка голоса (подкаст, радио, телефон, робот, зал, бурундук, глубокий) или сдвиг "
+          "тональности песни и голоса на полутоны без смены скорости",
+          {"style": _text("обработка", "clean", "podcast", "radio", "phone", "robot", "hall", "chip", "deep"),
+           "semitones": _number("тональность, полутоны от -12 до 12"),
+           "format": _text("формат", "mp3", "wav", "flac", "m4a")}),
+    Skill("pdf_marks", "Оформляю листы", PDF, actions.pdf_marks,
+          "Водяной знак или номера страниц на всех листах PDF",
+          {"watermark": _text("текст водяного знака"),
+           "numbers": {"type": "boolean", "description": "поставить номера страниц"}}),
     Skill("pdf_pages", "Меняю страницы", PDF, pdf_pages, "Удалить или переставить страницы PDF",
           {"delete": _text("какие убрать, например 2, 4-6"), "order": _text("новый порядок: 3,1,2"),
            "reverse": {"type": "boolean"}}),
@@ -936,7 +987,8 @@ SKILLS = {skill.key: skill for skill in (
           "Определить темп, тональность и аккорды, сделать MIDI"),
     Skill("piano_notes", "Пишу ноты", AUDIO + VIDEO, piano_notes,
           "Фортепианная партия песни: ноты в PDF и MIDI",
-          {"level": _number("1 простой, 2 средний, 3 концертный, 4 по записи")}),
+          {"level": _number("1 простой, 2 средний, 3 концертный, 4 по записи"),
+           "net": _text("для уровня 4: fast любая музыка, song точнее для песен, piano соло рояля", "fast", "song", "piano")}),
     Skill("make_qr", "Делаю QR-код", ANY, make_qr, "Сделать QR-код из текста или ссылки",
           {"text": _text("что зашить в код"),
            "dots": _text("форма точек", "square", "rounded", "dots", "lines"),
@@ -1391,7 +1443,10 @@ def _erase_args(text):
 
 def _upscale_args(text):
     factor = re.search(r"(?:[x×х]\s*([248])|\bв\s*([248])\s*раз|([248])\s*[x×х]\b)", text)
-    return {"factor": int(next(g for g in factor.groups() if g))} if factor else {}
+    args = {"factor": int(next(g for g in factor.groups() if g))} if factor else {}
+    if re.search(r"(дорису|восстанов|оживи|реставр|максимальн\w+ (детал|качеств|четк))", text):
+        args["model"] = "redraw"
+    return args
 
 
 def _link_args(rest):
@@ -1659,7 +1714,40 @@ def _disk_args(text):
     return {}
 
 
+STYLES = (("podcast", r"подкаст"), ("radio", r"\bради"), ("phone", r"телефон\w* (голос|разговор|звонк)|(как|будто) (по|из) телефон"),
+          ("robot", r"робот"), ("hall", r"(концертн\w+ зал|как в зале|\bэхо\b|реверб)"), ("chip", r"бурундук|писклив"),
+          ("deep", r"(глубок|низк|груб)\w* голос|голос\w* (глубже|ниже|грубее)"))
+
+
+def _style_args(text):
+    """«Сделай голос как по радио», «подними на 2 полутона». None — не про это."""
+    tone = re.search(r"(?:на\s*)?([+\-−]?)\s*(\d{1,2}(?:[.,]5)?)\s*(полутон|тон)", text)
+    args = {}
+    if tone:
+        steps = float(tone[2].replace(",", ".")) * (1 if tone[3] == "полутон" else 2)
+        down = tone[1] in ("-", "−") or re.search(r"(ниже|опусти|понизь|вниз)", text)
+        args["semitones"] = max(-12.0, min(12.0, -steps if down else steps))
+    if not tone or "голос" in text:
+        style = next((key for key, pattern in STYLES if re.search(pattern, text)), "")
+        if style:
+            args["style"] = style
+    return args or None
+
+
+def _marks_args(text):
+    args = {}
+    if re.search(r"водян\w+ знак", text):
+        said = re.search(r"[«\"]([^»\"]+)[»\"]", text)
+        args["watermark"] = said[1].upper() if said else "КОПИЯ"
+    if re.search(r"(пронумеруй|номера (страниц|листов)|нумераци)", text):
+        args["numbers"] = True
+    return args or None
+
+
 RULES = (
+    ("voice_style", r"((сделай|преврати|обработай|наложи|добавь|озвучь|пусть)\w*[^.]{0,30}(подкаст|\bради|телефон|робот|зал|эхо|реверб|бурундук|"
+                    r"глуб|низк|груб)|\d\s*(полутон|тон)|(подними|опусти|повысь|понизь)\w*[^.]{0,14}(тональност|тон\b))", _style_args),
+    ("pdf_marks", r"((постав|добав|наложи|сделай)\w*[^.]{0,20}(водян\w+ знак|номера (страниц|листов)|нумераци)|пронумеруй)", _marks_args),
     ("video_edit", r"(склей|соедини|объедини)\w*", lambda t: {"op": "join"}),
     ("video_edit", r"(поверн|переверн)\w*", _video_rotate),
     ("video_edit", r"(вертикальн\w+|9 ?[:x×х] ?16|для (сторис|рилс|reels|shorts|тикток))", lambda t: {"op": "vertical"}),
@@ -1676,7 +1764,7 @@ RULES = (
                      r"(объект|предмет|надпис|водян\w+ знак|прохож|человек|лишне|провод))", _erase_args),
     ("remove_background", r"((убер|удал|убрать|вырежь|вырежи)\w*[^.]{0,20}фон|без фона)",
      lambda t: {"background": "white"} if "бел" in t else {}),
-    ("upscale", r"(увелич|апскейл|upscale|повыс\w+ (качество|разрешение))", _upscale_args),
+    ("upscale", r"(увелич|апскейл|upscale|(повыс|улучш)\w* (качество|разрешение|четкост)|дорисуй\w* детал|(восстанови|отреставрируй|оживи)\w*[^.]{0,16}(фото|снимок|лицо))", _upscale_args),
     ("vectorize", r"(в вектор|векториз|отрассируй|трассир|в svg|в свг|(сделай|нужен)\w* вектор)", lambda t: {}),
     ("pdf_join", r"((соедини|объедини|склей)\w*)", lambda t: {}),
     ("pdf_split", r"((раздели|разрежь|разбей)\w*(?=[^.]{0,20}(pdf|пдф|лист|страниц))|"

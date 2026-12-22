@@ -211,11 +211,27 @@ def split(path, folder, kind="mp3", progress=_never, cancelled=_never, net=None,
           studio=False, second=None):
     """Две дорожки рядом: [минус, голос]. progress(доля, подпись).
     studio — «Студия»: две нейросети; second(кусок) — замена второй (голосовой) в тестах."""
-    import numpy as np
     if net is None and not ready(studio):
         mb = round(sum(item[2] for item in needed(studio)) / 1048576)
         fetch(lambda v: progress(v, f"Качаю нейросеть ({mb} МБ)"), cancelled, studio=studio)
     progress(0.0, "Читаю звук…")
+    targets = free_names(folder, Path(path).stem, kind)
+    if net is None and second is None:  # счёт уходит в отдельный процесс: окно не дёргается
+        from . import heavy
+        from .analysis import apart
+        if heavy.outside():
+            try:
+                return heavy.split(path, targets, kind, studio, progress, cancelled)
+            except apart.Unavailable:
+                pass
+    return make(path, targets, kind, progress, cancelled, net, studio, second)
+
+
+def make(path, targets, kind, progress=_never, cancelled=_never, net=None, studio=False,
+         second=None):
+    """Сам счёт: минус и голос в готовые имена targets."""
+    import numpy as np
+    targets = [Path(t) for t in targets]
     mix = read_audio(path)
     if mix.shape[1] > LIMIT * RATE:
         raise toolwork.Failed(f"слишком длинно: пока не больше {LIMIT // 60} минут")
@@ -243,7 +259,6 @@ def split(path, folder, kind="mp3", progress=_never, cancelled=_never, net=None,
     voice = mix - music
     # общий множитель, чтобы громкие места не захрипели, а дорожки остались в равновесии
     peak = max(float(np.abs(music).max()), float(np.abs(voice).max()), 1.0)
-    targets = free_names(folder, Path(path).stem, kind)
     try:
         for audio, target in zip((music, voice), targets):
             if cancelled():

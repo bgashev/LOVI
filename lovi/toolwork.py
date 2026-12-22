@@ -425,39 +425,9 @@ def fetched(name, size):
 
 
 def download(url, name, size, sha, progress=_never, cancelled=_never, opener=None):
-    """Качает нейросеть и сверяет отпечаток: чужой или оборванный файл не годится."""
-    if fetched(name, size):
-        return
-    target = store.data_dir() / "models" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # у каждой загрузки свой черновик: отменённая не должна стереть чужой
-    part = target.with_name(f"{name}.{os.getpid()}-{threading.get_ident()}.part")
-    if opener is None:
-        from . import appupdate
-        opener = getattr(appupdate, "_open", urllib.request.urlopen)
-    digest, done = hashlib.sha256(), 0
-    try:
-        with opener(url) as answer, open(part, "wb") as file:
-            while True:
-                if cancelled():
-                    raise Cancelled()
-                chunk = answer.read(1 << 18)
-                if not chunk:
-                    break
-                file.write(chunk)
-                digest.update(chunk)
-                done += len(chunk)
-                progress(min(done / size, 1.0))
-        if digest.hexdigest() != sha:
-            raise Failed("нейросеть скачалась не целиком, попробуй ещё раз")
-        os.replace(part, target)
-    except OSError as error:
-        if "No space" in str(error):
-            raise Failed("на диске кончилось место") from None
-        raise Failed("нейросеть не скачалась: проверь интернет") from None
-    finally:
-        if part.exists():
-            part.unlink()
+    """Качает нейросеть (или продолжает) и сверяет отпечаток: чужой файл не годится."""
+    from . import modelload
+    modelload.download(url, name, size, sha, progress, cancelled, opener)
 
 
 def fetch_model(progress=_never, cancelled=_never, opener=None):
@@ -486,12 +456,29 @@ def session():
     return _session
 
 
-def raw_mask(image, net=None):
-    """Маска переднего плана 1024×1024 прямо из нейросети: самое долгое, считается один раз."""
+def on_white(image):
+    """Нейросеть смотрит на картинку без прозрачности."""
+    from PIL import Image
+    flat = Image.new("RGBA", image.size, "white")
+    flat.alpha_composite(image)
+    return flat
+
+
+def raw_mask(image, net=None, cancelled=_never):
+    """Маска переднего плана 1024×1024 прямо из нейросети: самое долгое, считается один раз.
+    Из окна нейросеть работает в отдельном процессе."""
     import numpy
     from PIL import Image
-    net = net or session()
     small = image.convert("RGB").resize((SIDE, SIDE), Image.LANCZOS)
+    if net is None and model_ready():
+        from . import heavy
+        from .analysis import apart
+        if heavy.outside():
+            try:
+                return heavy.mask(small, cancelled)
+            except apart.Unavailable:
+                pass
+    net = net or session()
     pixels = numpy.asarray(small, dtype=numpy.float32)
     pixels = pixels / max(float(pixels.max()), 1e-6) - .5
     feed = {net.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]}
@@ -590,6 +577,24 @@ def compose(image, mask, back="clear", edge=0, soft=0, clean=False, edits=None):
     return base.convert("RGB")
 
 
+def find_masks(paths, masks, each, cancelled=_never):
+    """Маски пачки за один запуск нейросети в отдельном процессе. each(путь) — маска в masks
+    или её нет, тогда cutout разберётся сам. Не поднялся процесс — вернёт False."""
+    from . import heavy
+    from .analysis import apart
+
+    def ready(number, mask):
+        if mask is not None:
+            masks[paths[number]] = mask
+        each(paths[number])
+
+    try:
+        heavy.masks(paths, ready, cancelled)
+    except apart.Unavailable:
+        return False
+    return True
+
+
 def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=0, masks=None,
            clean=False, edits=None):
     """Убирает фон и сохраняет результат. masks хранит найденные маски: смена фона и краёв
@@ -598,9 +603,7 @@ def cutout(path, folder, back="clear", net=None, cancelled=_never, edge=0, soft=
     image, profile = load_picture(path)
     mask = masks.get(path) if masks is not None else None
     if mask is None:
-        flat = Image.new("RGBA", image.size, "white")
-        flat.alpha_composite(image)
-        mask = raw_mask(flat, net)
+        mask = raw_mask(on_white(image), net, cancelled)
         if masks is not None:
             masks[path] = mask
     if cancelled():

@@ -196,6 +196,60 @@ def pdf_stamp(files, args, say, cancelled, ctx):
     return made
 
 
+def pdf_marks(files, args, say, cancelled, ctx):
+    """Водяной знак наискосок и номера страниц на всех листах."""
+    import pikepdf
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPainter
+
+    from ..viewers import pdf as viewer
+    text, numbers = str(args.get("watermark") or "").strip()[:60], bool(args.get("numbers"))
+    if not text and not numbers:
+        raise toolwork.Failed("что поставить: водяной знак или номера страниц?")
+
+    def drawer(page, total, wide, high):
+        def draw(p, _):
+            p.setRenderHint(QPainter.Antialiasing)
+            face = QFont("Arial")
+            if numbers:
+                face.setPixelSize(10)
+                p.setFont(face)
+                p.setPen(QColor("#6B6358"))
+                p.drawText(QRectF(0, high - 30, wide, 16), Qt.AlignCenter, f"{page + 1} / {total}")
+            if text:
+                p.translate(wide / 2, high / 2)
+                p.rotate(-35)
+                face.setPixelSize(max(8, int(min(wide, high) / max(4, len(text)) * 1.6)))
+                face.setBold(True)
+                p.setFont(face)
+                p.setPen(QColor(200, 60, 40, 60))
+                p.drawText(QRectF(-wide, -high / 2, wide * 2, high), Qt.AlignCenter, text)
+        return draw
+
+    made = []
+    for number, path in enumerate(files):
+        edits = viewer.Edits(path)
+        try:
+            total, sizes = len(edits.marks), []
+            with pikepdf.open(edits.current) as document:
+                for sheet in document.pages:
+                    left, bottom, right, top = (float(v) for v in sheet.cropbox)
+                    turned = int(sheet.obj.get("/Rotate", 0)) % 180
+                    sizes.append((top - bottom, right - left) if turned else (right - left, top - bottom))
+            for page, size in enumerate(sizes):
+                if cancelled():
+                    raise toolwork.Cancelled()
+                say((number + page / total) / len(files), "Оформляю листы")
+                edits.stamp(page, QRectF(), drawer(page, total, *size), size)
+            tail = " — с водяным знаком" if text else " — с номерами"
+            target = convert.free_path(ctx["folder"], toolwork._stem(path) + tail, "pdf")
+            edits.save(target)
+            made.append(target)
+        finally:
+            edits.close()
+    return made
+
+
 def _box(corner, size, text, points):
     from PySide6.QtCore import QRectF
     wide, high = size

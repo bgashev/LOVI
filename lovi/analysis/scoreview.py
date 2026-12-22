@@ -5,7 +5,7 @@ import threading
 from dataclasses import replace
 
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QPropertyAnimation, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -17,6 +17,8 @@ from ..studio import face, card, sheet, text
 from ..toolparts import painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label, restyle
+from .apart import listen
+from .cosmos import Layers
 from .icons import IconButton
 from .pulse import Metronome
 from .score import arrange, edit, engrave, musicxml, piano
@@ -224,10 +226,13 @@ class Sheets(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 22))
             p.drawRoundedRect(rect.translated(0, 3), 18, 18)
-            brush = QBrush(self.cache[key])
-            brush.setTransform(QTransform.fromTranslate(rect.x(), rect.y()))
-            p.setBrush(brush)
-            p.drawRoundedRect(rect, 18, 18)
+            # сдвигаем рисовальщик, а не кисть: при масштабе экрана 125 % сдвиг кисти умножается
+            # на масштаб, и лист уезжает из-под бегунка
+            p.save()
+            p.translate(rect.topLeft())
+            p.setBrush(QBrush(self.cache[key]))
+            p.drawRoundedRect(QRectF(0, 0, rect.width(), rect.height()), 18, 18)
+            p.restore()
         if self.route:
             for note in self.route.timing.sounding(self.q) if self.q >= 0 else ():
                 self.tint(p, note[4], "#E2401C")
@@ -449,7 +454,8 @@ class ScoreView(QWidget):
         self.built.connect(self.on_built)
         self.sounded.connect(self.on_sound)
         self.toned.connect(self.on_tone)
-        self.stepped.connect(lambda _, line: self.busy and self.say(line + "…"))
+        self.layers = Layers(self)
+        self.stepped.connect(self.on_step)
         self.setFocusPolicy(Qt.StrongFocus)
         self.skin()
         self.show_look()
@@ -504,6 +510,7 @@ class ScoreView(QWidget):
         if level != self.level:
             self.remember(notes_level=level)
         self.level = level
+        self.layers.stop()
         if self.levels.key() != str(level):
             self.levels.blockSignals(True)
             self.levels.select(str(level))
@@ -525,6 +532,12 @@ class ScoreView(QWidget):
         self.busy = True
         token, result, level, options = self.token, self.result, self.level, self.options(self.level)
         how, page = dict(self.how), self.page
+        # слушать запись долго: вместо сухой строки — «Расслоение». При первом открытии идёт «Нотный луч»
+        if level == 4 and transcribe.slot(how["net"]) not in result and self.isVisible() and page.beam.isHidden():
+            self.say("")
+            self.layers.begin(result["wave"], how["net"] == "piano")
+        else:
+            self.layers.stop()
 
         def stop():
             return token != self.token
@@ -535,13 +548,8 @@ class ScoreView(QWidget):
                 heard = transcribe.slot(how["net"])
                 if level == 4 and heard not in result:
                     say = lambda share, line: self.stepped.emit(share * .8, line)
-                    if how["net"] == "piano":
-                        result[heard] = transcribe.hear_piano(page.audio, say, stop)
-                    elif how["net"] == "song":
-                        result[heard] = transcribe.hear_song(page.audio, say, stop)
-                    else:
-                        result[heard] = transcribe.hear(
-                            page.audio, backing.cache(model.session(page.home, page.path)), say, stop)
+                    result[heard] = listen(page.audio, how["net"],
+                                           backing.cache(model.session(page.home, page.path)), say, stop)
                 with LOCK:
                     if stop():
                         return
@@ -558,9 +566,17 @@ class ScoreView(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def on_step(self, share, line):
+        if not self.busy:
+            return
+        if self.layers.isHidden():
+            return self.say(line + "…")
+        self.layers.progress(share, line)
+
     def on_built(self, token, level, made, error):
         if token != self.token:
             return
+        self.layers.stop()
         self.busy = False
         if error:
             return self.say("Ноты не получились: " + error)
@@ -1060,6 +1076,7 @@ class ScoreView(QWidget):
         self.fall.top = 86 + (tall + 6 if peek else 0)
         self.fall.update()
         self.note.setGeometry(0, top, w, bottom - top)
+        self.layers.setGeometry(self.scroll.geometry())
         self.update()
 
     def paintEvent(self, _):
@@ -1099,6 +1116,7 @@ class ScoreView(QWidget):
         self.stop()
         self.token += 1
         self.busy = False
+        self.layers.stop()
         self.hide()
         self.closed.emit()
 

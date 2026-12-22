@@ -255,16 +255,20 @@ def field_rect(width, height):
 
 
 def paint_field(p, widget, glyph, title, line="или нажми, чтобы выбрать", note="", heat=0.0, march=0.0,
-                lift=0):
+                lift=0, area=None):
     """Единственный рисунок поля «Брось сюда»: рамка, стеклянный значок, две строки.
 
-    note — третья строка, lift — на сколько поднять середину, если ниже стоят кнопки."""
+    note — третья строка, lift — на сколько поднять середину, если ниже стоят кнопки,
+    area — где рамка, если поле занимает не весь виджет."""
     from . import cutoutparts, voiceparts
     if glyph.startswith("cut:"):
         voiceparts.EXTRA.setdefault(glyph, cutoutparts._sign)
     k = heat * heat * (3 - 2 * heat)
-    w, h = widget.width(), widget.height()
     p.fillRect(widget.rect(), QColor(T["bg"]))      # под полем не просвечивает то, что пока не нужно
+    area = QRectF(widget.rect() if area is None else area)
+    p.save()
+    p.translate(area.topLeft())
+    w, h = area.width(), area.height()
     pen = QPen(blend(T["line"], T["ac"], k), 2)
     pen.setDashPattern([4, 4])
     pen.setDashOffset(-march)  # контур начинается слева и идёт по часовой
@@ -283,6 +287,7 @@ def paint_field(p, widget, glyph, title, line="или нажми, чтобы в�
     if note:
         p.setFont(font(12, False))
         p.drawText(QRectF(12, middle + 68, w - 24, 20), Qt.AlignCenter, note)
+    p.restore()
 
 
 class DropZone(QAbstractButton):

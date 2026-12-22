@@ -11,7 +11,7 @@ from .. import brush, store as appstore, toolwork, voice
 from ..analysis import beatnet, chordnet, pianonet
 from ..llm import catalog, guides, hear, media
 from ..llm import store as llmstore
-from ..neural import findobject, inpaint, upscaler
+from ..neural import findobject, inpaint, redraw, upscaler
 from ..parts import font
 from ..toolwork import Cancelled
 from ..widgets import T, button, label
@@ -77,6 +77,8 @@ def tools():
              [upscaler.MODELS[k]["name"] + ".onnx" for k in BASIC],
              lambda: all(upscaler.ready(k) for k in BASIC), upscale,
              "Увеличение фото не заработает"),
+        item("redraw", "Дорисовать фото", "HYPIR, для себя, не для заказов", redraw.SIZE, redraw.files(),
+             redraw.ready, lambda p, c: redraw.prepare(p, c), "Режим «Дорисовать» в увеличении не заработает"),
         item("anal", "Анализ звука", "Темп, аккорды и ноты",
              beatnet.SIZE + chordnet.SIZE + pianonet.MAIN[1] + pianonet.HEADS[1],
              [beatnet.NAME, chordnet.NAME, pianonet.MAIN[0], pianonet.HEADS[0]],

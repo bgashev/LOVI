@@ -1,0 +1,98 @@
+"""Тяжёлый счёт инструментов в отдельном процессе: голос, увеличение, фон.
+
+Сам запуск, ход и отмена живут в analysis/apart.py. Здесь только то, что передаётся туда и
+обратно. Каждая функция окна бросает apart.Unavailable, если процесс не поднялся: тогда
+инструмент считает по-старому, у себя в потоке."""
+import os
+
+import numpy as np
+
+from .analysis import apart
+
+
+def _never(*_):
+    return False
+
+
+def outside():
+    """Считать надо в другом процессе? В самом дочернем — уже нет."""
+    return not apart.inside
+
+
+def _give(image):
+    """Картинка → массив, который понимают обе стороны."""
+    return np.asarray(image.convert("RGBA" if "A" in image.getbands() else "RGB"))
+
+
+def _picture(folder, name):
+    from PIL import Image
+    return Image.fromarray(np.load(os.path.join(folder, name)))
+
+
+# --- со стороны окна -----------------------------------------------------------------
+def split(path, targets, kind, studio, progress, cancelled):
+    ask = {"path": str(path), "targets": [str(t) for t in targets], "kind": kind, "studio": studio}
+    return apart.run("split", ask, None, progress, cancelled, litter=ask["targets"])[0]
+
+
+def upscale(image, key, factor, progress, cancelled):
+    """(картинка, сколько секунд считала сама нейросеть)."""
+    made = []
+    spent, _ = apart.run("upscale", {"key": key, "factor": factor}, None,
+                         lambda share, _="": progress(share), cancelled, arrays={"in": _give(image)},
+                         take=lambda folder: made.append(_picture(folder, "out.npy")))
+    return made[0], spent
+
+
+def mask(image, cancelled=_never):
+    made = []
+    apart.run("mask", {}, None, _never, cancelled, arrays={"in": _give(image)},
+              take=lambda folder: made.append(_picture(folder, "out.npy")))
+    return made[0]
+
+
+def masks(paths, each, cancelled):
+    """Маски пачки за один запуск нейросети. each(номер, маска или None) — по мере готовности."""
+    def ready(folder, number):
+        name = f"{number}.npy"
+        found = _picture(folder, name) if os.path.exists(os.path.join(folder, name)) else None
+        each(number, found)
+
+    apart.run("masks", {"paths": [str(p) for p in paths]}, None, _never, cancelled, event=ready)
+
+
+# --- со стороны дочернего процесса ---------------------------------------------------
+def _split(folder, ask, progress, cancelled, tell):
+    from . import voice
+    return voice.make(ask["path"], ask["targets"], ask["kind"], progress, cancelled,
+                      studio=ask["studio"])
+
+
+def _upscale(folder, ask, progress, cancelled, tell):
+    from .neural import upscaler
+    clock = []
+    made = upscaler.upscale(_picture(folder, "in.npy"), ask["key"], ask["factor"], progress,
+                            cancelled, clock)
+    np.save(os.path.join(folder, "out.npy"), _give(made))
+    return clock[0]
+
+
+def _mask(folder, ask, progress, cancelled, tell):
+    from . import toolwork
+    np.save(os.path.join(folder, "out.npy"), np.asarray(toolwork.raw_mask(_picture(folder, "in.npy"))))
+
+
+def _masks(folder, ask, progress, cancelled, tell):
+    from . import toolwork
+    for number, path in enumerate(ask["paths"]):
+        if cancelled():
+            raise toolwork.Cancelled()
+        try:
+            found = toolwork.raw_mask(toolwork.on_white(toolwork.load_picture(path)[0]))
+            np.save(os.path.join(folder, f"{number}.npy"), np.asarray(found))
+        except toolwork.Failed:
+            pass        # файл не открылся: окно само скажет об этом человеку
+        tell({"ready": number})
+
+
+JOBS = {"split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}

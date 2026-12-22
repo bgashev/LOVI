@@ -1,12 +1,11 @@
 """«Увеличить изображение»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
 import os
-import time
 
 from PySide6.QtCore import QRect, Qt
 
-from . import stats, toolwork
+from . import stats, store, toolwork
 from .compare import qimage
-from .neural import upscaler
+from .neural import redraw, upscaler
 from .shutterpage import ShutterPage
 from .upscaleparts import ModelRow
 from .cutoutparts import Soft
@@ -36,6 +35,8 @@ def tile_count(size, tile):
 
 def passes(size, factor, model):
     """Сколько плиток всего: у ×8 два прохода."""
+    if model == "redraw":
+        return redraw.tile_count(size, factor)
     return sum(tile_count(step, upscaler.MODELS[model]["tile"])
                for step in upscaler.plan(size, factor))
 
@@ -81,6 +82,7 @@ class UpscalePage(ShutterPage):
         super().dress()
         self.cards = [ModelRow(key, m["title"], m["note"], self) for key, m in upscaler.MODELS.items()]
         for card in self.cards:
+            card.setToolTip(f"{upscaler.MODELS[card.key]['credit']}\n{upscaler.MODELS[card.key]['note']}")
             card.clicked.connect(lambda _=False, key=card.key: self.set_model(key))
         self.factors = Segments([(str(n), f"×{n}") for n in upscaler.FACTORS], str(self.factor), 62, 34)
         self.factors.setParent(self)
@@ -97,6 +99,14 @@ class UpscalePage(ShutterPage):
 
     # --- настройки -------------------------------------------------------------------
     def set_model(self, key):
+        if key == "redraw" and not redraw.agreed():     # чужая модель со своими условиями
+            from .llm.sure import Ask
+
+            def agreed():
+                store.save_settings({**store.load_settings(), redraw.AGREED: True})
+                self.set_model(key)
+            return Ask(self.window(), "Условия HYPIR", redraw.TERMS, yes="Согласен", no="Отмена",
+                       on_yes=agreed, danger=False, high=270)
         self.model = key
         self.remember("model", key)
         self.reset_results()
@@ -124,7 +134,9 @@ class UpscalePage(ShutterPage):
         for card in self.cards:
             card.setChecked(card.key == self.model)
             model = upscaler.MODELS[card.key]
-            card.mark = "✓ готова" if upscaler.ready(card.key) else megabytes(model["size"])
+            rest = 0 if upscaler.ready(card.key) else upscaler.left(card.key)
+            card.mark = ("✓ готова" if upscaler.ready(card.key) else
+                         megabytes(model["size"]) if rest == model["size"] else f"ещё {megabytes(rest)}")
             card.update()
         waiting = sum(item["state"] != "done" for item in self.items)
         if not self.items:
@@ -218,11 +230,9 @@ class UpscalePage(ShutterPage):
     # --- работа ----------------------------------------------------------------------
     def timed(self, picture, model, factor, progress, cancelled):
         """Увеличить и заодно узнать, сколько на этом компьютере занимает одна плитка."""
-        upscaler.session(model)
-        count = passes(picture.size, factor, model)
-        started = time.monotonic()
-        made = upscaler.upscale(picture, model, factor, progress, cancelled)
-        spent = time.monotonic() - started
+        count, clock = passes(picture.size, factor, model), []
+        made = upscaler.upscale(picture, model, factor, progress, cancelled, clock)
+        spent = clock[0] if clock else 0
         if min(picture.size) >= upscaler.MODELS[model]["tile"]:
             return made, spent / count
         return made, 0

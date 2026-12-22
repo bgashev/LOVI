@@ -441,7 +441,8 @@ class Stage(QWidget):
             return p.fillRect(self.rect(), QColor("#000000"))
         p.fillRect(self.rect(), QColor(T["bg"]))
         if self.mode == "empty":
-            return paint_field(p, self, "cut:play", "Брось сюда музыку или видео")
+            return paint_field(p, self, "cut:play", "Брось сюда музыку или видео",
+                               area=self.rect().adjusted(14, self.HEAD, -14, -14))
         body = QRectF(self.body())
         p.setClipRect(body)
         side = max(140.0, min(400.0, body.height() * .48, body.width() * .62))

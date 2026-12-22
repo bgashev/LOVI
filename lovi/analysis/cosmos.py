@@ -1,6 +1,7 @@
-"""Две анимации разбора: «Звёздная пыль» (слушаем файл) и «Нотный луч» (пишем ноты).
+"""Анимации разбора: «Звёздная пыль» (слушаем файл), «Нотный луч» (пишем ноты) и «Расслоение»
+(убираем вокал и слушаем ноты «по записи»).
 
-Обе крутятся, пока идёт настоящая работа, а потом перетекают в готовый экран:
+Крутятся, пока идёт настоящая работа, а потом перетекают в готовый экран:
 пыль складывается в волну, нотный стан растворяется в листе. Щелчок пропускает финал."""
 import math
 
@@ -31,6 +32,7 @@ class Show(QWidget):
         super().__init__(parent)
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
         self.share, self.caption, self.line = 0.0, "", ""
@@ -251,3 +253,110 @@ class NoteBeam(Show):
             p.fillRect(QRectF(beam, top - 60, 3.5, 190), QColor(T["ac"]))
         self.words(p, top + 190, T["fg"], 1 - ease(away))
         p.end()
+
+
+class Layers(Show):
+    """«Расслоение»: по волне песни идёт свет, и голос отрывается от музыки в свою дорожку."""
+    # доли хода из transcribe.hear, сжатые в ScoreView до .8: голос отделён, голос прослушан, всё услышано
+    SPLIT, SUNG, HEARD = .52, .64, .76
+    STEP = 9
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.wave, self.near, self.solo = np.full(64, .5), 0.0, False
+        self.dust = np.random.default_rng(5).random((4, 240, 5))
+
+    def begin(self, wave, solo=False):
+        """wave — громкость песни 0…1; solo — в записи один рояль, голоса нет."""
+        self.wave, self.solo, self.near = np.asarray(wave if len(wave) else [.5], float), solo, 0.0
+        self.start("")
+
+    def start(self, line, cancel=None):
+        place = self.geometry()
+        super().start(line, cancel)
+        self.setGeometry(place)     # место на сцене задаёт экран нот, а не весь родитель
+
+    def tick(self):
+        self.near += (self.share - self.near) * .08     # ход приходит рывками, свет идёт плавно
+        super().tick()
+
+    def bars(self, t):
+        """(x 0…1, музыка, голос, насколько отделились) для каждого столбика."""
+        wide = min(self.width() - 40, 980)
+        count = max(8, int(wide // self.STEP))
+        i = np.arange(count)
+        u = i / count
+        front = -.06 + 1.2 * ease(clip(self.near / self.SPLIT))
+        k = np.clip((front - u) / .12, 0, 1)
+        k = k * k * (3 - 2 * k)
+        level = self.wave[(u * len(self.wave)).astype(int)]
+        music = np.maximum(5, (.2 + .8 * level) * 120 * (.82 + .18 * np.sin(t * 5 - i * .35)))
+        sung = np.maximum(0, np.sin(i * .16) + .35) * (.55 + .45 * np.sin(i * 1.3) ** 2)
+        voice = np.maximum(5, sung * (.35 + .65 * level) * 105 * (.8 + .2 * np.sin(t * 7 + i * .8)))
+        return u, music, voice, k, front
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.fillRect(self.rect(), QColor(T["bg"]))
+        w, h, t = self.width(), self.height(), self.seconds()
+        wide, cy = min(w - 40, 980), h * .42
+        left, gap = (w - wide) / 2, min(105.0, h * .17)
+        u, music, voice, k, front = self.bars(t)
+        if self.near < self.SPLIT:
+            sings, plays = 1.0, 1.0
+        elif self.near < self.SUNG:
+            sings, plays = 1.0, .35
+        elif self.near < self.HEARD:
+            sings, plays = .3, 1.0
+        else:
+            sings, plays = .7, 1.0
+        xs = left + u * wide + 4
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["fg"]))
+        drop = 0.0 if self.solo else gap * .55
+        for x, high, part in zip(xs.tolist(), music.tolist(), k.tolist()):
+            p.setOpacity((.42 + .48 * part) * plays)
+            p.drawRoundedRect(QRectF(x - 2.5, cy + part * drop - high / 2, 5, high), 2.5, 2.5)
+        if not self.solo:
+            self.sing(p, xs, voice, k, cy, gap, sings)
+        if self.near < self.SPLIT:
+            self.light(p, left + front * wide, cy)
+        if not self.solo:
+            p.setOpacity(clip((self.near - .1) / .1))
+            side = Qt.AlignLeft | Qt.AlignVCenter
+            text(p, QRectF(left, cy - gap - 82, 120, 20), "Голос", 12, T["mu"], 500, align=side)
+            text(p, QRectF(left, cy + drop + 68, 120, 20), "Музыка", 12, T["mu"], 500, align=side)
+        self.words(p, min(h - 78, cy + drop + 112), T["fg"], 1)
+        p.end()
+
+    def sing(self, p, xs, voice, k, cy, gap, sings):
+        jump = np.sin(k * math.pi)
+        p.setBrush(QColor(T["ac"]))
+        for x, high, part, hop in zip(xs.tolist(), voice.tolist(), k.tolist(), jump.tolist()):
+            p.setOpacity((.75 + .25 * part) * sings)
+            p.drawRoundedRect(QRectF(x - 2.5, cy - part * gap - hop * 26 - high / 2, 5, high), 2.5, 2.5)
+        a, b, c, d = self.dust
+        for i in np.flatnonzero(jump > .05).tolist():     # искры только там, где голос отрывается
+            row = i % len(a)
+            p.setOpacity(float(jump[i]) * .9 * sings)
+            for j in range(5):
+                size = 2 + c[row, j] * 3
+                p.fillRect(QRectF(xs[i] + (a[row, j] - .5) * 60 * jump[i],
+                                  cy - k[i] * gap + (b[row, j] - .5) * 150, size, size),
+                           QColor("#E8B8A4" if d[row, j] > .6 else T["ac"]))
+
+    def light(self, p, x, cy):
+        p.setOpacity(1)
+        glow = QRadialGradient(x, cy - 10, 130)
+        inner, outer = QColor(T["ac"]), QColor(T["ac"])
+        inner.setAlpha(90)
+        outer.setAlpha(0)
+        glow.setColorAt(0, inner)
+        glow.setColorAt(1, outer)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(x, cy - 10), 130, 130)
+        p.setBrush(QColor(T["fg"]))
+        p.setOpacity(.85)
+        p.drawRoundedRect(QRectF(x - 1.25, cy - 130, 2.5, 240), 1.25, 1.25)

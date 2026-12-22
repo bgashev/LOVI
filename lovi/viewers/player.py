@@ -6,9 +6,9 @@ import threading
 from collections import OrderedDict
 from types import SimpleNamespace
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QCursor, QImage, QKeySequence, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer, QVideoFrame
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
@@ -16,7 +16,7 @@ from ..editor.controls import ICONS, IconButton
 from ..playlist import clock
 from ..store import data_dir
 from ..widgets import round_menu
-from . import KINDS, peaks, queuelist, subs, tags
+from . import KINDS, bridge, peaks, queuelist, subs, tags
 from .base import ViewerWindow
 from .canvas import NEUTRAL, Canvas
 from .capsule import Capsule, Clock, Dot, Gap, Line, Quiet, Wave, Word
@@ -69,6 +69,8 @@ class Viewer(ViewerWindow):
     least = (620, 480)
     waved = Signal(str, object)
     neared = Signal(str, object)
+    known = Signal(str, object)
+    blind = set()       # кодеки, которых видеокарта этого компьютера не умеет: узнаём один раз
     usual = (960, 640)
 
     def __init__(self, host=None):
@@ -99,6 +101,11 @@ class Viewer(ViewerWindow):
             self.stack.addWidget(item)
         self.root.addWidget(self.stage, 1)
 
+        self.bridge, self.facts = bridge.Bridge(self.player, self), None
+        self.known.connect(self.keep_facts)
+        self.watch = QTimer(self)       # ждём первую картинку: молчит — показываем сами
+        self.watch.setInterval(150)
+        self.watch.timeout.connect(self.check_picture)
         self.pipe = Pipe(self.player, self.audio)
         self.waves = {}         # файл → волна; None — считается
         self.waved.connect(self.keep_wave)
@@ -208,12 +215,16 @@ class Viewer(ViewerWindow):
         super().resizeEvent(event)
         if hasattr(self, "decks"):
             self.place_caps()
+            if self.bridge.on:
+                self.bridge.aim(self.sink_now(), self.screen_px())
 
     # --- волна --------------------------------------------------------------------
     def ask_wave(self):
         """Волну считаем в фоне и один раз; у очень длинных файлов остаётся ровная линия."""
         path, length = self.path, self.player.duration() / 1000
         if not path or not 1 < length <= peaks.LONGEST or path in self.waves:
+            return
+        if not self.sound and self.player.position() < 2500:    # сначала пусть видео разойдётся: диск один
             return
         self.waves[path] = None
 
@@ -356,9 +367,15 @@ class Viewer(ViewerWindow):
             beside = subs.beside(path)
             if beside:
                 self.load_subs(beside, quiet=True)
+        if self.bridge.on:
+            self.bridge.stop()
+            self.player.setVideoOutput(self.screen_)
         self.surface()
         self.arrange()
+        if not self.sound:
+            self.sink_now().setVideoFrame(QVideoFrame())    # кадр прошлого фильма не должен сойти за новый
         self.player.setSource(QUrl.fromLocalFile(path))
+        self.look_inside(path)
         self.pipe.clear()
         self.apply_eq(tuple(self.eq.gains))
         self.queue_panel.fill(self.queue.items, path)
@@ -366,6 +383,78 @@ class Viewer(ViewerWindow):
         self.player.play()
         if self.mini:
             self.mini.update()
+
+    # --- кодек, которого не знает видеокарта -----------------------------------------
+    def look_inside(self, path):
+        self.facts, self.waited, self.trouble, self.opened_once = None, 0, False, False
+        self.watch.stop()
+        if self.sound:
+            return
+
+        def work():
+            found = bridge.read_facts(path)
+            try:
+                self.known.emit(path, found)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def keep_facts(self, path, found):
+        if path != self.path or self.sound or self.bridge.on:
+            return
+        self.opened_once = not found    # разобрать не смог и FFmpeg: больше надеяться не на что
+        if not found:
+            return self.say("Не получается проиграть этот файл") if self.trouble else None
+        self.facts = found
+        if found["codec"] in self.blind:
+            return self.build_bridge()
+        self.watch.start()
+
+    def check_picture(self):
+        """Плеер играет, а кадров нет: видеокарта такого кодека не умеет."""
+        sink = self.player.videoSink()
+        if self.sound or not self.facts or sink is not None and sink.videoFrame().isValid():
+            return self.watch.stop()
+        status = self.player.mediaStatus()
+        if status == QMediaPlayer.LoadingMedia or status == QMediaPlayer.NoMedia:
+            return
+        self.waited += 1
+        if self.waited >= (4 if self.facts["codec"] == "av1" else 10) or status in (
+                QMediaPlayer.EndOfMedia, QMediaPlayer.InvalidMedia):
+            self.blind.add(self.facts["codec"])
+            self.build_bridge()
+
+    def build_bridge(self):
+        self.watch.stop()
+        paused = self.player.playbackState() == QMediaPlayer.PausedState
+        ended = self.player.mediaStatus() in (QMediaPlayer.EndOfMedia, QMediaPlayer.InvalidMedia)
+        self.player.setVideoOutput(None)
+        if self.facts["sound"] and self.player.mediaStatus() != QMediaPlayer.InvalidMedia:
+            self.player.setActiveVideoTrack(-1)
+            if ended:
+                self.player.setPosition(0)
+        else:       # без звука плееру нечем мерить время: даём ему тишину той же длины
+            try:
+                quiet = bridge.silence(max(.5, self.facts["length"]))
+            except (OSError, bridge.subprocess.SubprocessError):
+                return self.say("Не получается проиграть этот файл")
+            self.player.setSource(QUrl.fromLocalFile(quiet))
+        self.bridge.start(self.path, self.facts, self.sink_now(), self.screen_px())
+        if not paused:
+            self.player.play()
+
+    def screen_px(self):
+        target = self.mini.canvas if self.mini and self.mini.canvas else self.stack
+        return round(max(target.width(), target.height()) * self.devicePixelRatioF())
+
+    def target_now(self):
+        if self.mini and self.mini.canvas:
+            return self.mini.canvas
+        return self.canvas if self.subs or self.look != NEUTRAL else self.screen_
+
+    def sink_now(self):
+        target = self.target_now()
+        return target.videoSink() if target is self.screen_ else target.sink
 
     def show_track(self, path):
         data = tags.read(path)
@@ -432,6 +521,12 @@ class Viewer(ViewerWindow):
                     self.stage.push(1)
 
     def failed(self, error, text):
+        if not self.sound and not self.bridge.on and self.path and error in (
+                QMediaPlayer.FormatError, QMediaPlayer.ResourceError):
+            self.trouble = True
+            if self.opened_once:
+                return self.say("Не получается проиграть этот файл")
+            return      # check_picture попробует показать файл сам
         if error != QMediaPlayer.NoError:
             self.say("Не получается проиграть этот файл")
 
@@ -595,15 +690,11 @@ class Viewer(ViewerWindow):
         """Куда идёт картинка: обычный быстрый вывод, свой холст или мини-окошко."""
         if self.sound:
             return
-        if self.mini and self.mini.canvas:
-            target = self.mini.canvas
-        elif self.subs or self.look != NEUTRAL:
-            target = self.canvas
-        else:
-            target = self.screen_
-        sink = target.videoSink() if target is self.screen_ else target.sink
+        target, sink = self.target_now(), self.sink_now()
         old = self.player.videoSink()
-        if sink is not old:
+        if self.bridge.on:
+            self.bridge.aim(sink, self.screen_px())
+        elif sink is not old:
             frame = old.videoFrame() if old is not None else None
             self.player.setVideoOutput(self.screen_ if target is self.screen_ else sink)
             if frame is not None and frame.isValid():
@@ -824,7 +915,7 @@ class Viewer(ViewerWindow):
         if self.stack.currentWidget() is self.canvas and self.canvas.image is not None:
             image = self.canvas.image  # с поворотом и настройками, как на экране
         else:
-            image = self.player.videoSink().videoFrame().toImage()
+            image = self.sink_now().videoFrame().toImage()
         if image.isNull():
             return self.say("Кадра пока нет")
         stem = os.path.splitext(self.path)[0] + " — кадр " + \
@@ -871,6 +962,8 @@ class Viewer(ViewerWindow):
     def shutdown(self):
         self.leave_mini(show=False)
         self.remember()
+        self.watch.stop()
+        self.bridge.stop()
         self.pipe.stop()
         self.player.stop()
         self.player.setSource(QUrl())  # отпустить файл: на Windows иначе не удалить

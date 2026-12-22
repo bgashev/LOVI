@@ -26,6 +26,7 @@ info = engine.describe_video("u", {"formats": [
      "ext": "mp4" if h <= 1080 else "webm", "acodec": "none"} for h in heights]})
 assert [q[1] for q in info["qualities"]] == [f"{h}p" for h in heights]
 assert info["webm"] and info["h264_top"] == 1080 and info["top"] == 4320
+assert info["codecs"][2160] == "VP9" and info["codecs"][1080] == "H.264"
 
 site, out = Path(home) / "site", Path(home) / "out"
 site.mkdir()
@@ -115,7 +116,27 @@ for tag, size in (("big", (936, 640)), ("small", (720, 620))):
     w.rate_picked(3)
     wait(900)
     assert w.selection()[0] == "best.mov" and w.rate.notes[3] == "до 1080p"
+    # 4320p есть только в VP9: переключатель кодека честно меняет высоту
+    assert w.codec_row.isHidden(), "для MOV кодек и так H.264"
+    w.rate_picked(0)
+    wait(700)
+    assert w.codec_row.isVisible() and "VP9" in w.codec_note.text(), w.codec_note.text()
+    assert w.selection()[0] == "best" and w.rate.notes[0] == "для новых"
+    if shots:
+        w.grab().save(os.path.join(shots, f"{tag}-codec-best.png"))
+    w.codec.select("compat")
+    wait(700)
+    assert w.selection()[0] == "1080" and "1080p" in w.weight.text(), w.weight.text()
+    assert "1080p вместо 4320p" in w.codec_note.text() and w.rate.notes[0] == "везде"
+    assert w.gauge.geometry().bottom() < w.rate.geometry().top(), "список не налезает на полосу"
+    if shots:
+        w.grab().save(os.path.join(shots, f"{tag}-codec-compat.png"))
+    w.level_picked(3)
+    assert w.codec_row.isHidden() and w.selection()[0] == "1080", "1080p и так в H.264"
+    w.level_picked(0)
+    w.codec.select("best")
     w.choose("audio")
+    assert w.codec_row.isHidden()
     wait(900)
     if shots:
         w.grab().save(os.path.join(shots, f"{tag}-audio.png"))

@@ -24,7 +24,7 @@ from .. import viewers
 from ..studio import TOP, SIDE, FullPage
 from ..toolbox import Work, suits
 from ..toolwork import Cancelled, Failed
-from ..widgets import T, button
+from ..widgets import T, button, reduced_motion
 from . import beforeafter, chain, chips, catalog, listen, engine, guides, lens, media, parts, plaque, skills, store
 from . import ears, glasscard, hear, memos, metrocard, modelpop, persona, sure, tunercard, speechask
 from .ask import Card
@@ -45,7 +45,7 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
-from . import flow, history, web
+from . import flight, flow, history, route, shapes, trust, web
 from .. import voiceparts
 from ..screentext import service as screentext
 from ..screentext import engine as screenengine
@@ -846,6 +846,14 @@ def spoken(messages):
     return out
 
 
+def with_help(history, words):
+    """Памятки LOVI к последней реплике человека: всё до неё остаётся тем же, что в прошлый раз."""
+    if words and history and history[-1]["role"] == "user":
+        history[-1] = dict(history[-1], content=f"(Справка LOVI, это не слова человека)\n{words}\n"
+                                                f"(Конец справки. Вопрос человека)\n{history[-1]['content']}")
+    return history
+
+
 class TypeThrough(QObject):
     """Пока чат на виду и окно активно, любая печатная клавиша попадает в поле ввода, даже если
     курсор в нём не стоял. В другие поля ввода и в диалоги не лезем.
@@ -1177,6 +1185,10 @@ class LlmPage(FullPage):
             return "think"   # тихий фоновый прогрев роем не показываем: человек его не ждёт
         return "hear" if self.input.toPlainText().strip() else "idle"
 
+    def sign(self):
+        """Во что сложиться рою: в приложенный файл или ссылку. Пока модель занята, он ждёт с ней."""
+        return "" if reduced_motion() else shapes.of(self.paths + self.loose, self.input.toPlainText())
+
     def user_name(self):
         saved = str(self.box.host.settings.get("user_name", "")).strip()
         if saved:
@@ -1255,6 +1267,7 @@ class LlmPage(FullPage):
         """Пустой экран: приветствие, сфера и приглашение."""
         ready = bool(self.ready_models())
         card = hero.Hero(self.welcome(), self.mood, ready, self.choose_form)
+        card.orb.sign = self.sign
         self.hero = card
         QTimer.singleShot(0, self, self.fit_hero)
         if not getattr(self, "hero_wired", False):
@@ -2181,6 +2194,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 fade = False   # своя реплика прилетает из поля ввода
             if fade and self.isVisible():
                 flow.fade_in(message)
+            if message.role == "user":
+                self.saying = message
+            else:
+                self.send_words(message)
         if message.role == "user":
             message.size_own()
             self.feed.insertWidget(at, message, 0, Qt.AlignRight)
@@ -2190,11 +2207,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.feed.insertWidget(at, message)
         return message
 
+    def send_words(self, message):
+        """Слова просьбы улетают в карточку, которая по ней появилась."""
+        steps, self.flying = getattr(self, "flying", None), None
+        mine, self.saying = getattr(self, "saying", None), None
+        card = message.plaque or getattr(message, "card", None)
+        if not steps or mine is None or card is None or not self.isVisible() or reduced_motion():
+            return
+        question = mine.content
+
+        def go():       # своя реплика уже села на место
+            if isValid(mine) and isValid(card) and card.isVisible():
+                flight.launch(self, mine, card, question, steps)
+
+        QTimer.singleShot(560, self, go)
+
     def warm_up(self):
         """Человек печатает вопрос: модель грузим сразу, чтобы потом не ждать."""
         text = self.input.toPlainText().strip()
         if (not text or not self.isVisible() or not self.model or self.reply.running
-                or self.work.running or skills.understand(text, self.paths + self.loose)):
+                or self.work.running or skills.understand(text, self.paths + self.loose)
+                or route.guess(text, self.paths + self.loose or self.earlier_files())[0]):
             return
         path = self.models.path(self.model)
         if path:
@@ -2536,7 +2569,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
-            steps = [] if quoted else skills.understand(question, known)
+            steps = [] if quoted or route.talk(question) else skills.understand(question, known)
+            if not steps and not quoted:     # правила не узнали — ищем по смыслу
+                mode, found = route.guess(question, known)
+                if mode == "ask":
+                    return self.which_here(question, found)
+                steps = found
             wish = self.wants_notes(question, files, known, steps)
             if wish:
                 return self.notes_here(question, *wish)
@@ -2565,10 +2603,15 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.chat["title"] = (question or names[0]).splitlines()[0][:60]
         message = {"role": "user", "content": content, "shown": question, "files": files,
                    "paths": self.paths + self.loose}
+        # файл в разговоре — действия под рукой при любой фразе; раз выданы, остаются до конца
+        # разговора: описания стоят в самом начале, и их перемена заставляла бы читать всё заново
+        beside = self.paths + self.loose or self.earlier_files()
         tools = None
-        if not document and not link and (self.loose or skills.URL.search(question)
+        if not document and not link and (beside or self.chat.get("acts") or skills.URL.search(question)
                                           or ACTIONISH.search(question) or self.wants_edit(question)):
             tools = skills.schemas()
+            self.chat["acts"] = True
+            self.chat["kit"] = kit = route.kit(question, beside, self.chat.get("kit") or ())
         self.chat["messages"].append(message)
         self.place(Message("user", question, "", files))
         self.input.clear()
@@ -2581,22 +2624,19 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.buffer = ["", ""]
         self.stick = True
         self.idle.stop()
-        system = self.system_prompt()
         memo = guides.context(question, lambda key: bool(self.models.path(key)))
-        if memo:
-            system += "\n\n" + memo
         guide = memos.context(question)
-        if guide:
-            system += "\n\n" + guide
-        extra = "\n\n".join(filter(None, (memo, guide)))
-        ending = docs.instruction(document[0]) if document else "\n\n" + TABLES
-        system += "\n\n" + skills.ABOUT + ("\n" + skills.IN_CHAT if tools else "") + ending
+        # Начало у всех вопросов одинаковое: прочитав его раз, модель дальше берёт готовое. Всё, что
+        # зависит от вопроса (памятки, вид документа), едет вместе с последней репликой.
+        system = "\n\n".join(filter(None, (
+            self.system_prompt(), skills.ABOUT, skills.IN_CHAT if tools else "", TABLES)))
+        ending = docs.instruction(document[0]).strip() if document else ""
+        extra = "\n\n".join(filter(None, (memo, guide, ending)))
         # процессору полные указания — минуты чтения: даём выжимку, каталог только к вопросу о LOVI
-        brief = "\n\n".join(filter(None, (
-            persona.BRIEF, skills.BRIEF if tools or skills.ASKS_LOVI.search(question) else "",
-            extra, skills.IN_CHAT if tools else ""))) + (ending if document else "")
+        brief = "\n\n".join(filter(None, (persona.BRIEF, skills.IN_CHAT if tools else "")))
+        about = skills.BRIEF if tools or skills.ASKS_LOVI.search(question) else ""
         self.document = (document[0], question) if document else None
-        chat, given_files = self.chat, list(message["paths"])
+        chat = self.chat
         think, server, emit = self.think, self.server, self.stream.piece.emit
 
         def job(progress, cancelled):
@@ -2626,10 +2666,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             given = brief if server.slow else system
             server.reading = lambda share: progress(1.0, f"Читаю вопрос · {share * 100:.0f}%")
             history = [{"role": "system", "content": given + ("\n\n" + note if note else "")}] \
-                + spoken(chat["messages"][recap.start(chat):])
+                + with_help(spoken(chat["messages"][recap.start(chat):]),
+                            "\n\n".join(filter(None, (about if server.slow else "", extra))))
             if tools:
                 result = server.chat(history, think, emit, cancelled,
-                                     tools=skills.near(question, given_files) if server.slow else tools)
+                                     tools=[skills.SKILLS[key].schema() for key in kit] or None
+                                     if server.slow else tools)
             else:
                 result = server.chat(history, think, emit, cancelled)
             if cancelled():
@@ -2858,6 +2900,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = [(key, args) for key, args in steps
                  if key != "download" or str(args.get("url", "")) in said]
         steps, fixes = skills.tidy(steps, attached or earlier)
+        self.flying = steps if asked else None
         phone = [key == "to_phone" or (key == "open_tool" and args.get("tool") == "phone")
                  for key, args in steps]
         steps = [step for step, mine in zip(steps, phone) if not mine]
@@ -2942,6 +2985,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
         made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
                 "key": steps[0][0] if steps else ""}   # по ключу карточка берёт значок и итоговый заголовок
+        if len(steps) == 1:      # работа видна на самом файле
+            made["src"] = next(iter(skills.inputs(steps[0][0], (attached, earlier))), "")
         problem = "" if steps or opening else "Не понял, каким инструментом это сделать."
         for key, _ in steps[:1]:
             if skills.SKILLS[key].need_files and not skills.inputs(key, (attached, earlier)):
@@ -2964,6 +3009,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["plan"] = [[key, args] for key, args in steps]
             made["inputs"] = list(attached)
             made["phone"] = any(phone)
+        made["trust"] = trust.of(steps)
         self.launch(made, steps, attached, earlier, any(phone))
 
     def launch(self, made, steps, attached, earlier, phone, offset=0):
@@ -3843,6 +3889,27 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.offer("form", {}, form=form, tool="plan", steps=[[key, args] for key, args in steps],
                    files=list(files), phone=phone)
 
+    def which_here(self, question, steps):
+        """Подходят два действия: спросить кнопками, одно касание — и работа пошла."""
+        attached = self.paths + self.loose
+        files = attached or self.earlier_files()
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        names = "  ".join("📎 " + os.path.basename(p) for p in attached)
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question,
+                                      "files": names, "paths": attached})
+        self.place(Message("user", question, "", names))
+        self.input.clear()
+        self.attached, self.paths, self.loose = [], [], []
+        options = [(str(n), chain.look(key)[0] + (f" в {args['format'].upper()}" if args.get("format") else ""))
+                   for n, (key, args) in enumerate(steps)] + [("", "Другое")]
+        form = {"title": "Что сделать?", "sub": "Подходит и то и другое", "now": True,
+                "rows": [forms.row("which", "", options, pick=-1)]}
+        self.offer("form", {}, form=form, tool="which", question=question, files=list(files),
+                   steps=[[key, args] for key, args in steps])
+
     def offer(self, ask, args, **extra):
         made = {"kind": "ask", "ask": ask, "args": dict(args), **extra}
         self.chat["messages"].append({"role": "assistant", "media": made,
@@ -3963,6 +4030,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if not steps:
                 return self.box.say("Снял все шаги: запускать нечего")
             return self.run_steps("", steps, asked=False, using=made["files"], planned=True)
+        if made["ask"] == "form" and made.get("tool") == "which":
+            if not args.get("which"):    # «Другое»: слова возвращаются в поле, их проще дополнить
+                self.input.setPlainText(made.get("question", ""))
+                self.input.setFocus()
+                return self.status_line.setText("Добавь пару слов, что именно сделать.")
+            key, settings = made["steps"][int(args["which"])]
+            return self.run_steps("", [(key, settings)], asked=False, using=made["files"])
         if made["ask"] == "form":  # args здесь — сам выбор из строк плашки
             key = made["tool"]
             filled = dict(forms.apply(key, made["args"], args), chosen=True)
@@ -4098,7 +4172,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.task_done(error, stopped, result)
         text, thought = self.buffer
         calls = result[2] if result and len(result) > 2 else []
-        if calls and not text.strip():  # модель позвала инструмент вместо ответа
+        if calls:  # позвала инструмент: «Хорошо, сжимаю» рядом с ним не нужно, ответ — сама карточка
             if self.answer:
                 self.answer.hide()
                 self.answer.deleteLater()
