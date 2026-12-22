@@ -425,39 +425,9 @@ def fetched(name, size):
 
 
 def download(url, name, size, sha, progress=_never, cancelled=_never, opener=None):
-    """Качает нейросеть и сверяет отпечаток: чужой или оборванный файл не годится."""
-    if fetched(name, size):
-        return
-    target = store.data_dir() / "models" / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # у каждой загрузки свой черновик: отменённая не должна стереть чужой
-    part = target.with_name(f"{name}.{os.getpid()}-{threading.get_ident()}.part")
-    if opener is None:
-        from . import appupdate
-        opener = getattr(appupdate, "_open", urllib.request.urlopen)
-    digest, done = hashlib.sha256(), 0
-    try:
-        with opener(url) as answer, open(part, "wb") as file:
-            while True:
-                if cancelled():
-                    raise Cancelled()
-                chunk = answer.read(1 << 18)
-                if not chunk:
-                    break
-                file.write(chunk)
-                digest.update(chunk)
-                done += len(chunk)
-                progress(min(done / size, 1.0))
-        if digest.hexdigest() != sha:
-            raise Failed("нейросеть скачалась не целиком, попробуй ещё раз")
-        os.replace(part, target)
-    except OSError as error:
-        if "No space" in str(error):
-            raise Failed("на диске кончилось место") from None
-        raise Failed("нейросеть не скачалась: проверь интернет") from None
-    finally:
-        if part.exists():
-            part.unlink()
+    """Качает нейросеть (или продолжает) и сверяет отпечаток: чужой файл не годится."""
+    from . import modelload
+    modelload.download(url, name, size, sha, progress, cancelled, opener)
 
 
 def fetch_model(progress=_never, cancelled=_never, opener=None):

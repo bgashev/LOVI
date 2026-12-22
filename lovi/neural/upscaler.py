@@ -4,7 +4,7 @@ import threading
 
 import numpy as np
 
-from .. import store, toolwork
+from .. import modelload, store, toolwork
 from . import onnxbuild, redraw
 
 _RELEASE = "https://github.com/xinntao/Real-ESRGAN/releases/download/"
@@ -51,6 +51,15 @@ def ready(key):
     if key == "redraw":
         return redraw.ready()
     return (folder() / (MODELS[key]["name"] + ".onnx")).exists()
+
+
+def left(key):
+    """Сколько байт осталось скачать: после обрыва загрузка продолжится с этого места."""
+    if key == "redraw":
+        return redraw.left()
+    model = MODELS[key]
+    name = model["name"] + (".onnx" if model["build"] is None else ".pth")
+    return model["size"] - modelload.kept(name, model["size"])
 
 
 def prepare(key, progress=lambda *_: None, cancelled=lambda: False, opener=None):

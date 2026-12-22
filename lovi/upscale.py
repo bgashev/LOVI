@@ -135,7 +135,9 @@ class UpscalePage(ShutterPage):
         for card in self.cards:
             card.setChecked(card.key == self.model)
             model = upscaler.MODELS[card.key]
-            card.mark = "✓ готова" if upscaler.ready(card.key) else megabytes(model["size"])
+            rest = 0 if upscaler.ready(card.key) else upscaler.left(card.key)
+            card.mark = ("✓ готова" if upscaler.ready(card.key) else
+                         megabytes(model["size"]) if rest == model["size"] else f"ещё {megabytes(rest)}")
             card.update()
         waiting = sum(item["state"] != "done" for item in self.items)
         if not self.items:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import store, toolwork
+from .. import modelload, store, toolwork
 from . import device, onnxbuild
 
 _SD = "https://huggingface.co/sd2-community/stable-diffusion-2-1-base/resolve/main/"
@@ -44,6 +44,11 @@ def files():
 
 def ready():
     return all((folder() / name).exists() for name in files())
+
+
+def left():
+    """Сколько байт осталось скачать."""
+    return SIZE - sum(modelload.kept(name, size) for name, _, size, _ in (UNET, VAE, LORA))
 
 
 def agreed():
@@ -125,8 +130,10 @@ def prepare(progress=lambda *_: None, cancelled=lambda: False, opener=None):
             return
         if not agreed():
             raise toolwork.Failed("сначала прими условия HYPIR: «Увеличить» → «Дорисовать»")
-        done = 0
-        for name, url, size, sha in (UNET, VAE, LORA):
+        done, files = 0, (UNET, VAE, LORA)
+        # собранная модель ложится рядом со скачанными частями: считаем место сразу на всё
+        modelload.room(left() + UNET[2] + VAE[2])
+        for name, url, size, sha in files:
             toolwork.download(url, name, size, sha,
                               lambda s, done=done, size=size: progress((done + s * size) / SIZE, "Качаю нейросеть, 3 ГБ"),
                               cancelled, opener)
@@ -136,7 +143,7 @@ def prepare(progress=lambda *_: None, cancelled=lambda: False, opener=None):
         except (toolwork.Cancelled, MemoryError):
             raise
         except OSError:
-            raise toolwork.Failed("не хватило места на диске: нужно около 5 ГБ") from None
+            raise toolwork.Failed("не хватило места на диске, скачанное сохранено") from None
         except Exception as problem:
             raise toolwork.Failed("не получилось собрать нейросеть: " + str(problem)[:100]) from None
         for name, *_ in (UNET, VAE, LORA):
