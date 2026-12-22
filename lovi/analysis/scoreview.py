@@ -17,6 +17,7 @@ from ..studio import face, card, sheet, text
 from ..toolparts import painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label, restyle
+from .cosmos import Layers
 from .icons import IconButton
 from .pulse import Metronome
 from .score import arrange, edit, engrave, musicxml, piano
@@ -465,7 +466,8 @@ class ScoreView(QWidget):
         self.built.connect(self.on_built)
         self.sounded.connect(self.on_sound)
         self.toned.connect(self.on_tone)
-        self.stepped.connect(lambda _, line: self.busy and self.say(line + "…"))
+        self.layers = Layers(self)
+        self.stepped.connect(self.on_step)
         self.setFocusPolicy(Qt.StrongFocus)
         self.skin()
         self.show_look()
@@ -520,6 +522,7 @@ class ScoreView(QWidget):
         if level != self.level:
             self.remember(notes_level=level)
         self.level = level
+        self.layers.stop()
         if self.levels.key() != str(level):
             self.levels.blockSignals(True)
             self.levels.select(str(level))
@@ -541,6 +544,12 @@ class ScoreView(QWidget):
         self.busy = True
         token, result, level, options = self.token, self.result, self.level, self.options(self.level)
         how, page = dict(self.how), self.page
+        # слушать запись долго: вместо сухой строки — «Расслоение». При первом открытии идёт «Нотный луч»
+        if level == 4 and transcribe.slot(how["net"]) not in result and self.isVisible() and page.beam.isHidden():
+            self.say("")
+            self.layers.begin(result["wave"], how["net"] == "piano")
+        else:
+            self.layers.stop()
 
         def stop():
             return token != self.token
@@ -569,9 +578,17 @@ class ScoreView(QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def on_step(self, share, line):
+        if not self.busy:
+            return
+        if self.layers.isHidden():
+            return self.say(line + "…")
+        self.layers.progress(share, line)
+
     def on_built(self, token, level, made, error):
         if token != self.token:
             return
+        self.layers.stop()
         self.busy = False
         if error:
             return self.say("Ноты не получились: " + error)
@@ -1071,6 +1088,7 @@ class ScoreView(QWidget):
         self.fall.top = 86 + (tall + 6 if peek else 0)
         self.fall.update()
         self.note.setGeometry(0, top, w, bottom - top)
+        self.layers.setGeometry(self.scroll.geometry())
         self.update()
 
     def paintEvent(self, _):
@@ -1110,6 +1128,7 @@ class ScoreView(QWidget):
         self.stop()
         self.token += 1
         self.busy = False
+        self.layers.stop()
         self.hide()
         self.closed.emit()
 
