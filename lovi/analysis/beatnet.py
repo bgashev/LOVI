@@ -4,6 +4,7 @@
 import numpy as np
 
 from .. import toolwork
+from . import meter
 
 NAME = "beat_this_small.onnx"
 URL = "https://huggingface.co/Andremi/audioweb-models/resolve/main/analysis/" + NAME + "?download=true"
@@ -79,31 +80,6 @@ def peaks(scores):
     return np.array([np.mean(group) / FPS for group in found])
 
 
-def tidy(beats, downs):
-    """Ровная сетка из находок сети: (доли, номера сильных долей, долей в такте) или None.
-
-    В тихих местах сеть часто считает вдвое реже и пропускает начало такта: доли
-    достраиваются шагом плотных мест, слишком длинные такты делятся."""
-    if len(beats) < 8 or len(downs) < 3:
-        return None
-    base = float(np.percentile(np.diff(beats), 20))
-    grid = [float(beats[0])]
-    for a, b in zip(beats[:-1], beats[1:]):
-        grid += list(np.linspace(a, b, max(1, int(round((b - a) / base))) + 1)[1:])
-    grid = np.array(grid)
-    at = sorted({int(np.argmin(np.abs(grid - t))) for t in downs})
-    lengths, counts = np.unique(np.diff(at), return_counts=True)
-    size = int(lengths[counts.argmax()])
-    if size not in (2, 3, 4):
-        return None
-    whole = [at[0]]
-    for a, b in zip(at, at[1:]):
-        times = int(round((b - a) / size))
-        whole += [a + size * k for k in range(1, times)] if times > 1 and (b - a) == size * times else []
-        whole.append(b)
-    return grid, whole, size
-
-
 def maker(progress=toolwork._never, cancelled=lambda: False):
     """grid для engine.analyze: докачивает нейросеть при первом разборе.
 
@@ -148,4 +124,4 @@ def grid(low, net=None, cancelled=lambda: False):
         return None
     downs = peaks(down)
     downs = np.unique([beats[np.argmin(np.abs(beats - t))] for t in downs])
-    return tidy(beats, downs)
+    return meter.grid(beats, downs)

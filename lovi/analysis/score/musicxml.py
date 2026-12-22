@@ -98,7 +98,33 @@ def _tuplets(notes):
     return out
 
 
-def _voice(measure_node, notes, staff, voice, signs, state, total, pickup, unit=BEAT):
+def _accidentals(lines, signs):
+    """{(голос, нота, высота): знак} для одного стана: знак действует до конца такта на все голоса."""
+    out, state = {}, {}
+    order = sorted((note.start, voice, i) for voice, notes in enumerate(lines) for i, note in enumerate(notes))
+    for _, voice, i in order:
+        note = lines[voice][i]
+        for midi, step, alter in note.pitches:
+            spot = (step, spelling.octave(midi, step, alter))
+            if state.get(spot, key_alter(signs, step)) != alter and not note.tie_from:
+                out[voice, i, midi] = SIGN[alter]
+            state[spot] = alter
+    return out
+
+
+def _staff(node, lines, staff, voice, signs, total, unit):
+    """Стан руки: первый голос, а если есть второй — он следом с начала такта."""
+    lines = [notes for notes in lines if notes]
+    marks = _accidentals(lines, signs)
+    for n, notes in enumerate(lines):
+        if n:
+            sub(sub(node, "backup"), "duration", total)
+        shown = {(i, midi): sign for (at, i, midi), sign in marks.items() if at == n}
+        stem = ("up", "down")[n] if len(lines) > 1 else ""
+        _voice(node, notes, staff, voice + n, shown, total, unit, stem)
+
+
+def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem=""):
     four = total == 4 * unit
     beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit)
     tuplets = _tuplets(notes)
@@ -106,7 +132,7 @@ def _voice(measure_node, notes, staff, voice, signs, state, total, pickup, unit=
         kind, dots = (TRIPLET if note.triplet else TYPES if unit == BEAT else FINE)[note.length]
         whole_rest = not note.pitches and note.start == 0 and note.length == total
         for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
-            node = sub(measure_node, "note")
+            node = sub(measure_node, "note", **({"print_object": "no"} if note.hidden else {}))
             if n:
                 sub(node, "chord")
             if midi is None:
@@ -132,11 +158,10 @@ def _voice(measure_node, notes, staff, voice, signs, state, total, pickup, unit=
                     sub(ratio, "actual-notes", 3)
                     sub(ratio, "normal-notes", 2)
             if midi is not None:
-                spot = (step, spelling.octave(midi, step, alter))
-                current = state.get(spot, key_alter(signs, step))
-                if current != alter and not note.tie_from:
-                    sub(node, "accidental", SIGN[alter])
-                state[spot] = alter
+                if (i, midi) in shown:
+                    sub(node, "accidental", shown[i, midi])
+            if midi is not None and stem and kind != "whole":
+                sub(node, "stem", stem)
             sub(node, "staff", staff)
             if n == 0 and i in beams:
                 sub(node, "beam", beams[i], number=1)
@@ -206,10 +231,9 @@ def write(score, chords=True, sections=True, per_line=0):
                 _harmony(node, chord, at, m.signs, m.minor)
         if index == 0 and score.level == 3:
             _words(node, "педаль менять на каждый аккорд", "below", 2, font_style="italic")
-        state = {}
-        _voice(node, m.right, 1, 1, m.signs, state, total, m.pickup, score.unit)
+        _staff(node, (m.right, m.right2), 1, 1, m.signs, total, score.unit)
         sub(sub(node, "backup"), "duration", total)
-        _voice(node, m.left, 2, 5, m.signs, {}, total, m.pickup, score.unit)
+        _staff(node, (m.left, m.left2), 2, 5, m.signs, total, score.unit)
         if index == len(score.measures) - 1:
             sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")

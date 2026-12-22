@@ -137,6 +137,15 @@ class Sound(unittest.TestCase):
 
 
 class Engraving(unittest.TestCase):
+    def test_noteheads_are_drawn(self):
+        """В Verovio 6.5 поменялось устройство значков, и ноты остались без головок."""
+        from lovi.analysis.score import engrave
+        page = engrave.layout(musicxml.write(arrange.arrange(result(), 1)), engrave.Options())[0]
+        root = ET.fromstring(page.svg)
+        heads = [g for g in root.iter() if g.get("class") == "notehead"]
+        self.assertTrue(heads)
+        self.assertTrue(all(any(x.tag.endswith("path") for x in g.iter()) for g in heads))
+
     def test_pages_and_pdf(self):
         try:
             import verovio  # noqa: F401

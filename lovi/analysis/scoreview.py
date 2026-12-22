@@ -164,7 +164,7 @@ class ScoreView(QWidget):
         kept = store.load_settings()
         self.how = {"repeat": True, "pedal": True,
                     "net": "piano" if kept.get("notes_net") == "piano" else "fast",
-                    "full": bool(kept.get("notes_full"))}
+                    "full": bool(kept.get("notes_full", True))}
         self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 150, 36, True)
         self.full = Segmented([("simple", "Упрощённо"), ("full", "Подробно")],
                               "full" if self.how["full"] else "simple", 112, 36, True)

@@ -83,8 +83,9 @@ def _flatten(source):
                 continue
             if tag == "use":
                 group = ET.Element(NS + "g", {"transform": child.get("transform", "")})
-                for part in defs.get(child.get(HREF, "")[1:], []):
-                    group.append(part)
+                shape = defs.get(child.get(HREF, "")[1:])
+                if shape is not None:   # до Verovio 6.5 контур лежал внутри группы, теперь сам по себе
+                    group.extend(list(shape) if len(shape) else [shape])
                 el[i] = group
                 continue
             if tag in ("path", "polygon", "polyline", "rect", "ellipse") and child.get("stroke-width"):

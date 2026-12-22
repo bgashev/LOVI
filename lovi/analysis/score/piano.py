@@ -59,21 +59,35 @@ def tone(midi, seconds, velocity, bank):
     return out.astype(np.float32) * velocity ** 1.4
 
 
+def held(measures, index, line, spot):
+    """Длина ноты со всеми её лигами, в том числе через тактовую черту."""
+    notes = measures[index].lines[line]
+    pitches, length = notes[spot].pitches, notes[spot].length
+    while notes[spot].tie_to:
+        spot += 1
+        if spot >= len(notes):
+            index, spot = index + 1, 0
+            if index >= len(measures) or not measures[index].lines[line]:
+                break
+            notes = measures[index].lines[line]
+        if not notes[spot].tie_from or notes[spot].pitches != pitches:
+            break
+        length += notes[spot].length
+    return length
+
+
 def events(score):
     """[(секунда, длительность, midi, сила)] и начала тактов в секундах."""
     tick = 60 / score.bpm / score.unit
     out, starts, at = [], [], 0.0
-    for m in score.measures:
+    for index, m in enumerate(score.measures):
         starts.append(at)
         changes = sorted(m.pedal) + [m.beats * score.unit]
-        for hand in (m.left, m.right):
-            for note in hand:
+        for line, hand in enumerate(m.lines):
+            for spot, note in enumerate(hand):
                 if not note.pitches or note.tie_from:
                     continue
-                length, spot = note.length, hand.index(note)
-                while hand[spot].tie_to and spot + 1 < len(hand):
-                    spot += 1
-                    length += hand[spot].length
+                length = held(score.measures, index, line, spot)
                 if m.pedal:     # педаль держит звук до своей смены
                     until = next((p for p in changes if p > note.start), changes[-1])
                     length = max(length, until - note.start)

@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from lovi.analysis import beatnet
+from lovi.analysis import beatnet, meter
 
 
 class Fake:
@@ -33,13 +33,44 @@ class BeatNet(unittest.TestCase):
         sparse = np.arange(8, 16, 1.0)
         beats = np.concatenate([dense, sparse, np.arange(16, 24, .5)])
         downs = np.array([0.0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 22])  # такт на 18 пропущен
-        times, strong, size = beatnet.tidy(beats, downs)
+        times, strong, size = meter.grid(beats, downs)
         self.assertEqual(size, 4)
         np.testing.assert_allclose(np.diff(times), .5)
         self.assertEqual(set(np.diff(strong).tolist()), {4})
 
     def test_nothing_found(self):
-        self.assertIsNone(beatnet.tidy(np.arange(4.0), np.array([0.0])))
+        self.assertIsNone(meter.grid(np.arange(4.0), np.array([0.0])))
+
+
+
+class Grid(unittest.TestCase):
+    """Живой темп и ошибки слуха не должны ломать такты."""
+
+    def check(self, gaps, bars=None, drop=(), false=(), extra=()):
+        times = np.concatenate([[.5], .5 + np.cumsum(gaps)])
+        starts = np.cumsum([0] + list(bars or [4] * (len(times) // 4)))
+        starts = [int(i) for i in starts if i < len(times)]
+        beats = np.sort(np.concatenate([times, [(times[i] + times[i + 1]) / 2 for i in extra]]))
+        downs = times[sorted((set(starts) - set(drop)) | set(false))]
+        found, begins, size = meter.grid(beats, downs)
+        np.testing.assert_allclose(found, times)
+        self.assertEqual(begins, starts)
+        return size
+
+    def test_tempo_breathes(self):
+        steady = np.full(159, .5)
+        slower = steady.copy()
+        slower[-40:] *= np.linspace(1, 1.9, 40)
+        for gaps in (steady, slower, .5 * (1 + .3 * np.sin(np.arange(159) / 9)), .6 * np.linspace(1, .6, 159)):
+            self.assertEqual(self.check(gaps), 4)
+
+    def test_mistakes_do_not_tear_bars(self):
+        self.check(np.full(159, .5), drop=(16, 60, 100), false=(30, 77, 130), extra=(21, 90))
+
+    def test_real_changes_are_kept(self):
+        self.check(np.full(159, .5), bars=[4] * 15 + [2] + [4] * 25)
+        self.assertEqual(self.check(np.full(159, .5), bars=[4] * 12 + [3] * 12 + [4] * 20), 4)
+        self.assertEqual(self.check(np.full(119, .5), bars=[3] * 40, drop=(30, 60)), 3)
 
 
 if __name__ == "__main__":

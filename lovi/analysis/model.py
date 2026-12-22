@@ -11,7 +11,7 @@ from .harmony import KEYS, NAMES
 LISTS = ("parts", "chords", "meters")
 STATES = {"sure": "уверенно", "doubt": "под сомнением", "none": "не определить", "ok": "проверено мной"}
 FLATS = {"Db": "C#", "D#": "Eb", "Gb": "F#", "G#": "Ab", "A#": "Bb", "H": "B"}
-VERSION = 2
+VERSION = 3
 
 
 def parse(text):

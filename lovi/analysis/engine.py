@@ -250,6 +250,10 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         a, b = edges[bars[i][0]], edges[bars[j - 1][1]]
         if not alive[i]:
             meters.append(mark("meter", a, b, "?", "none", why="Нет ровного пульса: свободное время."))
+        elif net is not None:
+            for first, last, beats_in in _runs([y - x for x, y in bars[i:j]], size):
+                meters.append(mark("meter", edges[bars[i + first][0]], edges[bars[i + last - 1][1]],
+                                   f"{beats_in}/4"))
         elif size_margin > .06:
             meters.append(mark("meter", a, b, name))
         else:
@@ -348,6 +352,23 @@ def _inversion(item, state, bass):
             and low[root] / total < .15):
         item["val"] += "/" + harmony.NAMES[top]
         item["alt"] = [item["val"], *item["alt"][1:]] if item["alt"] else []
+
+
+def _runs(lengths, size, least=4):
+    """[(с какого такта, по какой, долей в такте)]. Размер меняется, только если новый держится
+    хотя бы четыре такта: затакт и вставной такт в 2/4 размер песни не меняют."""
+    out, i = [], 0
+    while i < len(lengths):
+        j = i + 1
+        while j < len(lengths) and lengths[j] == lengths[i]:
+            j += 1
+        beats_in = lengths[i] if j - i >= least else out[-1][2] if out else size
+        if out and out[-1][2] == beats_in:
+            out[-1] = (out[-1][0], j, beats_in)
+        else:
+            out.append((i, j, beats_in))
+        i = j
+    return out
 
 
 def _part(key, scores, length, start, end):

@@ -3,7 +3,7 @@
 Чтобы не было грязи: длительности по восьмым и шестнадцатым, в аккордах только тоны
 гармонии, случайные чужие звуки отбрасываются, руке не шире октавы."""
 from . import arrange as base
-from . import spelling
+from . import detail, spelling
 
 SCALE = {False: (0, 2, 4, 5, 7, 9, 11), True: (0, 2, 3, 5, 7, 8, 10, 11)}
 
@@ -11,21 +11,20 @@ SCALE = {False: (0, 2, 4, 5, 7, 9, 11), True: (0, 2, 3, 5, 7, 8, 10, 11)}
 class Timeline:
     """Секунды → номер шестнадцатой от начала нот."""
 
-    def __init__(self, bars):
+    def __init__(self, bars, beats=()):
         self.bars, self.offsets, at = bars, [], 0
+        self.ruler = detail.Ruler(bars, beats)
         for bar in bars:
             self.offsets.append(at)
             at += bar.beats * base.BEAT
         self.length = at
 
     def slot(self, t):
-        for bar, offset in zip(self.bars, self.offsets):
-            if t < bar.end + 1e-3:
-                total = bar.beats * base.BEAT
-                x = max(0.0, (t - bar.start) / max(bar.end - bar.start, 1e-3) * total)
-                even = 2 * round(x / 2)  # восьмые предпочтительнее шестнадцатых
-                return offset + (even if abs(x - even) < .65 else round(x))
-        return self.length
+        if not self.bars or t >= self.bars[-1].end:
+            return self.length
+        x = self.ruler.at(t) * base.BEAT
+        even = 2 * round(x / 2)  # восьмые предпочтительнее шестнадцатых
+        return even if abs(x - even) < .65 else round(x)
 
     def bar_of(self, slot):
         for i in range(len(self.bars) - 1, -1, -1):
@@ -199,7 +198,7 @@ def put(measures, line, hand, found, velocity):
             base.hold(notes, at, total - at, total, [])
 
 
-def write(measures, bars, heard):
-    line = Timeline(bars)
+def write(measures, bars, heard, beats=()):
+    line = Timeline(bars, beats)
     put(measures, line, "right", right_hand(line, heard), .75)
     put(measures, line, "left", left_hand(line, heard), .55)

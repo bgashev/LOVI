@@ -27,6 +27,7 @@ class Note:
     fermata: bool = False
     velocity: float = .7
     triplet: bool = False
+    hidden: bool = False      # пауза второго голоса: место занимает, но не печатается
 
 
 @dataclass
@@ -39,9 +40,16 @@ class Measure:
     symbols: list = field(default_factory=list)   # [(позиция, Chord)]
     right: list = field(default_factory=list)
     left: list = field(default_factory=list)
+    right2: list = field(default_factory=list)    # второй голос руки; пусто — его в такте нет
+    left2: list = field(default_factory=list)
     pedal: list = field(default_factory=list)     # позиции, где педаль берётся заново
     dynamic: str = ""
     pickup: bool = False
+
+    @property
+    def lines(self):
+        """Все голоса такта; место в списке у голоса постоянное."""
+        return self.left, self.right, self.left2, self.right2
 
 
 @dataclass
@@ -317,7 +325,7 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=False):
             detail.write(out, bars, heard, result["beats"])
             unit = detail.TICKS
         else:
-            record.write(out, bars, heard)
+            record.write(out, bars, heard, result["beats"])
     if out and out[0].pickup:
         for m in out:
             m.number -= 1
