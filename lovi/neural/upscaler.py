@@ -1,6 +1,7 @@
 """Нейросети увеличения и аккуратная обработка по плиткам без швов."""
 import os
 import threading
+import time
 
 import numpy as np
 
@@ -164,12 +165,33 @@ def plan(size, factor):
     return [(wide, high), (wide * 2, high * 2)] if factor == 8 else [(wide, high)]
 
 
-def upscale(image, key, factor, progress=lambda *_: None, cancelled=lambda: False):
-    """PIL-картинка → увеличенная в factor раз (2, 4 или 8). Прозрачность сохраняется."""
+def upscale(image, key, factor, progress=lambda *_: None, cancelled=lambda: False, clock=None):
+    """PIL-картинка → увеличенная в factor раз (2, 4 или 8). Прозрачность сохраняется.
+    В список clock попадёт, сколько секунд считала нейросеть, без её загрузки."""
     from PIL import Image
     if image.width * image.height * factor * factor > LIMIT or key != "redraw" and \
             image.width * image.height * SCALE * SCALE > LIMIT * 2:
         raise toolwork.Failed("картинка слишком большая для такого увеличения")
+    clock = [] if clock is None else clock
+    if ready(key):
+        from .. import heavy
+        from ..analysis import apart
+        if heavy.outside():     # окно не дёргается, пока считает другой процесс
+            try:
+                made, spent = heavy.upscale(image, key, factor, progress, cancelled)
+                clock.append(spent)
+                return made
+            except apart.Unavailable:
+                pass
+        session(key)
+    started = time.monotonic()
+    made = _upscale(image, key, factor, progress, cancelled)
+    clock.append(time.monotonic() - started)
+    return made
+
+
+def _upscale(image, key, factor, progress, cancelled):
+    from PIL import Image
     alpha = image.getchannel("A") if "A" in image.getbands() else None
     if key == "redraw":     # работает сразу в нужном размере, без лишнего ×4
         _open.clear()

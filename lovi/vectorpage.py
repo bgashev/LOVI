@@ -48,7 +48,7 @@ def build(picture, options, cache, key, progress, cancelled):
         if mask is None:
             toolwork.fetch_model(lambda s: progress(s, "Качаю нейросеть фона"), cancelled)
             progress(0.5, "Ищу фон")
-            mask = cache[("mask", key)] = toolwork.raw_mask(source)
+            mask = cache[("mask", key)] = toolwork.raw_mask(source, cancelled=cancelled)
     if cancelled():
         raise toolwork.Cancelled()
     progress(.7, "Рисую кривые")

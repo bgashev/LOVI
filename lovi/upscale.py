@@ -1,6 +1,5 @@
 """«Увеличить изображение»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
 import os
-import time
 
 from PySide6.QtCore import QRect, Qt
 
@@ -231,11 +230,9 @@ class UpscalePage(ShutterPage):
     # --- работа ----------------------------------------------------------------------
     def timed(self, picture, model, factor, progress, cancelled):
         """Увеличить и заодно узнать, сколько на этом компьютере занимает одна плитка."""
-        upscaler.session(model)
-        count = passes(picture.size, factor, model)
-        started = time.monotonic()
-        made = upscaler.upscale(picture, model, factor, progress, cancelled)
-        spent = time.monotonic() - started
+        count, clock = passes(picture.size, factor, model), []
+        made = upscaler.upscale(picture, model, factor, progress, cancelled, clock)
+        spent = clock[0] if clock else 0
         if min(picture.size) >= upscaler.MODELS[model]["tile"]:
             return made, spent / count
         return made, 0

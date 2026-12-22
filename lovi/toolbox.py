@@ -1873,16 +1873,31 @@ class Cutout(Studio):
                 toolwork.fetch_model(lambda v: progress(v, "Качаю нейросеть"), cancelled)
                 word = "Убираю фон"
             progress(0, word)
-            made, problems = [], []
-            for i, (path, folder) in enumerate(zip(paths, folders)):
-                if cancelled():
-                    break
+            made, problems = {}, []
+
+            def one(path):
                 try:
-                    made.append(toolwork.cutout(path, folder, cancelled=cancelled, masks=masks,
-                                                edits=edits.get(path), **look))
+                    made[path] = toolwork.cutout(path, places[path], cancelled=cancelled,
+                                                 masks=masks, edits=edits.get(path), **look)
                 except toolwork.Failed as problem:
                     problems.append(str(problem))
-                progress((i + 1) / len(paths), word)
+                past.add(path)
+                progress(len(past) / len(paths), word)
+
+            places, past = dict(zip(paths, folders)), set()
+            try:
+                fresh = [p for p in paths if p not in masks]
+                if len(fresh) > 1:      # пачка: нейросеть загружается один раз на всех
+                    toolwork.find_masks(fresh, masks, one, cancelled)
+                for path in paths:
+                    if cancelled():
+                        break
+                    if path not in past:
+                        one(path)
+            except toolwork.Cancelled:
+                if not made:
+                    raise
+            made = [made[p] for p in paths if p in made]
             if not made:
                 if cancelled():
                     raise toolwork.Cancelled()

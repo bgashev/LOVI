@@ -1083,6 +1083,15 @@ def probe_video(url, settings) -> dict:
     return found
 
 
+CODECS = (("H.264", ("avc", "h264")), ("H.265", ("hvc", "hev", "h265")), ("VP9", ("vp9", "vp09")),
+          ("AV1", ("av01", "av1")))  # по порядку, в каком их выбирает загрузка в MP4 и MKV
+
+
+def codec_name(vcodec):
+    low = str(vcodec or "").lower()
+    return next((name for name, starts in CODECS if low.startswith(starts)), "")
+
+
 def describe_video(url, info) -> dict:
     formats = info.get("formats") or [info]
     duration = info.get("duration")
@@ -1121,7 +1130,13 @@ def describe_video(url, info) -> dict:
     webm = any(f.get("ext") == "webm" and f.get("vcodec") != "none" for f in formats)
     h264 = max((min(f["width"], f["height"]) for f in formats if f.get("width") and f.get("height")
                 and str(f.get("vcodec")).startswith(("avc", "h264", "hvc", "hev"))), default=0)
-    return {"webm": webm, "h264_top": h264, "top": max(sizes, default=0), "kind": "video", "aspect": frame[0] / frame[1] if frame else None, "url": url, "title": info.get("title") or platform_of(url),
+    order, codecs = [name for name, _ in CODECS], {}
+    for item in formats:  # каким кодеком придёт каждая высота
+        name = codec_name(item.get("vcodec"))
+        if name and item.get("width") and item.get("height"):
+            res = min(item["width"], item["height"])
+            codecs[res] = min(codecs.get(res, name), name, key=order.index)
+    return {"webm": webm, "codecs": codecs, "h264_top": h264, "top": max(sizes, default=0), "kind": "video", "aspect": frame[0] / frame[1] if frame else None, "url": url, "title": info.get("title") or platform_of(url),
             "duration": duration, "thumb": info.get("thumbnail"),
             "headers": info.get("http_headers") or {},
             "qualities": choices or [("best", "Максимум", 0)], "audio": has_audio,

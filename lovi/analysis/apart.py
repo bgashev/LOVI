@@ -25,6 +25,7 @@ from . import dsp
 MARK = "@@LOVI@@"
 GRACE = 4.0         # с: столько отменённый процесс прибирает за собой
 live = set()
+inside = False      # мы и есть дочерний процесс
 
 
 class Unavailable(Exception):
@@ -108,36 +109,46 @@ def _spawn(folder):
                             creationflags=quiet)
 
 
-def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False):
-    """(итог, звук или None). Отмена отпускает сразу, процесс догасает сам."""
+def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False, arrays=None,
+        take=None, event=None, litter=()):
+    """(итог, звук или None). Отмена отпускает сразу, процесс догасает сам.
+    arrays кладутся в папку задания, take(папка) забирает готовое, event(папка, номер) — часть
+    работы готова; litter — файлы, которые не должны остаться, если дело не доведено до конца."""
     folder = tempfile.mkdtemp(prefix="lovi-apart-")
-    process = None
+    process, whole = None, False
     try:
         try:
             with open(os.path.join(folder, "ask.pkl"), "wb") as file:
                 pickle.dump({"job": job, "ask": ask, "verdicts": dict(device.verdicts)}, file)
             if audio is not None:
                 np.save(os.path.join(folder, "audio.npy"), audio)
+            for name, value in (arrays or {}).items():
+                np.save(os.path.join(folder, name + ".npy"), value)
             process = _spawn(folder)
         except OSError as problem:
             raise Unavailable(str(problem)) from None
         live.add(process)
-        _follow(process, progress, cancelled)
+        _follow(process, progress, cancelled,
+                event and (lambda number: event(folder, number)))
         with open(os.path.join(folder, "answer.pkl"), "rb") as file:
             answer = pickle.load(file)
         if answer["error"] is not None:
             raise toolwork.Cancelled() if answer["stopped"] else toolwork.Failed(answer["error"])
         device.verdicts.update(answer["verdicts"])
         sound = np.load(os.path.join(folder, "audio.npy")) if job == "read" else None
+        if take is not None:
+            take(folder)
+        whole = True
         return answer["result"], sound
     finally:
         if process is None:
             shutil.rmtree(folder, ignore_errors=True)
         else:
-            threading.Thread(target=_bury, args=(process, folder), daemon=True).start()
+            threading.Thread(target=_bury, args=(process, folder, () if whole else litter),
+                             daemon=True).start()
 
 
-def _follow(process, progress, cancelled):
+def _follow(process, progress, cancelled, event=None):
     """Пересказывать ход, пока процесс не закончит."""
     lines = queue.Queue()
 
@@ -158,18 +169,20 @@ def _follow(process, progress, cancelled):
         if line is None:
             if not up:
                 raise Unavailable("процесс не ответил")
-            raise toolwork.Failed("разбор неожиданно прервался, попробуй ещё раз")
+            raise toolwork.Failed("счёт неожиданно прервался: возможно, не хватило памяти")
         if not line.startswith(MARK):
             continue
         said = json.loads(line[len(MARK):])
         up = True
         if said == "done":
             return
-        if said != "up":
+        if isinstance(said, dict):
+            event(said["ready"])
+        elif said != "up":
             progress(*said)
 
 
-def _bury(process, folder):
+def _bury(process, folder, litter=()):
     """Попросить остановиться, подождать, добить и убрать папку."""
     try:
         if process.poll() is None:
@@ -180,6 +193,15 @@ def _bury(process, folder):
         process.wait()
     live.discard(process)
     shutil.rmtree(folder, ignore_errors=True)
+    for path in litter:
+        for _ in range(10):     # FFmpeg мог пережить процесс на миг и ещё держать файл
+            try:
+                os.remove(path)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(.3)
 
 
 @atexit.register
@@ -191,6 +213,8 @@ def drop():
 
 # --- со стороны дочернего процесса ---------------------------------------------------
 def serve(folder) -> int:
+    global inside
+    inside = True
     if hasattr(os, "nice"):
         os.nice(5)
 
@@ -217,7 +241,12 @@ def serve(folder) -> int:
         with open(os.path.join(folder, "ask.pkl"), "rb") as file:
             ask = pickle.load(file)
         device.verdicts.update(ask["verdicts"])
-        answer["result"] = JOBS[ask["job"]](folder, ask["ask"], progress, lambda: os.path.exists(stop))
+        halted = lambda: os.path.exists(stop)
+        if ask["job"] in JOBS:
+            answer["result"] = JOBS[ask["job"]](folder, ask["ask"], progress, halted)
+        else:
+            from .. import heavy
+            answer["result"] = heavy.JOBS[ask["job"]](folder, ask["ask"], progress, halted, tell)
     except toolwork.Cancelled:
         answer.update(error="", stopped=True)
     except MemoryError:
