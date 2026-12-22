@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import voiceparts
 from ..widgets import T
-from . import chips, dots, lens, miniplayer, resultparts
+from . import chips, dots, lens, miniplayer, resultparts, trust
 from .diskcard import disk_card
 from .cards import kit
 from .scan import ScanView
@@ -93,6 +93,8 @@ class Files:
             self.rows.addWidget(self.row(path))
             if path in self.players and state == "done":
                 self.rows.addWidget(self.players[path])
+        if made.get("trust") and state == "done":     # «Примерно» и «Придумано»; точное не помечаем
+            self.rows.addWidget(trust.Badge(*made["trust"]))
         pair = made.get("compare")
         if pair and self.compare and state == "done" and all(os.path.exists(p) for p in pair):
             self.rows.addWidget(lens.Capsule("До и после", lambda: self.compare(*pair), "soft",

@@ -354,6 +354,8 @@ class Card(QWidget):
             self.picks[group] ^= {index}
             return self.wake()
         self.picks[group] = index
+        if self.form.get("now"):     # одно касание: выбрал — значит ответил
+            return self.go()
         if group in self.thumbs:
             self.thumbs[group] = (self.thumbs[group][0], float(index))
         self.wake()

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 from .. import store
 from ..analysis import songnet
 from ..widgets import T
-from . import lens, notesjob, glasscard
+from . import lens, notesjob, glasscard, trust
 from .ask import SHADOW, WIDE, Card
 
 
@@ -231,6 +231,8 @@ class ResultCard(QWidget):
                           f"<b>{info['meter']}</b> &nbsp;·&nbsp; {info['length']}")
         passport.setStyleSheet(f"color: {T['fg']}; font-size: 13px;")
         panel.box.addWidget(passport)
+        panel.box.addWidget(trust.Badge(*trust.WHY["analyze_audio" if pick["task"] in ("chords", "info")
+                                                  else "piano_notes"]))
         png = out.get("png", "")
         if os.path.isfile(png):
             panel.box.addWidget(Sheet(png))
