@@ -283,7 +283,9 @@ export function piano() {
   inner.bezierCurveTo(.1, 1.92, -.08, long - cut, -.36, long - cut);
   inner.bezierCurveTo(-.6, long - cut, -h + cut, 2.08, -h + cut, 1.8);
   inner.lineTo(-h + cut, .34);
-  const wall = rim.clone(); wall.holes.push(inner);
+  const wall = new THREE.Shape();                    // стенки начинаются за клавиатурой: сама она открыта
+  wall.moveTo(-h, .2); wall.lineTo(h, .2); wall.lineTo(h, .72); wall.bezierCurveTo(h, 1.12, .3, 1.12, .2, 1.55);
+  wall.bezierCurveTo(.13, 1.95, -.06, long, -.36, long); wall.bezierCurveTo(-.62, long, -h, 2.1, -h, 1.8); wall.lineTo(-h, .2); wall.holes.push(inner);
   const lay = (shape, height, y, mat, bevel = .006) => {
     const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 28 }), mat);
     m.rotation.x = -Math.PI / 2; m.position.y = y; m.castShadow = m.receiveShadow = true;
@@ -307,7 +309,7 @@ export function piano() {
   fine.add(box(mats.felt, 0, .807, -.47, 1.32, .004, .018), new Limb(mats.brass, .004, .004).span(V(-h + .005, .972, -.36), V(-h + .005, .972, -1.8)));
   for (let i = 0; i < 5; i++) { const x = -.52 + i * .27; fine.add(ball(mats.brass, x, .803, -[1.9, 1.95, 1.6, 1.24, .98][i], .016, .004, .016)); }
   const badge = (text, w, hgt) => { const c = document.createElement('canvas'); c.width = 512; c.height = 128; const q = c.getContext('2d'); q.font = '600 84px Georgia, serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillStyle = '#e2bd68'; q.letterSpacing = '14px'; q.fillText(text, 262, 66); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: .35, metalness: .6, depthWrite: false })); };
-  const front = badge('LOVI', .2, .05); front.position.set(0, .845, -.1885); g.add(front);
+  const front = badge('LOVI', .2, .05); front.position.set(0, .872, -.1755); front.rotation.x = -.14; g.add(front);
   const sideName = badge('LOVI', .34, .085); sideName.rotation.y = Math.PI / 2; sideName.position.set(h + .0085, .82, -.37); g.add(sideName);
   g.add(fine);
   // крышка: петли на басовой стороне, открыта в зал
@@ -317,8 +319,9 @@ export function piano() {
   lid.add(lay(flat, .018, 0, mats.lacquer, .003)); g.add(lid);
   g.add(new Limb(mats.lacquer, .011, .009).span(V(h - .04, .95, -.62), V(-h + 1.24 * Math.cos(.66), .97 + 1.24 * Math.sin(.66), -.62)));
   // клавиатурный узел
-  g.add(box(mats.lacquer, 0, .655, -.05, wide, .06, .3), ...[-1, 1].map(k => { const c = new THREE.Shape(); c.moveTo(-.09, .68); c.lineTo(.13, .68); c.lineTo(.13, .9); c.bezierCurveTo(.09, .9, .07, .835, .02, .8); c.bezierCurveTo(-.03, .775, -.09, .78, -.09, .72); const m = new THREE.Mesh(new THREE.ExtrudeGeometry(c, { depth: .118, bevelEnabled: true, bevelSize: .006, bevelThickness: .006, bevelSegments: 3, curveSegments: 14 }), mats.lacquer); m.rotation.y = Math.PI / 2; m.position.set(k * .685 - .059, 0, 0); m.castShadow = true; return m; }));
-  g.add(box(mats.lacquer, 0, .83, -.2, wide - .04, .2, .02), box(mats.felt, 0, .752, -.166, 1.23, .008, .012));
+  g.add(box(mats.lacquer, 0, .668, -.06, wide, .09, .29), box(mats.lacquer, 0, .716, .034, wide - .24, .05, .022), box(mats.ebony, 0, .715, -.085, 1.24, .012, .17), ...[-1, 1].map(k => { const c = new THREE.Shape(); c.moveTo(-.09, .68); c.lineTo(.13, .68); c.lineTo(.13, .9); c.bezierCurveTo(.09, .9, .07, .835, .02, .8); c.bezierCurveTo(-.03, .775, -.09, .78, -.09, .72); const m = new THREE.Mesh(new THREE.ExtrudeGeometry(c, { depth: .118, bevelEnabled: true, bevelSize: .006, bevelThickness: .006, bevelSegments: 3, curveSegments: 14 }), mats.lacquer); m.rotation.y = Math.PI / 2; m.position.set(k * .685 - .059, 0, 0); m.castShadow = true; return m; }));
+  g.add(box(mats.felt, 0, .757, -.165, 1.23, .008, .01));
+  const flap = new THREE.Group(); flap.position.set(0, .765, -.172); flap.rotation.x = -.14; flap.add(box(mats.lacquer, 0, .095, -.01, wide - .27, .19, .02)); g.add(flap);
   const rest = new THREE.Group(); rest.position.set(0, .98, -.36); rest.rotation.x = -.3;        // пюпитр
   rest.add(box(mats.lacquer, 0, .1, 0, .68, .2, .014), box(mats.paper, -.11, .125, .012, .2, .27, .004), box(mats.paper, .1, .125, .012, .2, .27, .004)); g.add(rest);
   for (const [x, z] of [[-.6, -.2], [.6, -.2], [-.32, -1.95]]) { g.add(new Limb(mats.lacquer, .034, .062).span(V(x, .07, z), V(x, .6, z)), ball(mats.brass, x, .035, z, .032)); }

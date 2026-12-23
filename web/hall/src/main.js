@@ -314,7 +314,7 @@ function aim(name, now) {
   const ratio = innerWidth / innerHeight;
   const back = (w, fov) => w / 2 / Math.tan(fov * Math.PI / 360) / ratio;
   if (name === 'balcony') { want.fov = 30; const d = Math.max(9.6, back(view.wide + 1.4, 30)); want.pos.set(view.x * .9, 4.9, Math.min(15, d + 1.2)); want.at.set(view.x, .75, 0); }
-  else if (name === 'close') { want.fov = 34; want.pos.set(view.hands.x - .55, 1.72, view.hands.z + 2.35); want.at.copy(view.hands).add(V(.22, -.0, -.1)); }
+  else if (name === 'close') { want.fov = 34; want.pos.set(view.hands.x - .95, 1.78, view.hands.z + 1.75); want.at.copy(view.hands).add(V(.16, -.02, -.1)); }
   else { want.fov = 25; const d = Math.max(11.4, back(view.wide + 2.6, 25)); want.pos.set(view.x * .7 - .5, 1.42, Math.min(17, d)); want.at.set(view.x * .92, 1.42, 0); }
   drag.goal = 1; drag.x = drag.y = 0;
   if (now) { cam.pos.copy(want.pos); cam.at.copy(want.at); cam.fov = want.fov; }
@@ -375,3 +375,9 @@ window.stats = () => ({ calls: renderer.info.render.calls, tris: renderer.info.r
 let manual = location.hash === '#manual'; if (!manual) renderer.setAnimationLoop(ms => draw(ms / 1000));
 window.seatAt = (n) => aim(n, true);
 send('loaded');
+window.probe = (from, long) => {                       // проверка: скорость рук и цена кадра без отрисовки
+  const n = Math.round(long * 60), rows = players.map(() => ({ L: [], R: [] })), t0 = performance.now();
+  for (let i = 0; i < n; i++) { const t = from + i / 60, f = look(energy, t); players.forEach(p => p.frame(t, true, f)); if (i % 1 === 0) players.forEach((p, k) => { for (const s of ['L', 'R']) rows[k][s].push(p.body.at[B['wrist' + s]].clone()); }); }
+  const cost = (performance.now() - t0) / n;
+  return { cost: +cost.toFixed(2), hands: rows.map((r, k) => [players[k].kind || players[k].constructor.name, ...['L', 'R'].map(s => { let v = 0, a = 0, last = 0; for (let i = 1; i < r[s].length; i++) { const x = r[s][i].distanceTo(r[s][i - 1]) * 60; v = Math.max(v, x); if (i > 1) a = Math.max(a, Math.abs(x - last) * 60); last = x; } return s + ' ' + v.toFixed(2) + ' м/с, ' + a.toFixed(0) + ' м/с²'; })]) };
+};
