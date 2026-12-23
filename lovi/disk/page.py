@@ -334,6 +334,25 @@ QHeaderView {{ background: transparent; }}
             self.run(path if os.path.isdir(path) else os.path.dirname(os.path.abspath(path)))
             return
 
+    def show_path(self, path):
+        """Открыть папку, которую уже разобрали (в чате или здесь), без повторного счёта."""
+        if self.work.running or not path:
+            return
+        ready = scan.recall(path)
+        if ready is None:          # программу перезапускали: считаем заново сами, без выбора папки
+            return self.run(path)
+        self.target, self.task = path, "scan"
+        self.basket.clear()
+        self.show_result(ready)
+
+    def show_result(self, result):
+        self.result, self.node, self.kind = result, result.root, None
+        self.dupes = getattr(result, "dupes", None)
+        self.page_index(2)
+        self.tabs.select("map")
+        self.fill()
+        self.update()
+
     # --- работа ----------------------------------------------------------------------
     def run(self, path):
         if self.work.running or not path:
@@ -394,17 +413,15 @@ QHeaderView {{ background: transparent; }}
     def on_finished(self, result, error, stopped):
         if self.task == "scan":
             if result is not None:
-                self.result, self.node, self.dupes, self.kind = result, result.root, None, None
-                self.page_index(2)
-                self.tabs.select("map")
-                self.fill()
+                scan.remember(self.target, result)
+                self.show_result(result)
                 stats.track("tool.disk")
             else:
                 self.result = None
                 self.home()
         else:
             if result is not None:
-                self.dupes = result
+                self.dupes = self.result.dupes = result
             self.page_index(2)
             self.fill()
         if error:

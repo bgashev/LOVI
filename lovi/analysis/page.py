@@ -274,7 +274,7 @@ class AnalysisPage(FullPage):
         self.views.changed.connect(self.show_view)
         self.voice_btn = IconButton("voice", "Убрать вокал", self.toggle_voice, "flat", self)
         self.another_btn = IconButton("file", "Другой файл", self.browse, "flat", self)
-        self.export_btn = IconButton("export", "Экспорт ▾", self.export_menu, "flat", self)
+        self.export_btn = IconButton("export", "Экспорт", self.export_menu, "flat", self)
         self.group = (self.voice_btn, self.another_btn, self.export_btn)
         self.group_box = QRect()
         self.actions += [self.views]

@@ -157,8 +157,30 @@ def label(text, name=""):
     return item
 
 
-def button(text, name="", slot=None):
-    item = QPushButton(text)
+class MenuButton(QPushButton):
+    """Кнопка с меню: галочка нарисована, а не набрана значком «▾», и нажимается вся кнопка."""
+    ROOM = "\u2003\u2002"      # место под галочку справа от подписи
+
+    def setText(self, text):
+        super().setText(text + self.ROOM)
+        self.setAccessibleName(text)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        self.ensurePolished()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        ink = self.palette().color(self.foregroundRole())
+        p.setPen(QPen(ink, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        wide = self.fontMetrics().horizontalAdvance(self.text())
+        x = min(self.width() - 14.0, (self.width() + wide) / 2 - 5)
+        y = self.height() / 2
+        p.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+
+
+def button(text, name="", slot=None, menu=False):
+    item = MenuButton() if menu else QPushButton()
+    item.setText(text)
     item.setObjectName(name)
     item.setCursor(Qt.PointingHandCursor)
     item.setAutoDefault(False)

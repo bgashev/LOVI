@@ -27,7 +27,7 @@ from . import caught
 from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
-from .catcher import SIZE, Catcher
+from .catcher import Catcher
 from .caughtcard import CaughtCard
 from .freshcard import VersionCard
 from . import healer as healing
@@ -36,6 +36,8 @@ from .sheet import Sheet
 from .showcase import GlassSegmented
 from .trim import Trim
 from .smart import SmartField, bolt, halt
+from .startart import paint_pair
+from .startparts import ActionCapsule
 from .nod import ArrowButton
 from .compressor import Compressor
 from .converter import Converter, natural
@@ -51,7 +53,8 @@ from .radar import Radar
 from .toolbox import SOON, Toolbox
 from . import dropclip, dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
-from .loader import Capsule, Chips, Choice, Levels, folder as glass_folder
+from .loader import Capsule, Chips, Choice, Levels
+from .headrow import HeadRow
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
 from . import prefs
@@ -66,8 +69,7 @@ from .screentext import service as screentext
 from .taskdock import TaskDock
 from . import switcher
 from .llm import ready as llm_ready, swarm
-from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files, glyph,
-                     GLYPHS)
+from .island import (COMPRESSOR, CONVERTER, KEYS, LOADER, SHORT, TOOLS, Island, Soon, describe_files)
 from .comet import Shine
 from .receipt import Receipt
 from .logout import LogoutVeil
@@ -114,7 +116,8 @@ def total_size(files):
 HANDOVER = 700  # мс тишины, после которых пачка из Проводника считается полной
 
 SECTION_PHRASES = ("", "Что во что превратим?", "Ужму до нужного размера", "")
-SECTION_NOTES = ("", "Брось сюда фото, видео или звук", "Брось сюда PDF, фото, видео или звук", "")
+SITE_CHIPS = ["YouTube", "Instagram", "TikTok", "VK", "и другие"]
+SECTION_CHIPS = (SITE_CHIPS, ["фото", "видео", "звук"], ["PDF", "фото", "видео", "звук"])
 
 AUDIO_RANKS = {"orig": 3, "mp3": 2, "m4a": 2, "flac": 3, "wav": 3}
 AUDIO_NOTES = {"orig": "без перекодирования", "mp3": "играет везде", "m4a": "AAC",
@@ -430,6 +433,7 @@ class Window(QWidget):
         self.t0 = time.monotonic()
         self.drop_y = 0.0      # 0: дома, 1: в центре
         self.drop_scale = 1.0
+        self.spread = 0.0
         self.orbit, self.waiting = None, 0.0  # экран ожидания и когда он начался
         self.ghost = None      # 0..1: ссылка летит в каплю
         self.rings = []
@@ -538,6 +542,9 @@ class Window(QWidget):
             except OSError:
                 pass
         self.after = After(self)  # луна «что сделать после»
+        self.build_head()
+        self.place_drops()
+        self.sync_catcher()
         self.start_healing()
         self.release_checked = float("-inf")
         if appupdate.enabled():
@@ -567,19 +574,16 @@ class Window(QWidget):
         self.field.setParent(self.field_holder)
         self.field.resized.connect(lambda h: self.field_holder.setFixedHeight(h + 2))
         box.addWidget(self.field_holder)
-        self.chips = Chips(["YouTube", "Instagram", "TikTok", "VK", "и другие"])
+        self.pick_btn = button("Выбрать файлы", "go", self.browse_section)
+        self.actions = ActionCapsule(self.pick_btn, self.browse_folder, self.paste_files)
+        self.actions.hide()
+        box.addWidget(self.actions, 0, Qt.AlignHCenter)
+        self.chips = Chips(SITE_CHIPS)
         box.addWidget(self.chips)
         self.input.setAcceptDrops(False)  # всё брошенное разбирает окно
         self.soon = Soon()
         self.soon.hide()
         box.addWidget(self.soon)
-        self.pick_gap = QWidget()
-        self.pick_gap.setFixedHeight(10)
-        self.pick_gap.hide()
-        box.addWidget(self.pick_gap)
-        self.pick_btn = button("Выбрать файлы", "go", self.browse_section)
-        self.pick_btn.hide()
-        box.addWidget(self.pick_btn, 0, Qt.AlignHCenter)
         self.smart_line = QWidget()
         self.smart_line.setFixedHeight(34)
         row = QHBoxLayout(self.smart_line)
@@ -662,17 +666,12 @@ class Window(QWidget):
                     and getattr(self, "state", "") in ("home", "smart") and shown > .5
                     and not getattr(self, "peek", None) and not getattr(self, "intro", None))
         catcher.sync(self.tasks, time.monotonic() < getattr(self, "done_until", 0.0))
-        phone = self.width() - self.drops.width() - 62 if hasattr(self, "drops") else 0
-        catcher.place(phone, shown)
-        catcher.setVisible(show)
-        self.place_update(phone - SIZE - 6 if show else phone)
+        head = getattr(self, "head", None)
+        if head is None:  # окно ещё собирается
+            return
+        head.slots[catcher].y = int(10 - 24 * (1 - shown))  # въезжает вместе с главным экраном
+        head.want(catcher, show)
         self.sync_logins()
-
-    def place_update(self, edge):
-        """Капсула о новой версии: слева от «Улова», а без него — слева от телефона."""
-        line = getattr(self, "update_line", None)
-        if line is not None:
-            line.move(int(edge) - line.width() - 8, 12)
 
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
@@ -788,37 +787,13 @@ class Window(QWidget):
             radius = 40 + 290 * (1 - (1 - v) ** 3)
             p.drawEllipse(QPointF(x, y), radius, radius)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        if (self.state != "sheet" and self.drop_scale > .02 and self.section == LOADER
-                and abs(self.form) < .001):
-            self.paint_folder(p, cx, cy, now)
-        elif self.state != "sheet" and self.drop_scale > .02:
-            t = now - self.t0
-            if self.state == "busy":
+        if self.state != "sheet" and self.drop_scale > .02:
+            if self.state == "busy" and abs(self.form) >= .001:
+                p.setBrush(QColor(T["ac"]))
                 self.orbit.paint(p, cx, cy, now - self.waiting, min(self.drop_y, 1.0),
                                  self.height(), drop_path)
             else:
-                wave = (1 - math.cos(t * math.pi / 2)) / 2
-                size = 104 * self.drop_scale * (1.12 if self.hot else 1)
-                drop = drop_path(cx, cy + 7 * wave, size * (1 + .04 * wave),
-                                 size * (1.08 - .12 * wave), 1 - wave)
-                p.drawPath(drop if abs(self.form) < .001 else
-                           self.formed(drop, cx, cy + 7 * wave, size))
-                charge = self.bolt_shown * max(0.0, 1 - 2 * self.form)
-                if charge > .02:  # капля заряжена
-                    p.setBrush(QColor(T["on"]))
-                    p.drawPath(bolt(cx, cy + 7 * wave + 4, 48 * charge * self.drop_scale))
-                    p.setBrush(QColor(T["ac"]))
-                for index in (1, 2):  # значок раздела
-                    near = 1 - abs(self.form - index)
-                    if near > .05:
-                        color = QColor(T["on"])
-                        color.setAlphaF(min(near, 1.0))
-                        glyph(p, GLYPHS[index], QPointF(cx, cy + 7 * wave),
-                              44 * self.drop_scale * min(near, 1.15), color, 2.2,
-                              (1 - near) * -110)
-                        p.setPen(Qt.NoPen)
-                        p.setBrush(QColor(T["ac"]))
+                self.paint_start(p, cx, cy, now)
         if self.ghost is not None:
             # поле сворачивается в шарик, а шарик ныряет в каплю
             v = self.ghost
@@ -838,22 +813,17 @@ class Window(QWidget):
             p.drawRoundedRect(rect, min(rect.width(), rect.height()) / 2,
                               min(rect.width(), rect.height()) / 2)
 
-    def paint_folder(self, p, cx, cy, now):
-        """«Загрузчик»: стеклянная папка вместо капли. Пока смотрю ссылку, стрелка прыгает."""
-        t = now - self.t0
+    def paint_start(self, p, cx, cy, now):
+        """Стеклянная пара разделов. Пока смотрю ссылку, плитки покачиваются."""
         busy = self.state == "busy"
-        wave = (1 - math.cos(t * math.pi / 2)) / 2
-        lift = (.5 + .5 * math.sin((now - self.waiting) * 5)) if busy else \
-            (1.1 if self.hot else .25 * wave)
-        size = 200 * self.drop_scale * (1.08 if self.hot else 1) * (.9 + .1 * self.folder_in)
-        dark = QColor(T["bg"]).lightness() < 128
-        p.setOpacity(self.folder_in)
-        p.drawImage(QRectF(cx - size / 2, cy - size * .55, size, size), glass_folder(lift, dark))
-        p.setOpacity(1)
-        if self.bolt_shown > .02:  # умный режим: папка заряжена
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ac"]))
-            p.drawPath(bolt(cx - 40 * self.drop_scale, cy + 21, 34 * self.bolt_shown * self.drop_scale))
+        wave = (1 - math.cos((now - self.t0) * math.pi / 2)) / 2
+        lift = math.sin((now - self.waiting) * 5) if busy else wave
+        arrived = self.folder_in if abs(self.form) < .001 else 1.0
+        self.spread += ((1.0 if self.hot else 0.0) - self.spread) * .22  # плитки расходятся плавно
+        paint_pair(p, QPointF(cx, cy + 4 * wave), min(max(float(self.form), 0.0), 2.0),
+                   self.drop_scale * (1.08 if self.hot else 1) * (.9 + .1 * arrived),
+                   self.spread, lift,
+                   self.bolt_shown * max(0.0, 1 - 2 * self.form), arrived)
         if not busy:
             return
         p.save()
@@ -882,13 +852,6 @@ class Window(QWidget):
             offset = event.position() - self.drop_home()
             if math.hypot(offset.x(), offset.y()) < 62 and not self.section:
                 self.paste()
-
-    def formed(self, drop, cx, cy, size):
-        """Капля на пути между разделами: капля, скруглённый квадрат, круг."""
-        shapes = (drop, round_path(cx, cy, size, size * .96, .9),
-                  round_path(cx, cy, size, size * .96, .56))
-        index = 0 if self.form < 1 else 1
-        return blend(shapes[index], shapes[index + 1], self.form - index)
 
     # --- разделы -----------------------------------------------------------
     def set_section(self, index):
@@ -921,7 +884,9 @@ class Window(QWidget):
                                      QEasingCurve(QEasingCurve.OutCubic))
         else:
             self.form_anim = animate(self, float(self.form), target, 620, step, curve)
-        self.chips.setVisible(loader)
+        if index < TOOLS:
+            self.chips.set_names(SECTION_CHIPS[index])
+        self.chips.setVisible(index < TOOLS)
         self.error.setText("")
         self.login_btn.hide()
         self.field_holder.setVisible(loader)
@@ -939,7 +904,7 @@ class Window(QWidget):
         else:
             self.smart_line.hide()
             self.phrase.show_text(SECTION_PHRASES[index])
-            self.soon.show_text(SECTION_NOTES[index])
+            self.soon.show_text("")  # строка под метками — только для отказов
             self.setFocus()
         self.show_sections()
 
@@ -1029,6 +994,19 @@ class Window(QWidget):
     def browse_section(self):
         self.section_screen(self.section).browse()
 
+    def browse_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Взять всё из папки", self.settings.get("folder", ""))
+        if folder:
+            self.take_files(self.section, [folder])
+
+    def paste_files(self):
+        mime = QApplication.clipboard().mimeData()
+        files = (local_files(mime) or pasted_picture(mime)) if mime is not None else []
+        if files:
+            self.take_files(self.section, files)
+        else:
+            self.soon.show_text("В буфере нет файлов")
+
     def show_sections(self):
         """Пустой раздел показывает каплю и кнопку, с файлами — рабочий экран."""
         empty = (self.section in (CONVERTER, COMPRESSOR)
@@ -1039,9 +1017,7 @@ class Window(QWidget):
                 self.tools.setGeometry(self.rect())
             self.tools.setVisible(soon)
             self.sync_page()
-        self.pick_gap.setVisible(empty)
-        self.pick_btn.setVisible(empty)
-        self.soon.tag = False
+        self.actions.setVisible(empty)
         for index in (CONVERTER, COMPRESSOR):
             screen = self.section_screen(index)
             full = self.section == index and not empty and self.state == "home"
@@ -1060,7 +1036,9 @@ class Window(QWidget):
     def place_drops(self):
         full = self.drops.height() >= 44
         self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
-        self.phone_btn.move(self.width() - self.drops.width() - (50 if full else 62), 10)
+        phone = self.width() - self.drops.width() - (50 if full else 62)
+        if hasattr(self, "head"):
+            self.head.place(phone + self.phone_btn.width())
         self.sync_logins()
 
     def sync_switch(self):
@@ -1087,6 +1065,19 @@ class Window(QWidget):
         else:
             self.tools.home()
         self.sync_switch()
+
+    def build_head(self):
+        """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
+        self.head = HeadRow(self, self.after.place)
+        for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
+                            (self.login_pill, 8)):
+            self.head.slots.pop(widget, None)
+            self.head.add(widget, gap)
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher) else 12
+        for widget in (self.gear_btn, self.caption, self.after.moon):
+            self.head.add(widget)
+        for widget in (self.gear_btn, self.caption, self.phone_btn):
+            self.head.want(widget, True)
 
     def sync_page(self):
         """Большой инструмент: капсула прячется, окну даётся место; ушли — всё возвращается."""
@@ -1462,9 +1453,8 @@ class Window(QWidget):
 
     # --- окно действий ------------------------------------------------
     def corners(self, visible):
-        self.gear_btn.setVisible(visible)
-        self.caption.setVisible(visible)
-        self.phone_btn.setVisible(visible)
+        for widget in (self.gear_btn, self.caption, self.phone_btn):
+            self.head.want(widget, visible)
         self.sync_logins()
         self.sync_catcher()
 
@@ -4083,14 +4073,11 @@ class Window(QWidget):
         """Капсула видна только на самом «Загрузчике»."""
         if not hasattr(self, "login_pill"):
             return
-        shown = self.state == "home" and self.section == LOADER and not self.gear_btn.isHidden()
-        self.login_pill.setVisible(shown)
-        self.login_pill.move(self.header_edge() - self.login_pill.width() - 8, 12)
-
-    def header_edge(self):
-        """Левый край того, что в шапке уже стоит справа: следующий встаёт левее, не поверх."""
-        near = (self.phone_btn, getattr(self, "catcher", None), getattr(self, "update_line", None))
-        return min(w.x() for w in near if w is not None and not w.isHidden() or w is self.phone_btn)
+        head = getattr(self, "head", None)
+        if head is None:
+            return
+        shown = self.state == "home" and self.section == LOADER and head.wanted(self.gear_btn)
+        head.want(self.login_pill, shown)
 
     def set_gpu(self, on):
         self.set_option("gpu", bool(on))
@@ -4438,12 +4425,13 @@ class Window(QWidget):
             self.tray.show_update_item()
         if self.dismissed != version:
             self.update_line.show_state(self.stage, line, note, progress)
+            self.head.want(self.update_line, True)
             self.sync_catcher()
             self.raise_chrome()
 
     def dismiss_update(self):
         self.dismissed = self.release["version"]
-        self.update_line.hide()
+        self.head.want(self.update_line, False)
 
     def tray_update(self):
         """Один щелчок в трее: скачать и поставить. Вход в аккаунт для этого не нужен."""

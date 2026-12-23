@@ -66,7 +66,7 @@ class ViewerWindow(QWidget):
         self.header = QWidget()
         self.header.setFixedHeight(TOP)
         row = QHBoxLayout(self.header)
-        row.setContentsMargins(16, 6, 100, 6)
+        row.setContentsMargins(16, 6, Drops.WIDTH + 18, 6)
         row.setSpacing(4)
         mark = label("")
         mark.setTextFormat(Qt.RichText)  # «LOVI» — фирменным шрифтом
@@ -84,7 +84,7 @@ class ViewerWindow(QWidget):
         row.addLayout(self.actions_row)
         row.addSpacing(6)
         row.addWidget(IconButton("open", "Открыть", "Ctrl+O", self.browse))
-        self.lovi = button("В LOVI ▾", "acc", self.lovi_menu)
+        self.lovi = button("В LOVI", "acc", self.lovi_menu, menu=True)
         self.lovi.setFocusPolicy(Qt.NoFocus)
         self.lovi.setStyleSheet("min-height: 34px; max-height: 34px; border-radius: 17px; "
                                 "padding: 0 14px;")

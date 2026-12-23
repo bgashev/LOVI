@@ -284,7 +284,7 @@ class TouchPadPage(FullPage):
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(button("Отклонить", "soft", lambda: self.answer(False)))
         row.addWidget(button("Разрешить", "go", lambda: self.answer(True)))
-        self.address_btn = button("", "chip", self.pick_address)
+        self.address_btn = button("", "chip", self.pick_address, menu=True)
         self.kick_btn = button("Отключить телефон", "soft", self.kick)
 
         left = QFrame()
@@ -457,7 +457,7 @@ QFrame#panel QLabel {{ border: none; background: transparent; }}
         self.code.setVisible(bool(hub) and not active)
         self.kick_btn.setVisible(bool(active))
         self.address_btn.setVisible(bool(hub))
-        self.address_btn.setText(f"Адрес {self.ip} ▾")
+        self.address_btn.setText(f"Адрес {self.ip}")
         self.power.glyph = "t_lock" if blocked else "t_power"
         self.power.set_state("ready", "Дать доступ" if blocked else "Выключить" if hub else "Включить")
         self.code.update()

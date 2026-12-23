@@ -576,23 +576,33 @@ class After(QObject):
             if tasks is not None and not tasks.isHidden():
                 edge = min(edge, tasks.x())
             return QPoint(edge - 8, y), "right"
-        near = [window.drops, window.phone_btn, window.login_pill,
-                getattr(window, "catcher", None), getattr(window, "update_line", None),
+        near = [window.drops,
                 getattr(getattr(window, "taskdock", None), "button", None)]  # кружок «Задач»
         edge = min(w.x() for w in near if w is not None and not w.isHidden())
+        head = getattr(window, "head", None)
+        if head is not None:  # ряд шапки сам знает свой край, даже пока всё в пути
+            edge = min(edge, head.left())
         return QPoint(edge - 8, 27), "right"
 
     def place(self):
         page = getattr(self.window, "phone_page", None)
         hidden = page is not None and not page.isHidden()  # поверх «Моста» луна не лезет
         spot = None if hidden else self.spot()
+        head = getattr(self.window, "head", None)
         if spot is None:
-            self.moon.hide()
+            if head is not None:
+                if head.wanted(self.moon):
+                    head.want(self.moon, False)
+            else:
+                self.moon.hide()
             self.menu.hide()
             return
         self.moon.compact = self.moon.target() > spot[0].x()
         self.moon.place(*spot)
-        if not self.moon.isVisible():
+        if head is not None:
+            if not head.wanted(self.moon):
+                head.want(self.moon, True)
+        elif not self.moon.isVisible():
             self.moon.show()
         if not self.menu.isVisible():
             self.moon.raise_()

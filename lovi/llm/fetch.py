@@ -3,6 +3,7 @@
 Один поток с Hugging Face часто идёт заметно медленнее канала: ограничение на соединение
 обходится тем, что файл берётся кусками параллельно. Рядом с .part лежит карта готовых кусков,
 поэтому «Пауза» и обрыв не теряют скачанное."""
+import http.client
 import json
 import threading
 import time
@@ -112,7 +113,7 @@ def parallel(open_range, part, size, report, cancelled):
                         plan["done"].append(index)
                         save()
                     return
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, http.client.HTTPException) as error:
                 if attempt == TRIES - 1:
                     raise error
                 stop.wait(1 + attempt)

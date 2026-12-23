@@ -175,6 +175,11 @@ TABLES = ("Если просят сравнить, свести данные и�
           "одной-двумя фразами под ней. Обычный разговор пиши без таблиц.")
 
 
+def reading_words(share):
+    """Что сказать, пока модель читает вопрос: вместо процентов — ход мысли."""
+    return "Вникаю" if share < .4 else "Ловлю мысль" if share < .8 else "Собираю ответ"
+
+
 class Markdown(QTextBrowser):
     """Ответ модели. Разметка без HTML, ничего не подгружает и никуда не переходит."""
 
@@ -639,7 +644,7 @@ class Message(QFrame):
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = chain.Thread(made, page.compare if page else None,
                                            page.hear_tracks if page else None,
-                                           (lambda: page.open_place({"tool": "disk"}, []))
+                                           (lambda path="": page.open_place({"tool": "disk", "path": path}, []))
                                            if page else None,
                                            page.open_in_player if page else None)
                 if page:
@@ -650,7 +655,7 @@ class Message(QFrame):
                 box.setContentsMargins(0, 0, 0, 0)
                 self.plaque = plaque.Plaque(made, page.compare if page else None,
                                             page.hear_tracks if page else None,
-                                            (lambda: page.open_place({"tool": "disk"}, []))
+                                            (lambda path="": page.open_place({"tool": "disk", "path": path}, []))
                                             if page else None,
                                             page.open_in_player if page else None)
                 if page:   # «Стоп» в шапке останавливает только свою работу
@@ -921,6 +926,7 @@ class LlmPage(FullPage):
         self.updating, self.asked_check = "", False
         self.server = engine.shared()   # тот же, что греет фоновая подготовка
         self.ram = store.memory_gb()
+        self.fast_chip = store.fast_chip()
         self.loading = ""
         self.queue = []             # модели, которые скачаем следом, одну за другой
         self.after_download = None  # (модель, плашка, подсказка): что сделать после загрузки
@@ -1053,7 +1059,7 @@ class LlmPage(FullPage):
         self.input.viewport().setAcceptDrops(False)
         self.drop_fx = DropField(self, self.dock, self.files_btn)
         # пока модели нет, поля ввода нет: вместо него капсула «Скачать»
-        self.gate = Gate(self.dock, self.starter_size,
+        self.gate = Gate(self.dock, self.starter_size, self.starter_name,
                          lambda: self.act(self.loading or self.starter()),
                          lambda: self.open_models("text"))
         self.work.progress.connect(lambda *_: self.gate_sync())
@@ -1579,7 +1585,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                               else self.act(key))
 
     def starter(self):
-        return catalog.starter(self.ram, store.fit)
+        settings = self.box.host.settings
+        slow = (settings.get(fitness.KEY) or {}).get("slow")   # уже замерили: считает процессор
+        fast = self.fast_chip and settings.get("gpu", True) and not slow
+        return catalog.starter(self.ram, store.fit, fast)
 
     def open_models(self, kind):
         self.offered = False
@@ -1603,6 +1612,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.panel.sync()
         self.talk_parts()
         self.gate_sync()
+
+    def starter_name(self):
+        return catalog.find(self.starter())["name"]
 
     def starter_size(self):
         return f"{catalog.find(self.starter())['gb']:.1f}".replace(".", ",") + " ГБ"
@@ -2661,10 +2673,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                                                    lambda *_: None, cancelled, temperature=.2)[0])
                 if cancelled():
                     raise Cancelled()
-            progress(1.0, "Читаю вопрос")
+            progress(1.0, reading_words(0))
             note = recap.note(chat)
             given = brief if server.slow else system
-            server.reading = lambda share: progress(1.0, f"Читаю вопрос · {share * 100:.0f}%")
+            server.reading = lambda share: progress(1.0, reading_words(share))
             history = [{"role": "system", "content": given + ("\n\n" + note if note else "")}] \
                 + with_help(spoken(chat["messages"][recap.start(chat):]),
                             "\n\n".join(filter(None, (about if server.slow else "", extra))))
@@ -4061,6 +4073,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь LOVI PDF
             key = "viewpdf"
         host.open_target(key)
+        if key == "disk" and args.get("path") and host.tools.page is not None:
+            return host.tools.page.show_path(args["path"])   # уже посчитано: показываем сразу
         if host.tools.page is not None and host.tools.page is not self and files:
             fit = [p for p in files if suits(key, p)]
             if fit:

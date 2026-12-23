@@ -118,7 +118,7 @@ class EqPanel(QWidget):
         self.setMinimumHeight(190)
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName("Эквалайзер")
-        self.presets = button("Пресеты ▾", "soft", self.menu)
+        self.presets = button("Пресеты", "soft", self.menu, menu=True)
         self.presets.setParent(self)
         self.presets.setFocusPolicy(Qt.NoFocus)
         self.presets.setStyleSheet("min-height: 32px; max-height: 32px; border-radius: 14px; "

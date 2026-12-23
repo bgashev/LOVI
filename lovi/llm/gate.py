@@ -42,11 +42,12 @@ def mix(a, b, k):
 
 
 class Gate(QWidget):
-    def __init__(self, dock, size, press, other):
-        """size() — сколько весит предлагаемая модель; press() — скачать или отменить;
+    def __init__(self, dock, size, name, press, other):
+        """size() и name() — вес и имя модели под этот компьютер; press() — скачать или отменить;
         other() — открыть каталог."""
         super().__init__(dock.parentWidget())
         self.dock, self.size_of, self.press, self.other = dock, size, press, other
+        self.name_of = name
         self.locked = False
         self.share = None      # None — ждём; 0…1 — качается
         self.opening = None    # когда началось раскрытие
@@ -151,7 +152,8 @@ class Gate(QWidget):
 
     def link(self):
         pill = self.capsule()
-        return QRectF(pill.center().x() - 70, pill.bottom() + 6, 140, 20)
+        wide = min(360, self.width())
+        return QRectF(pill.center().x() - wide / 2, pill.bottom() + 6, wide, 20)
 
     def at(self, pos):
         if self.opening:
@@ -262,5 +264,7 @@ class Gate(QWidget):
         if not self.opening:
             p.setFont(font(11, False))
             p.setPen(QColor(T["ac"] if self.over == "link" else T["mu"]))
-            p.drawText(self.link(), Qt.AlignCenter, LINK)
+            # пока не качаем, говорим, что именно советуем этому компьютеру
+            advice = f"{self.name_of()} под твой ПК · " if self.share is None else ""
+            p.drawText(self.link(), Qt.AlignCenter, advice + LINK)
         p.setOpacity(1.0)
