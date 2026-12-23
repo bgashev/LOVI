@@ -302,7 +302,8 @@ class AnalysisPage(FullPage):
         self.kind.setParent(self)
         self.kind.changed.connect(self.change_kind)
         self.words = WordsView(self)
-        self.words.closed.connect(lambda: self.kind.select("music"))
+        self.words.closed.connect(self.leave_words)
+        self.back_to_notes = False
         self.words_btn = IconButton("doc", "Расшифровка", self.open_words, "flat", self)
         self.group = (self.words_btn, *self.group)
         self.dust, self.beam = StarDust(self), NoteBeam(self)
@@ -505,9 +506,19 @@ class AnalysisPage(FullPage):
 
     def open_words(self):
         """Тот же файл, что разобран, — в текст."""
+        self.back_to_notes = not (self.score.isHidden() and self.beam.isHidden())
+        if self.back_to_notes:          # экран нот убираем: два экрана друг на друге не живут
+            self.score.close_view()
         self.kind.select("words")
         if self.path and self.words.path != self.path:
             self.words.load(self.path)
+
+    def leave_words(self):
+        """Из «Расшифровки» — туда, откуда пришли."""
+        self.kind.select("music")
+        back, self.back_to_notes = self.back_to_notes, False
+        if back:
+            self.open_notes()
 
     def load(self, path, forced_bpm=None):
         if self.work.running:
@@ -585,7 +596,8 @@ class AnalysisPage(FullPage):
             self.show_result(*result)
             stats.track("tool.analysis")
         self.show_state()
-        if self.result and not error and not stopped and store.load_settings().get("notes_view") != "desk":
+        if self.result and not error and not stopped and not self.writing() \
+                and store.load_settings().get("notes_view") != "desk":
             self.dust.stop()        # сразу к нотам; кто ушёл в «Разбор», тому открываем его
             self.open_notes()
         elif self.result and not self.dust.isHidden():
