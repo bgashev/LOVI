@@ -1,4 +1,4 @@
-"""Мелкие детали окон LOVI PDF и LOVI Audio Editor: пилюля состояния, масштаб «Стекло», капсула значков."""
+"""Мелкие детали окна LOVI PDF: пилюля состояния, масштаб «Стекло», капсула значков."""
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget

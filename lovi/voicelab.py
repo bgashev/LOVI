@@ -1,15 +1,7 @@
-"""Ядро LOVI Audio Editor без Qt: проект, дорожки, клипы, эффекты и сведение.
-
-Звук хранится в numpy (2 × N, float32, 44,1 кГц). Эффекты — цепочки фильтров FFmpeg: они быстрые,
-проверенные и есть в любой сборке FFmpeg, которую везёт LOVI. Сведение: каждая дорожка — клипы с
-усилением и затуханиями → её цепочка эффектов → громкость и панорама → сумма → мастер (лимитер)."""
-import copy
-import hashlib
-import json
+"""Обработка голоса и звука для LOVI AI, без Qt: чтение и запись, эффекты FFmpeg, шумодав, паузы, громкость LUFS."""
 import math
 import os
 import subprocess
-import uuid
 
 import numpy as np
 
@@ -18,10 +10,10 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def ffmpeg():
-    from ..engine import ffmpeg_path
+    from .engine import ffmpeg_path
     path = ffmpeg_path()
     if not path:
-        from ..toolwork import Failed
+        from .toolwork import Failed
         raise Failed("не найден FFmpeg")
     return path
 
@@ -32,7 +24,7 @@ def read(path):
                              "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"],
                             capture_output=True, creationflags=NO_WINDOW)
     if result.returncode or len(result.stdout) < 8:
-        from ..toolwork import Failed
+        from .toolwork import Failed
         raise Failed("в файле нет звука или он повреждён")
     return np.frombuffer(result.stdout, np.float32).reshape(-1, 2).T.copy()
 
@@ -46,7 +38,7 @@ def run_filter(audio, chain):
                              "-f", "f32le", "-"], input=np.ascontiguousarray(audio.T, dtype="<f4").tobytes(),
                             capture_output=True, creationflags=NO_WINDOW)
     if result.returncode:
-        from ..toolwork import Failed
+        from .toolwork import Failed
         raise Failed("эффект не сработал: " + result.stderr.decode("utf-8", "replace")[-160:])
     out = np.frombuffer(result.stdout, np.float32)
     return out.reshape(-1, 2).T.copy() if out.size >= 2 else np.zeros((2, 0), np.float32)
@@ -63,7 +55,7 @@ def write(audio, path):
                             input=np.ascontiguousarray(audio.T, dtype="<f4").tobytes(), capture_output=True,
                             creationflags=NO_WINDOW)
     if result.returncode:
-        from ..toolwork import Failed
+        from .toolwork import Failed
         raise Failed("не получилось сохранить: " + result.stderr.decode("utf-8", "replace")[-160:])
 
 
@@ -225,202 +217,6 @@ PRESETS = {
 
 # --- проект -----------------------------------------------------------------------------------------
 COLOURS = ("#FF5C39", "#6B5CFF", "#2F9E6E", "#F2A13C", "#2F6FD6", "#B04CB5", "#E2557E", "#3BA7B5")
-
-
-def new_id():
-    return uuid.uuid4().hex[:10]
-
-
-def track(name, index=0):
-    return {"id": new_id(), "name": name, "colour": COLOURS[index % len(COLOURS)], "volume": 0.0, "pan": 0.0,
-            "mute": False, "solo": False, "fx": [], "clips": []}
-
-
-def clip(source, start, length, name=""):
-    return {"id": new_id(), "source": source, "name": name, "start": float(start), "offset": 0.0,
-            "length": float(length), "gain": 0.0, "fade_in": 0.0, "fade_out": 0.0, "reverse": False}
-
-
-class Project:
-    def __init__(self):
-        self.sources = {}          # id → numpy (2, N)
-        self.names = {}            # id → имя файла
-        self.tracks = [track("Дорожка 1")]
-        self.master = [{"kind": "limit", "params": {"ceiling": -1}, "on": True}]
-        self.bpm, self.snap = 120.0, True
-        self.markers = []          # метки на шкале: {"id", "at", "name"}
-        self.cache = {}
-
-    def add_source(self, audio, name):
-        key = new_id()
-        self.sources[key] = audio.astype(np.float32, copy=False)
-        self.names[key] = name
-        return key
-
-    def length(self):
-        ends = [c["start"] + c["length"] for t in self.tracks for c in t["clips"]]
-        return max(ends, default=0.0)
-
-    def state(self):
-        return copy.deepcopy({"tracks": self.tracks, "master": self.master, "bpm": self.bpm, "markers": self.markers})
-
-    def restore(self, state):
-        self.tracks, self.master, self.bpm = copy.deepcopy(state["tracks"]), copy.deepcopy(state["master"]), state["bpm"]
-        self.markers = copy.deepcopy(state.get("markers", []))
-
-    def find_clip(self, cid):
-        for t in self.tracks:
-            for c in t["clips"]:
-                if c["id"] == cid:
-                    return t, c
-        return None, None
-
-    # --- сведение ---
-    def crossings(self, t):
-        """Длины перекрытий соседних клипов дорожки: {id клипа: (вход, выход)} в секундах — там идёт кроссфейд."""
-        clips = sorted(t["clips"], key=lambda c: c["start"])
-        result = {}
-        for earlier, later in zip(clips, clips[1:]):
-            overlap = min(earlier["start"] + earlier["length"], later["start"] + later["length"]) - later["start"]
-            if overlap > .002:
-                result.setdefault(earlier["id"], [0.0, 0.0])[1] = overlap
-                result.setdefault(later["id"], [0.0, 0.0])[0] = overlap
-        return result
-
-    def clip_audio(self, c, cross=(0.0, 0.0)):
-        audio = self.sources.get(c["source"])
-        if audio is None:
-            return np.zeros((2, 0), np.float32)
-        a = int(c["offset"] * RATE)
-        b = a + int(c["length"] * RATE)
-        piece = audio[:, max(0, a):min(audio.shape[1], b)].copy()
-        if c.get("reverse"):
-            piece = piece[:, ::-1].copy()
-        gain = 10 ** (c.get("gain", 0.0) / 20)
-        if gain != 1:
-            piece *= gain
-        n = piece.shape[1]
-        for key, rising in (("fade_in", True), ("fade_out", False)):
-            k = min(n, int(c.get(key, 0.0) * RATE))
-            if k > 1:
-                ramp = np.linspace(0, 1, k, dtype=np.float32) ** 2
-                if rising:
-                    piece[:, :k] *= ramp
-                else:
-                    piece[:, -k:] *= ramp[::-1]
-        for k, rising in ((int(cross[0] * RATE), True), (int(cross[1] * RATE), False)):
-            k = min(n, k)
-            if k > 1:       # равная мощность: сумма двух клипов в перекрытии не прибавляет громкости
-                ramp = np.sin(np.linspace(0, math.pi / 2, k, dtype=np.float32))
-                if rising:
-                    piece[:, :k] *= ramp
-                else:
-                    piece[:, -k:] *= ramp[::-1]
-        return piece
-
-    def track_audio(self, t, total):
-        """Клипы дорожки на её отрезке времени, затем её цепочка эффектов (кешируется)."""
-        key = hashlib.md5(json.dumps([t["clips"], t["fx"], total], sort_keys=True).encode()).hexdigest()
-        if key in self.cache:
-            return self.cache[key]
-        out = np.zeros((2, total), np.float32)
-        cross = self.crossings(t)
-        for c in t["clips"]:
-            piece = self.clip_audio(c, cross.get(c["id"], (0.0, 0.0)))
-            at = int(c["start"] * RATE)
-            end = min(total, at + piece.shape[1])
-            if end > at:
-                out[:, at:end] += piece[:, :end - at]
-        effects = chain(t["fx"])
-        if effects and out.shape[1]:
-            done = run_filter(out, effects)
-            fitted = np.zeros((2, max(total, done.shape[1])), np.float32)
-            fitted[:, :done.shape[1]] = done
-            out = fitted
-        if len(self.cache) > 24:
-            self.cache.clear()
-        self.cache[key] = out
-        return out
-
-    def mix(self, master=True, only=None):
-        total = int(math.ceil(self.length() * RATE)) + RATE // 2
-        if total <= RATE // 2:
-            return np.zeros((2, 0), np.float32)
-        tails = [t for t in self.tracks if t["fx"]]
-        total += RATE * 2 if tails else 0          # хвосты реверба и эха
-        solo = any(t["solo"] for t in self.tracks)
-        out = np.zeros((2, total), np.float32)
-        for t in self.tracks:
-            if only is not None and t["id"] != only:
-                continue
-            if t["mute"] or (solo and not t["solo"] and only is None):
-                continue
-            audio = self.track_audio(t, total)
-            gain = 10 ** (t["volume"] / 20)
-            pan = max(-1.0, min(1.0, t["pan"]))
-            left, right = math.cos((pan + 1) * math.pi / 4) * math.sqrt(2), math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
-            n = min(total, audio.shape[1])
-            out[0, :n] += audio[0, :n] * gain * left
-            out[1, :n] += audio[1, :n] * gain * right
-        if master:
-            effects = chain(self.master)
-            if effects:
-                out = run_filter(out, effects)
-        return out
-
-    # --- правки ---
-    def split(self, cid, at):
-        t, c = self.find_clip(cid)
-        if c is None or not (c["start"] < at < c["start"] + c["length"]):
-            return None
-        cut = at - c["start"]
-        twin = dict(c, id=new_id(), start=at, offset=c["offset"] + cut, length=c["length"] - cut, fade_in=0.0)
-        c["length"], c["fade_out"] = cut, 0.0
-        t["clips"].append(twin)
-        return twin
-
-    def mono_of(self, source, audio, channel=None):
-        """Моно-версия источника (или один канал) для волны: считаем один раз, а не при каждой перерисовке."""
-        monos = self.__dict__.setdefault("monos", {})
-        known = monos.get((source, channel))
-        if known is None or known[0] is not audio:
-            line = audio.mean(axis=0) if channel is None else audio[min(channel, audio.shape[0] - 1)]
-            known = (audio, line.astype(np.float32))
-            monos[(source, channel)] = known
-        return known[1]
-
-    def is_stereo(self, source):
-        """Каналы заметно различаются: тогда волну рисуем двумя дорожками."""
-        audio = self.sources.get(source)
-        flags = self.__dict__.setdefault("stereo", {})
-        if audio is None or audio.shape[0] < 2:
-            return False
-        if source not in flags or flags[source][0] is not audio:
-            step = max(1, audio.shape[1] // 200000)
-            diff = float(np.abs(audio[0, ::step] - audio[1, ::step]).max())
-            flags[source] = (audio, diff > 2e-3)
-        return flags[source][1]
-
-    def peek(self, t, total):
-        """Готовая дорожка из кэша или None: для измерителя, который не должен ничего пересчитывать."""
-        key = hashlib.md5(json.dumps([t["clips"], t["fx"], total], sort_keys=True).encode()).hexdigest()
-        return self.cache.get(key)
-
-    def peaks(self, source, start, length, count, channel=None):
-        """Огибающая для рисования волны: count пар (мин, макс)."""
-        audio = self.sources.get(source)
-        if audio is None or count <= 0:
-            return np.zeros((count, 2), np.float32)
-        a, b = int(start * RATE), int((start + length) * RATE)
-        whole = self.mono_of(source, audio, channel)
-        a, b = max(0, a), min(audio.shape[1], b)
-        mono = whole[a:b]
-        if mono.size < count:
-            idx = np.linspace(0, max(0, mono.size - 1), count).astype(int) if mono.size else np.zeros(count, int)
-            values = mono[idx] if mono.size else np.zeros(count, np.float32)
-            return np.stack([np.minimum(values, 0), np.maximum(values, 0)], axis=1)
-        usable = mono[: mono.size // count * count].reshape(count, -1)
-        return np.stack([usable.min(axis=1), usable.max(axis=1)], axis=1)
 
 
 def seconds_text(value, fine=True):

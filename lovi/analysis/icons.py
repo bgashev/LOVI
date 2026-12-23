@@ -135,6 +135,18 @@ def draw(p, kind, box, color):
         line((9, 5), (8.6, 9), (5.6, 12))
         line((15, 5), (15.4, 9), (18.4, 12))
         line((3, 19), (21, 19))
+    elif kind in ("zoomin", "zoomout"):
+        p.drawEllipse(QRectF(4, 4, 12.5, 12.5))
+        line((15, 15), (20, 20))
+        line((7.6, 10.25), (12.9, 10.25))
+        if kind == "zoomin":
+            line((10.25, 7.6), (10.25, 12.9))
+    elif kind in ("mark_a", "mark_b"):              # скобка и полоска, к которой она встаёт
+        way = 1 if kind == "mark_a" else -1
+        at = lambda x: 12 + (x - 12) * way
+        line((at(11), 4), (at(6), 4), (at(6), 20), (at(11), 20))
+        line((at(19), 12), (at(11), 12))
+        line((at(14), 9), (at(11), 12), (at(14), 15))
     elif kind == "stop":
         fill((7, 7), (17, 7), (17, 17), (7, 17))
     elif kind in ("keep", "cut"):

@@ -3,9 +3,9 @@
 import math
 import time
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontMetricsF, QPainter, QPen,
-                           QPixmap)
+                           QPixmap, QRegion)
 from PySide6.QtWidgets import QWidget
 
 from ..parts import font
@@ -67,6 +67,7 @@ class LivingEdge(QWidget):
         self.offline, self.off = offline, 0.0   # offline() — сети нет; off — плавная доля 0…1
         self.calm, self.calm_share = calm, 0.0   # calm() — чат в покое: луч на полную, иначе приглушён
         self.hot, self.rect_now = False, QRectF()
+        self.label_was = QRect()
         self.under = None      # нижняя строка панели: сколько места остаётся плашке
         self.cache = {}        # готовые подписи: заново их рисовать на каждом кадре незачем
         self.hit = Hit(dock.parentWidget(), self)
@@ -136,7 +137,23 @@ class LivingEdge(QWidget):
             self.calm_share = quiet
         self.clock.setInterval(16 if busy or self.hot or self.net > .02
                                or self.now_morphing() else 33)
-        self.update()
+        self.update(self.busy_area())
+
+    def busy_area(self):
+        """Что на самом деле меняется: рамка с лучом и подписи. Середина поля от кадра к кадру та же,
+        и перерисовывать её вместе со всем, что под ней, 60 раз в секунду незачем."""
+        dock = QRect(SIDE, TOP, self.dock.width(), self.dock.height())
+        turn = int(self.dock.radius) + 2
+        still = QRegion(dock.adjusted(turn, 12, -turn, -12)) | QRegion(dock.adjusted(12, turn, -12, -turn))
+        area = QRegion(self.rect()) - still
+        label = self.rect_now.toAlignedRect().adjusted(-4, -4, 4, 4)
+        if self.now_morphing() or label != self.label_was:   # подпись сменила ширину: чистим и прежнее место
+            area |= QRegion(self.label_was | QRect(SIDE + 8, dock.bottom() - 46, dock.width() // 2, 34))
+        self.label_was = label
+        area |= label
+        if self.net > .001:
+            area |= QRect(SIDE, 0, 180, TOP + 16)
+        return area
 
     def now_morphing(self):
         return time.monotonic() - self.changed < MORPH + .05

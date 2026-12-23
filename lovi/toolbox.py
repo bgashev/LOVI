@@ -72,7 +72,6 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
          ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
-         ("audiolab", "LOVI Audio Editor", "Дорожки, эффекты, голос", "tool.audiolab"),
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
@@ -111,8 +110,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "viewpdf": "просмотрщик пдф документ читать редактор подпись разделить соединить склеить объединить листы порядок страниц повернуть",
          "viewcdr": "coreldraw корел макет cdr просмотрщик",
          "viewarchive": "архиватор распаковать запаковать zip rar 7z winrar bandizip сжать папку",
-         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача",
-         "audiolab": "аудиоредактор звуковой редактор студия звукозаписи дорожки мультитрек микшер эффекты реверб эхо компрессор эквалайзер голос обработка тональность питч fl studio cubase audition подкаст запись микрофон сведение мастеринг"}
+         "viewtorrent": "торрент torrent magnet qbittorrent скачать раздача"}
 # разделы программы тоже лежат на витрине
 SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке"),
             ("convert", "Конвертер", "Сменить формат"),
@@ -121,7 +119,7 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 # повторяются там, где умеют работать с этим типом файлов
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
-    ("audio", "Аудио", "", "", ("audiolab", "loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
+    ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "vector", "screentext", "viewcdr", "convert", "compress")),
     ("other", "Прочее", "", "", ("viewpdf", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
@@ -143,8 +141,6 @@ def suits(key, path):
         return ext in PHOTO or ext == ".gif"
     if key == "notes":
         return ext in (".lovinotes", ".musicxml", ".mxl")
-    if key == "audiolab":
-        return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "editor":
         return ext in convert.VIDEO_TYPES or ext in convert.AUDIO_TYPES or ext in PHOTO
     if key == "video":
@@ -3280,8 +3276,8 @@ class VoiceSplit(Page):
         self.mode = Segments((("fast", "Быстро"), ("studio", "Студия")),
                                    box.host.settings.get("voice_mode", "fast"), 80, 40, True)
         self.mode.setParent(self)
-        self.mode.setToolTip("Быстро: одна нейросеть.\nСтудия: две нейросети, минус чище, "
-                             "но примерно в два с половиной раза дольше")
+        self.mode.setToolTip("Быстро: лёгкая нейросеть.\nСтудия: сильная нейросеть, голос и минус намного чище. "
+                             "Нужна видеокарта, на одном процессоре — в несколько раз дольше")
         self.mode.changed.connect(self.pick_mode)
         self.dest.hide()  # вместо слов значки
         self.dest = Icons((("near", "beside", "Сохранить рядом с оригиналом"),
@@ -3667,7 +3663,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "audiolab": ("audiolab.page", "AudioPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),

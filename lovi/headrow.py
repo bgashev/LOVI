@@ -64,6 +64,16 @@ class HeadRow(QObject):
         self.anchor = anchor
         self.arrange()
 
+    def settle(self):
+        """Всё, что ещё в пути, сразу на место."""
+        for slot in self.slots.values():
+            slot.at = slot.goal
+            if slot.span is not None:
+                slot.span = float(slot.widget.width())
+            self.show_slot(slot)
+        self.timer.stop()
+        self.arrange()
+
     def left(self):
         """Левый край того, что сейчас стоит в ряду (вместе с тем, что ещё в пути)."""
         return int(self.edge)

@@ -25,12 +25,6 @@ class Fresh(unittest.TestCase):
         missing = [key for key in skills.SKILLS if key not in about]
         self.assertEqual(missing, [], "навыки есть, а в описании для модели их нет: " + ", ".join(missing))
 
-    def test_audio_editor_features_are_described(self):
-        """Что умеет студия: если функцию добавили, а чат о ней не знает, тест напомнит."""
-        about = skills.ABOUT.lower()
-        for word in ("lufs", "кроссфейд", "маркер", "метроном", "кривой", "убрать шум", "убрать паузы", "стерео", "предсчёт"):
-            self.assertIn(word, about, f"Audio Editor умеет «{word}», но LOVI AI об этом не знает")
-
     def test_every_skill_has_a_working_schema(self):
         for key, skill in skills.SKILLS.items():
             schema = skill.schema()["function"]
@@ -44,7 +38,7 @@ class CleanVoice(unittest.TestCase):
 
         import numpy as np
 
-        from lovi.audiolab import core
+        from lovi import voicelab as core
         rng = np.random.default_rng(1)
         t = np.arange(core.RATE) / core.RATE
         word = (np.sin(2 * np.pi * 220 * t) * .3).astype(np.float32)

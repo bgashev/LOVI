@@ -561,6 +561,40 @@ class Hero(QWidget):
         p.end()
 
 
+class Melt(QWidget):
+    """Край списка растворяется в фоне окна: видно, что дальше есть ещё. У самого конца пропадает."""
+    HIGH = 64
+
+    def __init__(self, scroll):
+        super().__init__(scroll.parentWidget())
+        self.scroll = scroll
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setStyleSheet("background: transparent;")
+        bar = scroll.verticalScrollBar()
+        bar.valueChanged.connect(self.update)
+        bar.rangeChanged.connect(self.update)
+
+    def paintEvent(self, _):
+        bar = self.scroll.verticalScrollBar()
+        p = QPainter(self)
+        paper = QColor(0, 0, 0) if lens.dark() else QColor(T["card"])
+        high = min(self.HIGH, self.height() / 3)
+        for left, near, far in ((bar.maximum() - bar.value(), self.height(), self.height() - high),
+                                (bar.value(), 0, high)):
+            share = min(1.0, left / 40)
+            if share <= 0:
+                continue
+            fade = QLinearGradient(0, near, 0, far)
+            for k in range(6):                     # плавная кривая, а не прямая: без видимой границы
+                x = k / 5
+                tone = QColor(paper)
+                tone.setAlphaF(share * (1 - x * x * (3 - 2 * x)))
+                fade.setColorAt(x, tone)
+            p.fillRect(QRectF(0, min(near, far), self.width(), high), fade)
+        p.end()
+
+
 class ModelPop(QWidget):
     """Прозрачный слой во всю страницу; само окно стоит над полем ввода."""
     kind = "text"
@@ -588,6 +622,7 @@ class ModelPop(QWidget):
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.holder = QWidget()
         self.scroll.setWidget(self.holder)
+        self.melt = Melt(self.scroll)
         self.hint = QLabel(self.body)
         self.hint.setObjectName("muted")
         self.tick = QTimer(self)   # шторка чата ещё выезжает: следуем за плашкой
@@ -722,14 +757,17 @@ class ModelPop(QWidget):
         self.body.setGeometry(max(8, min(top.x(), self.width() - wide - 8)), max(8, top.y() - high - 10),
                               wide, high)
         y = 14 + HEAD
-        self.balance.setGeometry(14, y, inner, BAR)
+        side = 0 if self.narrow else HERO + GAP       # ползунок над списком, карточка слева во всю высоту
+        self.balance.setGeometry(14 + side, y, inner - side, BAR)
         y += BAR + GAP
         if self.narrow:
             self.scroll.setGeometry(14, y, inner, tall)
             self.hero.setGeometry(14, y + tall + GAP, inner, low)
         else:
-            self.hero.setGeometry(14, y, HERO, tall)
+            self.hero.setGeometry(14, y - BAR - GAP, HERO, tall + BAR + GAP)
             self.scroll.setGeometry(14 + HERO + GAP, y, inner - HERO - GAP, tall)
+        self.melt.setGeometry(self.scroll.geometry())
+        self.melt.raise_()
         size = (self.scroll.width(), step * count - 7)
         if moved or (self.holder.width(), self.holder.height()) != size:
             self.holder.setFixedSize(*size)

@@ -1420,6 +1420,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.mini = hero.Orb(self.mood, zoom=.36)
             self.mini.setParent(self)
             self.mini.pressed.connect(self.choose_form)
+            # поверх переписки — один раз: иначе при каждой перестановке они вылезали на открытые окна
+            self.down.raise_()
+            self.mini.raise_()
+            for over in (self.panel, getattr(self, "chooser", None), self.drawer):
+                if over is not None and over.isVisible():
+                    over.raise_()
         if not self.chat["messages"]:
             self.show_chat()
         self.talk_parts()
@@ -2117,7 +2123,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         low = view.mapTo(self, QPoint(0, view.height())).y()
         self.down.move(view.mapTo(self, QPoint(view.width() // 2, 0)).x() - 18, low - 44)
         self.down.setVisible(bool(self.chat["messages"]) and bar.maximum() - bar.value() > 90)
-        self.down.raise_()
         mini = getattr(self, "mini", None)
         if mini is None or not mini.isVisible():
             return
@@ -2128,7 +2133,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
         y = spot.y() + 16 - mini.height() // 2
         mini.move(max(0, left - mini.width() - 12), max(park, min(y, low - mini.height())))
-        mini.raise_()
 
     def to_end(self):
         bar = self.scroll.verticalScrollBar()

@@ -93,15 +93,24 @@ class Chip(QWidget):
 class Badge(QWidget):
     """Значок типа файла в строке карточки инструмента."""
 
-    def __init__(self, path, size=28):
+    def __init__(self, path, size=28, icon=None, quiet=False):
         super().__init__()
-        self.icon = kind_of(path)[0]
+        self.icon, self.quiet = icon or kind_of(path)[0], quiet     # quiet: исходник рядом с готовым
         self.setFixedSize(size, size)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        tile(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), self.icon)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.quiet:
+            back = QColor(T["fg"])
+            back.setAlphaF(.12)
+            p.setPen(Qt.NoPen)
+            p.setBrush(back)
+            p.drawRoundedRect(box, box.width() * .3, box.width() * .3)
+            lens.draw(p, self.icon, box.center(), box.width() * .56, T["fg"], 1.8)
+        else:
+            tile(p, box, self.icon)
         p.end()
 
 

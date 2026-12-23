@@ -355,6 +355,14 @@ class TaskDock(QWidget):
             self.place()
             self.update()
 
+    def follow(self):
+        """Окно сменило размер: капсула и всплывашка сразу у своего края."""
+        if self.button.isHidden():
+            return
+        was = self.button.x()
+        self.place_button()
+        self.pill.move(self.pill.x() + self.button.x() - was, self.pill.y())
+
     def place_button(self):
         phone = getattr(self.host, "phone_btn", None)
         right = phone.x() if phone is not None else self.host.width() - 100

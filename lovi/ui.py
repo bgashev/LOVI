@@ -1040,6 +1040,9 @@ class Window(QWidget):
         if hasattr(self, "head"):
             self.head.place(phone + self.phone_btn.width())
         self.sync_logins()
+        if hasattr(self, "taskdock"):          # задачи и луна — следом, а не когда дойдёт очередь
+            self.taskdock.follow()
+            self.after.place()
 
     def sync_switch(self):
         """Переключатель в шапке: где мы и свёрнут ли он (внутри инструмента — только значки)."""
@@ -3730,6 +3733,18 @@ class Window(QWidget):
 
     def zoomed(self):
         self.zoom = None
+        halo = getattr(self, "halo", None)
+        if halo is not None:             # тень проступает, а не выскакивает
+            halo.setWindowOpacity(0.0)
+            halo.follow()
+            animate(halo, 0.0, 1.0, 180, halo.setWindowOpacity)
+
+    def settle(self):
+        """Окно сменило размер: всё, что ехало на место, — сразу на месте."""
+        self.head.settle()
+        self.place_drops()
+        if self.tools.drop_line.isVisible():
+            self.tools.drop_line.settle()
 
     def changeEvent(self, event):
         if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
@@ -4764,6 +4779,22 @@ def drop_path(cx, cy, w, h, sharp):
     return path
 
 
+def screen_first():
+    """Окно важнее фоновой работы: анимации не ждут, пока закончит разбор, скачивание или модель.
+
+    Питон отдаёт очередь другому потоку раз в 5 мс, а кадру она нужна десятки раз: с тяжёлой работой в
+    фоне выходило два кадра в секунду. С десятой долей миллисекунды — около пятидесяти."""
+    sys.setswitchinterval(1e-4)
+    if sys.platform == "win32":
+        try:                 # модель занимает все ядра: главный поток получает своё первым
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            kernel.GetCurrentThread.restype = ctypes.c_void_p
+            kernel.SetThreadPriority(ctypes.c_void_p(kernel.GetCurrentThread()), 1)
+        except (OSError, AttributeError):
+            pass
+
+
 def title_bar(window, dark):
     """Тёмный заголовок окна в Windows 10/11."""
     if os.name != "nt":
@@ -4796,6 +4827,7 @@ def run():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("bgashev.lovi")
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
     app = clip.App(sys.argv)
+    screen_first()
     app.setStyle("Fusion")
     tips.install(app)
     typeface.load()

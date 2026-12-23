@@ -20,6 +20,7 @@ class DropLine(QWidget):
     def go(self, centre, top):
         """Встать под словом с серединой centre; top — где проходит дорожка."""
         fresh, moved = self.isHidden(), centre != self.goal
+        fresh = fresh or self.width() != self.parentWidget().width()    # поменялось окно, а не раздел
         self.goal = float(centre)
         self.setGeometry(0, int(top - HIGH / 2), self.parentWidget().width(), HIGH)
         self.show()
@@ -42,6 +43,11 @@ class DropLine(QWidget):
             self.update()
 
         self.anim = animate(self, 0.0, 1.0, TIME, step, curve=QEasingCurve.Linear)
+
+    def settle(self):
+        self.stop()
+        self.left, self.right = self.goal - DOT / 2, self.goal + DOT / 2
+        self.update()
 
     def stop(self):
         if self.anim:
