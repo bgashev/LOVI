@@ -45,8 +45,8 @@ def asked(question):
         task = "midi"
     else:
         return None
-    pick = {"task": task, "level": 4, "net": "fast", "full": True, "shift": 0, "piano": None}
-    for word, level in (("прост", 1), ("легк", 1), ("как в песне", 4), ("по записи", 4)):
+    pick = {"task": task, "level": 6, "net": "fast", "full": True, "shift": 0, "piano": None}
+    for word, level in (("аккомпанемент", 6), ("арпедж", 6), ("аккордами", 5), ("прост", 5), ("легк", 5)):
         if word in text:
             pick["level"] = level
     return pick
@@ -57,24 +57,18 @@ def next_step(done, pick):
     task = pick["task"]
     if done == "task":
         return "level" if task in ("notes", "all") else ""
-    if done == "level":
-        return "net" if arrange.level_of(pick["level"]) == 4 else ""
-    if done == "net":
-        return "full"
     return ""
 
 
 def needs_ears(pick):
-    """Будет ли слушать ноты нейросеть."""
-    return pick["task"] == "midi" or pick["task"] in ("notes", "all") and arrange.level_of(pick["level"]) in arrange.HEARS
+    """Будет ли слушать ноты нейросеть: оба вида строятся по аккордам, ей делать нечего."""
+    return False
 
 
 def title(pick):
     if pick["task"] not in ("notes", "all"):
         return NAMES[pick["task"]]
     words = [dict(LEVELS)[arrange.level_of(pick["level"])]]
-    if arrange.level_of(pick["level"]) == 4:
-        words += [transcribe.NETS[pick["net"]][0], "все ноты" if pick["full"] else "удобно играть"]
     return f"{NAMES[pick['task']]}: " + ", ".join(words)
 
 
@@ -223,7 +217,7 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     if pick["task"] in ("notes", "all", "midi"):
         progress(.92, "Раскладываю ноты")
         how = {"net": pick["net"], "full": pick["full"]}
-        score = arrange.arrange(result, 4 if pick["task"] == "midi" else pick["level"], **how)
+        score = arrange.arrange(result, pick["level"], **how)
         if not score.measures:
             raise toolwork.Failed("в разборе нет ни одного аккорда")
     return {"result": result, "score": score}

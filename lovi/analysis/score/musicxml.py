@@ -21,7 +21,7 @@ TRIPLET = {8: ("quarter", 0), 4: ("eighth", 0)}
 DOTTED = {48: ("whole", 1), 24: ("half", 1), 12: ("quarter", 1), 8: ("quarter", 0), 6: ("eighth", 1),
           4: ("eighth", 0), 2: ("16th", 0)}
 SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
-PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4}
+PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4, 6: 2}
 
 
 def sub(parent, tag, value=None, **attrs):

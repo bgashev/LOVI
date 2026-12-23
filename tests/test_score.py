@@ -84,7 +84,7 @@ class Arrangement(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.scores = {}
-        for level in arrange.LEVELS:
+        for level in (1, 4, 5, 6):
             cls.scores[level] = arrange.arrange(sung(result()), level)
 
     def test_measures_are_full(self):
@@ -118,8 +118,8 @@ class Arrangement(unittest.TestCase):
                         self.assertEqual(spelling.pc(step, alter), midi % 12)
 
     def test_three_kinds(self):
-        self.assertEqual(list(arrange.LEVELS.values()), ["Легко", "Как в песне", "Аккорды"])
-        self.assertEqual([arrange.level_of(v) for v in (1, 2, 3, 4, 5, None, "x", 9)], [1, 4, 4, 4, 5, 4, 4, 4])
+        self.assertEqual(list(arrange.LEVELS.values()), ["Аккомпанемент", "Аккорды"])
+        self.assertEqual([arrange.level_of(v) for v in (1, 2, 3, 4, 5, 6, None, "x", 9)], [6, 6, 6, 6, 5, 6, 6, 6, 6])
 
     def test_easy_is_one_line_with_eighths_and_bass(self):
         for m in self.scores[1].measures:
@@ -137,7 +137,7 @@ class Arrangement(unittest.TestCase):
 
     def test_every_tempo_and_meter(self):
         for size, bpm in ((3, 60), (4, 190), (2, 120), (6, 90)):
-            for level in arrange.LEVELS:
+            for level in (1, 4, 5, 6):
                 score = arrange.arrange(sung(result(bpm=bpm, size=size)), level)
                 for m in score.measures:
                     self.assertEqual(sum(n.length for n in m.right), m.beats * 4)

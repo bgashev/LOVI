@@ -1,0 +1,42 @@
+"""«Аккомпанемент»: такты заполнены целиком, руки не сталкиваются, разделы звучат по-разному."""
+import unittest
+
+from lovi.analysis.score import arrange, musicxml
+from test_score import result
+
+
+class Accompaniment(unittest.TestCase):
+    def check(self, score):
+        for m in score.measures:
+            total = m.beats * arrange.BEAT
+            for line in (m.left, m.right):
+                self.assertEqual(sum(n.length for n in line), total, f"такт {m.number}")
+                at = 0
+                for n in line:
+                    self.assertEqual(n.start, at)
+                    at += n.length
+            low = [p[0] for n in m.right for p in n.pitches]
+            high = [p[0] for n in m.left for p in n.pitches]
+            if low and high:
+                self.assertLess(max(high), max(low), f"такт {m.number}")
+
+    def test_bars_are_full_on_any_tempo_and_meter(self):
+        song = [("Вступление", "A", "C G Am F"), ("Куплет 1", "B", "C G/B Am7 Fmaj7 Dm G C/E B"),
+                ("Припев", "C", "Ab Eb Bb Cm Ab Eb Bb Cm"), ("Куплет 2", "B", "Cm Ab Eb Bb"),
+                ("Бридж", "D", "Fm G Cm Bb"), ("Финал", "E", "Cm Ab Eb Bb")]
+        for bpm in (68, 120, 172):
+            for beats in (3, 4):
+                score = arrange.arrange(result(song, bpm=bpm, key="C", size=beats) if beats == 3 else
+                                        result(song, bpm=bpm, key="C"), 6)
+                self.check(score)
+                self.assertTrue(musicxml.write(score))
+
+    def test_verse_and_chorus_differ(self):
+        song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F")]
+        m = arrange.arrange(result(song, bpm=100, key="C"), 6).measures
+        shape = lambda bar: ([n.length for n in bar.left], [n.length for n in bar.right])
+        self.assertNotEqual(shape(m[0]), shape(m[4]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -385,7 +385,7 @@ class ScoreView(QWidget):
         # верхняя строка
         self.levels = Segments([(str(k), v) for k, v in arrange.LEVELS.items()], str(self.level), 92, 40, True)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
-        self.how = {"repeat": True, "pedal": True,
+        self.how = {"repeat": False, "pedal": True,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
@@ -476,7 +476,7 @@ class ScoreView(QWidget):
         self.choose(self.level)
 
     def options(self, level):
-        names = " · ".join(x for x in (self.artist, arrange.LEVELS[level]) if x)
+        names = " · ".join(x for x in (self.artist, arrange.LEVELS.get(level)) if x)
         return engrave.Options(title=self.title, subtitle=names)
 
     def remember(self, **values):
@@ -511,11 +511,11 @@ class ScoreView(QWidget):
             self.remember(notes_level=level)
         self.level = level
         self.layers.stop()
-        if self.levels.key() != str(level):
+        if self.levels.key() != str(level) and str(level) in self.levels.keys:
             self.levels.blockSignals(True)
             self.levels.select(str(level))
             self.levels.blockSignals(False)
-        self.how_btn.setText("Как писать" if level == 4 else "Как играть")
+        self.how_btn.setText("Как играть")
         self.arrange_all()
         if level in self.made:
             return self.show_level()
@@ -913,10 +913,8 @@ class ScoreView(QWidget):
         long = f"{beats:.2f}".rstrip("0").rstrip(".").replace(".", ",")
         if self.origin:
             line = f"{'Правая' if note[3] else 'Левая'} рука, длится долей: {long}"
-        elif self.level == 4:
-            line = "Править можно в «Как в песне», «Все ноты»"
         else:
-            line = "Править можно в «Как в песне»"
+            line = f"{'Правая' if note[3] else 'Левая'} рука, длится долей: {long}"
         self.card.show_note(note[2], note[3], line, bool(self.origin), spot)
 
     def find_again(self):
@@ -999,7 +997,7 @@ class ScoreView(QWidget):
         self.close_cards()
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
-            [("Правая рука", self.repeat), ("Звук", self.pedal)]
+            [("Правая рука", self.repeat), ("Звук", self.pedal)] if self.level == 5 else [("Звук", self.pedal)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)
@@ -1025,7 +1023,7 @@ class ScoreView(QWidget):
         self.levels.set_cell(92 if w > 1060 else 82)
         self.levels.move(0, 0)
         # справа от уровней: плашка с тем, что нужно именно сейчас
-        self.how_btn.setVisible(self.level in (4, 5))
+        self.how_btn.setVisible(self.level in (5, 6))
         self.undo_btn.setVisible(bool(self.steps) and self.level == 4)
         x = w
         groups = [[self.undo_btn], [self.how_btn], [self.left_btn, self.right_btn, self.peek_btn]]
@@ -1227,7 +1225,7 @@ class ExportDialog(QDialog):
         parts = []
         for level in self.chosen():
             if level in arrange.HEARS and not transcribe.ready(self.view.result, self.view.how["net"]):
-                raise toolwork.Failed("сначала открой «Как в песне» или «Легко»")
+                raise toolwork.Failed("сначала открой ноты этого вида")
             if level not in self.scores:
                 self.scores[level] = arrange.arrange(self.view.result, level, **self.view.how)
             options = self.options(level)

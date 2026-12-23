@@ -468,13 +468,11 @@ def _heard(ctx):
 
 def piano_notes(files, args, say, cancelled, ctx):
     from .. import store
-    from ..analysis import scoreview, songnet
+    from ..analysis import scoreview
     from ..analysis.score import engrave, musicxml
     from . import notesjob
-    level = int(float(args.get("level") or 4))
+    level = int(float(args.get("level") or 6))
     net = args.get("net") if args.get("net") in ("fast", "song", "piano") else "fast"
-    if net == "song" and not store.load_settings().get(songnet.AGREED):
-        raise toolwork.Failed("сначала прими условия MuScriptor: «Анализ звука» → «Как в песне» → «Как писать»")
     pick = {"task": "notes", "level": notesjob.arrange.level_of(level), "net": net,
             "full": True, "shift": 0, "piano": None}
 
@@ -993,7 +991,7 @@ SKILLS = {skill.key: skill for skill in (
           "Определить темп, тональность и аккорды, сделать MIDI"),
     Skill("piano_notes", "Пишу ноты", AUDIO + VIDEO, piano_notes,
           "Фортепианная партия песни: ноты в PDF и MIDI",
-          {"level": _number("1 легко, 4 как в песне, 5 аккорды"),
+          {"level": _number("5 аккорды, 6 аккомпанемент"),
            "net": _text("для уровня 4: fast любая музыка, song точнее для песен, piano соло рояля", "fast", "song", "piano")}),
     Skill("make_qr", "Делаю QR-код", ANY, make_qr, "Сделать QR-код из текста или ссылки",
           {"text": _text("что зашить в код"),

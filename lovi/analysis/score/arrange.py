@@ -1,9 +1,10 @@
-"""Ноты для фортепиано, три вида (раньше их было пять, и ни один не радовал).
+"""Ноты для фортепиано, два вида.
 
-1 «Легко»        — мелодия одной линией не мельче восьмых и один бас на смену аккорда.
-4 «Как в песне»  — мелодия, бас и гармония, услышанные в записи, в удобном для рук виде (record.py);
-                   «Все ноты» — всё услышанное без упрощений (detail.py).
-5 «Аккорды»      — левая берёт октаву, правая аккорд; можно повторять по долям и «нажать педаль».
+5 «Аккорды»        — левая берёт октаву, правая аккорд: проверенная гармония без украшений.
+6 «Аккомпанемент»  — живое сопровождение по тем же аккордам, фактура по разделам (accomp.py).
+
+Виды 1 и 4 (ноты, услышанные нейросетью: record.py, detail.py) из программы убраны — получалось плохо.
+Уровень 4 ещё пишет MIDI «как в записи» по просьбе в LOVI AI.
 
 Время внутри такта — в шестнадцатых (доля = 4)."""
 from dataclasses import dataclass, field
@@ -11,17 +12,17 @@ from dataclasses import dataclass, field
 from . import harmony, spelling
 
 BEAT = 4
-LEVELS = {1: "Легко", 4: "Как в песне", 5: "Аккорды"}
+LEVELS = {6: "Аккомпанемент", 5: "Аккорды"}
 HEARS = (1, 4)          # этим видам нужны ноты, услышанные в записи
 
 
-def level_of(value, default=4):
-    """Вид нот из настроек и старых разговоров: «Средний» и «Концертный» теперь «Как в песне»."""
+def level_of(value, default=6):
+    """Вид нот из настроек и старых разговоров: всё убранное теперь «Аккомпанемент»."""
     try:
         value = int(value)
     except (TypeError, ValueError):
         return default
-    return value if value in LEVELS else 4 if value in (2, 3) else default
+    return value if value in LEVELS else default
 
 
 @dataclass
@@ -275,10 +276,10 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=True):
+def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True):
     """Разбор песни → Score выбранного вида. full — все услышанные ноты; None — решить самим:
     соло рояля пишем целиком, песню с голосом — так, чтобы её можно было сыграть."""
-    level = level_of(level)
+    level = level if level in HEARS else level_of(level)
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
     size = int(result.get("size") or 4)
@@ -291,7 +292,7 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
     while bars and not any(bars[-1].chords):
         bars.pop()
     simplify = (lambda c: c.triad()) if level == 1 else (lambda c: c)
-    hands, out = Hands(level if level != 4 else 5), []
+    hands, out, written = Hands(level if level == 1 else 5), [], []
     previous = None
     for n, bar in enumerate(bars):
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
@@ -310,6 +311,10 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
         elif level == 5:
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
+        written.append(segments)
+    if level == 6 and out:
+        from . import accomp
+        accomp.write(out, written, bpm)
     unit, mood, origins = BEAT, "", {}
     if level in HEARS:
         from . import detail, record
@@ -334,6 +339,6 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
         found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
-    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit,
+    return Score(level, bpm, size, out, fixed, hall=level in (5, 6) and pedal, unit=unit,
                  compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
                  begin=bars[0].start if bars else 0.0, origins=origins)

@@ -30,7 +30,7 @@ def song(pitches=((48, 60, 64, 67), (45, 57, 60, 64), (41, 53, 57, 60), (43, 55,
 class Words(unittest.TestCase):
     def test_what_is_asked(self):
         self.assertEqual(notesjob.asked("сделай ноты по этой записи")["task"], "notes")
-        self.assertEqual(notesjob.asked("сделай простые ноты")["level"], 1)
+        self.assertEqual(notesjob.asked("сделай простые ноты")["level"], 5)
         self.assertEqual(notesjob.asked("напиши аккорды")["task"], "chords")
         self.assertEqual(notesjob.asked("определи тональность")["task"], "info")
         self.assertIsNone(notesjob.asked("как читать ноты?"))
@@ -40,9 +40,7 @@ class Words(unittest.TestCase):
     def test_steps(self):
         pick = notesjob.asked("ноты")
         self.assertEqual(notesjob.next_step("task", pick), "level")
-        self.assertEqual(notesjob.next_step("level", pick), "net")
-        self.assertEqual(notesjob.next_step("net", pick), "full")
-        self.assertEqual(notesjob.next_step("full", pick), "")
+        self.assertEqual(notesjob.next_step("level", pick), "")
         self.assertEqual(notesjob.next_step("level", dict(pick, level=5)), "")
         self.assertEqual(notesjob.next_step("task", dict(pick, task="chords")), "")
 

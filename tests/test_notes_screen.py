@@ -134,6 +134,7 @@ class Screen(unittest.TestCase):
             file.write(b"0" * 64)
         self.page.show_result(np.zeros((2, 44100), np.float32), sonata())
         self.page.show_state()
+        self.page.score.level = 4      # редактор услышанных нот: из меню убран, код пока жив
         self.page.open_notes()
         self.view = self.page.score
         self.assertTrue(spin(lambda: 4 in self.view.made and self.page.beam.isHidden()))
