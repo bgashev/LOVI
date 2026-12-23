@@ -354,6 +354,7 @@ class ScoreView(QWidget):
     built = Signal(int, int, object, str)
     stepped = Signal(float, str)
     sounded = Signal(int, object, str, str)
+    preparing = Signal(int, object, str)
     toned = Signal(str)
     closed = Signal()
     changed = Signal()              # ноты поправлены: разбор пора сохранить
@@ -395,7 +396,7 @@ class ScoreView(QWidget):
         self.full = Segmented([("simple", "Удобно играть"), ("full", "Все ноты")],
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
-        self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 152, 36, True)
+        self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "off", 152, 36, True)
         self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)
         self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
@@ -433,7 +434,7 @@ class ScoreView(QWidget):
         self.time.setStyleSheet("font-family: 'LOVI Head'; font-size: 12px; font-weight: 800;")
         self.map = SongMap(self)
         self.map.sought.connect(self.seek)
-        self.listen = Segments([("piano", "Рояль"), ("record", "Запись")], "piano", 78, 40, True)
+        self.listen = Segments([("piano", "Рояль"), ("song", "С голосом"), ("record", "Запись")], "piano", 88, 40, True)
         self.listen.changed.connect(self.change_source)
         self.loop_btn = IconButton("loop", "", self.toggle_loop, "flat", self)
         self.metro_btn = IconButton("metro", "", self.toggle_metro, "flat", self)
@@ -457,6 +458,8 @@ class ScoreView(QWidget):
         self.caps, self.foot = [], 0
         self.built.connect(self.on_built)
         self.sounded.connect(self.on_sound)
+        self.preparing.connect(self.on_preparing)
+        self.ready_line = ""
         self.toned.connect(self.on_tone)
         self.layers = Layers(self)
         self.stepped.connect(self.on_step)
@@ -621,7 +624,7 @@ class ScoreView(QWidget):
         """Какой звук нужен сейчас: (что играет, руки, скорость)."""
         if self.source == "record":
             return "record", self.page.source_file(), self.rate
-        return "piano", self.made[self.level]["id"], (self.left_btn.on, self.right_btn.on), self.rate
+        return self.source, self.made[self.level]["id"], (self.left_btn.on, self.right_btn.on), self.rate
 
     def sound(self):
         """Поставить нужный звук: готовый сразу, иначе сделать в фоне."""
@@ -633,7 +636,10 @@ class ScoreView(QWidget):
             return self.put(self.sounds[key])
         self.player.setSource(QUrl())
         self.play_btn.setEnabled(False)
+        self.ready_line = ""
         self.show_time()
+        page = self.page
+        mix, song = page.audio, page.path
         token, score = self.token, self.made[self.level]["score"]
         folder, rate, hands = self.page.temp.name, self.rate, (self.left_btn.on, self.right_btn.on)
         plain = self.sounds.get((*key[:-1], 1.0))
@@ -649,7 +655,16 @@ class ScoreView(QWidget):
                     path = key[1]
                 elif not path:
                     path = name + ".wav"
-                    voice.write_audio(piano.render(score, cancelled=gone, hands=hands)[0], path, "wav")
+                    if key[0] == "song":
+                        minus = backing.make(mix, backing.cache(model.session(page.home, song)),
+                                             lambda v, _: self.preparing.emit(token, key, f"голос {v * 100:.0f}%"), gone)
+                        if backing.share(mix, minus) < backing.HARDLY:
+                            raise toolwork.Failed("голоса в записи почти нет")
+                        self.preparing.emit(token, key, "свожу")
+                        both = piano.with_voice(score, mix - minus, cancelled=gone, hands=hands)
+                        voice.write_audio(both, path, "wav")
+                    else:
+                        voice.write_audio(piano.render(score, cancelled=gone, hands=hands)[0], path, "wav")
                 if rate != 1:
                     from .page import stretch
                     slow = name + "-slow.wav"
@@ -669,9 +684,16 @@ class ScoreView(QWidget):
             return
         if error:
             self.pending = None
+            if key[0] == "song":            # остаёмся не в тишине, а на рояле
+                self.listen.select("piano")
             return self.page.toast("Звук не получился: " + error)
         self.sounds[key] = path
         self.put(path)
+
+    def on_preparing(self, token, key, line):
+        if token == self.token and key == self.key:
+            self.ready_line = line
+            self.show_time()
 
     def put(self, path):
         resume = self.pending[1] if self.pending else False
@@ -812,7 +834,7 @@ class ScoreView(QWidget):
             return
         timing = self.timing()
         bar = timing.measure(max(0.0, timing.record.beat(self.moment))) + 1 if timing else 1
-        second = f"такт {bar}" if self.play_btn.isEnabled() else "готовлю звук"
+        second = f"такт {bar}" if self.play_btn.isEnabled() else self.ready_line or "готовлю звук"
         line = f"{model.stamp(self.moment)} / {model.stamp(self.result['duration'])}\n{second}"
         if line != self.time.text():
             self.time.setText(line)
@@ -839,7 +861,7 @@ class ScoreView(QWidget):
         item.set_on(not item.on)
         self.fall.hands = [self.left_btn.on, self.right_btn.on]
         self.fall.update()
-        if self.source == "piano":
+        if self.source != "record":
             self.swap()
 
     def toggle_peek(self):

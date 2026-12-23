@@ -180,7 +180,7 @@ def fits(key, chord):
     return (inside - .75) * 1.2 + bonus
 
 
-def heads_of(first, phase, period):
+def heads_of(first, phase, period, lead=0):
     """Аккорды, с которых начинается каждый круг. Вставной такт сбивает счёт: подхватываем заново."""
     home, out, at = CHORDS[first[phase]][0], [], phase
     while at < len(first):
@@ -188,18 +188,43 @@ def heads_of(first, phase, period):
                 if first[i] is not None and CHORDS[first[i]][0] == home]
         if near:
             at = near[0]
-        if first[at] is not None:
-            out.append(first[at])
+        if at + lead < len(first) and first[at + lead] is not None:
+            out.append(first[at + lead])
         at += period
     return out
 
 
-def tonic_lean(bars):
+def circle_start(first, period):
+    """Такт, с которого пошёл круг. Лишний такт перед кругом (вступление, затакт) — не опора."""
+    known = [i for i, c in enumerate(first) if c is not None]
+    roots = [None if c is None else CHORDS[c][0] for c in first]
+    same = [a is not None and a == b for a, b in zip(roots, roots[period:])]
+    best, run = (0, known[0]), 0
+    for i, hit in enumerate([*same, False]):
+        if hit:
+            run += 1
+            continue
+        if run > best[0]:
+            best = (run, i - run)
+        run = 0
+    anchor = best[1]                    # здесь круг точно идёт ровно: по нему и сверяем начало
+    circle = roots[anchor:anchor + period]
+    for i in known:
+        if i >= anchor:
+            break
+        hits = [roots[i + k] == circle[(i + k - anchor) % period] for k in range(period)]
+        held = roots[i] == roots[i + 1] != circle[(i + 1 - anchor) % period]
+        if hits[0] and sum(hits) >= .75 * period and not held:
+            return i
+    return anchor
+
+
+def tonic_lean(bars, starts=()):
     """Что тоника в паре параллельных: +1 — минор, -1 — мажор, 0 — не понять.
 
     bars — [(доля такта, номер аккорда)…] по тактам, по порядку; пустой такт — []. Ноты у
     параллельных тональностей общие, поэтому профиль нот тут слеп: Cm–Ab–Eb–Bb он зовёт
-    ми-бемоль мажором. Человек слышит тонику по местам: с чего начинается круг аккордов,
+    ми-бемоль мажором. starts — номера тактов, с которых начинаются разделы. Человек слышит тонику по местам: с чего начинается круг аккордов,
     чем начата и кончена песня, что стоит после доминанты.
     Возвращает {номер минорной тональности: перевес}."""
     first = [bar[0][1] if bar else None for bar in bars]
@@ -212,15 +237,19 @@ def tonic_lean(bars):
         r, kind, _ = CHORDS[chord]
         return r == root and (kind in ("m", "m7") if minor else kind in ("", "maj7", "7"))
 
-    # круг аккордов: самый короткий период, на котором такты повторяются
-    period, phase = 0, 0
-    for size in (2, 4, 8):
-        pairs = [(a, b) for a, b in zip(first, first[size:]) if a is not None and b is not None]
-        if len(pairs) >= 2 * size and np.mean([CHORDS[a][0] == CHORDS[b][0] for a, b in pairs]) > .7 \
-                and len({CHORDS[c][0] for c in first if c is not None}) > 1:
-            period = size
-            phase = next(i for i, c in enumerate(first) if c is not None) % size
-            break
+    # круг ищем и по тактам, и по самой цепочке аккордов: если такты съехали или темп взят вдвое
+    # медленнее, такт начинается с чего попало, а порядок аккордов остаётся верным
+    period, phase, circle, best = 0, 0, first, 0.0
+    for line, sizes in ((chain, (2, 3, 4, 6, 8)), (first, (2, 4, 8))):
+        for size in sizes:
+            pairs = [(a, b) for a, b in zip(line, line[size:]) if a is not None and b is not None]
+            if len(pairs) < 2 * size or len({CHORDS[c][0] for c in line if c is not None}) < 2:
+                continue
+            match = float(np.mean([CHORDS[a][0] == CHORDS[b][0] for a, b in pairs]))
+            if match >= .6 and match > best + .05:
+                period, circle, best = size, line, match
+    if period:
+        phase = circle_start(circle, period)
     out = {}
     for tonic in range(12):
         major = (tonic + 3) % 12
@@ -233,12 +262,18 @@ def tonic_lean(bars):
                 votes.append((weight, 1))
             elif is_triad(chord, major, False):
                 votes.append((weight, -1))
-        vote(2.0, chain[0])
+        lead, share = 0, 1.0
+        if period and CHORDS[circle[phase]][0] not in (tonic, major) and phase + 1 < len(circle):
+            lead, share = 1, .6          # круг открыт затактом (Bb | Cm Ab Eb): опора — следующий такт
+        vote(2.0 * share, circle[phase + lead] if period else chain[0])
         vote(.6 if period else 2.0, chain[-1])   # песня на круге часто просто затухает
         if period:                       # каждый оборот начинается с опоры
-            heads = heads_of(first, phase, period)
+            heads = heads_of(circle, phase, period, lead)
             for chord in heads:
-                vote(3.0 / len(heads), chord)
+                vote(3.0 * share / len(heads), chord)
+        openings = [first[i] for i in starts if i < len(first) and first[i] is not None]
+        for chord in openings:           # раздел тоже чаще начинают с опоры
+            vote(2.0 / len(openings), chord)
         links = list(zip(chain, chain[1:]))
         strong = [(a, b) for a, b in links if (CHORDS[a][0] - CHORDS[b][0]) % 12 == 7
                   and CHORDS[a][1] in ("", "7")]

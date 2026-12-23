@@ -5,7 +5,7 @@ import json
 import os
 import struct
 
-from . import structure
+from . import structure, tonic
 from .harmony import KEYS, NAMES
 
 LISTS = ("parts", "chords", "meters")
@@ -107,7 +107,8 @@ def modulations(result):
 
 
 def prepare(result):
-    """Запомнить, как было найдено: к этому можно вернуться."""
+    """Запомнить, как было найдено: к этому можно вернуться. Старым разборам заодно поправить тонику."""
+    tonic.settle(result)
     for item in markers(result):
         item.setdefault("orig", {k: copy.copy(item[k]) for k in ("start", "end", "val", "st")})
     return result

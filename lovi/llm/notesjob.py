@@ -167,6 +167,8 @@ def analysed(path, home, progress, cancelled):
     progress(0.0, "Читаю файл")
     target = model.session(home, path)
     result, audio = model.load(target), None
+    if result is not None:
+        model.prepare(result)
     if result is None:
         try:        # в отдельном процессе: чат в это время не дёргается
             result, audio = apart.run("read", {"path": path, "bpm": None}, None, progress, cancelled)

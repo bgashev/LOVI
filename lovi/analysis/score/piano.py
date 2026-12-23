@@ -9,55 +9,70 @@ from ... import engine, toolwork
 RATE = 44100
 FOLDER = Path(__file__).resolve().parents[2] / "piano"
 SEMITONES = {"C": 0, "Ds": 3, "Fs": 6, "A": 9}
-RELEASE = .28
+# слой — сила удара при записи: (от какой силы ноты берётся, громкость записи, сила, для которой записан)
+LAYERS = {3: (0, .133, .30), 6: (.38, .269, .46), 9: (.54, .335, .62), 13: (.71, .495, .80)}
 cache = {}
 
 
 def available():
-    """{midi: файл} — какие ноты записаны."""
+    """{midi: {слой: файл}} — какие ноты записаны."""
     out = {}
-    for path in FOLDER.glob("*.mp3"):
-        name, octave = path.stem[:-1], path.stem[-1]
-        if name in SEMITONES and octave.isdigit():
-            out[SEMITONES[name] + 12 * (int(octave) + 1)] = path
+    for path in FOLDER.glob("*v*.ogg"):
+        name, _, layer = path.stem.partition("v")
+        name, octave = name[:-1], name[-1]
+        if name in SEMITONES and octave.isdigit() and layer.isdigit() and int(layer) in LAYERS:
+            out.setdefault(SEMITONES[name] + 12 * (int(octave) + 1), {})[int(layer)] = path
     return out
 
 
-def sample(midi, path):
-    if midi not in cache:
+def sample(path):
+    """Запись одного удара, int16 (2, N): слоёв много, память бережём."""
+    if path not in cache:
         done = subprocess.run(
-            [engine.ffmpeg_path(), "-v", "error", "-nostdin", "-i", str(path), "-t", "9",
-             "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"], capture_output=True,
+            [engine.ffmpeg_path(), "-v", "error", "-nostdin", "-i", str(path),
+             "-ac", "2", "-ar", str(RATE), "-f", "s16le", "-"], capture_output=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if done.returncode or len(done.stdout) < 800:
             raise toolwork.Failed("не читаются звуки рояля")
-        audio = np.frombuffer(done.stdout, np.float32).reshape(-1, 2).T.copy()
-        start = int(np.argmax(np.abs(audio).max(axis=0) > .004))  # без тишины перед ударом
-        cache[midi] = audio[:, max(0, start - 40):]
-    return cache[midi]
+        audio = np.frombuffer(done.stdout, np.int16).reshape(-1, 2).T.copy()
+        loud = np.abs(audio[:, :RATE].astype(np.int32)).max(axis=0)
+        start = int(np.argmax(loud > .03 * loud.max()))  # без тишины перед ударом
+        cache[path] = audio[:, max(0, start - 60):]
+    return cache[path]
+
+
+def release_of(midi):
+    """Сколько струна гаснет под демпфером: басы дольше, у самых верхних демпферов нет вовсе."""
+    return 1.6 if midi >= 90 else float(np.interp(midi, (28, 48, 66, 89), (.42, .32, .24, .2)))
 
 
 def tone(midi, seconds, velocity, bank):
-    """Одна нота (2, N): ближайший записанный тон, подтянутый по высоте."""
+    """Одна нота (2, N): удар подходящей силы из записанных, ближайший тон подтянут по высоте."""
     near = min(bank, key=lambda m: abs(m - midi))
-    source = sample(near, bank[near])
+    wanted = max(k for k, (least, _, _) in LAYERS.items() if velocity >= least)
+    layer = min(bank[near], key=lambda k: abs(k - wanted))
+    _, recorded, meant = LAYERS[layer]
+    source = sample(bank[near][layer])
     ratio = 2 ** ((midi - near) / 12)
-    length = min(int((seconds + RELEASE) * RATE), int((source.shape[1] - 1) / ratio))
+    tail = release_of(midi)
+    length = min(int((seconds + tail) * RATE), int((source.shape[1] - 1) / ratio))
     where = np.arange(length) * ratio
     index = where.astype(int)
-    part = where - index
-    out = source[:, index] * (1 - part) + source[:, np.minimum(index + 1, source.shape[1] - 1)] * part
-    if velocity < .85 and length > 64:      # тише — значит и мягче: молоточек не возбуждает верхние обертоны
-        edge = max(900 * 2 ** (velocity * 5), 440 * 2 ** ((midi - 69) / 12) * 2)
+    part = (where - index).astype(np.float32)
+    out = (source[:, index] * (1 - part) + source[:, np.minimum(index + 1, source.shape[1] - 1)] * part) / 32768
+    if velocity < meant and length > 64:    # между слоями тембр меняется плавно, а не ступенькой
+        edge = max(14000 * (velocity / meant) ** 2.5, 440 * 2 ** ((midi - 69) / 12) * 4)
         size = 1 << int(np.ceil(np.log2(length)))
         freq = np.fft.rfftfreq(size, 1 / RATE)
         out = np.fft.irfft(np.fft.rfft(out, size) / (1 + (freq / edge) ** 2), size)[:, :length]
-    release = max(0, length - int(seconds * RATE))
+    release = min(length, max(0, length - int(seconds * RATE)))
     if release:
-        out[:, -release:] *= np.exp(-np.linspace(0, 5, release))
-    fade = min(48 + int(max(0, .6 - velocity) * 500), length)     # тихий удар не щёлкает
+        out[:, -release:] *= np.exp(-np.linspace(0, 6, release))
+        end = min(release, 400)
+        out[:, -end:] *= np.linspace(1, 0, end)     # до самого нуля: без щелчка
+    fade = min(40, length)
     out[:, :fade] *= np.linspace(0, 1, fade)
-    return out.astype(np.float32) * velocity ** 1.4
+    return (out * (.45 / recorded * velocity ** 1.4)).astype(np.float32)
 
 
 def clock(score, live):
@@ -110,14 +125,26 @@ def events(score, live=None, hands=(True, True)):
     return sorted(out), starts
 
 
-def room(audio, seconds=1.1, wet=.16, seed=3):
-    """Лёгкий зал: свёртка с затухающим шумом."""
+def room(audio, seconds=1.5, wet=.13, seed=3):
+    """Небольшой зал: ранние отражения от стен и хвост, в котором верх гаснет раньше низа."""
     rng = np.random.default_rng(seed)
     n = int(seconds * RATE)
-    tail = rng.standard_normal((2, n)) * np.exp(-np.linspace(0, 7, n))
-    tail = np.cumsum(tail, axis=1)
-    tail -= np.concatenate([np.zeros((2, 24)), tail[:, :-24]], axis=1)   # без гула снизу
+    time = np.arange(n) / RATE
+    noise = rng.standard_normal((2, n))
+    dark = np.cumsum(noise, axis=1)
+    dark = (dark - np.concatenate([np.zeros((2, 14)), dark[:, :-14]], axis=1)) / 14 ** .5
+    tail = noise * .35 * np.exp(-time * 9) + dark * np.exp(-time * 6.9 / seconds)
+    first = int(.018 * RATE)                    # прямой звук отдельно, зал чуть позже: не мутит удар
+    tail[:, :first] = 0
+    tail[:, first:first + 900] *= np.linspace(0, 1, 900)
     tail /= np.sqrt((tail ** 2).sum(axis=1, keepdims=True))
+    for side, spots in enumerate(((.011, .023, .037), (.014, .027, .043))):
+        for spot, loud in zip(spots, (.5, .36, .25)):
+            tail[side, int(spot * RATE)] += loud
+    # низ в зал почти не пускаем: басы остаются чёткими
+    size = 1 << int(np.ceil(np.log2(2 * n)))
+    freq = np.fft.rfftfreq(size, 1 / RATE)
+    tail = np.fft.irfft(np.fft.rfft(tail, size) * (freq / 180) ** 2 / (1 + (freq / 180) ** 2), size)[:, :n]
     out = audio.copy()
     block = 1 << 17
     size = 1 << int(np.ceil(np.log2(block + n)))
@@ -130,12 +157,12 @@ def room(audio, seconds=1.1, wet=.16, seed=3):
     return out
 
 
-def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True)):
-    """Score → (звук (2, N), начала тактов в секундах)."""
+def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), live=None):
+    """Score → (звук (2, N), начала тактов в секундах). live — см. events."""
     bank = available()
     if not bank:
         raise toolwork.Failed("звуки рояля не найдены")
-    notes, starts = events(score, hands=hands)
+    notes, starts = events(score, live, hands)
     out = np.zeros((2, int((starts[-1] + 3) * RATE)), np.float32)
     made = {}
     for n, (at, seconds, midi, velocity) in enumerate(notes):
@@ -156,3 +183,27 @@ def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True
         out *= .89 / peak
     progress(1.0)
     return out, starts
+
+
+def loudness(audio):
+    """Громкость громких мест: по ней голос и рояль ставятся рядом."""
+    size = RATE // 5
+    count = audio.shape[1] // size
+    if not count:
+        return 0.0
+    power = np.square(audio[:, :count * size].reshape(2, count, size)).mean(axis=(0, 2))
+    return float(np.sqrt(np.percentile(power, 85)))
+
+
+def with_voice(score, voice, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), under=.75):
+    """Голос из песни и рояль вместе, по часам записи. voice — (2, N), длина как у песни."""
+    played, _ = render(score, progress, cancelled, hands, live=True)
+    out = np.zeros_like(voice)
+    a = int(max(0.0, score.begin) * RATE)
+    size = min(played.shape[1], out.shape[1] - a)
+    if size > 0:
+        level = loudness(played)
+        out[:, a:a + size] = played[:, :size] * (loudness(voice) * under / level if level else 1)
+    out += voice
+    peak = float(np.abs(out).max())
+    return out * (.89 / peak) if peak else out

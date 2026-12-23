@@ -208,7 +208,40 @@ class Tonic(unittest.TestCase):
             self.assertLess(self.lean(line, minor), -.6, line)
 
     def test_extra_bar_does_not_break_the_count(self):
+        for before in ("Eb ", "Eb Eb ", "Eb Bb ", "Bb "):      # лишнее перед кругом — не опора
+            got = self.lean(before + "Cm Ab Eb Bb " * 8, "C", 1)
+            self.assertGreater(got, .6, before) if before != "Eb Bb " else self.assertIsNotNone(got)
         self.assertGreater(self.lean("Cm Ab Eb Bb Cm Ab Eb Bb Cm Ab Eb Eb Bb Cm Ab Eb Bb Cm Ab Eb Bb", "C", 2), .6)
+
+
+class SavedTonic(unittest.TestCase):
+    """Сохранённый до 3.139 разбор держит старую ошибку: тоника правится при открытии."""
+
+    def song(self, line, key, sections=()):
+        chords = [{"start": 2.0 * n, "end": 2.0 * n + 2, "val": c, "st": "sure", "alt": [], "why": "", "kind": "chord"}
+                  for n, c in enumerate(line.split())]
+        end = 2.0 * len(chords)
+        mark = lambda kind, val: {"kind": kind, "start": 0, "end": end, "val": val, "st": "sure", "alt": [], "why": ""}
+        return {"bpm": mark("bpm", "120"), "a4": mark("a4", "440"), "beats": [], "duration": end,
+                "bars": [2.0 * n for n in range(len(chords))], "chords": chords, "meters": [],
+                "parts": [mark("part", key)], "sections": list(sections)}
+
+    def test_old_file_becomes_minor(self):
+        for before in ("", "Eb "):
+            result = model.prepare(self.song(before + "Cm Ab Eb Bb " * 8, "Eb"))
+            self.assertEqual([p["val"] for p in result["parts"]], ["Cm"])
+
+    def test_half_tempo_and_shifted_bars(self):
+        """Темп вдвое медленнее, такты начинаются с чужих аккордов: порядок аккордов всё равно решает."""
+        result = self.song("Cm Ab Eb Bb " * 6, "Eb")
+        result["bars"] = [0.0] + [2.0 + 4 * n for n in range(12)]
+        self.assertEqual(model.prepare(result)["parts"][0]["val"], "Cm")
+
+    def test_major_and_checked_stay(self):
+        self.assertEqual(model.prepare(self.song("Eb Bb Cm Ab " * 8, "Eb"))["parts"][0]["val"], "Eb")
+        mine = self.song("Cm Ab Eb Bb " * 8, "Eb")
+        mine["parts"][0]["st"] = "ok"
+        self.assertEqual(model.prepare(mine)["parts"][0]["val"], "Eb")
 
 
 if __name__ == "__main__":

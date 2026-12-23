@@ -4,6 +4,7 @@
 Правки человека переезжают между разборами «с вокалом» и «без вокала». Без Qt."""
 import copy
 import os
+import threading
 import wave
 from pathlib import Path
 
@@ -60,7 +61,21 @@ def prune(folder, keep=KEEP):
         path.unlink(missing_ok=True)
 
 
+BUSY = threading.Lock()     # вокал убирают один раз: второй, кому он нужен, ждёт готового
+
+
 def make(audio, target, progress=lambda *_: None, cancelled=lambda: False, remove=None):
+    while not BUSY.acquire(timeout=.2):
+        if cancelled():
+            raise toolwork.Cancelled()
+        progress(.15, "Убираю вокал")
+    try:
+        return _make(audio, target, progress, cancelled, remove)
+    finally:
+        BUSY.release()
+
+
+def _make(audio, target, progress, cancelled, remove):
     """Минус для audio (2, N). remove(audio, progress, cancelled) — подмена нейросети в проверках."""
     saved = read(target, audio.shape[1])
     if saved is not None:
