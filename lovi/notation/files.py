@@ -91,7 +91,7 @@ def midi(score):
 
 
 # --- звук ---------------------------------------------------------------------------------
-def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="room"):
+def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="hall"):
     from ..analysis.score import piano
     clock = Clock(score)
     line, bank = piano.touch(notes(score, clock)), piano.available()

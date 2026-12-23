@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .dropline import DropLine
+from .lightpass import LightPass, shots
+from .widgets import reduced_motion
 from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
@@ -3387,6 +3389,7 @@ class Toolbox(QWidget):
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
         self.drop_line = DropLine(self)
+        self.light = LightPass(self)
         self.group = None  # открытая категория
         self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
                                   self.pick_pin)
@@ -3505,9 +3508,19 @@ class Toolbox(QWidget):
         super().keyPressEvent(event)
 
     def enter(self, key):
+        was = self.group
+        if key == was and not self.waiting and not self.query():
+            return
+        sideways = bool(was) and self.isVisible() and not (self.page or self.waiting or self.query() or reduced_motion())
+        self.light.finish()
+        old = shots(self.shown()) if sideways else []
         self.group = key
         self.arrange()
-        self.rise()
+        if old:      # соседняя категория: плитки стоят, по ним проходит свет
+            names = [c[0] for c in CATEGORIES]
+            self.light.run(old, self.shown(), 1 if names.index(key) > names.index(was) else -1)
+        else:
+            self.rise()
         self.setFocus()
         self.update()
 
@@ -3871,6 +3884,7 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def arrange(self):
+        self.light.finish()   # раскладка меняется: недосмотренный «Свет» уступает
         items = self.shown()
         for card in (*self.cards, *self.tiles):
             card.setVisible(card in items)

@@ -397,7 +397,7 @@ class ScoreView(QWidget):
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "off", 152, 36, True)
-        self.space = kept.get("notes_space") if kept.get("notes_space") in piano.ROOMS else "room"
+        self.space = kept.get("notes_space") if kept.get("notes_space") in piano.ROOMS else piano.DEFAULT
         self.rooms = Segmented(list(piano.ROOMS.items()), self.space, 76, 36, True)
         self.rooms.changed.connect(self.set_space)
         self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)

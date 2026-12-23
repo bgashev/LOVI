@@ -13,6 +13,7 @@ SEMITONES = {"C": 0, "Ds": 3, "Fs": 6, "A": 9}
 LAYERS = {3: (0, .133, .28), 6: (.36, .269, .42), 9: (.49, .335, .54), 11: (.60, .417, .66), 13: (.72, .495, .78),
           16: (.85, .851, .92)}
 KNOCK = .02                  # как слышно возврат молоточка и демпфера
+DEFAULT = "hall"
 ROOMS = {"dry": "Сухо", "room": "Комната", "hall": "Зал", "church": "Собор"}
 # эхо убывает на 60 дБ за столько секунд; сколько его; когда приходит; ранние отражения (мс)
 SPACES = {"dry": (.25, .05, 4, (7, 12, 19)), "room": (.75, .15, 9, (9, 15, 23, 31)),
@@ -204,9 +205,9 @@ def _strings():
 answers = {}
 
 
-def answer(space="room", pedal=False):
+def answer(space=DEFAULT, pedal=False):
     """Всё, что добавляется к прямому звуку, одним откликом (2, n)."""
-    key = space if space in SPACES else "room", bool(pedal)
+    key = space if space in SPACES else DEFAULT, bool(pedal)
     if key not in answers:
         walls = _walls(key[0]) * SPACES[key[0]][1]
         size = 1 << int(np.ceil(np.log2(walls.shape[1] * 2)))
@@ -222,7 +223,7 @@ def answer(space="room", pedal=False):
     return answers[key]
 
 
-def room(audio, space="room", pedal=False):
+def room(audio, space=DEFAULT, pedal=False):
     """Рояль в помещении: прямой звук и всё, что на него отозвалось."""
     tail = answer(space, pedal)
     out = audio.copy()
@@ -245,14 +246,14 @@ def press(at, up=False, loud=1.0):
     return at, sample(path).astype(np.float32) / 32768 * .16 * loud
 
 
-def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), live=None, space="room"):
+def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), live=None, space=DEFAULT):
     """Score → (звук (2, N), начала тактов в секундах). live — см. events."""
     bank = available()
     if not bank:
         raise toolwork.Failed("звуки рояля не найдены")
     notes, starts = events(score, live, hands)
     notes = touch(notes)
-    tail = 2.6 + min(4.0, SPACES.get(space, SPACES["room"])[0])
+    tail = 2.6 + min(4.0, SPACES.get(space, SPACES[DEFAULT])[0])
     out = np.zeros((2, int((starts[-1] + tail) * RATE)), np.float32)
     made = {}
     for n, (at, seconds, midi, velocity) in enumerate(notes):
@@ -285,7 +286,7 @@ def loudness(audio):
     return float(np.sqrt(np.percentile(power, 85)))
 
 
-def with_voice(score, voice, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), under=.75, space="room"):
+def with_voice(score, voice, progress=lambda *_: None, cancelled=lambda: False, hands=(True, True), under=.75, space=DEFAULT):
     """Голос из песни и рояль вместе, по часам записи. voice — (2, N), длина как у песни."""
     played, _ = render(score, progress, cancelled, hands, True, space)
     out = np.zeros_like(voice)

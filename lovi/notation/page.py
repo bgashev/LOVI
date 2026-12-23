@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea
 
 from .. import stats, store
 from ..analysis.icons import IconButton
-from ..analysis.score.piano import ROOMS
+from ..analysis.score.piano import DEFAULT, ROOMS
 from ..studio import TOP, FullPage, drop_menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
@@ -70,7 +70,7 @@ class NotesPage(FullPage):
         self.second = 0.0
         self.piano = Piano(self)
         space = store.load_settings().get("notes_space")
-        self.piano.space = space if space in ROOMS else "room"
+        self.piano.space = space if space in ROOMS else DEFAULT
         self.piano.moved.connect(self.follow)
         self.piano.stopped.connect(self.halted)
         self.piano.failed.connect(self.say)

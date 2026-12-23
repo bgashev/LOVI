@@ -280,7 +280,7 @@ class Piano(QObject):
         self.idle = 0
         self.lock, self.wake, self.alive = threading.Lock(), threading.Event(), True
         self.wanted = []
-        self.space, self.pedal, self.hall = "room", False, None
+        self.space, self.pedal, self.hall = piano.DEFAULT, False, None
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
