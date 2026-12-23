@@ -83,7 +83,8 @@ class Gate(QWidget):
             self.update()
         elif self.locked:
             self.locked = False
-            if self.isVisible():
+            # у свёрнутого окна isVisible() остаётся True, а часы стоят: раскрывать некому
+            if self.isVisible() and self.clock.isActive():
                 self.opening = time.monotonic()
                 self.unsetCursor()
             else:
@@ -111,7 +112,7 @@ class Gate(QWidget):
         self.raise_()
 
     def showEvent(self, event):
-        if self.locked:
+        if self.locked or self.opening:   # раскрытие, прерванное уходом с экрана, доводим до конца
             self.last = time.monotonic()
             self.clock.start()
         super().showEvent(event)
