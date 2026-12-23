@@ -10,7 +10,7 @@ from .parts import font
 from .toolparts import heading, painter
 from .widgets import T, animate, button
 
-WIDE = 224
+WIDE = 260
 TINTS = {"sa": ("#8A8580", "#FF4D6D"), "te": ("#3D7BFF", "#FFA02E"), "ti": ("#3FBF6F", "#D65BD0")}
 
 
@@ -267,22 +267,173 @@ class BandBar(QWidget):
             p.drawEllipse(c, radius, radius)
 
 
-class FilterTile(QAbstractButton):
-    def __init__(self, index, parent=None):
+class Curve(QWidget):
+    """Кривая поверх гистограммы. Щелчок ставит точку, двойной убирает, крайние ходят только по высоте."""
+    changed = Signal(object)          # точки ((x, y), …) от 0 до 255
+    COLOURS = (None, "#E5483B", "#3FA650", "#3D7BFF")
+
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.index, self.name = index, photo.FILTERS[index][0]
+        self.points, self.channel, self.hist, self.grab, self.near = list(photo.LINE), 0, None, None, None
+        self.setFixedSize(WIDE, 138)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CrossCursor)
+        self.setAccessibleName("Кривая тонов")
+        self.setToolTip("Потяни линию: справа света, слева тени.\nДвойной щелчок по точке убирает её")
+
+    def box(self):
+        return QRectF(8, 8, self.width() - 16, self.height() - 16)
+
+    def show_line(self, points, channel):
+        if self.grab is None:
+            self.points = [tuple(p) for p in points]
+        self.channel = channel
+        self.update()
+
+    def show_hist(self, image):
+        """Гистограмма того, что на экране: общая и по каналам."""
+        import numpy
+        data = numpy.asarray(image.convert("RGBA"))
+        step = max(1, int((data.shape[0] * data.shape[1] / 90000) ** .5))
+        data = data[::step, ::step].reshape(-1, 4)
+        data = data[data[:, 3] > 128][:, :3].astype(numpy.float32)
+        rows = [data @ numpy.array([.299, .587, .114], numpy.float32), data[:, 0], data[:, 1], data[:, 2]]
+        out = []
+        for row in rows:
+            counts = numpy.histogram(row, 64, (0, 256))[0].astype(numpy.float32) ** .5
+            counts = numpy.convolve(counts, (.25, .5, .25), "same")
+            most = float(numpy.sort(counts)[-3]) if len(row) else 0
+            out.append(numpy.clip(counts / most, 0, 1) if most else counts)
+        self.hist = out
+        self.update()
+
+    def spot(self, point):
+        box = self.box()
+        return QPointF(box.left() + point[0] / 255 * box.width(), box.bottom() - point[1] / 255 * box.height())
+
+    def value(self, at):
+        box = self.box()
+        return (int(round(min(max((at.x() - box.left()) / box.width(), 0), 1) * 255)),
+                int(round(min(max((box.bottom() - at.y()) / box.height(), 0), 1) * 255)))
+
+    def under(self, at):
+        for i, point in enumerate(self.points):
+            away = self.spot(point) - at
+            if away.x() ** 2 + away.y() ** 2 < 130:
+                return i
+        return None
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        i = self.under(event.position())
+        if i is None:
+            x, y = self.value(event.position())
+            if len(self.points) >= 10 or any(abs(x - p[0]) < 8 for p in self.points):
+                return
+            self.points = sorted([*self.points, (x, y)])
+            i = self.points.index((x, y))
+            self.changed.emit(tuple(self.points))
+        self.grab = i
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.grab is None:
+            near = self.under(event.position())
+            if near != self.near:
+                self.near = near
+                self.update()
+            return
+        x, y = self.value(event.position())
+        i, last = self.grab, len(self.points) - 1
+        x = 0 if i == 0 else 255 if i == last else min(max(x, self.points[i - 1][0] + 6), self.points[i + 1][0] - 6)
+        if (x, y) != self.points[i]:
+            self.points[i] = (x, y)
+            self.changed.emit(tuple(self.points))
+            self.update()
+
+    def mouseReleaseEvent(self, _):
+        self.grab = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        i = self.under(event.position())
+        if i is not None:
+            self.grab = None
+            if 0 < i < len(self.points) - 1:
+                del self.points[i]
+            else:                            # крайнюю убрать нельзя: возвращаем на место
+                self.points[i] = photo.LINE[0 if i == 0 else 1]
+            self.changed.emit(tuple(self.points))
+            self.update()
+
+    def leaveEvent(self, _):
+        self.near = None
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        box = self.box()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["soft"]))
+        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
+        own = QColor(self.COLOURS[self.channel] or T["fg"])
+        if self.hist is not None:
+            shape = QPainterPath(QPointF(box.left(), box.bottom()))
+            row = self.hist[self.channel]
+            for i, v in enumerate(row):
+                shape.lineTo(box.left() + (i + .5) / len(row) * box.width(), box.bottom() - float(v) * box.height() * .92)
+            shape.lineTo(box.right(), box.bottom())
+            shade = QColor(own)
+            shade.setAlpha(38)
+            p.setBrush(shade)
+            p.drawPath(shape)
+        thin = QColor(T["fg"])
+        thin.setAlpha(26)
+        p.setPen(QPen(thin, 1))
+        for k in (1, 2, 3):
+            p.drawLine(QPointF(box.left() + box.width() * k / 4, box.top()), QPointF(box.left() + box.width() * k / 4, box.bottom()))
+            p.drawLine(QPointF(box.left(), box.top() + box.height() * k / 4), QPointF(box.right(), box.top() + box.height() * k / 4))
+        line = photo.bend(self.points)
+        path = QPainterPath()
+        for i in range(0, 1024, 8):
+            at = self.spot((i / 1023 * 255, float(line[i])))
+            path.moveTo(at) if i == 0 else path.lineTo(at)
+        path.lineTo(self.spot((255, float(line[-1]))))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(own, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(path)
+        for i, point in enumerate(self.points):
+            hot = i in (self.grab, self.near)
+            p.setPen(QPen(own, 2))
+            p.setBrush(QColor(T["ac"] if hot else T["card"]))
+            p.drawEllipse(self.spot(point), 5.5 if hot else 4.5, 5.5 if hot else 4.5)
+
+
+class FilterTile(QAbstractButton):
+    gone = Signal()                   # правый щелчок по своему фильтру
+
+    def __init__(self, index, parent=None, name=""):
+        super().__init__(parent)
+        self.index, self.name, self.own = index, name or photo.FILTERS[index][0], bool(name)
         self.pix = QPixmap()
         self.setCheckable(True)
-        self.setFixedSize(70, 74)
+        self.setFixedSize(82, 80)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
         self.setAccessibleName("Фильтр " + self.name)
+        if self.own:
+            self.setToolTip(self.name + "\nПравый щелчок: удалить")
+
+    def contextMenuEvent(self, _):
+        if self.own:
+            self.gone.emit()
 
     def paintEvent(self, _):
         p = painter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        area = QRectF(3, 6 if not self.underMouse() else 3, 64, 48)
+        area = QRectF(3, 6 if not self.underMouse() else 3, 76, 55)
         shape = QPainterPath()
         shape.addRoundedRect(area, 12, 12)
         p.save()
@@ -300,11 +451,12 @@ class FilterTile(QAbstractButton):
             p.drawPath(shape)
         p.setFont(font(10))
         p.setPen(QColor(T["fg" if self.isChecked() else "mu"]))
-        p.drawText(QRectF(0, 56, 70, 16), Qt.AlignCenter, self.name)
+        p.drawText(QRectF(0, 63, 82, 16), Qt.AlignCenter, p.fontMetrics().elidedText(self.name, Qt.ElideRight, 80))
 
 
 class PhotoView(QWidget):
     """Окно с фото: колесо — приближение к точке под курсором, перетаскивание — сдвиг."""
+    picked = Signal(float, float)   # пипетка: где на снимке щёлкнули, доли от 0 до 1
     zoomed = Signal()          # масштаб или сдвиг изменились (после паузы — докрутить чёткость)
     MOST = 8.0
 
@@ -312,6 +464,7 @@ class PhotoView(QWidget):
         super().__init__(parent)
         self.pix = QPixmap()
         self.zoom, self.pan, self.grab, self.can_drag = 1.0, QPointF(0, 0), None, True
+        self.picking = False          # щелчок не двигает фото, а берёт с него цвет
         self.setAccessibleName("Фото")
         self.setMouseTracking(True)
         self.calm = QTimer(self)
@@ -388,6 +541,13 @@ class PhotoView(QWidget):
             self.reset_zoom() if self.zoom > 1.0 else self.set_zoom(2.5, event.position())
 
     def mousePressEvent(self, event):
+        if self.picking and event.button() == Qt.LeftButton:
+            area = self.area()
+            x = (event.position().x() - area.left()) / max(area.width(), 1)
+            y = (event.position().y() - area.top()) / max(area.height(), 1)
+            if 0 <= x <= 1 and 0 <= y <= 1:
+                self.picked.emit(x, y)
+            return
         left = event.button() == Qt.LeftButton and self.can_drag
         if self.zoom > 1.0 and (left or event.button() in (Qt.MiddleButton, Qt.RightButton)):
             self.grab = (event.position(), QPointF(self.pan))
@@ -400,6 +560,8 @@ class PhotoView(QWidget):
             self.keep_inside()
             self.update()
             self.zoomed_now()
+        elif self.picking:
+            self.setCursor(Qt.CrossCursor)
         elif self.zoom > 1.0 and self.can_drag:
             self.setCursor(Qt.OpenHandCursor)
 

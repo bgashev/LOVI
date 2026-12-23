@@ -139,7 +139,13 @@ class GenFillFlow(unittest.TestCase):
         try:
             fill = self.page.fill
             fill.toggle()
-            self.draw("rect", [(.3, .3), (.7, .7)])
+            self.draw("rect", [(.3, .3), (.7, .7)])          # 16% кадра: столько нейросеть не потянет
+            self.assertTrue(fill.island.heavy)
+            fill.start()
+            self.assertEqual(fill.island.state, "choose")
+            fill.layer.clear()
+            self.draw("rect", [(.4, .4), (.55, .6)])
+            self.assertFalse(fill.island.heavy)
             before = self.page.paths[0]
             fill.start()
             self.assertEqual(fill.island.state, "busy")

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog
 from . import store, toolwork
 from .compare import CompareView, Strip, qimage
 from .studio import FullPage, Invite, card, text
-from .toolbox import PHOTO
+from .toolbox import ORIGIN, PHOTO
 from .toolparts import painter
 from .widgets import T, button
 from .screenrec.tiles import Tile
@@ -163,7 +163,7 @@ class PicturePage(FullPage):
         return "Папка: " + name[:22] if name else "Папка: рядом с оригиналом"
 
     def out_path(self, source, tail, ext):
-        folder = self.out_folder or os.path.dirname(source)
+        folder = self.out_folder or os.path.dirname(ORIGIN.get(source, source))
         if not os.access(folder, os.W_OK):
             folder = self.box.host.settings.get("folder") or os.path.expanduser("~")
         stem = os.path.splitext(os.path.basename(source))[0]

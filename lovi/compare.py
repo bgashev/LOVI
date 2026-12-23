@@ -35,6 +35,7 @@ class CompareView(QWidget):
     Обе картинки кладутся в один и тот же прямоугольник, даже если разных размеров:
     так видно честную разницу в деталях."""
     zoomed = Signal(float)
+    bare = False      # без плашки: снимок лежит прямо на странице
 
     def __init__(self, parent=None, labels=("ДО", "ПОСЛЕ")):
         super().__init__(parent)
@@ -59,8 +60,9 @@ class CompareView(QWidget):
     def fitted(self):
         if self.before is None:
             return 1.0
-        return min((self.width() - 24) / self.before.width(),
-                   (self.height() - 24) / self.before.height(), 4.0)
+        pad = 2 if self.bare else 24
+        return min((self.width() - pad) / self.before.width(),
+                   (self.height() - pad) / self.before.height(), 4.0)
 
     def zoom_now(self):
         return self.scale or self.fitted()
@@ -158,8 +160,11 @@ class CompareView(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        card(p, self.rect(), 22)
-        p.setClipPath(rounded(self.rect().adjusted(1, 1, -1, -1), 21))
+        if self.bare and self.before is not None:
+            p.setClipPath(rounded(self.target().intersected(QRectF(self.rect())), 18))
+        else:
+            card(p, self.rect(), 22)
+            p.setClipPath(rounded(self.rect().adjusted(1, 1, -1, -1), 21))
         if self.before is None:
             text(p, QRectF(self.rect()), self.message, 13, T["mu"], 600)
             return

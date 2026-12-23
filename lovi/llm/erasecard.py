@@ -267,10 +267,13 @@ class EraseCard(kit.Card):
         self.wipe.setChecked(on)
 
     def sync(self):
-        self.go.setEnabled(self.view.selected())
         w, h = self.size_of
+        k = 480 / max(w, h, 480)
+        heavy = self.view.selected() and inpaint.too_big(self.view.selection((max(1, round(w * k)), max(1, round(h * k)))))
+        self.go.setEnabled(self.view.selected() and not heavy)
         share = self.view.share()
         tail = f"закрашено {max(1, round(share * 100))}% кадра" if share > 0 else "закрась лишнее"
+        tail = "слишком много, закрась предмет поменьше" if heavy else tail
         self.sub.put(f"{w} × {h} · {tail}")
 
     def resize_brush(self, at):

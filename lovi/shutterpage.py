@@ -7,7 +7,7 @@ from .picturebatch import PicturePage
 from .studio import SIDE, TOP
 from .toolparts import painter
 from .upscaleparts import PANEL, Empty, Shutter, clear_capsule, zoom_capsule
-from .voiceparts import fill, flat, header, place_header
+from .voiceparts import cool, flat, header, place_header
 
 
 class Dock(QWidget):
@@ -26,7 +26,7 @@ class Dock(QWidget):
     def paintEvent(self, _):
         p = painter(self)
         p.setPen(Qt.NoPen)
-        p.setBrush(fill())
+        p.setBrush(cool())
         p.drawRoundedRect(QRectF(self.rect()), 26, 26)
 
 

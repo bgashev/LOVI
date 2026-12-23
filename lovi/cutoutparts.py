@@ -458,6 +458,7 @@ def tinted(mask, angle, centre):
 class Stage(Compare):
     """Плашка с фото: «до и после» с линзой, Сияние, разбор на слои и стекло поверх."""
     touched = Signal()
+    bare = False                     # без плашки: снимок лежит прямо на странице, как в редакторе
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -474,7 +475,8 @@ class Stage(Compare):
 
     # где фото
     def inner(self):
-        return QRectF(self.rect()).adjusted(PAD, PAD, -PAD, -PAD)
+        pad = 1 if self.bare else PAD
+        return QRectF(self.rect()).adjusted(pad, pad, -pad, -pad)
 
     def fitted(self):
         area = self.inner()
@@ -632,9 +634,10 @@ class Stage(Compare):
 
     def paint_scene(self, p):
         plate = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(plate, 26, 26)
+        if not self.bare:
+            p.setPen(QPen(QColor(T["line"]), 1))
+            p.setBrush(QColor(T["card"]))
+            p.drawRoundedRect(plate, 26, 26)
         if self.before is None or self.before.isNull():
             return
         flat = 1 - min(self.explode * 3.6, 1.0) if self.exploding else 1.0  # плоский вид гаснет быстрее

@@ -16,7 +16,7 @@ from .lightpass import LightPass, shots
 from .widgets import reduced_motion
 from .rail import HomeBack, NoNav
 from . import store as appstore
-from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
+from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
 from .blade import Blade
 from .brushview import Canvas
@@ -27,7 +27,7 @@ from .genfill import GenFill
 from .home import Ask, Folder, Row
 from .parts import ActButton, font
 from .pinsheet import FULL as PIN_FULL, HINT as PIN_HINT, Drop as PinDrop, PinSheet
-from .photoparts import (BandBar, Capsule, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
+from .photoparts import (BandBar, Capsule, Curve, FilterTile, Onward, PhotoView, Renderer, Section, ZoomBar,
                          CropBox, pixmap as pil_to_pixmap)
 from .smart import halt
 from .toolparts import (field_rect, draw_name, blend, Compare, Dial, DropZone, Grid, Palette, Swatches, Tile, Timeline,
@@ -40,6 +40,9 @@ from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shap
 
 TOP, BOTTOM, SIDE = 52, 78, 28
 SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «LOVI Photo»: ширина ячейки и число режимов
+
+
+ORIGIN = {}   # временная копия, перенесённая между режимами «LOVI Photo» → исходное фото: «рядом» значит рядом с ним
 
 
 def hub_room(page):
@@ -348,7 +351,7 @@ class Page(QWidget):
             self.box.take(paths)
 
     def folder(self, source):
-        near = os.path.dirname(os.path.abspath(source))
+        near = os.path.dirname(os.path.abspath(ORIGIN.get(source, source)))
         own = self.box.host.settings.get("tool_folder", "")
         if self.dest.key() == "pick" and os.path.isdir(own) and os.access(own, os.W_OK):
             return own
@@ -1131,8 +1134,10 @@ class Studio(Page):
     """«Студия»: фото слева, колонка настроек справа, сверху вниз."""
 
     def column(self):
-        return QRect(self.width() - EDGE - COLUMN, TOP + 8, COLUMN,
-                     self.height() - BOTTOM - TOP - 8)
+        x, top = self.width() - EDGE - COLUMN, TOP + 8
+        if getattr(self, "in_hub", False) and self.width() / 2 + SWITCH_CELL * SWITCH_COUNT / 2 + 12 > x:
+            top += 44                      # окно узкое: колонка начинается под переключателем режимов, а не под ним прячется
+        return QRect(x, top, COLUMN, self.height() - BOTTOM - top)
 
     def head_width(self):
         return self.column().x() - SIDE - 54 if self.loaded() else self.width() - 260
@@ -1171,7 +1176,7 @@ class Cutout(Studio):
     """«Удалить фон»: фото на плашке с линзой «до и после», справа слои «Объект» и «Фон»."""
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
-    WIDE = 320        # колонка «Слои»
+    WIDE = photoframe.WIDE        # колонка «Слои»: та же, что у остальных режимов
     ONWARD = (("photo", "photo", "Редактор · LOVI Photo"), ("convert", "conv", "Конвертер"),
               ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · LOVI Drop"))
     PLACES = (("near", "image", "Рядом с фото"), ("lovi", "folder", "В папку LOVI"),
@@ -1206,6 +1211,8 @@ class Cutout(Studio):
         # плашка с фото и стекло поверх
         self.view = Stage(self)
         self.view.touched.connect(self.hide_menus)
+        self.view.bare = True
+        self.handle = photoframe.Handle(self)
         self.tools = Tools(self.view)
         self.tools.layers.connect(self.toggle_layers)
         self.tools.hold.connect(self.view.hold)
@@ -1265,9 +1272,9 @@ class Cutout(Studio):
         self.brush_btn.setToolTip("Подправить вручную: стереть или вернуть")
         self.brush_btn.clicked.connect(lambda _=False: self.open_brush())
         self.kind = Choice((("plain", "dot", "Простая"), ("smart", "magnet", "Умная"), ("ai", "spark", "ИИ")),
-                           "smart", 98)
+                           "smart", 90)
         self.kind.changed.connect(lambda _: self.tune_brush())
-        self.action_ = Choice((("erase", "eraser", "Стереть"), ("keep", "restore", "Вернуть")), "erase", 147)
+        self.action_ = Choice((("erase", "eraser", "Стереть"), ("keep", "restore", "Вернуть")), "erase", 135)
         self.action_.changed.connect(lambda _: self.tune_brush())
         self.action_.setToolTip("Клавиша X")
         self.thick = Slide("dot", "Размер", 1, 100, 35)
@@ -1470,7 +1477,7 @@ class Cutout(Studio):
         self.onward_btn.setVisible(bool(self.outputs) and here and not on)
         if not self.outputs:
             self.menu.hide()
-        self.film.setVisible(has and not on)
+        self.film.setVisible(has and not on and len(self.paths) > 1)
         self.zoomer.setVisible(has and not on)
         self.show_film()
         self.write_notes()
@@ -1541,16 +1548,14 @@ class Cutout(Studio):
 
     # --- геометрия ---
     def column(self):
-        """Внутри общей плашки справа: отступ 14 со всех сторон."""
-        return QRect(self.width() - SIDE - 14 - self.WIDE, TOP + 60 + 14, self.WIDE,
-                     self.height() - BOTTOM - TOP - 60 - 28)
+        return photoframe.column(self, TOP)
 
     def panel(self):
-        return self.column().adjusted(-14, -14, 14, 14)
+        """Светлая подложка под слоями — как у складок в редакторе."""
+        return self.column().adjusted(0, 0, 0, -photoframe.GO - 10)
 
     def photo_area(self):
-        panel = self.panel()
-        return QRect(SIDE, panel.y(), panel.x() - 14 - SIDE, panel.height() - 58)   # внизу лента фото
+        return photoframe.stage(self, TOP, SIDE, len(self.paths) > 1)
 
     def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Photo»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
@@ -1563,7 +1568,7 @@ class Cutout(Studio):
         from .voiceparts import place_header
         self.new_head = True
         place_header(self, TOP, SIDE)
-        self.another.move(self.nav_btn.x() - self.another.width() - 4, TOP + 20 - self.another.height() // 2)
+        self.another.move(w - photoframe.RIGHT - self.another.width() + 8, TOP + 20 - self.another.height() // 2)
         side, area = self.column(), self.photo_area()
         self.view.setGeometry(area)
         self.zone.setGeometry(field_rect(w, self.height()))
@@ -1579,10 +1584,12 @@ class Cutout(Studio):
         self.fill_layers()
         self.place_layers()
         self.place_glass()
+        self.handle.place(TOP)
+        self.handle.setVisible(self.loaded())
 
     def fronted(self):
-        """Фон ещё не убран: главная кнопка стоит на самом фото, а не в углу колонки."""
-        return (self.loaded() and not self.brushing and not self.outputs
+        """Настройки спрятаны, а фон ещё не убран: главная кнопка выходит на само фото."""
+        return (photoframe.folded(self) and self.loaded() and not self.brushing and not self.outputs
                 and any(p not in self.masks for p in self.paths))
 
     def front(self, area):
@@ -1598,7 +1605,7 @@ class Cutout(Studio):
 
     def fill_layers(self):
         """Что лежит внутри карточек и сколько места оно занимает."""
-        x, top, wide = 2 + 11, Layer.RING + Layer.HEAD, self.WIDE - 22
+        x, top, wide = Layer.RING + 11, Layer.RING + Layer.HEAD, self.WIDE - 12 - 22
         y = top
         if not self.brushing:
             for slide in (self.edge, self.soft):
@@ -1628,9 +1635,9 @@ class Cutout(Studio):
 
     def place_layers(self):
         side = self.column()
-        y = side.y() - Layer.RING
+        y = side.y() + 6 - Layer.RING
         for layer in (self.obj, self.bg):
-            layer.setGeometry(side.x() - Layer.RING, y, self.WIDE + 2 * Layer.RING, layer.outer())
+            layer.setGeometry(side.x() + 6 - Layer.RING, y, self.WIDE - 12 + 2 * Layer.RING, layer.outer())
             y += layer.outer() - 2 * Layer.RING + 10
         self.backs.setVisible(self.bg.turn > .02)   # закрытая карточка «Фон» не должна выглядывать плитками
         if self.palette_.isVisible():
@@ -1654,8 +1661,10 @@ class Cutout(Studio):
     def paintEvent(self, event):
         super().paintEvent(event)
         p = painter(self)
-        from .voiceparts import flat
-        flat(p, QRectF(self.panel()).adjusted(.5, .5, -.5, -.5), 30)   # одна плашка справа, как в «Увеличить»
+        if self.loaded():
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["bg"], T["card"], .55))
+            p.drawRoundedRect(QRectF(self.panel()), 26, 26)
 
     def hint(self):
         if self.thinking:
@@ -2116,47 +2125,76 @@ class PhotoEdit(Studio):
         self.later = QTimer(self)  # не чаще одного заказа за пару кадров
         self.later.setSingleShot(True)
         self.later.timeout.connect(self.render)
-        self.dest.set_cell(INNER // 3)
         self.tab = Segmented((("edit", "Правки"), ("filters", "Фильтры"), ("crop", "Кадр")),
                              "edit", 82, 36, True)   # убирать объект — кнопка внизу, отдельной вкладки нет
         self.tab.setParent(self)
+        self.tab.hide()                    # на экране складки; вкладка помнит, что открыто: цвет, фильтры или кадр
         self.tab.changed.connect(self.pick_tab)
+        from .cutoutparts import Go, Menu, Where
+        self.folds = photoframe.Folds(self)
+        self.folds.changed.connect(self.on_fold)
+        self.handle = photoframe.Handle(self)
         self.build_edits()
         self.build_filters()
         self.build_crop()
+        for fold in self.folds.items.values():
+            fold.wiped.connect(self.wipe)
+        self.folds.show_one("light", False)
         self.build_ai()
+        self.where = Where(self)           # куда класть: сам переключатель спрятан и служит памятью
+        self.where.show_key(self.dest.key())
+        self.places = Menu(Cutout.PLACES, self)
+        self.places.picked.connect(self.dest.select)
+        self.where.clicked.connect(lambda: self.places.toggle(self.where.geometry().right() + 1, self.where.y() - 8, True))
+        self.go_btn.hide()
+        self.go_btn.deleteLater()
+        self.go_btn = Go()
+        self.go_btn.glyph = "check"
+        self.go_btn.setParent(self)
+        self.go_btn.clicked.connect(lambda _=False: self.press())
         self.hold_btn = iconic(button("До", "soft"), "eye")
         self.hold_btn.setToolTip("Держи, чтобы увидеть оригинал")
         self.hold_btn.pressed.connect(lambda: self.hold(True))
         self.hold_btn.released.connect(lambda: self.hold(False))
-        self.reset_btn = iconic(button("Сбросить", "soft", self.reset), "undo")
-        self.next_btn = iconic(button("Дальше", "acc", self.open_onward), "arrowr", end=True)
+        self.reset_btn = iconic(button("Сбросить", "soft", self.reset), "retry")
+        self.undo_btn = iconic(button("", "soft", self.undo), "undo")
+        self.redo_btn = iconic(button("", "soft", self.redo), "redo")
+        self.auto_btn = iconic(button("Авто", "soft", self.auto), "contrast")
+        self.auto_btn.setToolTip("Свет, тени и баланс белого по самому снимку. Ещё раз: вернуть")
+        self.past, self.future, self.now, self.automatic = [], [], None, None
+        self.stamp = QTimer(self)          # шаг истории: когда рука остановилась
+        self.stamp.setSingleShot(True)
+        self.stamp.setInterval(420)
+        self.stamp.timeout.connect(self.note)
+        for keys, slot in (("Ctrl+Z", self.undo), ("Ctrl+Y", self.redo), ("Ctrl+Shift+Z", self.redo)):
+            QShortcut(QKeySequence(keys), self, slot, context=Qt.WidgetWithChildrenShortcut)
+        self.next_btn = iconic(button("Дальше", "soft", self.open_onward), "arrowr", end=True)
         self.prev = iconic(button("", "round", lambda: self.show_at(self.index - 1)), "left")
         self.next = iconic(button("", "round", lambda: self.show_at(self.index + 1)), "right")
         for item, name in ((self.prev, "Предыдущее фото"), (self.next, "Следующее фото")):
             item.setAccessibleName(name)
         self.open_btn = iconic(button("Открыть другое", "soft", self.open_other), "folder")
         self.open_btn.setToolTip("Открыть другое фото для новой правки")
-        self.overlay = (self.open_btn, self.hold_btn, self.reset_btn, self.next_btn)
+        self.overlay = (self.open_btn, self.hold_btn, self.undo_btn, self.redo_btn, self.reset_btn, self.auto_btn, self.next_btn)
         for item in (self.prev, self.next):
             item.setParent(self)
-        self.another.setParent(self.edits_body)
-        self.edits_body.layout().addWidget(self.another, 0, Qt.AlignHCenter)
+        self.another.setFixedSize(0, 0)      # «Открыть другое» — папка в шапке
         self.build_onward(("convert", "compress", "phone"))
         self.erased = {}  # временный файл без предмета -> исходное фото
         self.scratch = None
         self.fill = GenFill(self)
         self.erase_btn = button("Убрать объект", "soft", self.fill.toggle)
-        self.erase_btn.setToolTip("Обведи предмет: нейросеть уберёт его и дорисует фон")
-        # все действия над фото — одна капсула над снимком, по эталону: файл и «До»/«Сбросить»,
-        # черта, «Убрать объект», черта, главная «Дальше»
+        self.erase_btn.setToolTip("Обведи небольшой предмет: нейросеть уберёт его и дорисует фон")
+        # действия над фото — капсула в шапке: файл и «До», шаги, «Дальше»; «Авто» и «Убрать объект» — над складками
         from .voiceparts import Pill
         self.bar = Pill(self)
-        self.bar.add(self.open_btn, self.hold_btn, self.reset_btn)
+        self.bar.add(self.open_btn, self.hold_btn)
         self.bar.divider()
-        self.bar.add(self.erase_btn)
+        self.bar.add(self.undo_btn, self.redo_btn, self.reset_btn)
         self.bar.divider()
         self.bar.add(self.next_btn)
+        for item in (self.auto_btn, self.erase_btn):
+            item.setParent(self)
         self.bar_look = None
         self.refresh()
 
@@ -2227,10 +2265,165 @@ class PhotoEdit(Studio):
         picture.convert("RGB" if ext.lower() != ".png" else picture.mode).save(target, **extra)
         self.erased[target] = source
         self.frames[target] = self.frames.pop(path, {})
+        self.note()                                  # правки до этого — отдельным шагом
         self.paths[index] = target
         self.outputs = []
         self.show_at(index, keep=False)
         self.refresh()
+        self.note()
+
+    # --- история ---
+    def snap(self):
+        """Всё, что можно отменить: цвет, кадр каждого фото и сами снимки (объект убран, фон снят)."""
+        frames = {p: dict(self.frames.get(p, {})) for p in self.paths}
+        if self.paths:
+            frames[self.paths[self.index]] = {k: self.look[k] for k in photo.GEOMETRY}
+        return {k: v for k, v in self.look.items() if k not in photo.GEOMETRY}, tuple(self.paths), frames, dict(self.erased)
+
+    def note(self):
+        """Запомнить шаг, если что-то изменилось."""
+        self.stamp.stop()
+        if not self.paths:
+            self.past, self.future, self.now = [], [], None
+        else:
+            shot = self.snap()
+            if self.now is None or shot[1] and self.now[1] != shot[1] and len(self.now[1]) != len(shot[1]):
+                self.past, self.future = [], []       # другая пачка фото: отменять прошлую незачем
+            elif shot != self.now:
+                self.past = [*self.past, self.now][-80:]
+                self.future = []
+            self.now = shot
+        self.show_steps()
+
+    def travel(self, one, other):
+        if self.work.running or self.fill.on or not self.paths:
+            return
+        self.note()
+        if not one:
+            return
+        other.append(self.now)
+        look, paths, frames, erased = self.now = one.pop()
+        same = self.paths[self.index] == paths[min(self.index, len(paths) - 1)]
+        self.look = {**self.look, **look}
+        self.paths, self.frames, self.erased = list(paths), {p: dict(f) for p, f in frames.items()}, dict(erased)
+        self.outputs = []
+        self.menu.hide()
+        if same:
+            self.look.update(self.frames[self.paths[self.index]])
+            self.paint_pickers()
+            self.sync()
+            self.render()
+        else:
+            self.paint_pickers()
+            self.show_at(min(self.index, len(paths) - 1), keep=False)
+        self.fresh()
+        self.show_steps()
+
+    def undo(self):
+        self.travel(self.past, self.future)
+
+    def redo(self):
+        self.travel(self.future, self.past)
+
+    def show_steps(self):
+        self.undo_btn.setEnabled(bool(self.past))
+        self.redo_btn.setEnabled(bool(self.future))
+        self.reset_btn.setEnabled(self.small is not None and photo.changed(self.look))
+
+    # --- само ---
+    def auto(self):
+        """Первый щелчок подбирает, второй возвращает."""
+        if self.small is None:
+            return
+        made = photo.auto(photo.frame(self.small, self.look))
+        if self.automatic and all(self.look[k] == v for k, v in self.automatic[1].items()):
+            self.look.update(self.automatic[0])
+            self.automatic = None
+        else:
+            self.automatic = ({k: self.look[k] for k in made}, made)
+            self.look.update(made)
+        self.touched()
+
+    def pipette(self):
+        self.view.picking = not self.view.picking and self.small is not None
+        self.view.setCursor(Qt.CrossCursor if self.view.picking else Qt.ArrowCursor)
+        restyle(self.white_btn, "chipon" if self.view.picking else "chip")
+
+    def take_white(self, x, y):
+        """Щёлкнули по тому, что должно быть серым: цвет снимка встаёт на место."""
+        shown = photo.frame(self.small, {**self.look, **({"crop": photo.FULL} if self.tab.key() == "crop" else {})}).convert("RGB")
+        cx, cy = int(x * (shown.width - 1)), int(y * (shown.height - 1))
+        r = max(2, max(shown.size) // 300)
+        spot = shown.crop((max(0, cx - r), max(0, cy - r), min(shown.width, cx + r + 1), min(shown.height, cy + r + 1)))
+        from PIL import ImageStat
+        self.pipette()
+        self.look.update(photo.white(ImageStat.Stat(spot).mean, self.look))
+        self.touched()
+
+    # --- кривая ---
+    def bent(self, points):
+        lines = list(self.look["curve"])
+        lines[self.curve.channel] = tuple(points)
+        self.look["curve"] = tuple(lines)
+        self.touched()
+
+    def pick_channel(self, number):
+        self.curve.show_line(self.look["curve"][number], number)
+
+    def straighten(self):
+        self.look["curve"] = photo.STRAIGHT
+        self.touched()
+
+    # --- свои фильтры ---
+    def mine(self):
+        return [m for m in self.box.host.settings.get("photo_mine", []) if isinstance(m, dict) and m.get("name")]
+
+    def build_mine(self):
+        """Плитки своих фильтров: первой — чем правил в прошлый раз."""
+        for tile in self.own_tiles:
+            self.own_grid.removeWidget(tile)
+            tile.deleteLater()
+        last = self.box.host.settings.get("photo_last")
+        rows = ([("Прошлый раз", last, None)] if last else []) + [(m["name"], m.get("look"), m) for m in self.mine()]
+        self.own_tiles = []
+        for n, (name, saved, item) in enumerate(rows):
+            tile = FilterTile(0, name=name)
+            tile.own = item is not None
+            if item is None:
+                tile.setToolTip("Те же правки, что ты сохранил последними")
+            tile.cooked = photo.cooked(saved)
+            if self.thumb is not None:
+                tile.pix = pil_to_pixmap(photo.apply(self.thumb, {**photo.neutral(), **tile.cooked}))
+            tile.setCheckable(False)
+            tile.clicked.connect(lambda _=False, look=tile.cooked: self.wear(look))
+            tile.gone.connect(lambda item=item: self.forget_mine(item))
+            self.own_grid.addWidget(tile, n // 3, n % 3)
+            self.own_tiles.append(tile)
+        self.own_hint.setVisible(not rows)
+
+    def wear(self, look):
+        self.look.update(look)
+        self.paint_pickers()
+        self.touched()
+
+    def keep_mine(self):
+        name = self.own_name.text().strip()[:24] or f"Мой {len(self.mine()) + 1}"
+        saved = photo.recipe(self.look)
+        if not saved:
+            return self.box.say("Сначала настрой цвет: сохранять пока нечего")
+        rest = [m for m in self.mine() if m["name"] != name]
+        self.box.host.set_option("photo_mine", [*rest, {"name": name, "look": saved}][-60:])
+        self.own_name.clear()
+        self.build_mine()
+
+    def forget_mine(self, item):
+        self.box.host.set_option("photo_mine", [m for m in self.mine() if m != item])
+        self.build_mine()
+
+    def done(self):
+        saved = photo.recipe(self.look)
+        if saved:
+            self.box.host.set_option("photo_last", saved)
 
     def folder(self, source):
         return super().folder(self.erased.get(source, source))
@@ -2246,12 +2439,8 @@ class PhotoEdit(Studio):
         return area
 
     def build_edits(self):
-        self.edits_body = QWidget()
-        box = QVBoxLayout(self.edits_body)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(10)
         self.grain = Segmented(tuple((str(i), n) for i, n in enumerate(photo.GRAINS)), "0",
-                               INNER // 3, 32, True)
+                               photoframe.IN // 3, 32, True)
         self.grain.changed.connect(self.pick_grain)
         self.capsules = {}
         self.band, self.hue_zone = 0, 1
@@ -2259,24 +2448,72 @@ class PhotoEdit(Studio):
         self.bands.picked.connect(self.pick_band)
         self.zone_bar = BandBar(["#4C6FD6", "#9A948C", "#F2B04C"], list(photo.ZONES))
         self.zone_bar.picked.connect(self.pick_zone)
-        extras = {"Детали": (("HSL", ("hh", "hs", "hl"), self.bands),
-                             ("Тона", ("th", "ts", "tb"), self.zone_bar))}
-        for title, keys in photo.SECTIONS:
-            for more, more_keys, widget in extras.get(title, ()):
-                box.addWidget(self.make_section(more, more_keys, widget), 0, Qt.AlignHCenter)
-            box.addWidget(self.make_section(title, keys, self.grain if "g" in keys else None),
-                          0, Qt.AlignHCenter)
+        self.curve = Curve()
+        self.curve.changed.connect(self.bent)
+        self.channels = BandBar(["#8d867d", "#E5483B", "#3FA650", "#3D7BFF"], list(photo.CHANNELS))
+        self.channels.picked.connect(self.pick_channel)
+        self.white_btn = iconic(button("Пипетка белого", "chip", self.pipette), "pipette")
+        self.white_btn.setToolTip("Щёлкни по тому, что на самом деле белое или серое")
+        self.white_btn.setFixedSize(photoframe.IN, 34)
+        self.view.picked.connect(self.take_white)
+        self.keys_of = {"light": ("ex", "co", "hi", "sh"), "color": ("sa", "te", "ti", "fd", "vg"),
+                        "hsl": ("hh", "hs", "hl"), "tone": ("th", "ts", "tb"), "grain": ("sp", "g", "gs")}
+        self.section("light", "Свет", "sun")
+        self.section("curve", "Кривая", "curve", self.channels, self.curve)
+        self.section("color", "Цвет", "drop", self.white_btn)
+        self.section("hsl", "HSL", "hsl", self.bands)
+        self.section("tone", "Тона", "contrast", self.zone_bar)
+        self.section("grain", "Детали", "grain", self.grain)
         self.paint_pickers()
-        box.addStretch()
-        self.edits_area = self.scroller(self.edits_body)
 
-    def make_section(self, title, keys, extra):
-        section = Section(title, keys, extra)
-        section.reset.connect(self.reset_keys)
-        for item in section.capsules:
-            self.capsules[item.key] = item
+    def section(self, key, title, glyph, *extra):
+        """Складка: сначала свои виджеты, потом ползунки раздела."""
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(7)
+        for item in extra:
+            box.addWidget(item)
+        for name in self.keys_of.get(key, ()):
+            item = self.capsules[name] = Capsule(name)
             item.changed.connect(self.moved)
-        return section
+            box.addWidget(item)
+        return self.folds.add(key, title, glyph, body, wipe=True)
+
+    TAB_OF = {"crop": "crop", "filters": "filters"}
+
+    def on_fold(self, key):
+        """Раскрыли складку: в «Кадре» поверх фото рамка, в остальных её нет."""
+        tab = self.TAB_OF.get(key, "edit")
+        if tab != self.tab.key():
+            self.tab.blockSignals(True)
+            self.tab.select(tab)
+            self.tab.blockSignals(False)
+            self.pick_tab(tab)
+
+    def wipe(self, key):
+        blank = photo.neutral()
+        if key == "curve":
+            return self.straighten()
+        if key == "crop":
+            return self.reframe({k: blank[k] for k in photo.GEOMETRY})
+        if key == "filters":
+            self.look.update(filter=0, k=100)
+            return self.touched()
+        if key == "grain":
+            self.look["gt"] = 0
+        self.reset_keys(self.keys_of[key])
+
+    def counts(self):
+        """Сколько в каждой складке изменено."""
+        blank, look = photo.neutral(), self.look
+        many = lambda keys: sum(look[k] != blank[k] for k in keys)
+        tones = sum(bool(look[f"ts{i}"]) for i in range(3)) + bool(look["tb"])
+        return {"light": many(self.keys_of["light"]), "color": many(self.keys_of["color"]),
+                "curve": sum(line != photo.LINE for line in look["curve"]), "hsl": many(photo.HSL_KEYS), "tone": tones,
+                "grain": many(("sp", "g")), "filters": int(bool(look["filter"])),
+                "crop": sum((look["ratio"] != "free" or tuple(look["crop"]) != photo.FULL, bool(look["turn"]),
+                             bool(look["flip"]), bool(look["tilt"])))}
 
     def pick_band(self, i):
         self.band = i
@@ -2308,7 +2545,7 @@ class PhotoEdit(Studio):
         box = QVBoxLayout(body)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
-        kinds, side = QGridLayout(), (COLUMN - 6 - INNER) // 2
+        kinds, side = QGridLayout(), 0
         kinds.setSpacing(6)
         kinds.setContentsMargins(side, 0, side, 0)
         self.kinds = []
@@ -2317,7 +2554,38 @@ class PhotoEdit(Studio):
             chip.setFixedHeight(32)
             self.kinds.append(chip)
             kinds.addWidget(chip, n // 3, n % 3)
+        own = button("Мои", "chip", lambda: self.pick_kind(len(photo.CATEGORIES)))
+        own.setFixedHeight(32)
+        self.kinds.append(own)
+        kinds.addWidget(own, 2, 0, 1, 3)
         box.addLayout(kinds)
+        self.own_tiles = []
+        self.own_box = QWidget()
+        mine = QVBoxLayout(self.own_box)
+        mine.setContentsMargins(0, 0, 0, 0)
+        mine.setSpacing(10)
+        self.own_grid = QGridLayout()
+        self.own_grid.setSpacing(8)
+        self.own_hint = QLabel("Настрой цвет как нравится и сохрани: фильтр появится здесь")
+        self.own_hint.setObjectName("sub")
+        self.own_hint.setWordWrap(True)
+        self.own_hint.setAlignment(Qt.AlignCenter)
+        self.own_hint.setFixedWidth(photoframe.IN)
+        mine.addWidget(self.own_hint, 0, Qt.AlignHCenter)
+        mine.addLayout(self.own_grid)
+        self.own_name = QLineEdit()
+        self.own_name.setPlaceholderText("Название")
+        self.own_name.setMaxLength(24)
+        self.own_name.setFixedSize(photoframe.IN, 36)
+        self.own_name.setStyleSheet(f"QLineEdit {{ background: {T['soft']}; color: {T['fg']}; border: none;"
+                                    " border-radius: 18px; padding: 0 14px; font-size: 13px; }")
+        self.own_name.returnPressed.connect(self.keep_mine)
+        mine.addWidget(self.own_name, 0, Qt.AlignHCenter)
+        keep = button("Сохранить свой фильтр", "soft", self.keep_mine)
+        keep.setFixedSize(photoframe.IN, 34)
+        mine.addWidget(keep, 0, Qt.AlignHCenter)
+        self.own_box.hide()
+        box.addWidget(self.own_box)
         grid = QGridLayout()
         grid.setSpacing(8)
         self.tiles = [FilterTile(i) for i in range(1, len(photo.FILTERS))]
@@ -2327,13 +2595,12 @@ class PhotoEdit(Studio):
         box.addLayout(grid)
         self.kind_shown = 0
         self.no_filter = button("Без фильтра", "chip", lambda: self.pick_filter(0))
-        self.no_filter.setFixedSize(INNER, 32)
+        self.no_filter.setFixedSize(photoframe.IN, 32)
         box.addWidget(self.no_filter, 0, Qt.AlignHCenter)
         strength = self.capsules["k"] = Capsule("k")
         strength.changed.connect(self.moved)
         box.addWidget(strength, 0, Qt.AlignHCenter)
-        box.addStretch()
-        self.filters_area = self.scroller(body)
+        self.folds.add("filters", "Фильтры", "filters", body, wipe=True)
 
     def build_crop(self):
         body = QWidget()
@@ -2352,7 +2619,7 @@ class PhotoEdit(Studio):
                 first.addWidget(chip)
             else:
                 grid.addWidget(chip, (i - 2) // 3, (i - 2) % 3)
-        side = (COLUMN - 6 - INNER) // 2
+        side = 0
         for row in (first, grid):
             row.setContentsMargins(side, 0, side, 0)
             box.addLayout(row)
@@ -2366,17 +2633,17 @@ class PhotoEdit(Studio):
         for text, name, slot, icon in (("90°", "Повернуть на 90°", self.turn, "retry"),
                                        ("Зеркало", "Отразить слева направо", self.mirror, "swap")):
             item = iconic(button(text, "soft", slot), icon)
-            item.setFixedSize((INNER - 8) // 2, 36)
+            item.setFixedSize((photoframe.IN - 8) // 2, 36)
             item.setAccessibleName(name)
             row.addWidget(item)
         row.addStretch()
         box.addLayout(row)
         self.uncrop = button("Сбросить кадр", "soft",
                              lambda: self.reframe({k: photo.neutral()[k] for k in photo.GEOMETRY}))
-        self.uncrop.setFixedSize(INNER, 32)
-        box.addWidget(self.uncrop, 0, Qt.AlignHCenter)
-        box.addStretch()
-        self.crop_area = self.scroller(body)
+        self.uncrop.setFixedSize(photoframe.IN, 32)
+        self.uncrop.setParent(body)
+        self.uncrop.hide()                 # «сбросить» теперь в шапке складки
+        self.folds.add("crop", "Кадр", "crop", body, wipe=True)
         self.cropper = CropBox(self.view)
         self.cropper.changed.connect(self.cropped)
         self.cropper.hide()
@@ -2482,10 +2749,29 @@ class PhotoEdit(Studio):
         self.thumb.thumbnail((128, 128))
         for tile in self.tiles:
             tile.pix = QPixmap()
-        self.pick_kind(photo.category_of(self.look["filter"]))
+        self.pick_kind(self.kind_shown if self.kind_shown == len(photo.CATEGORIES) else photo.category_of(self.look["filter"]))
+        self.curve.show_hist(photo.render(self.thumb, self.look))
         self.sync()
         self.render()
         self.update()
+        if self.now is None or len(self.now[1]) != len(self.paths):
+            self.note()
+
+    def take_over(self, paths):
+        """Из соседнего режима пришёл готовый результат: правим дальше его, а Ctrl+Z вернёт прежнее фото."""
+        if not self.paths:
+            return self.add(paths)
+        self.note()
+        blank = photo.neutral()
+        self.paths, self.index = list(paths), min(self.index, len(paths) - 1)
+        self.frames = {p: {k: blank[k] for k in photo.GEOMETRY} for p in self.paths}
+        self.look, self.automatic, self.outputs = blank, None, []
+        if self.now and len(self.now[1]) != len(self.paths):
+            self.now = None
+        self.paint_pickers()
+        self.show_at(self.index, keep=False)
+        self.refresh()
+        self.note()
 
     # --- правки ---
     def moved(self, key, value):
@@ -2507,6 +2793,11 @@ class PhotoEdit(Studio):
     def pick_kind(self, number):
         """Показать раздел фильтров; миниатюры считаются, когда до них дошли."""
         self.kind_shown = number
+        own = number == len(photo.CATEGORIES)
+        self.own_box.setVisible(own)
+        QTimer.singleShot(0, self.folds, lambda: self.folds.items["filters"].resettle())
+        if own:
+            self.build_mine()
         for n, chip in enumerate(self.kinds):
             restyle(chip, "chipon" if n == number else "chip")
         for tile in self.tiles:
@@ -2560,6 +2851,10 @@ class PhotoEdit(Studio):
             want = self.frame_size()[0] / self.frame_size()[1]
         self.cropper.ratio = want
         self.cropper.update()
+        self.curve.show_line(self.look["curve"][self.curve.channel], self.curve.channel)
+        self.show_steps()
+        for key, count in self.counts().items():
+            self.folds.items[key].show_count(count)
         if self.grain.key() != str(self.look["gt"]):
             self.grain.blockSignals(True)
             self.grain.select(str(self.look["gt"]))
@@ -2571,6 +2866,7 @@ class PhotoEdit(Studio):
         self.menu.hide()
         self.fresh()
         self.sync()
+        self.stamp.start()
         if not self.later.isActive():
             self.later.start(30)
 
@@ -2588,6 +2884,7 @@ class PhotoEdit(Studio):
         if not photo.changed(look):
             self.floor = self.token
             self.view.show_pix(pil_to_pixmap(self.small))
+            self.curve.show_hist(self.small)
         elif max(self.small.size) > self.DRAFT * 1.15 and not final:
             # крупное превью (после приближения) за ползунком считается долго: пока тянут,
             # показываем облегчённую копию, а полный кадр дорисовываем, когда движение стихло
@@ -2596,12 +2893,12 @@ class PhotoEdit(Studio):
                 copy.thumbnail((self.DRAFT, self.DRAFT))
                 self.draft = (self.small, copy)
             self.renderer.ask(self.token, self.draft[1], look)
-            if getattr(self, "settle", None) is None:
-                self.settle = QTimer(self)
-                self.settle.setSingleShot(True)
-                self.settle.setInterval(280)
-                self.settle.timeout.connect(lambda: self.render(final=True))
-            self.settle.start()
+            if getattr(self, "polish", None) is None:
+                self.polish = QTimer(self)
+                self.polish.setSingleShot(True)
+                self.polish.setInterval(280)
+                self.polish.timeout.connect(lambda: self.render(final=True))
+            self.polish.start()
         else:
             self.renderer.ask(self.token, self.small, look)
 
@@ -2612,6 +2909,8 @@ class PhotoEdit(Studio):
             self.box.say("Не получилось обработать: " + result[:80])
         else:
             self.view.show_pix(pil_to_pixmap(result))
+            if not self.holding:
+                self.curve.show_hist(result)
             self.cropper.update()
 
     # --- «Нейро»: заливка, расширение кадра, увеличение, удаление фона ---
@@ -2763,6 +3062,8 @@ class PhotoEdit(Studio):
         self.render()
 
     def pick_tab(self, _):
+        if self.TAB_OF.get(self.folds.now, "edit") != self.tab.key():     # вкладку выбрали не щелчком по складке
+            self.folds.show_one({"edit": "light"}.get(self.tab.key(), self.tab.key()))
         if self.tab.key() == "crop":  # рамка кадра работает на целом фото
             self.view.reset_zoom()
         self.view.can_drag = self.tab.key() != "crop" and not self.fill.on
@@ -2824,8 +3125,7 @@ class PhotoEdit(Studio):
         return work
 
     def lock(self, on):
-        for item in (self.edits_area, self.filters_area, self.crop_area, self.ai_area,
-                     self.cropper, self.tab, *self.overlay[1:]):
+        for item in (self.folds, self.cropper, self.where, self.erase_btn, *self.overlay[1:]):
             item.setEnabled(not on)
 
     def forget(self):
@@ -2834,6 +3134,8 @@ class PhotoEdit(Studio):
         self.ai_back.hide()
         self.paths, self.index, self.small, self.then = [], 0, None, ""
         self.look, self.frames = photo.neutral(), {}
+        self.note()
+        self.automatic = None
         self.token += 1
         self.floor = self.token
         self.view.show_pix(QPixmap())
@@ -2844,17 +3146,16 @@ class PhotoEdit(Studio):
         many = [self.prev, self.next] if len(self.paths) > 1 else []
         for item in (self.prev, self.next):
             item.setVisible(False)
-        return [self.view, self.tab, self.bar, *many]
+        return [self.view, self.bar, self.folds, self.where, self.handle, self.auto_btn, self.erase_btn, *many]
 
     def refresh(self):
         super().refresh()
         has = self.loaded()
-        self.another.setVisible(has and not self.work.running)
-        self.edits_area.setVisible(has and self.tab.key() == "edit")
-        self.filters_area.setVisible(has and self.tab.key() == "filters")
+        self.another.hide()
+        self.dest.hide()
+        self.go_btn.glyph = "check"
         cropping = has and self.tab.key() == "crop"
-        self.crop_area.setVisible(cropping)
-        self.ai_area.setVisible(has and self.tab.key() == "ai")
+        self.ai_area.hide()
         self.cropper.setVisible(cropping)
         for item in (self.prev, self.next):  # стрелки мешали бы тянуть рамку
             item.setVisible(has and len(self.paths) > 1)
@@ -2862,24 +3163,20 @@ class PhotoEdit(Studio):
 
     def arrange(self):
         super().arrange()
-        side = self.column()
-        x, top = side.x() + (COLUMN - INNER) // 2, side.y()
-        low = side.y() + side.height() - 14 - 52
-        self.tab.move(side.x() + (COLUMN - self.tab.width()) // 2, top + 12)
-        for area in (self.edits_area, self.filters_area, self.crop_area, self.ai_area):
-            area.setGeometry(side.x() + 4, top + 58, COLUMN - 6, low - 50 - top - 58)
-        self.another.setFixedSize(INNER, 32)
-        self.go_btn.setFixedHeight(52)
-        self.go_btn.setGeometry(x, low, INNER, 52)
-        self.dest.move(x + (INNER - self.dest.width()) // 2, low - 42)
-        area = self.photo_area()
-        # в «Кадре» фото спускается ниже кнопок, чтобы они не накрывали углы рамки
-        self.view.setGeometry(area.adjusted(0, 50, 0, 0))   # сверху место для капсулы действий
+        side, area = self.column(), self.photo_area()
+        x, low = side.x(), side.bottom() + 1 - photoframe.GO
+        self.auto_btn.setGeometry(x, side.y(), 98, 40)
+        self.erase_btn.setGeometry(x + 106, side.y(), side.width() - 106, 40)
+        self.folds.setGeometry(x, side.y() + 50, side.width(), low - 10 - side.y() - 50)
+        self.where.setGeometry(x, low, 76, photoframe.GO)
+        self.go_btn.setGeometry(x + 84, low, side.width() - 84, photoframe.GO)
+        self.handle.place(TOP)
+        self.view.setGeometry(area)
         self.cropper.setGeometry(self.view.rect())
         self.style_bar()
         self.bar.fit()
-        # капсула стоит над снимком справа и не закрывает фото
-        self.bar.move(area.right() - self.bar.width() + 8, area.top() - 8)
+        x = self.width() - photoframe.RIGHT - self.bar.width() + 8
+        self.bar.move(x, self.bar_top(x))
         self.bar.raise_()
         self.zoombar.move(area.right() - self.zoombar.width() - 10, area.bottom() - self.zoombar.height() - 10)
         self.zoombar.setVisible(self.loaded() and self.tab.key() != "crop")
@@ -2892,6 +3189,32 @@ class PhotoEdit(Studio):
             item.raise_()
         if self.menu.isVisible():
             self.menu.raise_()
+
+    def bar_top(self, x):
+        """В шапке, на одной линии с переключателем; в совсем тесном окне — под ним, на снимке."""
+        clash = getattr(self, "in_hub", False) and x < self.width() / 2 + SWITCH_CELL * SWITCH_COUNT / 2
+        return TOP + (photoframe.HEAD if clash else 20 - self.bar.height() // 2)
+
+    def column(self):
+        return photoframe.column(self, TOP)
+
+    def photo_area(self):
+        return photoframe.stage(self, TOP, SIDE)
+
+    def dest_changed(self, key):
+        super().dest_changed(key)
+        if hasattr(self, "where"):
+            self.where.show_key(self.dest.key())
+
+    def mousePressEvent(self, event):
+        self.places.hide()
+        super().mousePressEvent(event)
+
+    def escape(self):
+        if self.places.isVisible():
+            self.places.hide()
+            return True
+        return super().escape()
 
     def style_bar(self):
         """Кнопки капсулы: плоские на общей подложке, «Убрать объект» горит, пока режим включён."""
@@ -2910,29 +3233,33 @@ class PhotoEdit(Studio):
                f"min-height: 34px; max-height: 34px; }} "
                f"QPushButton:hover {{ background: {T['ac2']}; }}")
         round_ = flat.replace("padding: 0 13px;", "padding: 0; min-width: 34px; max-width: 34px;")
-        for item, tip in ((self.open_btn, "Открыть другое фото"), (self.hold_btn, "До: держи, чтобы увидеть оригинал"),
-                          (self.reset_btn, "Сбросить все правки")):
+        from .voiceparts import cool
+        chip = (f"QPushButton {{ background: {cool().name()}; border: none; border-radius: 20px; padding: 0 12px; "
+                f"color: {T['fg']}; font-size: 13px; font-weight: 600; min-height: 40px; max-height: 40px; }} "
+                f"QPushButton:hover {{ background: {T['card']}; }} QPushButton:disabled {{ color: {T['mu']}; }}")
+        self.auto_btn.setStyleSheet(chip)
+        paint_glyph(self.auto_btn)
+        self.auto_btn.setIconSize(QSize(26, 18))      # поля по бокам значка: иначе слово к нему липнет
+        for item, tip in ((self.open_btn, "Открыть другое фото"), (self.undo_btn, "Отменить  ·  Ctrl+Z"),
+                          (self.redo_btn, "Вернуть  ·  Ctrl+Y"), (self.hold_btn, "До: держи, чтобы увидеть оригинал"),
+                          (self.reset_btn, "Сбросить все правки"),
+                          (self.next_btn, "Дальше: конвертер, компрессор, телефон")):
             item.setText("")          # по эталону: значки вместо слов, подсказка при наведении
             item.setToolTip(tip)
             item.setAccessibleName(tip)
             item.setStyleSheet(round_)
             paint_glyph(item)
-        self.erase_btn.setStyleSheet(lit if on else flat)
+        self.erase_btn.setStyleSheet(lit.replace("34px", "40px").replace("17px", "20px") if on else chip)
         self.erase_btn.setText("Готово" if on else "Убрать объект")
         self.erase_btn.setIcon(fill_icon(on, T["on"] if on else T["fg"]))
-        self.erase_btn.setIconSize(QSize(18, 18))
+        self.erase_btn.setIconSize(QSize(26, 18))
         self.erase_btn.setToolTip("Вернуться к правкам" if on else
                                   "Обведи предмет: нейросеть уберёт его и дорисует фон")
-        self.next_btn.setStyleSheet(lit)
-        paint_glyph(self.next_btn)
-        for item in (self.open_btn, self.hold_btn, self.reset_btn, self.erase_btn, self.next_btn):
+        for item in self.overlay:
+            if item is self.auto_btn:
+                continue
             item.setFixedHeight(34)
             item.adjustSize()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        if self.loaded():
-            self.paint_column()
 
 
 class VoiceSplit(Page):

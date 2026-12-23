@@ -61,7 +61,9 @@ class Background(unittest.TestCase):
         t0 = time.time()
         self.assertIsNone(r.get(3, 100, 140))       # сразу вернулся, не ждал рендера
         self.assertLess(time.time() - t0, .03)
-        spin(.4)
+        end = time.time() + 10
+        while not got and time.time() < end:
+            spin(.05)
         self.assertEqual(got, [3])
         self.assertIsNotNone(r.get(3, 100, 140))
         self.assertNotIn(threading.get_ident(), Fake.threads)
@@ -75,7 +77,9 @@ class Background(unittest.TestCase):
         r.get(1, 50, 50)
         r.get(2, 50, 50)
         r.get(9, 50, 50, low=True)        # соседний лист «про запас»
-        spin(.5)
+        end = time.time() + 10            # медленная машина сборки: ждём дела, а не часов
+        while len(Fake.log) < 4 and time.time() < end:
+            spin(.05)
         self.assertEqual(Fake.log[0], 0)
         self.assertEqual(Fake.log[1:], [2, 1, 9])
         r.close()

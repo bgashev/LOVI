@@ -33,6 +33,10 @@ VIRTUAL = ("hh", "hs", "hl", "th", "ts")
 HSL_KEYS = tuple(f"{k}{i}" for i in range(len(BANDS)) for k in ("hh", "hs", "hl"))
 TONE_KEYS = tuple(f"{k}{i}" for i in range(3) for k in ("th", "ts"))
 
+LINE = ((0, 0), (255, 255))        # кривая, которая ничего не меняет
+CHANNELS = ("Общая", "Красный", "Зелёный", "Синий")
+STRAIGHT = (LINE,) * len(CHANNELS)
+
 
 def real_key(key, band, zone):
     """Ключ в настройках: у «виртуальных» ползунков он зависит от выбранного цвета или зоны."""
@@ -158,7 +162,7 @@ RATIOS = (("free", "Свободно", None), ("orig", "Как есть", 0), ("
 def neutral():
     """Настройки, при которых фото не меняется."""
     return {**{key: item[3] for key, item in CONTROLS.items()}, "gt": 0, "filter": 0,
-            "turn": 0, "flip": 0, "crop": FULL, "ratio": "free",
+            "turn": 0, "flip": 0, "crop": FULL, "ratio": "free", "curve": STRAIGHT,
             **{key: 0 for key in HSL_KEYS}, **{key: default_of(key) for key in TONE_KEYS}}
 
 
@@ -175,6 +179,7 @@ def colored(look):
     effect = resolve(look)
     return (any(effect[k] for k in ("ex", "co", "hi", "sh", "sa", "te", "ti", "fd", "vg", "g",
                                     "sp", "split", "tone", "gain", "mix", "pop"))
+            or look.get("curve", STRAIGHT) != STRAIGHT
             or any(look.get(k) for k in HSL_KEYS) or any(look.get(f"ts{i}") for i in range(3)))
 
 
@@ -360,6 +365,106 @@ def _grade(rgb, look, luma):
     return rgb
 
 
+def bend(points):
+    """Кривая через точки → 1024 значения. Монотонный кубический сплайн: между точками нет горбов."""
+    import numpy
+    x, y = (numpy.array(v, float) for v in zip(*points))
+    at = numpy.linspace(0, 255, 1024)
+    step = numpy.diff(x)
+    rise = numpy.diff(y) / step
+    slope = numpy.concatenate([rise[:1], (rise[:-1] + rise[1:]) / 2, rise[-1:]])
+    slope[1:-1][rise[:-1] * rise[1:] <= 0] = 0
+    for k, r in enumerate(rise):                       # Фритш — Карлсон: наклон не круче трёх
+        if r == 0:
+            slope[k] = slope[k + 1] = 0
+            continue
+        a, b = slope[k] / r, slope[k + 1] / r
+        far = (a * a + b * b) ** .5
+        if far > 3:
+            slope[k], slope[k + 1] = 3 * a / far * r, 3 * b / far * r
+    k = numpy.clip(numpy.searchsorted(x, at, "right") - 1, 0, len(step) - 1)
+    t = numpy.clip((at - x[k]) / step[k], 0, 1)
+    out = (y[k] * (1 + 2 * t) * (1 - t) ** 2 + step[k] * slope[k] * t * (1 - t) ** 2
+           + y[k + 1] * t * t * (3 - 2 * t) + step[k] * slope[k + 1] * t * t * (t - 1))
+    return numpy.clip(out, 0, 255).astype(numpy.float32)
+
+
+def white(colour, look):
+    """Пипетка белого: цвет точки оригинала → «Тепло» и «Оттенок», при которых она станет серой."""
+    import numpy
+    from PIL import Image
+    plain = {**neutral(), **{k: look[k] for k in ("ex", "co", "hi", "sh")}}
+    dot = Image.new("RGBA", (1, 1), (*[int(round(c)) for c in colour[:3]], 255))
+    r, g, b = (float(v) for v in numpy.asarray(apply(dot, plain))[0, 0, :3])
+    warm = max(-100.0, min(100.0, (b - r) / .9))
+    tint = max(-100.0, min(100.0, (g - r - .39 * warm) / .5))
+    return {"te": int(round(warm)), "ti": int(round(tint))}
+
+
+def auto(image):
+    """«Авто»: свет, контраст, тени и баланс белого по самому снимку. Осторожно: ночь остаётся ночью."""
+    import numpy
+    small = image.convert("RGBA").copy()
+    small.thumbnail((320, 320))
+    data = numpy.asarray(small).astype(numpy.float32)
+    seen = data[data[..., 3] > 128][:, :3]
+    if len(seen) < 16:
+        return {}
+    luma = seen @ numpy.array([.299, .587, .114], numpy.float32)
+    low, middle, high = (float(v) for v in numpy.percentile(luma, (1, 50, 99)))
+    out = {}
+    # тёмный снимок светлеет, но не до пересвета самых ярких мест
+    want = numpy.log2(max(1.0, 118) / max(12.0, middle)) * .55
+    room = numpy.log2(250 / max(40.0, high))
+    out["ex"] = int(round(100 * float(numpy.clip(min(want, room + .12) if want > 0 else max(want, -.5), -.5, .75))))
+    k = 2 ** (out["ex"] / 100)
+    span = max(30.0, min(255.0, high * k) - low * k)
+    # чёрное не проваливаем: контраст растёт, только пока самое тёмное остаётся различимым
+    most = max(0.0, (120 / max(1.0, 128 - low * k) - 1) * 110)
+    out["co"] = int(round(float(numpy.clip((225 / span - 1) * 45, -8, min(30, most)))))
+    out["sh"] = int(round(float(numpy.clip((.42 - float((luma * k > 60).mean())) * 70 + 8, 0, 34))))
+    out["hi"] = -int(round(float(numpy.clip(float((luma * k > 238).mean()) * 260, 0, 34))))
+    top, bottom = seen.max(1), seen.min(1)
+    chroma = (top - bottom) / numpy.maximum(top, 1)
+    out["sa"] = int(round(float(numpy.clip((.34 - float(chroma.mean())) * 50, 0, 14)))) if chroma.mean() > .04 else 0
+    # баланс белого судим по почти серым местам: закат и красная чашка не должны «лечиться»
+    grey = seen[(chroma < .22) & (luma > 40) & (luma < 240)]
+    if len(grey) > len(seen) * .08:
+        cast = white(grey.mean(0), neutral())
+        out["te"], out["ti"] = (int(round(max(-22, min(22, cast[key] * .6)))) for key in ("te", "ti"))
+    elif float(numpy.percentile(chroma, 5)) > .2:      # серого нет вовсе: окрашен весь снимок, судим по самым светлым
+        cast = white(seen[luma >= numpy.percentile(luma, 94)].mean(0), neutral())
+        out["te"], out["ti"] = (int(round(max(-45, min(45, cast[key] * .6)))) for key in ("te", "ti"))
+    for _ in range(3):                     # контраст крутится вокруг середины и топит тёмное: возвращаем задуманный свет
+        shown = numpy.asarray(apply(small, {**neutral(), **out})).astype(numpy.float32)
+        now = float(numpy.median(shown[data[..., 3] > 128][:, :3] @ numpy.array([.299, .587, .114], numpy.float32)))
+        out["ex"] = int(round(max(-60, min(90, out["ex"] + 70 * numpy.log2(max(8.0, middle * k) / max(8.0, now))))))
+    return out
+
+
+def recipe(look):
+    """Цвет без кадра, только то, что отличается от исходного: свой фильтр для настроек программы."""
+    blank = neutral()
+    return {k: v for k, v in look.items() if k in blank and k not in GEOMETRY and v != blank[k]}
+
+
+def cooked(saved):
+    """Свой фильтр из настроек → полный цвет. Чужие и испорченные значения пропускаются."""
+    out = {k: v for k, v in neutral().items() if k not in GEOMETRY}
+    for key, value in (saved or {}).items():
+        if key == "curve":
+            try:
+                lines = tuple(tuple((int(x), int(y)) for x, y in line) for line in value)
+            except (TypeError, ValueError):
+                continue
+            if len(lines) == len(CHANNELS) and all(len(line) > 1 and all(a[0] < b[0] for a, b in zip(line, line[1:]))
+                                                   for line in lines):
+                out[key] = lines
+        elif key in out and isinstance(value, (int, float)) and (key != "filter" or 0 <= value < len(FILTERS)):
+            out[key] = value
+    return out
+
+
 def apply(image, look, cancelled=_never):
     """Картинка Pillow RGBA → новая картинка с правками. Прозрачность не меняется."""
     import numpy
@@ -382,6 +487,7 @@ def apply(image, look, cancelled=_never):
     dx2 = ((numpy.arange(wide, dtype=numpy.float32) + .5) / wide - .5) ** 2
     luma = numpy.array([.299, .587, .114], numpy.float32)
     contrast = 1 + v["co"] / 110
+    lines = [bend(line) if line != LINE else None for line in v.get("curve", STRAIGHT)]
     saturation = 1 + min(max(v["sa"], -100), 200) / 100
     for top in range(0, high, STRIP):
         if cancelled():
@@ -428,6 +534,11 @@ def apply(image, look, cancelled=_never):
                     + light ** 1.6 * numpy.array(up, numpy.float32)) * share
         if any(v[f"ts{i}"] for i in range(3)):
             rgb = _grade(rgb, v, luma)
+        if any(line is not None for line in lines):
+            for channel in range(3):
+                for line in (lines[channel + 1], lines[0]):
+                    if line is not None:
+                        rgb[..., channel] = line[(numpy.clip(rgb[..., channel], 0, 255) * (1023 / 255)).astype(numpy.int32)]
         if v["fd"]:
             q = v["fd"] / 100
             rgb *= 1 - .24 * q
@@ -451,7 +562,7 @@ def apply(image, look, cancelled=_never):
     return Image.fromarray(result, "RGBA")
 
 
-def save(path, folder, look, cancelled=_never):
+def save(path, folder, look, cancelled=_never, quality=94):
     """Сохраняет правки новым файлом: с прозрачностью в PNG, обычное фото в JPEG."""
     image, profile = load_picture(path)
     image = render(image, look, cancelled)
@@ -463,7 +574,7 @@ def save(path, folder, look, cancelled=_never):
         if clear:
             image.save(part, "PNG", **extra)
         else:
-            image.convert("RGB").save(part, "JPEG", quality=94, subsampling=0, **extra)
+            image.convert("RGB").save(part, "JPEG", quality=quality, subsampling=0, **extra)
         target = free_path(folder, _stem(path) + " — обработка", ext)
         os.replace(part, target)
         return target
