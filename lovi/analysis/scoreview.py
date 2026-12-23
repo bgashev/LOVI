@@ -385,7 +385,7 @@ class ScoreView(QWidget):
         # верхняя строка
         self.levels = Segments([(str(k), v) for k, v in arrange.LEVELS.items()], str(self.level), 92, 40, True)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
-        self.how = {"repeat": False, "pedal": kept.get("notes_pedal") if kept.get("notes_pedal") in (0, 1, 2, 3) else 2,
+        self.how = {"repeat": False, "pedal": kept.get("notes_pedal") if kept.get("notes_pedal") in (0, 1, 2, 3) else 3,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
@@ -395,7 +395,7 @@ class ScoreView(QWidget):
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 152, 36, True)
-        self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Густо")],
+        self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
         self.net.changed.connect(self.pick_net)
         self.live.changed.connect(lambda key: self.change_how("live", key == "live"))

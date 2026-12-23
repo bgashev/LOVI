@@ -28,13 +28,21 @@ class Pedal(unittest.TestCase):
     def test_each_step_holds_longer_or_equal(self):
         data = result([("Куплет", "A", "C G Am F")], bpm=100, key="C")
         total = []
-        for depth in (0, 1, 2):
+        for depth in (0, 1, 2, 3):
             score = arrange.arrange(data, 6, pedal=depth)
             self.assertEqual(score.hall, depth)
             total.append(sum(n[1] for n in piano.events(score)[0]))
         self.assertLess(total[0], total[1])
         self.assertLess(total[1], total[2])
-        self.assertEqual(arrange.arrange(data, 6, pedal=3).hall, 3)
+        self.assertLess(total[2], total[3])
+
+    def test_clean_at_every_change(self):
+        """Как у пианиста: на смене гармонии старый аккорд снят."""
+        score = arrange.arrange(result([("Куплет", "A", "C G Am F")], bpm=100, key="C"), 6, pedal=3)
+        notes, starts = piano.events(score)
+        for at, seconds, *_ in notes[:-8]:          # последний аккорд под ферматой
+            bar_end = min(s for s in starts if s > at + .05)
+            self.assertLessEqual(at + seconds, bar_end + .02)
 
 
 if __name__ == "__main__":

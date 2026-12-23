@@ -70,7 +70,7 @@ class Score:
     size: int
     measures: list
     fixed: int = 0
-    hall: int = 0             # глубина педали: 0 нет, 1 чуть, 2 средне, 3 густо
+    hall: int = 0             # педаль: 0 нет, 1 до доли, 2 до двух, 3 до смены гармонии
     unit: int = BEAT          # во скольких долях времени записан удар
     compound: bool = False    # удар — четверть с точкой: 6/8, 9/8, 12/8
     swing: bool = False       # восьмые записаны ровно, играются «длинная-короткая»
@@ -342,6 +342,6 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
         found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
-    return Score(level, bpm, size, out, fixed, hall=(2 if pedal is True else int(pedal)) if level in (5, 6) else 0, unit=unit,
+    return Score(level, bpm, size, out, fixed, hall=(3 if pedal is True else int(pedal)) if level in (5, 6) else 0, unit=unit,
                  compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
                  begin=bars[0].start if bars else 0.0, origins=origins)
