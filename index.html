@@ -147,7 +147,7 @@ section.q .tags li{padding:5px 12px;font-size:12px}
 @media(max-width:480px){.kit-l{grid-template-columns:1fr}}</style><style>/* рой на всю первую часть страницы */
 @font-face{font-family:LoviWord;src:url(img/word.woff2);font-weight:200 900}@font-face{font-family:Clef;src:url(img/clef.woff2)}
 body>canvas,#dots,#lamp{transition:opacity .7s}.inflow>canvas,.inflow>#dots,.inflow>#lamp{opacity:0}
-#flow{position:relative;z-index:2;height:1475vh}.fstage{position:sticky;top:0;height:100vh;height:100lvh;overflow:hidden;--u:calc(100lvh - 100svh)}
+#flow{position:relative;z-index:2;height:1090vh}.fstage{position:sticky;top:0;height:100vh;height:100lvh;overflow:hidden;--u:calc(100lvh - 100svh)}
 #gl{position:absolute;inset:0;width:100%;height:100%}
 #fwin{position:absolute;z-index:2;width:auto;max-width:none;opacity:0;pointer-events:none;filter:drop-shadow(0 40px 70px rgba(0,0,0,.6))}
 .ft{--d:1;--o:0;position:absolute;z-index:4;--w:min(45vw - 20px,62vh);left:calc(50% - var(--w));top:calc(50% - var(--u)/2);width:calc(var(--w) - 16px);transform:translateY(-50%);display:grid;gap:20px;opacity:var(--o);visibility:hidden}
@@ -319,4 +319,4 @@ orbs.forEach(b=>b.onclick=()=>{orbs.forEach(x=>x.setAttribute('aria-pressed',Str
 /* появление */
 const rv=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');rv.unobserve(e.target)}}),{threshold:.12});document.querySelectorAll('.rv').forEach(e=>rv.observe(e));
 })();
-</script><script src="qr.js"></script><script src="flow.js?v=2"></script></body></html>
+</script><script src="qr.js"></script><script src="flow.js?v=3"></script></body></html>

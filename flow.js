@@ -58,7 +58,7 @@ void main(){
   D.size=()=>{if(!cv.clientWidth)return;cv.width=cv.clientWidth*dpr;cv.height=cv.clientHeight*dpr;gl.viewport(0,0,cv.width,cv.height);D.asp=cv.width/cv.height;D.h=cv.clientHeight}
   new ResizeObserver(D.size).observe(cv);D.size()
   D.xy=e=>{const b=cv.getBoundingClientRect();return[((e.clientX-b.left)/b.width*2-1)*D.asp,1-(e.clientY-b.top)/b.height*2]}
-  addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;mt=D.xy(e);if(!mf)D.mouse=[...mt,0];mf=1})
+  addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;mt=D.xy(e);if(!mf)D.mouse=[...mt,0];mf=1;clearTimeout(D.idle);D.idle=setTimeout(()=>mf=0,900)})
   document.documentElement.addEventListener('pointerleave',()=>mf=0)
   D.shock=(x,y)=>{if(!CALM)D.rip=[x,y,0]}
   // фигура: points = массив [x,y,z,цвет], size = точка в долях высоты, k = характер движения
@@ -129,7 +129,7 @@ const $=i=>document.getElementById(i),root=$('flow'),stage=root.firstElementChil
 if(!D){root.classList.add('flat');return}
 const ts=[...root.querySelectorAll('.ft')],L=ts.length-1,ALL=L-1,TRY=L-2,win=$('fwin'),rail=$('rail'),bot=$('trybot')
 const tr=k=>T[lang][k]||T.ru[k]||'',put=(e,k)=>{e.dataset.i=k;e.textContent=tr(k)}
-root.style.height=`calc(${L*125}vh + 100vh)`
+root.style.height=`calc(${L*90}vh + 100vh)`
 const top0=()=>root.getBoundingClientRect().top,span=()=>root.offsetHeight-stage.offsetHeight
 const orb='audiolab video record viewplayer audio voice analysis dictate metro tuner viewphoto:lphoto vector screentext qr viewcdr viewpdf viewarchive viewtorrent convert compress bridge touchpad webcam disk timer'.split(' ').map((n,k,l)=>{
   const[i,t]=n.split(':'),e=document.createElement('b');e.innerHTML=`<img src="img/t_${i}.png" alt=""><span></span>`;put(e.lastChild,'k_'+(t||i));$('orb').append(e);const y=1-2*(k+.5)/l.length;return{e,y,r:Math.sqrt(1-y*y),a:k*2.39996}})
@@ -188,23 +188,27 @@ Promise.all([ready,mask(17000,MASKT)]).then(([,mk])=>{
   home()
 
   const cl=x=>Math.max(0,Math.min(1,x)),ss=x=>x*x*(3-2*x),g=[.75,.75]
-  let pos=L*cl(-top0()/span()),prev=pos,intro=CALM||pos>.3?1:0,spin=0,was=null
+  // прокрутка только выбирает сцену, а переход доигрывает сам: замереть на полпути нельзя
+  let mark=L*cl(-top0()/span()),dir=1,sc=Math.round(mark),t0=performance.now()
+  const choose=q=>{if((q-mark)*dir>0)mark=q;else if(Math.abs(q-mark)>.08){dir=-dir;mark=q}
+    if(dir>0)sc=Math.max(sc,Math.ceil(q-.2));else sc=Math.min(sc,Math.floor(q+.2))}
+  let pos=sc,prev=pos,intro=CALM||pos>.3?1:0,spin=0,was=null
   const dust=D.shape(Array.from({length:n},()=>[(Math.random()*2-1)*3.2,(Math.random()*2-1)*1.6,(Math.random()-.5)*2,Math.random()<.12?1:0]),{size:.005,al:.5})
   root.addEventListener('pointerdown',e=>{if(!e.target.closest('a,button,input,.mac'))D.shock(...D.xy(e))})
-  const loop=()=>{requestAnimationFrame(loop)
+  const loop=()=>{requestAnimationFrame(loop);const now=performance.now(),dt=Math.min(.05,(now-t0)/1000),F=dt*60;t0=now
     const r=root.getBoundingClientRect(),h0=stage.offsetHeight,inside=r.bottom>h0*.45
     if(inside!==was){was=inside;document.body.classList.toggle('inflow',inside)}
     if(r.bottom<-50){if(mode!='ball')home();return}
-    let tg=L*cl(-r.top/span());const away=Math.abs(tg-TRY)>.3
+    choose(L*cl(-r.top/span()));const away=sc!=TRY
     if(away&&mode!='ball')home()
-    const busy=mode!='ball'||m<1;if(busy)tg=Math.max(TRY-.25,Math.min(TRY+.25,tg))
-    pos+=(tg-pos)*(CALM?1:.09);D.vel+=((pos-prev)*7-D.vel)*.15;D.vel=Math.max(-.5,Math.min(.5,D.vel));prev=pos;if(!CALM)spin+=.0042
-    const i=Math.max(0,Math.min(L-1,Math.floor(pos))),mm=cl((pos-i-.27)/.46)
+    const busy=mode!='ball'||m<1,aim=busy?TRY:sc,gap=aim-pos,step=dt*.9*Math.max(1,Math.abs(gap)*1.6)
+    pos=CALM||Math.abs(gap)<=step?aim:pos+Math.sign(gap)*step;D.vel+=((pos-prev)/Math.max(.2,F)*7-D.vel)*.15;D.vel=Math.max(-.5,Math.min(.5,D.vel));prev=pos;if(!CALM)spin+=.0042*F
+    const i=Math.max(0,Math.min(L-1,Math.floor(pos))),mm=cl((pos-i-.1)/.8)
     const w=cl((pos-L+.2)/.17);D.dim=1-w*.96
     const P=place(L),h=P[2]*h0;Object.assign(win.style,{opacity:w,height:h+'px',left:stage.clientWidth/2-h*1.4625/2+'px',top:(1-P[1])*h0/2-h/2+'px',transform:`scale(${1+.04*(1-w)})`})
     if(mode=='photo'){g[0]+=(cut-g[0])*.045;D.g[0]=g[0]}else for(const j of[0,1]){g[j]+=((mode=='voice'?level(j):.75)-g[j])*.3;if(mode=='voice'||m>=1)D.g[j]=g[j]}
-    if(intro<1){intro=Math.min(1,intro+.009);D.draw(dust,S[0],intro,[0,0,1],place(0))}
-    else if(busy){m=Math.min(1,m+(CALM?1:away?.035:.0135));D.draw(A,B,m,box(A),box(B))}
+    if(intro<1){intro=Math.min(1,intro+.009*F);D.draw(dust,S[0],intro,[0,0,1],place(0))}
+    else if(busy){m=Math.min(1,m+(CALM?1:(away?.035:.0135)*F));D.draw(A,B,m,box(A),box(B))}
     else if(Math.abs(pos-TRY)<.26&&near)D.draw(core,core,1,box(core),box(core))
     else D.draw(S[i],S[i+1],mm,place(i),place(i+1))
     // настоящие значки вылетают из ядра на орбиту, а к финалу втягиваются в окно
@@ -213,6 +217,6 @@ Promise.all([ready,mask(17000,MASKT)]).then(([,mk])=>{
       const a=o.a+spin*1.6+(1-k)*2.4,x=Math.cos(a)*o.r,Z=Math.sin(a)*o.r,q=1/(1-Z*.32),rx=ph?stage.clientWidth*.4:Math.min(stage.clientWidth*.36,h0*.78),ry=h0*(ph?.27:.25)
       o.e.style.visibility='visible';o.e.style.zIndex=Z>0?5:1;o.e.style.opacity=R*(.35+.65*(Z*.5+.5));o.e.style.transform=`translate(${x*rx*R*q}px,${-C[1]*h0/2-o.y*ry*R}px) scale(${q*(.3+.7*R)})`}
     ts.forEach((t,j)=>{const d0=j-pos,d=Math.sign(d0)*Math.max(0,Math.abs(d0)-.13),o=cl((j==L?1.2:1.35)-Math.abs(d0)*4.4);t.style.setProperty('--d',d*1.6);t.style.setProperty('--o',j==0?o*Math.max(0,intro*2-1):o);t.style.visibility=o>0?'visible':'hidden'})
-    const now=Math.round(pos);if(rail.n!==now){rail.n=now;rb.forEach((b,j)=>j==now?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'))}}
+    if(rail.n!==sc){rail.n=sc;rb.forEach((b,j)=>j==sc?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'))}}
   loop()})
 })()
