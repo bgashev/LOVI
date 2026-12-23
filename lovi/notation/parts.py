@@ -110,6 +110,10 @@ class Tool(QAbstractButton):
             p.setBrush(ink)
             for y in (-3, 3):
                 p.drawEllipse(c + QPointF(4 * way, y), 1.9, 1.9)
+        elif kind == "bar2":
+            p.setPen(QPen(ink, 1.6))
+            p.drawLine(c + QPointF(-2.5, -9), c + QPointF(-2.5, 9))
+            p.drawLine(c + QPointF(2.5, -9), c + QPointF(2.5, 9))
         elif kind in ("volta1", "volta2"):
             p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap))
             p.drawPolyline([c + QPointF(-10, 8), c + QPointF(-10, -8), c + QPointF(11, -8)])
@@ -256,10 +260,11 @@ class Signs(QWidget):
           ("gclef", "Скрипичный ключ с этого такта", ""), ("fclef", "Басовый ключ с этого такта", ""),
           ("cclef3", "Альтовый ключ с этого такта", ""), ("cclef4", "Теноровый ключ с этого такта", "")]),
         ("Форма", [("repeat1", "Реприза: начало", ""), ("repeat2", "Реприза: конец", ""), ("volta1", "Первая вольта", ""),
-                   ("volta2", "Вторая вольта", ""), ("segno", "Сеньо", ""), ("say:D.S.", "От сеньо", ""),
+                   ("volta2", "Вторая вольта", ""), ("bar2", "Двойная черта: конец раздела", ""), ("segno", "Сеньо", ""), ("say:D.S.", "От сеньо", ""),
                    ("say:D.C.", "С начала", ""), ("say:Fine", "Fine: здесь конец", ""),
                    ("in", "Вставить такт", ""), ("out", "Убрать такты", "")]),
         ("Текст", [("say:♩=", "Темп отсюда", ""), ("say:rit.", "Замедляя", ""), ("say:a t.", "a tempo", ""),
+                   ("say:ля-", "Слова под нотами: строка с дефисами между слогами", ""),
                    ("say:Аа", "Любая надпись", ""), ("say:Cm7", "Аккорд", ""), ("say:[A]", "Раздел", "")]))
 
     def __init__(self, parent):

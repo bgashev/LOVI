@@ -229,11 +229,11 @@ class NotesPage(FullPage):
         drop_menu(self.file_btn, [
             ("Новая", self.new, tiny("new")), ("Открыть…", self.browse, tiny("open")), ("Сохранить", self.save, tiny("save")),
             ("Сохранить как…", self.save_as, tiny("saveas")), ("В PDF", lambda: self.export("pdf"), tiny("pdf")),
-            ("В MusicXML", lambda: self.export("musicxml"), tiny("xml")), ("В MIDI", lambda: self.export("mid"), tiny("midi")),
+            ("В PNG", lambda: self.export("png"), tiny("pdf")), ("В MusicXML", lambda: self.export("musicxml"), tiny("xml")), ("В MIDI", lambda: self.export("mid"), tiny("midi")),
             ("В MP3", lambda: self.export("mp3"), tiny("sound")), ("В WAV", lambda: self.export("wav"), tiny("wave"))])
 
     # --- наружу ---
-    KINDS = {"pdf": "PDF (*.pdf)", "musicxml": "MusicXML (*.musicxml)", "mid": "MIDI (*.mid)", "mp3": "MP3 (*.mp3)",
+    KINDS = {"pdf": "PDF (*.pdf)", "png": "PNG (*.png)", "musicxml": "MusicXML (*.musicxml)", "mid": "MIDI (*.mid)", "mp3": "MP3 (*.mp3)",
              "wav": "WAV (*.wav)"}
 
     def clean_name(self):
@@ -269,6 +269,8 @@ class NotesPage(FullPage):
         try:
             if kind == "pdf":
                 files.pdf(self.score, target, self.press)
+            elif kind == "png":
+                target = files.png(self.score, target, self.press)[0]
             elif kind == "mid":
                 with open(target, "wb") as out:
                     out.write(files.midi(self.score))
@@ -720,7 +722,7 @@ class NotesPage(FullPage):
                 return self.say("Темп начала меняется в «Пьесе»")
             if kind == "jump":
                 gone = lambda: setattr(self.score, "repeats", [r for r in self.score.repeats
-                                                               if r[0] != int(t) or r[1] in ("start", "end")])
+                                                               if r[0] != int(t) or r[1] in ("start", "end", "dbl")])
             else:
                 gone = lambda: edit.unmark(self.score, name)
             return self.do(gone)
@@ -837,6 +839,13 @@ class NotesPage(FullPage):
             self.do(lambda: edit.set_clef(score, first, self.staff, shape))
         elif kind in ("repeat1", "repeat2"):
             self.do(lambda: edit.sign(score, first if kind == "repeat1" else last, "start" if kind == "repeat1" else "end"))
+        elif kind == "bar2":
+            self.do(lambda: edit.sign(score, last, "dbl"))
+        elif kind == "say:ля-":
+            at = next((t for t in edit.sung(score) if t >= a), None)
+            if at is None:
+                return self.say("Слова пишутся под нотами верхнего стана: сначала поставь ноты")
+            self.write_mark("lyric", at, edit.sung_line(score, at))
         elif kind in ("volta1", "volta2"):
             self.do(lambda: edit.volta(score, first, last, int(kind[-1])))
         elif kind == "segno" or kind in ("say:D.S.", "say:D.C.", "say:Fine"):
@@ -878,7 +887,7 @@ class NotesPage(FullPage):
             return self.write_mark("bpm", 0, str(self.score.bpm))
         old = next((m for m in self.score.marks if m.name == name), None)
         if old and kind != "dynam":
-            self.write_mark(kind, old.t, old.text, old.staff)
+            self.write_mark(kind, old.t, edit.sung_line(self.score, old.t) if kind == "lyric" else old.text, old.staff)
 
     def write_mark(self, kind, t, line="", staff=0):
         """Строка прямо над нужным местом листа."""
@@ -886,11 +895,12 @@ class NotesPage(FullPage):
         k = self.sheet.k
         box = self.sheet.on_screen(placed.page, QRectF(x - 20, placed.y, 1, 1))
         at = self.sheet.mapTo(self, box.topLeft().toPoint())
-        wide = {"tempo": 110, "bpm": 110, "chord": 140}.get(kind, 260)
+        wide = {"tempo": 110, "bpm": 110, "chord": 140, "lyric": 460}.get(kind, 260)
         self.asking = (kind, t, staff)
-        self.entry.setPlaceholderText({"tempo": "Темп", "bpm": "Темп", "chord": "Cm7", "section": "Припев"}.get(kind, "Текст"))
+        self.entry.setPlaceholderText({"tempo": "Темп", "bpm": "Темп", "chord": "Cm7", "section": "Припев", "lyric": "Спи, мо-я ра-дость, ус-ни"}.get(kind, "Текст"))
         self.show_entry(QRectF(max(16, min(self.width() - wide - 16, at.x())),
-                               max(self.scroll.y() + 4, at.y() - 8 * k), wide, 42), line, 16)
+                               max(self.scroll.y() + 4, at.y() + ((placed.row.edges[-1][1] + 24) * k if kind == "lyric" and placed.row.edges
+                                                                  else -8 * k)), wide, 42), line, 16)
 
     def mark_done(self, line):
         (kind, t, staff), self.asking = self.asking, None
@@ -912,6 +922,11 @@ class NotesPage(FullPage):
             if harmony.read(line) is None:
                 return self.say("Не понял аккорд. Пиши как Cm7, F#, Bb/D")
             line = line[:1].upper() + line[1:]
+
+        if kind == "lyric":
+            left = []
+            self.do(lambda: left.append(edit.sing(self.score, t, line)))
+            return self.say(f"Нот не хватило: слогов осталось {left[0]}") if left and left[0] else None
 
         def go():
             self.score.marks = [m for m in self.score.marks if (m.t, m.kind, m.staff) != (t, kind, staff)]

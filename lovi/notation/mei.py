@@ -105,6 +105,9 @@ class Writer:
         signs = {kind for b, kind in score.repeats if b == bar}
         right = ' right="rptend"' if "end" in signs else ' right="end"' if bar == score.bars - 1 or "fine" in signs else ""
         left = ' left="rptstart"' if "start" in signs else ""
+        if not right and "dbl" in signs:
+            right = ' right="dbl"'
+        self.lyrics = {m.t: m for m in score.marks if m.kind == "lyric"}
         self.controls = []
         out = [f'<measure n="{bar + 1}" xml:id="b{bar}"{left}{right}>']
         for staff in score.staves:
@@ -180,6 +183,10 @@ class Writer:
                 if p.finger:
                     place = "below" if staff == 1 or voice else "above"
                     self.controls.append(f'<fing startid="#{names[k]}" staff="{self.no(staff)}" place="{place}">{p.finger}</fing>')
+        verse = self.lyrics.get(event.t) if opening and staff == 0 and voice == 0 else None
+        if verse:
+            text = quoteattr(verse.text.removesuffix("-"))[1:-1]
+            inside += f'<verse xml:id="{verse.name}" n="1"><syl{self.link(verse)}>{text}</syl></verse>'
         lift = score_shift(self.score, staff, event.t)
         begun = item.part > 0 and names and len(self.names[event.id]) > 1
         tie = ("m" if item.tied else "t") if begun else "i" if item.tied else ""
@@ -199,6 +206,12 @@ class Writer:
         if len(notes) == 1:
             return small + notes[0]
         return small + f'<chord xml:id="c{event.id}_{item.part}"{_attributes(item)}{stem}>' + inside + "".join(notes) + "</chord>"
+
+    def link(self, verse):
+        """Место слога в слове: по нему между слогами встаёт чёрточка."""
+        before = [m.text for t, m in self.lyrics.items() if t < verse.t][-1:]
+        joined, goes = bool(before and before[0].endswith("-")), verse.text.endswith("-")
+        return (' wordpos="%s" con="d"' % ("m" if joined else "i")) if goes else ' wordpos="t"' if joined else ""
 
     def marks(self, bar):
         a, b = self.starts[bar], self.starts[bar + 1]

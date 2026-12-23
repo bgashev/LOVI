@@ -66,7 +66,8 @@ class Tuplet:
 
 @dataclass(frozen=True)
 class Mark:
-    """Надпись в точке времени. kind: dynam, chord, section, tempo (число ударов), words."""
+    """Надпись в точке времени. kind: dynam, chord, section, tempo (число ударов), words,
+    lyric (слог под нотой правой руки; «-» на конце — слово продолжается на следующей ноте)."""
     t: int
     kind: str
     text: str

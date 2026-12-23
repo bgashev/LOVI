@@ -56,6 +56,40 @@ def pdf(score, target, press=None):
         p.end()
 
 
+def png(score, target, press=None, wide=2480):
+    """Листы картинками, 300 точек на дюйм. Листов несколько — к имени добавляется номер. Возвращает файлы."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from ..analysis.score import engrave
+    layout = paper.Layout(press or paper.Press(), score)
+    k, made = wide / paper.WIDTH, []
+    stem = target[:-4] if target.lower().endswith(".png") else target
+    for number in range(layout.pages):
+        sheet = QImage(wide, round(paper.HEIGHT * k), QImage.Format_RGB32)
+        sheet.fill(QColor("white"))
+        p = QPainter(sheet)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        p.scale(k, k)
+        if number == 0:
+            paper.paint_title(p, score, "#000000")
+        for placed in layout.rows:
+            if placed.page == number:
+                p.save()
+                p.translate(QPointF(placed.x, placed.y))
+                paper.brace(p, placed.row, "#000000")
+                paper.paint_row(p, placed.row, "#000000")
+                p.restore()
+        if layout.pages > 1:
+            p.setPen(QColor("#666666"))
+            engrave._write(p, paper.WIDTH / 2, paper.HEIGHT - 60, f"{number + 1} / {layout.pages}", 28, "middle")
+        p.end()
+        name = f"{stem} — лист {number + 1}.png" if layout.pages > 1 else stem + ".png"
+        if not sheet.save(name):
+            raise OSError("папка недоступна")
+        made.append(name)
+    return made
+
+
 # --- MIDI ---------------------------------------------------------------------------------
 def _length(n):
     out = [n & 127]
@@ -255,7 +289,9 @@ def _write_part(part, score, staves):
                 wrote = True
                 for n, item in enumerate(items):
                     _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts)
-        if signs - {"start"} or any(v[1] == bar for v in volta):
+        if signs - {"start"} == {"dbl"} and not any(v[1] == bar for v in volta):
+            _sub(_sub(node, "barline", location="right"), "bar-style", "light-light")
+        elif signs - {"start"} or any(v[1] == bar for v in volta):
             right = _sub(node, "barline", location="right")
             _sub(right, "bar-style", "light-heavy")
             if any(v[1] == bar for v in volta):
@@ -284,7 +320,7 @@ def _directions(node, score, bar, starts, signs, staves):
         _sub(own, "per-minute", score.bpm)
         _sub(box, "sound", tempo=score.bpm)
     for m in score.marks:
-        if not a <= m.t < b or m.staff not in staves:
+        if not a <= m.t < b or m.staff not in staves or m.kind == "lyric":
             continue
         if m.kind == "chord":
             chord = harmony.read(m.text)
@@ -353,6 +389,8 @@ def _written(pitches, score, staff):
 
 def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts):
     x = item.tuplet
+    said = item.event and item.part == 0 and staff == 0 and voice == 0 and {
+        m.t: m.text for m in score.marks if m.kind == "lyric"}
     length = item.d * x.den // x.num if x else item.d
     event = item.event
     if item.whole:
@@ -426,6 +464,12 @@ def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts):
                 _sub(_sub(marks, "technical"), "fingering", p.finger)
         if len(marks):
             own.append(marks)
+        if said and k == 0 and event.t in said:
+            before = [m.text for m in score.marks if m.kind == "lyric" and m.t < event.t][-1:]
+            text, joined = said[event.t], bool(before and before[0].endswith("-"))
+            box = _sub(own, "lyric", number=1)
+            _sub(box, "syllabic", ("middle" if joined else "begin") if text.endswith("-") else "end" if joined else "single")
+            _sub(box, "text", text.removesuffix("-"))
 
 
 # --- MusicXML внутрь ----------------------------------------------------------------------
@@ -543,6 +587,8 @@ def _part(out, part, only, first):
                 repeat, ending = node.find("repeat"), node.find("ending")
                 if first and repeat is not None:
                     out.repeats.append((bar, "start" if repeat.get("direction") == "forward" else "end"))
+                elif first and node.findtext("bar-style") == "light-light" and node.get("location", "right") == "right":
+                    out.repeats.append((bar, "dbl"))
                 if first and ending is not None:
                     number = int((ending.get("number") or "1").split(",")[0].strip() or 1)
                     if ending.get("type") == "start":
@@ -645,6 +691,9 @@ def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
         arts += ["ferm"] * (marks.find("fermata") is not None) + ["arp"] * (marks.find("arpeggiate") is not None)
     event = Event(out.fresh(), t, d, staff, voice, (pitch,), 0.0, tuple(dict.fromkeys(arts)), tuple(waiting.pop("grace", ())))
     out.events.append(event)
+    word = node.find("lyric")
+    if word is not None and staff == 0 and voice == 0 and (word.findtext("text") or "").strip():
+        out.marks.append(Mark(t, "lyric", word.findtext("text").strip()[:23] + ("-" if word.findtext("syllabic") in ("begin", "middle") else "")))
     for s in marks.findall("slur") if marks is not None else ():
         name = (staff, s.get("number", "1"))
         if s.get("type") == "start":

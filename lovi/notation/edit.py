@@ -442,6 +442,45 @@ def mark(score, t, kind, text, staff=0):
         score.marks.sort(key=lambda m: m.t)
 
 
+def syllables(line):
+    """«Спи, мо-я ра-дость» → ["Спи,", "мо-", "я", "ра-", "дость"]; «_» — пропустить ноту."""
+    out = []
+    for word in line.replace("–", "-").split():
+        parts = [x for x in word.split("-") if x]
+        out += [x + "-" for x in parts[:-1]] + ([parts[-1] + ("-" if word.endswith("-") else "")] if parts else [])
+    return out
+
+
+def sung(score):
+    """Где начинаются ноты, под которыми стоят слова: первый голос правой руки."""
+    return sorted(e.t for e in score.events if e.staff == 0 and e.voice == 0)
+
+
+def sing(score, t, line):
+    """Разложить строку слов по нотам, начиная с t: по слогу на ноту. Возвращает, сколько слогов не поместилось."""
+    places, said = [x for x in sung(score) if x >= t], syllables(line)
+    if not said:
+        score.marks = [m for m in score.marks if m.kind != "lyric" or m.t != t]
+        return 0
+    taken = dict(zip(places, said))
+    score.marks = [m for m in score.marks if m.kind != "lyric" or m.t not in taken]
+    score.marks += [Mark(at, "lyric", text[:24]) for at, text in taken.items() if text.strip("-") != "_"]
+    score.marks.sort(key=lambda m: m.t)
+    return max(0, len(said) - len(places))
+
+
+def sung_line(score, t):
+    """Слова с этого места до конца фразы (до ноты без слога) одной строкой — чтобы поправить их разом."""
+    here, out = {m.t: m.text for m in score.marks if m.kind == "lyric"}, []
+    for at in sung(score):
+        if at < t:
+            continue
+        if at not in here:
+            break
+        out.append(here[at])
+    return " ".join(out).replace("- ", "-")
+
+
 def span(score, t, end, kind, staff=0):
     """Знак от и до: такой же снимается, похожие на этом месте уступают."""
     same = Span(t, end, kind, staff)
@@ -473,7 +512,7 @@ def sign(score, bar, kind):
         score.repeats.remove(pair)
         return
     if kind not in ("start", "end"):                          # переход в такте один
-        score.repeats = [r for r in score.repeats if r[0] != bar or r[1] in ("start", "end")]
+        score.repeats = [r for r in score.repeats if r[0] != bar or r[1] in ("start", "end", "dbl")] if kind != "dbl" else score.repeats
     score.repeats = sorted([*score.repeats, pair])
 
 
