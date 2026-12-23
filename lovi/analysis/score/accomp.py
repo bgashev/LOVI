@@ -8,6 +8,8 @@
                        (во второй раз по долям);
   бридж и проигрыш   — бас тянется, правая раскладывает аккорд вверх.
 В конце каждого четвёртого такта перед сменой гармонии правая поднимается к следующему аккорду.
+Фантазия: 1 «Просто» — ровные доли без украшений; 2 «Живо» — описанное выше; 3 «Смело» — фактура
+меняется по тактам (bold.py): задержания, подходы баса, синкопы, пробежка перед припевом.
 Время в шестнадцатых (доля = 4)."""
 from .arrange import BEAT, Hands, _chord_notes, hold
 
@@ -70,9 +72,9 @@ def moved(chord, high, signs):
 
 
 class Player:
-    def __init__(self, bpm):
+    def __init__(self, bpm, flair=2):
         self.hands = Hands(5)
-        self.bpm = bpm
+        self.bpm, self.flair = bpm, flair
         self.times = {}          # вид фактуры → сколько таких разделов уже было
         self.kind, self.turn = "verse", 0
 
@@ -155,6 +157,33 @@ class Player:
         if fill:
             self.lead_in(measure, chord, high, start, length)
 
+    def simple(self, measure, chord, start, length):
+        """«Просто»: левая по долям, правая держит аккорд (в припеве — берёт на каждую долю)."""
+        total = measure.beats * BEAT
+        base = self.hands.low(chord)
+        fifth, octave, _ = bass_tones(chord, base, 127)
+        high = lift(self.hands.voicing(chord), octave)
+        measure.pedal.append(start)
+
+        def cells(line, pattern, loud):
+            at, n = start, 0
+            while at < start + length:
+                size, midis = pattern[n % len(pattern)]
+                size = min(size, start + length - at)
+                hold(line, at, size, total, _chord_notes(midis, chord, measure),
+                     velocity=loud + (.08 if n == 0 else 0))
+                at, n = at + size, n + 1
+
+        if self.kind == "chorus":
+            cells(measure.left, [(2 * BEAT, [base, octave])], .56)
+            cells(measure.right, [(BEAT, high)], .56)
+        elif self.kind == "verse":
+            cells(measure.left, [(BEAT, [base]), (BEAT, [fifth]), (BEAT, [octave]), (BEAT, [fifth])], .44)
+            cells(measure.right, [(length, high)], .48)
+        else:
+            cells(measure.left, [(2 * BEAT, [base]), (2 * BEAT, [fifth])], .44)
+            cells(measure.right, [(length, high)], .46)
+
     def lead_in(self, measure, chord, high, start, length):
         """Последнюю долю правая проходит по тонам аккорда вверх — подводит к следующему."""
         end = start + length
@@ -170,9 +199,11 @@ class Player:
                  velocity=.5 + n * .08)
 
 
-def write(measures, segments, bpm):
+def write(measures, segments, bpm, flair=2):
     """measures — пустые такты, segments — [(начало, длина, Chord|None)] каждого."""
-    player = Player(bpm)
+    from . import bold
+    player = Player(bpm, flair)
+    player.titles = [m.section for m in measures]
     player.section(measures[0].section if measures else "")
     chords = [[c for _, _, c in s if c] for s in segments]
     since = 0
@@ -205,4 +236,13 @@ def write(measures, segments, bpm):
                 continue
             fill = (since % 4 == 0 and turns and spot == len(parts) - 1 and length >= 2 * BEAT
                     and player.kind in ("verse", "chorus"))
-            player.cell(measure, chord, start, length, fill, since)
+            if flair == 1:
+                player.simple(measure, chord, start, length)
+            elif flair == 3:
+                ahead = parts[spot + 1][2] if spot + 1 < len(parts) else \
+                    chords[n + 1][0] if chords[n + 1] else None
+                opens = spot == len(parts) - 1 and mood(measures[n + 1].section) == "chorus" \
+                    and bool(measures[n + 1].section)
+                bold.cell(player, measure, chord, start, length, since - 1, ahead, opens)
+            else:
+                player.cell(measure, chord, start, length, fill, since)

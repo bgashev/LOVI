@@ -26,10 +26,25 @@ class Accompaniment(unittest.TestCase):
                 ("Бридж", "D", "Fm G Cm Bb"), ("Финал", "E", "Cm Ab Eb Bb")]
         for bpm in (68, 120, 172):
             for beats in (3, 4):
-                score = arrange.arrange(result(song, bpm=bpm, key="C", size=beats) if beats == 3 else
-                                        result(song, bpm=bpm, key="C"), 6)
-                self.check(score)
-                self.assertTrue(musicxml.write(score))
+                for flair in (1, 2, 3):
+                    with self.subTest(bpm=bpm, beats=beats, flair=flair):
+                        score = arrange.arrange(result(song, bpm=bpm, key="C", size=beats), 6, flair=flair)
+                        self.check(score)
+                        self.assertTrue(musicxml.write(score))
+
+    def test_nothing_outside_key_and_chord(self):
+        song = [("Куплет", "A", "C Am F G"), ("Припев", "B", "F G Em Am"), ("Бридж", "C", "Dm G C C")]
+        white = {0, 2, 4, 5, 7, 9, 11}
+        for flair in (1, 2, 3):
+            for m in arrange.arrange(result(song, bpm=96, key="C"), 6, flair=flair).measures:
+                for line in (m.left, m.right):
+                    self.assertLessEqual({p[0] % 12 for n in line for p in n.pitches}, white)
+
+    def test_flairs_differ(self):
+        song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F")]
+        sizes = [sum(len(n.pitches) for m in arrange.arrange(result(song, bpm=100, key="C"), 6, flair=f).measures
+                     for n in m.right + m.left) for f in (1, 2, 3)]
+        self.assertEqual(len(set(sizes)), 3)
 
     def test_verse_and_chorus_differ(self):
         song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F")]
