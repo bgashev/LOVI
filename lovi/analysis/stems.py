@@ -251,6 +251,8 @@ class StemPlayer(QObject):
 
     def fall_back(self):
         """Своей картой не вышло: сводим в файл, дальше играет обычный плеер."""
+        if self.feeder is None or self.mode != "stems":      # весть опоздала: плеер уже закрыт или уже перешёл на файл
+            return
         from .. import voice
         playing = self.playbackState() == QMediaPlayer.PlayingState
         place = self.position()
@@ -268,6 +270,7 @@ class StemPlayer(QObject):
             self.plain.play()
 
     def shutdown(self):
+        self.later.stop()
         self.quiet()
         if self.thread_:
             QMetaObject.invokeMethod(self.feeder, "close", Qt.QueuedConnection)

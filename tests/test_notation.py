@@ -185,7 +185,6 @@ class Sheet(unittest.TestCase):
             start = time.perf_counter()
             paper.Layout(press, score)
             spent.append(time.perf_counter() - start)
-        print(f"правка в пьесе на {score.bars} тактов: {min(spent) * 1000:.0f} мс")
         self.assertLess(min(spent), .15)
 
     def test_every_head_is_found(self):
