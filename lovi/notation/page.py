@@ -1,7 +1,8 @@
 """«Нотный редактор»: экран инструмента."""
 import os
+import threading
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea
 
@@ -11,15 +12,17 @@ from ..studio import TOP, FullPage, drop_menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
-from . import edit
+from . import edit, files
 from .keys_in import KeysIn
 from .model import LEFT, Q, RIGHT, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
-from .parts import NoteCard, Song, Tool
+from .parts import NoteCard, Signs, Song, Tool
 from .sheet import Sheet
-from .sound import Piano, notes
+from .sound import Clock, Piano, notes
 
 MASK = "Ноты LOVI (*.lovinotes)"
+OPEN = "Ноты (*.lovinotes *.musicxml *.mxl *.xml)"
+READS = (".lovinotes", ".musicxml", ".mxl", ".xml")
 RU = ("До", "Ре", "Ми", "Фа", "Соль", "Ля", "Си")
 MAJORS = ("До-бемоль", "Соль-бемоль", "Ре-бемоль", "Ля-бемоль", "Ми-бемоль", "Си-бемоль", "Фа", "До", "Соль", "Ре", "Ля", "Ми",
           "Си", "Фа-диез", "До-диез")
@@ -41,7 +44,9 @@ def say(pitch):
 class NotesPage(FullPage):
     key, title, empty = "notes", "Нотный редактор", "Открыть ноты"
     want, least = (1220, 820), (940, 660)
-    masks = MASK
+    masks = OPEN
+    exported = Signal(str, str)
+    stepped = Signal(float)
 
     def __init__(self, box):
         super().__init__(box)
@@ -53,6 +58,12 @@ class NotesPage(FullPage):
         self.voice, self.staff, self.caret, self.pen = 0, RIGHT, 0, True
         self.picked = {}                             # {id: {midi…} или None — целиком}
         self.piece = None                            # буфер
+        self.chosen = ""                             # имя выбранного знака на листе
+        self.asking = None                           # что вписываем в строку: (вид, тик, стан)
+        self.done_part = 0.0
+        self.busy = None                             # идёт экспорт звука: Event для отмены
+        self.exported.connect(self.on_exported)
+        self.stepped.connect(self.on_step)
         self.base = None                             # снимок до перетаскивания
         self.held, self.chord = set(), None          # клавиши MIDI-клавиатуры, нажатые вместе
         self.second = 0.0
@@ -85,6 +96,8 @@ class NotesPage(FullPage):
         self.card.asked.connect(self.on_card)
         self.song = Song(self)
         self.song.asked.connect(self.on_song)
+        self.signs = Signs(self)
+        self.signs.asked.connect(self.on_sign)
         self.entry = QLineEdit(self)
         self.entry.setAlignment(Qt.AlignCenter)
         self.entry.hide()
@@ -116,8 +129,9 @@ class NotesPage(FullPage):
         self.undo_btn = tool("undo", "Отменить", self.undo, self, "Ctrl+Z")
         self.redo_btn = tool("redo", "Вернуть", self.redo, self, "Ctrl+Y")
         self.bin_btn = tool("bin", "Удалить", self.drop, self, "Del")
+        self.signs_btn = tool("signs", "Знаки: оттенки, штрихи, пальцы, форма, текст", self.toggle_signs, self, "Z")
         self.groups = [[self.pen_btn], [*self.note_btns, self.dot_btn, self.tuplet_btn, self.rest_btn],
-                       [*self.sign_btns.values(), self.tie_btn, self.slur_btn], self.voice_btns,
+                       [*self.sign_btns.values(), self.tie_btn, self.slur_btn], self.voice_btns, [self.signs_btn],
                        [self.undo_btn, self.redo_btn, self.bin_btn]]
         self.caps = []
         self.keeper = QTimer(self)
@@ -169,6 +183,7 @@ class NotesPage(FullPage):
     def open_score(self, score, path=""):
         """Показать готовую партитуру (из файла или из другого инструмента)."""
         self.score, self.path, self.dirty = score, path, not path
+        self.chosen = ""
         self.source = ""
         self.back_song.hide()
         self.fresh()
@@ -182,7 +197,7 @@ class NotesPage(FullPage):
         self.back_song.setVisible(bool(song))
         self.arrange()
         self.caret = max(0, min(t - t % Q, score.end - 1))      # на долю: оттуда удобно продолжать
-        self.second = self.caret * 60 / score.bpm / Q
+        self.second = 0.0                     # играть отсюда: место помнит курсор
         self.show_caret()
 
     def to_analysis(self):
@@ -197,7 +212,65 @@ class NotesPage(FullPage):
 
     def file_menu(self):
         drop_menu(self.file_btn, [("Новая", self.new), ("Открыть…", self.browse), ("Сохранить", self.save),
-                                  ("Сохранить как…", self.save_as)])
+                                  ("Сохранить как…", self.save_as), ("В PDF", lambda: self.export("pdf")),
+                                  ("В MusicXML", lambda: self.export("musicxml")), ("В MIDI", lambda: self.export("mid")),
+                                  ("В MP3", lambda: self.export("mp3")), ("В WAV", lambda: self.export("wav"))])
+
+    # --- наружу ---
+    KINDS = {"pdf": "PDF (*.pdf)", "musicxml": "MusicXML (*.musicxml)", "mid": "MIDI (*.mid)", "mp3": "MP3 (*.mp3)",
+             "wav": "WAV (*.wav)"}
+
+    def clean_name(self):
+        return "".join(c for c in self.score.title if c not in '\\/:*?"<>|').strip() or "Ноты"
+
+    def export(self, kind):
+        if self.busy:
+            return self.say("Подожди: ещё пишется прошлый файл")
+        folder = os.path.dirname(self.path) or self.box.host.settings.get("folder", "")
+        target, _ = QFileDialog.getSaveFileName(self.window(), "Сохранить", os.path.join(folder, f"{self.clean_name()}.{kind}"),
+                                                self.KINDS[kind])
+        if not target:
+            return
+        if not target.lower().endswith("." + kind):
+            target += "." + kind
+        self.write_out(kind, target)
+
+    def write_out(self, kind, target):
+        if kind in ("mp3", "wav"):                             # звук считается в стороне, писать ноты можно дальше
+            score, stop = Score.parse(self.score.dump()), threading.Event()
+            self.busy = stop
+
+            def work():
+                from .. import voice
+                try:
+                    made = files.audio(score, self.stepped.emit, stop.is_set)
+                    voice.write_audio(made, target, kind)
+                    self.exported.emit(target, "")
+                except Exception as problem:
+                    self.exported.emit(target, "" if stop.is_set() else str(problem)[:120] or "неизвестная ошибка")
+            threading.Thread(target=work, daemon=True).start()
+            return self.say("Записываю звук…")
+        try:
+            if kind == "pdf":
+                files.pdf(self.score, target, self.press)
+            elif kind == "mid":
+                with open(target, "wb") as out:
+                    out.write(files.midi(self.score))
+            else:
+                with open(target, "w", encoding="utf-8") as out:
+                    out.write(files.musicxml(self.score))
+        except (OSError, RuntimeError, ValueError):
+            return self.say("Не сохранилось: папка недоступна или файл занят")
+        self.say("Готово: " + os.path.basename(target))
+
+    def on_step(self, share):
+        self.done_part = share
+        self.update()
+
+    def on_exported(self, target, error):
+        self.busy, self.done_part = None, 0.0
+        self.update()
+        self.say(f"Не получилось: {error}" if error else "Готово: " + os.path.basename(target))
 
     def new(self):
         self.guard(lambda: self.open_score(Score()))
@@ -215,21 +288,25 @@ class NotesPage(FullPage):
     def browse(self):
         start = self.box.host.settings.get("folder", "")
         path, _ = QFileDialog.getOpenFileName(self.window(), "Открыть ноты", start,
-                                              MASK + ";;Прошлый черновик (прошлый*.lovinotes)")
+                                              OPEN + ";;Прошлый черновик (прошлый*.lovinotes)")
         if path:
             self.load(path)
 
     def load(self, path):
+        own = path.lower().endswith(".lovinotes")
         try:
-            with open(path, encoding="utf-8") as source:
-                score = Score.parse(source.read())
-        except (OSError, ValueError, KeyError, TypeError, IndexError) as problem:
+            if own:
+                with open(path, encoding="utf-8") as source:
+                    score = Score.parse(source.read())
+            else:
+                score = files.from_musicxml(path)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as problem:
             return self.say(f"Не открылось: {str(problem)[:80] or 'файл повреждён'}")
-        self.guard(lambda: self.open_score(score, path))
-        self.dirty = False
+        self.guard(lambda: self.open_score(score, path if own else ""))
+        self.dirty = not own
 
     def add(self, paths):
-        good = [p for p in paths if p.lower().endswith(".lovinotes")]
+        good = [p for p in paths if p.lower().endswith(READS)]
         if good:
             self.load(good[0])
 
@@ -247,8 +324,7 @@ class NotesPage(FullPage):
             self.say("Не сохранилось: папка недоступна или файл занят")
 
     def save_as(self):
-        name = "".join(c for c in self.score.title if c not in '\\/:*?"<>|').strip() or "Ноты"
-        start = self.path or os.path.join(self.box.host.settings.get("folder", ""), name + ".lovinotes")
+        start = self.path or os.path.join(self.box.host.settings.get("folder", ""), self.clean_name() + ".lovinotes")
         path, _ = QFileDialog.getSaveFileName(self.window(), "Сохранить ноты", start, MASK)
         if path:
             self.path = path if path.lower().endswith(".lovinotes") else path + ".lovinotes"
@@ -282,7 +358,7 @@ class NotesPage(FullPage):
         shot, caret = one.pop()
         other.append((self.score.snapshot(), self.caret))
         self.score.restore(shot)
-        self.caret, self.picked = min(caret, self.score.end - 1), {}
+        self.caret, self.picked, self.chosen = min(caret, self.score.end - 1), {}, ""
         self.touched()
         self.relay()
 
@@ -323,7 +399,7 @@ class NotesPage(FullPage):
 
     def paint_state(self):
         self.by_id = {e.id: e for e in self.score.events}
-        self.sheet.picked = self.names()
+        self.sheet.picked = self.names() | ({self.chosen} if self.chosen else set())
         self.sheet.pen = self.pen
         self.sheet.caret = self.caret if self.pen and not self.piano.on else None
         for n, item in enumerate(self.note_btns):
@@ -338,7 +414,8 @@ class NotesPage(FullPage):
             item.set_on(v == self.voice)
         self.undo_btn.setEnabled(bool(self.past))
         self.redo_btn.setEnabled(bool(self.future))
-        self.bin_btn.setEnabled(bool(self.picked))
+        self.bin_btn.setEnabled(bool(self.picked or self.chosen))
+        self.signs_btn.set_on(not self.signs.isHidden())
         self.tie_btn.setEnabled(bool(self.picked))
         self.slur_btn.setEnabled(len(self.picked) > 1)
         self.sheet.update()
@@ -453,13 +530,20 @@ class NotesPage(FullPage):
 
     def on_press(self, touch):
         self.close_song()
-        if touch["name"].startswith("n"):
+        name, was = touch["name"], self.chosen
+        self.chosen = name if name.startswith("m") else ""
+        if self.chosen:
+            self.picked = {}
+            if was == self.chosen:                             # второй клик по выбранной надписи — правка
+                self.edit_mark(name)
+            return self.paint_state()
+        if name.startswith("n"):
             return self.choose_head(touch)
         if touch["name"]:                                      # пауза: место ввода
             bar, lane, at = touch["name"][1:].split("_")
             self.staff, self.voice = int(lane[0]), int(lane[1])
             self.caret, self.picked = self.score.starts()[int(bar)] + int(at), {}
-            self.second = self.caret * 60 / self.score.bpm / Q
+            self.second = 0.0                     # играть отсюда: место помнит курсор
             return self.paint_state()
         spot = touch["spot"]
         if not spot:
@@ -494,7 +578,7 @@ class NotesPage(FullPage):
             self.picked = {id: {midi}}
         self.staff, self.voice = event.staff, event.voice
         self.caret = event.t
-        self.second = event.t * 60 / self.score.bpm / Q
+        self.second = 0.0                     # играть отсюда: место помнит курсор
         if not self.pen and len(self.picked) == 1:
             self.read_length(event)
         self.base = (self.score.snapshot(), dict(self.picked), midi)
@@ -604,6 +688,17 @@ class NotesPage(FullPage):
         self.piano.ping(heard[:6])
 
     def drop(self):
+        if self.chosen:
+            name, self.chosen = self.chosen, ""
+            _, kind, t, _ = name.split("-")
+            if kind == "bpm":
+                return self.say("Темп начала меняется в «Пьесе»")
+            if kind == "jump":
+                gone = lambda: setattr(self.score, "repeats", [r for r in self.score.repeats
+                                                               if r[0] != int(t) or r[1] in ("start", "end")])
+            else:
+                gone = lambda: edit.unmark(self.score, name)
+            return self.do(gone)
         if self.picked:
             first = min(self.by_id[i].t for i in self.picked)
             self.do(lambda: edit.remove(self.score, dict(self.picked)))
@@ -651,6 +746,121 @@ class NotesPage(FullPage):
         self.dots = 0
         self.picked = {}
         self.paint_state()
+
+    # --- знаки -----------------------------------------------------------------------
+    def toggle_signs(self):
+        self.signs.setVisible(self.signs.isHidden())
+        self.arrange()
+        self.paint_state()
+
+    def reach(self, whole=False):
+        """Отрезок, к которому относится знак: выбранное или место ввода (whole — до конца такта)."""
+        events = [self.by_id[i] for i in self.picked]
+        starts = self.score.starts()
+        if not events:
+            t = min(self.caret, self.score.end - 1)
+            return t, starts[self.score.bar_at(t) + 1]
+        a, b = min(e.t for e in events), max(e.end for e in events)
+        if whole and len(events) == 1:
+            b = max(b, starts[self.score.bar_at(a) + 1])
+        return a, min(b, self.score.end)
+
+    def bars_now(self):
+        a, b = self.reach()
+        return self.score.bar_at(a), self.score.bar_at(max(a, b - 1)) if self.picked else self.score.bar_at(a)
+
+    def on_sign(self, kind):
+        score, ids = self.score, set(self.picked)
+        a, b = self.reach()
+        first, last = self.bars_now()
+        name = kind.partition(":")[2]
+        if kind.startswith("dyn:"):
+            self.do(lambda: edit.mark(score, a, "dynam", name))
+        elif kind in ("cresc", "dim"):
+            a, b = self.reach(True)
+            self.do(lambda: edit.span(score, a, b, kind))
+        elif kind == "pedal":
+            self.do(lambda: edit.span(score, a, b, "pedal", LEFT))
+        elif kind in ("say:8va", "say:8vb"):
+            self.do(lambda: edit.span(score, a, b, "up8" if kind.endswith("va") else "down8", self.staff))
+        elif kind in ("gclef", "fclef"):
+            self.do(lambda: edit.set_clef(score, first, self.staff, kind[0].upper()))
+        elif kind in ("repeat1", "repeat2"):
+            self.do(lambda: edit.sign(score, first if kind == "repeat1" else last, "start" if kind == "repeat1" else "end"))
+        elif kind in ("volta1", "volta2"):
+            self.do(lambda: edit.volta(score, first, last, int(kind[-1])))
+        elif kind == "segno" or kind in ("say:D.S.", "say:D.C.", "say:Fine"):
+            fine = any(k == "fine" for _, k in score.repeats)
+            jump = {"segno": "segno", "say:Fine": "fine", "say:D.S.": "dsfine" if fine else "ds",
+                    "say:D.C.": "dcfine" if fine else "dc"}[kind]
+            self.do(lambda: edit.sign(score, last, jump))
+        elif kind == "in":
+            self.do(lambda: edit.insert_bars(score, first))
+        elif kind == "out":
+            self.do(lambda: edit.delete_bars(score, first, last))
+            self.picked = {}
+            self.paint_state()
+        elif kind == "say:rit.":
+            self.do(lambda: edit.mark(score, a, "words", "rit."))
+        elif kind == "say:a t.":
+            self.do(lambda: edit.mark(score, a, "words", "a tempo"))
+        elif kind in ("say:♩=", "say:Аа", "say:Cm7", "say:[A]"):
+            self.write_mark({"say:♩=": "tempo", "say:Аа": "words", "say:Cm7": "chord", "say:[A]": "section"}[kind], a)
+        elif kind == "say:авто":
+            self.do(lambda: edit.fingers(score, ids or None))
+        elif kind == "say:нет":
+            picked = dict(self.picked) or {e.id: None for e in score.events}
+            self.do(lambda: edit.finger(score, picked, 0))
+        elif not ids:
+            self.say("Сначала выбери ноты")
+        elif kind.startswith("say:"):
+            self.do(lambda: edit.finger(score, dict(self.picked), int(name)))
+        elif kind == "grace":
+            self.do(lambda: edit.grace(score, ids))
+        else:
+            self.do(lambda: edit.art(score, ids, kind))
+        if self.entry.isHidden():
+            self.setFocus()
+
+    def edit_mark(self, name):
+        _, kind, t, staff = name.split("-")
+        if kind == "bpm":
+            return self.write_mark("bpm", 0, str(self.score.bpm))
+        old = next((m for m in self.score.marks if m.name == name), None)
+        if old and kind != "dynam":
+            self.write_mark(kind, old.t, old.text, old.staff)
+
+    def write_mark(self, kind, t, line="", staff=0):
+        """Строка прямо над нужным местом листа."""
+        placed, x = self.layout_.spot(t)
+        k = self.sheet.k
+        box = self.sheet.on_screen(placed.page, QRectF(x - 20, placed.y, 1, 1))
+        at = self.sheet.mapTo(self, box.topLeft().toPoint())
+        wide = {"tempo": 110, "bpm": 110, "chord": 140}.get(kind, 260)
+        self.asking = (kind, t, staff)
+        self.entry.setPlaceholderText({"tempo": "Темп", "bpm": "Темп", "chord": "Cm7", "section": "Припев"}.get(kind, "Текст"))
+        self.show_entry(QRectF(max(16, min(self.width() - wide - 16, at.x())),
+                               max(self.scroll.y() + 4, at.y() - 8 * k), wide, 42), line, 16)
+
+    def mark_done(self, line):
+        (kind, t, staff), self.asking = self.asking, None
+        line = " ".join(line.split())
+        if kind in ("tempo", "bpm"):
+            if not line.isdigit() or not 20 <= int(line) <= 300:
+                return self.say("Темп — число от 20 до 300") if line else None
+            if kind == "bpm" or t == 0:
+                return self.do(lambda: setattr(self.score, "bpm", int(line)))
+        if kind == "chord" and line:
+            from ..analysis.score import harmony
+            if harmony.read(line) is None:
+                return self.say("Не понял аккорд. Пиши как Cm7, F#, Bb/D")
+            line = line[:1].upper() + line[1:]
+
+        def go():
+            self.score.marks = [m for m in self.score.marks if (m.t, m.kind, m.staff) != (t, kind, staff)]
+            if line:
+                edit.mark(self.score, t, kind, line[:60], staff)
+        self.do(go)
 
     def on_card(self, name):
         one = self.one()
@@ -742,10 +952,15 @@ class NotesPage(FullPage):
 
     def edit_title(self):
         box = self.sheet.on_screen(0, QRectF(300, 130, 1500, 110)).translated(self.sheet.mapTo(self, self.sheet.rect().topLeft()))
+        self.asking = None
+        self.entry.setPlaceholderText("Название")
+        self.show_entry(box, self.score.title, max(16, int(box.height() * .5)))
+
+    def show_entry(self, box, line, size):
         self.entry.setStyleSheet(f"QLineEdit {{ background: white; color: #16130f; border: 2px solid {T['ac']}; "
-                                 f"border-radius: 14px; font-size: {max(16, int(box.height() * .5))}px; font-weight: 800; }}")
+                                 f"border-radius: 14px; font-size: {size}px; font-weight: 700; padding: 0 10px; }}")
         self.entry.setGeometry(box.toRect())
-        self.entry.setText(self.score.title)
+        self.entry.setText(line)
         self.entry.show()
         self.entry.raise_()
         self.entry.setFocus()
@@ -754,20 +969,23 @@ class NotesPage(FullPage):
     def title_done(self):
         if self.entry.isHidden():
             return
-        name = self.entry.text().strip() or "Без названия"
+        line = self.entry.text().strip()
         self.entry.hide()
-        self.do(lambda: setattr(self.score, "title", name))
+        if self.asking:
+            self.mark_done(line)
+        else:
+            self.do(lambda: setattr(self.score, "title", line or "Без названия"))
         self.setFocus()
 
     # --- звук ------------------------------------------------------------------------
     def toggle(self):
         if self.piano.on:
             return self.piano.stop()
-        line = notes(self.score)
+        self.clock = Clock(self.score)
+        line = notes(self.score, self.clock)
         if not line:
             return self.say("Пока нечего играть: поставь первую ноту")
-        beat = 60 / self.score.bpm / Q
-        begin = self.caret * beat if self.pen or self.picked else self.second
+        begin = self.clock.second(min(self.caret, self.score.end - 1)) if self.pen or self.picked or not self.second else self.second
         finish = max(n[0] + n[1] for n in line)
         if begin >= max(n[0] for n in line) + .01:
             begin = 0.0
@@ -777,7 +995,7 @@ class NotesPage(FullPage):
             self.paint_state()
 
     def follow(self, second):
-        t = second * Q * self.score.bpm / 60
+        t = self.clock.tick(second)
         self.second = second
         self.sheet.playing = max(0, min(t, self.score.end - 1))
         now = {e.id: None for e in self.line if e.t <= t < e.end}
@@ -868,6 +1086,16 @@ class NotesPage(FullPage):
             return False
         elif key == Qt.Key_Space:
             self.toggle()
+        elif alt and Qt.Key_0 <= key <= Qt.Key_5:
+            self.on_sign("say:нет" if key == Qt.Key_0 else f"say:{key - Qt.Key_0}")
+        elif shift and key in (Qt.Key_S, Qt.Key_N, Qt.Key_V, Qt.Key_O):
+            self.on_sign({Qt.Key_S: "stacc", Qt.Key_N: "ten", Qt.Key_V: "acc", Qt.Key_O: "marc"}[key])
+        elif key in (Qt.Key_Less, Qt.Key_Greater) or shift and key in (Qt.Key_Comma, Qt.Key_Period):
+            self.on_sign("cresc" if key in (Qt.Key_Less, Qt.Key_Comma) else "dim")
+        elif key == Qt.Key_P:
+            self.on_sign("pedal")
+        elif key == Qt.Key_Z:
+            self.toggle_signs()
         elif key in (Qt.Key_Delete, Qt.Key_Backspace):
             if self.pen and key == Qt.Key_Backspace and not self.picked:
                 self.step(-1, False, False)
@@ -899,7 +1127,7 @@ class NotesPage(FullPage):
             self.set_sign({Qt.Key_Minus: -1, Qt.Key_Equal: 0, Qt.Key_Plus: 1}[key])
         elif key in (Qt.Key_Home, Qt.Key_End):
             self.caret, self.picked = (0 if key == Qt.Key_Home else self.score.end - 1), {}
-            self.second = self.caret * 60 / self.score.bpm / Q
+            self.second = 0.0                     # играть отсюда: место помнит курсор
             self.show_caret()
         else:
             return False
@@ -957,7 +1185,7 @@ class NotesPage(FullPage):
                 self.caret = e.t
                 self.read_length(e)
                 self.piano.ping([p.midi for p in e.pitches])
-        self.second = min(self.caret, self.score.end - 1) * 60 / self.score.bpm / Q
+        self.second = 0.0                     # играть отсюда: место помнит курсор
         self.show_caret()
 
     def show_caret(self):
@@ -979,7 +1207,11 @@ class NotesPage(FullPage):
 
     def escape(self):
         if not self.entry.isHidden():
+            self.asking = None
             self.entry.hide()
+            self.setFocus()
+        elif self.chosen:
+            self.chosen = ""
         elif not self.song.isHidden():
             self.close_song()
         elif self.piano.on:
@@ -988,6 +1220,8 @@ class NotesPage(FullPage):
             self.toggle_pen()
         elif self.picked:
             self.picked = {}
+        elif not self.signs.isHidden():
+            self.toggle_signs()
         else:
             return False
         self.paint_state()
@@ -1007,6 +1241,8 @@ class NotesPage(FullPage):
 
     def status(self):
         bar = self.score.bar_at(self.spot())
+        if self.busy:
+            return f"Записываю звук · {self.done_part * 100:.0f}%"
         saved = "" if not self.path else " · " + os.path.basename(self.path) + (" · изменён" if self.dirty else "")
         return f"{key_name(*self.score.key(bar))} · {self.score.bpm}{saved}"
 
@@ -1040,7 +1276,12 @@ class NotesPage(FullPage):
             for n, item in enumerate(group):
                 item.setGeometry(int(x + 4 + n * cell), low + 10, cell, 38)
             x += len(group) * cell + 18
-        self.scroll.setGeometry(14, TOP + 60, self.width() - 28, low - TOP - 66)
+        bottom = low
+        if not self.signs.isHidden():
+            bottom = low - 54
+            wide = min(self.width() - 44, 5 * 84 + 12 * 48 + 24)
+            self.signs.setGeometry(int((self.width() - wide) / 2), low - 50, wide, 46)
+        self.scroll.setGeometry(14, TOP + 60, self.width() - 28, bottom - TOP - 66)
         self.place_card()
         self.show_song()
 
@@ -1079,5 +1320,7 @@ class NotesPage(FullPage):
         if self.keeper.isActive():
             self.keeper.stop()
             self.keep()
+        if self.busy:
+            self.busy.set()
         self.keys.close()
         self.piano.shutdown()

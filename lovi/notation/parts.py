@@ -65,6 +65,70 @@ class Tool(QAbstractButton):
             p.translate(c.x() - own.center().x() * size, c.y() - own.center().y() * size)
             p.scale(size, size)
             p.fillPath(path, ink)
+        elif kind in ("gclef", "fclef"):
+            path = glyphs.shape(kind)
+            own = path.boundingRect()
+            size = 27 / own.height() if kind == "gclef" else 18 / own.height()
+            p.translate(c.x() - own.center().x() * size, c.y() - own.center().y() * size)
+            p.scale(size, size)
+            p.fillPath(path, ink)
+        elif kind.startswith("dyn:"):
+            font = face(16 if len(kind) < 7 else 14, 800)
+            font.setItalic(True)
+            p.setPen(ink)
+            p.setFont(font)
+            p.drawText(box, Qt.AlignCenter, kind[4:])
+        elif kind.startswith("say:"):
+            p.setPen(ink)
+            p.setFont(face(13, 700))
+            p.drawText(box, Qt.AlignCenter, kind[4:])
+        elif kind in ("cresc", "dim"):
+            p.setPen(pen)
+            way = 1 if kind == "cresc" else -1
+            p.drawPolyline([c + QPointF(9 * way, -5), c + QPointF(-9 * way, 0), c + QPointF(9 * way, 5)])
+        elif kind in ("stacc", "ten", "acc", "marc", "ferm", "arp", "trill", "mord", "prall", "turn", "grace"):
+            self.ornament(p, c, ink, pen)
+        elif kind in ("repeat1", "repeat2"):
+            p.scale(1, 1)
+            way = 1 if kind == "repeat1" else -1
+            p.setPen(QPen(ink, 3))
+            p.drawLine(c + QPointF(-6 * way, -9), c + QPointF(-6 * way, 9))
+            p.setPen(QPen(ink, 1.4))
+            p.drawLine(c + QPointF(-1.5 * way, -9), c + QPointF(-1.5 * way, 9))
+            p.setPen(Qt.NoPen)
+            p.setBrush(ink)
+            for y in (-3, 3):
+                p.drawEllipse(c + QPointF(4 * way, y), 1.9, 1.9)
+        elif kind in ("volta1", "volta2"):
+            p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap))
+            p.drawPolyline([c + QPointF(-10, 8), c + QPointF(-10, -8), c + QPointF(11, -8)])
+            p.setFont(face(12, 800))
+            p.drawText(box.translated(0, 3), Qt.AlignCenter, kind[-1] + ".")
+        elif kind == "segno":
+            p.setPen(QPen(ink, 2.4, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            path = QPainterPath(c + QPointF(4, -5))
+            path.cubicTo(c + QPointF(-1, -11), c + QPointF(-8, -5), c + QPointF(0, 0))
+            path.cubicTo(c + QPointF(8, 5), c + QPointF(1, 11), c + QPointF(-4, 5))
+            p.drawPath(path)
+            p.setPen(QPen(ink, 1.4))
+            p.drawLine(c + QPointF(7, -9), c + QPointF(-7, 9))
+            p.setPen(Qt.NoPen)
+            p.setBrush(ink)
+            p.drawEllipse(c + QPointF(-7, -1), 1.6, 1.6)
+            p.drawEllipse(c + QPointF(7, 1), 1.6, 1.6)
+        elif kind == "pedal":
+            p.setPen(pen)
+            p.drawPolyline([c + QPointF(-11, -4), c + QPointF(-11, 4), c + QPointF(-3, 4), c + QPointF(0, -4),
+                            c + QPointF(3, 4), c + QPointF(11, 4), c + QPointF(11, -4)])
+        elif kind == "signs":
+            font = face(17, 800)
+            font.setItalic(True)
+            p.setPen(ink)
+            p.setFont(font)
+            p.drawText(box.translated(-4, -1), Qt.AlignCenter, "f")
+            p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([c + QPointF(11, -5), c + QPointF(3, -1), c + QPointF(11, 3)])
         elif kind == "dot":
             p.setPen(Qt.NoPen)
             p.setBrush(ink)
@@ -99,6 +163,123 @@ class Tool(QAbstractButton):
         else:
             draw(p, kind, QRectF(c.x() - 10, c.y() - 10, 20, 20), ink)
         p.restore()
+
+
+    def ornament(self, p, c, ink, pen):
+        kind = self.kind
+        thin = QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        solid = kind in ("stacc", "ferm")
+        head = c + QPointF(0, 6)
+        if kind in ("stacc", "ten", "acc", "marc", "ferm"):
+            p.setPen(Qt.NoPen)                              # маленькая нота снизу: видно, что это про ноту
+            soft = QColor(ink)
+            soft.setAlpha(ink.alpha() // 3)
+            p.setBrush(soft)
+            p.drawEllipse(head, 5, 3.8)
+        p.setPen(Qt.NoPen if kind == "stacc" else thin)
+        p.setBrush(ink if solid else Qt.NoBrush)
+        top = c + QPointF(0, -6)
+        if kind == "stacc":
+            p.drawEllipse(top, 2.4, 2.4)
+        elif kind == "ten":
+            p.setPen(pen)
+            p.drawLine(top + QPointF(-6, 0), top + QPointF(6, 0))
+        elif kind == "acc":
+            p.drawPolyline([top + QPointF(-7, -4), top + QPointF(7, 0), top + QPointF(-7, 4)])
+        elif kind == "marc":
+            p.drawPolyline([top + QPointF(-4, 5), top + QPointF(0, -5), top + QPointF(4, 5)])
+        elif kind == "ferm":
+            p.setBrush(Qt.NoBrush)
+            p.drawArc(QRectF(top.x() - 8, top.y() - 6, 16, 15), 0, 180 * 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(ink)
+            p.drawEllipse(top + QPointF(0, 0), 1.9, 1.9)
+        elif kind in ("arp", "prall", "mord"):
+            path = QPainterPath()
+            if kind == "arp":
+                path.moveTo(c + QPointF(0, 10))
+                for k in range(4):
+                    y = 10 - k * 5
+                    path.cubicTo(c + QPointF(5, y - 1.5), c + QPointF(-5, y - 3.5), c + QPointF(0, y - 5))
+            else:
+                path.moveTo(c + QPointF(-10, 3))
+                for x, y in ((-6, -3), (-2, 3), (2, -3), (6, 3), (10, -3)):
+                    path.lineTo(c + QPointF(x, y))
+            p.setPen(pen)
+            p.drawPath(path)
+            if kind == "mord":
+                p.drawLine(c + QPointF(0, -8), c + QPointF(0, 8))
+        elif kind == "trill":
+            font = face(16, 800)
+            font.setItalic(True)
+            p.setPen(ink)
+            p.setFont(font)
+            p.drawText(QRectF(self.rect()), Qt.AlignCenter, "tr")
+        elif kind == "turn":
+            path = QPainterPath(c + QPointF(-8, 3))
+            path.cubicTo(c + QPointF(-13, -7), c + QPointF(-3, -8), c + QPointF(0, 0))
+            path.cubicTo(c + QPointF(3, 8), c + QPointF(13, 7), c + QPointF(8, -3))
+            p.setPen(pen)
+            p.drawPath(path)
+        elif kind == "grace":
+            p.translate(c.x() - 4, c.y() + 6)
+            p.scale(.019, .019)
+            p.fillPath(glyphs.note(3), ink)
+            p.setPen(QPen(ink, 90))
+            p.drawLine(QPointF(120, -330), QPointF(560, -640))
+
+
+class Signs(QWidget):
+    """Панель знаков: раздел слева, его кнопки справа."""
+    asked = Signal(str)
+    SETS = (
+        ("Оттенки", [(f"dyn:{d}", d, d) for d in ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz")] +
+         [("cresc", "Громче: вилочка", "<"), ("dim", "Тише: вилочка", ">")]),
+        ("Штрихи", [("stacc", "Стаккато", "Shift+S"), ("ten", "Тенуто", "Shift+N"), ("acc", "Акцент", "Shift+V"),
+                    ("marc", "Маркато", "Shift+O"), ("ferm", "Фермата", ""), ("arp", "Арпеджиато", ""), ("trill", "Трель", ""),
+                    ("mord", "Мордент", ""), ("prall", "Пралльтриллер", ""), ("turn", "Группетто", ""),
+                    ("grace", "Форшлаг: сверху, снизу, убрать", "")]),
+        ("Рука", [(f"say:{n}", f"Палец {n}", f"Alt+{n}") for n in range(1, 6)] +
+         [("say:авто", "Подобрать пальцы: выбранному или всему", ""), ("say:нет", "Убрать пальцы", ""),
+          ("pedal", "Педаль", "P"), ("say:8va", "Октавой выше", ""), ("say:8vb", "Октавой ниже", ""),
+          ("gclef", "Скрипичный ключ с этого такта", ""), ("fclef", "Басовый ключ с этого такта", "")]),
+        ("Форма", [("repeat1", "Реприза: начало", ""), ("repeat2", "Реприза: конец", ""), ("volta1", "Первая вольта", ""),
+                   ("volta2", "Вторая вольта", ""), ("segno", "Сеньо", ""), ("say:D.S.", "От сеньо", ""),
+                   ("say:D.C.", "С начала", ""), ("say:Fine", "Fine: здесь конец", ""),
+                   ("in", "Вставить такт", ""), ("out", "Убрать такты", "")]),
+        ("Текст", [("say:♩=", "Темп отсюда", ""), ("say:rit.", "Замедляя", ""), ("say:a t.", "a tempo", ""),
+                   ("say:Аа", "Любая надпись", ""), ("say:Cm7", "Аккорд", ""), ("say:[A]", "Раздел", "")]))
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        from ..voiceparts import Segments
+        self.tabs = Segments([(name, name) for name, _ in self.SETS], self.SETS[0][0], 84, 40, True)
+        self.tabs.setParent(self)
+        self.tabs.changed.connect(lambda _: self.arrange())
+        self.sets = {name: [Tool(kind, tip, lambda kind=kind: self.asked.emit(kind), self, key) for kind, tip, key in tools]
+                     for name, tools in self.SETS}
+        self.hide()
+
+    def arrange(self):
+        self.tabs.move(0, 3)
+        x = self.tabs.width() + 10
+        now = self.sets[self.tabs.key()]
+        cell = max(32, min(48, (self.width() - x - 8) // max(11, len(now))))
+        for name, tools in self.sets.items():
+            for n, item in enumerate(tools):
+                item.setVisible(name == self.tabs.key())
+                item.setGeometry(int(x + 4 + n * cell), 4, int(cell), 38)
+        self.box = QRectF(x, 0, len(now) * cell + 8, 46)
+        self.update()
+
+    def resizeEvent(self, _):
+        self.arrange()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(self.box, 23, 23)
 
 
 class NoteCard(QWidget):

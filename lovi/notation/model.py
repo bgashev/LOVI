@@ -20,6 +20,7 @@ class Pitch:
     midi: int
     step: str                # C…B
     alter: int = 0
+    finger: int = 0          # палец 1…5; 0 — не указан
 
     @property
     def octave(self):
@@ -40,6 +41,8 @@ class Event:
     voice: int
     pitches: tuple           # Pitch по возрастанию
     loud: float = 0.0        # своя сила удара; 0 — по оттенкам
+    arts: tuple = ()         # штрихи и украшения: ключи ARTS
+    grace: tuple = ()        # форшлаг перед нотой: Pitch…
 
     @property
     def end(self):
@@ -63,11 +66,35 @@ class Tuplet:
 
 @dataclass(frozen=True)
 class Mark:
-    """Надпись в точке времени. kind: dynam, chord, section, tempo."""
+    """Надпись в точке времени. kind: dynam, chord, section, tempo (число ударов), words."""
     t: int
     kind: str
     text: str
     staff: int = 0
+
+    @property
+    def name(self):
+        return f"m-{self.kind}-{self.t}-{self.staff}"
+
+
+@dataclass(frozen=True)
+class Span:
+    """Знак от и до. kind: cresc, dim, pedal, up8, down8."""
+    t: int
+    end: int
+    kind: str
+    staff: int = 0
+
+    @property
+    def name(self):
+        return f"m-{self.kind}-{self.t}-{self.staff}"
+
+
+ARTS = {"stacc": "Стаккато", "ten": "Тенуто", "acc": "Акцент", "marc": "Маркато", "ferm": "Фермата", "arp": "Арпеджиато",
+        "trill": "Трель", "mord": "Мордент", "prall": "Пралльтриллер", "turn": "Группетто"}
+DYNAMS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "fp")
+JUMPS = {"fine": "Fine", "dc": "D.C.", "dcfine": "D.C. al Fine", "segno": "Segno", "ds": "D.S.", "dsfine": "D.S. al Fine"}
+CLEFS = {"G": 30, "F": 18}   # ступень на нижней линейке
 
 
 def spell(midi, fifths, minor=False):
@@ -102,7 +129,10 @@ class Score:
     tuplets: list = field(default_factory=list)
     slurs: list = field(default_factory=list)                        # (id первого, id последнего)
     marks: list = field(default_factory=list)
-    pedals: list = field(default_factory=list)                       # тики, где педаль берётся заново
+    spans: list = field(default_factory=list)
+    repeats: list = field(default_factory=list)                      # (такт, "start" | "end" | ключ JUMPS)
+    voltas: list = field(default_factory=list)                       # (первый такт, последний, номер)
+    clefs: list = field(default_factory=list)                        # (такт, стан, "G" | "F") — смены ключа
     top: int = 1                                                     # следующий свободный id
 
     # --- сетка тактов ---
@@ -136,6 +166,17 @@ class Score:
     def key_at(self, t):
         return self.key(self.bar_at(t))
 
+    def clef(self, bar, staff):
+        return next((c for b, s, c in reversed(sorted(self.clefs)) if s == staff and b <= bar), "F" if staff else "G")
+
+    def base(self, staff, t):
+        """Какая ступень звучит на нижней линейке стана в момент t: зависит от ключа и октавного пунктира."""
+        base = CLEFS[self.clef(self.bar_at(t), staff)]
+        for s in self.spans:
+            if s.staff == staff and s.kind in ("up8", "down8") and s.t <= t < s.end:
+                return base + (7 if s.kind == "up8" else -7)
+        return base
+
     # --- поиск ---
     def get(self, id):
         return next((e for e in self.events if e.id == id), None)
@@ -154,7 +195,7 @@ class Score:
         return self.top - 1
 
     # --- снимки и файл ---
-    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "pedals")
+    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs")
 
     def snapshot(self):
         return (self.title, self.author, self.bpm, self.bars, self.top, *(tuple(getattr(self, n)) for n in self.LISTS))
@@ -165,9 +206,11 @@ class Score:
             setattr(self, name, list(value))
 
     def dump(self):
-        body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "pedals")}
-        body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), [[p.midi, p.step, p.alter] for p in e.pitches]]
-                          for e in self.events]
+        body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "repeats", "voltas", "clefs")}
+        high = lambda some: [[p.midi, p.step, p.alter, *([p.finger] if p.finger else [])] for p in some]
+        body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), high(e.pitches),
+                           *([list(e.arts), high(e.grace)] if e.arts or e.grace else [])] for e in self.events]
+        body["spans"] = [list(asdict(x).values()) for x in self.spans]
         body["tuplets"] = [list(asdict(x).values()) for x in self.tuplets]
         body["marks"] = [list(asdict(m).values()) for m in self.marks]
         return json.dumps({"lovi": "notes", "format": FORMAT, **body}, ensure_ascii=False, separators=(",", ":"))
@@ -182,12 +225,15 @@ class Score:
         out = cls(body["title"], body.get("author", ""), int(body["bpm"]), int(body["bars"]))
         out.keys = [(int(b), int(f), bool(m)) for b, f, m in body["keys"]]
         out.meters = [tuple(map(int, m)) for m in body["meters"]]
-        out.events = [Event(i, t, d, s, v, tuple(Pitch(*p) for p in pitches), loud)
-                      for i, t, d, s, v, loud, pitches in body["events"]]
+        out.events = [Event(i, t, d, s, v, tuple(Pitch(*p) for p in pitches), loud, tuple(more[0]) if more else (),
+                            tuple(Pitch(*p) for p in more[1]) if more else ())
+                      for i, t, d, s, v, loud, pitches, *more in body["events"]]
         out.tuplets = [Tuplet(*x) for x in body.get("tuplets", [])]
         out.marks = [Mark(*m) for m in body.get("marks", [])]
         out.slurs = [tuple(s) for s in body.get("slurs", [])]
-        out.pedals = list(body.get("pedals", []))
+        out.spans = [Span(*x) for x in body.get("spans", [])]
+        for name in ("repeats", "voltas", "clefs"):
+            setattr(out, name, [tuple(x) for x in body.get(name, [])])
         out.top = max([int(body.get("top", 1)), *(e.id + 1 for e in out.events)])
         return out
 
@@ -196,7 +242,7 @@ def from_arranged(made, title="", author=""):
     """Ноты из «Анализа звука» (analysis.score.arrange.Score) → партитура редактора."""
     unit = Q // made.unit * (3 if made.compound else 1) // (3 if made.compound else 1)
     out = Score(title or "Без названия", author, int(made.bpm), len(made.measures))
-    offset, starts = 0, []
+    offset, starts, pedals = 0, [], []
     out.keys, out.meters = [], []
     for n, m in enumerate(made.measures):
         starts.append(offset)
@@ -210,14 +256,16 @@ def from_arranged(made, title="", author=""):
             out.marks.append(Mark(offset, "dynam", m.dynamic))
         for at, chord in m.symbols:
             out.marks.append(Mark(offset + at * unit, "chord", chord.name(m.signs, m.minor)))
-        out.pedals += [offset + at * unit for at in m.pedal]
+        pedals += [offset + at * unit for at in m.pedal]
         offset += m.beats * Q
     for index, line, spot, _, length, pitches, _ in made.notes():
         note = made.measures[index].lines[line][spot]
         names = tuple(sorted((Pitch(*p) for p in note.pitches), key=lambda p: p.midi))
         out.events.append(Event(out.fresh(), starts[index] + note.start * unit, length * unit,
-                                RIGHT if line % 2 else LEFT, line // 2, names, note.velocity))
-    out.pedals = sorted(set(out.pedals))
+                                RIGHT if line % 2 else LEFT, line // 2, names, note.velocity,
+                                ("ferm",) * note.fermata + ("arp",) * (note.roll and len(names) > 1)))
+    pedals = sorted(set(pedals))
+    out.spans = [Span(a, b, "pedal", LEFT) for a, b in zip(pedals, [*pedals[1:], offset]) if b > a]
     return out
 
 

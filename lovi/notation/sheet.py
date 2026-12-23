@@ -104,6 +104,8 @@ class Sheet(QWidget):
                 if not own.adjusted(-grow, -grow, grow, grow).contains(QPointF(x, y)):
                     continue
                 far = math.hypot(own.center().x() - x, (own.center().y() - y) * 1.6) + (60 if rest else 0)
+                if name[0] == "m":                      # знаки уступают нотам, большие — маленьким
+                    far = 200 + box.width() * .1
                 if best is None or far < best[0]:
                     best = (far, name)
         return best[1] if best else ""
@@ -124,7 +126,7 @@ class Sheet(QWidget):
         if y < box.top() - reach or y > box.bottom() + reach:
             return None
         t = self.page.snap(staff, row.t_of(x - placed.x))
-        return placed, staff, t, max(0, min(74, row.place_of(staff, y)))
+        return placed, staff, t, max(0, min(74, row.place_of(staff, y, t)))
 
     # --- нота под курсором плывёт к своему месту ---
     def aim(self, point):
@@ -139,7 +141,7 @@ class Sheet(QWidget):
         row = placed.row
         c, k = self.corner(placed.page), self.k
         x = c.x() + (placed.x + row.x_of(t)) * k
-        y = c.y() + (placed.y + row.y_of(staff, place)) * k
+        y = c.y() + (placed.y + row.y_of(staff, place, t)) * k
         # чуть тянется за мышью: видно, что нота живая, и понятно, куда она сядет
         lean = QPointF(max(-7, min(7, (point.x() - x) * .14)), max(-2.5, min(2.5, (point.y() - y) * .3)))
         self.goal = (QPointF(x, y) + lean, placed, staff, t, place)
@@ -276,6 +278,9 @@ class Sheet(QWidget):
         for name in self.picked:
             box = self.head_box(name)
             if box and box.intersects(seen):
+                if name[0] == "m":
+                    tint(p, box.adjusted(-3, -3, 6, 4), HAND)
+                    continue
                 glow = QColor(HAND)
                 glow.setAlpha(34)
                 p.setPen(Qt.NoPen)
@@ -326,17 +331,17 @@ class Sheet(QWidget):
         p.drawRoundedRect(own, 6, 6)
 
     def draw_ghost(self, p):
-        _, placed, staff, _, place = self.goal
+        _, placed, staff, t, place = self.goal
         row, k = placed.row, self.k
         size = row.space * k / 250
         color = QColor(T["ac"])
         p.save()
         p.setPen(QPen(QColor(120, 112, 104, 170), max(1.0, row.space * .13 * k)))
-        low = 30 if staff == 0 else 18                # нижняя линейка стана
+        low = row.base(staff, t)                       # нижняя линейка стана
         top = self.corner(placed.page).y() + placed.y * k
         marks = [*range(low - 2, place - 1, -2), *range(low + 10, place + 1, 2)]
         for line in marks:                            # добавочные линейки едут вместе с нотой
-            y = top + row.y_of(staff, line) * k
+            y = top + row.y_of(staff, line, t) * k
             p.drawLine(QPointF(self.ghost.x() - row.space * k, y), QPointF(self.ghost.x() + row.space * k, y))
         level, dots, rest, alter = self.page.brush()
         p.translate(self.ghost)

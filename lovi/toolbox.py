@@ -137,7 +137,7 @@ def suits(key, path):
     if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
     if key == "notes":
-        return ext == ".lovinotes"
+        return ext in (".lovinotes", ".musicxml", ".mxl")
     if key == "audiolab":
         return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "editor":

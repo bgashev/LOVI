@@ -39,17 +39,27 @@ class Row:
     enter: list
     points: list = field(default_factory=list)       # [(тик, x)] — середины головок по времени
     renderer: object = None
+    bases: dict = field(default_factory=dict)        # {(такт, стан): [(тик, ступень нижней линейки)]}
 
     def staff(self, which):
         """y нижней линейки стана."""
         box = self.bars[0][1]
         return box.top() + 4 * self.space if which == 0 else box.bottom()
 
-    def y_of(self, staff, place):
-        return self.staff(staff) - (place - (30 if staff == 0 else 18)) * self.space / 2
+    def base(self, staff, t):
+        """Ступень на нижней линейке в момент t: ключи и пунктиры её меняют."""
+        out = 30 if staff == 0 else 18
+        for at, place in self.bases.get(staff, ()):
+            if at > t:
+                break
+            out = place
+        return out
 
-    def place_of(self, staff, y):
-        return round((30 if staff == 0 else 18) + (self.staff(staff) - y) / (self.space / 2))
+    def y_of(self, staff, place, t=0):
+        return self.staff(staff) - (place - self.base(staff, t)) * self.space / 2
+
+    def place_of(self, staff, y, t=0):
+        return round(self.base(staff, t) + (self.staff(staff) - y) / (self.space / 2))
 
     def x_of(self, t):
         """Где на строке время t; между головками — пропорционально."""
@@ -118,6 +128,16 @@ class Stock:
             self.moments[bar].update(x.t - starts[bar] + k * x.d // x.num for k in range(x.num))
         for m in score.marks:
             self.bars[score.bar_at(m.t)].append(m)
+        for s in score.spans:
+            for bar in range(score.bar_at(s.t), score.bar_at(s.end - 1) + 1):
+                self.bars[bar].append(s)
+            if s.kind == "pedal" and s.end < score.end:        # у следующего такта зависит, подмена это или новая
+                self.bars[score.bar_at(s.end)].append(("lift", s.end))
+        for b, kind in score.repeats:
+            self.bars[b].append(("sign", b, kind))
+        for a, b, n in score.voltas:
+            for bar in range(a, b + 1):
+                self.bars[bar].append(("volta", a, b, n))
         for a, b in score.slurs:                       # лига — дело всех тактов, над которыми она идёт
             one, two = known.get(a), known.get(b)
             if one and two:
@@ -129,6 +149,7 @@ class Stock:
         return (first, last, last == score.bars, score.bpm if first == 0 else 0,
                 tuple(score.key(b) for b in range(max(0, first - 1), last)),
                 tuple(score.meter(b) for b in range(max(0, first - 1), last)),
+                tuple(score.clef(b, s) for s in (0, 1) for b in range(max(0, first - 1), last)) if score.clefs else (),
                 frozenset(x for b in range(first, last) for x in self.bars[b]))
 
 
@@ -149,6 +170,12 @@ class Press:
             row = self.engrave(writer.write(), share, first, last)
             row.open, row.enter = writer.open, writer.enter
             row.points = self.points(score, row)
+            starts = score.starts()
+            for staff in (0, 1):
+                edges = {starts[b] for b in range(first, last)} | {
+                    max(starts[first], min(starts[last], x)) for s in score.spans
+                    if s.kind in ("up8", "down8") and s.staff == staff for x in (s.t, s.end)}
+                row.bases[staff] = [(t, score.base(staff, t)) for t in sorted(edges)]
             self.ready[key] = row
             self.made += 1
             while len(self.ready) > 500:
@@ -183,6 +210,8 @@ class Press:
         events = {e.id: e for e in score.events if e.t < starts[row.last] and e.end > starts[row.first]}
         for name, box in row.heads.items():
             x = box.center().x()
+            if name[0] not in "nr":
+                continue
             if name[0] == "n":
                 id, part, _ = name[1:].split("_")
                 event = events.get(int(id))
@@ -285,8 +314,8 @@ def paint_row(p, row, ink):
     for x, y, anchor, size, line, kind in row.texts:
         if kind == "mNum":
             continue
-        style = {"bold": kind in ("harm", "tempo", "reh", "dynam"), "italic": kind == "dynam", "display": kind == "harm"}
-        engrave._write(p, x, y, line, size * (.9 if kind in ("harm", "reh") else 1), anchor, **style)
+        style = {"bold": kind in ("harm", "tempo", "reh", "dynam"), "italic": kind in ("dynam", "dir"), "display": kind == "harm"}
+        engrave._write(p, x, y, line, size * (.9 if kind in ("harm", "reh") else .82 if kind == "fing" else 1), anchor, **style)
     pen = QPen(QColor(ink), row.space * .13, Qt.SolidLine, Qt.RoundCap)
     p.setBrush(Qt.NoBrush)
     for names, side in ((row.open, 1), (row.enter, -1)):
@@ -297,7 +326,7 @@ def paint_row(p, row, ink):
             edge = row.bars[-1][1].right() if side > 0 else row.bars[0][1].left() + 6.5 * row.space
             left = box.center().x() if box else row.bars[0][1].left() + 6.5 * row.space
             up = 1 if staff == 0 else -1
-            y = (box.center().y() if box else row.y_of(staff, 40 if staff == 0 else 16)) - up * row.space * (1.0 if kind == "tie" else 1.5)
+            y = (box.center().y() if box else row.staff(staff) - row.space * (5 if staff == 0 else -1)) - up * row.space * (1.0 if kind == "tie" else 1.5)
             if side < 0:
                 edge = min(edge, left - 1.6 * row.space)
             path = QPainterPath(QPointF(left + side * row.space * .5 * (kind == "tie"), y))

@@ -1,12 +1,13 @@
 """Рояль редактора: играет с любого места сразу, ноты готовятся чуть впереди игры."""
 import threading
+from bisect import bisect_left, bisect_right
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from ..analysis.score import piano
-from .model import Q
+from .model import Q, at_place
 
 RATE = piano.RATE
 BUFFER = int(RATE * .09) * 4
@@ -14,43 +15,201 @@ AHEAD = 5.0                  # на столько секунд вперёд г�
 LOUD = {"ppp": .22, "pp": .29, "p": .38, "mp": .47, "mf": .57, "f": .70, "ff": .82, "fff": .92}
 
 
-def loudness(score):
-    """[(тик, сила)] по оттенкам; cresc. и dim. ведут к следующему."""
-    out = [(0, .56)]
-    marks = sorted((m for m in score.marks if m.kind == "dynam"), key=lambda m: m.t)
-    for n, m in enumerate(marks):
-        if m.text in LOUD:
-            out.append((m.t, LOUD[m.text]))
-        elif m.text.startswith(("cresc", "dim", "decresc")):
-            after = next((LOUD[x.text] for x in marks[n + 1:] if x.text in LOUD), None)
-            goal = after if after is not None else out[-1][1] + (.14 if m.text.startswith("cresc") else -.14)
-            until = next((x.t for x in marks[n + 1:]), score.end)
-            begin = out[-1][1]
-            for k in range(1, 9):
-                out.append((m.t + (until - m.t) * k // 9, begin + (goal - begin) * k / 9))
+SLOWER = ("rit", "rall", "allarg", "замедл")
+FASTER = ("accel", "string", "ускор")
+
+
+def order(score):
+    """Такты в порядке игры: репризы, вольты, Da Capo, Dal Segno, Fine."""
+    signs = {}
+    for bar, kind in score.repeats:
+        signs.setdefault(bar, set()).add(kind)
+    volta = {}
+    for a, b, number in score.voltas:
+        volta.update({bar: number for bar in range(a, b + 1)})
+    out, bar, start, turn, last, done = [], 0, 0, 1, False, set()
+    while bar < score.bars and len(out) < 5000:
+        own = signs.get(bar, set())
+        if "start" in own and bar != start:
+            start, turn = bar, 1
+        if bar in volta and volta[bar] < (max(volta.values()) if last else turn):
+            bar += 1                                       # эта вольта уже сыграна
+            continue
+        out.append(bar)
+        if last == "fine" and "fine" in own:
+            break
+        if "end" in own and (bar, turn) not in done and not last:
+            limit = max([n for (a, b, n) in score.voltas if a > bar and a <= bar + 1], default=2)
+            if turn < max(2, limit):
+                done.add((bar, turn))
+                turn += 1
+                bar = start
+                continue
+        jump = next((k for k in own if k in ("dc", "dcfine", "ds", "dsfine")), None)
+        if jump and not last:
+            last = "fine" if jump.endswith("fine") else "end"
+            bar = next((b for b, k in score.repeats if k == "segno"), 0) if jump.startswith("ds") else 0
+            continue
+        if "end" in own:
+            start, turn = bar + 1, 1
+        bar += 1
     return out
 
 
-def notes(score, picked=None):
-    """[(секунда, длительность, midi, сила)] всей пьесы по времени."""
-    beat = 60 / score.bpm / Q
-    levels, at = loudness(score), 0
-    pedals = [*score.pedals, score.end]
-    out, p = [], 0
-    for e in sorted(score.events, key=lambda e: e.t):
-        if picked is not None and e.id not in picked:
+class Clock:
+    """Время игры ↔ место в партитуре: темпы, замедления, ферматы и повторы."""
+
+    def __init__(self, score):
+        self.score = score
+        starts = score.starts()
+        tempos = [(0, float(score.bpm))] + sorted((m.t, float(m.text)) for m in score.marks
+                                                  if m.kind == "tempo" and m.text.replace(".", "").isdigit())
+        bends = []                                         # (от, до, во сколько раз к концу)
+        words = sorted((m for m in score.marks if m.kind == "words"), key=lambda m: m.t)
+        for n, m in enumerate(words):
+            low = m.text.lower()
+            goal = .62 if low.startswith(SLOWER) else 1.35 if low.startswith(FASTER) else None
+            if goal:
+                stop = [t for t, _ in tempos if t > m.t] + [w.t for w in words[n + 1:]] + [
+                    starts[min(score.bars, score.bar_at(m.t) + 2)]]
+                bends.append((m.t, max(m.t + 1, min(stop)), goal))
+        holds = [(e.t, e.end) for e in score.events if "ferm" in e.arts]
+
+        def speed(t):
+            """Тиков в секунду."""
+            bpm = [b for at, b in tempos if at <= t][-1]
+            for a, b, goal in bends:
+                if a <= t < b:
+                    bpm *= 1 + (goal - 1) * (t - a) / (b - a)
+            if any(a <= t < b for a, b in holds):
+                bpm /= 1.8
+            return bpm * Q / 60
+        plain = len(tempos) == 1 and not bends and not holds
+        cuts = {t for t, _ in tempos} | {x for a, b, _ in bends for x in (a, b)} | {x for h in holds for x in h}
+        cuts |= {a + (b - a) * k // 8 for a, b, _ in bends for k in range(8)}
+        cuts = sorted(cuts)
+        self.pieces, second = [], 0.0                      # (секунда, тик, тик конца, тиков в секунду)
+        for bar in order(score):
+            a, b = starts[bar], starts[bar + 1]
+            marks = [a, b] if plain else sorted({a, b, *(c for c in cuts if a < c < b)})
+            for x, y in zip(marks, marks[1:]):
+                rate = speed(x)
+                self.pieces.append((second, x, y, rate))
+                second += (y - x) / rate
+        self.length = second
+        self.seconds = [p[0] for p in self.pieces]
+
+    def tick(self, second):
+        """Какое место звучит в эту секунду."""
+        n = max(0, bisect_right(self.seconds, second) - 1)
+        at, a, b, rate = self.pieces[n]
+        return min(b - 1, int(a + max(0.0, second - at) * rate))
+
+    def second(self, t):
+        """Первая секунда, когда доходит до места t."""
+        for at, a, b, rate in self.pieces:
+            if a <= t < b:
+                return at + (t - a) / rate
+        return self.length
+
+    def after(self, n, second, ticks):
+        """Секунда через ticks тиков после second внутри куска n и дальше по порядку игры."""
+        while n < len(self.pieces):
+            at, a, b, rate = self.pieces[n]
+            left = at + (b - a) / rate - second
+            need = ticks / rate
+            if need <= left + 1e-9:
+                return second + need
+            ticks -= left * rate
+            second += left
+            n += 1
+        return second
+
+
+def loudness(score):
+    """[(тик, сила)] по оттенкам и вилочкам."""
+    marks = sorted((m for m in score.marks if m.kind == "dynam"), key=lambda m: m.t)
+    out = [(0, .56)]
+    steady = [m for m in marks if m.text in LOUD]
+    ways = [(s.t, s.end, 1 if s.kind == "cresc" else -1) for s in score.spans if s.kind in ("cresc", "dim")]
+    for n, m in enumerate(marks):                          # словами: cresc. и dim. до следующего оттенка
+        if m.text.startswith(("cresc", "dim", "decresc")):
+            ways.append((m.t, next((x.t for x in marks[n + 1:]), score.end), 1 if m.text.startswith("cresc") else -1))
+    points = sorted([(m.t, 0, LOUD[m.text], 0) for m in steady] + [(a, 1, b, way) for a, b, way in ways])
+    for at, kind, value, way in points:
+        if kind == 0:
+            out.append((at, value))
             continue
-        while at + 1 < len(levels) and levels[at + 1][0] <= e.t:
-            at += 1
-        until = e.end
-        if score.pedals:
-            while p + 1 < len(pedals) and pedals[p] <= e.t:
-                p += 1
-            until = max(until, pedals[p] if pedals[p] > e.t else e.end)
-        loud = e.loud or levels[at][1] - (.06 if e.staff else 0) + (.03 if e.t % (4 * Q) == 0 else 0)
-        for k, pitch in enumerate(e.pitches):
-            lead = k == (0 if e.staff else len(e.pitches) - 1)
-            out.append((e.t * beat, (until - e.t) * beat * .98, pitch.midi, max(.12, min(.95, loud * (1 if lead else .84)))))
+        begin = [v for t, v in out if t <= at][-1]
+        goal = next((LOUD[m.text] for m in steady if value <= m.t <= value + Q), None)
+        if goal is None or (goal - begin) * way < 0:
+            goal = max(.16, min(.95, begin + .16 * way))
+        out += [(at + (value - at) * k // 10, begin + (goal - begin) * k / 10) for k in range(1, 11)]
+    return sorted(out, key=lambda x: x[0])
+
+
+def _sounds(score, e, line, loud, begin, seconds):
+    """Звуки одного события: штрихи и украшения. [(секунда, длина, midi, сила)]"""
+    out, arts = [], set(e.arts)
+    if "acc" in arts:
+        loud += .13
+    if "marc" in arts:
+        loud += .19
+    share = .45 if "stacc" in arts and "ten" not in arts else .72 if "stacc" in arts or "marc" in arts else .98
+    top = e.pitches[-1]
+    if e.grace:
+        begin = max(begin, .07)                            # перед самой первой нотой форшлагу тоже нужно место
+        for g in e.grace:
+            out.append((max(0.0, begin - .07), .09, g.midi, loud * .8))
+    wave = None
+    fifths, _ = score.key_at(e.t)
+    if arts & {"trill", "mord", "prall", "turn"}:
+        above, below = at_place(top.place + 1, None, fifths).midi, at_place(top.place - 1, None, fifths).midi
+        size = min(.085, seconds / 4)
+        if "trill" in arts:
+            count = max(3, int(seconds * .92 / size)) | 1
+            wave = [(k * size, size, above if k % 2 else top.midi) for k in range(count)]
+            wave[-1] = (wave[-1][0], max(size, seconds - wave[-1][0]), top.midi)
+        elif "turn" in arts:
+            wave = [(k * size, size, m) for k, m in enumerate((above, top.midi, below))] + [(3 * size, seconds - 3 * size, top.midi)]
+        else:
+            wave = [(0, size, top.midi), (size, size, above if "prall" in arts else below),
+                    (2 * size, seconds - 2 * size, top.midi)]
+    for k, pitch in enumerate(e.pitches):
+        lead = k == (0 if e.staff else len(e.pitches) - 1)
+        own = max(.12, min(.95, loud * (1 if lead else .84)))
+        late = k * .042 if "arp" in arts else 0
+        if wave and pitch is top:
+            out += [(begin + at, max(.05, d), midi, own * (1 if n == 0 else .86)) for n, (at, d, midi) in enumerate(wave)]
+        else:
+            out.append((begin + late, max(.05, seconds * share - late), pitch.midi, own))
+    return out
+
+
+def notes(score, clock=None):
+    """[(секунда, длительность, midi, сила)] всей пьесы по времени, с повторами."""
+    clock = clock or Clock(score)
+    levels = loudness(score)
+    marks = [t for t, _ in levels]
+    sudden = {m.t: m.text for m in score.marks if m.kind == "dynam" and m.text in ("sfz", "fp")}
+    pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    events = sorted(score.events, key=lambda e: e.t)
+    times = [e.t for e in events]
+    out = []
+    for n, (at, a, b, rate) in enumerate(clock.pieces):
+        for e in events[bisect_left(times, a):bisect_left(times, b)]:
+            begin = at + (e.t - a) / rate
+            seconds = clock.after(n, begin, e.d) - begin
+            loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - (.06 if e.staff else 0) + (
+                .03 if e.t == score.starts()[score.bar_at(e.t)] else 0)
+            if sudden.get(e.t):
+                loud = max(loud, .8)
+            made = _sounds(score, e, events, loud, begin, seconds)
+            held = next((s for s in pedals if s.t <= e.t < s.end), None)
+            if held and held.end > e.end:                  # под педалью звук живёт до её снятия
+                until = clock.after(n, begin, held.end - e.t)
+                made = [(x, max(d, until - x) if x + d > begin + seconds * .4 else d, m, v) for x, d, m, v in made]
+            out += made
     return sorted(out)
 
 

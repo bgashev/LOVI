@@ -75,7 +75,8 @@ def _flatten(source, rests=False):
         for i, child in reversed(list(enumerate(el))):
             tag = child.tag.replace(NS, "")
             name = child.get("class", "")
-            if tag in ("style", "desc", "title") or "Milestone" in name or "placeholder" in name or name.startswith("label"):
+            if tag in ("style", "desc", "title") or "Milestone" in name and not any(
+                    "voltaBracket" in g.get("class", "") for g in child.iter(NS + "g")) or "placeholder" in name or name.startswith("label"):
                 el.remove(child)
                 continue
             if tag == "text":
@@ -123,8 +124,47 @@ def _flatten(source, rests=False):
                 k = float(size.split("(")[1].split(",")[0])
                 heads[child.get("id")] = (x, y - 128 * k, 300 * k, 256 * k)
 
+    def signs(el):
+        """Оттенки, вилочки, надписи: где лежат, чтобы их можно было выбрать."""
+        for child in el.iter(NS + "g"):
+            name = child.get("id", "")
+            if not name.startswith("m-") or name in heads:
+                continue
+            xs, ys = [], []
+            for node in child.iter():
+                tag = node.tag.replace(NS, "")
+                if tag == "use":
+                    move, _, _ = node.get("transform", "").partition(")")
+                    x, y = (float(v) for v in move.split("(")[1].split(","))
+                    xs += [x, x + 260]
+                    ys += [y - 200, y + 60]
+                elif tag == "text":
+                    line = " ".join("".join(node.itertext()).split())
+                    size = max([float(str(n.get("font-size", "0")).rstrip("px") or 0) for n in node.iter()] + [300])
+                    x, y = float(node.get("x", 0)), float(node.get("y", 0))
+                    wide = len(line) * size * .66
+                    x -= wide / 2 if node.get("text-anchor") == "middle" else 0
+                    xs += [x, x + wide]
+                    ys += [y - size * .8, y + size * .25]
+                elif tag in ("path", "polyline", "polygon", "rect"):
+                    if tag == "rect":
+                        x, y = float(node.get("x", 0)), float(node.get("y", 0))
+                        xs += [x, x + float(node.get("width", 0))]
+                        ys += [y, y + float(node.get("height", 0))]
+                        continue
+                    raw = node.get("d") or node.get("points") or ""
+                    for c in "MLCQZHV,":
+                        raw = raw.replace(c, " ")
+                    values = [float(v) for v in raw.split()]
+                    xs += values[0::2]
+                    ys += values[1::2]
+            if xs and max(xs) > min(xs):
+                heads[name] = (min(xs), min(ys), max(xs) - min(xs), max(max(ys) - min(ys), 120))
+
     boxes(inner)
     notes(inner)
+    if rests:
+        signs(inner)
     walk(inner, "")
     width, height = (float(v) for v in root.get("viewBox").split()[2:])
     scale = width / float(inner.get("viewBox").split()[2])

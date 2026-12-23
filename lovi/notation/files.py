@@ -1,0 +1,623 @@
+"""Ноты наружу и внутрь: PDF, MusicXML (в том числе сжатый .mxl), MIDI и звук рояля."""
+import struct
+import xml.etree.ElementTree as ET
+import zipfile
+
+import numpy as np
+
+from .. import toolwork
+from . import derive, edit, paper
+from .model import ARTS, DYNAMS, JUMPS, Q, WHOLE, Event, Mark, Pitch, Score, Span, Tuplet, key_alter
+from .sound import RATE, Clock, notes
+
+TYPES = {WHOLE: "whole", WHOLE // 2: "half", Q: "quarter", Q // 2: "eighth", Q // 4: "16th", Q // 8: "32nd", Q // 16: "64th"}
+ARTIC = {"stacc": "staccato", "ten": "tenuto", "acc": "accent", "marc": "strong-accent"}
+ORNAMENT = {"trill": "trill-mark", "mord": "mordent", "prall": "inverted-mordent", "turn": "turn"}
+
+
+# --- PDF ----------------------------------------------------------------------------------
+def pdf(score, target, press=None):
+    from PySide6.QtCore import QMarginsF, QPointF
+    from PySide6.QtGui import QColor, QPageSize, QPainter, QPdfWriter
+    from ..analysis.score import engrave
+    layout = paper.Layout(press or paper.Press(), score)
+    writer = QPdfWriter(target)
+    writer.setResolution(600)
+    writer.setPageSize(QPageSize(QPageSize.A4))
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+    writer.setTitle(score.title)
+    writer.setCreator("LOVI Studio")
+    p = QPainter()
+    if not p.begin(writer):
+        raise OSError("файл занят или папка недоступна")
+    try:
+        k = writer.width() / paper.WIDTH
+        for number in range(layout.pages):
+            if number:
+                writer.newPage()
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            p.scale(k, k)
+            if number == 0:
+                paper.paint_title(p, score, "#000000")
+            for placed in layout.rows:
+                if placed.page == number:
+                    p.save()
+                    p.translate(QPointF(placed.x, placed.y))
+                    paper.brace(p, placed.row, "#000000")
+                    paper.paint_row(p, placed.row, "#000000")
+                    p.restore()
+            if layout.pages > 1:
+                p.setPen(QColor("#666666"))
+                engrave._write(p, paper.WIDTH / 2, paper.HEIGHT - 60, f"{number + 1} / {layout.pages}", 28, "middle")
+            p.restore()
+    finally:
+        p.end()
+
+
+# --- MIDI ---------------------------------------------------------------------------------
+def _length(n):
+    out = [n & 127]
+    while n > 127:
+        n >>= 7
+        out.append(n & 127 | 128)
+    return bytes(reversed(out))
+
+
+def midi(score):
+    """Со всеми темпами и повторами, ровно как звучит. 480 тиков в четверти, руки по дорожкам."""
+    clock, ppq = Clock(score), 480
+    beat = 500000 / 1e6                                   # опорный темп 120: секунды переводим точно
+    at = lambda second: int(round(second / beat * ppq))
+    title = score.title.encode("utf-8")[:100]
+    tracks = [[(0, 0, b"\xff\x03" + _length(len(title)) + title), (0, 0, b"\xff\x51\x03" + struct.pack(">I", 500000)[1:])]]
+    for staff in (0, 1):
+        part = Score.parse(score.dump())
+        part.events = [e for e in part.events if e.staff == staff]
+        track = [(0, 0, bytes((0xC0 | staff, 0)))]
+        for begin, seconds, key, loud in notes(part, clock):
+            track.append((at(begin), 2, bytes((0x90 | staff, key, max(1, min(127, int(loud * 127)))))))
+            track.append((max(at(begin) + 1, at(begin + seconds)), 1, bytes((0x80 | staff, key, 0))))
+        tracks.append(track)
+    out = b"MThd" + struct.pack(">IHHH", 6, 1, len(tracks), ppq)
+    for track in tracks:
+        body, last = bytearray(), 0
+        for when, _, data in sorted(track, key=lambda e: e[:2]):
+            body += _length(when - last) + data
+            last = when
+        body += b"\x00\xff\x2f\x00"
+        out += b"MTrk" + struct.pack(">I", len(body)) + bytes(body)
+    return out
+
+
+# --- звук ---------------------------------------------------------------------------------
+def audio(score, progress=lambda *_: None, cancelled=lambda: False):
+    from ..analysis.score import piano
+    line, bank = notes(score), piano.available()
+    if not line or not bank:
+        raise toolwork.Failed("играть нечего" if bank else "звуки рояля не найдены")
+    out = np.zeros((2, int((max(n[0] + n[1] for n in line) + 2.5) * RATE)), np.float32)
+    made = {}
+    for n, (begin, seconds, key, loud) in enumerate(line):
+        if n % 40 == 0:
+            if cancelled():
+                raise toolwork.Cancelled()
+            progress(n / len(line) * .95)
+        name = key, round(seconds, 2), round(loud, 2)
+        if name not in made:
+            made[name] = piano.tone(key, seconds, loud, bank)
+        a = int(begin * RATE)
+        stop = min(out.shape[1], a + made[name].shape[1])
+        out[:, a:stop] += made[name][:, :stop - a]
+    out = piano.room(out)
+    peak = float(np.abs(out).max())
+    return out * (.89 / peak) if peak else out
+
+
+# --- MusicXML наружу ----------------------------------------------------------------------
+def _sub(parent, tag, text=None, /, **attributes):
+    node = ET.SubElement(parent, tag, {k.rstrip("_").replace("_", "-"): str(v) for k, v in attributes.items()})
+    if text is not None:
+        node.text = str(text)
+    return node
+
+
+def _pitch(node, p):
+    box = _sub(node, "pitch")
+    _sub(box, "step", p.step)
+    if p.alter:
+        _sub(box, "alter", p.alter)
+    _sub(box, "octave", p.octave)
+
+
+def musicxml(score):
+    root = ET.Element("score-partwise", version="4.0")
+    _sub(_sub(root, "work"), "work-title", score.title)
+    who = _sub(root, "identification")
+    if score.author:
+        _sub(who, "creator", score.author, type="composer")
+    _sub(_sub(who, "encoding"), "software", "LOVI Studio")
+    one = _sub(_sub(root, "part-list"), "score-part", id="P1")
+    _sub(one, "part-name", "Фортепиано")
+    part = _sub(root, "part", id="P1")
+    starts = score.starts()
+    lasts = {e.id: e.end for e in score.events}
+    slurs = {}
+    for n, (a, b) in enumerate(score.slurs):
+        slurs.setdefault(a, []).append(("start", n % 6 + 1))
+        slurs.setdefault(b, []).append(("stop", n % 6 + 1))
+    for one in derive.bars(score, 0, score.bars):
+        bar = one.index
+        node = _sub(part, "measure", number=bar + 1)
+        signs = {k for b, k in score.repeats if b == bar}
+        volta = [v for v in score.voltas if v[0] <= bar <= v[1]]
+        if "start" in signs or any(v[0] == bar for v in volta):
+            left = _sub(node, "barline", location="left")
+            if any(v[0] == bar for v in volta):
+                _sub(left, "ending", number=volta[0][2], type="start")
+            if "start" in signs:
+                _sub(left, "repeat", direction="forward")
+        fresh = bar == 0
+        key, meter = score.key(bar), score.meter(bar)
+        clefs = [s for s in (0, 1) if fresh or score.clef(bar, s) != score.clef(bar - 1, s)]
+        if fresh or key != score.key(bar - 1) or meter != score.meter(bar - 1) or clefs:
+            box = _sub(node, "attributes")
+            if fresh:
+                _sub(box, "divisions", Q)
+            if fresh or key != score.key(bar - 1):
+                own = _sub(box, "key")
+                _sub(own, "fifths", key[0])
+                _sub(own, "mode", "minor" if key[1] else "major")
+            if fresh or meter != score.meter(bar - 1):
+                own = _sub(box, "time")
+                _sub(own, "beats", meter[0])
+                _sub(own, "beat-type", meter[1])
+            if fresh:
+                _sub(box, "staves", 2)
+            for s in clefs:
+                own = _sub(box, "clef", number=s + 1)
+                shape = score.clef(bar, s)
+                _sub(own, "sign", shape)
+                _sub(own, "line", 2 if shape == "G" else 4)
+        _directions(node, score, bar, starts, signs)
+        size, wrote = score.size(bar), False
+        for staff in (0, 1):
+            for voice in (0, 1):
+                items = one.voices[staff, voice]
+                if not items:
+                    continue
+                if wrote:
+                    _sub(_sub(node, "backup"), "duration", size)
+                wrote = True
+                for n, item in enumerate(items):
+                    _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts)
+        if signs - {"start"} or any(v[1] == bar for v in volta):
+            right = _sub(node, "barline", location="right")
+            _sub(right, "bar-style", "light-heavy")
+            if any(v[1] == bar for v in volta):
+                _sub(right, "ending", number=volta[0][2], type="stop")
+            if "end" in signs:
+                _sub(right, "repeat", direction="backward")
+    ET.indent(root)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
+            '"http://www.musicxml.org/dtds/partwise.dtd">\n') + ET.tostring(root, encoding="unicode")
+
+
+def _direction(node, offset, staff, place):
+    box = _sub(node, "direction", placement=place)
+    kind = _sub(box, "direction-type")
+    if offset:
+        _sub(box, "offset", offset)
+    _sub(box, "staff", staff + 1)
+    return box, kind
+
+
+def _directions(node, score, bar, starts, signs):
+    from ..analysis.score import harmony, musicxml as old
+    a, b = starts[bar], starts[bar + 1]
+    if bar == 0:
+        box, kind = _direction(node, 0, 0, "above")
+        own = _sub(kind, "metronome")
+        _sub(own, "beat-unit", "quarter")
+        _sub(own, "per-minute", score.bpm)
+        _sub(box, "sound", tempo=score.bpm)
+    for m in score.marks:
+        if not a <= m.t < b:
+            continue
+        if m.kind == "chord":
+            chord = harmony.read(m.text)
+            if chord:
+                fifths, minor = score.key(bar)
+                own = _sub(node, "harmony")
+                step, alter = old.spelling.root(chord.root, fifths, minor)
+                root = _sub(own, "root")
+                _sub(root, "root-step", step)
+                if alter:
+                    _sub(root, "root-alter", alter)
+                _sub(own, "kind", {"": "major", "m": "minor", "7": "dominant", "m7": "minor-seventh", "maj7": "major-seventh",
+                                   "dim": "diminished", "dim7": "diminished-seventh", "m7b5": "half-diminished",
+                                   "aug": "augmented", "sus4": "suspended-fourth", "sus2": "suspended-second",
+                                   "6": "major-sixth", "m6": "minor-sixth", "9": "dominant-ninth"}.get(chord.quality, "major"),
+                     text=chord.quality)
+                if chord.bass is not None:
+                    step, alter = chord.bass_spelled(fifths, minor)
+                    low = _sub(own, "bass")
+                    _sub(low, "bass-step", step)
+                    if alter:
+                        _sub(low, "bass-alter", alter)
+                if m.t > a:
+                    _sub(own, "offset", m.t - a)
+            continue
+        box, kind = _direction(node, m.t - a, m.staff, "below" if m.kind == "dynam" else "above")
+        if m.kind == "section":
+            _sub(kind, "rehearsal", m.text)
+        elif m.kind == "tempo":
+            own = _sub(kind, "metronome")
+            _sub(own, "beat-unit", "quarter")
+            _sub(own, "per-minute", m.text)
+            _sub(box, "sound", tempo=m.text)
+        elif m.kind == "dynam" and m.text in DYNAMS:
+            _sub(_sub(kind, "dynamics"), m.text)
+        else:
+            _sub(kind, "words", m.text, font_style="italic")
+    for number, s in enumerate(score.spans):
+        for t, edge in ((s.t, "start"), (s.end, "stop")):
+            if not (a <= t < b if edge == "start" else a < t <= b):
+                continue
+            box, kind = _direction(node, t - a, s.staff, "above" if s.kind == "up8" else "below")
+            if s.kind in ("cresc", "dim"):
+                _sub(kind, "wedge", type={"cresc": "crescendo", "dim": "diminuendo"}[s.kind] if edge == "start" else "stop",
+                     number=number % 6 + 1)
+            elif s.kind == "pedal":
+                _sub(kind, "pedal", type=edge, line="yes")
+            else:
+                _sub(kind, "octave-shift", type="stop" if edge == "stop" else "down" if s.kind == "up8" else "up", size=8)
+    for k in signs & set(JUMPS):
+        box, kind = _direction(node, 0 if k == "segno" else b - a - 1, 0, "above")
+        if k == "segno":
+            _sub(kind, "segno")
+            _sub(box, "sound", segno="segno")
+        else:
+            _sub(kind, "words", JUMPS[k])
+            _sub(box, "sound", **({"fine": "yes"} if k == "fine" else {"dacapo": "yes"} if k.startswith("dc") else {"dalsegno": "segno"}))
+
+
+def _note(node, score, bar, starts, items, n, item, staff, voice, slurs, lasts):
+    x = item.tuplet
+    length = item.d * x.den // x.num if x else item.d
+    event = item.event
+    if item.whole:
+        length = score.size(bar)
+    if event and item.part == 0:
+        for p in event.grace:
+            own = _sub(node, "note")
+            _sub(own, "grace", slash="yes")
+            _pitch(own, p)
+            _sub(own, "voice", staff * 4 + voice + 1)
+            _sub(own, "type", "eighth")
+            _sub(own, "staff", staff + 1)
+    for k, p in enumerate(event.pitches if event else (None,)):
+        own = _sub(node, "note")
+        if p is None:
+            _sub(own, "rest", **({"measure": "yes"} if item.whole else {}))
+        else:
+            if k:
+                _sub(own, "chord")
+            _pitch(own, p)
+        _sub(own, "duration", length)
+        begun = event is not None and (item.part > 0)
+        if begun:
+            _sub(own, "tie", type="stop")
+        if event and item.tied:
+            _sub(own, "tie", type="start")
+        _sub(own, "voice", staff * 4 + voice + 1)
+        if not item.whole:
+            _sub(own, "type", TYPES[item.base])
+            for _ in range(item.dots):
+                _sub(own, "dot")
+        if x:
+            box = _sub(own, "time-modification")
+            _sub(box, "actual-notes", x.num)
+            _sub(box, "normal-notes", x.den)
+        _sub(own, "staff", staff + 1)
+        if item.beam and k == 0:
+            before = n and items[n - 1].beam == item.beam
+            after = n + 1 < len(items) and items[n + 1].beam == item.beam
+            _sub(own, "beam", "continue" if before and after else "end" if before else "begin", number=1)
+        marks = ET.Element("notations")
+        if begun:
+            _sub(marks, "tied", type="stop")
+        if event and item.tied:
+            _sub(marks, "tied", type="start")
+        if k == 0:
+            if x and (n == 0 or items[n - 1].tuplet is not x):
+                _sub(marks, "tuplet", type="start")
+            if x and (n + 1 == len(items) or items[n + 1].tuplet is not x):
+                _sub(marks, "tuplet", type="stop")
+            if event and item.part == 0:
+                for kind, number in slurs.get(event.id, ()):
+                    _sub(marks, "slur", type=kind, number=number)
+        if event and item.part == 0:
+            if k == 0:
+                arts = [a for a in event.arts if a in ARTIC]
+                if arts:
+                    box = _sub(marks, "articulations")
+                    for a in arts:
+                        _sub(box, ARTIC[a])
+                arts = [a for a in event.arts if a in ORNAMENT]
+                if arts:
+                    box = _sub(marks, "ornaments")
+                    for a in arts:
+                        _sub(box, ORNAMENT[a])
+                if "ferm" in event.arts:
+                    _sub(marks, "fermata")
+            if "arp" in event.arts:
+                _sub(marks, "arpeggiate")
+            if p.finger:
+                _sub(_sub(marks, "technical"), "fingering", p.finger)
+        if len(marks):
+            own.append(marks)
+
+
+# --- MusicXML внутрь ----------------------------------------------------------------------
+def _read(path):
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as box:
+            names = [n for n in box.namelist() if n.lower().endswith((".xml", ".musicxml")) and not n.startswith("META-INF")]
+            if not names or box.getinfo(names[0]).file_size > 60_000_000:
+                raise ValueError("внутри нет нот")
+            return box.read(names[0])
+    with open(path, "rb") as source:
+        return source.read()
+
+
+def from_musicxml(path):
+    """Фортепианная партия (или первые две партии) из MusicXML."""
+    source = _read(path)
+    if b"<!ENTITY" in source:
+        raise ValueError("файл с чужими вставками")
+    try:
+        root = ET.fromstring(source)
+    except ET.ParseError:
+        raise ValueError("это не MusicXML") from None
+    if root.tag != "score-partwise":
+        raise ValueError("понимаю только MusicXML по партиям")
+    out = Score(bars=1)
+    out.title = (root.findtext("work/work-title") or root.findtext("movement-title") or "").strip() or "Без названия"
+    out.author = (root.findtext("identification/creator") or "").strip()
+    parts = root.findall("part")
+    if not parts:
+        raise ValueError("в файле нет партий")
+    double = any(p.findtext("measure/attributes/staves") == "2" for p in parts)
+    main = next((p for p in parts if p.findtext("measure/attributes/staves") == "2"), parts[0])
+    chosen = [(main, None)] if double else [(p, n) for n, p in enumerate(parts[:2])]
+    out.keys, out.meters, tempo = [], [], None
+    for part, only in chosen:
+        tempo = _part(out, part, only, first=part is chosen[0][0]) or tempo
+    out.keys = out.keys or [(0, 0, False)]
+    out.meters = out.meters or [(0, 4, 4)]
+    if out.keys[0][0]:
+        out.keys.insert(0, (0, 0, False))
+    if tempo:
+        out.bpm = max(20, min(300, int(round(tempo))))
+    edit.tidy(out)
+    return out
+
+
+def _part(out, part, only, first):
+    divisions, start, tempo = 1, 0, None
+    waiting, slurs, open_spans, tuplets, clefs = {}, {}, {}, {}, {0: "G", 1: "F"}
+    measures = part.findall("measure")
+    if first:
+        out.bars = len(measures)
+    voices = {}
+    for bar, measure in enumerate(measures):
+        at, last, longest = start, start, start
+        for node in measure:
+            if node.tag == "attributes":
+                divisions = float(node.findtext("divisions") or divisions)
+                if first and node.find("key/fifths") is not None:
+                    key = (max(-6, min(6, int(node.findtext("key/fifths")))), node.findtext("key/mode") == "minor")
+                    if not out.keys or out.keys[-1][1:] != key:
+                        out.keys.append((bar, *key))
+                if first and node.find("time/beats") is not None:
+                    beats = sum(int(x) for x in node.findtext("time/beats").split("+"))
+                    meter = (beats, int(node.findtext("time/beat-type")))
+                    if not out.meters or out.meters[-1][1:] != meter:
+                        out.meters.append((bar, *meter))
+                for clef in node.findall("clef"):
+                    staff = only if only is not None else int(clef.get("number", 1)) - 1
+                    sign = clef.findtext("sign")
+                    if sign in ("G", "F") and staff in (0, 1) and out_clef(out, bar, staff) != sign:
+                        out.clefs.append((bar, staff, sign))
+            elif node.tag == "backup":
+                at -= _ticks(node, divisions)
+            elif node.tag == "forward":
+                at += _ticks(node, divisions)
+            elif node.tag == "barline":
+                repeat, ending = node.find("repeat"), node.find("ending")
+                if first and repeat is not None:
+                    out.repeats.append((bar, "start" if repeat.get("direction") == "forward" else "end"))
+                if first and ending is not None:
+                    number = int((ending.get("number") or "1").split(",")[0].strip() or 1)
+                    if ending.get("type") == "start":
+                        waiting["volta"] = (bar, number)
+                    elif "volta" in waiting:
+                        a, number = waiting.pop("volta")
+                        out.voltas.append((a, bar, number))
+            elif node.tag == "harmony" and node.find("root/root-step") is not None:
+                out.marks.append(Mark(at + _offset(node, divisions), "chord", _chord(node)))
+            elif node.tag == "direction":
+                tempo = _heard(out, node, at + _offset(node, divisions), bar, only, open_spans, first) or tempo
+            elif node.tag == "note":
+                staff = only if only is not None else int(node.findtext("staff") or 1) - 1
+                if node.find("grace") is not None:
+                    if node.find("pitch") is not None:
+                        waiting.setdefault("grace", []).append(_height(node))
+                    continue
+                d = _ticks(node, divisions)
+                chord = node.find("chord") is not None
+                if not chord:
+                    last, at = at, at + d
+                    longest = max(longest, at)
+                if staff not in (0, 1) or d <= 0 or node.find("cue") is not None:
+                    continue
+                name = (staff, node.findtext("voice") or "1")
+                order = voices.setdefault(staff, [])
+                if name not in order:
+                    order.append(name)
+                voice = min(1, order.index(name))
+                if node.find("pitch") is not None:
+                    _put(out, node, last, d, staff, voice, chord, waiting, slurs)
+                if not chord:
+                    _group(out, node, last, d, staff, voice, tuplets)
+        full = score_size(out, 0)
+        if bar == 0 and 0 < longest - start < full and len(measures) > 1:      # затакт: сдвигаем к концу первого такта
+            by, mine = full - (longest - start), lambda staff: only is None or staff == only
+            out.events = [edit.moved(e, t=e.t + by) if mine(e.staff) else e for e in out.events]
+            out.tuplets = [edit.moved(x, t=x.t + by) if mine(x.staff) else x for x in out.tuplets]
+            if first:
+                out.marks = [edit.moved(m, t=m.t + by) for m in out.marks]
+        start += score_size(out, bar)
+    return tempo
+
+
+def score_size(out, bar):
+    n, d = next(((n, d) for b, n, d in reversed(out.meters) if b <= bar), (4, 4))
+    return n * WHOLE // d
+
+
+def out_clef(out, bar, staff):
+    return next((c for b, s, c in reversed(sorted(out.clefs)) if s == staff and b <= bar), "F" if staff else "G")
+
+
+def _ticks(node, divisions):
+    return int(round(float(node.findtext("duration") or 0) / divisions * Q))
+
+
+def _offset(node, divisions):
+    return max(0, int(round(float(node.findtext("offset") or 0) / divisions * Q)))
+
+
+def _height(node):
+    step = node.findtext("pitch/step")
+    alter = int(float(node.findtext("pitch/alter") or 0))
+    octave = int(node.findtext("pitch/octave"))
+    finger = node.findtext("notations/technical/fingering") or ""
+    midi = (octave + 1) * 12 + {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[step] + alter
+    return Pitch(midi, step, max(-2, min(2, alter)), int(finger) if finger.isdigit() and int(finger) < 6 else 0)
+
+
+def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
+    pitch = _height(node)
+    ties = {x.get("type") for x in node.findall("tie")}
+    lane = (staff, voice)
+    if chord:
+        there = next((e for e in reversed(out.events) if e.staff == staff and e.voice == voice and
+                      (e.t == t or e.id in waiting.get("tied", {}).get(lane, ()) and e.end == t + d)), None)
+        if there:
+            if all(p.midi != pitch.midi for p in there.pitches) and there.t == t:
+                edit.swap(out, there, edit.moved(there, pitches=tuple(sorted((*there.pitches, pitch), key=lambda p: p.midi))))
+            return
+    if "stop" in ties:
+        there = next((e for e in reversed(out.events) if e.staff == staff and e.voice == voice and e.end == t
+                      and any(p.midi == pitch.midi for p in e.pitches)), None)
+        if there:
+            edit.swap(out, there, edit.moved(there, d=there.d + d))
+            waiting.setdefault("tied", {}).setdefault(lane, set()).add(there.id)
+            return
+    if any(e.staff == staff and e.voice == voice and e.t < t + d and e.end > t for e in out.events[-40:]):
+        return                                                # третий голос: места ему нет
+    arts = []
+    marks = node.find("notations")
+    if marks is not None:
+        known = {v: k for k, v in {**ARTIC, **ORNAMENT}.items()}
+        arts = [known[x.tag] for box in ("articulations", "ornaments") for x in marks.findall(box + "/*") if x.tag in known]
+        arts += ["ferm"] * (marks.find("fermata") is not None) + ["arp"] * (marks.find("arpeggiate") is not None)
+    event = Event(out.fresh(), t, d, staff, voice, (pitch,), 0.0, tuple(dict.fromkeys(arts)), tuple(waiting.pop("grace", ())))
+    out.events.append(event)
+    for s in marks.findall("slur") if marks is not None else ():
+        name = (staff, s.get("number", "1"))
+        if s.get("type") == "start":
+            slurs[name] = event.id
+        elif s.get("type") == "stop" and name in slurs:
+            first = slurs.pop(name)
+            if first != event.id:
+                out.slurs.append((first, event.id))
+
+
+def _group(out, node, t, d, staff, voice, tuplets):
+    """Многоль: где началась и где кончилась. Пометки начала и конца бывают не у всех программ."""
+    lane, marks = (staff, voice), node.find("notations")
+    change = node.find("time-modification")
+    if change is not None:
+        num, den = int(change.findtext("actual-notes")), int(change.findtext("normal-notes"))
+        group = tuplets.setdefault(lane, [t, 0, num, den])
+        if group[2:] != [num, den]:
+            tuplets.pop(lane)
+            return
+        kind = {x.get("type") for x in marks.findall("tuplet")} if marks is not None else set()
+        if "start" in kind:
+            group[0] = t
+        span = t + d - group[0]
+        base = span * num // den
+        simple = any(base == den * (WHOLE >> k) * num // den or span == den * (WHOLE >> k) for k in range(7))
+        if "stop" in kind or not kind and simple and span >= den * d * num // den * den // num:
+            if "stop" in kind or simple:
+                out.tuplets.append(Tuplet(group[0], span, staff, voice, num, den))
+                tuplets.pop(lane)
+    else:
+        tuplets.pop(lane, None)
+
+
+def _chord(node):
+    step, alter = node.findtext("root/root-step"), int(float(node.findtext("root/root-alter") or 0))
+    kind = node.find("kind")
+    names = {"major": "", "minor": "m", "dominant": "7", "minor-seventh": "m7", "major-seventh": "maj7", "diminished": "dim",
+             "diminished-seventh": "dim7", "half-diminished": "m7b5", "augmented": "aug", "suspended-fourth": "sus4",
+             "suspended-second": "sus2", "major-sixth": "6", "minor-sixth": "m6", "dominant-ninth": "9"}
+    out = step + "#" * max(0, alter) + "b" * max(0, -alter) + names.get((kind.text or "").strip() if kind is not None else "", "")
+    if node.find("bass/bass-step") is not None:
+        alter = int(float(node.findtext("bass/bass-alter") or 0))
+        out += "/" + node.findtext("bass/bass-step") + "#" * max(0, alter) + "b" * max(0, -alter)
+    return out
+
+
+def _heard(out, node, t, bar, only, open_spans, first):
+    staff = only if only is not None else int(node.findtext("staff") or 1) - 1
+    tempo = node.find("sound").get("tempo") if node.find("sound") is not None else None
+    for box in node.findall("direction-type"):
+        for x in box:
+            if x.tag == "dynamics" and len(x) and x[0].tag in DYNAMS:
+                out.marks.append(Mark(t, "dynam", x[0].tag))
+            elif x.tag == "rehearsal" and x.text:
+                out.marks.append(Mark(t, "section", x.text.strip()))
+            elif x.tag == "words" and (x.text or "").strip():
+                line = x.text.strip()
+                jump = next((k for k, v in JUMPS.items() if v.lower() == line.lower()), None)
+                if jump and first:
+                    out.repeats.append((bar, jump))
+                elif not jump:
+                    soft = line.lower().startswith(("cresc", "dim", "decresc"))
+                    out.marks.append(Mark(t, "dynam" if soft else "words", line))
+            elif x.tag == "segno" and first:
+                out.repeats.append((bar, "segno"))
+            elif x.tag == "metronome":
+                value = (x.findtext("per-minute") or "").strip()
+                tempo = tempo or (value if value.replace(".", "").isdigit() else None)
+            elif x.tag in ("wedge", "pedal", "octave-shift"):
+                kind, name = x.get("type"), (x.tag, staff, x.get("number", "1"))
+                if name in open_spans and kind in ("stop", "change", "crescendo", "diminuendo", "up", "down"):
+                    a, own = open_spans.pop(name)
+                    if t > a:
+                        out.spans.append(Span(a, t, own, 1 if own == "pedal" else 0 if own in ("cresc", "dim") else staff))
+                own = {"crescendo": "cresc", "diminuendo": "dim", "start": "pedal", "change": "pedal", "down": "up8", "up": "down8"}.get(kind)
+                if own and not (x.tag == "octave-shift" and x.get("size", "8") != "8"):
+                    open_spans[name] = (t, own)
+    if tempo:
+        value = float(tempo)
+        if t == 0 and first:
+            return value
+        if first:
+            out.marks.append(Mark(t, "tempo", str(int(round(value)))))
+    return None

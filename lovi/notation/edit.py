@@ -1,6 +1,6 @@
 """Правки партитуры. Каждая функция меняет Score на месте и оставляет его верным:
 голоса не накладываются сами на себя, за концом пьесы появляются новые такты."""
-from .model import LEFT, Q, RIGHT, WHOLE, Mark, Pitch, Tuplet, Event, at_place, moved, spell
+from .model import LEFT, Q, RIGHT, WHOLE, Mark, Pitch, Span, Tuplet, Event, at_place, moved, spell
 from ..analysis.score import spelling
 
 LOW, HIGH = 21, 108          # клавиатура рояля
@@ -17,7 +17,11 @@ def tidy(score):
     score.slurs = [s for s in score.slurs if s[0] in known and s[1] in known]
     end = score.end
     score.marks = [m for m in score.marks if m.t < end]
-    score.pedals = [t for t in score.pedals if t < end]
+    score.spans = [s if s.end <= end else moved(s, end=end) for s in score.spans if s.t < min(s.end, end)]
+    last = score.bars
+    score.repeats = [r for r in score.repeats if r[0] < last]
+    score.voltas = [(a, min(b, last - 1), n) for a, b, n in score.voltas if a < last]
+    score.clefs = [c for c in score.clefs if c[0] < last]
 
 
 def grow(score, t):
@@ -257,7 +261,7 @@ def _slide(score, t, by):
     score.events = [go(e) for e in score.events]
     score.tuplets = [go(x) for x in score.tuplets]
     score.marks = [go(m) for m in score.marks]
-    score.pedals = [p + by if p >= t else p for p in score.pedals]
+    score.spans = [moved(s, t=s.t + by if s.t >= t else s.t, end=s.end + by if s.end > t else s.end) for s in score.spans]
 
 
 def insert_bars(score, bar, count=1):
@@ -267,6 +271,9 @@ def insert_bars(score, bar, count=1):
     _slide(score, t, size * count)
     score.keys = [(b + count if b >= bar and b else b, *rest) for b, *rest in score.keys]
     score.meters = [(b + count if b >= bar and b else b, *rest) for b, *rest in score.meters]
+    score.repeats = [(b + count if b >= bar else b, kind) for b, kind in score.repeats]
+    score.voltas = [(a + count if a >= bar else a, b + count if b >= bar else b, n) for a, b, n in score.voltas]
+    score.clefs = [(b + count if b >= bar else b, s, c) for b, s, c in score.clefs]
     score.bars += count
 
 
@@ -276,7 +283,8 @@ def delete_bars(score, first, last):
     a, b = starts[first], starts[last + 1]
     count = last - first + 1
     if count >= score.bars:
-        score.events, score.tuplets, score.marks, score.pedals, score.slurs = [], [], [], [], []
+        score.events, score.tuplets, score.marks, score.spans, score.slurs = [], [], [], [], []
+        score.repeats, score.voltas, score.clefs = [], [], []
         score.bars = 1
         return
     key, meter = score.key(min(last + 1, score.bars - 1)), score.meter(min(last + 1, score.bars - 1))
@@ -285,7 +293,14 @@ def delete_bars(score, first, last):
             clear(score, staff, voice, a, b)
     score.tuplets = [x for x in score.tuplets if not a <= x.t < b]
     score.marks = [m for m in score.marks if not a <= m.t < b]
-    score.pedals = [p for p in score.pedals if not a <= p < b]
+    score.spans = [s for s in (moved(s, t=b if a <= s.t < b else s.t, end=a if a < s.end <= b else s.end) for s in score.spans)
+                   if s.t < s.end]
+    gone = lambda x: first <= x <= last
+    back = lambda x: x - count if x > last else x
+    score.repeats = [(back(x), kind) for x, kind in score.repeats if not gone(x)]
+    score.clefs = [(back(x), s, c) for x, s, c in score.clefs if not gone(x)]
+    score.voltas = [(back(x) if not gone(x) else first, back(y) if not gone(y) else first - 1, n)
+                    for x, y, n in score.voltas if not (gone(x) and gone(y))]
     _slide(score, b, a - b)
     for name, own in (("keys", key), ("meters", meter)):
         kept = [x for x in getattr(score, name) if x[0] < first] + [(first, *own)] + \
@@ -315,6 +330,7 @@ def set_meter(score, bar, n, d):
     score.bars = max(bar + 1, 1)
     grow(score, end)
     mend(score)
+    tidy(score)
 
 
 # --- буфер ---
@@ -354,3 +370,118 @@ def paste(score, piece, t, staff=None):
 def grid(d):
     """Шаг, по которому садится нота длиной d."""
     return min(Q, d if d in (WHOLE >> k for k in range(7)) else d // 3)
+
+
+# --- знаки -------------------------------------------------------------------------------
+def art(score, ids, name):
+    """Штрих всем выбранным; если он уже у всех — снять."""
+    events = [e for e in score.events if e.id in ids]
+    has = bool(events) and all(name in e.arts for e in events)
+    rivals = {"stacc": ("ten",), "ten": ("stacc",), "acc": ("marc",), "marc": ("acc",),
+              "trill": ("mord", "prall", "turn"), "mord": ("trill", "prall", "turn"),
+              "prall": ("trill", "mord", "turn"), "turn": ("trill", "mord", "prall")}.get(name, ())
+    if name in ("stacc", "ten"):
+        rivals = ()                                           # стаккато с тенуто — это портато, так пишут
+    for e in events:
+        if name == "arp" and len(e.pitches) < 2:
+            continue
+        left = tuple(a for a in e.arts if a != name and (has or a not in rivals))
+        swap(score, e, moved(e, arts=left if has else (*left, name)))
+
+
+def grace(score, ids):
+    """Форшлаг: сверху → снизу → убрать."""
+    for e in [e for e in score.events if e.id in ids]:
+        fifths, _ = score.key_at(e.t)
+        top = e.pitches[-1]
+        above, below = at_place(top.place + 1, None, fifths), at_place(top.place - 1, None, fifths)
+        now = (above,) if not e.grace else (below,) if e.grace[0].midi > top.midi else ()
+        swap(score, e, moved(e, grace=now))
+
+
+def finger(score, picked, number):
+    """Палец выбранным звукам; 0 — убрать."""
+    for id, some in picked.items():
+        e = score.get(id)
+        if e:
+            swap(score, e, moved(e, pitches=tuple(moved(p, finger=number) if some is None or p.midi in some else p
+                                                  for p in e.pitches)))
+
+
+def fingers(score, ids=None):
+    """Подобрать аппликатуру выбранному или всей пьесе."""
+    from ..theory import hands
+    for staff in (RIGHT, LEFT):
+        line = [e for e in score.line(staff, 0) if ids is None or e.id in ids]
+        found = hands.fingering([[p.midi for p in e.pitches] for e in line], left=staff == LEFT)
+        for e, own in zip(line, found):
+            swap(score, e, moved(e, pitches=tuple(moved(p, finger=f) for p, f in zip(e.pitches, own))))
+
+
+def mark(score, t, kind, text, staff=0):
+    """Надпись в точке: заменяет прежнюю того же вида, а такая же — снимается."""
+    old = next((m for m in score.marks if m.t == t and m.kind == kind and m.staff == staff), None)
+    if old:
+        score.marks.remove(old)
+    if text and not (old and old.text == text):
+        score.marks.append(Mark(t, kind, text, staff))
+        score.marks.sort(key=lambda m: m.t)
+
+
+def span(score, t, end, kind, staff=0):
+    """Знак от и до: такой же снимается, похожие на этом месте уступают."""
+    same = Span(t, end, kind, staff)
+    if same in score.spans:
+        score.spans.remove(same)
+        return
+    rivals = {"cresc": ("cresc", "dim"), "dim": ("cresc", "dim"), "pedal": ("pedal",)}.get(kind, ("up8", "down8"))
+    out = []
+    for s in score.spans:
+        if s.kind not in rivals or s.staff != staff or s.end <= t or s.t >= end:
+            out.append(s)
+        elif s.t < t:
+            out.append(moved(s, end=t))
+        elif s.end > end:
+            out.append(moved(s, t=end))
+    score.spans = sorted([*out, same], key=lambda s: s.t)
+
+
+def unmark(score, name):
+    """Убрать знак по имени с листа."""
+    score.marks = [m for m in score.marks if m.name != name]
+    score.spans = [s for s in score.spans if s.name != name]
+
+
+def sign(score, bar, kind):
+    """Реприза или переход в такте: поставить или снять."""
+    pair = (bar, kind)
+    if pair in score.repeats:
+        score.repeats.remove(pair)
+        return
+    if kind not in ("start", "end"):                          # переход в такте один
+        score.repeats = [r for r in score.repeats if r[0] != bar or r[1] in ("start", "end")]
+    score.repeats = sorted([*score.repeats, pair])
+
+
+def volta(score, first, last, number):
+    same = (first, last, number)
+    there = same in score.voltas
+    score.voltas = [v for v in score.voltas if v[1] < first or v[0] > last]
+    if not there:
+        score.voltas = sorted([*score.voltas, same])
+        if number == 1 and (last, "end") not in score.repeats:
+            sign(score, last, "end")                          # первая вольта без репризы не имеет смысла
+
+
+def set_clef(score, bar, staff, shape):
+    """Ключ с такта bar до следующей смены."""
+    score.clefs = [c for c in score.clefs if (c[0], c[1]) != (bar, staff)]
+    if score.clef(bar, staff) != shape:
+        score.clefs = sorted([*score.clefs, (bar, staff, shape)])
+    # смены, которые теперь ничего не меняют, лишние
+    kept, now = [], {RIGHT: "G", LEFT: "F"}
+    for b, s, c in sorted(score.clefs):
+        if now[s] != c:
+            kept.append((b, s, c))
+            now[s] = c
+    score.clefs = kept
