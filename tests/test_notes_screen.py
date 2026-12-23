@@ -228,25 +228,25 @@ class Screen(unittest.TestCase):
 
     def test_other_levels_only_show_notes(self):
         view = self.view
-        view.levels.select("2")
-        self.assertTrue(spin(lambda: 2 in view.made))
+        view.levels.select("5")
+        self.assertTrue(spin(lambda: 5 in view.made))
         spin(lambda: False, .1)
         self.click(view.timing().notes[3][4][0])
         self.assertFalse(view.card.can)
-        self.shot("level2")
+        self.shot("level5")
 
     def test_layers_animation_while_listening(self):
         """«По записи» слушает долго: на сцене «Расслоение», а когда ноты готовы, его нет."""
         import threading
         view, go = self.page.score, threading.Event()
 
-        def slow(audio, net, minus, progress, cancelled):
+        def slow(audio, net, minus, progress, cancelled, known=None):
             progress(.3, "Убираю вокал")
             go.wait(20)
             return {"voice": [], "back": [[0.0, 1.0, 60, .9]]}
 
-        view.choose(1)
-        spin(lambda: 1 in view.made)
+        view.choose(5)
+        spin(lambda: 5 in view.made)
         view.result.pop("heard", None)
         view.made.pop(4, None)
         view.how["net"] = "fast"

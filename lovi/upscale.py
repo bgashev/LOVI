@@ -22,6 +22,11 @@ def megabytes(size):
     return f"{size / 1048576:.0f} МБ"
 
 
+def volume(size):
+    """Крупное — в гигабайтах: «2801 МБ» никто в уме не переводит."""
+    return f"{size / 2 ** 30:.1f} ГБ".replace(".", ",") if size >= 1000 * 2 ** 20 else megabytes(size)
+
+
 def duration(seconds):
     if seconds < 90:
         return f"{max(1, round(seconds))} с"
@@ -98,15 +103,23 @@ class UpscalePage(ShutterPage):
         self.controls_list = [*self.cards, self.factors, self.formats, self.probe_btn]
 
     # --- настройки -------------------------------------------------------------------
-    def set_model(self, key):
-        if key == "redraw" and not redraw.agreed():     # чужая модель со своими условиями
-            from .llm.sure import Ask
+    def terms(self, then):
+        """Чужая модель со своими условиями: спросить один раз. True — спрашиваем, дальше сделает then."""
+        if self.model != "redraw" or redraw.agreed():
+            return False
+        from .llm.sure import Ask
 
-            def agreed():
-                store.save_settings({**store.load_settings(), redraw.AGREED: True})
-                self.set_model(key)
-            return Ask(self.window(), "Условия HYPIR", redraw.TERMS, yes="Согласен", no="Отмена",
-                       on_yes=agreed, danger=False, high=270)
+        def agreed():
+            settings = self.box.host.settings
+            settings[redraw.AGREED] = True
+            store.save_settings(settings)
+            then()
+        size = "" if redraw.ready() else f" Скачаю {volume(redraw.left())}, один раз."
+        Ask(self.window(), "Условия HYPIR", redraw.TERMS + size, yes="Согласен", no="Отмена",
+            on_yes=agreed, danger=False, high=294)
+        return True
+
+    def set_model(self, key):
         self.model = key
         self.remember("model", key)
         self.reset_results()
@@ -136,11 +149,13 @@ class UpscalePage(ShutterPage):
             model = upscaler.MODELS[card.key]
             rest = 0 if upscaler.ready(card.key) else upscaler.left(card.key)
             card.mark = ("✓ готова" if upscaler.ready(card.key) else
-                         megabytes(model["size"]) if rest == model["size"] else f"ещё {megabytes(rest)}")
+                         volume(model["size"]) if rest == model["size"] else f"ещё {volume(rest)}")
             card.update()
         waiting = sum(item["state"] != "done" for item in self.items)
         if not self.items:
             words = "Увеличить"
+        elif not upscaler.ready(self.model):   # сначала скачается, потом сразу увеличит
+            words = f"Скачать · {volume(upscaler.left(self.model))}"
         elif len(self.items) == 1:
             times = "раз" if self.factor > 4 else "раза"
             words = f"В {self.factor} {times}"
@@ -219,12 +234,14 @@ class UpscalePage(ShutterPage):
         item = self.item()
         wide, high = item["size"]
         rate = self.setting("rate_" + self.model, 0)
+        fresh = upscaler.ready(self.model)
         when = (f"примерно {duration(rate * passes(item['size'], self.factor, self.model))}"
-                if rate else "время подскажу после пробы")
+                if rate else "время подскажу после пробы" if fresh
+                else "скачаю один раз и сразу увеличу")
         right = self.panel.x() - 18
         base = self.strip.y() + 14
         for i, line in enumerate((f"{wide}×{high} → {wide * self.factor}×{high * self.factor}", when)):
-            text(p, QRect(right - 200, base + i * 20, 200, 18), line, 11 if i else 13,
+            text(p, QRect(right - 240, base + i * 20, 240, 18), line, 11 if i else 13,
                  T["mu"] if i else T["fg"], 500 if i else 700, align=Qt.AlignRight | Qt.AlignVCenter)
 
     # --- работа ----------------------------------------------------------------------
@@ -239,6 +256,8 @@ class UpscalePage(ShutterPage):
 
     def probe(self):
         if self.work.running or not self.item():
+            return
+        if self.terms(self.probe):
             return
         box = self.probe_box()
         path, model, factor = self.item()["path"], self.model, self.factor
@@ -255,6 +274,8 @@ class UpscalePage(ShutterPage):
 
     def run(self):
         if self.work.running or not self.items:
+            return
+        if self.terms(self.run):
             return
         todo = [i for i, item in enumerate(self.items) if item["state"] != "done"] \
             or list(range(len(self.items)))

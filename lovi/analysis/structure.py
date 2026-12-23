@@ -41,6 +41,49 @@ def settle(path, scores, shortest=SHORT_KEY):
         path[a:b] = [winner] * (b - a)
 
 
+def tonics(path, side, ways, scores, firm=.34, long=16):
+    """Минор или его параллельный мажор — по местам аккордов (harmony.tonic_lean).
+
+    path — тональности по тактам, ways — аккорды тактов, scores правится на месте, чтобы
+    уверенность пометки шла за решением. Соседние параллельные участки сперва сливаются:
+    граница между ними по нотам случайна. Остаются двумя, только если оба длинные и каждый
+    уверенно тянет в свою сторону."""
+    path = list(path)
+
+    def home(key):       # тоника минора, общая для пары
+        tonic, minor = harmony.KEYS[key]
+        return tonic if minor else (tonic + 9) % 12
+
+    def lean(a, b):
+        return harmony.tonic_lean(ways[a:b]).get(home(path[a]), 0.0)
+    runs, i = [], 0
+    while i < len(path):
+        j = i + 1
+        while j < len(path) and path[j] == path[i]:
+            j += 1
+        if runs and home(path[runs[-1][0]]) == home(path[i]):
+            a = runs[-1][0]
+            one, two = lean(a, i), lean(i, j)
+            if min(i - a, j - i) >= long and one * two < 0 and min(abs(one), abs(two)) >= .6:
+                runs.append((i, j))
+            else:
+                runs[-1] = (a, j)
+        else:
+            runs.append((i, j))
+        i = j
+    for a, b in runs:
+        value, tonic = lean(a, b), home(path[a])
+        minor, major = harmony.KEYS.index((tonic, True)), harmony.KEYS.index(((tonic + 3) % 12, False))
+        if abs(value) < firm:            # не слышно: решает набор нот, как раньше
+            key = minor if scores[a:b, minor].sum() > scores[a:b, major].sum() else major
+        else:
+            key, other = (minor, major) if value > 0 else (major, minor)
+            scores[a:b, key] = np.maximum(scores[a:b, key], scores[a:b, other] + .32 * abs(value))
+        path[a:b] = [key] * (b - a)
+    # «отклонение» в параллельную той же пары — не событие
+    return path, [(a, b, k) for a, b, k in side if home(k) != home(path[a])]
+
+
 def applied(chords, key_of):
     """Побочные доминанты: чужой мажор разрешился квинтой вниз → отклонение.
 

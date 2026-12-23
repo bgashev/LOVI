@@ -83,7 +83,8 @@ class Gate(QWidget):
             self.update()
         elif self.locked:
             self.locked = False
-            if self.isVisible():
+            # у свёрнутого окна isVisible() остаётся True, а часы стоят: раскрывать некому
+            if self.isVisible() and self.clock.isActive():
                 self.opening = time.monotonic()
                 self.unsetCursor()
             else:
@@ -103,12 +104,15 @@ class Gate(QWidget):
             self.place()
         return False
 
+    def spot(self):
+        return self.dock.geometry().adjusted(-AIR, -AIR, AIR, AIR)
+
     def place(self):
-        self.setGeometry(self.dock.geometry().adjusted(-AIR, -AIR, AIR, AIR))
+        self.setGeometry(self.spot())
         self.raise_()
 
     def showEvent(self, event):
-        if self.locked:
+        if self.locked or self.opening:   # раскрытие, прерванное уходом с экрана, доводим до конца
             self.last = time.monotonic()
             self.clock.start()
         super().showEvent(event)
@@ -128,6 +132,9 @@ class Gate(QWidget):
                 mote[1] = (mote[1] - mote[3] * gap * 1.6) % 1.0
         if self.opening and now - self.opening >= MORPH:
             return self.unlock()
+        # скрытое поле не присылает Move/Resize: при растягивании окна сверяемся сами
+        if self.geometry() != self.spot():
+            self.place()
         self.update()
 
     # --- геометрия и мышь ------------------------------------------------------------

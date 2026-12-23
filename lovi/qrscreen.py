@@ -55,7 +55,9 @@ class QrScreen(FullPage):
                                  self.nav_btn.width(), 40)
         area = QRect(SIDE, TOP + 56, self.width() - 2 * SIDE, self.height() - TOP - 76)
         self.view.setGeometry(area)
-        self.view.setZoomFactor(min(1.15, max(.75, min(area.width() / 1110, area.height() / 690))))
+        zoom = round(min(1.15, max(.75, min(area.width() / 1110, area.height() / 690))), 2)
+        if abs(zoom - self.view.zoomFactor()) > .015:   # каждый новый масштаб — полная перерисовка
+            self.view.setZoomFactor(zoom)
 
     def paintEvent(self, _):
         p = painter(self)

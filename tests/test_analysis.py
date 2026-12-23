@@ -190,5 +190,26 @@ class DoubtfulTempo(unittest.TestCase):
         self.assertEqual(result["bpm"]["st"], "doubt")
 
 
+class Tonic(unittest.TestCase):
+    """Параллельные тональности: ноты общие, тонику решают места аккордов."""
+
+    def lean(self, line, minor, repeat=6):
+        from lovi.analysis import harmony
+        names = [harmony.chord_name(i) for i in range(len(harmony.CHORDS))]
+        bars = [[(0, names.index(c))] for c in line.split() * repeat]
+        return harmony.tonic_lean(bars).get(harmony.NAMES.index(minor), 0)
+
+    def test_circle_starting_from_minor_is_minor(self):
+        for line, minor in (("Cm Ab Eb Bb", "C"), ("Bm G D A", "B"), ("Am G F E", "A"), ("Am Dm E Am", "A")):
+            self.assertGreater(self.lean(line, minor), .6, line)
+
+    def test_major_songs_stay_major(self):
+        for line, minor in (("C G Am F C G F C", "A"), ("D A Bm G", "B"), ("C Am F G", "A"), ("Dm7 G7 Cmaj7 Cmaj7", "A")):
+            self.assertLess(self.lean(line, minor), -.6, line)
+
+    def test_extra_bar_does_not_break_the_count(self):
+        self.assertGreater(self.lean("Cm Ab Eb Bb Cm Ab Eb Bb Cm Ab Eb Eb Bb Cm Ab Eb Bb Cm Ab Eb Bb", "C", 2), .6)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,8 @@
 """Ноты «по записи»: голос и сопровождение разбираются по отдельности. Без Qt."""
+import numpy as np
+
 from .. import toolwork
-from . import backing, beatnet, dsp, notenet, pianonet, songnet
+from . import backing, beatnet, dsp, harmony, notenet, pianonet, singing, songnet
 
 # чем слушать ноты: ключ → (название, пояснение)
 NETS = {"fast": ("Быстрая", "Любая музыка, голос отдельно"),
@@ -10,6 +12,49 @@ NETS = {"fast": ("Быстрая", "Любая музыка, голос отде
 
 # насколько верить нотам, когда они спорят с аккордами
 TRUST = {"fast": .6, "song": .9, "piano": 1.0}
+
+
+EAR = 2         # версия слуха: старые ноты голоса, услышанные до singing.py, переслушиваем
+
+
+def ready(result, net):
+    """Есть ли в разборе свежие ноты этой нейросети."""
+    heard = result.get(slot(net))
+    if not heard:
+        return False
+    return net != "fast" or not heard.get("voice") or heard.get("ear", 0) >= EAR or bool(heard.get("hands"))
+
+
+def guide(result):
+    """Что голосу подскажет разбор: строй и тональности. Простые числа: уходят в другой процесс."""
+    parts = []
+    for part in result.get("parts", []):
+        name = str(part["val"])
+        key = next((i for i in range(len(harmony.KEYS)) if harmony.key_name(i) == name), None)
+        if key is not None:
+            tonic = harmony.KEYS[key][0]
+            strong = {harmony.NAMES[(tonic + 7) % 12] + kind for kind in ("", "7")}
+            leads = any(str(c["val"]).partition("/")[0] in strong and part["start"] <= c["start"] < part["end"]
+                        for c in result.get("chords", []))
+            parts.append([part["start"], part["end"], key, leads])
+    a4 = result.get("a4") or {}
+    return {"a4": float(a4["val"]) if a4.get("st") in ("sure", "ok") else 440.0, "parts": parts}
+
+
+def ladder(known):
+    """tones(секунда) → 12 флагов «своя ступень». Чужим считается только
+    короткий проскок: долгая нота остаётся любой."""
+    table = []
+    for start, end, key, leads in (known or {}).get("parts", []):
+        tonic, minor = harmony.KEYS[key]
+        own = set(singing.SCALE[minor]) - (set() if leads or not minor else {11})   # вводный тон — с доминантой
+        table.append((start, end, np.array([(p - tonic) % 12 in own for p in range(12)])))
+    if not table:
+        return None
+
+    def tones(t):
+        return next((own for start, end, own in table if start <= t < end), table[-1][2])
+    return tones
 
 
 def slot(net):
@@ -54,10 +99,10 @@ def hear_song(audio, progress=lambda *_: None, cancelled=lambda: False, net=None
 
 
 def hear(audio, minus_cache, progress=lambda *_: None, cancelled=lambda: False,
-         session=None, separate=None):
+         session=None, separate=None, known=None):
     """{"voice": ноты голоса, "back": ноты остального}. audio — (2, N) при 44100 Гц.
 
-    session и separate(audio, cache) — подмены нейросетей в проверках."""
+    session и separate(audio, cache) — подмены нейросетей в проверках. known — guide(разбор)."""
     if session is None:
         if not notenet.ready():
             progress(.02, "Скачиваю нейросеть нот")
@@ -79,5 +124,8 @@ def hear(audio, minus_cache, progress=lambda *_: None, cancelled=lambda: False,
 
     if part < backing.HARDLY:   # инструментал или соло рояля: делить нечего
         return {"voice": [], "back": listen(audio, .65, .95, "Слушаю ноты")}
-    sung = listen(audio[:, :minus.shape[1]] - minus, .65, .8, "Слушаю голос")
-    return {"voice": sung, "back": listen(minus, .8, .95, "Слушаю инструменты")}
+    alone = audio[:, :minus.shape[1]] - minus
+    rough = listen(alone, .65, .76, "Слушаю голос")
+    progress(.77, "Веду мелодию")
+    sung = singing.notes(low(alone), (known or {}).get("a4", 440.0), rough, ladder(known))
+    return {"voice": sung, "back": listen(minus, .8, .95, "Слушаю инструменты"), "ear": EAR}

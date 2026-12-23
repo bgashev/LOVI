@@ -24,7 +24,7 @@ TASKS = (("notes", "Ноты", "Партитура для фортепиано")
          ("minus", "Минус", "Убрать голос"),
          ("all", "Всё сразу", "Разбор, ноты и MIDI"))
 NAMES = {key: name for key, name, _ in TASKS}
-LEVELS = ((1, "Простой"), (2, "Средний"), (3, "Концертный"), (4, "По записи"), (5, "Аккорды"))
+LEVELS = tuple(arrange.LEVELS.items())
 KEEP_WAV = 12
 
 
@@ -46,7 +46,7 @@ def asked(question):
     else:
         return None
     pick = {"task": task, "level": 4, "net": "fast", "full": True, "shift": 0, "piano": None}
-    for word, level in (("прост", 1), ("средн", 2), ("концерт", 3), ("по записи", 4)):
+    for word, level in (("прост", 1), ("легк", 1), ("как в песне", 4), ("по записи", 4)):
         if word in text:
             pick["level"] = level
     return pick
@@ -58,7 +58,7 @@ def next_step(done, pick):
     if done == "task":
         return "level" if task in ("notes", "all") else ""
     if done == "level":
-        return "net" if pick["level"] == 4 else ""
+        return "net" if arrange.level_of(pick["level"]) == 4 else ""
     if done == "net":
         return "full"
     return ""
@@ -66,15 +66,15 @@ def next_step(done, pick):
 
 def needs_ears(pick):
     """Будет ли слушать ноты нейросеть."""
-    return pick["task"] == "midi" or pick["task"] in ("notes", "all") and pick["level"] == 4
+    return pick["task"] == "midi" or pick["task"] in ("notes", "all") and arrange.level_of(pick["level"]) in arrange.HEARS
 
 
 def title(pick):
     if pick["task"] not in ("notes", "all"):
         return NAMES[pick["task"]]
-    words = [dict(LEVELS)[pick["level"]]]
-    if pick["level"] == 4:
-        words += [transcribe.NETS[pick["net"]][0], "подробно" if pick["full"] else "упрощённо"]
+    words = [dict(LEVELS)[arrange.level_of(pick["level"])]]
+    if arrange.level_of(pick["level"]) == 4:
+        words += [transcribe.NETS[pick["net"]][0], "все ноты" if pick["full"] else "удобно играть"]
     return f"{NAMES[pick['task']]}: " + ", ".join(words)
 
 
@@ -206,9 +206,9 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     audio, result = analysed(path, home, part(0, share), cancelled)
     if ears:
         slot = transcribe.slot(pick["net"])
-        if slot not in result:
+        if not transcribe.ready(result, pick["net"]):
             result[slot] = apart.listen(audio, pick["net"], backing.cache(model.session(home, path)),
-                                        part(share, .9), cancelled)
+                                        part(share, .9), cancelled, transcribe.guide(result))
             model.save(model.session(home, path), result)
     if cancelled():
         raise toolwork.Cancelled()

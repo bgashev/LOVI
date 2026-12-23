@@ -188,6 +188,10 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         local += .2 * whole
         raw = harmony.viterbi(local, np.full(len(heard), .9))
         settled, side = structure.settle(raw, local)
+        # параллельные делят одни ноты: тонику слышно по месту аккордов, а не по набору нот
+        ways = [[(b - bars[i][0], int(path[b])) for b in range(*bars[i])
+                 if path[b] != none_id and (b == bars[i][0] or path[b] != path[b - 1])] for i in heard]
+        settled, side = structure.tonics(settled, side, ways, local)
         for k, key in enumerate(settled):
             keys[heard[k]] = int(key)
             scores[heard[k]] = local[k]

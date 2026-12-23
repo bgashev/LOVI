@@ -28,7 +28,7 @@ def rows(made):
         return [[(str(k), v) for k, v in notesjob.LEVELS]]
     if step == "net":
         return [[("song", "MuScriptor · песни"), ("piano", "Transkun · рояль"), ("fast", "Быстрая")]]
-    return [[("full", "Подробно · все ноты"), ("simple", "Упрощённо · легче")]]
+    return [[("full", "Все ноты"), ("simple", "Удобно играть")]]
 
 
 def question(made):
@@ -39,7 +39,7 @@ def question(made):
         return "Что сделать?", "Слушаю начало…" if piano is None else \
             "Похоже на соло рояля" if piano else "Тут не только рояль"
     if step == "level":
-        return "Какие ноты?", "«По записи» повторяет звучание, остальные по аккордам"
+        return "Какие ноты?", "«Легко»: мелодия и бас. «Как в песне»: ближе к записи"
     if step == "net":
         return "Чем слушать?", "Советую Transkun: тут один рояль" if piano else \
             "MuScriptor: некоммерчески и только для музыки, на которую есть права"

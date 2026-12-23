@@ -39,7 +39,7 @@ from . import notescard, notesjob
 from .. import convert
 from ..analysis import model as analysis_model, scoreview, words
 from ..analysis.score import engrave, musicxml
-from . import ctxring
+from . import ctxring, fitness
 from . import chatlook, docs, modelhint, office, recap, slash, widetable
 from .hints import Hint
 from .smooth import SmoothInput
@@ -3794,7 +3794,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 data["midi"] = notesjob.midi(score)
                 if pick["task"] != "midi":
                     progress(.93, "Раскладываю ноты по листам")
-                    level = dict(notesjob.LEVELS)[pick["level"]]
+                    level = dict(notesjob.LEVELS)[notesjob.arrange.level_of(pick["level"])]
                     data["options"] = engrave.Options(
                         title=title, subtitle=" · ".join(x for x in (artist, level) if x))
                     data["xml"] = musicxml.write(score)
@@ -4189,6 +4189,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             stats.track("tool.llm")
             if speed:
                 self.answer.speed.setText(f"{speed:.0f} токенов в секунду")
+                if self.model and len(text) > 120:   # короткий ответ скорости не показывает
+                    self.remember_setting(fitness.KEY, fitness.remember(
+                        self.box.host.settings.get(fitness.KEY), self.model, speed,
+                        getattr(self.server, "slow", False)))
         else:  # ответа нет: вопрос возвращаем в поле
             question = self.chat["messages"].pop() if self.chat["messages"] else None
             if question:
