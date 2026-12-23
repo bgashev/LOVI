@@ -78,6 +78,7 @@ class Score:
     begin: float = 0.0        # с какой секунды записи начинаются ноты
     origins: dict = field(default_factory=dict)   # (тик, midi) → услышанная нота: по ней нота правится
     harmony: list = field(default_factory=list)    # [(тик, такт, Chord, Key)] — смены аккордов (lead.py)
+    strings: list = field(default_factory=list)    # [strings.Part] — партии струнных, если их просили
 
     def notes(self):
         """[(такт, голос, место, тик от начала, длина с лигами, [midi], [id на листе])] — каждая нота один раз."""
@@ -300,7 +301,8 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3, style="pop"):
+def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3, style="pop",
+            band=None):
     """Разбор песни → Score выбранного вида. full — все услышанные ноты; None — решить самим:
     соло рояля пишем целиком, песню с голосом — так, чтобы её можно было сыграть."""
     from . import styles
@@ -318,6 +320,13 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
             bars[0].section = title
     while bars and not any(bars[-1].chords):
         bars.pop()
+    # начало срезано вместе с «Куплетом 1» — нумерация идёт заново
+    named = {}
+    for bar in bars:
+        head, _, tail = bar.section.rpartition(" ")
+        if head and tail.isdigit():
+            named[head] = named.get(head, 0) + 1
+            bar.section = f"{head} {named[head]}"
     simplify = (lambda c: c.triad()) if level == 1 else (lambda c: c)
     hands, out, written = Hands(level if level == 1 else 5), [], []
     previous = None
@@ -383,4 +392,9 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
                  begin=bars[0].start if bars else 0.0, origins=origins,
                  harmony=lead.harmony(out, written, unit))
     # в джазе и роке параллельные ходы — часть языка, их не правим
-    return lead.polish(score) if level in (5, 6) and style in ("pop", "classic") else score
+    if level in (5, 6) and style in ("pop", "classic"):
+        lead.polish(score)
+    if band and level in (5, 6):
+        from . import strings
+        score.strings = strings.write(score, band, style, flair)
+    return score

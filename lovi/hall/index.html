@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Зал</title>
+<style>
+@font-face{font-family:G;src:url("../fonts/LOVIText-SemiBold.ttf")}@font-face{font-family:H;src:url("../fonts/LOVIHead-ExtraBold.ttf")}
+*{box-sizing:border-box;margin:0}html,body{height:100%;overflow:hidden;background:#050304;color:#fff;font-family:G,"Segoe UI",system-ui,sans-serif;user-select:none}
+canvas{position:fixed;inset:0;display:block;opacity:0;transition:opacity 1.1s ease;cursor:grab}canvas:active{cursor:grabbing}.ready canvas{opacity:1}
+.ui{transition:opacity .5s ease;z-index:3}#shade{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(ellipse at 50% 52%,transparent 52%,rgba(3,1,2,.62) 100%)}.still .ui{opacity:0;pointer-events:none}.still canvas{cursor:none}
+.glass{background:rgba(24,16,16,.55);border:1px solid rgba(255,255,255,.09);backdrop-filter:blur(18px);border-radius:22px}
+#top{position:fixed;left:24px;top:20px;display:flex;align-items:center;gap:16px}
+button{font:600 13px G,"Segoe UI",sans-serif;color:#fff;background:none;border:0;cursor:pointer;border-radius:16px}
+button:focus-visible{outline:2px solid #ff9a5c;outline-offset:2px}
+#close{width:44px;height:44px;display:grid;place-items:center}
+#title{font-family:H,G,sans-serif;font-size:18px;text-shadow:0 1px 8px rgba(0,0,0,.6)}#sub{font-size:12px;opacity:.68;margin-top:2px;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+#seats{position:fixed;right:24px;top:20px;display:flex;padding:4px}#seats button{padding:10px 16px;opacity:.7;transition:.25s}#seats button.on{background:rgba(255,255,255,.16);opacity:1}#seats button:hover{opacity:1}
+#low{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:min(680px,calc(100vw - 48px));display:flex;align-items:center;gap:16px;padding:10px 20px 10px 10px;border-radius:32px}
+#play{width:48px;height:48px;border-radius:50%;background:#ff5c33;display:grid;place-items:center;flex:none;transition:.2s}#play:hover{background:#ff7048}
+#play svg{grid-area:1/1}#play .b{opacity:0}.playing #play .b{opacity:1}.playing #play .a{opacity:0}
+#bar{flex:1;height:26px;display:flex;align-items:center;cursor:pointer}#bar i{display:block;width:100%;height:5px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}#fill{display:block;height:100%;width:0;background:#ff5c33;border-radius:3px}
+#time{font-size:12px;font-variant-numeric:tabular-nums;opacity:.8;white-space:nowrap}
+</style></head><body>
+<div id="shade"></div><div id="top" class="ui"><button id="close" class="glass" aria-label="Выйти из зала"><svg width="20" height="20" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 6 10l6 6"/></svg></button><div><div id="title"></div><div id="sub"></div></div></div>
+<div id="seats" class="ui glass"><button data-seat="stalls">Партер</button><button data-seat="balcony">Балкон</button><button data-seat="close">У рояля</button></div>
+<div id="low" class="ui glass"><button id="play" aria-label="Играть или пауза"><svg class="a" width="20" height="20" fill="#fff"><path d="M6 3.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 6 3.5z"/></svg><svg class="b" width="20" height="20" fill="#fff"><rect x="4.5" y="3" width="4" height="14" rx="1.3"/><rect x="11.5" y="3" width="4" height="14" rx="1.3"/></svg></button><div id="bar"><i><b id="fill"></b></i></div><span id="time">0:00</span></div>
+<script src="hall.js"></script></body></html>

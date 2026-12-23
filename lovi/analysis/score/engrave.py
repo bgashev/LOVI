@@ -76,7 +76,7 @@ def _flatten(source, rests=False):
             tag = child.tag.replace(NS, "")
             name = child.get("class", "")
             if tag in ("style", "desc", "title") or "Milestone" in name and not any(
-                    "voltaBracket" in g.get("class", "") for g in child.iter(NS + "g")) or "placeholder" in name or name.startswith("label"):
+                    "voltaBracket" in g.get("class", "") for g in child.iter(NS + "g")) or "placeholder" in name:
                 el.remove(child)
                 continue
             if tag == "text":
@@ -243,12 +243,15 @@ def _layout(xml, options):
     kit = _toolkit()
     wide, tall = (HEIGHT, WIDTH) if options.landscape else (WIDTH, HEIGHT)
     # verovio считает размеры листа до масштабирования: делим, чтобы вышли настоящие миллиметры
-    scale = SIZES[options.size] / 100
+    staves = xml.count("<score-part ") + 1        # партитура для ансамбля гравируется мельче
+    size = round(SIZES[options.size] * (1 if staves == 2 else .82 if staves < 5 else .64))
+    scale = size / 100
     kit.setOptions({"pageWidth": int(wide / scale), "pageHeight": int((tall - FIRST - BOTTOM) / scale),
                     "pageMarginLeft": int(SIDE / scale), "pageMarginRight": int(SIDE / scale),
-                    "pageMarginTop": 60, "pageMarginBottom": 20, "scale": SIZES[options.size],
+                    "pageMarginTop": 60, "pageMarginBottom": 20, "scale": size,
                     "footer": "none", "header": "none", "breaks": "line", "svgViewBox": True,
-                    "adjustPageHeight": False, "spacingStaff": 12, "spacingSystem": 14})
+                    "adjustPageHeight": False, "systemDivider": "none",
+                    "spacingStaff": 12 if staves == 2 else 8, "spacingSystem": 14 if staves == 2 else 9})
     if not kit.loadData(xml):
         raise RuntimeError("ноты не разложились по листам")
     pages, count = [], 0

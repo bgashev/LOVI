@@ -4,6 +4,7 @@ import os
 import threading
 from dataclasses import replace
 
+import numpy as np
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QPropertyAnimation, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -15,13 +16,15 @@ from ..llm.sure import Ask
 from . import backing, model, rechord, songnet, transcribe
 from ..studio import face, card, sheet, text
 from ..toolparts import painter
+from ..viewers.stage import Fader
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label, restyle
 from .apart import listen
 from .cosmos import Layers
 from .icons import IconButton
 from .pulse import Metronome
-from .score import arrange, edit, engrave, musicxml, piano, styles
+from .score import arrange, bows, edit, engrave, musicxml, piano, strings, styles
+from .stems import StemPlayer
 from .score.timing import Timing
 from .stage import Fall, NoteCard, Side, SongMap
 
@@ -326,8 +329,23 @@ class HowCard(QWidget):
             item.setParent(self)
             item.move(16, y + 18)
             item.show()
-            y += 66
+            y += 30 + max(36, item.height())
         self.setGeometry(int(right - wide), top, wide, y + (36 if line else 4))
+        self.show()
+        self.raise_()
+
+    def show_faders(self, items):
+        """Вместо строк настроек — ползунки: подпись у них своя."""
+        for _, item in self.rows:
+            item.hide()
+        self.rows, self.line = [("", item) for item in items], ""
+        y = 16
+        for item in items:
+            item.setParent(self)
+            item.move(20, y)
+            item.show()
+            y += 60
+        self.resize(items[0].width() + 40, y - 2)
         self.show()
         self.raise_()
 
@@ -347,13 +365,79 @@ class HowCard(QWidget):
             p.drawText(QRectF(18, y - 2, self.width() - 36, 34), align | Qt.TextWordWrap, self.line)
 
 
+class Seats(QWidget):
+    """Сколько человек на каждой струнной партии: пять столбиков «− 2 +»."""
+    changed = Signal(object)
+    CELL = 96
+
+    def __init__(self, band):
+        super().__init__()
+        self.band, self.hot = dict(band), None
+        self.setFixedSize(self.CELL * len(strings.ORDER), 62)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName("Сколько струнных инструментов")
+
+    def show_band(self, band):
+        self.band = dict(band)
+        self.update()
+
+    def spot(self, x):
+        """(партия, -1 или 1) под мышкой."""
+        n = max(0, min(len(strings.ORDER) - 1, int(x // self.CELL)))
+        return strings.ORDER[n], -1 if x - n * self.CELL < self.CELL / 2 else 1
+
+    def mousePressEvent(self, event):
+        key, way = self.spot(event.position().x())
+        self.shift(key, way)
+
+    mouseDoubleClickEvent = mousePressEvent
+
+    def wheelEvent(self, event):
+        self.shift(self.spot(event.position().x())[0], 1 if event.angleDelta().y() > 0 else -1)
+        event.accept()
+
+    def shift(self, key, way):
+        band = strings.band_of({**self.band, key: self.band[key] + way})
+        if band != self.band:
+            self.band = band
+            self.update()
+            self.changed.emit(dict(band))
+
+    def mouseMoveEvent(self, event):
+        hot = self.spot(event.position().x())
+        if hot != self.hot:
+            self.hot = hot
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hot = None
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        names = {"violin1": "Скрипки I", "violin2": "Скрипки II", "viola": "Альты", "cello": "Виолончели", "bass": "Контрабас"}
+        for n, key in enumerate(strings.ORDER):
+            x, count = n * self.CELL, self.band[key]
+            box = QRectF(x + 3, 0, self.CELL - 6, 36)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["soft"]))
+            p.drawRoundedRect(box, 14, 14)
+            text(p, box, str(count), 15, T["fg"] if count else T["mu"], 800)
+            for way, sign in ((-1, "−"), (1, "+")):
+                able = count > 0 if way < 0 else count < strings.MOST[key]
+                side = QRectF(box.left() if way < 0 else box.right() - 30, 0, 30, 36)
+                text(p, side, sign, 16, T["ac"] if self.hot == (key, way) and able else T["fg"] if able else T["line"], 700)
+            text(p, QRectF(x, 40, self.CELL, 18), names[key], 11, T["mu"], 600)
+
+
 class ScoreView(QWidget):
     """Живёт внутри «Анализа звука»: лист с карточкой «Сейчас» или падающие клавиши.
 
     Своё время экран считает в секундах записи (moment): по ним сходятся запись, рояль и лист."""
     built = Signal(int, int, object, str)
     stepped = Signal(float, str)
-    sounded = Signal(int, object, str, str)
+    sounded = Signal(int, object, object, str)
     preparing = Signal(int, object, str)
     toned = Signal(str)
     closed = Signal()
@@ -367,14 +451,14 @@ class ScoreView(QWidget):
         self.look = "keys" if kept.get("notes_view") == "keys" else "sheet"
         level = kept.get("notes_level")
         self.result, self.level, self.token, self.made = None, arrange.level_of(level), 0, {}
-        self.busy = self.keep = False
+        self.busy = self.keep = self.choosing = False
         self.tuned = 0          # сколько долей поправили ноты: пульту пора перерисовать аккорды
         self.title, self.artist = "", ""
         self.moment, self.loop, self.rate, self.source = 0.0, None, 1.0, "piano"
         self.sounds, self.key, self.pending, self.anchor = {}, None, None, None
         self.steps, self.origin, self.line_now = [], None, None
-        self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
-        self.player.setAudioOutput(self.output)
+        self.player = StemPlayer(self)
+        self.waves = {}         # готовые дорожки: рояль, голос, струнные
         self.player.mediaStatusChanged.connect(self.media)
         self.single, self.single_out = QMediaPlayer(self), QAudioOutput(self)
         self.single.setAudioOutput(self.single_out)
@@ -390,7 +474,11 @@ class ScoreView(QWidget):
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True,
                     "flair": kept.get("notes_flair") if kept.get("notes_flair") in (1, 2, 3, 4, 5) else 3,
-                    "style": styles.style_of(kept.get("notes_style"))}
+                    "style": styles.style_of(kept.get("notes_style")),
+                    "band": strings.band_of(kept.get("notes_band"))}
+        mix = kept.get("notes_mix") if isinstance(kept.get("notes_mix"), dict) else {}
+        self.loud = {k: max(0, min(150, int(mix.get(k, 100)))) if isinstance(mix.get(k, 100), (int, float)) else 100
+                     for k in ("piano", "voice", "strings")}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
             self.how["net"] = "fast"
         self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 142, 36, True)
@@ -404,6 +492,15 @@ class ScoreView(QWidget):
         self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)
         self.style_row = Segmented(list(styles.NAMES.items()), self.how["style"], 80, 36, True)
         self.style_row.changed.connect(lambda key: self.change_how("style", key))
+        self.band_row = Segmented([(k, v[0].replace("Без струнных", "Нет").replace("Камерный", "Оркестр")) for k, v in strings.READY.items()]
+                                  + [("own", "Свой")], strings.ready_of(self.how["band"]) or "own", 80, 36, True)
+        self.band_row.changed.connect(lambda key: key != "own" and self.set_band(strings.band_of(key)))
+        self.seats = Seats(self.how["band"])
+        self.seats.changed.connect(self.set_band)
+        self.band_wait = QTimer(self)
+        self.band_wait.setSingleShot(True)
+        self.band_wait.setInterval(600)
+        self.band_wait.timeout.connect(self.take_band)
         self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
         self.net.changed.connect(self.pick_net)
@@ -445,6 +542,8 @@ class ScoreView(QWidget):
         self.listen.changed.connect(self.change_source)
         self.loop_btn = IconButton("loop", "", self.toggle_loop, "flat", self)
         self.metro_btn = IconButton("metro", "", self.toggle_metro, "flat", self)
+        self.mix_btn = IconButton("mix", "", self.toggle_mix, "flat", self)
+        self.hall_btn = IconButton("hall", "", self.open_hall, "flat", self)
         self.rate_btn = IconButton("", "×1", self.change_rate, "flat", self)
         self.note = label("")
         self.note.setAlignment(Qt.AlignCenter)
@@ -456,12 +555,21 @@ class ScoreView(QWidget):
                           (self.left_btn, "Левая рука: слышно или нет"), (self.right_btn, "Правая рука: слышно или нет"),
                           (self.peek_btn, "Строка нот над клавишами"), (self.loop_btn, "Крутить четыре такта по кругу (L)"),
                           (self.metro_btn, "Метроном: щёлкает вместе с музыкой"),
+                          (self.mix_btn, "Громкость рояля, голоса и струнных"),
+                          (self.hall_btn, "Слушать из зала: сцена с музыкантами"),
                           (self.rate_btn, "Замедлить без изменения высоты")):
             item.setToolTip(tip)
             item.setAccessibleName(tip)
         for item in (self.left_btn, self.right_btn, self.peek_btn):
             item.set_on(True)
         self.how_card, self.card = HowCard(self), NoteCard(self)
+        self.mix_card = HowCard(self)
+        self.faders = {}
+        for name, title in (("piano", "Рояль"), ("voice", "Голос"), ("strings", "Струнные")):
+            item = Fader(title, 0, 150, 100, lambda v: f"{v}%", lambda v, name=name: self.set_loud(name, v))
+            item.setFixedWidth(248)
+            item.now = self.loud[name]
+            self.faders[name] = item
         self.card.asked.connect(self.edit)
         self.caps, self.foot = [], 0
         self.built.connect(self.on_built)
@@ -484,6 +592,7 @@ class ScoreView(QWidget):
             self.steps, self.loop = [], None
             self.loop_btn.set_on(False)
         self.result, self.made, self.sounds = result, {}, {}
+        self.waves = {}
         self.title, self.artist = split_name(path)
         self.sheets.show_pages([], engrave.Options())
         self.fall.show_song(None, None)
@@ -492,7 +601,8 @@ class ScoreView(QWidget):
 
     def options(self, level):
         style = styles.NAMES[self.how["style"]] if level == 6 and self.how["style"] != "pop" else ""
-        names = " · ".join(x for x in (self.artist, arrange.LEVELS.get(level), style) if x)
+        band = strings.called(self.how["band"]) if level in (5, 6) else ""
+        names = " · ".join(x for x in (self.artist, arrange.LEVELS.get(level), style, band) if x)
         return engrave.Options(title=self.title, subtitle=names)
 
     def remember(self, **values):
@@ -514,12 +624,29 @@ class ScoreView(QWidget):
         if self.how[name] == value:
             return
         self.how[name] = value
-        if name in ("net", "full", "pedal", "flair", "style"):
+        if name in ("net", "full", "pedal", "flair", "style", "band"):
             self.remember(**{"notes_" + name: value})
-        for level in (5, 6) if name in ("repeat", "pedal", "flair", "style") else (4,):
+        for level in (5, 6) if name in ("repeat", "pedal", "flair", "style", "band") else (4,):
             self.made.pop(level, None)
-        self.how_card.hide()
+        if name != "band":
+            self.choosing = False
+            self.how_card.hide()
         self.choose(self.level)
+
+    def set_band(self, band):
+        """Состав струнных: числа на карточке меняются сразу, ноты — когда человек закончил выбирать."""
+        self.choosing = not self.how_card.isHidden()
+        self.seats.show_band(band)
+        ready = strings.ready_of(band) or "own"
+        if self.band_row.key() != ready:
+            self.band_row.blockSignals(True)
+            self.band_row.select(ready)
+            self.band_row.blockSignals(False)
+        self.band_wait.start()
+
+    def take_band(self):
+        if self.level in (5, 6):
+            self.change_how("band", dict(self.seats.band))
 
     def choose(self, level):
         self.pause()
@@ -658,44 +785,137 @@ class ScoreView(QWidget):
         mix, song = page.audio, page.path
         token, score = self.token, self.made[self.level]["score"]
         folder, rate, hands = self.page.temp.name, self.rate, (self.left_btn.on, self.right_btn.on)
-        plain = self.sounds.get((*key[:-1], 1.0))
         name = os.path.join(folder, f"notes-{self.page.number}-{abs(hash(key))}")
+        waves = self.waves
 
         def gone():
             return key != self.key or token != self.token
 
+        def kept(what, make):
+            """Дорожка, которую уже сводили, второй раз не сводится."""
+            if what not in waves:           # в памяти — 16 бит и множитель: вдвое легче
+                wave = make()
+                top = max(1e-6, float(np.abs(wave).max()))
+                waves[what] = ((wave * (32767 / top)).astype(np.int16), top / 32767)
+                while len(waves) > 4:
+                    waves.pop(next(iter(waves)))
+                return wave
+            packed, scale = waves[what] = waves.pop(what)
+            return packed.astype(np.float32) * np.float32(scale)
+
+        def say(share, line):
+            self.preparing.emit(token, key, f"{line} {share * 100:.0f}%")
+
         def work():
-            path, error = plain, ""
+            ready, error = None, ""
             try:
                 if key[0] == "record":
-                    path = key[1]
-                elif not path:
-                    path = name + ".wav"
-                    if key[0] == "song":
-                        minus = backing.make(mix, backing.cache(model.session(page.home, song)),
-                                             lambda v, _: self.preparing.emit(token, key, f"голос {v * 100:.0f}%"), gone)
-                        if backing.share(mix, minus) < backing.HARDLY:
-                            raise toolwork.Failed("голоса в записи почти нет")
-                        self.preparing.emit(token, key, "свожу")
-                        both = piano.with_voice(score, mix - minus, cancelled=gone, hands=hands, space=space)
-                        voice.write_audio(both, path, "wav")
-                    else:
-                        voice.write_audio(piano.render(score, cancelled=gone, hands=hands, space=space)[0], path, "wav")
-                if rate != 1:
-                    from .page import stretch
-                    slow = name + "-slow.wav"
-                    if not stretch(path, slow, rate):
-                        raise toolwork.Failed("замедлить не получилось")
-                    path = slow
+                    ready = key[1]
+                    if rate != 1:
+                        from .page import stretch
+                        ready = name + "-slow.wav"
+                        if not stretch(key[1], ready, rate):
+                            raise toolwork.Failed("замедлить не получилось")
+                else:
+                    ready = self.tracks(key[0], score, hands, space, rate, mix, page, song, name, kept, say, gone)
             except toolwork.Cancelled:
                 return
             except Exception as problem:
-                path, error = "", str(problem)[:120] or "неизвестная ошибка"
-            self.sounded.emit(token, key, path, error)
+                ready, error = None, str(problem)[:120] or "неизвестная ошибка"
+            self.sounded.emit(token, key, ready, error)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def on_sound(self, token, key, path, error):
+    def tracks(self, source, score, hands, space, rate, mix, page, song, name, kept, say, gone):
+        """{"stems": {имя: int16 (N, 2)}, "unit": общий множитель}: рояль, струнные и, если просили, голос."""
+        live = source == "song"         # с голосом — по часам записи, без него — ровно
+        # подпись самих нот: сменился состав струнных — рояль сводить заново незачем
+        mine = hash((score.hall, score.swing, repr([(m.pedal, m.lines) for m in score.measures])))
+        ours = hash(repr([(p.key, p.count, p.measures) for p in score.strings]))
+
+        def halt():
+            if gone():
+                raise toolwork.Cancelled()
+            return False
+        out = {}
+        if live:
+            def sing():
+                minus = backing.make(mix, backing.cache(model.session(page.home, song)), lambda v, _: say(v, "голос"), gone)
+                if backing.share(mix, minus) < backing.HARDLY:
+                    raise toolwork.Failed("голоса в записи почти нет")
+                return mix - minus
+            out["voice"] = kept(("voice", song), sing)
+        halt()
+        out["piano"] = kept(("piano", mine, hands, space, live), lambda: piano.render(
+            score, lambda v: say(v, "рояль"), gone, hands, live or None, space)[0])
+        halt()
+        if score.strings and bows.ready():
+            def play():
+                when, starts = piano.clock(score, live or score.live)
+                wave = bows.render(score.strings, strings.played(score, score.strings, when), out["piano"].shape[1], space,
+                                   gone, lambda v: say(v, "струнные"))
+                halt()
+                level = piano.loudness(wave)
+                return wave * (piano.loudness(out["piano"]) * .8 / level if level else 1)
+            out["strings"] = kept(("strings", ours, mine, space, live), play)
+        halt()
+        if live:                        # рояль и струнные встают на место песни и рядом с голосом
+            a, long = int(max(0.0, score.begin) * piano.RATE), out["voice"].shape[1]
+            level = piano.loudness(out["piano"])
+            scale = piano.loudness(out["voice"]) * .75 / level if level else 1
+            for part in ("piano", "strings"):
+                if part in out:
+                    wave = np.zeros((2, long), np.float32)
+                    size = min(out[part].shape[1], long - a)
+                    wave[:, a:a + size] = out[part][:, :size] * scale
+                    out[part] = wave
+        whole = sum(out.values()) if len(out) > 1 else next(iter(out.values()))
+        peak = float(np.abs(whole).max())
+        stems = {}
+        for part, wave in out.items():          # каждая дорожка — в полный размах, множитель хранится рядом
+            top = max(1e-6, float(np.abs(wave).max()))
+            stems[part] = ((wave.T * (.98 / top) * 32767).astype("<i2"), top / .98)
+        if rate != 1:
+            from .page import stretch
+            for part, (wave, top) in list(stems.items()):
+                halt()
+                plain, slow = f"{name}-{part}.wav", f"{name}-{part}-slow.wav"
+                voice.write_audio(wave.T.astype(np.float32) / 32768, plain, "wav")
+                if not stretch(plain, slow, rate):
+                    raise toolwork.Failed("замедлить не получилось")
+                stems[part] = ((voice.read_audio(slow).T * 32767).astype("<i2"), top)
+                os.remove(plain)
+                os.remove(slow)
+        unit = min(1.0, .9 / peak) if peak else 1.0
+        return {"stems": {k: v[0] for k, v in stems.items()}, "unit": {k: v[1] * unit for k, v in stems.items()},
+                "spare": name + "-mix.wav"}
+
+    def gains(self, ready):
+        """Громкость дорожек: 100% — как задумано, ползунок идёт по слуху, а не по числам."""
+        return {k: unit * (self.loud[k] / 100) ** 1.6 for k, unit in ready["unit"].items()}
+
+    def set_loud(self, name, value):
+        self.loud[name] = value
+        self.remember(notes_mix=dict(self.loud))
+        ready = self.sounds.get(self.key)
+        if isinstance(ready, dict) and name in ready["unit"]:
+            self.player.setGain(name, self.gains(ready)[name])
+
+    def toggle_mix(self):
+        """«Громкость»: только те дорожки, что сейчас звучат."""
+        if not self.mix_card.isHidden():
+            return self.mix_card.hide()
+        self.close_cards()
+        ready = self.sounds.get(self.key)
+        names = [n for n in self.faders if (n in ready["unit"] if isinstance(ready, dict) else
+                                            n == "piano" or n == "voice" and self.source == "song"
+                                            or n == "strings" and any(self.how["band"].values()))]
+        self.mix_card.show_faders([self.faders[n] for n in names])
+        box = self.mix_btn.geometry()
+        self.mix_card.move(min(self.width() - self.mix_card.width() - 4, box.center().x() - self.mix_card.width() // 2),
+                           box.top() - self.mix_card.height() - 12)
+
+    def on_sound(self, token, key, ready, error):
         if token != self.token or key != self.key:
             return
         if error:
@@ -703,8 +923,11 @@ class ScoreView(QWidget):
             if key[0] == "song":            # остаёмся не в тишине, а на рояле
                 self.listen.select("piano")
             return self.page.toast("Звук не получился: " + error)
-        self.sounds[key] = path
-        self.put(path)
+        self.sounds[key] = ready
+        heavy = [k for k, v in self.sounds.items() if isinstance(v, dict)]
+        for old in heavy[:-1]:              # дорожки большие: готовый набор держим один, остальное — в waves
+            self.sounds.pop(old)
+        self.put(ready)
 
     def on_preparing(self, token, key, line):
         if token == self.token and key == self.key:
@@ -714,7 +937,10 @@ class ScoreView(QWidget):
     def put(self, path):
         resume = self.pending[1] if self.pending else False
         self.pending = (self.moment, resume)
-        self.player.setSource(QUrl.fromLocalFile(path))
+        if isinstance(path, dict):
+            self.player.setStems(path["stems"], self.gains(path), path["spare"])
+        else:
+            self.player.setSource(QUrl.fromLocalFile(path))
         self.play_btn.setEnabled(True)
         self.show_time()
 
@@ -944,7 +1170,9 @@ class ScoreView(QWidget):
     # --- правка нот ----------------------------------------------------------------------
     def close_cards(self):
         self.card.hide()
-        self.how_card.hide()
+        self.mix_card.hide()
+        if not self.choosing:           # состав ещё выбирают: ноты меняются, карточка остаётся
+            self.how_card.hide()
         self.origin = None
         if self.sheets.chosen:
             self.sheets.chosen = []
@@ -1049,16 +1277,19 @@ class ScoreView(QWidget):
 
     # --- вид -----------------------------------------------------------------------------
     def toggle_how(self):
+        self.choosing = False
         if not self.how_card.isHidden():
             return self.how_card.hide()
         self.close_cards()
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
-            [("Правая рука", self.repeat), ("Педаль", self.pedal), ("Реверберация", self.rooms)] if self.level == 5 else \
-            [("Стиль", self.style_row), ("Креативность", self.flair), ("Педаль", self.pedal), ("Реверберация", self.rooms)]
+            [("Правая рука", self.repeat), ("Педаль", self.pedal), ("Реверберация", self.rooms),
+             ("Струнные", self.band_row), ("Сколько музыкантов", self.seats)] if self.level == 5 else \
+            [("Стиль", self.style_row), ("Креативность", self.flair), ("Педаль", self.pedal), ("Реверберация", self.rooms),
+             ("Струнные", self.band_row), ("Сколько музыкантов", self.seats)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
-        wide = self.style_row.width() if self.level == 6 else 304          # строки одной ширины
-        for item in (self.flair, self.pedal, self.rooms):
+        wide = self.style_row.width()          # строки одной ширины
+        for item in (self.flair, self.pedal, self.rooms, self.repeat):
             item.set_cell(wide // len(item.keys))
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)
@@ -1108,10 +1339,13 @@ class ScoreView(QWidget):
         low = h - 62
         self.play_btn.setGeometry(4, low + 4, 54, 54)
         self.time.setGeometry(68, low + 5, 104, 52)
-        items = (self.loop_btn, self.metro_btn, self.rate_btn)
-        wides = (44, 44, 60)
-        at = w - sum(wides) - 4 - 8
-        self.caps.append(QRectF(at, low + 9, sum(wides) + 12, 44))
+        items = (self.hall_btn, self.mix_btn, self.loop_btn, self.metro_btn, self.rate_btn)
+        self.mix_btn.setVisible(self.source != "record")
+        items = tuple(i for i in items if not i.isHidden())
+        wides = tuple(60 if i is self.rate_btn else 44 for i in items)
+        span = sum(wides) + 2 * len(wides) + 6
+        at = w - span
+        self.caps.append(QRectF(at, low + 9, span, 44))
         at += 4
         for item, wide in zip(items, wides):
             item.setGeometry(int(at), low + 12, wide, 38)
@@ -1148,6 +1382,7 @@ class ScoreView(QWidget):
             p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
 
     def mousePressEvent(self, _):
+        self.choosing = False
         self.close_cards()
 
     def keyPressEvent(self, event):
@@ -1167,10 +1402,14 @@ class ScoreView(QWidget):
 
     def escape(self):
         """Закрыть всплывшее. False — закрывать было нечего."""
-        if self.card.isHidden() and self.how_card.isHidden():
+        if self.card.isHidden() and self.how_card.isHidden() and self.mix_card.isHidden():
             return False
+        self.choosing = False
         self.close_cards()
         return True
+
+    def open_hall(self):
+        pass
 
     def close_view(self):
         self.stop()

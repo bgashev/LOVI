@@ -1254,5 +1254,6 @@ class AnalysisPage(FullPage):
         self.vocal_token += 1
         self.score.token += 1
         self.score.stop()
+        self.score.player.shutdown()
         self.halt()
         self.temp.cleanup()
