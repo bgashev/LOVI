@@ -236,6 +236,25 @@ class Screen(unittest.TestCase):
         self.assertFalse(view.card.can)
         self.shot("level5")
 
+    def test_style_row(self):
+        view = self.view
+        view.levels.select("6")
+        self.assertTrue(spin(lambda: 6 in view.made))
+        view.toggle_how()
+        self.assertTrue(view.rect().contains(view.how_card.geometry()))
+        view.style_row.select("jazz")
+        self.assertTrue(spin(lambda: 6 in view.made))
+        self.assertTrue(view.made[6]["score"].swing)
+        self.assertEqual(self.kept["notes_style"], "jazz")
+        view.toggle_how()
+        spin(lambda: False, .6)
+        self.shot("styles")
+        view.how_card.hide()
+        view.levels.select("5")              # у «Аккордов» стиля нет
+        self.assertTrue(spin(lambda: 5 in view.made))
+        view.toggle_how()
+        self.assertTrue(view.style_row.isHidden())
+
     def test_layers_animation_while_listening(self):
         """«По записи» слушает долго: на сцене «Расслоение», а когда ноты готовы, его нет."""
         import threading

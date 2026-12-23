@@ -256,7 +256,8 @@ def from_arranged(made, title="", author=""):
             out.marks.append(Mark(offset, "dynam", m.dynamic))
         for at, chord in m.symbols:
             out.marks.append(Mark(offset + at * unit, "chord", chord.name(m.signs, m.minor)))
-        pedals += [offset + at * unit for at in m.pedal]
+        down = [offset + at * unit for at in m.pedal]
+        pedals += zip(down, [*down[1:], offset + m.beats * Q])          # такт без педали остаётся без неё
         offset += m.beats * Q
     for index, line, spot, _, length, pitches, _ in made.notes():
         note = made.measures[index].lines[line][spot]
@@ -264,8 +265,9 @@ def from_arranged(made, title="", author=""):
         out.events.append(Event(out.fresh(), starts[index] + note.start * unit, length * unit,
                                 RIGHT if line % 2 else LEFT, line // 2, names, note.velocity,
                                 ("ferm",) * note.fermata + ("arp",) * (note.roll and len(names) > 1)))
-    pedals = sorted(set(pedals))
-    out.spans = [Span(a, b, "pedal", LEFT) for a, b in zip(pedals, [*pedals[1:], offset]) if b > a]
+    out.spans = [Span(a, b, "pedal", LEFT) for a, b in sorted(set(pedals)) if b > a]
+    if made.swing:
+        out.marks.append(Mark(0, "words", "Swing"))
     return out
 
 

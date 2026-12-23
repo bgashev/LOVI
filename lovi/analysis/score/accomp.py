@@ -74,9 +74,10 @@ def moved(chord, high, signs):
 
 
 class Player:
-    def __init__(self, bpm, flair=2):
+    def __init__(self, bpm, flair=2, style="pop"):
         self.hands = Hands(5)
-        self.bpm, self.flair = bpm, flair
+        self.bpm, self.flair, self.style = bpm, flair, style
+        self.comped, self.three = None, False      # прошлый аккорд правой и счёт на три (styles.py)
         self.times = {}          # вид фактуры → сколько таких разделов уже было
         self.kind, self.turn = "verse", 0
         self.voice = None        # последняя нота мелодической линии (bold.py)
@@ -203,10 +204,10 @@ class Player:
                  velocity=.5 + n * .08)
 
 
-def write(measures, segments, bpm, flair=2):
+def write(measures, segments, bpm, flair=2, style="pop"):
     """measures — пустые такты, segments — [(начало, длина, Chord|None)] каждого."""
-    from . import bold
-    player = Player(bpm, flair)
+    from . import bold, styles
+    player = Player(bpm, flair, style)
     player.hands.follow(lead.harmony(measures, segments), lambda chord, base: bass_tones(chord, base, 127)[2], True)
     player.section(measures[0].section if measures else "")
     chords = [[c for _, _, c in s if c] for s in segments]
@@ -234,9 +235,9 @@ def write(measures, segments, bpm, flair=2):
                  velocity=.56, fermata=True, roll=True)
             continue
         turns = bool(chords[n + 1]) and bool(chords[n]) and chords[n + 1][0] != chords[n][-1]
-        if flair >= 3:
+        if flair >= 3 or style != "pop":
             opens = bool(measures[n + 1].section) and mood(measures[n + 1].section) == "chorus"
-            bold.write_bar(player, measure, parts, since - 1, min(flair, 5),
+            (bold if style == "pop" else styles).write_bar(player, measure, parts, since - 1, min(flair, 5),
                            chords[n + 1][0] if chords[n + 1] else None, opens)
             continue
         for spot, (start, length, chord) in enumerate(parts):
@@ -250,7 +251,7 @@ def write(measures, segments, bpm, flair=2):
                 player.simple(measure, chord, start, length)
             else:
                 player.cell(measure, chord, start, length, fill, since)
-    express(measures, places)
+    express(measures, places, styles.SOFT.get(style, (1.0, 0)))
 
 
 # --- громкость ----------------------------------------------------------------------------
@@ -271,16 +272,17 @@ def places_of(measures):
     return out
 
 
-def express(measures, places):
+def express(measures, places, manner=(1.0, 0)):
     """Нюансы: уровень раздела, дуга фразы, подъём к припеву, угасание в конце, вес долей.
 
-    Сила, с которой ноту написали, остаётся разницей голосов внутри руки (.5 — середина)."""
+    Сила, с которой ноту написали, остаётся разницей голосов внутри руки (.5 — середина).
+    manner — насколько стиль сжимает перепады и насколько он громче или тише."""
     ends = [n for n in range(len(places)) if n + 1 == len(places) or places[n + 1][2] == 0]
     shown = ""
     for n, (measure, (kind, turn, since)) in enumerate(zip(measures, places)):
         end = next(e for e in ends if e >= n)
         size, left = end - (n - since) + 1, end - n
-        level = LEVEL[kind] + min(turn, 2) * .035
+        level = (LEVEL[kind] + min(turn, 2) * .035) * manner[0] + manner[1]
         ahead = places[end + 1][0] if end + 1 < len(places) else ""
         slope, word = 0.0, ""                   # как меняется громкость за такт
         if kind == "bridge":                    # бридж растёт целиком

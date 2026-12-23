@@ -12,7 +12,7 @@ import numpy as np
 
 from .. import toolwork, voice
 from ..analysis import apart, backing, beatnet, chordnet, dsp, engine, model, pianonet, rechord, songnet, transcribe
-from ..analysis.score import arrange, harmony, piano
+from ..analysis.score import arrange, harmony, piano, styles
 
 MEDIA = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".mp4", ".mkv",
          ".mov", ".webm", ".avi", ".m4v")
@@ -26,6 +26,9 @@ TASKS = (("notes", "Ноты", "Партитура для фортепиано")
 NAMES = {key: name for key, name, _ in TASKS}
 LEVELS = tuple(arrange.LEVELS.items())
 KEEP_WAV = 12
+STYLE_WORDS = (("jazz", r"\bджаз|\bjazz|\bсвинг"), ("classic", r"\bкласси(к|ч)"), ("bossa", r"\bбосс?а\b|\bбоссанов|\bбосс[ауе]-?\s?нов|\bbossa"),
+               ("lofi", r"\bлоу?-?\s?фай|\blo-?\s?fi\b"), ("rock", r"\bрок(е|а|овы\w+|ово\w+)?\b|\brock\b"),
+               ("pop", r"\bпоп(с\w+)?\b|\bpop\b"))
 
 
 # --- что просят ---------------------------------------------------------------------------
@@ -49,6 +52,9 @@ def asked(question):
     for word, level in (("аккомпанемент", 6), ("арпедж", 6), ("аккордами", 5), ("прост", 5), ("легк", 5)):
         if word in text:
             pick["level"] = level
+    pick["style"] = next((key for key, words in STYLE_WORDS if re.search(words, text)), "pop")
+    if pick["style"] != "pop":          # стиль есть только у аккомпанемента
+        pick["level"] = 6
     return pick
 
 
@@ -69,10 +75,19 @@ def title(pick):
     if pick["task"] not in ("notes", "all"):
         return NAMES[pick["task"]]
     words = [dict(LEVELS)[arrange.level_of(pick["level"])]]
+    style = styles.style_of(pick.get("style"))
+    if style != "pop" and arrange.level_of(pick["level"]) == 6:
+        words.append(styles.NAMES[style].lower())
     return f"{NAMES[pick['task']]}: " + ", ".join(words)
 
 
 # --- на что похожа запись -----------------------------------------------------------------
+def kind(pick):
+    """Подпись вида под названием: «Аккомпанемент · Джаз»."""
+    level, style = arrange.level_of(pick["level"]), styles.style_of(pick.get("style"))
+    return dict(LEVELS)[level] + (f" · {styles.NAMES[style]}" if level == 6 and style != "pop" else "")
+
+
 def looks_like_piano(audio):
     """Догадка по началу записи: похоже ли на один рояль. audio — (2, N) при 44100 Гц.
 
@@ -218,7 +233,7 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     score = None
     if pick["task"] in ("notes", "all", "midi"):
         progress(.92, "Раскладываю ноты")
-        how = {"net": pick["net"], "full": pick["full"]}
+        how = {"net": pick["net"], "full": pick["full"], "style": pick.get("style", "pop")}
         score = arrange.arrange(result, pick["level"], **how)
         if not score.measures:
             raise toolwork.Failed("в разборе нет ни одного аккорда")

@@ -62,11 +62,11 @@ def clip(sizes, start, length):
     return out
 
 
-def tune(player, measure, parts, bar, level):
-    """Линия такта: {начало: (длина, высота)} по каждому куску с аккордом."""
+def tune(player, measure, parts, bar, level, rhythm=None):
+    """Линия такта: [[начало, длина, высота, аккорд]]. rhythm — мотивы другого стиля."""
     kind, signs = player.kind, measure.signs
     total = measure.beats * BEAT
-    sizes = RHYTHM[kind][level][bar % 4]
+    sizes = (rhythm or RHYTHM)[kind][level][bar % 4]
     first, second = CONTOUR[kind][bar % 4]
     # второй раз тот же раздел звучит чуть выше
     middle = MIDDLE[kind] + (2 if player.turn else 0) + (1 if level == 5 else 0)
@@ -101,10 +101,11 @@ def tune(player, measure, parts, bar, level):
         before = notes[n - 1][2]
         after = next((x[2] for x in notes[n + 1:] if x[2] is not None), None)
         if after is None:
-            after = before + (3 if n % 2 else -3)
+            # в стилях хвост такта бывает длинным: идём парами ступеней, иначе выйдет трель
+            after = before + (3 if (n % 2 if not rhythm else ((n - 1) // 2 + bar) % 2 == 0) else -3)
         way = 1 if after > before else -1
         if after == before:                 # вспомогательная ступень
-            note[2] = step(before, steps, 1)
+            note[2] = step(before, steps, -1 if rhythm and n % 4 == 3 else 1)
         elif abs(after - before) > 7:       # далеко: через тон аккорда
             tones = {(note[3].root + t) % 12 for t in note[3].tones}
             note[2] = step(before, tones, way)

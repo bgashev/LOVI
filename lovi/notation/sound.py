@@ -84,6 +84,8 @@ class Clock:
             if any(a <= t < b for a, b in holds):
                 bpm /= 1.8
             return bpm * Q / 60
+        swing = [(m.t, low.startswith(("swing", "свинг"))) for m in words
+                 if (low := m.text.lower()).startswith(("swing", "свинг", "straight", "ровно"))]
         plain = len(tempos) == 1 and not bends and not holds
         cuts = {t for t, _ in tempos} | {x for a, b, _ in bends for x in (a, b)} | {x for h in holds for x in h}
         cuts |= {a + (b - a) * k // 8 for a, b, _ in bends for k in range(8)}
@@ -92,8 +94,11 @@ class Clock:
         for bar in order(score):
             a, b = starts[bar], starts[bar + 1]
             marks = [a, b] if plain else sorted({a, b, *(c for c in cuts if a < c < b)})
+            loose = next((on for t, on in reversed(swing) if t <= a), False) and score.meter(bar)[1] == 4
+            if loose:                                      # восьмые записаны ровно, звучат «длинная-короткая»
+                marks = sorted({*marks, *range(a, b, Q // 2)})
             for x, y in zip(marks, marks[1:]):
-                rate = speed(x)
+                rate = speed(x) * ((.75 if (x - a) % Q < Q // 2 else 1.5) if loose else 1)
                 self.pieces.append((second, x, y, rate))
                 second += (y - x) / rate
         self.length = second

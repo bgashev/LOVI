@@ -300,10 +300,12 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3):
+def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3, style="pop"):
     """Разбор песни → Score выбранного вида. full — все услышанные ноты; None — решить самим:
     соло рояля пишем целиком, песню с голосом — так, чтобы её можно было сыграть."""
+    from . import styles
     level = level if level in HEARS else level_of(level)
+    style = styles.style_of(style) if level == 6 else "pop"
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
     size = int(result.get("size") or 4)
@@ -321,10 +323,11 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
     if level == 5:
         hands.follow(lead.harmony(bars, [spans(bar, simplify, most=0) for bar in bars]),
                      lambda chord, bass: bass + 12)
+    dressed = styles.colour(bars, [spans(bar, simplify, most=1 if level == 1 else 0) for bar in bars], style, flair)
     for n, bar in enumerate(bars):
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
                           pickup=n == 0 and bar.beats < size)
-        segments = spans(bar, simplify, most=1 if level == 1 else 0)
+        segments = dressed[n]
         for start, _, chord in segments:
             if chord and (chord != previous or start == 0 and (bar.section or n % 4 == 0)):
                 measure.symbols.append((start, chord))
@@ -341,7 +344,7 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
         written.append(segments)
     if level == 6 and out:
         from . import accomp
-        accomp.write(out, written, bpm, flair)
+        accomp.write(out, written, bpm, flair, style)
     elif level == 5 and out:
         from . import accomp
         accomp.express(out, accomp.places_of(out))
@@ -373,8 +376,10 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
         found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
-    score = Score(level, bpm, size, out, fixed, hall=(3 if pedal is True else int(pedal)) if level in (5, 6) else 0, unit=unit,
-                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
+    hall = min(3 if pedal is True else int(pedal), styles.PEDAL.get(style, 3)) if level in (5, 6) else 0
+    score = Score(level, bpm, size, out, fixed, hall=hall, unit=unit,
+                 compound=mood == "compound", swing=mood == "swing" or styles.swings(style, bpm), live=live and level == 4,
                  begin=bars[0].start if bars else 0.0, origins=origins,
                  harmony=lead.harmony(out, written, unit))
-    return lead.polish(score) if level in (5, 6) else score
+    # в джазе и роке параллельные ходы — часть языка, их не правим
+    return lead.polish(score) if level in (5, 6) and style in ("pop", "classic") else score

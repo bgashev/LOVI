@@ -21,7 +21,7 @@ from .apart import listen
 from .cosmos import Layers
 from .icons import IconButton
 from .pulse import Metronome
-from .score import arrange, edit, engrave, musicxml, piano
+from .score import arrange, edit, engrave, musicxml, piano, styles
 from .score.timing import Timing
 from .stage import Fall, NoteCard, Side, SongMap
 
@@ -389,7 +389,8 @@ class ScoreView(QWidget):
         self.how = {"repeat": False, "pedal": kept.get("notes_pedal") if kept.get("notes_pedal") in (0, 1, 2, 3) else 3,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True,
-                    "flair": kept.get("notes_flair") if kept.get("notes_flair") in (1, 2, 3, 4, 5) else 3}
+                    "flair": kept.get("notes_flair") if kept.get("notes_flair") in (1, 2, 3, 4, 5) else 3,
+                    "style": styles.style_of(kept.get("notes_style"))}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
             self.how["net"] = "fast"
         self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 142, 36, True)
@@ -401,6 +402,8 @@ class ScoreView(QWidget):
         self.rooms = Segmented(list(piano.ROOMS.items()), self.space, 76, 36, True)
         self.rooms.changed.connect(self.set_space)
         self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)
+        self.style_row = Segmented(list(styles.NAMES.items()), self.how["style"], 80, 36, True)
+        self.style_row.changed.connect(lambda key: self.change_how("style", key))
         self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
         self.net.changed.connect(self.pick_net)
@@ -488,7 +491,8 @@ class ScoreView(QWidget):
         self.choose(self.level)
 
     def options(self, level):
-        names = " · ".join(x for x in (self.artist, arrange.LEVELS.get(level)) if x)
+        style = styles.NAMES[self.how["style"]] if level == 6 and self.how["style"] != "pop" else ""
+        names = " · ".join(x for x in (self.artist, arrange.LEVELS.get(level), style) if x)
         return engrave.Options(title=self.title, subtitle=names)
 
     def remember(self, **values):
@@ -510,9 +514,9 @@ class ScoreView(QWidget):
         if self.how[name] == value:
             return
         self.how[name] = value
-        if name in ("net", "full", "pedal", "flair"):
+        if name in ("net", "full", "pedal", "flair", "style"):
             self.remember(**{"notes_" + name: value})
-        for level in (5, 6) if name in ("repeat", "pedal", "flair") else (4,):
+        for level in (5, 6) if name in ("repeat", "pedal", "flair", "style") else (4,):
             self.made.pop(level, None)
         self.how_card.hide()
         self.choose(self.level)
@@ -1051,8 +1055,11 @@ class ScoreView(QWidget):
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
             [("Правая рука", self.repeat), ("Педаль", self.pedal), ("Реверберация", self.rooms)] if self.level == 5 else \
-            [("Креативность", self.flair), ("Педаль", self.pedal), ("Реверберация", self.rooms)]
+            [("Стиль", self.style_row), ("Креативность", self.flair), ("Педаль", self.pedal), ("Реверберация", self.rooms)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
+        wide = self.style_row.width() if self.level == 6 else 304          # строки одной ширины
+        for item in (self.flair, self.pedal, self.rooms):
+            item.set_cell(wide // len(item.keys))
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)
 
