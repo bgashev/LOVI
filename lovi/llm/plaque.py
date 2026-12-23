@@ -30,7 +30,7 @@ DONE = {
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
-    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "disk_usage": "Диск разобран",
+    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл LOVI Photo", "disk_usage": "Диск разобран",
 }
 
 

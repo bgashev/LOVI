@@ -46,7 +46,7 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
-from . import flight, flow, history, route, shapes, trust, web
+from . import flight, flow, history, route, shapes, toolbook, trust, web
 from .. import voiceparts
 from ..screentext import service as screentext
 from ..screentext import engine as screenengine
@@ -2226,11 +2226,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         start = QRect(self.dock.mapTo(self, QPoint(0, 0)), QSize(self.dock.width(), 62))
         if target.width() < 20:
             return
-        flow.hide_for_flight(message)
+        flow.keep_room(message)     # место в ленте за ней, а рисует её пока призрак
+        message.hide()
 
         def land():
             if isValid(message):
-                message.setGraphicsEffect(None)
+                message.show()
 
         field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
         flow.Fly(self, message.content, start, target, field, land)
@@ -2249,10 +2250,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 QTimer.singleShot(30, self, lambda: self.fly_in(message))
                 fade = False   # своя реплика прилетает из поля ввода
             if fade and self.isVisible():
-                if message.made:
+                if message.made or message.role != "user" and message.content:   # пустой ответ оживает сам
                     flow.arrive(self, self.scroll, message)
-                else:
-                    flow.fade_in(message)
             if message.role == "user":
                 self.saying = message
             else:
@@ -2630,6 +2629,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
             if not files and not quoted and self.notes_change(question):
                 return
+            tool = "" if files or quoted or skills.understand(question, []) else toolbook.named(question)
+            if tool:
+                return self.tool_here(question, tool)
             steps = [] if quoted or route.talk(question) else skills.understand(question, known)
             if not steps and not quoted:     # правила не узнали — ищем по смыслу
                 mode, found = route.guess(question, known)
@@ -3047,6 +3049,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if songs:
                 return self.metro_song_here(songs[0])
         opening = [args for key, args in steps if key == "open_tool"]
+        if opening and len(steps) == 1 and toolbook.key_of(opening[0].get("tool")) in toolbook.BOOK:
+            files = [p for p in attached or earlier if suits(toolbook.key_of(opening[0]["tool"]), p)]
+            self.lens_here("tool", files[:20], tool=toolbook.key_of(opening[0]["tool"]), opened=True)
+            return self.open_place(opening[0], attached or earlier)
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
         made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
@@ -3067,8 +3073,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             name = skills.PLACES.get(args.get("tool"), "")
             if not name:
                 return self.task_end(made, "fail", error="Не понял, какой инструмент открыть.")
-            made["title"] = f"Открыл: {name}"
-            self.task_end(made, "done")
             return self.open_place(args, attached or earlier)
         made["notes"].extend(fixes)
         if len(steps) > 1:   # цепочка: карточка «Нить» помнит план, чтобы повторить шаг
@@ -3249,7 +3253,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         elif args.get("folder") == "change":
             host.open_target("settings")
             done.append("Открыл настройки: выбери папку в разделе «Загрузки»")
-        self.note_here(". ".join(done) or "Что поменять: тему, значок в трее или папку загрузок?")
+        if done and args.get("folder"):
+            return self.note_here(". ".join(done))
+        if done:
+            self.note_here(". ".join(done))
+        self.lens_here("settings")
 
     def dictation_here(self, args):
         from ..dictate import keys
@@ -3266,8 +3274,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                         "Диктовку отметил включённой, но клавиша не отвечает: проверь её настройки")
         if action == "open" or not done:
             host.open_target("dictate")
-            done.append("Открыл «Диктовку везде»")
-        self.note_here(". ".join(done))
+        if done:
+            self.note_here(". ".join(done))
+        self.lens_here("dictate")
 
     def photo_show(self, args, photos):
         action = args.get("action")
@@ -3410,6 +3419,32 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["notes"].append("Выдели область лассо, рамкой или кистью и нажми на искру.")
         return self.task_end(made, "done")
 
+    def tool_here(self, question, tool):
+        """Инструмент просто назвали: показать его карточку, не гоняя модель."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.lens_here("tool", tool=tool)
+
+    def wish(self, words):
+        """Готовая просьба с карточки инструмента: уходит в чат сразу; нужен файл, а его нет — попросим."""
+        need = words.startswith(":file")
+        words = words.removeprefix(":file").strip()
+        if self.reply.running:
+            return self.status_line.setText("Сначала закончу начатое")
+        fits = not need or bool(skills.understand(words, self.paths + self.loose or self.earlier_files())
+                                or route.guess(words, self.paths + self.loose or self.earlier_files())[0])
+        self.input.setPlainText(words[:1].upper() + words[1:])
+        if fits:
+            return self.send()
+        self.input.setFocus()
+        self.input.moveCursor(QTextCursor.End)
+        self.status_line.setText("Приложи файл: перетащи его сюда или нажми «+»")
+
     def lens_here(self, card, files=(), **extra):
         """Живая плашка в разговоре. Запоминаются только пути и настройки."""
         made = {"kind": "lens", "card": card, "fresh": True,
@@ -3417,7 +3452,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         names = ", ".join(map(os.path.basename, made["files"][:5]))
         words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
                  "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
-                 "track": "паспорт трека"}[card]
+                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде",
+                 "tool": ("открыл инструмент " if extra.get("opened") else "карточка инструмента ")
+                 + skills.PLACES.get(extra.get("tool"), "")}[card]
         self.chat["messages"].append({"role": "assistant", "media": made,
                                       "content": f"(плашка: {words}. {names})".replace(". )", ")")})
         self.place(Message("assistant", made=made, page=self))
@@ -4316,6 +4353,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.input.setPlainText(question.get("shown", ""))
             self.show_chat()
         self.answer = None
+        asked = next((m.get("shown", "") for m in reversed(self.chat["messages"]) if m["role"] == "user"), "")
+        tool = toolbook.advised(text, asked) if text and not (error or stopped or self.document) else ""
+        if tool:          # посоветовал инструмент — он тут же, под ответом
+            self.lens_here("tool", tool=tool)
         document, self.document = self.document, None
         if document and text.strip() and not error and not stopped:
             self.make_document(text, *document)

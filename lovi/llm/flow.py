@@ -3,7 +3,7 @@ import math
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
-from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel,
                                QPushButton, QWidget)
 
 from .. import voiceparts
@@ -119,35 +119,6 @@ class Fly(QWidget):
         p.setPen(QColor(T["fg"]))
         p.setFont(chatlook.font())
         p.drawText(box.adjusted(16, 10, -16, -6), Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop, self.text)
-
-
-def fade_in(widget, ms=320):
-    """Плашка проявляется за треть секунды. Эффект снимается сразу после: под ним виджет
-    рисуется через лишний слой, а чужой эффект (полёт) не трогаем."""
-    from shiboken6 import isValid
-    effect = QGraphicsOpacityEffect(widget)
-    effect.setOpacity(0.0)
-    widget.setGraphicsEffect(effect)
-    run = QVariantAnimation(widget)
-    run.setDuration(ms)
-    run.setStartValue(0.0)
-    run.setEndValue(1.0)
-    run.setEasingCurve(QEasingCurve.OutCubic)
-
-    def mine():
-        return isValid(widget) and isValid(effect) and widget.graphicsEffect() is effect
-
-    def step(value):
-        if mine():
-            effect.setOpacity(float(value))
-
-    def done():
-        if mine():
-            widget.setGraphicsEffect(None)
-
-    run.valueChanged.connect(step)
-    run.finished.connect(done)
-    run.start(QVariantAnimation.DeleteWhenStopped)
 
 
 def snapshot(page, card):
@@ -315,12 +286,6 @@ def part(page, scroll, card):
     """Карточку сейчас уберут: запомнить, какой она была."""
     if page.isVisible() and card.isVisible() and not reduced_motion():
         page.parting = Leave(page, scroll, card)
-
-
-def hide_for_flight(widget):
-    effect = QGraphicsOpacityEffect(widget)
-    effect.setOpacity(0.0)
-    widget.setGraphicsEffect(effect)
 
 
 def _chip(text, slot, ink="card"):

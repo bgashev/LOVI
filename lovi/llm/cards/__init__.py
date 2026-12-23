@@ -7,7 +7,8 @@ import importlib
 WHERE = {"player": ("player", "PlayerCard"), "torrent": ("torrent", "TorrentCard"),
          "record": ("record", "RecordCard"), "phone": ("phone", "PhoneCard"),
          "trim": ("trim", "TrimCard"), "develop": ("develop", "DevelopCard"),
-         "track": ("track", "TrackCard")}
+         "track": ("track", "TrackCard"), "tool": ("tool", "ToolCard"),
+         "settings": ("tool", "SettingsCard"), "dictate": ("tool", "DictateCard")}
 
 
 def __getattr__(name):
