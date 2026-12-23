@@ -71,6 +71,7 @@ class FillLayer(QWidget):
         self.start, self.result_at, self.patch, self.payload = 0.0, 0.0, None, None
         self.trail, self.origin, self.here, self.drawing = [], None, QPointF(), False
         self.parts = []
+        self.heavy = False               # выделено больше, чем нейросеть дорисует прилично
         self.shape = QPainterPath()      # выделение векторами в точках превью: чёткое при любом зуме
         self.stroke = []                 # точки текущего мазка кисти (в точках превью)
         self.clock = QTimer(self)
@@ -249,6 +250,7 @@ class FillLayer(QWidget):
         halo = np.minimum(1.0, np.maximum(wide * 1.6, tight))
         self.alpha = white(np.clip(halo * (1 - base) + .2 * base, 0, 1))
         self.inside = data
+        self.heavy = inpaint.too_big(data)
         self.parts = [(random.random() * 6.283, math.sqrt(random.random()), .5 + random.random() * 1.4,
                        random.random() * 2 - 1) for _ in range(240)]
         self.selected.emit(True)
@@ -325,8 +327,8 @@ class FillLayer(QWidget):
             return
         k = area.width() / self.mask.width()
         path = QTransform(k, 0, 0, k, area.left(), area.top()).map(self.shape)
-        tint = QColor(T["ac"])
-        tint.setAlpha(46)
+        tint = QColor(T["bad"] if self.heavy else T["ac"])
+        tint.setAlpha(110 if self.heavy else 46)
         p.save()
         p.fillPath(path, tint)
         p.setBrush(Qt.NoBrush)
@@ -563,10 +565,12 @@ class Island(QWidget):
             return 8 + 36 + 150 + 82 + 8
         if state == "done":
             return 8 + 36 + 70 + (86 if self.generative() else 0) + 126 + 8
-        return 8 + self.GO + 6 + 34 + 8
+        return 8 + (self.MANY if self.heavy else self.GO) + 6 + 34 + 8
 
     FREE = 196   # поле «что нарисовать»
     GO = 116     # кнопка «Убрать»
+    MANY = 292   # вместо неё, когда выделено слишком много
+    heavy = False
 
     def generative(self):
         return False   # генерации по описанию больше нет
@@ -683,7 +687,12 @@ class Island(QWidget):
 
     def draw_choose(self, p, box, t):
         """Одна главная кнопка «Убрать» (акцент, искра) и крестик «снять выделение»."""
-        goer = QRectF(8, 8, self.GO, 40)
+        goer = QRectF(8, 8, self.MANY if self.heavy else self.GO, 40)
+        if self.heavy:
+            p.setPen(self.ink())
+            p.setFont(font(13, True))
+            p.drawText(goer, Qt.AlignCenter, "Слишком много: выдели предмет поменьше")
+            return self.draw_kill(p, goer)
         self.hits.append((goer, "go"))
         p.setPen(Qt.NoPen)
         lift = QColor(T["ac"])
@@ -695,6 +704,9 @@ class Island(QWidget):
         p.setPen(QColor(T["on"]))
         p.setFont(font(13, True))
         p.drawText(goer.adjusted(42, 0, -14, 0), Qt.AlignVCenter | Qt.AlignLeft, "Убрать")
+        self.draw_kill(p, goer)
+
+    def draw_kill(self, p, goer):
         kill = QRectF(goer.right() + 6, 11, 34, 34)
         self.hits.append((kill, "clear"))
         p.setPen(Qt.NoPen)
@@ -1055,6 +1067,7 @@ class GenFill(QObject):
     def selected(self, has):
         if self.work.running:
             return
+        self.island.heavy = has and self.layer.heavy
         if has:
             self.island.settle("choose", True)
         self.island.show_island(has)
@@ -1064,6 +1077,8 @@ class GenFill(QObject):
         if self.work.running or not self.layer.has():
             return
         e = self.editor
+        if self.layer.heavy:
+            return e.box.say(inpaint.HEAVY.capitalize())
         index = e.index
         path = e.paths[index]
         source = e.erased.get(path, path)

@@ -1,15 +1,19 @@
 """«Увеличить изображение»: открытые нейросети (быстрые и тяжёлые), проба на кусочке и пакет."""
 import os
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from . import stats, store, toolwork
+from . import photoframe, stats, store, toolwork
 from .compare import qimage
 from .neural import redraw, upscaler
 from .shutterpage import ShutterPage
 from .upscaleparts import ModelRow
 from .cutoutparts import Soft
-from .voiceparts import Segments
+from .studio import TOP
+from .toolbox import SIDE as HEAD_SIDE
+from .toolparts import painter
+from .voiceparts import Segments, header
 from .widgets import T
 
 GROUPS = (("base", "Обычные"), ("max", "Максимум"))
@@ -101,6 +105,30 @@ class UpscalePage(ShutterPage):
         self.whole_btn.clicked.connect(lambda _=False: self.whole())
         self.whole_btn.hide()
         self.controls_list = [*self.cards, self.factors, self.formats, self.probe_btn]
+        self.view.bare = True
+        self.folds = photoframe.Folds(self)
+        self.handle = photoframe.Handle(self)
+        self.sizes = QLabel()
+        self.sizes.setAlignment(Qt.AlignCenter)
+        self.sizes.setTextFormat(Qt.PlainText)
+        for card in self.cards:
+            card.setFixedHeight(50)
+        self.probe_btn.setFixedHeight(40)
+        self.folds.add("model", "Модель", "models", self.pile(4, *self.cards))
+        self.folds.add("size", "Размер", "typesize", self.pile(10, self.factors, self.formats, self.sizes, self.probe_btn))
+        self.folds.show_one("model", False)
+
+    @staticmethod
+    def pile(gap, *items):
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(gap)
+        for item in items:
+            small = isinstance(item, Segments)
+            box.addWidget(item, 0, Qt.AlignHCenter if small else Qt.Alignment())
+            item.show()
+        return body
 
     # --- настройки -------------------------------------------------------------------
     def terms(self, then):
@@ -209,40 +237,54 @@ class UpscalePage(ShutterPage):
         return left, top, left + side_x, top + side_y
 
     # --- расстановка -----------------------------------------------------------------
-    def place_controls(self, px, top, pw):
-        self.whole_btn.setGeometry(self.view.x() + 14, self.view.y() + self.view.height() - 54, 170, 40)
-        for card in self.cards:
-            card.setVisible(bool(self.items))
-            card.setGeometry(px, top, pw, 50)
-            top += 54
-        self.factor_title = top + 6
-        self.factors.move(px + (pw - self.factors.width()) // 2, top + 24)
-        top += 24 + 34
-        self.format_title = top + 8
-        self.formats.move(px + (pw - self.formats.width()) // 2, top + 26)
-        top += 26 + 34
-        self.probe_btn.setGeometry(px, top + 12, pw, 40)
+    def layout_page(self, area):
+        """Та же рамка, что у «Редактора» и «Убрать фон»."""
+        self.invite.setGeometry(area)
+        if not hasattr(self, "folds"):
+            return
+        full, many = bool(self.items), len(self.items) > 1
+        self.panel = side = photoframe.column(self, TOP)
+        stage = photoframe.stage(self, TOP, HEAD_SIDE, many)
+        self.view.setGeometry(stage)
+        self.strip.setGeometry(stage.x(), stage.bottom() + 6, stage.width(), 64)
+        self.strip.setVisible(many)
+        cap = self.clear_btn
+        cap.move(self.width() - photoframe.RIGHT - cap.width() + 8, TOP + 20 - cap.height() // 2)
+        zoom = self.zoom_btns[0]
+        zoom.move(stage.right() - zoom.width() - 4, stage.bottom() - zoom.height() - 4)
+        zoom.raise_()
+        self.whole_btn.setGeometry(stage.x() + 14, stage.bottom() - 54, 170, 40)
+        low = side.bottom() + 1 - photoframe.GO
+        self.folds.setVisible(full)
+        self.folds.setGeometry(side.x(), side.y(), side.width(), low - 10 - side.y())
+        if self.work.running:
+            self.run_btn.setGeometry(side.x(), low, side.width(), photoframe.GO)
+        else:
+            self.dock.move(side.x(), low)
+            self.run_btn.setGeometry(side.x() + 108, low, side.width() - 108, photoframe.GO)
+        self.handle.setVisible(full)
+        self.handle.place(TOP)
+        self.info()
 
-    def paint_extra(self, p):
-        self.heading_line(p, self.factor_title, "ВО СКОЛЬКО РАЗ")
-        self.heading_line(p, self.format_title, "СОХРАНИТЬ КАК")
-        self.paint_info(p)
+    def paintEvent(self, _):
+        from .toolbox import hub_room
+        header(painter(self), self.title, self.status(), TOP, HEAD_SIDE, hub_room(self))
 
-    def paint_info(self, p):
-        """Размер и время — справа под фото, на уровне ленты."""
-        from .studio import text
+    def info(self):
+        """Размер и время: строка в складке «Размер»."""
         item = self.item()
+        if not item:
+            return
         wide, high = item["size"]
         rate = self.setting("rate_" + self.model, 0)
-        fresh = upscaler.ready(self.model)
         when = (f"примерно {duration(rate * passes(item['size'], self.factor, self.model))}"
-                if rate else "время подскажу после пробы" if fresh
+                if rate else "время подскажу после пробы" if upscaler.ready(self.model)
                 else "скачаю один раз и сразу увеличу")
-        right = self.panel.x() - 18
-        base = self.strip.y() + 14
-        for i, line in enumerate((f"{wide}×{high} → {wide * self.factor}×{high * self.factor}", when)):
-            text(p, QRect(right - 240, base + i * 20, 240, 18), line, 11 if i else 13,
-                 T["mu"] if i else T["fg"], 500 if i else 700, align=Qt.AlignRight | Qt.AlignVCenter)
+        words = f"{wide}×{high} → {wide * self.factor}×{high * self.factor}\n{when}"
+        if words != self.sizes.text():
+            self.sizes.setText(words)
+            self.sizes.setStyleSheet(f"color: {T['mu']}; font-size: 12px; font-weight: 600;")
+            self.folds.items["size"].resettle()
 
     # --- работа ----------------------------------------------------------------------
     def timed(self, picture, model, factor, progress, cancelled):

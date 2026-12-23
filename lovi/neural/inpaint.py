@@ -65,6 +65,26 @@ def clusters(mask, cells=96):
     return found
 
 
+SPOT, TOTAL = .06, .12      # больше этой доли кадра LaMa дорисовывает кашу: одно пятно и всё вместе
+HEAVY = "слишком большой кусок: выделяй мелкие предметы, до 6% кадра"
+
+
+def too_big(mask):
+    """Не великовато ли выделение для этой нейросети. mask — массив или «L» (белое — стереть).
+
+    Считаем закрашенное, а не рамку вокруг: длинный провод через всё небо убирается хорошо."""
+    from PIL import Image
+    small = mask if isinstance(mask, Image.Image) else Image.fromarray((np.asarray(mask) > 0).astype(np.uint8) * 255, "L")
+    small = small.convert("L")
+    k = 480 / max(small.size)
+    if k < 1:
+        small = small.resize((max(1, round(small.width * k)), max(1, round(small.height * k))), Image.BILINEAR)
+    data = np.asarray(small) > 40
+    if data.mean() > TOTAL:
+        return True
+    return any(data[top:bottom, left:right].sum() > data.size * SPOT for left, top, right, bottom in clusters(data))
+
+
 def window(box, size):
     """Квадрат вокруг пятна с запасом на окружение, насколько позволяет картинка."""
     wide, high = size
@@ -79,6 +99,8 @@ def window(box, size):
 def erase(picture, selection, progress=lambda *_: None, cancelled=lambda: False, run=run_net):
     """PIL RGB(A) + маска L (белое — стереть) → новая картинка того же размера."""
     from PIL import Image, ImageFilter
+    if too_big(selection):
+        raise toolwork.Failed(HEAVY)
     alpha = picture.getchannel("A") if picture.mode == "RGBA" else None
     out = picture.convert("RGB")
     # выделение чуть расширяем: иначе по контуру остаётся тень предмета

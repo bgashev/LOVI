@@ -10,7 +10,7 @@ from .parts import font
 from .toolparts import heading, painter
 from .widgets import T, animate, button
 
-WIDE = 224
+WIDE = 260
 TINTS = {"sa": ("#8A8580", "#FF4D6D"), "te": ("#3D7BFF", "#FFA02E"), "ti": ("#3FBF6F", "#D65BD0")}
 
 
@@ -418,7 +418,7 @@ class FilterTile(QAbstractButton):
         self.index, self.name, self.own = index, name or photo.FILTERS[index][0], bool(name)
         self.pix = QPixmap()
         self.setCheckable(True)
-        self.setFixedSize(70, 74)
+        self.setFixedSize(82, 80)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
@@ -433,7 +433,7 @@ class FilterTile(QAbstractButton):
     def paintEvent(self, _):
         p = painter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        area = QRectF(3, 6 if not self.underMouse() else 3, 64, 48)
+        area = QRectF(3, 6 if not self.underMouse() else 3, 76, 55)
         shape = QPainterPath()
         shape.addRoundedRect(area, 12, 12)
         p.save()
@@ -451,7 +451,7 @@ class FilterTile(QAbstractButton):
             p.drawPath(shape)
         p.setFont(font(10))
         p.setPen(QColor(T["fg" if self.isChecked() else "mu"]))
-        p.drawText(QRectF(0, 56, 70, 16), Qt.AlignCenter, p.fontMetrics().elidedText(self.name, Qt.ElideRight, 68))
+        p.drawText(QRectF(0, 63, 82, 16), Qt.AlignCenter, p.fontMetrics().elidedText(self.name, Qt.ElideRight, 80))
 
 
 class PhotoView(QWidget):

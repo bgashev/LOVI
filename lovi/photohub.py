@@ -30,6 +30,7 @@ class PhotoHub(QWidget):
         self.carrier = Work(self)            # переносит правки в соседний режим
         self.carrier.finished.connect(self.carried)
         self.bound = ""                      # куда переносим
+        self.aside, self.gone_, self.sliding = False, 0.0, None   # колонка настроек спрятана во всех режимах сразу (photoframe)
         self.seg = Segments(MODES, self.mode, SWITCH_CELL, 40, True)
         self.seg.setParent(self)
         for item in (self.seg, *self.seg.buttons):   # без коралловой рамки фокуса вокруг режима

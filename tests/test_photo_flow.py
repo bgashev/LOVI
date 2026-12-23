@@ -210,13 +210,52 @@ class Flow(unittest.TestCase):
         hub.open_mode("upscale")
         self.assertEqual([i["path"] for i in hub.active().items], [done])
 
-    def test_column_is_not_under_the_switch(self):
-        self.hub.refresh()
+    def test_folds(self):
+        """Раскрыта одна складка, у остальных видно, сколько изменено; «сбросить» чистит только свою."""
         page = self.page
-        switch = self.hub.seg.geometry()
-        tab = page.tab.geometry()
-        self.assertFalse(switch.intersects(tab))
-        self.assertFalse(switch.intersects(page.column()))
+        self.assertEqual(page.folds.now, "light")
+        self.set("ex", 20)
+        self.set("co", 5)
+        self.set("hs2", 30)
+        counts = {key: fold.count for key, fold in page.folds.items.items()}
+        self.assertEqual((counts["light"], counts["hsl"], counts["color"]), (2, 1, 0))
+        page.folds.toggle("crop")
+        self.assertEqual((page.tab.key(), page.cropper.isVisible()), ("crop", True))
+        self.assertEqual([k for k, f in page.folds.items.items() if f.open], ["crop"])
+        page.folds.toggle("crop")
+        self.assertEqual((page.folds.now, page.tab.key(), page.cropper.isVisible()), ("", "edit", False))
+        page.wipe("light")
+        self.assertEqual((page.look["ex"], page.look["hs2"]), (0, 30))
+        page.tab.select("filters")
+        self.assertEqual(page.folds.now, "filters")
+
+    def test_one_frame_for_all_modes(self):
+        """Снимок, колонка и главная кнопка стоят на тех же местах во всех режимах, и ничего не налезает."""
+        hub = self.hub
+        for size in ((1280, 860), (1000, 700)):
+            hub.setGeometry(0, 0, *size)
+            places = []
+            for mode in ("photo", "upscale", "cutout"):
+                hub.open_mode(mode)
+                self.assertTrue(spin(lambda: hub.mode == mode))
+                page = hub.active()
+                page.refresh()
+                go = page.run_btn if mode == "upscale" else page.go_btn
+                places.append((page.view.geometry(), go.geometry().bottomRight()))
+                side = page.folds.geometry() if mode != "cutout" else page.panel()
+                self.assertFalse(hub.seg.geometry().intersects(side))
+                self.assertFalse(page.view.geometry().intersects(side))
+                self.assertLessEqual(go.geometry().bottom(), size[1])
+            self.assertEqual(places[0], places[1])
+            self.assertEqual(places[1], places[2])
+        hub.open_mode("photo")
+        page, wide = self.page, self.page.view.width()
+        page.handle.flip()
+        self.assertTrue(spin(lambda: hub.gone_ == 1.0, 3))
+        self.assertGreater(page.view.width(), wide + 250)
+        page.handle.flip()
+        self.assertTrue(spin(lambda: hub.gone_ == 0.0, 3))
+        self.assertEqual(page.view.width(), wide)
 
 
 if __name__ == "__main__":
