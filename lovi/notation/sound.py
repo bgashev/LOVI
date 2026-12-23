@@ -59,7 +59,7 @@ def order(score):
 class Clock:
     """Время игры ↔ место в партитуре: темпы, замедления, ферматы и повторы."""
 
-    def __init__(self, score):
+    def __init__(self, score, pace=1.0):
         self.score = score
         starts = score.starts()
         tempos = [(0, float(score.bpm))] + sorted((m.t, float(m.text)) for m in score.marks
@@ -83,7 +83,7 @@ class Clock:
                     bpm *= 1 + (goal - 1) * (t - a) / (b - a)
             if any(a <= t < b for a, b in holds):
                 bpm /= 1.8
-            return bpm * Q / 60
+            return bpm * Q / 60 * pace
         swing = [(m.t, low.startswith(("swing", "свинг"))) for m in words
                  if (low := m.text.lower()).startswith(("swing", "свинг", "straight", "ровно"))]
         plain = len(tempos) == 1 and not bends and not holds
@@ -109,6 +109,19 @@ class Clock:
         n = max(0, bisect_right(self.seconds, second) - 1)
         at, a, b, rate = self.pieces[n]
         return min(b - 1, int(a + max(0.0, second - at) * rate))
+
+    def beats(self):
+        """[(секунда, сильная ли)] — доли для метронома по порядку игры. В 6/8 и 12/8 доля — четверть с точкой."""
+        score, starts, out = self.score, self.score.starts(), []
+        for at, a, b, rate in self.pieces:
+            bar = score.bar_at(a)
+            n, d = score.meter(bar)
+            size = 4 * Q // d * (3 if d == 8 and n % 3 == 0 and n > 3 else 1)
+            t = starts[bar] + -(-(a - starts[bar]) // size) * size
+            while t < b:
+                out.append((at + (t - a) / rate, t == starts[bar]))
+                t += size
+        return out
 
     def second(self, t):
         """Первая секунда, когда доходит до места t."""
@@ -337,7 +350,11 @@ class Piano(QObject):
                         break
                 try:
                     self.bank = self.bank or piano.available()
-                    if key[0] == "pedal":
+                    if key[0] == "click":
+                        time = np.arange(int(.05 * RATE)) / RATE
+                        made = np.tile(np.sin(2 * np.pi * (1760 if key[1] else 1175) * time) * np.exp(-time * 95)
+                                       * (.34 if key[1] else .2), (2, 1)).astype(np.float32)
+                    elif key[0] == "pedal":
                         made = piano.press(0, key[1])[1] * .5
                     elif key[0] == "bow":
                         made = bows.one(*key[1:]) * .5
@@ -409,8 +426,9 @@ class Piano(QObject):
             one[2] = min(one[2], self.at + int(.12 * RATE))
         self.queue = [(self.at, k) for k in keys]
 
-    def play(self, line, begin, finish, moves=(), band=()):
-        """line — notes(); с секунды begin до finish. moves — pedal_moves(). band — [((партия, число), её ноты из bowed())]."""
+    def play(self, line, begin, finish, moves=(), band=(), clicks=()):
+        """line — notes(); с секунды begin до finish. moves — pedal_moves(). band — [((партия, число), её ноты из bowed())].
+        clicks — Clock.beats() для метронома."""
         if not self.open():
             return False
         self.live = []
@@ -421,6 +439,8 @@ class Piano(QObject):
         self.zero = self.at + int(.12 * RATE)
         self.queue = [(self.zero + int((n[0] - begin) * RATE), k) for n, k in zip(line, keys)]
         self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up)) for at, up in moves if at >= begin]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("click", strong)) for at, strong in clicks
+                       if begin - .006 <= at < finish]
         for part, rows in band:                    # смычок начинает чуть раньше доли: звуку нужно раскрыться
             for n, (at, seconds, midi, loud, pluck) in enumerate(rows):
                 if at < begin - .006:
@@ -433,7 +453,7 @@ class Piano(QObject):
                 if at < begin + AHEAD:
                     keys.append(key)
                     line.append((at,))
-        soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for _, k in sorted(
+        soon = [("click", True), ("click", False)] * bool(clicks) + [("pedal", False), ("pedal", True)] * bool(moves) + [k for _, k in sorted(
             ((n[0], k) for n, k in zip(line, keys) if n[0] < begin + AHEAD), key=lambda x: x[0])]
         self.want(soon, True)
         # струнные достаются с диска дольше рояля: начинаем, когда первые звуки готовы, иначе вступление съестся

@@ -2210,6 +2210,11 @@ class PhotoEdit(Studio):
         self.box.take(paths)
 
     # --- приближение ---
+    def toast_spot(self):
+        """Подсказка — над фото, а не поверх кнопок."""
+        area = self.photo_area()
+        return QPoint(area.center().x(), area.top() + 14)
+
     def update_zoom(self):
         self.zoombar.show_percent(self.view.zoom)
         self.view.can_drag = not self.fill.on and self.tab.key() != "crop"
@@ -3686,6 +3691,7 @@ class Toolbox(QWidget):
         super().__init__(host)
         self.host = host
         self.ghost = None
+        self.sleepy = None      # заставка, пока инструмент просыпается
         self.pages, self.page = {}, None
         self.waiting = []  # файлы брошены на витрину: ждём, какой инструмент выбрать
         self.message = ""
@@ -3836,6 +3842,9 @@ class Toolbox(QWidget):
             return
         sideways = bool(was) and self.isVisible() and not (self.page or self.waiting or self.query() or reduced_motion())
         self.light.finish()
+        if key == "audio" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            from .notation import warm
+            warm.start()        # заглянули к звуку — нотный движок просыпается заранее
         old = shots(self.shown()) if sideways else []
         self.group = key
         self.arrange()
@@ -3983,6 +3992,12 @@ class Toolbox(QWidget):
             return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
+        if key == "notes":
+            from .notation import warm
+            if not warm.ready():        # движок ещё читается с диска: окно живое, играет заставка
+                if self.sleepy is None:
+                    self.sleepy = warm.Waiting(self, lambda: self.awake(key, start))
+                return
         page = self.screen(key)
         if mode:
             page.open_mode(mode)
@@ -4008,6 +4023,13 @@ class Toolbox(QWidget):
             page.add(files)
         self.update()
         self.moved.emit()
+
+    def awake(self, key, start):
+        veil, self.sleepy = self.sleepy, None
+        self.open(key, start)
+        if veil is not None:
+            veil.hide()
+            veil.deleteLater()
 
     def open_chat(self, start=False):
         """LOVI AI — своя страница рядом с инструментами: переключатель в шапке."""
@@ -4161,10 +4183,12 @@ class Toolbox(QWidget):
         note.setStyleSheet(f"background: {T['fg']}; color: {T['bg']}; border-radius: 16px; "
                            "padding: 9px 18px; font-size: 13px; font-weight: 700;")
         note.setText(text)
-        wide = min(520, page.width() - 80)
+        note.ensurePolished()
+        wide = min(520, page.width() - 80, note.fontMetrics().horizontalAdvance(text) + 48)    # по размеру слов
         note.setFixedWidth(wide)
         note.adjustSize()
-        note.move((page.width() - wide) // 2, 112)
+        spot = getattr(page, "toast_spot", lambda: None)() or QPoint(page.width() // 2, 112)
+        note.move(max(12, min(page.width() - wide - 12, spot.x() - wide // 2)), spot.y())
         note.show()
         note.raise_()
         note.timer.start(5000)
@@ -4271,6 +4295,8 @@ class Toolbox(QWidget):
 
     def resizeEvent(self, _):
         self.arrange()
+        if self.sleepy is not None:
+            self.sleepy.setGeometry(self.rect())
         for page in self.pages.values():
             page.setGeometry(self.rect())
 

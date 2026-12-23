@@ -333,10 +333,150 @@ class NoteCard(QWidget):
         card(p, QRectF(self.rect()), 24)
 
 
+def tiny(kind):
+    """Рисунок для строки меню или «Пьесы»: (p, QRectF, цвет)."""
+    def sign(p, box, tone):
+        p.save()
+        p.translate(box.topLeft())
+        p.scale(box.width() / 24, box.height() / 24)
+        ink = QColor(tone)
+        pen = QPen(ink, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        line = lambda *points: p.drawPolyline([QPointF(*q) for q in points])
+
+        def word(value, size=8.5, y=13):
+            p.setFont(face(1, 800))
+            font = p.font()
+            font.setPixelSize(int(size))
+            p.setFont(font)
+            p.drawText(QRectF(-4, y, 32, 11), Qt.AlignCenter, value)
+        if kind in ("new", "pdf", "xml"):
+            line((13, 3), (6, 3), (6, 21 if kind == "new" else 11))
+            line((13, 3), (18, 8), (18, 21 if kind == "new" else 11))
+            line((13, 3), (13, 8), (18, 8))
+            if kind == "new":
+                line((6, 21), (18, 21))
+                line((12, 12), (12, 18))
+                line((9, 15), (15, 15))
+            else:
+                word("PDF" if kind == "pdf" else "</>", 9)
+        elif kind == "open":
+            line((3, 19), (3, 5), (9, 5), (11, 8), (19, 8), (19, 11))
+            line((3, 19), (6.5, 11), (22, 11), (18.5, 19), (3, 19))
+        elif kind in ("save", "saveas"):
+            line((4, 4), (16, 4), (20, 8), (20, 20), (4, 20), (4, 4))
+            line((8, 4), (8, 9), (15, 9), (15, 4))
+            if kind == "save":
+                line((8, 20), (8, 14), (16, 14), (16, 20))
+            else:
+                line((8, 17), (9, 14), (14, 12.5), (16, 14.5), (11, 17), (8, 17))
+        elif kind == "midi":
+            p.drawRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+            for x in (9, 15):
+                line((x, 12), (x, 19))
+            p.setBrush(ink)
+            for x in (7.6, 13.6):
+                p.drawRect(QRectF(x, 5, 2.8, 7))
+        elif kind == "sound":
+            p.setBrush(ink)
+            p.drawEllipse(QRectF(5, 15, 6.5, 5))
+            line((11.2, 17), (11.2, 4), (18, 7), (18, 10.5))
+        elif kind == "wave":
+            for x, y in ((4, 3), (8, 6), (12, 9), (16, 5), (20, 2)):
+                line((x, 12 - y), (x, 12 + y))
+        elif kind == "key":
+            for x in (9, 15):
+                line((x, 5), (x, 21))
+            for y in (9.5, 15.5):
+                p.setPen(QPen(ink, 2.8, Qt.SolidLine, Qt.FlatCap))
+                line((5, y + 1.2), (19, y - 1.8))
+        elif kind == "meter":
+            word("3", 13, 0)
+            word("4", 13, 12)
+        elif kind == "bpm":
+            line((8.5, 20), (6.5, 20), (10, 4), (14, 4), (17.5, 20), (8.5, 20))
+            line((12, 16), (18, 6))
+        elif kind == "bars":
+            for y in (7, 12, 17):
+                p.setPen(QPen(ink, 1.1))
+                line((3, y), (21, y))
+            p.setPen(pen)
+            for x in (3, 12, 21):
+                line((x, 6), (x, 18))
+        elif kind == "shift":
+            line((8, 20), (8, 5))
+            line((4, 9), (8, 5), (12, 9))
+            line((16, 4), (16, 19))
+            line((12.5, 15), (16, 19), (19.5, 15))
+        elif kind == "strings":
+            path = QPainterPath(QPointF(12, 9))
+            path.cubicTo(17, 8, 16.5, 12.5, 14.8, 13.8)
+            path.cubicTo(18.5, 15.5, 17.5, 22, 12, 22)
+            path.cubicTo(6.5, 22, 5.5, 15.5, 9.2, 13.8)
+            path.cubicTo(7.5, 12.5, 7, 8, 12, 9)
+            p.drawPath(path)
+            line((12, 9), (12, 2))
+            line((10.3, 3.5), (13.7, 3.5))
+            line((10, 18), (14, 18))
+        elif kind == "space":
+            draw(p, "hall", QRectF(0, 0, 24, 24), ink)
+        p.restore()
+    return sign
+
+
+class Transport(QWidget):
+    """Пульт сверху: в начало, играть, по кругу, метроном, темп разучивания и время."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        flat = lambda icon, tip, slot: self.dress(IconButton(icon, "", slot, "flat", self), tip)
+        self.first = flat("prev", "В начало  ·  Home", page.rewind)
+        self.play = self.dress(IconButton("play", "", page.toggle, "go", self), "Играть  ·  Пробел")
+        self.loop = flat("loop", "По кругу: выбранное или вся пьеса  ·  L", page.toggle_loop)
+        self.click = flat("metro", "Метроном  ·  M", page.toggle_click)
+        self.pace = self.dress(IconButton("", "×1", page.next_pace, "flat", self), "Медленнее, чтобы разучить")
+        self.wide = True
+
+    @staticmethod
+    def dress(item, tip):
+        item.setToolTip(tip)
+        item.setAccessibleName(tip.partition("  ·")[0])
+        item.setFocusPolicy(Qt.NoFocus)
+        return item
+
+    def length(self, wide):
+        return 46 + 58 + 46 + 46 + 58 + (112 if wide else 0) + 12
+
+    def put(self, x, y, wide):
+        self.wide = wide
+        self.setGeometry(int(x), int(y), self.length(wide), 52)
+        at = 6
+        for item, size in ((self.first, 42), (self.play, 46), (self.loop, 42), (self.click, 42), (self.pace, 54)):
+            gap = 6 if item is self.play else 2
+            item.setGeometry(at + gap // 2 + (item is not self.play), 26 - (23 if item is self.play else 20),
+                             size, 46 if item is self.play else 40)
+            at += size + gap + 2
+        self.edge = at
+        self.update()
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        p.drawRoundedRect(QRectF(self.rect()), 26, 26)
+        if self.wide:
+            now, whole = self.page.clock_now()
+            stamp = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"
+            text(p, QRectF(self.edge + 4, 0, 50, 52), stamp(now), 15, None, 700, align=Qt.AlignRight | Qt.AlignVCenter)
+            text(p, QRectF(self.edge + 58, 1, 56, 52), "/ " + stamp(whole), 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+
+
 class Song(QWidget):
-    """«Пьеса»: тональность, размер, темп, такты и помещение."""
+    """«Пьеса»: тональность, размер, темп, такты, транспонирование и помещение."""
     asked = Signal(str)
-    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("strings", "Струнные"), ("space", "Звучит в"))
+    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("shift", "Сдвинуть"), ("strings", "Струнные"), ("space", "Звучит в"))
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -355,7 +495,7 @@ class Song(QWidget):
 
     def show_values(self, values, right, top):
         self.values = values
-        w, h = 292, 24 + 52 * len(self.ROWS)
+        w, h = 324, 24 + 52 * len(self.ROWS)
         self.setGeometry(int(right - w), int(top), w, h)
         for n, (name, _) in enumerate(self.ROWS):
             y = 12 + n * 52
@@ -379,7 +519,8 @@ class Song(QWidget):
         card(p, QRectF(self.rect()), 22)
         for n, (name, title) in enumerate(self.ROWS):
             y = 12 + n * 52
-            text(p, QRectF(20, y, 130, 52), title, 13, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+            tiny(name)(p, QRectF(20, y + 16, 20, 20), T["mu"])
+            text(p, QRectF(52, y, 130, 52), title, 13, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
             p.setPen(Qt.NoPen)
             p.setBrush(cool())
             if name in self.pick:

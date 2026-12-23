@@ -101,19 +101,64 @@ def command(folder):
     return base + ["--analysis", folder]
 
 
+LINGER = 240.0      # с: столько процесс с открытой нейросетью ждёт следующего дела
+resting = []        # такие процессы: [(процесс, когда освободился)]
+_pool = threading.Lock()
+
+
+def _listen(process):
+    """Строки процесса — в очередь: чтение не держит того, кто ждёт."""
+    process.lines = queue.Queue()
+
+    def read_on():
+        for line in process.stdout:
+            process.lines.put(line)
+        process.lines.put(None)
+    threading.Thread(target=read_on, daemon=True).start()
+    return process
+
+
+def _sitter():
+    """Процесс, который не выходит после дела: нейросеть в нём уже открыта."""
+    with _pool:
+        while resting:
+            process, _ = resting.pop()
+            if process.poll() is None:
+                return process
+    return _listen(_spawn(None))
+
+
+def _rest(process):
+    with _pool:
+        resting.append((process, time.monotonic()))
+
+    def leave():
+        with _pool:
+            old = [item for item in resting if time.monotonic() - item[1] >= LINGER - 1]
+            resting[:] = [item for item in resting if item not in old]
+        for one, _ in old:
+            live.discard(one)
+            one.kill()
+    timer = threading.Timer(LINGER, leave)
+    timer.daemon = True
+    timer.start()
+
+
 def _spawn(folder):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-    return subprocess.Popen(command(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    line = command(folder) if folder else [*command("")[:-2], "--analysis-stay"]
+    return subprocess.Popen(line, stdin=subprocess.DEVNULL if folder else subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, env=env, encoding="utf-8", errors="replace",
                             creationflags=quiet)
 
 
 def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False, arrays=None,
-        take=None, event=None, litter=()):
+        take=None, event=None, litter=(), stay=False):
     """(итог, звук или None). Отмена отпускает сразу, процесс догасает сам.
     arrays кладутся в папку задания, take(папка) забирает готовое, event(папка, номер) — часть
-    работы готова; litter — файлы, которые не должны остаться, если дело не доведено до конца."""
+    работы готова; litter — файлы, которые не должны остаться, если дело не доведено до конца.
+    stay — процесс не выходит, а ждёт следующего такого же дела."""
     folder = tempfile.mkdtemp(prefix="lovi-apart-")
     process, whole = None, False
     try:
@@ -124,7 +169,12 @@ def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False,
                 np.save(os.path.join(folder, "audio.npy"), audio)
             for name, value in (arrays or {}).items():
                 np.save(os.path.join(folder, name + ".npy"), value)
-            process = _spawn(folder)
+            if stay:
+                process = _sitter()
+                process.stdin.write(folder + "\n")
+                process.stdin.flush()
+            else:
+                process = _spawn(folder)
         except OSError as problem:
             raise Unavailable(str(problem)) from None
         live.add(process)
@@ -143,6 +193,9 @@ def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False,
     finally:
         if process is None:
             shutil.rmtree(folder, ignore_errors=True)
+        elif stay and whole:
+            shutil.rmtree(folder, ignore_errors=True)
+            _rest(process)
         else:
             threading.Thread(target=_bury, args=(process, folder, () if whole else litter),
                              daemon=True).start()
@@ -150,14 +203,7 @@ def run(job, ask, audio=None, progress=lambda *_: None, cancelled=lambda: False,
 
 def _follow(process, progress, cancelled, event=None):
     """Пересказывать ход, пока процесс не закончит."""
-    lines = queue.Queue()
-
-    def listen():
-        for line in process.stdout:
-            lines.put(line)
-        lines.put(None)
-
-    threading.Thread(target=listen, daemon=True).start()
+    lines = getattr(process, "lines", None) or _listen(process).lines
     up = False
     while True:
         if cancelled():
@@ -187,6 +233,8 @@ def _bury(process, folder, litter=()):
     try:
         if process.poll() is None:
             open(os.path.join(folder, "stop"), "w").close()
+            if process.stdin:
+                process.stdin.close()       # постоянный процесс доделает и выйдет
             process.wait(GRACE)
     except (OSError, subprocess.TimeoutExpired):
         process.kill()
@@ -212,11 +260,25 @@ def drop():
 
 
 # --- со стороны дочернего процесса ---------------------------------------------------
-def serve(folder) -> int:
-    global inside
-    inside = True
+def stay() -> int:
+    """Дела одно за другим: папка на строку. Окно закрылось — выходим."""
+    calm()
+    for line in sys.stdin:
+        if line.strip():
+            serve(line.strip(), False)
+    return 0
+
+
+def calm():
     if hasattr(os, "nice"):
         os.nice(5)
+
+
+def serve(folder, once=True) -> int:
+    global inside
+    inside = True
+    if once:
+        calm()
 
     def tell(what):
         try:

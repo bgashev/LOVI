@@ -2,22 +2,38 @@
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..widgets import T
 from . import glyphs, paper
-from .model import LEFT, Q, RIGHT, WHOLE
+from .model import LEFT
 
 GAP = 18
 LEFT_PAD = 40                # десятые миллиметра слева от строки: там фигурная скобка
 INK, HAND = "#E2401C", "#2F6FA8"
+MAGNET = 34                  # px: с какого расстояния конец лиги прилипает к ноте
+
+
+def dark():
+    return QColor(T["bg"]).lightness() < 128
+
+
+def look():
+    """(бумага, чернила) под тему."""
+    return ("#23201C", "#EDE7DD") if dark() else ("#FFFFFF", "#16130f")
 
 
 def tint(p, box, color):
-    """Чёрное внутри box становится цветным, белая бумага остаётся белой."""
-    p.setCompositionMode(QPainter.CompositionMode_Screen)
-    p.fillRect(box, QColor(color))
+    """Нарисованное внутри box становится цветным, бумага остаётся бумагой."""
+    if dark():                                   # светлое на тёмном: умножаем, бумагу это почти не трогает
+        p.setCompositionMode(QPainter.CompositionMode_Multiply)
+        p.fillRect(box, QColor(color).lighter(150))
+        p.setCompositionMode(QPainter.CompositionMode_Lighten)
+        p.fillRect(box, QColor(look()[0]))
+    else:
+        p.setCompositionMode(QPainter.CompositionMode_Screen)
+        p.fillRect(box, QColor(color))
     p.setCompositionMode(QPainter.CompositionMode_SourceOver)
 
 
@@ -26,7 +42,8 @@ class Sheet(QWidget):
     dragged = Signal(object, float, float)       # Touch, сдвиг по времени (тики), сдвиг по ступеням
     released = Signal(bool)          # двигали ли
     framed = Signal(QRectF, int, bool)           # рамка выделения на листе, номер листа, добавить ли
-    titled = Signal()
+    titled = Signal(str)             # надпись, по которой щёлкнули: "title" или ключ paper.FIELDS
+    linked = Signal(str, str)        # лига: имена двух головок
 
     def __init__(self, page):
         super().__init__()
@@ -37,6 +54,8 @@ class Sheet(QWidget):
         self.pen = False
         self.goal = self.ghost = None                # куда сядет нота и где она нарисована
         self.touch, self.start, self.moved_far, self.frame = None, QPointF(), False, None
+        self.linking, self.arc = "", None            # рисуем лигу: [имя первой ноты, точка мыши, имя второй или ""]
+        self.over = ""                               # надпись под мышкой
         self.fly = QTimer(self)
         self.fly.setInterval(15)
         self.fly.timeout.connect(self.glide)
@@ -110,6 +129,27 @@ class Sheet(QWidget):
                     best = (far, name)
         return best[1] if best else ""
 
+    def note_near(self, point, but=""):
+        """Ближайшая головка: к ней прилипает конец лиги, целиться точно не нужно."""
+        number, x, y = self.on_paper(point)
+        best = (MAGNET / self.k, "")
+        for placed in self.layout_.rows:
+            if placed.page != number or not placed.rect.adjusted(-20, -80, 20, 80).contains(QPointF(x, y)):
+                continue
+            for name, box in placed.row.heads.items():
+                if name[0] == "n" and name.split("_")[0] != but.split("_")[0]:
+                    c = box.translated(placed.x, placed.y).center()
+                    best = min(best, (math.hypot(c.x() - x, c.y() - y), name))
+        return best[1]
+
+    def field_at(self, point):
+        """Надпись на первом листе под точкой."""
+        number, x, y = self.on_paper(point)
+        if number:
+            return ""
+        spot = QPointF(x, y)
+        return next((n for n, f in paper.FIELDS.items() if f[0].contains(spot)), "title" if paper.TITLE.contains(spot) else "")
+
     def spot_at(self, point):
         """Куда сядет нота: (Placed, стан, тик, ступень) или None."""
         number, x, y = self.on_paper(point)
@@ -129,7 +169,7 @@ class Sheet(QWidget):
 
     # --- нота под курсором плывёт к своему месту ---
     def aim(self, point):
-        spot = self.spot_at(point) if self.pen and not self.head_busy(point) else None
+        spot = self.spot_at(point) if self.pen and not self.linking and not self.head_busy(point) else None
         if spot is None:
             if self.goal:
                 self.goal = self.ghost = None
@@ -169,6 +209,12 @@ class Sheet(QWidget):
         if not self.layout_:
             return
         point = event.position()
+        if self.linking:
+            if self.arc:
+                self.arc[1:] = [point, self.note_near(point, self.arc[0])]
+            self.setCursor(Qt.PointingHandCursor if self.note_near(point) else Qt.CrossCursor)
+            self.hint = self.note_near(point) if not self.arc else ""
+            return self.update()
         if self.touch is not None:
             away = point - self.start
             if not self.moved_far and math.hypot(away.x(), away.y()) < 5:
@@ -184,18 +230,36 @@ class Sheet(QWidget):
             return self.update()
         self.aim(point)
         name = self.head_at(point)
-        self.setCursor(Qt.PointingHandCursor if name and (name[0] == "n" or not self.pen) else
+        over = "" if self.goal or name else self.field_at(point)
+        if over != self.over:
+            self.over = over
+            self.update()
+        self.setCursor(Qt.PointingHandCursor if name and (name[0] == "n" or not self.pen) else Qt.IBeamCursor if over else
                        Qt.BlankCursor if self.goal else Qt.ArrowCursor)
 
     def leaveEvent(self, _):
         self.goal = self.ghost = None
+        self.over = self.hint = ""
         self.update()
+
+    hint = ""                        # нота, с которой начнётся лига
 
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton or not self.layout_:
             return
         self.page.setFocus()
         point = event.position()
+        if self.linking:
+            if self.arc:                         # вторым щелчком: первая нота уже выбрана
+                two = self.note_near(point, self.arc[0])
+                if two:
+                    one, self.arc = self.arc[0], None
+                    self.linked.emit(one, two)
+                    return self.update()
+            one = self.note_near(point)
+            self.start = point
+            self.arc = [one, point, ""] if one else None
+            return self.update()
         name = self.head_at(point)
         add = event.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)
         if name and (name[0] == "n" or not self.pen):
@@ -208,14 +272,22 @@ class Sheet(QWidget):
         spot = self.spot_at(point)
         if self.pen and spot:
             return self.pressed.emit({"name": "", "spot": spot, "mods": event.modifiers()})
-        number, _, y = self.on_paper(point)
-        if number == 0 and 120 < y < 320:
-            return self.titled.emit()
+        field = self.field_at(point)
+        if field:
+            return self.titled.emit(field)
         self.frame = QRectF(point, point)
         if not add:
             self.pressed.emit({"name": "", "spot": None, "mods": event.modifiers()})
 
     def mouseReleaseEvent(self, event):
+        if self.linking:
+            away = event.position() - self.start
+            if self.arc and math.hypot(away.x(), away.y()) > 8:      # протянули; просто щёлкнули — ждём вторую
+                (one, _, _), two = self.arc, self.note_near(event.position(), self.arc[0])
+                self.arc = None
+                if two:
+                    self.linked.emit(one, two)
+            return self.update()
         if self.touch is not None:
             self.touch = None
             self.released.emit(self.moved_far)
@@ -229,9 +301,9 @@ class Sheet(QWidget):
 
     # --- рисование ---
     def row_picture(self, row):
-        key = (round(self.k, 4), self.devicePixelRatioF())
+        key = (round(self.k, 4), self.devicePixelRatioF(), look()[1])
         if getattr(row, "pic_key", None) != key:
-            row.pic, row.pic_key = paper.picture(row, self.k, key[1], LEFT_PAD), key
+            row.pic, row.pic_key = paper.picture(row, self.k, key[1], LEFT_PAD, key[2]), key
         return row.pic
 
     def paintEvent(self, event):
@@ -249,13 +321,15 @@ class Sheet(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 20))
             p.drawRoundedRect(box.translated(0, 3), 14, 14)
-            p.setBrush(QColor("white"))
+            p.setBrush(QColor(look()[0]))
             p.drawRoundedRect(box, 14, 14)
             if number == 0:
                 p.save()
                 p.translate(c)
                 p.scale(k, k)
-                paper.paint_title(p, self.page.score, "#16130f")
+                paper.paint_title(p, self.page.score, look()[1])
+                if not self.page.piano.on:
+                    paper.paint_hints(p, self.page.score, look()[1], self.over)
                 p.restore()
             if self.layout_.pages > 1:
                 p.setPen(QColor("#8d867d"))
@@ -284,7 +358,7 @@ class Sheet(QWidget):
                 glow.setAlpha(34)
                 p.setPen(Qt.NoPen)
                 p.setBrush(glow)
-                p.setCompositionMode(QPainter.CompositionMode_Multiply)
+                p.setCompositionMode(QPainter.CompositionMode_Screen if dark() else QPainter.CompositionMode_Multiply)
                 p.drawEllipse(box.center(), box.width() * .85, box.width() * .85)
                 p.setCompositionMode(QPainter.CompositionMode_SourceOver)
                 tint(p, box, HAND)
@@ -302,6 +376,8 @@ class Sheet(QWidget):
             p.drawRoundedRect(QRectF(line.x() - 1, line.y() - 8, 2, line.height() + 16), 1, 1)
         if self.goal and self.ghost is not None:
             self.draw_ghost(p)
+        if self.linking:
+            self.draw_arc(p)
         if self.frame is not None:
             shade = QColor(HAND)
             p.setPen(QPen(shade, 1.5))
@@ -309,6 +385,36 @@ class Sheet(QWidget):
             p.setBrush(shade)
             p.drawRoundedRect(self.frame.normalized(), 6, 6)
         p.end()
+
+    def draw_arc(self, p):
+        """Лига, пока её тянут: от первой ноты к мыши, у второй ноты конец прилипает."""
+        tone = QColor(T["ac"])
+        names = [self.arc[0], self.arc[2]] if self.arc else [self.hint]
+        for name in names:
+            box = self.head_box(name) if name else None
+            if box:
+                tone.setAlpha(60)
+                p.setPen(Qt.NoPen)
+                p.setBrush(tone)
+                p.drawEllipse(box.center(), box.width() * .95, box.width() * .95)
+        one = self.head_box(self.arc[0]) if self.arc else None
+        if not one:
+            return
+        two = self.head_box(self.arc[2]) if self.arc[2] else None
+        a, b = one.center(), two.center() if two else self.arc[1]
+        event = self.page.by_id.get(int(self.arc[0][1:].split("_")[0]))
+        up = 1 if event and event.staff == LEFT else -1
+        a, b = a + QPointF(0, up * one.height() * 1.2), b + QPointF(0, up * one.height() * (1.2 if two else 0))
+        far = math.hypot(b.x() - a.x(), b.y() - a.y())
+        lift = up * min(46.0, 8 + far * .22)
+        arc = QPainterPath(a)
+        arc.cubicTo(a + (b - a) * .28 + QPointF(0, lift), a + (b - a) * .72 + QPointF(0, lift), b)
+        back = lift - up * max(2.0, one.height() * .42)            # середина толще концов, как в печати
+        arc.cubicTo(a + (b - a) * .72 + QPointF(0, back), a + (b - a) * .28 + QPointF(0, back), a)
+        tone.setAlpha(255 if two else 170)
+        p.setBrush(tone)
+        p.setPen(QPen(tone, 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(arc)
 
     def column(self, p, t, color):
         """Место ввода: мягкая полоса на обоих станах."""

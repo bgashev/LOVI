@@ -1,25 +1,24 @@
-"""Заливка в «Фоторедакторе»: выделил область — на фото появился остров, нажал — рой, свечение
-и заплатка. Сейчас «Убрать» работает на LaMa (та же нейросеть, что у ластика), остальное — позже."""
+"""Заливка в «Фоторедакторе»: выделил область — на фото появился остров, нажал — предмет рассыпался
+на точки и появилась заплатка. Сейчас «Убрать» работает на LaMa (та же нейросеть, что у ластика), остальное — позже."""
 import math
+import os
 import random
 
 import numpy as np
 from PIL import Image, ImageFilter
-from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBitmap, QColor, QConicalGradient, QFontMetricsF, QImage, QLinearGradient,
                            QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QRegion,
                            QTransform)
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from . import stats, toolwork
+from . import heavy, stats, toolwork
 from .llm import lens
 from .neural import inpaint
 from .parts import font
 from .widgets import T
 from .viewers import sheet
 
-RAINBOW = ("#ff5fa2", "#ff9a3c", "#ffd23f", "#43e0a4", "#3fa9ff", "#8a5bff", "#ff5fa2")
-GLOW_SIDE = 360          # по какой стороне считаем свечение: хватает для мягкого ореола
 OUT = QEasingCurve(QEasingCurve.OutBack)
 SOFT = QEasingCurve(QEasingCurve.InOutCubic)
 
@@ -28,13 +27,20 @@ def ease(x, curve=SOFT):
     return curve.valueForProgress(max(0.0, min(1.0, x)))
 
 
-def rainbow(angle, alpha=1.0):
-    """Радужный конус, который крутится по кругу."""
+def shades():
+    """Переливы цвета программы: от него к белому и обратно."""
+    base = QColor(T["ac"])
+    mix = lambda k: QColor(*(round(a + (255 - a) * k) for a in base.getRgb()[:3]))
+    return [mix(k) for k in (0, .15, .75, .2, 0, .1, 0)]
+
+
+def swirl(angle, alpha=1.0):
+    """Конус переливов, который крутится по кругу."""
     grad = QConicalGradient(0, 0, angle)
-    for i, name in enumerate(RAINBOW):
+    for i, name in enumerate(shades()):
         colour = QColor(name)
         colour.setAlphaF(alpha)
-        grad.setColorAt(i / (len(RAINBOW) - 1), colour)
+        grad.setColorAt(i / (7 - 1), colour)
     return grad
 
 
@@ -45,16 +51,8 @@ def gray(image):
     return rows[:, :image.width()].copy()
 
 
-def white(alpha):
-    """Альфа (0..1, высота×ширина) → QImage белого цвета с этой прозрачностью."""
-    a = np.ascontiguousarray((np.clip(alpha, 0, 1) * 255).astype(np.uint8))
-    rgba = np.stack([a, a, a, a], axis=-1)           # предумноженный белый
-    return QImage(rgba.data, a.shape[1], a.shape[0], a.shape[1] * 4,
-                  QImage.Format_RGBA8888_Premultiplied).copy()
-
-
 class FillLayer(QWidget):
-    """Прозрачный слой над фото: рисует выделение, свечение, рой и проявление заплатки."""
+    """Прозрачный слой над фото: рисует выделение, свечение, ход работы и проявление заплатки."""
     selected = Signal(bool)      # есть ли что заливать
     finished = Signal(object)    # проявление закончилось: заплатка легла на фото
     sized = Signal(int)          # колесом изменили кисть
@@ -64,13 +62,14 @@ class FillLayer(QWidget):
         self.view = view
         self.tool, self.size, self.rubber = "lasso", 36, False   # rubber: убирать из выделения
         self.mask = None                 # QImage Grayscale8 размером с превью
-        self.alpha = None                # свечение вокруг выделения
-        self.inside = None               # numpy bool: где рой
+        self.inside = None               # numpy bool: что выделено
         self.bounds = None               # (x0, y0, x1, y1) в точках превью
         self.phase = "idle"              # idle | busy | reveal
         self.start, self.result_at, self.patch, self.payload = 0.0, 0.0, None, None
         self.trail, self.origin, self.here, self.drawing = [], None, QPointF(), False
-        self.parts = []
+        self.stamp, self.born = 0, 0.0   # номер выделения; когда оно появилось
+        self.ready = (None, None, [])    # выделение на экране: (ключ, путь, [(кольцо, длина)])
+        self.grid = (None, [], 1.0)      # точки внутри него
         self.heavy = False               # выделено больше, чем нейросеть дорисует прилично
         self.shape = QPainterPath()      # выделение векторами в точках превью: чёткое при любом зуме
         self.stroke = []                 # точки текущего мазка кисти (в точках превью)
@@ -85,7 +84,7 @@ class FillLayer(QWidget):
         """size — размер превью в точках."""
         self.mask = QImage(size[0], size[1], QImage.Format_Grayscale8)
         self.mask.fill(0)
-        self.alpha = self.inside = self.bounds = None
+        self.inside = self.bounds = None
         self.shape = QPainterPath()
         self.phase, self.patch = "idle", None
         self.setGeometry(self.view.rect())
@@ -105,8 +104,7 @@ class FillLayer(QWidget):
         if self.mask is not None:
             self.mask.fill(0)
         self.shape = QPainterPath()
-        self.alpha = self.inside = self.bounds = None
-        self.parts = []
+        self.inside = self.bounds = None
         self.selected.emit(False)
         self.update()
 
@@ -124,8 +122,7 @@ class FillLayer(QWidget):
         if self.mask is not None:
             self.mask.fill(0)
         self.shape = QPainterPath()
-        self.alpha = self.inside = self.bounds = None
-        self.parts = []
+        self.inside = self.bounds = None
         self.update()
 
     def full_mask(self, size):
@@ -234,25 +231,16 @@ class FillLayer(QWidget):
 
     # --- обсчёт выделения ---
     def measure(self):
-        """После каждого мазка: рамка, ореол, точки для роя."""
+        """После каждого мазка: рамка и не великовато ли."""
         data = gray(self.mask) > 0
         if not data.any():
             return self.clear()
         ys, xs = np.where(data)
         self.bounds = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
-        h, w = data.shape
-        k = GLOW_SIDE / max(w, h)
-        small = Image.fromarray((data * 255).astype(np.uint8), "L").resize(
-            (max(8, round(w * k)), max(8, round(h * k))), Image.BILINEAR)
-        base = np.asarray(small, dtype=np.float32) / 255
-        wide = np.asarray(small.filter(ImageFilter.GaussianBlur(GLOW_SIDE * .028)), np.float32) / 255
-        tight = np.asarray(small.filter(ImageFilter.GaussianBlur(GLOW_SIDE * .008)), np.float32) / 255
-        halo = np.minimum(1.0, np.maximum(wide * 1.6, tight))
-        self.alpha = white(np.clip(halo * (1 - base) + .2 * base, 0, 1))
         self.inside = data
         self.heavy = inpaint.too_big(data)
-        self.parts = [(random.random() * 6.283, math.sqrt(random.random()), .5 + random.random() * 1.4,
-                       random.random() * 2 - 1) for _ in range(240)]
+        self.stamp += 1
+        self.born = _now()
         self.selected.emit(True)
         self.update()
 
@@ -265,7 +253,7 @@ class FillLayer(QWidget):
         self.patch = None
 
     def reveal(self, picture, payload):
-        """Нейросеть закончила: заплатка проявляется, рой разлетается, потом finished."""
+        """Нейросеть закончила: заплатка проявляется волной, потом finished."""
         w, h = self.mask.width(), self.mask.height()
         fresh = picture.convert("RGB").resize((w, h), Image.LANCZOS)
         feather = Image.fromarray(gray(self.mask), "L").filter(
@@ -277,6 +265,8 @@ class FillLayer(QWidget):
         self.payload, self.phase, self.result_at = payload, "reveal", _now()
 
     # --- рисование ---
+    BORN, SWEEP = .55, 1.15      # с: контур прочерчивается; волна проявляет заплатку
+
     def paintEvent(self, _):
         if self.mask is None:
             return
@@ -287,150 +277,213 @@ class FillLayer(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        power, sparks = .55, 0.0
-        if self.phase == "busy":
-            e = t - self.start
-            power = (.75 + .25 * math.sin(e * 4)) * ease(e / .9)
-        elif self.phase == "reveal":
-            u = t - self.result_at
-            power = (.85 + .15 * math.sin(u * 4)) * (1 - ease((u - 1.2) / 1.0))
-            sparks = u
-            if self.patch is not None:
-                p.setOpacity(ease(u / 1.8))
-                p.drawImage(area, self.patch)
-                p.setOpacity(1)
-            if u > 2.7:
-                self.phase, self.patch = "idle", None
-                payload, self.payload = self.payload, None
-                QTimer.singleShot(0, lambda: self.finished.emit(payload))
-        if self.bounds is not None and self.phase == "idle":
-            self.crisp(p, area, t)
-        if self.alpha is not None and self.bounds is not None and self.phase != "idle":
-            self.glow(p, area, t, power)
-            if self.phase == "busy":
-                self.swarm(p, area, t - self.start, 1.0)
-            elif self.phase == "reveal":
-                self.swarm(p, area, t - self.result_at + 3.2, max(0.0, 1 - sparks / 1.4))
-                self.finale(p, area, sparks)
+        path = self.on_screen(area) if self.bounds is not None and not self.shape.isEmpty() else None
+        if path is not None:
+            if self.phase == "idle":
+                born = ease((t - self.born) / self.BORN)
+                self.veil(p, area, path, .42 * born * (0 if self.drawing or self.heavy else 1))
+                if self.heavy:
+                    red = QColor(T["bad"])
+                    red.setAlpha(96)
+                    p.fillPath(path, red)
+                self.contour(p, path, t, born, .16)
+            elif self.phase == "busy":
+                e = t - self.start
+                self.veil(p, area, path, .42 + .14 * ease(e / .8))
+                self.dissolve(p, area, path, e)
+                self.contour(p, path, t, 1.0, .55)
+            else:
+                self.unveil(p, area, path, t - self.result_at)
+        if self.phase == "reveal" and t - self.result_at > self.SWEEP + .35:
+            self.phase, self.patch = "idle", None
+            payload, self.payload = self.payload, None
+            QTimer.singleShot(0, lambda: self.finished.emit(payload))
         if self.drawing:
-            self.live(p, t)
+            self.live(p, area)
         elif self.tool == "brush" and self.phase == "idle" and self.underMouse():
-            p.setPen(QPen(QColor(255, 255, 255, 230), 1.6, Qt.DashLine if self.rubber else Qt.SolidLine))
-            p.setBrush(QColor(255, 255, 255, 40))
-            p.drawEllipse(self.here, self.size / 2, self.size / 2)
+            self.ring(p)
         p.end()
 
-    def crisp(self, p, area, t):
-        """Выделение как в настоящем редакторе: лёгкая заливка и тонкий бегущий контур. Векторы,
-        поэтому при любом приближении край ровный."""
-        if self.shape.isEmpty():
+    def on_screen(self, area):
+        """Выделение на экране. Пересчитываем, только когда поменялось оно само или приближение."""
+        key = (area.left(), area.top(), area.width(), id(self.shape), self.stamp)
+        if self.ready[0] != key:
+            k = area.width() / self.mask.width()
+            path = QTransform(k, 0, 0, k, area.left(), area.top()).map(self.shape)
+            rings = []
+            for ring in path.toSubpathPolygons():
+                one = QPainterPath()
+                one.addPolygon(ring)
+                if one.length() > 12:
+                    rings.append((one, one.length()))
+            self.ready = (key, path, sorted(rings, key=lambda r: -r[1])[:24])
+        return self.ready[1]
+
+    def veil(self, p, area, path, power):
+        """Фото вокруг темнеет, выбранное остаётся ярким: сразу видно, что именно уйдёт."""
+        if power <= 0:
             return
-        k = area.width() / self.mask.width()
-        path = QTransform(k, 0, 0, k, area.left(), area.top()).map(self.shape)
-        tint = QColor(T["bad"] if self.heavy else T["ac"])
-        tint.setAlpha(110 if self.heavy else 46)
-        p.save()
-        p.fillPath(path, tint)
+        around = QPainterPath()
+        around.setFillRule(Qt.OddEvenFill)
+        around.addRect(QRectF(area))
+        around.addPath(path)
+        p.fillPath(around, QColor(10, 9, 8, int(255 * power)))
+
+    def contour(self, p, path, t, born, speed):
+        """Тонкая линия ровно по краю, по ней бежит комета цвета программы."""
+        tone = QColor(T["bad"] if self.heavy else T["ac"])
         p.setBrush(Qt.NoBrush)
-        glow = QConicalGradient(area.center(), -t * 40 % 360)
-        for i, name in enumerate(RAINBOW):
-            colour = QColor(name)
-            colour.setAlphaF(.32)
-            glow.setColorAt(i / (len(RAINBOW) - 1), colour)
-        p.setPen(QPen(glow, 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(path)
-        p.setPen(QPen(QColor(0, 0, 0, 150), 1.6))
-        p.drawPath(path)
-        ants = QPen(QColor(255, 255, 255, 240), 1.6, Qt.CustomDashLine, Qt.FlatCap, Qt.RoundJoin)
-        ants.setDashPattern([4, 4])
-        ants.setDashOffset(-t * 14 % 8)
-        p.setPen(ants)
-        p.drawPath(path)
-        p.restore()
-
-    def glow(self, p, area, t, power):
-        w, h = self.alpha.width(), self.alpha.height()
-        layer = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-        layer.fill(0)
-        q = QPainter(layer)
-        q.translate(w / 2, h / 2)
-        q.fillRect(QRectF(-w / 2, -h / 2, w, h), rainbow(-t * 63 % 360))
-        q.resetTransform()
-        q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-        q.drawImage(0, 0, self.alpha)
-        q.end()
-        p.save()
-        p.setCompositionMode(QPainter.CompositionMode_Screen)
-        p.setOpacity(max(0.0, min(1.0, power)))
-        p.drawImage(area, layer)
-        p.drawImage(area, layer)
-        p.restore()
-
-    def swarm(self, p, area, e, fade):
-        """Частицы кружат внутри выделения; в финале растворяются."""
-        if fade <= 0 or self.inside is None:
-            return
-        x0, y0, x1, y1 = self.bounds
-        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-        h, w = self.inside.shape
-        k = area.width() / w
-        p.setPen(Qt.NoPen)
-        for a, d, speed, z in self.parts:
-            ang = a + e * speed * (1 + d)
-            span = .72 + .28 * math.sin(e * 2.4 + d * 6)
-            x, y = cx + math.cos(ang) * rx * d * span, cy + math.sin(ang * 1.3) * ry * d * span
-            if not (0 <= x < w and 0 <= y < h and self.inside[int(y), int(x)]):
+        for one, length in self.ready[2]:
+            def draw(width, colour, a, b):
+                """Кусок контура от a до b (доли длины)."""
+                pen = QPen(colour, width, Qt.SolidLine, Qt.RoundCap if b - a < 1 else Qt.FlatCap, Qt.RoundJoin)
+                if b - a < 1:
+                    whole, part = length / width, max(.01, (b - a) * length / width)
+                    pen.setDashPattern([part, max(.01, whole - part)])
+                    pen.setDashOffset(-(a % 1) * whole)
+                p.setPen(pen)
+                p.drawPath(one)
+            soft = QColor(tone)
+            for width, alpha in ((9, 26), (5, 52)):
+                soft.setAlpha(alpha)
+                draw(width, soft, 0, born)
+            draw(3.2, QColor(0, 0, 0, 90), 0, born)
+            draw(1.8, QColor(255, 255, 255, 235), 0, born)
+            if born < 1:
                 continue
-            depth = (z + 1) / 2
-            p.setBrush(QColor(255, 255, 255, int(255 * fade * (.3 + .6 * depth))))
-            r = 1.2 + 2.2 * depth
-            p.drawEllipse(QPointF(area.left() + x * k, area.top() + y * k), r, r)
+            head = t * speed * min(1.0, 900 / length + .35)
+            tail = min(.34, 260 / length)
+            for share, width, alpha in ((1, 2.2, 90), (.66, 2.6, 150), (.36, 3.0, 215), (.14, 3.6, 255)):
+                soft.setAlpha(alpha)
+                draw(width, soft, head - tail * share, head)
+            draw(2.2, QColor(255, 255, 255), head - tail * .05, head)
 
-    def finale(self, p, area, u):
-        """Цветные искры разлетаются от центра, по заплатке проходит мягкая волна."""
-        u = (u - 1.0) / 1.5
-        if u <= 0 or u >= 1:
-            return
-        x0, y0, x1, y1 = self.bounds
-        k = area.width() / self.mask.width()
-        cx, cy = area.left() + (x0 + x1) / 2 * k, area.top() + (y0 + y1) / 2 * k
-        rx, ry = (x1 - x0) / 2 * k, (y1 - y0) / 2 * k
-        big = max(rx, ry, 20)
-        p.save()
-        p.setCompositionMode(QPainter.CompositionMode_Plus)
-        p.setPen(Qt.NoPen)
-        for i in range(46):
-            a = i / 46 * 6.283 + i * .7
-            d = big * (.25 + .7 * u) * (.6 + .4 * ((i * 37) % 10) / 10)
-            colour = QColor.fromHslF(((i * 40) % 360) / 360, .95, .75, max(0.0, 1 - u) * .9)
-            p.setBrush(colour)
-            r = 2.6 * (1 - u) + .6
-            p.drawEllipse(QPointF(cx + math.cos(a) * d * rx / big, cy + math.sin(a) * d * ry / big), r, r)
-        p.restore()
+    def dots(self, area):
+        """Сетка точек внутри выделения: [(x, y, место волны 0…1, свой характер)] на экране."""
+        key = self.ready[0]
+        if self.grid[0] != key:
+            x0, y0, x1, y1 = self.bounds
+            k = area.width() / self.mask.width()
+            count = max(1, int(self.inside.sum()) * k * k)
+            step = max(7.0, math.sqrt(count / 900)) / k
+            points, rng = [], random.Random(7)
+            rows = max(1, int((y1 - y0) / step))
+            for r in range(rows + 1):
+                y = y0 + (r + .5) * step
+                for c in range(int((x1 - x0) / step) + 2):
+                    x = x0 + (c + (r % 2) * .5) * step
+                    if y < self.inside.shape[0] and x < self.inside.shape[1] and self.inside[int(y), int(x)]:
+                        points.append((area.left() + x * k, area.top() + y * k, (y - y0) / max(1, y1 - y0), rng.random()))
+            self.grid = (key, points, step * k)
+        return self.grid[1], self.grid[2]
 
-    def live(self, p, t):
-        """Радужный след за курсором, пока человек обводит."""
-        angle = -t * 63 % 360
+    def dissolve(self, p, area, path, e):
+        """Идёт работа: предмет ровно внутри контура рассыпается на точки, по ним ходит волна."""
+        come = ease(e / .9)
+        p.fillPath(path, QColor(12, 11, 10, int(150 * come)))
+        points, step = self.dots(area)
+        # волна ходит сверху вниз и обратно; у каждой точки чуть своё время: выходит живо, а не строем
+        phase = e * .62 % 2
+        front = SOFT.valueForProgress(phase if phase < 1 else 2 - phase) * 1.3 - .15
+        sizes = [[] for _ in range(7)]
+        for x, y, place, own in points:
+            near = max(0.0, 1 - abs(place + (own - .5) * .16 - front) / .26)
+            level = (.16 + .1 * math.sin(e * 3 + own * 6.3) + .74 * near * near) * come
+            sizes[min(6, int(level * 7))].append(QPointF(x, y + (own - .5) * 5 * near))
+        tone, bright = QColor(T["ac"]), QColor(255, 255, 255)
+        for n, group in enumerate(sizes):
+            if group:
+                share = (n + .5) / 7
+                ink = QColor(*(round(a + (b - a) * share) for a, b in zip(tone.getRgb()[:3], bright.getRgb()[:3])))
+                ink.setAlphaF(.25 + .75 * share)
+                p.setPen(QPen(ink, max(1.2, step * (.14 + .5 * share)), Qt.SolidLine, Qt.RoundCap))
+                p.drawPoints(QPolygonF(group))
+
+    def unveil(self, p, area, path, u):
+        """Готово: волна проходит сверху вниз и оставляет за собой чистое фото."""
+        done = SOFT.valueForProgress(min(1.0, u / self.SWEEP))
+        fade = 1 - ease((u - self.SWEEP * .6) / .6)
+        box = path.boundingRect()
+        front = box.top() + (box.height() + 60) * done - 30
+        if self.patch is not None:
+            soft = QImage(self.rect().size() * self.devicePixelRatioF(), QImage.Format_ARGB32_Premultiplied)
+            soft.setDevicePixelRatio(self.devicePixelRatioF())
+            soft.fill(0)
+            q = QPainter(soft)
+            q.setRenderHint(QPainter.SmoothPixmapTransform)
+            q.setClipRect(box.adjusted(-24, -24, 24, 24))
+            q.drawImage(area, self.patch)
+            edge = QLinearGradient(0, front - 30, 0, front + 30)
+            edge.setColorAt(0, QColor(0, 0, 0, 255))
+            edge.setColorAt(1, QColor(0, 0, 0, 0))
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(QRectF(self.rect()), edge)
+            q.end()
+            p.drawImage(0, 0, soft)
+        self.veil(p, area, path, .56 * fade)
+        if done < 1:                                   # точки впереди волны ещё стоят, позади — погасли
+            p.save()
+            p.setClipRect(QRectF(0, front, self.width(), self.height()))
+            self.dissolve(p, area, path, u + 2)
+            p.restore()
+            p.save()
+            p.setClipPath(path)
+            beam = QLinearGradient(0, front - 26, 0, front + 10)
+            glow = QColor(T["ac"])
+            for at, alpha in ((0, 0), (.75, 130), (.92, 235), (1, 0)):
+                glow.setAlpha(alpha)
+                beam.setColorAt(at, glow)
+            p.fillRect(QRectF(box.left() - 4, front - 26, box.width() + 8, 36), beam)
+            p.restore()
+        p.setOpacity(fade)
+        self.contour(p, path, u, 1.0, .55)
+        p.setOpacity(1)
+
+    def ring(self, p):
+        """Кисть: тонкое кольцо точно по её размеру; ластик — пунктиром."""
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(0, 0, 0, 110), 3.4))
+        p.drawEllipse(self.here, self.size / 2, self.size / 2)
+        p.setPen(QPen(QColor(255, 255, 255, 240), 1.6, Qt.DashLine if self.rubber else Qt.SolidLine))
+        p.drawEllipse(self.here, self.size / 2, self.size / 2)
+
+    def live(self, p, area):
+        """Пока обводят: чёткая линия, лёгкая заливка будущего куска и пунктир, которым он замкнётся."""
+        tone = QColor(T["bad"] if self.rubber else T["ac"])
         path = QPainterPath()
         if self.tool == "lasso" and self.trail:
-            path.moveTo(self.trail[0])
-            for point in self.trail[1:]:
-                path.lineTo(point)
+            path.addPolygon(QPolygonF(self.trail))
         elif self.tool == "rect" and self.origin is not None:
             path.addRoundedRect(QRectF(self.origin, self.here).normalized(), 6, 6)
-        elif self.tool == "brush":
-            path.addEllipse(self.here, self.size / 2, self.size / 2)
-        p.save()
-        for width, alpha in ((16, .12), (10, .22), (4.5, .9)):
-            gradient = QConicalGradient(self.width() / 2, self.height() / 2, angle)
-            for i, name in enumerate(RAINBOW):
-                colour = QColor(name)
-                colour.setAlphaF(alpha)
-                gradient.setColorAt(i / (len(RAINBOW) - 1), colour)
-            p.setPen(QPen(gradient, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        elif self.tool == "brush" and self.stroke:
+            k = area.width() / self.mask.width()
+            path = QTransform(k, 0, 0, k, area.left(), area.top()).map(QPainterPath(brush_line(self.stroke)))
+            tone.setAlpha(120)
             p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(tone, self.size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.drawPath(path)
-        p.restore()
+            return self.ring(p)
+        tone.setAlpha(44)
+        p.fillPath(path, tone)
+        p.setBrush(Qt.NoBrush)
+        for width, colour in ((8, QColor(tone.red(), tone.green(), tone.blue(), 60)), (3.4, QColor(0, 0, 0, 100)),
+                              (2, QColor(255, 255, 255, 245))):
+            p.setPen(QPen(colour, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPath(path)
+        if self.tool == "lasso" and len(self.trail) > 3:
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1.4, Qt.DashLine, Qt.RoundCap))
+            p.drawLine(self.trail[-1], self.trail[0])
+            tone.setAlpha(255)
+            p.setPen(QPen(QColor(255, 255, 255), 2))
+            p.setBrush(tone)
+            p.drawEllipse(self.trail[0], 5, 5)
+
+
+def brush_line(points):
+    line = QPainterPath(points[0])
+    for point in points[1:] or [points[0] + QPointF(.01, 0)]:
+        line.lineTo(point)
+    return line
 
 
 def brush_path(points, width):
@@ -668,8 +721,8 @@ class Island(QWidget):
 
     def border(self, p, box, t):
         gradient = QConicalGradient(box.center(), -t * 160 % 360)
-        for i, name in enumerate(RAINBOW):
-            gradient.setColorAt(i / (len(RAINBOW) - 1), QColor(name))
+        for i, name in enumerate(shades()):
+            gradient.setColorAt(i / (7 - 1), QColor(name))
         p.save()
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(gradient, 2.4))
@@ -721,7 +774,7 @@ class Island(QWidget):
         p.translate(orb)
         p.rotate(t * 330 % 360)
         p.setPen(Qt.NoPen)
-        p.setBrush(rainbow(0))
+        p.setBrush(swirl(0))
         p.drawEllipse(QPointF(0, 0), 13, 13)
         p.restore()
         p.setPen(ink)
@@ -733,8 +786,8 @@ class Island(QWidget):
         p.drawRoundedRect(bar, 2, 2)
         fill = QRectF(bar.left(), bar.top(), max(6.0, bar.width() * self.share), bar.height())
         line = QLinearGradient(bar.left(), 0, bar.right(), 0)
-        for i, name in enumerate(RAINBOW[:-1]):
-            line.setColorAt(i / (len(RAINBOW) - 2), QColor(name))
+        for i, name in enumerate(shades()[:-1]):
+            line.setColorAt(i / (7 - 2), QColor(name))
         p.setBrush(line)
         p.drawRoundedRect(fill, 2, 2)
         stop = QRectF(self.width() - 8 - 70, 10, 70, 36)
@@ -970,6 +1023,8 @@ class GenFill(QObject):
         self.tools.raise_()
         self.editor.arrange()
         self.editor.box.say("Выдели область: лассо, рамка или кисть")
+        if inpaint.ready() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            heavy.wake_eraser()          # пока человек выделяет, нейросеть уже открывается
 
     def leave(self):
         if self.work.running:
@@ -989,7 +1044,10 @@ class GenFill(QObject):
             self.layer.setGeometry(e.view.rect())
             self.tools.move(area.left() + 12, area.center().y() - self.tools.height() // 2)
             self.tools.raise_()
-        self.island.anchor(area.center().x(), area.bottom() - 16)
+        low, zoom = area.bottom() - 16, getattr(e, "zoombar", None)
+        if zoom is not None and area.center().x() + 150 > zoom.x():      # узко: встаём над лупой, а не на неё
+            low = zoom.y() - 10
+        self.island.anchor(area.center().x(), low)
         if self.island.isVisible():
             self.island.raise_()
 

@@ -101,6 +101,14 @@ def erase(picture, selection, progress=lambda *_: None, cancelled=lambda: False,
     from PIL import Image, ImageFilter
     if too_big(selection):
         raise toolwork.Failed(HEAVY)
+    if run is run_net:
+        from .. import heavy
+        from ..analysis import apart
+        if heavy.outside():
+            try:
+                return heavy.erase(picture, selection, progress, cancelled)
+            except apart.Unavailable:
+                pass                # процесс не поднялся: считаем здесь
     alpha = picture.getchannel("A") if picture.mode == "RGBA" else None
     out = picture.convert("RGB")
     # выделение чуть расширяем: иначе по контуру остаётся тень предмета

@@ -1,15 +1,16 @@
 """Чат «Поток»: капсулы кнопок, рой сбоку от ответа, вылет реплики из поля, цитата и «вниз»."""
 import math
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QPushButton, QWidget)
 
 from .. import voiceparts
 from ..parts import font
-from ..widgets import T
+from ..widgets import T, reduced_motion
 from . import chatlook, lens
+from .edges import gauss
 
 GUTTER = 56      # поле слева под рой
 
@@ -147,6 +148,173 @@ def fade_in(widget, ms=320):
     run.valueChanged.connect(step)
     run.finished.connect(done)
     run.start(QVariantAnimation.DeleteWhenStopped)
+
+
+def snapshot(page, card):
+    """Карточка картинкой, без подложки окна."""
+    ratio = page.devicePixelRatioF()
+    shot = QPixmap(max(1, round(card.width() * ratio)), max(1, round(card.height() * ratio)))
+    shot.setDevicePixelRatio(ratio)
+    shot.fill(Qt.transparent)
+    card.render(shot, QPoint(), QRegion(), QWidget.DrawChildren)
+    return shot
+
+
+def faint(shot):
+    small = shot.scaled(max(1, shot.width() // 4), max(1, shot.height() // 4), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    small.setDevicePixelRatio(1)
+    return small
+
+
+class Leave(QWidget):
+    """Карточка, которую убрали: её снимок стоит на месте, пока не придёт новая, и перетекает в неё.
+    Никто не пришёл — тает в размытии."""
+    PATIENCE, TIME = 160, 300
+
+    def __init__(self, page, scroll, card):
+        super().__init__(page)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shot, self.k = snapshot(page, card), 0.0
+        self.small = faint(self.shot)
+        self.spot = QPointF(card.mapTo(scroll.viewport(), QPoint(0, 0)))
+        self.size_ = card.width(), card.height()
+        self.setGeometry(QRect(scroll.viewport().mapTo(page, QPoint(0, 0)), scroll.viewport().size()))
+        self.show()
+        QTimer.singleShot(self.PATIENCE, self, self.go)
+
+    def go(self):
+        run = QVariantAnimation(self)
+        run.setDuration(self.TIME)
+        run.setStartValue(0.0)
+        run.setEndValue(1.0)
+
+        def step(value):
+            self.k = float(value)
+            self.update()
+        run.valueChanged.connect(step)
+        run.finished.connect(self.deleteLater)
+        run.start()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        box = QRectF(self.spot.x(), self.spot.y(), *self.size_)
+        if self.k > 0:
+            soft = gauss(self.small, .6 + 2.4 * self.k)
+            p.setOpacity(1 - self.k)
+            p.drawPixmap(box, soft, QRectF(soft.rect()))
+        p.setOpacity(max(0.0, 1 - self.k * 2))
+        p.drawPixmap(box, self.shot, QRectF(self.shot.rect()))
+        p.end()
+
+
+class Focus(QWidget):
+    """Карточка входит в фокус: всплывает из размытия, чуть подрастая, и мягко садится на место.
+
+    Летит снимок поверх ленты, сама карточка ждёт под ним: эффект прямо на ней внутри размытых краёв
+    ленты Qt не рисует. Снимок следует за карточкой, если лента в это время едет."""
+    RISE, SMALL, TIME = 26.0, .94, 620
+
+    def __init__(self, page, scroll, card, before=None):
+        super().__init__(page)
+        self.scroll, self.card, self.k = scroll, card, 0.0
+        self.before = before          # (снимок ушедшей карточки, её размытая копия, место, размер)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shot = snapshot(page, card)
+        self.wide, self.high = card.width(), card.height()
+        self.small = faint(self.shot)
+        keep_room(card)
+        card.hide()
+        self.setGeometry(QRect(scroll.viewport().mapTo(page, QPoint(0, 0)), scroll.viewport().size()))
+        self.show()
+        self.run = QVariantAnimation(self)
+        self.run.setDuration(self.TIME)
+        self.run.setStartValue(0.0)
+        self.run.setEndValue(1.0)
+        self.run.valueChanged.connect(self.step)
+        self.run.finished.connect(self.land)
+        self.run.start()
+
+    def step(self, value):
+        self.k = float(value)
+        self.update()
+
+    def land(self):
+        from shiboken6 import isValid
+        if isValid(self.card):
+            self.card.show()
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, _):
+        from shiboken6 import isValid
+        if not isValid(self.card):
+            return
+        k = self.k
+        at = self.card.mapTo(self.scroll.viewport(), QPoint(0, 0))
+        ease = 1 - (1 - k) ** 4                              # быстро подлетает, долго садится
+        clear = max(0.0, min(1.0, (k - .12) / .5))
+        clear = clear * clear * (3 - 2 * clear)
+        seen = min(1.0, k / .35)
+        scale = self.SMALL + (1 - self.SMALL) * ease
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        if self.before is not None:        # одна карточка перетекает в другую: место и размер едут вместе
+            shot, small, spot, size = self.before
+            place = QPointF(at) * ease + spot * (1 - ease)
+            for picture, soft, own, share, haze in ((shot, small, size, 1 - clear, clear), (self.shot, self.small, (self.wide, self.high), clear, 1 - clear)):
+                if share <= 0:
+                    continue
+                box = QRectF(place.x(), place.y(), *own)
+                if haze > .02:
+                    misty = gauss(soft, .5 + 2.2 * haze)
+                    p.setOpacity(share)
+                    p.drawPixmap(box, misty, QRectF(misty.rect()))
+                p.setOpacity(share * (1 - haze))
+                p.drawPixmap(box, picture, QRectF(picture.rect()))
+            return p.end()
+        p.translate(at.x() + self.wide / 2, at.y() + self.high / 2 + self.RISE * (1 - ease))
+        p.scale(scale, scale)
+        box = QRectF(-self.wide / 2, -self.high / 2, self.wide, self.high)
+        if clear < 1:
+            soft = gauss(self.small, .6 + 2.6 * (1 - clear))
+            p.setOpacity(seen)
+            p.drawPixmap(box, soft, QRectF(soft.rect()))
+        if clear > 0:
+            p.setOpacity(seen * clear)
+            p.drawPixmap(box, self.shot, QRectF(self.shot.rect()))
+        p.end()
+
+
+def arrive(page, scroll, card):
+    """Новая карточка в разговоре: ждём, пока лента её разложит, и показываем."""
+    from shiboken6 import isValid
+    if reduced_motion():
+        return
+    gone, page.parting = getattr(page, "parting", None), None
+    keep_room(card)
+    card.hide()
+
+    def go():
+        if not isValid(card):
+            return
+        before = None
+        if gone is not None and isValid(gone):
+            before = gone.shot, gone.small, gone.spot, gone.size_
+            gone.hide()
+            gone.deleteLater()
+        card.ensurePolished()
+        if page.isVisible() and card.width() > 40 and card.height() > 20:
+            Focus(page, scroll, card, before)
+        else:
+            card.show()
+    QTimer.singleShot(40, page, go)
+
+
+def part(page, scroll, card):
+    """Карточку сейчас уберут: запомнить, какой она была."""
+    if page.isVisible() and card.isVisible() and not reduced_motion():
+        page.parting = Leave(page, scroll, card)
 
 
 def hide_for_flight(widget):

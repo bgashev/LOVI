@@ -1088,6 +1088,7 @@ class Window(QWidget):
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
         self.sync_switch()
+        self.tool_look(self.settings.get("notes_look") if page is not None and page.key == "notes" else None)
         self.sync_logins()
         self.drops.big(full)
         self.place_drops()
@@ -4190,6 +4191,18 @@ class Window(QWidget):
             self.folder_note.setText("Папка недоступна, выбери другую")
 
     # --- тема -------------------------------------------------------------
+    own_look = None      # тема открытого инструмента, если она своя: "dark" или "light"
+
+    def look_dark(self):
+        """Какой темой рисуем сейчас: у инструмента она может быть своя."""
+        return self.dark_now() if self.own_look is None else self.own_look == "dark"
+
+    def tool_look(self, mode):
+        """Инструмент со своей темой открыли, закрыли или переключили."""
+        was, self.own_look = self.look_dark(), mode or None
+        if was != self.look_dark():
+            self.apply_theme()
+
     def dark_now(self):
         mode = self.settings["theme"]
         if mode == "system":
@@ -4223,8 +4236,8 @@ class Window(QWidget):
             drop = self.theme_drop = ThemeDrop(self, self.drop_from)
         elif show:
             fade = Fade(self)
-        T.update(THEMES["dark" if self.dark_now() else "light"])
-        T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
+        T.update(THEMES["dark" if self.look_dark() else "light"])
+        T.update(accent.palette(self.settings.get("hue"), not self.look_dark()))
         app = QApplication.instance()
         palette = app.palette()   # подсказки в полях цветом темы, а не системы (тёмный Windows давал белые)
         for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
@@ -4250,7 +4263,7 @@ class Window(QWidget):
             if hasattr(page, "retheme"):
                 page.retheme()
         self.update()
-        title_bar(self, self.dark_now())
+        title_bar(self, self.look_dark())
         if fade:
             fade.start()
         if drop:
@@ -4278,7 +4291,7 @@ class Window(QWidget):
 
     def apply_hue(self):
         if self.hue_slider.isSliderDown():  # пока тянут, только перерисовываем видимое
-            T.update(accent.palette(self.settings["hue"], not self.dark_now()))
+            T.update(accent.palette(self.settings["hue"], not self.look_dark()))
             for widget in self.findChildren(QWidget):
                 if widget.isVisible():
                     widget.update()

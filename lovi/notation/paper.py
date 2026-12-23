@@ -14,7 +14,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from ..analysis.score import engrave
 from .mei import Writer
-from .model import Q, WHOLE
+from .model import CREDITS, Q, WHOLE
 
 WIDTH, HEIGHT = 2100, 2970               # A4, десятые доли миллиметра
 SIDE, TOP, HEAD, BOTTOM = 130, 130, 330, 130
@@ -351,8 +351,41 @@ def paint_row(p, row, ink):
 def paint_title(p, score, ink):
     p.setPen(QColor(ink))
     engrave._write(p, WIDTH / 2, 215, score.title, 78, "middle", display=True, bold=True)
-    if score.author:
-        engrave._write(p, WIDTH / 2, 290, score.author, 38, "middle")
+    for name, (_, x, y, size, anchor) in FIELDS.items():
+        line = credit(score, name)
+        if line:
+            engrave._write(p, x, y, line, size, anchor, italic=name == "subtitle")
+
+
+# где на первом листе стоят надписи: (что под мышкой, x, y строки, размер, край)
+FIELDS = {"subtitle": (QRectF(WIDTH / 2 - 420, 240, 840, 62), WIDTH / 2, 284, 40, "middle"),
+          "words": (QRectF(SIDE, 330, 620, 62), SIDE, 374, 36, "start"),
+          "author": (QRectF(WIDTH - SIDE - 620, 316, 620, 56), WIDTH - SIDE, 358, 38, "end"),
+          "arranger": (QRectF(WIDTH - SIDE - 620, 374, 620, 56), WIDTH - SIDE, 414, 34, "end"),
+          "rights": (QRectF(WIDTH / 2 - 500, HEIGHT - 86, 1000, 54), WIDTH / 2, HEIGHT - 48, 28, "middle")}
+TITLE = QRectF(WIDTH / 2 - 600, 120, 1200, 116)
+
+
+def said(score, name):
+    return score.author if name == "author" else score.credits.get(name, "")
+
+
+def credit(score, name):
+    """Строка как на листе: «Обработка: Влад». Своё слово впереди человек мог написать сам."""
+    line = said(score, name)
+    lead = CREDITS[name][1]
+    own = line.lower().startswith(("обр", "аранж", "arr", "перелож", "сл.", "слова", "стихи", "текст", "words"))
+    return lead + line if line and lead and not own else line
+
+
+def paint_hints(p, score, ink, over=""):
+    """Бледные подсказки на пустых местах: только на экране, в печать не идут."""
+    for name, (_, x, y, size, anchor) in FIELDS.items():
+        if not said(score, name):
+            tone = QColor(ink)
+            tone.setAlphaF(.62 if name == over else .26)
+            p.setPen(tone)
+            engrave._write(p, x, y, "+ " + CREDITS[name][0], size * .86, anchor)
 
 
 def brace(p, row, ink):
@@ -386,4 +419,9 @@ def picture(row, k, ratio, pad=0, ink="#16130f"):
     brace(p, row, ink)
     paint_row(p, row, ink)
     p.end()
+    if ink != "#16130f":                     # тёмный лист: движок пишет чёрным, перекрашиваем готовое
+        p = QPainter(out)
+        p.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        p.fillRect(out.rect(), QColor(ink))
+        p.end()
     return out

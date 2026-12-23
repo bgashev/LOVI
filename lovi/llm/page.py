@@ -2209,7 +2209,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 QTimer.singleShot(30, self, lambda: self.fly_in(message))
                 fade = False   # своя реплика прилетает из поля ввода
             if fade and self.isVisible():
-                flow.fade_in(message)
+                if message.made:
+                    flow.arrive(self, self.scroll, message)
+                else:
+                    flow.fade_in(message)
             if message.role == "user":
                 self.saying = message
             else:
@@ -3824,6 +3827,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     score = Score.parse(source.read())
             except (OSError, ValueError, KeyError):
                 return self.box.say("Эти ноты больше не открыть: сделай их заново")
+            from ..notation import warm
+            warm.finish()
             tools = self.box.host.tools
             self.open_place({"tool": "notes"}, [])
             if tools.page is not None and tools.page.key == "notes":
@@ -3945,6 +3950,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def drop(self, message, made):
         self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
+        flow.part(self, self.scroll, message)      # следующая карточка вырастет из этой
         self.feed.removeWidget(message)
         message.hide()
         message.deleteLater()

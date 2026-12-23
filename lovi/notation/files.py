@@ -164,9 +164,16 @@ def _pitch(node, p):
 def musicxml(score):
     root = ET.Element("score-partwise", version="4.0")
     _sub(_sub(root, "work"), "work-title", score.title)
+    if score.credits.get("subtitle"):
+        _sub(root, "movement-title", score.credits["subtitle"])
     who = _sub(root, "identification")
     if score.author:
         _sub(who, "creator", score.author, type="composer")
+    for key, kind in (("words", "lyricist"), ("arranger", "arranger")):
+        if score.credits.get(key):
+            _sub(who, "creator", score.credits[key], type=kind)
+    if score.credits.get("rights"):
+        _sub(who, "rights", score.credits["rights"])
     _sub(_sub(who, "encoding"), "software", "LOVI Studio")
     names = _sub(root, "part-list")
     if score.parts:
@@ -446,7 +453,12 @@ def from_musicxml(path):
         raise ValueError("понимаю только MusicXML по партиям")
     out = Score(bars=1)
     out.title = (root.findtext("work/work-title") or root.findtext("movement-title") or "").strip() or "Без названия"
-    out.author = (root.findtext("identification/creator") or "").strip()
+    made = {c.get("type", "composer"): (c.text or "").strip() for c in reversed(root.findall("identification/creator"))}
+    out.author = made.get("composer", "")
+    found = {"words": made.get("lyricist") or made.get("poet"), "arranger": made.get("arranger"),
+             "rights": (root.findtext("identification/rights") or "").strip(),
+             "subtitle": (root.findtext("movement-title") or "").strip() if root.findtext("work/work-title") else ""}
+    out.credits = {k: v[:120] for k, v in found.items() if v and v != out.title}
     parts = root.findall("part")
     if not parts:
         raise ValueError("в файле нет партий")

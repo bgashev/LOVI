@@ -141,6 +141,21 @@ def draw(p, kind, box, color):
         line((7.6, 10.25), (12.9, 10.25))
         if kind == "zoomin":
             line((10.25, 7.6), (10.25, 12.9))
+    elif kind == "sun":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(8, 8, 8, 8))
+        for a, b in (((12, 2.5), (12, 4.5)), ((12, 19.5), (12, 21.5)), ((2.5, 12), (4.5, 12)), ((19.5, 12), (21.5, 12)),
+                     ((5.3, 5.3), (6.7, 6.7)), ((17.3, 17.3), (18.7, 18.7)), ((5.3, 18.7), (6.7, 17.3)), ((17.3, 6.7), (18.7, 5.3))):
+            line(a, b)
+    elif kind == "moon":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(19.5, 14.5))
+        path.cubicTo(12, 17.5, 6.5, 11, 9.5, 4.5)
+        path.cubicTo(1, 8, 3, 20, 12, 20)
+        path.cubicTo(15.5, 20, 18.3, 18, 19.5, 14.5)
+        p.drawPath(path)
     elif kind in ("mark_a", "mark_b"):              # скобка и полоска, к которой она встаёт
         way = 1 if kind == "mark_a" else -1
         at = lambda x: 12 + (x - 12) * way

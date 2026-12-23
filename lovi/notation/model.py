@@ -94,6 +94,9 @@ ARTS = {"stacc": "Стаккато", "ten": "Тенуто", "acc": "Акцент
         "trill": "Трель", "mord": "Мордент", "prall": "Пралльтриллер", "turn": "Группетто"}
 DYNAMS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "fp")
 JUMPS = {"fine": "Fine", "dc": "D.C.", "dcfine": "D.C. al Fine", "segno": "Segno", "ds": "D.S.", "dsfine": "D.S. al Fine"}
+# кто что сделал: подсказка на пустом месте и что дописать перед именем
+CREDITS = {"subtitle": ("Подзаголовок", ""), "words": ("Автор слов", "Слова: "), "author": ("Композитор", ""),
+           "arranger": ("Чья обработка", "Обработка: "), "rights": ("Авторские права", "")}
 CLEFS = {"G": 30, "F": 18, "C3": 24, "C4": 22}   # ступень на нижней линейке; C3 — альтовый, C4 — теноровый
 # струнные партии: ключ по умолчанию, название, сокращение
 STRINGS = {"violin1": ("G", "Скрипка I", "Скр. I"), "violin2": ("G", "Скрипка II", "Скр. II"), "viola": ("C3", "Альт", "Альт"),
@@ -137,6 +140,7 @@ class Score:
     voltas: list = field(default_factory=list)                       # (первый такт, последний, номер)
     clefs: list = field(default_factory=list)                        # (такт, стан, "G" | "F") — смены ключа
     parts: list = field(default_factory=list)                        # струнные над роялем: (партия, сколько человек); станы 2, 3, …
+    credits: dict = field(default_factory=dict)                      # CREDITS → имя или строка
     top: int = 1                                                     # следующий свободный id
 
     # --- станы: 0 и 1 — рояль, дальше струнные ---
@@ -221,15 +225,18 @@ class Score:
     LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs", "parts")
 
     def snapshot(self):
-        return (self.title, self.author, self.bpm, self.bars, self.top, *(tuple(getattr(self, n)) for n in self.LISTS))
+        return (self.title, self.author, self.bpm, self.bars, self.top, tuple(sorted(self.credits.items())), *(tuple(getattr(self, n)) for n in self.LISTS))
 
     def restore(self, shot):
         self.title, self.author, self.bpm, self.bars, self.top = shot[:5]
-        for name, value in zip(self.LISTS, shot[5:]):
+        self.credits = dict(shot[5])
+        for name, value in zip(self.LISTS, shot[6:]):
             setattr(self, name, list(value))
 
     def dump(self):
         body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "repeats", "voltas", "clefs", "parts")}
+        if self.credits:
+            body["credits"] = self.credits
         high = lambda some: [[p.midi, p.step, p.alter, *([p.finger] if p.finger else [])] for p in some]
         body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), high(e.pitches),
                            *([list(e.arts), high(e.grace)] if e.arts or e.grace else [])] for e in self.events]
@@ -246,6 +253,7 @@ class Score:
         if body.get("format", 1) > FORMAT:
             raise ValueError("файл сделан в более новой версии LOVI")
         out = cls(body["title"], body.get("author", ""), int(body["bpm"]), int(body["bars"]))
+        out.credits = {k: str(v) for k, v in dict(body.get("credits") or {}).items() if k in CREDITS and v}
         out.keys = [(int(b), int(f), bool(m)) for b, f, m in body["keys"]]
         out.meters = [tuple(map(int, m)) for m in body["meters"]]
         out.events = [Event(i, t, d, s, v, tuple(Pitch(*p) for p in pitches), loud, tuple(more[0]) if more else (),

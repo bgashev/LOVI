@@ -1112,6 +1112,8 @@ class ScoreView(QWidget):
         score = from_arranged(made["score"], self.title, self.artist)
         beat = max(0.0, self.timing().record.beat(self.moment))
         box, song, moment = self.page.box, self.page.path, self.moment
+        from ..notation import warm
+        warm.finish()
         box.open("notes")
         if box.page is not None and box.page.key == "notes":
             box.page.take(score, song, int(beat * Q), moment)
