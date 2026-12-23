@@ -333,7 +333,7 @@ def run_selftest(report_path) -> int:
         song = {"duration": 8.0, "beats": [.5 * i for i in range(16)], "bars": [0.0, 2.0, 4.0, 6.0],
                 "chords": chords, "sections": [[0.0, 8.0, "Куплет", "A"]], "size": 4,
                 "bpm": {"val": "120"}, "parts": [{"start": 0, "end": 8.0, "val": "C"}]}
-        score = arrange.arrange(song, 3)
+        score = arrange.arrange(song, 5)
         xml, options = musicxml.write(score), engrave.Options(title="Проверка")
         done = []
         worker = threading.Thread(target=lambda: done.append(engrave.layout(xml, options)))
