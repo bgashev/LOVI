@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QWidget
 from ..dictate import keys
 from ..parts import font
 from ..widgets import T
-from . import engine, smart
+from . import deeds, engine, smart
 from .card import Card
 
 COMBOS = {"ctrl_alt_t": ("Ctrl + Alt + T", (0x11, 0x12), ord("T")),
@@ -134,7 +134,7 @@ class Picker(QWidget):
 class ScreenText(QObject):
     done = Signal(int, str, object, str, object)    # заказ, текст, QR, ошибка, как читали
     step = Signal(int, float, str)
-    stream = Signal(int, str)                       # LOVI AI пишет: текст на сейчас
+    acted = Signal(int, str, str, str)              # заказ, действие, новый текст, почему не вышло
     eyes_done = Signal(str)                         # «глаз» докачан ("") или почему нет
 
     def __init__(self, host):
@@ -148,7 +148,7 @@ class ScreenText(QObject):
         self.hotkey.pressed.connect(lambda: self.capture())
         self.done.connect(self.finished)
         self.step.connect(self.progress)
-        self.stream.connect(self.streamed)
+        self.acted.connect(self.deed_done)
         self.eyes_done.connect(self.eyes_ready)
 
     def apply_hotkey(self):
@@ -225,7 +225,8 @@ class ScreenText(QObject):
             self.card.again.connect(lambda: self.capture())
             self.card.to_chat.connect(self.send_chat)
             self.card.closed.connect(self.cancel)
-            self.card.want_eyes.connect(self.get_eyes)
+            self.card.want.connect(self.act)
+            self.card.halt.connect(self.halt)
         return self.card
 
     def recognize(self, image, spot=None):
@@ -234,14 +235,12 @@ class ScreenText(QObject):
         self.image = image if isinstance(image, QImage) else None
         self.last = (image, spot)
         self.stop = stop = threading.Event()
-        way = smart.plan(settings)
+        # разговору LOVI AI нужен точный текст; карточке — сразу, поэтому первым быстрый движок
+        way = smart.plan(settings) if self.then else ("fast", "", "", "")
         if not self.then:
             card = self.ensure_card()
             card.spot, card.busy = spot or QPoint(0, 0), False
-            if way[0] == "smart":
-                card.reading(self.image, "LOVI AI смотрит")
-            else:
-                card.working("Читаю")
+            card.working("Читаю")
         server = smart.shared_server(self.host) if way[0] == "smart" else None
 
         def step(share, caption=""):
@@ -255,8 +254,7 @@ class ScreenText(QObject):
                     _, key, path, eyes = way
                     try:
                         picture = engine.pillow(image)
-                        text = smart.read(picture, path, eyes, server, step, stop.is_set,
-                                          lambda said: self.stream.emit(order, said))
+                        text = deeds.strip(smart.read(picture, path, eyes, server, step, stop.is_set))
                         info.update(smart=True, reason="")
                     except smart.Busy:
                         info["reason"] = "busy"
@@ -282,13 +280,81 @@ class ScreenText(QObject):
 
         threading.Thread(target=job, daemon=True).start()
 
-    def streamed(self, order, text):
-        if order == self.order and not self.then and self.card and self.card.busy:
-            self.card.feed(text)
+    # --- готовые действия над результатом ---
+    def abilities(self):
+        """Какие кнопки LOVI AI показать: {"think", "refine"}."""
+        settings = dict(self.host.settings, screentext_smart=True)
+        try:
+            way = smart.plan(settings)
+            refine = "go" if way[0] == "smart" else \
+                f"Глаз · {smart.EYES_GB.get(way[2], .9):.1f} ГБ".replace(".", ",") if way[1] == "eyes" else ""
+            return {"think": bool(deeds.thinker(settings)[0]), "refine": refine if self.image is not None else ""}
+        except Exception:   # папка моделей недоступна — остаются мгновенные кнопки
+            return {}
+
+    def act(self, kind, text, quiet=False):
+        """Одно действие LOVI AI. quiet — тихое уточнение: карточка о нём не знает."""
+        settings = dict(self.host.settings, screentext_smart=True)
+        way = smart.plan(settings) if kind == "refine" else None
+        if way and way[0] != "smart":
+            return self.get_eyes() if way[1] == "eyes" and not quiet else None
+        path = way[2] if way else deeds.thinker(settings)[1]
+        if not path:
+            return
+        self.stop.set()      # тихое уточнение уступает тому, что попросил человек
+        self.stop = stop = threading.Event()
+        order, image, server = self.order, self.image, smart.shared_server(self.host)
+        if not quiet:
+            self.ensure_card().begin(kind)
+        name = "quiet" if quiet else kind
+
+        def job():
+            made, why = "", ""
+            try:
+                if kind == "refine":
+                    made = deeds.strip(smart.read(engine.pillow(image), path, way[3], server,
+                                                  lambda *_: None, stop.is_set), text)
+                    if text and not deeds.same_text(made, text):
+                        raise deeds.Odd()
+                    if settings.get("screentext_join", False):
+                        made = engine.join(made)
+                else:
+                    made = deeds.work(kind, text, path, server, lambda *_: None, stop.is_set)
+            except smart.Busy:
+                why = "LOVI AI занят ответом в чате"
+            except deeds.Odd:
+                made, why = "", "LOVI AI ответил не по делу"
+            except Exception:
+                made, why = "", "LOVI AI не справился"
+            if not stop.is_set():
+                self.acted.emit(order, name, made, why)
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def deed_done(self, order, kind, text, why):
+        if order != self.order or self.card is None:
+            return
+        if kind == "quiet":
+            return self.card.polish(text) if text else None
+        if self.card.deed:
+            self.card.end(text, why)
+
+    def halt(self):
+        self.stop.set()
+        if self.card and self.card.deed:
+            self.card.end("", "остановлено")
+
+    def quick(self):
+        """Быстрый ли компьютер: тихо уточняем, только если модель пишет от 10 слов в секунду."""
+        from ..llm import fitness
+        notes = self.host.settings.get(fitness.KEY)
+        key = smart.plan(self.host.settings)[1]
+        tokens, measured = fitness.speed(key, notes)
+        return measured and tokens >= 20
 
     # --- «глаз» LOVI AI ---
     def get_eyes(self):
-        """Кнопка в плашке: докачать «глаз» к скачанной модели и перечитать тот же кусок."""
+        """Докачать «глаз» к скачанной модели и перечитать тот же кусок."""
         if self.fetching is not None:
             return
         from ..llm import store as llm_store
@@ -327,6 +393,7 @@ class ScreenText(QObject):
             return self.ensure_card().fail(problem)
         image, spot = getattr(self, "last", (None, None))
         if image is not None:
+            self.sharpen = True      # человек просил «Точнее»: прочитать и сразу уточнить
             self.recognize(image, spot)
 
     def progress(self, order, share, caption):
@@ -346,12 +413,15 @@ class ScreenText(QObject):
             return then(text, codes, self.image, error) if error else then(text, codes, self.image)
         if error:
             return self.ensure_card().fail(error)
-        info = info or {}
-        self.ensure_card().result(text, codes, bool(self.host.settings.get("screentext_copy", True)),
-                                  smart_read=info.get("smart", False),
-                                  seconds=info.get("seconds", 0.0),
-                                  hint=smart.hint(info.get("reason", ""), info.get("key", "")),
-                                  eyes=info.get("reason") == "eyes")
+        smart_now = self.abilities()
+        self.ensure_card().result(text, codes, bool(self.host.settings.get("screentext_copy", True)), smart_now)
+        wanted, self.sharpen = getattr(self, "sharpen", False), False
+        if smart_now.get("refine") != "go":
+            return
+        if wanted:
+            self.act("refine", text)
+        elif text and self.host.settings.get("screentext_smart", True) and self.quick():
+            self.act("refine", text, quiet=True)
 
     def fail(self, reason):
         then, self.then = self.then, None
