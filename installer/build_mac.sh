@@ -30,6 +30,8 @@ python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icn
   --add-data "lovi/touchpad/page.html:lovi/touchpad" \
   --add-data "lovi/phonecam/page.html:lovi/phonecam" \
   --add-data "lovi/piano:lovi/piano" \
+  --add-data "lovi/strings:lovi/strings" \
+  --add-data "lovi/hall:lovi/hall" \
   --add-data "lovi/neural/redraw.zip:lovi/neural" \
   --add-data "lovi/screentext/textspots.onnx:lovi/screentext" \
   --add-binary "ffmpeg-bin/ffmpeg:ffmpeg" --add-binary "ffmpeg-bin/ffprobe:ffmpeg" \
