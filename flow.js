@@ -3,9 +3,37 @@
 const MASKT="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAaQAAAEfAQAAAAAmOo8uAAAFjklEQVR4Xu1bQYscRRT+qrodVzPutCC6wupMNAcPQVcUFAzsLIh6yCEHT4KwnvQQcI9LFLdDwOTmxVNAWP9BDh48rNgTMDmJe/QQ2NGNmkPQURac3cz0k6rqme2qruruWRYUU99hiunur96rV+9VVb+qZq0BZgYLIzYzqRXzJ2cm4a8uf3V2FnXQn52FNW5nrWZ1TUoDHJFNWCe7uK3dfFCKYIMkxIf86as3oFtS/Fu4A1j0bwQX5oCYLtE+kS6QBRtb0cYO3dYvN9aA7lywFfHseqzdJ8RdoIOFova9YbgKjq5OmMLlMxEG4EgcLAtYLDREBA6k4r5BHf9yFnvJN3d1A88BOLk36gNxC0sgycxBVhIASwXLL4ZsGIX4E9uG3SeixzA6cwTgNnBHaFgGXfGx6vxOFatrr7JClgOelYe3hreGj5Q68JHiI8VHSh34SPGR4iOlDnyk+EjxkVIHPlL+D5HCbmWtcKRG7L08ucpERsMCh288Sy36iHZ+De0sM4miEBDtkIDIaBQxzRE5YGc5NExF6kNgOEu7KC3P2jms4cihTOBg9bevlSjosKHA39cCl41KbHj+3NjFcmkI4Asnp4xVBoc1KmBhtRYlpyw5a3PPXWLAYJrOs6SRrRqK56xJ1opehjNVKeG0hpLlyGNaWNLPk/O4O0xpDBjpWQVbbZME6yRXbCJy6VCKqlh24Nh8owa8rDy8Ne4/axAlotHTQgwPrB8URgnNN1iPi6GC9eRV1gvF5Mf7aWEO1MZenpB8LqFNUXQhCmSF2/KxHAYpljtYAbCdyqIATRZNt65a6sEfVCEb65YFvECxHAUH4tFlMVymwMKZDYOYtw/H4jLRkANrRMMGNugmDUKgTaQtw8zxcK/HVk4BLHqKCZErycXnAPwUs7d0FXVZ4tEmB2/fQLOBdfZb3AzBEoqbeZZl7O0cAPyd03KS4OfEw5+cvG70mDkCqD25h95/U9z5GiNBfm/pW2NBZbJCiHVac3NXaD6nVkZ9Hm/qizeTpfr04DNls3RNdldhRWqybivrPHxBSqHpDKbP+iZrLPdQgydUr0pRiAtrZvt42KGOlKka1g1jI1bM9QaTbj7qvyKK8O17qptWjD1eU9YjstYw2xS9d0WxntE9o8Cal/e392XBtj4XRSdaNONS96ilRaxyjvby70mjIbw2CUO8uHNLb4npUa1dOVYgeTSn03xi7P3q6w3VSK6KRkP8IFT20qymyyquzoQnG5aQFeevWRc/Nmgscw9XwnbRPVceKFLm7OU+n0NGq9SwNtwalsGz8jhua2Rebn1j1mSpP5PnslvKl0pGNuXzBypg5rJCtadsPFTDQeblqfyXua3+sqPHl2KpEfe0GuQ/ULKMkxxV5zBsb87V7w6FmVzguPvrPxopwXWpWKBswNRU0i7aWb8SqBMq00K+LbbNQzwOy7uSPBNUWN5BL2WlNbM940iaYx9XpUN+Jz3+515hjWj3QzX5T2A+4998Ndwn8VUT3hp5eGt4a7jgfcP7hveNOvCR4iPFR0od+EjxkeIjpQ7+1Uhpy9MeOsp3lw5TGjrWzbaa7eIXWRGPVbFO2PICWZb+EKYslWk3UDidYrKsx1dUxq1EluXLKEDupZWx6sHUcNDEx5qh122nKyweFVz+g0h8EzbaIKLLlL5eSKaYrP5LhzpmO441TmJ0JvWK/YMsU3mpcl8P3+es7M5IGneWmnjg0+BL6rz745k32GDtyjwefy02hBVyRNkHX2ez1q2K7FdkJiwLeTbxuR2ArzLWpnCWATMbdjyxvGdzDl7lh4WgEDhRFV8jW6b2+SpW9umajpcLart70o3q3LIVR7R8xbkwKzpHlFXSaCe6cit/duh503roc8cJwzIw8Jv1qs9jvs+O9E3xP6qxXAi4bNJKAAAAAElFTkSuQmCC"
 // Движок точек: один рой, который перетекает из фигуры в фигуру (WebGL без библиотек)
 const CALM=matchMedia('(prefers-reduced-motion:reduce)').matches
+// та же математика, что в шейдере ниже, для браузера без WebGL
+function Soft(cv,rnd,N){
+  const c=cv.getContext('2d'),{sin,cos,exp,abs,min,max,sqrt}=Math,st=(a,b,x)=>{x=min(1,max(0,(x-a)/(b-a)));return x*x*(3-2*x)},fr=x=>x-Math.floor(x),mix=(a,b,k)=>a+(b-a)*k
+  let x,y,z,hot,vis,skip=2,slow=0;const L=[244,240,233],K=[255,92,57]
+  const css=[...Array(6)].map((_,i)=>'rgb('+L.map((v,j)=>Math.round(mix(v,K[j],i/5)))+')'),bins=[...Array(24)].map(()=>[])
+  const pos=(S,i,k,o,t,D)=>{const F=S.f,w=F[i*4+3],rx=rnd[i*2],ry=rnd[i*2+1];x=F[i*4];y=F[i*4+1];z=F[i*4+2];hot=w==1?1:0;vis=1;let u,a,s,e;const four=w==4,sx=x
+    if(k==4){u=fr(t*.42);if(four){y+=mix(.75,-.62,u*u);hot=1;vis=st(0,.18,u)*(1-st(.86,1,u))}else{e=exp(-u*7);y-=e*.05;hot=w==1?1:e*.8}}
+    else if((k==5||k==11)&&four){u=k==11?D.g[0]:st(.1,.75,sin(t*.75)*.5+.5);a=ry*6.283;const X=x,Y=y;x+=u*(X*.7+cos(a)*.35);y+=u*(Y*.5+sin(a)*.35);z+=u*(rx-.6)*1.8;vis=.62*(1-st(.35,1,u))}
+    else if(k==6){u=st(.2,.8,sin(t*1.05)*.5+.5);s=mix(1,.36,u);x*=s;y*=s;z*=s;a=t*.5+u*1.6;e=x;x=cos(a)*e+sin(a)*z;z=-sin(a)*e+cos(a)*z;e=y;y=cos(.55)*e+sin(.55)*z;z=-sin(.55)*e+cos(.55)*z;hot=max(hot,u)}
+    else if(k==7){if(w==1){s=.12+.1*sin(t*1.4);x+=s*.72;y+=s*.69;z*=1.35}a=t*.28;e=x;x=cos(a)*e+sin(a)*y;y=-sin(a)*e+cos(a)*y;e=y;y=cos(1.02)*e+sin(1.02)*z;z=-sin(1.02)*e+cos(1.02)*z}
+    else if(k==8&&four){u=fr(rx+t*.32);x=mix(-.45,1.02,u);y=.12+sin(u*3.1416)*.42+(ry-.5)*(.05+.16*sin(u*3.1416));z=(fr(ry*7)-.5)*.3;hot=1;vis=st(0,.08,u)*(1-st(.92,1,u))}
+    else if(k==9){e=1-st(-.5,.12,x);y*=mix(1,.7+.55*sin(x*9+t*3.4)*sin(x*4.1-t*2.2),e);s=1-st(0,.2,abs(x-(fr(t*.2)*3.6-1.8)));hot=max(hot,s);z+=s*.22}
+    else if(k==1){const row=w>=2?w-2:0,cy=w>=2?.42-row*.84:0,amp=w>=2?D.g[row<.5?0:1]:.8;e=.55+.45*sin(x*9+t*3.1+z*4)*sin(x*3.7-t*2.3);y=cy+(y-cy)*(.05+amp*e*1.25);if(w>=2)hot=row<.5?1:0}
+    else if(k==3){a=t*.45;e=x;x=cos(a)*e+sin(a)*z;z=-sin(a)*e+cos(a)*z;s=1+.018*sin(t*1.8+y*7);x*=s;y*=s;z*=s}
+    x=x*o[2]+o[0];y=y*o[2]+o[1];z*=o[2]}
+  return(D,A,B,m,pa,pb,t,vel)=>{const t0=performance.now(),W=cv.width,H=cv.height,h2=H/2,asp=W/H,big=sqrt(skip)*.94*(asp<1.05?1.3:1),M=D.mouse,R=D.rip,rip=max(0,1-R[2]*.75)
+    c.clearRect(0,0,W,H);for(const b of bins)b.length=0
+    for(let i=0;i<N;i+=skip){const rx=rnd[i*2],ry=rnd[i*2+1],an=ry*6.283;let k=min(1,max(0,m*1.5-rx*.5));k=k*k*(3-2*k)
+      let X,Y,Z,h,v;if(k<1){pos(A,i,A.k,pa,t,D);X=x;Y=y;Z=z;h=hot;v=A.al*vis;if(k>0){pos(B,i,B.k,pb,t,D);X=mix(X,x,k);Y=mix(Y,y,k);Z=mix(Z,z,k);h=mix(h,hot,k);v=mix(v,B.al*vis,k)}}else{pos(B,i,B.k,pb,t,D);X=x;Y=y;Z=z;h=hot;v=B.al*vis}
+      const mid=4*k*(1-k);if(mid>0){const X0=X;X+=mid*sin(Y*3.1+an+t*.4)*.34;Y+=mid*cos(X0*2.6+an*1.3-t*.3)*.3;Z+=mid*sin(an*3)*1.1}
+      Z+=vel*(ry-.5)*1.6;const wb=.004*(1-.8*(k<.5?A.k>9:B.k>9));X+=wb*sin(t*1.3+an*7);Y+=wb*cos(t*1.1+an*5)
+      let q=0,w=0;if(M[2]>.01){const dx=X-M[0],dy=Y-M[1],d=dx*dx+dy*dy;if(d<.2){q=exp(-d*28)*M[2];const l=sqrt(d)+1e-4;X+=dx/l*q*.13;Y+=dy/l*q*.13;Z+=q*.5*ry}}
+      if(rip>0){const dx=X-R[0],dy=Y-R[1],l=sqrt(dx*dx+dy*dy)+1e-4,g=(l-R[2]*1.9)*7;w=exp(-g*g)*rip;X+=dx/l*w*.16;Y+=dy/l*w*.16;Z+=w*.5}
+      v*=(1-.12*mid)*min(1,max(.18,1+Z*.55))*D.dim;if(v<.03)continue
+      const f=1/max(.25,1-Z*.42),s=max(1,mix(A.size*pa[2],B.size*pb[2],k)*h2*f*(1+mid*.55+w*.8)*big)
+      bins[(min(3,v*4)|0)*6+Math.round(min(1,h+w*.9+q*.5)*5)].push(W/2+X*f*h2-s/2,h2-Y*f*h2-s/2,s)}
+    for(let b=0;b<24;b++){const l=bins[b];if(!l.length)continue;c.globalAlpha=((b/6|0)+1)/4;c.fillStyle=css[b%6];for(let i=0;i<l.length;i+=3)c.fillRect(l[i],l[i+1],l[i+2],l[i+2])}
+    slow+=((performance.now()-t0>13?1:0)-slow)*.05;if(slow>.7&&skip<5){skip++;slow=0}}}
 function Dots(cv){
-  const gl=cv.getContext('webgl',{antialias:false,alpha:true,premultipliedAlpha:false})
-  if(!gl)return null
+  const opt={antialias:false,alpha:true,premultipliedAlpha:false};let gl=null,soft=null
+  try{gl=cv.getContext('webgl',opt)||cv.getContext('experimental-webgl',opt)}catch(e){}
   const N=innerWidth<700?9000:17000,dpr=Math.min(devicePixelRatio||1,2)
   const VS=`attribute vec4 a,b;attribute vec2 r;
 uniform float m,t,asp,px,vel,za,zb,dim;uniform vec3 oa,ob,ms,rp;uniform vec2 wv,sz;uniform vec2 g;uniform vec3 hd;
@@ -45,18 +73,25 @@ void main(){
   float h=clamp(mix(ha,hb,k)+w*.9+q*.5,0.,1.);
   al=(1.-.12*mid)*clamp(1.+p.z*.55,.18,1.)*mix(za*ea,zb*eb,k)*dim;c=vec4(mix(L,A,h),1.);}`
   const FS=`precision mediump float;varying vec4 c;varying float al;void main(){float d=length(gl_PointCoord-.5);float e=smoothstep(.5,.36,d);if(e<.02)discard;gl_FragColor=vec4(c.rgb,e*al);}`
+  const rnd=new Float32Array(N*2).map(Math.random);let U,LA,LB
+  const initGL=()=>{
   const P=gl.createProgram()
-  for(const[k,s]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){const h=gl.createShader(k);gl.shaderSource(h,s.replace(/^attribute/,'precision highp float;attribute'));gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(h));gl.attachShader(P,h)}
-  gl.linkProgram(P);gl.useProgram(P)
-  const U={};for(const n of['m','t','asp','px','vel','za','zb','dim','oa','ob','ms','rp','wv','sz','g','hd'])U[n]=gl.getUniformLocation(P,n)
-  const LA=gl.getAttribLocation(P,'a'),LB=gl.getAttribLocation(P,'b'),LR=gl.getAttribLocation(P,'r')
-  const rnd=new Float32Array(N*2).map(Math.random),rb=gl.createBuffer()
+  for(const[k,s]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){const h=gl.createShader(k);gl.shaderSource(h,s.replace(/^attribute/,'precision highp float;attribute'));gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(P,h)}
+  gl.linkProgram(P);if(!gl.getProgramParameter(P,gl.LINK_STATUS))throw Error('link');gl.useProgram(P)
+  U={};for(const n of['m','t','asp','px','vel','za','zb','dim','oa','ob','ms','rp','wv','sz','g','hd'])U[n]=gl.getUniformLocation(P,n)
+  LA=gl.getAttribLocation(P,'a');LB=gl.getAttribLocation(P,'b');const LR=gl.getAttribLocation(P,'r')
+  const rb=gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER,rb);gl.bufferData(gl.ARRAY_BUFFER,rnd,gl.STATIC_DRAW);gl.enableVertexAttribArray(LR);gl.vertexAttribPointer(LR,2,gl.FLOAT,false,0,0)
   gl.enableVertexAttribArray(LA);gl.enableVertexAttribArray(LB);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
+  }
   const D={N,asp:1,mouse:[9,9,0],rip:[0,0,9],g:[.5,.5],head:[0,0,0],dim:1,vel:0}
   let mt=[9,9],mf=0
-  D.size=()=>{if(!cv.clientWidth)return;cv.width=cv.clientWidth*dpr;cv.height=cv.clientHeight*dpr;gl.viewport(0,0,cv.width,cv.height);D.asp=cv.width/cv.height;D.h=cv.clientHeight}
-  new ResizeObserver(D.size).observe(cv);D.size()
+  // без видеокарты рисует обычный холст: те же сцены, точек поменьше
+  const goSoft=()=>{gl=null;const c=document.createElement('canvas');c.id=cv.id;c.setAttribute('aria-hidden','true');cv.replaceWith(c);cv=c;ro.disconnect();ro.observe(cv);soft=Soft(cv,rnd,N);D.size()}
+  const ro=new ResizeObserver(()=>D.size())
+  D.size=()=>{if(!cv.clientWidth)return;cv.width=cv.clientWidth*dpr;cv.height=cv.clientHeight*dpr;if(gl)gl.viewport(0,0,cv.width,cv.height);D.asp=cv.width/cv.height;D.h=cv.clientHeight}
+  ro.observe(cv);if(gl)try{initGL();cv.addEventListener('webglcontextlost',goSoft,{once:true})}catch(e){console.warn(e);gl=null}
+  if(gl)D.size();else goSoft()
   D.xy=e=>{const b=cv.getBoundingClientRect();return[((e.clientX-b.left)/b.width*2-1)*D.asp,1-(e.clientY-b.top)/b.height*2]}
   addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;mt=D.xy(e);if(!mf)D.mouse=[...mt,0];mf=1;clearTimeout(D.idle);D.idle=setTimeout(()=>mf=0,900)})
   document.documentElement.addEventListener('pointerleave',()=>mf=0)
@@ -65,13 +100,14 @@ void main(){
   D.shape=(pts,o={})=>{
     pts.sort((p,q)=>p[0]-q[0]+(Math.random()-.5)*.5)
     const f=new Float32Array(N*4);for(let i=0;i<N;i++){const p=pts[Math.floor(i*pts.length/N)];f.set(p,i*4)}
-    const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,f,gl.STATIC_DRAW)
+    let buf=null;if(gl){buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,f,gl.STATIC_DRAW)}
     let w=0,h=0;for(const p of pts){w=Math.max(w,Math.abs(p[0]));h=Math.max(h,Math.abs(p[1]))}
-    return{buf,w:o.w||w,h:o.h||h,k:o.k||0,size:o.size||.0052,al:o.al??1,free:()=>gl.deleteBuffer(buf)}}
+    return{buf,f,w:o.w||w,h:o.h||h,k:o.k||0,size:o.size||.0052,al:o.al??1,free:()=>gl&&gl.deleteBuffer(buf)}}
   let last=performance.now(),T=0
   D.draw=(A,B,m,pa,pb)=>{
     const n=performance.now(),dt=Math.min(.05,(n-last)/1000);last=n;if(!CALM)T+=dt
     D.rip[2]+=dt*1.15;const M=D.mouse;M[2]+=((mf?1:0)-M[2])*.08;M[0]+=(mt[0]-M[0])*.16;M[1]+=(mt[1]-M[1])*.16
+    if(soft){soft(D,A,B,m,pa,pb,T,CALM?0:D.vel);return}
     gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT)
     gl.bindBuffer(gl.ARRAY_BUFFER,A.buf);gl.vertexAttribPointer(LA,4,gl.FLOAT,false,0,0)
     gl.bindBuffer(gl.ARRAY_BUFFER,B.buf);gl.vertexAttribPointer(LB,4,gl.FLOAT,false,0,0)
@@ -126,7 +162,6 @@ const mask=(n,src=MASK)=>new Promise(r=>{const i=new Image;i.onload=()=>r(fromCa
 
 // ---------- страница ----------
 const $=i=>document.getElementById(i),root=$('flow'),stage=root.firstElementChild,D=Dots($('gl')),mob=()=>D.asp<1.05
-if(!D){root.classList.add('flat');return}
 const ts=[...root.querySelectorAll('.ft')],L=ts.length-1,ALL=L-1,TRY=L-2,win=$('fwin'),rail=$('rail'),bot=$('trybot')
 const tr=k=>T[lang][k]||T.ru[k]||'',put=(e,k)=>{e.dataset.i=k;e.textContent=tr(k)}
 root.style.height=`calc(${L*90}vh + 100vh)`
