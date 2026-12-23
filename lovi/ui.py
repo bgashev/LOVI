@@ -389,6 +389,7 @@ class Window(QWidget):
         self.gate = None  # условия, пока не приняты
         self.zoom = None
         self.settings = store.load_settings()
+        store.share_settings(self.settings)
         swarm.choose(self.settings.get("sphere_form", "sphere"))
         self.ai_keeper = llm_ready.Keeper(self)   # LOVI AI заранее в памяти, без ожидания
         self.tasks = []

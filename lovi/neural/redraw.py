@@ -129,7 +129,7 @@ def prepare(progress=lambda *_: None, cancelled=lambda: False, opener=None):
         if ready():
             return
         if not agreed():
-            raise toolwork.Failed("сначала прими условия HYPIR: «Увеличить» → «Дорисовать»")
+            raise toolwork.Failed("сначала прими условия HYPIR: LOVI Photo → «Увеличить» → «Дорисовать»")
         done, files = 0, (UNET, VAE, LORA)
         # собранная модель ложится рядом со скачанными частями: считаем место сразу на всё
         modelload.room(left() + UNET[2] + VAE[2])

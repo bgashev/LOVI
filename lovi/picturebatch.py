@@ -284,6 +284,7 @@ class PicturePage(FullPage):
             self.note = "Остановлено"
         elif error:
             self.note = "Не получилось: " + error
+            self.box.say(self.note)   # в шапке длинная причина не помещается
         self.finished_job(result, error, stopped)
         self.show_state()
         self.box.busy.emit()

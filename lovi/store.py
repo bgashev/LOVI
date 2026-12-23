@@ -84,7 +84,22 @@ def load_settings() -> dict:
     return settings
 
 
+_live = None   # настройки в памяти главного окна: оно пишет их на диск целиком
+
+
+def share_settings(settings: dict):
+    """Главное окно отдаёт свою копию: что сохранят в обход неё, попадёт и сюда."""
+    global _live
+    _live = settings
+
+
 def save_settings(settings: dict):
+    if _live is not None and settings is not _live:
+        # иначе окно при следующем сохранении затёрло бы новое своей старой копией
+        disk = load_settings()
+        for name, value in settings.items():
+            if name not in disk or disk[name] != value:
+                _live[name] = value
     _write("settings.json", settings)
 
 
