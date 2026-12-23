@@ -2,7 +2,8 @@
 // Время приходит из программы; всё движение считается от него, поэтому перемотка и пауза не сбивают рук.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { weld, V, clamp, smooth, mix, noise, mats, prepare, Limb, ball, box, Arm, person, hand, chair, stand, fiddle, bow, piano } from './parts.js';
+import { weld, V, clamp, smooth, mix, noise, mats, prepare, Limb, ball, box, chair, stand, fiddle, bow, piano } from './parts.js';
+import { cast, sit, rise, B } from './human.js';
 
 const send = text => { document.title = 'lovi:' + text + ':' + (send.n = (send.n || 0) + 1); };
 let renderer;
@@ -118,10 +119,8 @@ const tmp = V(), tmp2 = V(), tmp3 = V();
 class Pianist {
   constructor(data, seed) {
     this.g = new THREE.Group(); this.piano = piano(); this.g.add(this.piano);
-    this.body = person({ woman: false, skin: seed, hair: seed + 1, dress: 0, seated: true, back: true, knees: .02 });
-    this.body.position.set(0, .03, .55); this.body.rotation.y = Math.PI; this.g.add(this.body);
-    this.arms = [new Arm(this.g, this.body.cloth, this.body.skin), new Arm(this.g, this.body.cloth, this.body.skin)];
-    this.hands = [0, 1].map(() => { const h = new THREE.Group(); h.add(ball(this.body.skin, 0, .004, .012, .043, .017, .046)); this.g.add(h); h.fingers = [0, 1, 2, 3, 4].map(() => [new Limb(this.body.skin, .0092, .0085), new Limb(this.body.skin, .0085, .007)].map(f => (h.add(f), f))); return h; });
+    this.body = cast(false, seed); this.back = .6; sit(this.body, { seat: .5, foot: .42, back: true, z: 0 });
+    this.body.g.position.set(0, 0, this.back); this.body.g.rotation.y = Math.PI; this.g.add(this.body.g);
     // ноты: [начало, длительность, midi, рука, сила]
     this.notes = data.map(n => [n[0], Math.max(.07, n[1]), n[2], n[3], n[4]]).sort((a, b) => a[0] - b[0]);
     this.longest = Math.min(12, this.notes.reduce((m, n) => Math.max(m, n[1]), .2));
@@ -149,32 +148,23 @@ class Pianist {
     for (const m of this.pressed.keys()) if (!down.has(m)) { this.piano.press(m, 0); this.pressed.delete(m); }
     for (const [m, d] of down) { this.piano.press(m, d.v); this.pressed.set(m, 1); }
     const lean = look(this.lean, t), breathe = Math.sin(t * 1.25) * .006, sway = Math.sin(t * .62) * .022 * (.4 + force);
-    const torso = this.body.torso;
-    torso.rotation.set(.13 + force * .07 + breathe, sway * .4, -lean * .16 + sway * .5);
-    torso.position.x = -lean * .12;
-    this.body.head.rotation.set(.2 + Math.sin(t * .8) * .035 + force * .05, -lean * .4, sway);
-    this.g.updateMatrixWorld();
-    for (const h of [0, 1]) {
-      const at = this.at[h], x = look(at.x, t), wide = look(at.wide, t), bounce = look(at.hits, t), H = this.hands[h];
-      const lift = .022 * (1 - clamp(bounce * 2.2)), wrist = tmp.set(x, .815 + lift * .7 + bounce * .008, .062);
-      const s = this.body.shoulders[h ? 0 : 1]; tmp2.copy(s); this.body.torso.localToWorld(tmp2); this.g.worldToLocal(tmp2);
-      const end = this.arms[h].reach(tmp2, tmp3.copy(wrist).add(V(0, .008, .03)), V(h ? .75 : -.75, -.7, .25));
-      H.position.set(end.x, end.y - .006, end.z - .035);
-      H.rotation.y = (x - lean) * -.5;
+    const h = this.body, near = (x, y, z, out) => out.set(-x, y, this.back - z);      // из мира рояля — в мир пианиста
+    h.spine(tmp.copy(h.hip).add(tmp2.set(lean * .1, 0, 0)), tmp3.set(.17 + force * .08 + breathe, -lean * .25 + sway * .4, lean * .2 + sway * .5), tmp2.set(.26 + force * .06 + Math.sin(t * .8) * .03, -lean * .55, sway));
+    h.pose();
+    for (const k of [0, 1]) {
+      const at = this.at[k], x = look(at.x, t), wide = look(at.wide, t), hit = look(at.hits, t), s = k ? 'R' : 'L', way = k ? 1 : -1;
+      const lift = .02 * (1 - clamp(hit * 2.2)), dir = tmp2.set((x - lean) * .55 + way * -.12, -.2, 1), pal = tmp3.set(way * .12, -1, -.2);
+      h.shrug(s, .0, .12);
+      const w = h.arm(s, near(x + way * .012, .842 + lift + hit * .006, .118, tmp), (this.poles ||= [V(.85, -.55, -.35), V(-.85, -.55, -.35)])[k], dir, pal);
       // пальцы: свободные лежат над клавишами, занятый тянется к своей
-      const mine = [...down.values()].filter(d => d.hand === h).sort((a, b) => a.x - b.x), spread = clamp(.0235 + (wide - .09) * .16, .0235, .036);
-      const busy = [null, null, null, null, null];
-      mine.forEach((d, k) => { let f = Math.round((d.x - x) / spread + 2); f = clamp(mine.length > 1 ? Math.round(mix(0, 4, k / (mine.length - 1))) : f, 0, 4); if (!busy[f]) busy[f] = d; });
-      H.fingers.forEach((parts, f) => {
-        const thumb = h ? f === 0 : f === 4, d = busy[f], long = thumb ? .045 : [.06, .068, .072, .068, .058][f];
-        const base = tmp.set((f - 2) * .0165, .002, thumb ? .012 : -.026);
-        let tx = (f - 2) * spread, ty = -.032 + lift * .15, tz = thumb ? -.035 : -.026 - long * .72;
-        if (d) { const gx = clamp(d.x - H.position.x, -.105, .105), k = d.v; tx = mix(tx, gx, k); ty = mix(ty, (d.dark ? .776 : .762) - H.position.y - .004 * k, k); if (d.dark) tz = mix(tz, -.085, k); }
-        const tip = tmp2.set(tx, ty, tz), knee = tmp3.copy(base).lerp(tip, .52); knee.y += thumb ? .004 : .021;
-        parts[0].span(base, knee); parts[1].span(knee, tip);
-      });
+      const mine = [...down.values()].filter(d => d.hand === k).sort((a, b) => a.x - b.x), spread = clamp(.0235 + (wide - .09) * .16, .0235, .036), busy = [null, null, null, null, null];
+      mine.forEach((d, i) => { let f = clamp(mine.length > 1 ? Math.round(mix(0, 4, i / (mine.length - 1))) : Math.round((d.x - x) / spread + 2), 0, 4); if (!busy[f]) busy[f] = d; });
+      for (let i = 0; i < 5; i++) {
+        const f = k ? i : 4 - i, d = busy[i], home = (i - 2) * spread, v = d ? d.v : 0, off = home + (d ? clamp(d.x - x - home, -.05, .05) * v : 0);
+        const yaw = way * (off - (i - 2) * .021) / (f ? .085 : .06);
+        if (f) h.finger(s, f, .34 + .22 * v - lift * 4, .55 - .06 * v, .36 - .1 * v, yaw); else h.finger(s, 0, .12 + .2 * v, .1, .12 + .16 * v, yaw * .5);
+      }
     }
-    if (this.body.foot) this.body.foot.rotation.x = -.12 + .1 * Math.sin(t * 1.6) * force;
   }
 }
 
@@ -184,18 +174,16 @@ class Bowed {                                         // скрипка, аль�
     this.kind = kind; this.low = low; this.off = (r() - .5) * .05; this.phase = r() * 6.28; this.temper = .8 + r() * .45;
     const seated = kind === 'bass' ? false : !standing;
     this.g = new THREE.Group();
-    this.body = person({ woman: r() < .5, skin: Math.floor(r() * 4), hair: Math.floor(r() * 5), dress: Math.floor(r() * 4), seated, knees: kind === 'cello' ? .15 : .03 });
-    this.g.add(this.body);
-    if (seated) this.g.add(chair());
-    const hip = this.body.hip, chest = hip + .42;
-    this.arms = [new Arm(this.g, this.body.cloth, this.body.skin), new Arm(this.g, this.body.cloth, this.body.skin)];   // 0 — правая со смычком
-    this.hands = [hand(this.body.skin), hand(this.body.skin)]; this.g.add(...this.hands);
+    this.body = cast(r() < .5, Math.floor(r() * 30)); this.g.add(this.body.g);
+    if (seated) { this.g.add(chair()); sit(this.body, { knees: kind === 'cello' ? .15 : 0, foot: kind === 'cello' ? .3 : .38 }); } else rise(this.body);
+    this.body.spine(this.body.hip, V(.05, 0, 0), V(.05, 0, 0));
+    const neck = this.body.at[B.neck01].clone();
     this.tool = fiddle(kind); this.g.add(this.tool);
     this.stick = bow(low ? kind : 'violin'); this.g.add(this.stick);
     const k = this.tool.size;
     if (kind === 'cello') { this.root = V(.02, .3, .43); this.axis = V(.11, .92, -.36).normalize(); this.front = V(-.05, .36, .93).normalize(); this.hit = .185 * k; this.across = V(-1, -.1, .12).normalize(); this.neck = [.47 * k, .30 * k]; }
     else if (kind === 'bass') { this.root = V(.16, .17, .34); this.axis = V(.07, .97, -.2).normalize(); this.front = V(-.38, .2, .9).normalize(); this.hit = .19 * k; this.across = V(-.93, -.16, -.32).normalize(); this.neck = [.47 * k, .28 * k]; }
-    else { this.root = V(.035, chest + .115, .075); this.axis = V(.66, -.06, .75).normalize(); this.front = V(-.22, .96, .17).normalize(); this.hit = .2 * k; this.across = V(-.76, -.2, .62).normalize(); this.neck = [.475 * k, .34 * k]; }
+    else { this.root = neck.clone().add(V(.045, .062, .055)); this.neckAt = neck; this.axis = V(.66, -.06, .75).normalize(); this.front = V(-.22, .96, .17).normalize(); this.hit = .2 * k; this.across = V(-.76, -.2, .62).normalize(); this.neck = [.475 * k, .34 * k]; }
     const x = V().crossVectors(this.axis, this.front).normalize(); this.front.crossVectors(x, this.axis).normalize();
     this.basis = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, this.axis, this.front));
     this.notes = notes; const span = { violin: [55, 93], viola: [48, 81], cello: [36, 67], bass: [28, 48] }[kind];
@@ -210,13 +198,13 @@ class Bowed {                                         // скрипка, аль�
   }
   frame(t0, on, force) {
     const t = Math.max(0, t0 - this.off), pull = look(this.pull, t), lift = look(this.lift, t), fret = look(this.fret, t), T = t0 * .7 + this.phase;
-    const sway = (Math.sin(T) * .03 + (pull - .5) * .05) * this.temper * (.35 + force * .9), torso = this.body.torso;
-    torso.rotation.set(.045 + Math.sin(T * .7) * .015 + (this.low ? .06 : 0), sway * .8, -sway * .55);
-    this.body.head.rotation.set(this.low ? .1 : .08, this.low ? .12 : .42, this.low ? 0 : -.2 + sway * .3);
+    const sway = (Math.sin(T) * .03 + (pull - .5) * .05) * this.temper * (.35 + force * .9), h = this.body, low = this.low;
+    h.spine(h.hip, tmp3.set((low ? .1 : .04) + Math.sin(T * .7) * .015, sway * .8, -sway * .55), tmp2.set(low ? .1 : .16, low ? .16 : .5, (low ? 0 : -.2) + sway * .3));
+    h.pose();
     // инструмент дышит вместе с корпусом
     const rock = this.tool.rock ||= new THREE.Quaternion(); rock.setFromAxisAngle(tmp.set(0, 1, 0), sway * .8);
     const pivot = this.low ? 0 : 1;
-    const root = tmp2.copy(this.root); if (pivot) { root.applyQuaternion(rock); root.x += -sway * -.3; }
+    const root = tmp2.copy(this.root); if (pivot) root.add(h.at[B.neck01]).sub(this.neckAt);
     const turn = this.turned ||= new THREE.Quaternion(); turn.copy(this.basis); if (pivot) turn.premultiply(rock);
     this.tool.position.copy(root); this.tool.quaternion.copy(turn);
     const axis = (this.a1 ||= V()).copy(this.axis), front = (this.a2 ||= V()).copy(this.front), across = (this.a3 ||= V()).copy(this.across);
@@ -230,41 +218,44 @@ class Bowed {                                         // скрипка, аль�
     // смычок: от колодки к струнам
     const X = (this.a7 ||= V()).copy(b).negate(), Y = (this.a8 ||= V()).copy(front).addScaledVector(X, -front.dot(X)).normalize(), Z = (this.a9 ||= V()).crossVectors(X, Y);
     this.stick.quaternion.setFromRotationMatrix((this.m ||= new THREE.Matrix4()).makeBasis(X, Y, Z)); this.stick.position.copy(frog);
-    this.g.updateMatrixWorld();
-    const s0 = tmp.copy(this.body.shoulders[0]); torso.localToWorld(s0); this.g.worldToLocal(s0);
-    const grip = tmp3.copy(frog).addScaledVector(Y, .03).addScaledVector(X, -.01);
-    const w = this.arms[0].reach(s0, grip, this.poleR ||= V(-.8, this.low ? -.35 : -.5, -.1));
-    this.hands[0].position.copy(w).addScaledVector(X, .012); this.hands[0].quaternion.copy(this.stick.quaternion); this.hands[0].rotateY(Math.PI / 2);
-    const s1 = tmp.copy(this.body.shoulders[1]); torso.localToWorld(s1); this.g.worldToLocal(s1);
-    const shake = on && lift < .3 ? Math.sin(t0 * 33 + this.phase) * .0022 : 0;          // вибрато: едва видно
-    const place = tmp3.copy(root).addScaledVector(axis, mix(this.neck[0], this.neck[1], fret) + shake).addScaledVector(front, this.low ? .012 : -.028);
-    if (this.low) place.x += .025;
-    const w2 = this.arms[1].reach(s1, place, this.poleL ||= (this.low ? V(.9, -.25, -.2) : V(.25, -1, .1)));
-    this.hands[1].position.copy(w2); this.hands[1].quaternion.copy(turn); this.hands[1].rotateX(this.low ? -.5 : -1.2);
+    // правая рука держит колодку: кисть продолжает предплечье, пальцы лежат поперёк трости
+    const D = this.b1 ||= V(), P = this.b2 ||= V(), W = this.b3 ||= V(), xv = this.b4 ||= V();
+    if (low) { D.copy(X).multiplyScalar(.62).addScaledVector(Y, .1); D.y -= .5; P.copy(Y).multiplyScalar(-1).addScaledVector(X, .25); }
+    else { D.copy(X).multiplyScalar(.8).addScaledVector(Y, -.42); P.copy(Y).multiplyScalar(-1).addScaledVector(X, -.3); }
+    D.normalize(); W.copy(frog).addScaledVector(D, -.098).addScaledVector(P, -.034);
+    h.shrug('R', low ? 0 : .06, .08);
+    h.arm('R', W, this.poleR ||= V(-.8, low ? -.3 : -.55, -.15), D, P);
+    h.finger('R', 0, .35, .4, .3); for (let f = 1; f < 5; f++) h.finger('R', f, .42 + f * .05, .7, .45);
+    // левая — на грифе; вибрато едва видно
+    const shake = on && lift < .3 ? Math.sin(t0 * 33 + this.phase) * .0022 : 0; xv.crossVectors(axis, front).normalize();
+    const at = tmp3.copy(root).addScaledVector(axis, mix(this.neck[0], this.neck[1], fret) + shake);
+    if (low) { D.copy(xv).multiplyScalar(-.8).addScaledVector(front, .32).addScaledVector(axis, .12); D.normalize(); P.copy(front).multiplyScalar(-1); W.copy(at).addScaledVector(xv, .085).addScaledVector(front, .045); }
+    else { D.copy(front).multiplyScalar(.8).addScaledVector(axis, .12).addScaledVector(xv, .1).normalize(); P.copy(xv).multiplyScalar(-1); W.copy(at).addScaledVector(front, -.075).addScaledVector(xv, .04); }
+    h.shrug('L', low ? .05 : .04, .16);
+    h.arm('L', W, this.poleL ||= (low ? V(.9, -.3, -.2) : V(.3, -1, .1)), D, P);
+    const beat = Math.floor(fret * 40);
+    h.finger('L', 0, .1, .15, .1); for (let f = 1; f < 5; f++) { const press = (beat + f) % 4 === 0 ? .14 : 0; low ? h.finger('L', f, .35 + press, .75, .5) : h.finger('L', f, .55 + press, 1.05, .6); }
   }
 }
 
 class Singer {                                        // стоит у рояля: поёт там, где в записи есть голос
   constructor(data, spot, seed) {
     this.g = new THREE.Group(); this.phase = seed * 2.1; this.who = data.who;
-    this.body = person({ woman: data.woman, skin: seed + (data.woman ? 2 : 0), hair: seed * 3 + 1, dress: seed, seated: false }); this.g.add(this.body);
-    this.arms = [new Arm(this.g, this.body.cloth, this.body.skin), new Arm(this.g, this.body.cloth, this.body.skin)];
-    this.hands = [hand(this.body.skin), hand(this.body.skin)]; this.g.add(...this.hands);
+    this.body = cast(data.woman, seed * 2 + (data.woman ? 4 : 1)); rise(this.body); this.g.add(this.body.g);
     this.level = data.level; this.slow = blur(Float32Array.from(data.level), 26);
     const mic = new THREE.Group(); mic.add(new Limb(mats.stand, .009, .009).span(V(0, 0, 0), V(0, 1.38, 0)), new Limb(mats.stand, .13, .11).span(V(0, .0, 0), V(0, .02, 0)), new Limb(mats.stand, .007, .007).span(V(0, 1.38, 0), V(0, 1.43, -.09)), ball(mats.steel, 0, 1.44, -.115, .026, .026, .034)); mic.position.set(0, 0, .42); this.g.add(weld(mic));
     this.g.position.copy(spot.at); this.g.rotation.y = spot.turn;
   }
   frame(t, on, force) {
     const v = look(this.level, t), s = clamp(look(this.slow, t) * 1.3), T = t * .55 + this.phase, open = clamp(v * 1.25);
-    this.body.mouth.scale.set(.006 + .011 * open, .001 + .017 * open, .006); this.body.lips.scale.y = .005 + .013 * open;
-    const sway = Math.sin(T) * .035 * (.4 + s), torso = this.body.torso;
-    torso.rotation.set(-.02 - s * .04 + Math.sin(t * 1.3) * .006, Math.sin(T * .6) * .14, sway); this.body.head.rotation.set(-.05 - s * .12, Math.sin(T * .43) * .16, -sway * .6);
-    this.g.updateMatrixWorld();
-    for (const k of [0, 1]) {
-      const sh = tmp.copy(this.body.shoulders[k]); torso.localToWorld(sh); this.g.worldToLocal(sh);
-      const sign = k ? 1 : -1, wave = Math.sin(T * 1.1 + k * 1.9) * .5 + .5, up = s * (.45 + .55 * wave);
-      const w = this.arms[k].reach(sh, tmp3.set(sign * mix(.24, .38, up), mix(.93, 1.2, up), mix(.08, .3, up)), tmp2.set(sign * .8, -.5, -.6));
-      this.hands[k].position.copy(w); this.hands[k].rotation.set(mix(1.3, .2, up), 0, sign * mix(0, -.5, up));
+    const h = this.body, sway = Math.sin(T) * .035 * (.4 + s);
+    h.spine(h.hip, tmp3.set(-.02 - s * .05 + Math.sin(t * 1.3) * .006, Math.sin(T * .6) * .14, sway), tmp2.set(-.03 - s * .14, Math.sin(T * .43) * .16, -sway * .6));
+    h.pose(); h.mouth(.1 + open * .95);
+    for (const k of ['R', 'L']) {
+      const sg = k === 'L' ? 1 : -1, wave = Math.sin(T * 1.1 + (sg > 0 ? 1.9 : 0)) * .5 + .5, up = smooth(s * (.4 + .6 * wave));
+      h.shrug(k, up * .05, 0);
+      h.arm(k, tmp.set(sg * mix(.25, .33, up), mix(h.hip.y - .13, h.hip.y + .13, up), mix(.08, .27, up)), (this.poles ||= { L: V(.75, -.35, -.7), R: V(-.75, -.35, -.7) })[k], tmp2.set(sg * mix(.05, .5, up), mix(-1, .15, up), mix(.25, .8, up)), tmp3.set(sg * mix(-1, -.55, up), mix(0, .75, up), mix(.1, .35, up)));
+      h.relax(k, mix(.42, .16, up));
     }
   }
 }
@@ -274,7 +265,7 @@ function place(info) {
   const spots = { strings: [], singers: [] }, b = info.band, n = b.reduce((s, x) => s + x.count, 0), face = new THREE.Vector2(n > 1 ? 1.4 : .4, 6);
   let shift = n === 0 ? .55 : n === 1 ? .1 : n <= 5 ? -1.05 : n <= 18 ? -1.9 : -2.2;
   const turn = (x, z) => Math.atan2(face.x - x, face.y - z);
-  if (n === 1) { const k = b.find(x => x.count).key; spots.strings.push({ key: k, at: V(shift + 1.15, 0, 1.55), turn: turn(shift + 1.15, 1.55) - .25, solo: k !== 'cello' }); }
+  if (n === 1) { const k = b.find(x => x.count).key; spots.strings.push({ key: k, at: V(shift + 1.7, 0, 1.6), turn: turn(shift + 1.7, 1.6) - .25, solo: k !== 'cello' }); }
   else if (n) {
     const row = []; for (const x of b) for (let i = 0; i < x.count; i++) row.push(x.key);
     const seats = [], few = n <= 5, tail = shift + 1.35;
@@ -288,7 +279,7 @@ function place(info) {
     seats.sort((p, q) => p.a - q.a || p.r - q.r);     // слева направо: первые скрипки … контрабасы
     row.forEach((k, i) => { const s = seats[i], c = Math.atan2(cx - s.x, cz + 1.2 - s.z), f = turn(s.x, s.z); spots.strings.push({ key: k, at: V(s.x, k === 'bass' ? 0 : 0, s.z), turn: mix(f, c, n <= 5 ? .55 : .62) }); });
   }
-  const v = info.singers || [], x0 = n === 0 ? shift + 1.15 : n === 1 ? shift + .15 : shift + .62;
+  const v = info.singers || [], x0 = n === 0 ? shift + 1.15 : n === 1 ? shift + .35 : shift + .62;
   v.forEach((s, i) => { const x = x0 + (i - (v.length - 1) / 2) * .95 + 0, z = n > 5 ? 2.75 : 2.35 - Math.abs(i - (v.length - 1) / 2) * .1; spots.singers.push({ at: V(x, 0, z), turn: Math.atan2(.3 - x, 9 - z) }); });
   spots.piano = V(shift - .75, 0, n > 5 ? .25 : 0);
   return spots;

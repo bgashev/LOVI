@@ -437,6 +437,7 @@ class ScoreView(QWidget):
     Своё время экран считает в секундах записи (moment): по ним сходятся запись, рояль и лист."""
     built = Signal(int, int, object, str)
     stepped = Signal(float, str)
+    staged = Signal(object)
     sounded = Signal(int, object, object, str)
     preparing = Signal(int, object, str)
     toned = Signal(str)
@@ -451,7 +452,8 @@ class ScoreView(QWidget):
         self.look = "keys" if kept.get("notes_view") == "keys" else "sheet"
         level = kept.get("notes_level")
         self.result, self.level, self.token, self.made = None, arrange.level_of(level), 0, {}
-        self.busy = self.keep = self.choosing = False
+        self.busy = self.keep = self.choosing = self.hall_wait = False
+        self.stage = None
         self.tuned = 0          # сколько долей поправили ноты: пульту пора перерисовать аккорды
         self.title, self.artist = "", ""
         self.moment, self.loop, self.rate, self.source = 0.0, None, 1.0, "piano"
@@ -574,6 +576,7 @@ class ScoreView(QWidget):
         self.caps, self.foot = [], 0
         self.built.connect(self.on_built)
         self.sounded.connect(self.on_sound)
+        self.staged.connect(self.on_staged)
         self.preparing.connect(self.on_preparing)
         self.ready_line = ""
         self.toned.connect(self.on_tone)
@@ -928,6 +931,8 @@ class ScoreView(QWidget):
         for old in heavy[:-1]:              # дорожки большие: готовый набор держим один, остальное — в waves
             self.sounds.pop(old)
         self.put(ready)
+        if self.hall_wait:
+            self.open_hall()
 
     def on_preparing(self, token, key, line):
         if token == self.token and key == self.key:
@@ -1409,9 +1414,71 @@ class ScoreView(QWidget):
         return True
 
     def open_hall(self):
-        pass
+        """«Слушать из зала»: те же ноты и тот же звук, но на сцене."""
+        if self.stage or self.level not in self.made or self.source == "record" and not self.timing():
+            return
+        if self.source == "record":         # на сцене играют наши ноты, а не запись
+            self.listen.select("piano")
+        ready = self.sounds.get(self.key)
+        if not isinstance(ready, dict):
+            self.page.toast("Звук ещё готовится, сцена откроется через секунду")
+            self.hall_wait = True
+            return
+        self.hall_wait = False
+        from . import hall
+        score, live = self.made[self.level]["score"], self.source == "song"
+        sung = ready["stems"].get("voice") if self.rate == 1 else None
+        begin = max(0.0, score.begin) if live else 0.0
+        self.close_cards()
+        self.choosing = False
+
+        def work():
+            try:
+                data = hall.scene(score, live, begin, sung, self.title, self.artist)
+            except Exception as problem:
+                data = str(problem)[:120]
+            self.staged.emit(data)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_staged(self, data):
+        if isinstance(data, str) or self.isHidden():
+            return self.page.toast("Сцена не открылась: " + str(data)) if isinstance(data, str) else None
+        from . import hall
+        try:
+            self.stage = hall.Hall(self.window(), self.hall_time)
+        except ImportError:
+            return self.page.toast("Сцена не открылась: в этой сборке нет браузерного движка")
+        self.stage.asked.connect(self.hall_word)
+        self.stage.failed.connect(self.hall_failed)
+        self.stage.open(data)
+
+    def hall_time(self):
+        """Секунда в дорожках: по ней сцена двигает руки."""
+        return self.player.position() / 1000 * self.rate, self.playing()
+
+    def hall_word(self, word):
+        if word == "play":
+            self.toggle()
+        elif word == "close":
+            self.leave_hall()
+        elif word.startswith("seek="):
+            at, timing = float(word[5:]), self.timing()
+            self.seek(timing.record.time(min(timing.piano.beat(at), timing.total)) if self.source == "piano" else at)
+        if self.stage:
+            self.stage.tick()
+
+    def hall_failed(self, why):
+        self.leave_hall()
+        self.page.toast("Слушать из зала не получилось: " + why)
+
+    def leave_hall(self):
+        if self.stage:
+            stage, self.stage = self.stage, None
+            stage.leave()
+            self.setFocus()
 
     def close_view(self):
+        self.leave_hall()
         self.stop()
         self.token += 1
         self.busy = False

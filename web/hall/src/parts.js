@@ -41,7 +41,7 @@ export function prepare() {
 export function weld(group, keep = []) {              // неподвижные детали одной группы — одной сеткой на материал
   group.updateMatrixWorld(true);
   const home = group.matrixWorld.clone().invert(), piles = new Map(), gone = [];
-  const walk = o => { if (keep.includes(o)) return; if (o.isMesh && !o.isInstancedMesh) { const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()); for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n); g.applyMatrix4(home.clone().multiply(o.matrixWorld)); if (!piles.has(o.material)) piles.set(o.material, []); piles.get(o.material).push(g); gone.push(o); } o.children.slice().forEach(walk); };
+  const walk = o => { if (keep.includes(o)) return; if (o.isMesh && !o.isInstancedMesh) { const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()); for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', o.material.vertexColors ? 'color' : ''].includes(n)) g.deleteAttribute(n); g.applyMatrix4(home.clone().multiply(o.matrixWorld)); if (!piles.has(o.material)) piles.set(o.material, []); piles.get(o.material).push(g); gone.push(o); } o.children.slice().forEach(walk); };
   group.children.slice().forEach(walk);
   gone.forEach(o => o.removeFromParent());
   for (const [mat, list] of piles) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = m.receiveShadow = true; group.add(m); list.forEach(g => g.dispose()); }
@@ -213,28 +213,55 @@ function outline(k) {
   return s;
 }
 const shells = {};
+function plate(arch, front) {                         // выпуклая дека: край тёмный, середина светится янтарём
+  const line = outline(1).getPoints(22), rings = [1, .985, .94, .84, .66, .42, .16], pos = [], col = [], idx = [], n = line.length - 1;
+  const rim = new THREE.Color(0x3a1206), mid = new THREE.Color(front ? 0xb5531a : 0x8c3a12), c = new THREE.Color();
+  rings.forEach((u, r) => { for (let i = 0; i < n; i++) { const p = line[i], cy = clamp(p.y, .075, .29), x = p.x * u, y = cy + (p.y - cy) * u, h = r < 2 ? 0 : arch * Math.sin(clamp((1 - u) / .75) * Math.PI / 2); pos.push(x, y, h); c.copy(rim).lerp(mid, smooth((1 - u) / .5)); col.push(c.r, c.g, c.b); } });
+  for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < n; i++) { const a = r * n + i, b = r * n + (i + 1) % n, d = a + n, e = b + n; idx.push(a, b, d, b, e, d); }
+  const last = (rings.length - 1) * n; for (let i = 1; i < n - 1; i++) idx.push(last, last + i, last + i + 1);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+function tube(points, r, mat, seg = 24) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), seg, r, 6), mat); m.castShadow = true; return m; }
 export function fiddle(kind) {                       // длинной стороной вдоль +Y, струны к +Z, низ корпуса в нуле
-  const k = { violin: 1, viola: 1.12, cello: 2.13, bass: 3.1 }[kind], thick = { violin: .036, viola: .04, cello: .056, bass: .06 }[kind];
-  if (!shells[kind]) shells[kind] = new THREE.ExtrudeGeometry(outline(1), { depth: thick, bevelEnabled: true, bevelThickness: .006, bevelSize: .006, bevelSegments: 3, curveSegments: 18 });
-  const g = new THREE.Group(), body = new THREE.Mesh(shells[kind], mats.varnish[kind === 'viola' || kind === 'bass' ? 1 : 0]);
-  body.position.z = -thick / 2; body.castShadow = true;
-  const inner = new THREE.Group(); inner.scale.setScalar(k); g.add(inner); inner.add(body);
-  const z = thick / 2 + .006;
-  inner.add(box(mats.ebony, 0, .345, z + .012, .022, .27, .007), box(mats.varnish[0], 0, .42, z + .0, .02, .15, .016), box(mats.ebony, 0, .055, z + .012, .024, .09, .006));
-  inner.add(box(mats.spruce, 0, .145, z + .013, .04, .003, .026));
-  inner.add(ball(mats.varnish[0], 0, .515, z - .004, .011, .02, .016), box(mats.ebony, 0, .5, z, .07, .006, .006), box(mats.ebony, 0, .485, z, .06, .006, .006));
-  for (let i = 0; i < 4; i++) inner.add(new Limb(mats.steel, .0007, .0007).span(V(-.0085 + i * .0057, .08, z + .017), V(-.0068 + i * .0045, .49, z + .015)));
-  for (const s of [-1, 1]) { const f = box(mats.ebony, s * .038, .145, z + .001, .004, .06, .002); f.rotation.z = -s * .18; inner.add(f); }
-  if (kind === 'cello' || kind === 'bass') inner.add(new Limb(mats.steel, .003, .003).span(V(0, kind === 'bass' ? -.05 : -.16, 0), V(0, 0, 0)));
-  weld(g); g.size = k; g.top = z * k;
+  const k = { violin: 1, viola: 1.12, cello: 2.13, bass: 3.1 }[kind], thick = { violin: .036, viola: .04, cello: .056, bass: .06 }[kind], big = kind === 'cello' || kind === 'bass';
+  const wood = mats.varnish[kind === 'viola' || kind === 'bass' ? 1 : 0], glow = mats.amber ||= new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .3, clearcoat: .9, clearcoatRoughness: .14, side: THREE.DoubleSide });
+  shells.front ||= plate(.0135, true); shells.back ||= plate(.011, false);
+  if (!shells[kind]) { const rib = outline(.965); shells[kind] = new THREE.ExtrudeGeometry(rib, { depth: thick - .006, bevelEnabled: false, curveSegments: 22 }); }
+  const g = new THREE.Group(), inner = new THREE.Group(), shell = new THREE.Group(); inner.scale.setScalar(k); g.add(inner, shell); shell.scale.setScalar(k);
+  const ribs = new THREE.Mesh(shells[kind], wood); ribs.position.set(0, .006, -thick / 2 + .003); ribs.castShadow = true; inner.add(ribs);
+  const top = new THREE.Mesh(shells.front, glow), under = new THREE.Mesh(shells.back, glow); top.position.z = thick / 2; under.position.z = -thick / 2; under.scale.z = -1; top.castShadow = under.castShadow = true; shell.add(top, under);
+  const line = outline(.94).getPoints(16).map(p => V(p.x, p.y * .955 + .008, thick / 2 + .0024)); inner.add(tube(line, .00075, mats.ebony, 80));       // ус по краю
+  const z = thick / 2 + .0135;
+  for (const s of [-1, 1]) {                         // эфы
+    inner.add(tube([V(s * .026, .183, z - .001), V(s * .031, .188, z - .0014), V(s * .036, .18, z - .0018), V(s * .0365, .162, z - .002), V(s * .043, .142, z - .0032), V(s * .0445, .124, z - .0042), V(s * .05, .115, z - .005), V(s * .055, .12, z - .006)], .0017, mats.ebony, 26));
+    inner.add(ball(mats.ebony, s * .0275, .181, z - .001, .0036, .0036, .001), ball(mats.ebony, s * .053, .1205, z - .0053, .0044, .0044, .001));
+  }
+  inner.add(box(mats.varnish[0], 0, .425, thick / 2 + .001, .021, .15, .015));                                                                          // шейка
+  const board = new THREE.Mesh(new THREE.CylinderGeometry(.0125, .021, .27, 14, 1, false, -Math.PI / 2, Math.PI), mats.ebony); board.scale.z = .42; board.position.set(0, .352, thick / 2 + .0125); board.castShadow = true; inner.add(board);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(.018, .0095, .1, 12, 1, false, -Math.PI / 2, Math.PI), mats.ebony); tail.scale.z = .5; tail.position.set(0, .06, z + .003); inner.add(tail);
+  const bridge = new THREE.Shape(); bridge.moveTo(-.02, 0); bridge.lineTo(-.012, 0); bridge.quadraticCurveTo(0, .013, .012, 0); bridge.lineTo(.02, 0); bridge.lineTo(.0185, .017); bridge.quadraticCurveTo(0, .031, -.0185, .017);
+  const br = new THREE.Mesh(new THREE.ExtrudeGeometry(bridge, { depth: .003, bevelEnabled: false }), mats.spruce); br.rotation.x = Math.PI / 2; br.position.set(0, .15, z - .001); br.castShadow = true; inner.add(br);
+  for (let i = 0; i < 4; i++) { const x = -.0125 + i * .0083, h = z + .0235 - Math.abs(i - 1.5) * .0022; inner.add(new Limb(mats.steel, .0006, .0006).span(V(x * .8, .1, z + .011), V(x, .15, h)), new Limb(mats.steel, .0006, .0006).span(V(x, .15, h), V(x * .62, .488, thick / 2 + .018))); }
+  // колковая коробка, колки и завиток
+  inner.add(box(mats.varnish[0], 0, .525, thick / 2 + .002, .019, .06, .017));
+  const curl = []; for (let i = 0; i <= 26; i++) { const a = i / 26 * Math.PI * 3.6, r = .0165 * (1 - i / 33); curl.push(V(0, .571 + Math.sin(a - .6) * r, thick / 2 - .006 - Math.cos(a - .6) * r)); }
+  const roll = tube(curl, .0052, mats.varnish[0], 44); roll.scale.x = 1.9; inner.add(roll);
+  for (let i = 0; i < 4; i++) { const s = i % 2 ? 1 : -1, y = .505 + i * .0125; inner.add(new Limb(mats.ebony, .0026, .0034).span(V(-s * .012, y, thick / 2 + .003), V(s * .026, y, thick / 2 + .003)), ball(mats.ebony, s * .034, y, thick / 2 + .003, .0085, .0075, .0032)); }
+  if (!big) { inner.add(ball(mats.ebony, .042, .03, z + .004, .032, .023, .007)); inner.add(tube([V(-.07, .05, -thick / 2 - .012), V(-.03, .035, -thick / 2 - .026), V(.03, .04, -thick / 2 - .026), V(.075, .06, -thick / 2 - .012)], .004, mats.ebony, 14)); }
+  else inner.add(new Limb(mats.steel, .003, .0035).span(V(0, kind === 'bass' ? -.05 : -.16, 0), V(0, 0, 0)), ball(mats.ebony, 0, .002, 0, .009, .007, .009));
+  weld(inner); weld(shell); g.size = k; g.top = (thick / 2 + .036) * k;
   return g;
 }
 
 export function bow(kind) {                          // колодка в нуле, конец вдоль +X
-  const g = new THREE.Group(), long = kind === 'bass' ? .7 : kind === 'cello' ? .71 : .74, r = kind === 'violin' ? .0042 : .0055;
-  g.add(new Limb(mats.stick, r, r * .8).span(V(-.03, .02, 0), V(long, .016, 0)));
-  const ribbon = box(mats.hairline, long / 2, 0, 0, long - .02, .0022, .009); g.add(ribbon);
-  g.add(box(mats.ebony, .012, .009, 0, .045, .02, .012), box(mats.hairline, long - .002, .008, 0, .008, .02, .009));
+  const g = new THREE.Group(), long = kind === 'bass' ? .7 : kind === 'cello' ? .71 : .74, r = kind === 'violin' ? .0036 : .0048;
+  const cane = []; for (let i = 0; i <= 8; i++) { const u = i / 8; cane.push(V(mix(-.032, long, u), .021 - .011 * Math.sin(u * Math.PI) + (i === 8 ? -.001 : 0), 0)); }
+  g.add(tube(cane, r, mats.stick, 28));
+  g.add(box(mats.hairline, long / 2, -.0005, 0, long - .022, .0014, .0085));
+  g.add(box(mats.ebony, .014, .009, 0, .044, .019, .0115), ball(mats.shirt, .012, .009, .006, .0045, .0045, .001), box(mats.steel, .037, .003, 0, .006, .007, .012), new Limb(mats.steel, .0042, .0042).span(V(-.044, .021, 0), V(-.032, .021, 0)));
+  g.add(new Limb(mats.felt, r * 1.35, r * 1.3).span(V(.04, .0195, 0), V(.075, .018, 0)));
+  const tip = new THREE.Shape(); tip.moveTo(0, 0); tip.lineTo(-.02, .018); tip.lineTo(.0, .024); tip.quadraticCurveTo(.012, .012, .007, -.002); const t = new THREE.Mesh(new THREE.ExtrudeGeometry(tip, { depth: .008, bevelEnabled: false }), mats.stick); t.position.set(long - .006, .0, -.004); g.add(t);
   weld(g); g.long = long;
   return g;
 }
@@ -272,6 +299,17 @@ export function piano() {
   strings.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
   plate.add(new THREE.LineSegments(strings, new THREE.LineBasicMaterial({ color: 0xd9c08a, transparent: true, opacity: .5 })));
   g.add(plate);
+  const fine = new THREE.Group();                    // вирбели, демпферы, рояльная петля, золотая линия
+  const pin = new THREE.InstancedMesh(new THREE.CylinderGeometry(.0028, .0028, .022, 6), mats.steel, 132), damper = new THREE.InstancedMesh(new THREE.BoxGeometry(.0085, .014, .055), mats.ebony, 66), mm = new THREE.Matrix4();
+  for (let i = 0; i < 132; i++) pin.setMatrixAt(i, mm.makeTranslation(-.645 + (i % 66) * .0198, .815, -.385 - (i < 66 ? 0 : .02)));
+  for (let i = 0; i < 66; i++) damper.setMatrixAt(i, mm.makeTranslation(-.645 + i * .0185, .823, -.54 - i * .0009));
+  g.add(pin, damper);
+  fine.add(box(mats.felt, 0, .807, -.47, 1.32, .004, .018), new Limb(mats.brass, .004, .004).span(V(-h + .005, .972, -.36), V(-h + .005, .972, -1.8)));
+  for (let i = 0; i < 5; i++) { const x = -.52 + i * .27; fine.add(ball(mats.brass, x, .803, -[1.9, 1.95, 1.6, 1.24, .98][i], .016, .004, .016)); }
+  const badge = (text, w, hgt) => { const c = document.createElement('canvas'); c.width = 512; c.height = 128; const q = c.getContext('2d'); q.font = '600 84px Georgia, serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillStyle = '#e2bd68'; q.letterSpacing = '14px'; q.fillText(text, 262, 66); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: .35, metalness: .6, depthWrite: false })); };
+  const front = badge('LOVI', .2, .05); front.position.set(0, .845, -.1885); g.add(front);
+  const sideName = badge('LOVI', .34, .085); sideName.rotation.y = Math.PI / 2; sideName.position.set(h + .0085, .82, -.37); g.add(sideName);
+  g.add(fine);
   // крышка: петли на басовой стороне, открыта в зал
   const lid = new THREE.Group(); lid.position.set(-h, .97, 0); lid.rotation.z = .66;
   const flat = new THREE.Shape(); flat.moveTo(0, .36); flat.lineTo(wide, .36); flat.lineTo(wide, .72);
@@ -279,7 +317,7 @@ export function piano() {
   lid.add(lay(flat, .018, 0, mats.lacquer, .003)); g.add(lid);
   g.add(new Limb(mats.lacquer, .011, .009).span(V(h - .04, .95, -.62), V(-h + 1.24 * Math.cos(.66), .97 + 1.24 * Math.sin(.66), -.62)));
   // клавиатурный узел
-  g.add(box(mats.lacquer, 0, .655, -.05, wide, .06, .3), box(mats.lacquer, -.685, .74, -.02, .13, .12, .22), box(mats.lacquer, .685, .74, -.02, .13, .12, .22));
+  g.add(box(mats.lacquer, 0, .655, -.05, wide, .06, .3), ...[-1, 1].map(k => { const c = new THREE.Shape(); c.moveTo(-.09, .68); c.lineTo(.13, .68); c.lineTo(.13, .9); c.bezierCurveTo(.09, .9, .07, .835, .02, .8); c.bezierCurveTo(-.03, .775, -.09, .78, -.09, .72); const m = new THREE.Mesh(new THREE.ExtrudeGeometry(c, { depth: .118, bevelEnabled: true, bevelSize: .006, bevelThickness: .006, bevelSegments: 3, curveSegments: 14 }), mats.lacquer); m.rotation.y = Math.PI / 2; m.position.set(k * .685 - .059, 0, 0); m.castShadow = true; return m; }));
   g.add(box(mats.lacquer, 0, .83, -.2, wide - .04, .2, .02), box(mats.felt, 0, .752, -.166, 1.23, .008, .012));
   const rest = new THREE.Group(); rest.position.set(0, .98, -.36); rest.rotation.x = -.3;        // пюпитр
   rest.add(box(mats.lacquer, 0, .1, 0, .68, .2, .014), box(mats.paper, -.11, .125, .012, .2, .27, .004), box(mats.paper, .1, .125, .012, .2, .27, .004)); g.add(rest);
