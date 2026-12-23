@@ -393,7 +393,12 @@ def tiny(kind):
             font.setPixelSize(int(size))
             p.setFont(font)
             p.drawText(QRectF(-4, y, 32, 11), Qt.AlignCenter, value)
-        if kind in ("new", "pdf", "png", "xml"):
+        if kind == "scan":
+            for x, y in ((4, 4), (20, 4), (20, 20), (4, 20)):
+                dx, dy = (4 if x == 4 else -4), (4 if y == 4 else -4)
+                line((x, y + dy), (x, y), (x + dx, y))
+            line((7, 12), (17, 12))
+        elif kind in ("new", "pdf", "png", "xml"):
             line((13, 3), (6, 3), (6, 21 if kind == "new" else 11))
             line((13, 3), (18, 8), (18, 21 if kind == "new" else 11))
             line((13, 3), (13, 8), (18, 8))

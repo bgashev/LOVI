@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -90,6 +91,9 @@ class CatchList(unittest.TestCase):
         self.assertEqual(self.window.log[-1], ("open_peek", self.tasks[0]))
 
     def test_removed_row_melts_and_neighbours_slide(self):
+        still = mock.patch.object(catchlist, "reduced_motion", lambda: False)    # на серверах анимации выключены
+        still.start()
+        self.addCleanup(still.stop)
         song, after = self.tasks[1], self.list.slots[self.tasks[2]]
         was = after.y
         QTest.mouseClick(self.list, Qt.LeftButton, pos=self.spot(song, "forget"))

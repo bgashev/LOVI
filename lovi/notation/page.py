@@ -16,6 +16,7 @@ from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
 from . import edit, files, midi_in, take, templates
+from ..omr.check import Check
 from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
@@ -24,8 +25,9 @@ from .parts import Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
 from .sheet import Sheet
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
 
+PAPER = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif")   # это читает сканер
 MASK = "Ноты LOVI (*.lovinotes)"
-OPEN = "Ноты (*.lovinotes *.musicxml *.mxl *.xml *.mid *.midi)"
+OPEN = "Ноты (*.lovinotes *.musicxml *.mxl *.xml *.mid *.midi *.pdf *.png *.jpg *.jpeg *.webp *.heic *.tif *.tiff)"
 READS = (".lovinotes", ".musicxml", ".mxl", ".xml", ".mid", ".midi")
 RU = ("До", "Ре", "Ми", "Фа", "Соль", "Ля", "Си")
 MAJORS = ("До-бемоль", "Соль-бемоль", "Ре-бемоль", "Ля-бемоль", "Ми-бемоль", "Си-бемоль", "Фа", "До", "Соль", "Ре", "Ля", "Ми",
@@ -54,6 +56,32 @@ def key_name(fifths, minor):
 
 def say(pitch):
     return f"{RU['CDEFGAB'.index(pitch.step)]}{SIGN[pitch.alter]} {pitch.octave}"
+
+
+def fade_away(widget):
+    """Экран сканера тает снимком: под ним уже стоят готовые ноты."""
+    from PySide6.QtWidgets import QLabel
+
+    from ..widgets import animate
+    ghost = QLabel(widget.parentWidget())
+    ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
+    ghost.setGeometry(widget.geometry())
+    shot = widget.grab()
+    widget.hide()
+    widget.deleteLater()
+    ghost.show()
+
+    def step(value):
+        image = shot.copy()
+        image.fill(Qt.transparent)
+        image.setDevicePixelRatio(shot.devicePixelRatio())
+        p = painter(image)
+        p.setOpacity(value)
+        p.drawPixmap(0, 0, shot)
+        p.end()
+        ghost.setPixmap(image)
+    step(1.0)
+    animate(ghost, 1.0, 0.0, 380, step, done=ghost.deleteLater)
 
 
 class NotesPage(FullPage):
@@ -132,7 +160,14 @@ class NotesPage(FullPage):
         self.source = ""                             # песня, из разбора которой пришли ноты
         self.look_btn = IconButton("moon", "", self.toggle_look, "flat", self)
         self.look_btn.setFocusPolicy(Qt.NoFocus)
-        self.head = (self.look_btn, self.back_song, self.song_btn, self.file_btn)
+        self.scan_btn = IconButton("scan", "Сканер", self.scan, "flat", self)
+        self.scan_btn.setToolTip("Снять бумажные ноты телефоном или прочитать с фото и PDF")
+        self.scan_btn.setFocusPolicy(Qt.NoFocus)
+        self.desk = None                             # экран сканера, пока открыт
+        self.check = Check(self)                     # сверка сомнительных тактов с бумагой
+        self.check.went.connect(self.go_bar)
+        self.check.ended.connect(self.checked)
+        self.head = (self.look_btn, self.back_song, self.scan_btn, self.song_btn, self.file_btn)
         self.transport = Transport(self)
         self.play_btn = self.transport.play
         tool = lambda *a: Tool(*a)
@@ -235,7 +270,8 @@ class NotesPage(FullPage):
 
     def file_menu(self):
         drop_menu(self.file_btn, [
-            ("Новая…", lambda: QTimer.singleShot(0, self, self.new_menu), tiny("new")), ("Открыть…", self.browse, tiny("open")), ("Сохранить", self.save, tiny("save")),
+            ("Новая…", lambda: QTimer.singleShot(0, self, self.new_menu), tiny("new")), ("Открыть…", self.browse, tiny("open")),
+            ("Со сканера…", lambda: QTimer.singleShot(0, self, self.scan), tiny("scan")), ("Сохранить", self.save, tiny("save")),
             ("Сохранить как…", self.save_as, tiny("saveas")), ("В PDF", lambda: self.export("pdf"), tiny("pdf")),
             ("В PNG", lambda: self.export("png"), tiny("png")), ("В MusicXML", lambda: self.export("musicxml"), tiny("xml")), ("В MIDI", lambda: self.export("mid"), tiny("midi")),
             ("В MP3", lambda: self.export("mp3"), tiny("sound")), ("В WAV", lambda: self.export("wav"), tiny("wave")),
@@ -360,7 +396,60 @@ class NotesPage(FullPage):
         if path:
             self.load(path)
 
+    # --- сканер ----------------------------------------------------------------------
+    def scan(self, paths=()):
+        """Бумажные ноты: телефон, фото или PDF."""
+        from ..omr.desk import Desk
+        if self.desk is None:
+            self.piano.stop()
+            self.close_song()
+            self.mixer.hide()
+            self.check.hide()
+            stats.track("tool.notes.scan")
+            self.desk = Desk(self)
+            self.desk.setGeometry(self.rect())
+            self.desk.done.connect(self.scanned)
+            self.desk.left.connect(self.leave_desk)
+            self.desk.start()
+        if paths:
+            self.desk.session.bring(paths)
+
+    def leave_desk(self):
+        desk, self.desk = self.desk, None
+        if desk is not None:
+            desk.shutdown()
+            fade_away(desk)
+        self.setFocus()
+
+    def scanned(self, score, places):
+        from ..omr import reading
+        self.guard(lambda: self.open_score(score))
+        self.pen = False
+        self.leave_desk()
+        self.paint_state()
+        self.arrange()
+        self.check.begin(places, reading.DOUBT)
+        self.arrange()
+        if self.check.isHidden():
+            self.say(f"Готово: {score.bars} тактов, сомнительных нет")
+
+    def go_bar(self, bar):
+        """Показать такт из сверки: его ноты подсвечены, лист подъехал."""
+        if bar >= self.score.bars:
+            return
+        a, b = self.score.starts()[bar:bar + 2]
+        self.pen, self.caret = False, a
+        self.picked = {e.id: None for e in self.score.events if a <= e.t < b}
+        self.show_caret()
+
+    def checked(self):
+        self.picked = {}
+        self.paint_state()
+        self.arrange()
+
     def load(self, path):
+        if path.lower().endswith(PAPER):
+            return self.scan([path])
         own = path.lower().endswith(".lovinotes")
         try:
             if own:
@@ -376,6 +465,9 @@ class NotesPage(FullPage):
         self.dirty = not own
 
     def add(self, paths):
+        paper = [p for p in paths if p.lower().endswith(PAPER)]
+        if paper:
+            return self.scan(paper)
         good = [p for p in paths if p.lower().endswith(READS)]
         if good:
             self.load(good[0])
@@ -1605,6 +1697,8 @@ class NotesPage(FullPage):
             self.setFocus()
         elif self.chosen:
             self.chosen = ""
+        elif not self.check.isHidden():
+            self.check.shut()
         elif self.taking:
             self.end_take()
         elif not self.mixer.isHidden():
@@ -1685,6 +1779,14 @@ class NotesPage(FullPage):
             wide = min(self.width() - 44, 5 * 84 + 16 * 48 + 24)
             self.signs.setGeometry(int((self.width() - wide) / 2), low - 50, wide, 46)
         self.scroll.setGeometry(14, TOP + 60, self.width() - 28, bottom - TOP - 66)
+        if not self.check.isHidden():       # сверка занимает место внизу, а не лежит на нотах
+            wide, high = self.check.width(), self.check.height()
+            self.scroll.setGeometry(14, TOP + 60, self.width() - 28, bottom - TOP - 74 - high)
+            self.check.move((self.width() - wide) // 2, bottom - high - 6)
+            self.check.raise_()
+        if self.desk is not None:
+            self.desk.setGeometry(self.rect())
+            self.desk.raise_()
         if not self.mixer.isHidden():
             self.show_mixer()
         self.place_card()
@@ -1739,5 +1841,7 @@ class NotesPage(FullPage):
             self.keep()
         if self.busy:
             self.busy.set()
+        if self.desk is not None:
+            self.desk.shutdown()
         self.keys.close()
         self.piano.shutdown()

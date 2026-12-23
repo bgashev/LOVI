@@ -34,7 +34,13 @@ def draw(p, kind, box, color):
         p.setBrush(QColor(color))
         p.drawPath(_poly(points))
 
-    if kind == "play":
+    if kind == "scan":
+        for x, y in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            a, b = 4 + 16 * x, 4 + 16 * y
+            dx, dy = (4 if not x else -4), (4 if not y else -4)
+            line((a, b + dy), (a, b), (a + dx, b))
+        line((7, 12), (17, 12))
+    elif kind == "play":
         fill((8, 5), (19, 12), (8, 19))
     elif kind == "pause":
         fill((7, 6), (9, 6), (9, 18), (7, 18))

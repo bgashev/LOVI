@@ -128,4 +128,9 @@ def _wake(folder, ask, progress, cancelled, tell):
     inpaint.run_net(np.zeros((1, 3, side, side), np.float32), np.zeros((1, 1, side, side), np.float32))
 
 
-JOBS = {"erase": _erase, "wake": _wake, "split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}
+def _score(folder, ask, progress, cancelled, tell):
+    from .omr import reading
+    return reading.recognise(_picture(folder, "in.npy"), progress, cancelled)
+
+
+JOBS = {"score": _score, "erase": _erase, "wake": _wake, "split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}

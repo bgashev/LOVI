@@ -1,0 +1,159 @@
+"""Сверка: сомнительный такт и тот же кусок с бумаги рядом. Стрелками — к следующему."""
+import time
+
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QWidget
+
+from ..studio import card, text
+from ..toolparts import painter
+from ..voiceparts import cool
+from ..widgets import T
+from . import art
+from .desk import Desk, blend, ease, fitted, tinted
+
+SIZE = QSize(600, 212)
+KEYS = (("prev", "Прошлый такт"), ("fine", "Всё верно"), ("next", "Следующий такт"), ("shut", "Закрыть сверку"))
+
+
+class Check(QWidget):
+    went = Signal(int)          # показать этот такт в нотах
+    ended = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(SIZE)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAccessibleName("Сверка с оригиналом")
+        self.queue, self.at, self.total = [], 0, 0
+        self.now, self.old, self.way, self.since = None, None, 1, 0.0
+        self.over, self.glow = None, {}
+        self.rise = 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.timeout.connect(self.beat)
+        self.hide()
+
+    def begin(self, places, limit):
+        """places — [(Page, рамка в долях листа, уверенность)] по тактам партитуры."""
+        self.queue = [(bar, page, box) for bar, (page, box, sure) in enumerate(places) if box and sure < limit]
+        self.at, self.total = 0, len(self.queue)
+        if not self.queue:
+            return self.hide()
+        self.now = self.old = None
+        self.show()
+        self.raise_()
+        self.turn(0)
+
+    def turn(self, way):
+        self.at = (self.at + way) % len(self.queue)
+        bar, page, box = self.queue[self.at]
+        self.old, self.way, self.since = self.now, way or 1, time.monotonic()
+        self.now = self.cut(page, box)
+        self.clock.start()
+        self.went.emit(bar)
+
+    @staticmethod
+    def cut(page, box):
+        """Такт с соседями по бокам: по одному такту человек не поймёт, где он."""
+        x0, y0, x1, y1 = box
+        wide, high = page.flat.size
+        side = (x1 - x0) * .4
+        area = [max(0, x0 - side) * wide, max(0, y0) * high, min(1, x1 + side) * wide, min(1, y1) * high]
+        from .session import picture
+        piece = page.flat.crop([int(v) for v in area])
+        piece.thumbnail((1100, 420))
+        own = (x0 * wide - area[0]) / max(1, area[2] - area[0]), (x1 * wide - area[0]) / max(1, area[2] - area[0])
+        return picture(piece), own
+
+    def fine(self):
+        """С этим тактом всё в порядке: убираем из очереди."""
+        self.queue.pop(self.at)
+        if not self.queue:
+            return self.shut()
+        self.at = self.at % len(self.queue)
+        self.at -= 1
+        self.turn(1)
+
+    def shut(self):
+        self.clock.stop()
+        self.hide()
+        self.ended.emit()
+
+    def beat(self):
+        going = time.monotonic() - self.since < .5
+        for key, _ in KEYS:
+            was, goal = self.glow.get(key, 0.0), 1.0 if self.over == key else 0.0
+            self.glow[key] = was + (goal - was) * .28
+            going = going or abs(goal - self.glow[key]) > .01
+        self.update()
+        if not going:
+            self.clock.stop()
+
+    def boxes(self):
+        y = self.height() - 52
+        return {"prev": QRectF(self.width() / 2 - 128, y, 40, 40), "fine": QRectF(self.width() / 2 - 80, y, 160, 40),
+                "next": QRectF(self.width() / 2 + 88, y, 40, 40), "shut": QRectF(self.width() - 46, 10, 34, 34)}
+
+    def paintEvent(self, _):
+        p = painter(self)
+        body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        card(p, body, 26)
+        text(p, QRectF(20, 10, 300, 34), "Сверь с бумагой", 15, T["fg"], 800, True, Qt.AlignLeft | Qt.AlignVCenter)
+        bar = self.queue[self.at][0] + 1 if self.queue else 0
+        text(p, QRectF(158, 11, 260, 34), f"такт {bar}  ·  {self.at + 1} из {len(self.queue)}", 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+        room = QRectF(16, 48, self.width() - 32, self.height() - 108)
+        p.save()
+        p.setClipPath(Desk.rounded(room, 14))
+        p.fillRect(room, QColor("#F4F0E8"))
+        part = ease((time.monotonic() - self.since) / .42)
+        for item, shift, alpha in ((self.old, -room.width() * .5 * part * self.way, 1 - part), (self.now, room.width() * .5 * (1 - part) * self.way, part)):
+            if not item or alpha < .01:
+                continue
+            image, own = item
+            p.save()
+            p.setOpacity(alpha)
+            p.translate(shift, 0)
+            at = fitted(image.size(), room.adjusted(4, 4, -4, -4))
+            p.drawImage(at, image)
+            veil = QColor(244, 240, 232, 165)           # соседние такты приглушены: видно, какой наш
+            p.fillRect(QRectF(at.left(), at.top(), at.width() * own[0], at.height()), veil)
+            p.fillRect(QRectF(at.left() + at.width() * own[1], at.top(), at.width() * (1 - own[1]), at.height()), veil)
+            p.restore()
+        p.restore()
+        for key, box in self.boxes().items():
+            lit = self.glow.get(key, 0.0)
+            main = key == "fine"
+            p.setPen(Qt.NoPen)
+            p.setBrush(blend(T["ac"], T["ac2"], lit) if main else tinted(blend(cool(), T["soft"], lit), 1 if key != "shut" else lit))
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+            ink = QColor(T["on"] if main else T["fg"])
+            c = box.center()
+            if main:
+                art.sign(p, "ok", QRectF(box.left() + 18, c.y() - 9, 18, 18), ink, 2.4)
+                text(p, box.adjusted(26, 0, 0, 0), "Всё верно", 14, T["on"], 700)
+            else:
+                art.sign(p, {"prev": "left", "next": "next", "shut": "close"}[key], QRectF(c.x() - 9, c.y() - 9, 18, 18), ink, 2.1)
+
+    def mouseMoveEvent(self, event):
+        self.over = next((k for k, box in self.boxes().items() if box.contains(event.position())), None)
+        self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
+        self.setToolTip(dict(KEYS).get(self.over, ""))
+        self.clock.start()
+
+    def leaveEvent(self, _):
+        self.over = None
+        self.clock.start()
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        key = next((k for k, box in self.boxes().items() if box.contains(event.position())), None)
+        if key == "fine":
+            self.fine()
+        elif key == "shut":
+            self.shut()
+        elif key and self.queue:
+            self.turn(1 if key == "next" else -1)
