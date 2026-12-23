@@ -1,5 +1,7 @@
 """Модели на диске: узнать файлы у Hugging Face, скачать с докачкой, проверить, удалить."""
+import errno
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -145,8 +147,8 @@ def remote_files(model):
     return files + [eyes] if eyes else files   # «глаз» последним: первым идёт сама модель
 
 
-RECONNECTS = 25
-LOST = re.compile(r"связь оборвалась|не целиком|нет связи")
+RECONNECTS = 60     # попыток подряд без единого нового байта (около получаса)
+LOST = re.compile(r"связь оборвалась|не целиком|нет связи|повреждён при скачивании")
 
 
 class Store:
@@ -327,19 +329,37 @@ class Store:
         return True
 
     def _fetch(self, url, target, size, digest, done, total, progress, cancelled):
-        """Обрыв связи не конец: переподключаемся сами и докачиваем с того же места."""
-        for attempt in range(1, RECONNECTS + 1):
+        """Обрыв связи не конец: переподключаемся сами и докачиваем с того же места.
+        Пока файл растёт, попытки не кончаются; сдаёмся после долгой тишины."""
+        part = target.with_name(target.name + ".part")
+
+        def kept():
+            try:
+                return fetch.kept(part)
+            except OSError:
+                return 0
+
+        attempt, best, spoiled = 0, kept(), 0
+        while True:
             try:
                 return self._fetch_once(url, target, size, digest, done, total, progress,
                                         cancelled)
             except Failed as problem:
-                if not LOST.search(str(problem)) or attempt == RECONNECTS:
+                cause = problem.__cause__
+                cause = getattr(cause, "__cause__", None) or cause
+                if getattr(cause, "errno", None) == errno.ENOSPC:
+                    raise Failed("на диске кончилось место: освободи и нажми «Продолжить»") from cause
+                spoiled += "повреждён" in str(problem)
+                have = kept()
+                attempt = 1 if have > best else attempt + 1
+                best = max(best, have)
+                if not LOST.search(str(problem)) or attempt >= RECONNECTS or spoiled > 1:
                     raise
             pause = min(30, 2 * attempt)
             for left in range(pause, 0, -1):
                 if cancelled():
                     raise Cancelled()
-                progress(min(1.0, done / total) if total else 0.0,
+                progress(min(1.0, (done + best) / total) if total else 0.0,
                          f"Связь оборвалась · докачаю через {left} с (попытка {attempt})")
                 time.sleep(1)
 
@@ -379,7 +399,7 @@ class Store:
                                      f"{got / 1e9:.2f} из {total / 1e9:.2f} ГБ")
         except Cancelled:
             raise
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise Failed("связь оборвалась. Нажми «Продолжить»: докачаю с этого места") from error
         if start < size:
             raise Failed("файл пришёл не целиком. Нажми «Продолжить»")
@@ -406,6 +426,31 @@ def memory_gb() -> float:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
     except (OSError, ValueError, AttributeError):
         return 0.0
+
+
+def video_gb() -> float:
+    """Память самой большой видеокарты (только Windows: спрашиваем реестр)."""
+    best = 0
+    if sys.platform == "win32":
+        import winreg
+        root = (r"SYSTEM\CurrentControlSet\Control\Class"
+                r"\{4d36e968-e325-11ce-bfc1-08002be10318}")
+        for number in range(8):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{root}\{number:04d}") as key:
+                    size = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")[0]
+                best = max(best, int.from_bytes(size, "little") if isinstance(size, bytes) else size)
+            except OSError:
+                continue
+    return best / 2 ** 30
+
+
+def fast_chip() -> bool:
+    """Есть ли на чём быстро считать 9B: видеокарта от 6 ГБ или Apple Silicon."""
+    if sys.platform == "darwin":
+        import platform
+        return platform.machine() == "arm64"
+    return video_gb() >= 5.5
 
 
 def fit(gb, ram) -> str:

@@ -54,12 +54,15 @@ SEES = ("qwen35-4b", "qwen35-9b")
 
 TOP = ("qwen35-2b", "gemma4-e2b", "qwen35-4b", "gemma4-e4b", "qwen35-9b", "gemma4-12b",
        "gemma4-26b")   # семь моделей окна «Подбор»; цифры и слова о них — в fitness.py
-DEFAULT, SMALL = "qwen35-9b", "qwen35-4b"   # одна модель «из коробки»; малая — только если памяти совсем мало
+DEFAULT, SMALL, TINY = "qwen35-9b", "qwen35-4b", "qwen35-2b"   # что советуем скачать первым
 
 
-def starter(ram, fit):
-    """Какую модель качать самой: везде одну, меньшую лишь там, где 9B заведомо не потянет."""
-    return DEFAULT if fit(find(DEFAULT)["gb"], ram) != "no" else SMALL
+def starter(ram, fit, fast=True):
+    """Модель под этот компьютер. 9B — где есть на чём считать быстро; без этого 4B: команды
+    она понимает не хуже, а отвечает вдвое быстрее. 2B — только если не влезает и 4B."""
+    if fast and fit(find(DEFAULT)["gb"], ram) != "no":
+        return DEFAULT
+    return SMALL if fit(find(SMALL)["gb"], ram) != "no" else TINY
 
 
 def memory_for(gb):

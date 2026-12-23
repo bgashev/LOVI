@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton
 
 from .parts import font
-from .widgets import T
+from .widgets import T, animate, reduced_motion
 
 SIZE = 34
 
@@ -25,7 +25,27 @@ class Catcher(QAbstractButton):
         self.setAttribute(Qt.WA_Hover)
         self.setAccessibleName("Улов")
         self.share, self.title, self.note, self.fresh = None, "", "", False
+        # смена значка: прежний тает и сжимается, новый вырастает на его месте
+        self.kind, self.was, self.mix, self.swap, self.ring = "idle", "idle", 1.0, None, 0.0
         self.hide()
+
+    def turn(self, kind):
+        if kind == self.kind:
+            return
+        self.was, self.kind, self.mix = self.kind, kind, 0.0
+        if self.swap:
+            try:
+                self.swap.stop()
+            except RuntimeError:
+                pass
+        if self.isHidden() or reduced_motion():
+            self.mix = 1.0
+        else:
+            self.swap = animate(self, 0.0, 1.0, 320, self.mixed)
+
+    def mixed(self, value):
+        self.mix = value
+        self.update()
 
     def sync(self, tasks, fresh=False):
         """Что писать в подсказке и сколько залить в кольце; fresh — только что докачали."""
@@ -46,42 +66,52 @@ class Catcher(QAbstractButton):
                      self.title, self.note, self.fresh):
             self.share, self.title, self.note, self.fresh = share, title, note, fresh
             short = title if len(title) <= 48 else title[:47].rstrip() + "…"
+            self.ring = self.ring if share is None else share
+            self.turn("run" if share is not None else "fresh" if fresh else "idle")
             progress = "" if share is None else f" · {int(share * 100)}%"
             self.setToolTip(f"{short}\n{note}{progress}")
             self.setAccessibleName(f"Открыть улов. {title}. {note}")
             self.update()
-
-    def place(self, right, shown):
-        """right — левый край соседней кнопки; shown — насколько проявлен главный экран."""
-        self.move(int(right - SIZE - 6), int(10 - 24 * (1 - shown)))
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         centre = QPointF(SIZE / 2, SIZE / 2)
-        hot = self.underMouse() or self.hasFocus()
-        p.setPen(Qt.NoPen)
-        if self.fresh:  # только что поймали: кнопка загорается
-            p.setBrush(QColor(T["ac"]))
-            p.drawEllipse(centre, 15, 15)
-        elif hot:
+        if (self.underMouse() or self.hasFocus()) and self.kind != "fresh":
+            p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["soft"]))
             p.drawEllipse(self.rect())
-        if self.share is not None:
+        for kind, share in ((self.was, 1 - self.mix), (self.kind, self.mix)):
+            if share <= 0:
+                continue
+            p.save()
+            p.setOpacity(share)
+            p.translate(centre)
+            p.scale(.6 + .4 * share, .6 + .4 * share)
+            p.translate(-centre)
+            self.glyph(p, kind, centre)
+            p.restore()
+
+    def glyph(self, p, kind, c):
+        if kind == "run":
             ring = QRectF(3, 3, SIZE - 6, SIZE - 6)
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["line"]), 2.6))
             p.drawEllipse(ring)
             p.setPen(QPen(QColor(T["ac"]), 2.6, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(ring, 90 * 16, -int(360 * 16 * self.share))
+            p.drawArc(ring, 90 * 16, -int(360 * 16 * self.ring))
             p.setFont(font(9))
             p.setPen(QColor(T["fg"]))
-            p.drawText(self.rect(), Qt.AlignCenter, str(int(self.share * 100)))
+            p.drawText(self.rect(), Qt.AlignCenter, str(int(self.ring * 100)))
             return
-        c = centre
+        fresh = kind == "fresh"
+        if fresh:  # только что поймали: кнопка загорается
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(T["ac"]))
+            p.drawEllipse(c, 15, 15)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(T["on" if self.fresh else "fg"]), 1.6, Qt.SolidLine, Qt.RoundCap,
+        p.setPen(QPen(QColor(T["on" if fresh else "fg"]), 1.6, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
         p.drawLine(c + QPointF(0, -7), c + QPointF(0, 2))
         p.drawPolyline([c + QPointF(-4, -2), c + QPointF(0, 2), c + QPointF(4, -2)])

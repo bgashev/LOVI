@@ -707,52 +707,32 @@ def describe_files(paths):
 
 
 class Soon(QWidget):
-    """Место будущих разделов: поле для файлов с пометкой «скоро»."""
+    """Тихая строка под метками раздела: почему файл не взяли."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(64)
+        self.setFixedHeight(34)
         self.text = ""
         self.grow = 1.0
         self.anim = None
-        self.tag = True  # пометка «скоро»
 
-    def show_text(self, text, loaded=False):
-        self.text, self.loaded = text, loaded
+    def show_text(self, text):
+        self.text = text
         self.setAccessibleName(text)
         halt(self.anim)
-        curve = QEasingCurve(QEasingCurve.OutBack)
 
         def step(v):
             self.grow = v
             self.update()
 
         self.grow = 0.0
-        self.anim = animate(self, 0.0, 1.0, 560, step, curve)
+        self.anim = animate(self, 0.0, 1.0, 320, step)
 
     def paintEvent(self, _):
         if not self.text:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
-        width = mix(420, 520, self.grow)
-        rect = QRectF((self.width() - width) / 2, 1.5, width, 60)
-        pen = QPen(QColor(T["ac" if self.loaded else "line"]), 1.5, Qt.DashLine)
-        p.setPen(pen)
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(rect, 30, 30)
-        if self.tag:
-            tag = QRectF(rect.right() - 92, rect.center().y() - 15, 80, 30)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["soft"]))
-            p.drawRoundedRect(tag, 15, 15)
-            p.setFont(font(12))
-            p.setPen(QColor(T["mu"]))
-            p.drawText(tag, Qt.AlignCenter, "СКОРО")
-        p.setFont(font(15, self.loaded))
-        p.setPen(faded("fg" if self.loaded else "mu", clamp(self.grow)))
-        room = QRectF(rect.left() + 26, rect.top(), rect.width() - (132 if self.tag else 52),
-                      rect.height())
-        text = QFontMetricsF(p.font()).elidedText(self.text, Qt.ElideMiddle, room.width())
-        p.drawText(room, (Qt.AlignLeft if self.tag else Qt.AlignHCenter) | Qt.AlignVCenter, text)
+        p.setFont(font(13))
+        p.setPen(faded("mu", clamp(self.grow)))
+        p.drawText(QRectF(self.rect()).translated(0, 6 * (1 - self.grow)), Qt.AlignCenter, self.text)

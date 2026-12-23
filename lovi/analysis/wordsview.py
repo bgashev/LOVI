@@ -70,7 +70,7 @@ class WordsView(QWidget):
         self.proof_btn = button("Корректура", "soft", self.proofread)
         self.brief_btn = button("Кратко", "soft", self.make_brief)
         self.copy_btn = button("Копировать", "soft", self.copy)
-        self.save_btn = button("Сохранить ▾", "soft", self.save_menu)
+        self.save_btn = button("Сохранить", "soft", self.save_menu, menu=True)
         self.other_btn = button("Другой файл", "flat", page.browse)
         self.close_btn = button("Закрыть", "flat", self.close_view)
         bar = QHBoxLayout()

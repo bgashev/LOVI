@@ -358,13 +358,18 @@ class Chips(QWidget):
         self.names = names
         self.setFixedHeight(36)
 
+    def set_names(self, names):
+        self.names = names
+        self.update()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         p.setFont(font(11))
-        wide = [p.fontMetrics().horizontalAdvance(n) + 22 for n in self.names]
+        names = [n.upper() for n in self.names]
+        wide = [p.fontMetrics().horizontalAdvance(n) + 22 for n in names]
         x = (self.width() - sum(wide) - 6 * (len(wide) - 1)) / 2
-        for name, w in zip(self.names, wide):
+        for name, w in zip(names, wide):
             pill = QRectF(x, 8, w, 24)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))

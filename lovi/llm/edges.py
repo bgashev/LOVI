@@ -1,10 +1,9 @@
 """Мягкие края разговора: у верха и низа текст размывается и тает, а не обрезается ровной кромкой."""
-from PySide6.QtCore import QPointF, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QGraphicsEffect
 
 DEEP = 64   # высота размытой полосы
-SMALL = 7   # во сколько раз ужимаем для размытия
 
 
 class Edges(QGraphicsEffect):
@@ -15,18 +14,8 @@ class Edges(QGraphicsEffect):
         self.scroll = scroll
         self.bar = scroll.verticalScrollBar()
         self.inside = False
-        # пока лента едет, края только тают без размытия (размытие — самая дорогая часть кадра),
-        # а как встала — дорисовываем размытие одним кадром
-        self.calm = QTimer(self)
-        self.calm.setSingleShot(True)
-        self.calm.setInterval(140)
-        self.calm.timeout.connect(self.update)
-        self.bar.valueChanged.connect(self.moved)
+        self.bar.valueChanged.connect(self.touch)
         self.bar.rangeChanged.connect(self.touch)
-
-    def moved(self, *_):
-        self.calm.start()
-        self.update()
 
     def touch(self, *_):
         self.update()
@@ -64,22 +53,22 @@ class Edges(QGraphicsEffect):
                 continue
             edge = 0.0 if inward > 0 else float(deep)
             area = QRectF(0, 0, wide, deep)
-            if self.calm.isActive():
-                made = QPainter(band)
-                self.mask(made, area, edge, edge + inward * deep, ((0, 1 - share), (1, 1)))
+            # размытие нарастает к краю ступенями и считается в каждом кадре, и на ходу тоже:
+            # иначе оно «щёлкает» после остановки
+            soft, deeper = self.blurred(band)
+            # в каждой точке доли трёх слоёв в сумме не больше единицы, иначе край белеет
+            at = (0, .25, .5, .75, 1)
+            for layer, part, rest in ((band, (0, 0, .25, .75, 1), 1.0),
+                                      (soft, (0, .2, .45, .2, 0), 0.0),
+                                      (deeper, (.25, .35, .1, 0, 0), 0.0)):
+                stops = [(x, rest + (w - rest) * share) for x, w in zip(at, part)]
+                made = QPainter(layer)
+                self.mask(made, area, edge, edge + inward * deep, stops)
                 made.end()
-                painter.drawPixmap(QPointF(0, first), band)
-                continue
-            layer = self.blurred(band, area, ratio)
             made = QPainter(band)
-            self.mask(made, area, edge, edge + inward * deep,
-                      ((0, 1 - share), (.5, 1 - share * .82), (1, 1)))
-            made.end()
-            brush = QPainter(layer)
-            self.mask(brush, area, edge, edge + inward * deep, ((0, 0), (.4, .85 * share), (1, 0)))
-            brush.end()
-            made = QPainter(band)
-            made.drawPixmap(QPointF(0, 0), layer)
+            made.setCompositionMode(QPainter.CompositionMode_Plus)
+            made.drawPixmap(QPointF(0, 0), soft)
+            made.drawPixmap(QPointF(0, 0), deeper)
             made.end()
             painter.drawPixmap(QPointF(0, first), band)
 
@@ -105,11 +94,20 @@ class Edges(QGraphicsEffect):
         painter.fillRect(area, shade)
 
     @staticmethod
-    def blurred(sharp, area, ratio):
-        part = sharp.copy(QRect(round(area.left() * ratio), round(area.top() * ratio),
-                                round(area.width() * ratio), round(area.height() * ratio)))
-        small = part.scaled(max(1, part.width() // SMALL), max(1, part.height() // SMALL),
-                            Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        soft = small.scaled(part.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        soft.setDevicePixelRatio(ratio)
-        return soft
+    def blurred(sharp):
+        """Две силы размытия. Ужимаем всегда вдвое за шаг и так же растягиваем обратно: один
+        большой скачок давал двоящиеся буквы и квадраты."""
+        sizes = [sharp.size()]
+        step, made = sharp, []
+        for _ in range(3):
+            step = step.scaled(max(1, step.width() // 2), max(1, step.height() // 2),
+                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            sizes.append(step.size())
+        for depth in (2, 3):
+            soft = step if depth == 3 else step.scaled(
+                sizes[2], Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            for size in reversed(sizes[:depth]):
+                soft = soft.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            soft.setDevicePixelRatio(sharp.devicePixelRatio())
+            made.append(soft)
+        return made

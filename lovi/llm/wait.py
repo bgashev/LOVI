@@ -9,8 +9,7 @@ from ..widgets import T
 from .swarm import Cloud
 
 LOADING = "Загружаю модель в память"
-NOTES = {LOADING: "первый раз это дольше обычного",
-         "Читаю вопрос": "готовлю ответ"}
+NOTES = {LOADING: "первый раз это дольше обычного"}
 
 
 class Wait(QWidget):

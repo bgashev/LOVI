@@ -298,6 +298,7 @@ class Plaque(Files, kit.Card):
         self.last = made
         self.began = time.monotonic()
         self.share, self.caption = 0.0, ""
+        self.marks = set()   # какие доли уже приходили: по двум-трём ступенькам срок не угадать
         old = self.tile
         old.hide()                 # старая плитка не успевает нарисоваться до удаления
         self.tile = Mark()
@@ -338,6 +339,7 @@ class Plaque(Files, kit.Card):
         if made:
             self.title.put(made.get("title", ""))
         self.share = max(0.0, min(1.0, share))
+        self.marks.add(round(self.share, 3))
         self.caption = caption.rstrip(" ·")
         self.bar.set(self.share)
         self.deed.set(self.share)
@@ -350,7 +352,7 @@ class Plaque(Files, kit.Card):
         spent = time.monotonic() - self.began
         parts = [f"{self.share * 100:.0f}%"] if self.share > 0 else []
         parts.append(f"прошло {_clock(spent)}")
-        if .03 < self.share < 1 and spent > 3:
+        if .03 < self.share < 1 and spent > 3 and len(self.marks) > 3:
             parts.append(f"осталось ~{_clock(spent * (1 - self.share) / self.share)}")
         self.facts.say(parts)
         self.sub.put(self.caption or "Работаю")

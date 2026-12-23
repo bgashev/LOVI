@@ -237,7 +237,7 @@ def disk_card(data, open_tool=None):
         group.add(resultparts.FindDupes(data["path"], lambda g: data.__setitem__("dupes", g),
                                         slot.addWidget))
     if open_tool:
-        group.add(lens.Capsule("Открыть LOVI Память", open_tool, "ink", "open"))
+        group.add(lens.Capsule("Открыть LOVI Память", lambda *_: open_tool(data["path"]), "ink", "open"))
     if group.layout().count():
         lay.addWidget(group, 0, Qt.AlignLeft)
     return box

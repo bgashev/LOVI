@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QIcon, QImage, QKeySequence, QPainter, QPaint
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from .dropline import DropLine
 from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
@@ -3382,6 +3383,7 @@ class Toolbox(QWidget):
             crumb.setFocusPolicy(Qt.TabFocus)
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
+        self.drop_line = DropLine(self)
         self.group = None  # открытая категория
         self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
                                   self.pick_pin)
@@ -3890,12 +3892,15 @@ class Toolbox(QWidget):
             crumb.setVisible(inside)
             on = crumb.key == self.group
             crumb.setStyleSheet(
-                f"QPushButton {{ background: transparent; border: none; border-bottom: 2px solid "
-                f"{T['ac'] if on else 'transparent'}; color: {T['fg' if on else 'mu']}; "
+                f"QPushButton {{ background: transparent; border: none; color: {T['fg' if on else 'mu']}; "
                 "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
             width = crumb.fontMetrics().horizontalAdvance(crumb.text()) + 6
             crumb.setGeometry(x, TOP + 12, width, 28)
+            if on and inside:
+                self.drop_line.go(x + width / 2, TOP + 41)
             x += width + 20
+        if not inside:
+            self.drop_line.hide()
         if not items:
             return
         if root:

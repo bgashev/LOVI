@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,12 +89,12 @@ class Llm(unittest.TestCase):
         self.assertGreater(Repo.ranges[0], 0)  # докачал, а не начал заново
         models.remove("qwen35-2b")
         self.assertIsNone(models.path("qwen35-2b"))
-        # испорченный кусок на диске не должен пройти проверку
+        # испорченный кусок на диске не проходит проверку и качается заново сам
         models.place("qwen35-2b").mkdir(parents=True)
         Path(models.place("qwen35-2b"), "m-Q4_K_M.gguf.part").write_bytes(b"0" * 100)
-        with self.assertRaises(Failed):
-            models.download("qwen35-2b", lambda *_: None, lambda: False)
-        self.assertEqual(models.partial("qwen35-2b"), 0)
+        with mock.patch("time.sleep", lambda _: None):
+            path = models.download("qwen35-2b", lambda *_: None, lambda: False)
+        self.assertEqual(Path(path).read_bytes(), BODY)
 
     def test_parallel_download_resumes(self):
         class Ranged(Repo):

@@ -3,6 +3,7 @@
 Каждое действие — это run(files, args, say, cancelled, ctx) → готовые файлы.
 say(доля, подпись) двигает плашку в разговоре. Исходные файлы не меняются."""
 import os
+import shutil
 import re
 import tempfile
 import time
@@ -823,14 +824,18 @@ def disk_usage(files, args, say, cancelled, ctx):
     path = _disk_path(args)
     if not os.path.isdir(path):
         raise toolwork.Failed(f"нет такой папки: {path}")
-    say(.05, "Считаю")
+    say(0.0, "Считаю")
+    # сколько всего считать, известно только для целого диска: это его занятое место.
+    # У обычной папки ход неизвестен, и выдумывать проценты не будем
+    used = shutil.disk_usage(path).used if os.path.ismount(path) else 0
 
     def progress(total, count, where):
-        say(.5, f"Считаю · {disk.human(total)}")
+        say(min(.97, total / used) if used else 0.0, f"Считаю · {disk.human(total)}")
 
     result = disk.scan(path, progress, cancelled)
     if result.cancelled:
         raise toolwork.Cancelled()
+    disk.remember(path, result)
     kinds = sorted(((disk.NAMES[k], disk.COLORS[k], v[0], v[1])
                     for k, v in result.kinds.items() if v[1]), key=lambda x: -x[2])
     ctx["disk"] = {
@@ -851,6 +856,7 @@ def disk_usage(files, args, say, cancelled, ctx):
                                  cancelled)
         if cancelled():
             raise toolwork.Cancelled()
+        result.dupes = groups
         ctx["disk"]["dupes"] = [(g[0].size, [n.path for n in g]) for g in groups[:30]]
         if "notes" in ctx:
             ctx["notes"].append(f"Групп одинаковых файлов: {len(groups)}." )

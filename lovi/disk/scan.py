@@ -64,6 +64,26 @@ class Node:
         return self.mtime >= 0
 
 
+_fresh = {}     # папка -> готовый разбор: чтобы чат и «LOVI Память» не считали одно дважды
+KEEP = 2        # дерево большого диска занимает много памяти, держим только последние
+
+
+def _spot(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def remember(path, result):
+    _fresh.pop(_spot(path), None)
+    _fresh[_spot(path)] = result
+    while len(_fresh) > KEEP:
+        _fresh.pop(next(iter(_fresh)))
+
+
+def recall(path):
+    """Уже посчитанный разбор этой папки или None."""
+    return _fresh.get(_spot(path))
+
+
 class Result:
     def __init__(self, root):
         self.root = root
