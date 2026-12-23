@@ -876,7 +876,7 @@ PLACES = {
     "order": "Порядок страниц", "viewphoto": "LOVI Photo", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
-    "screentext": "Текст с экрана", "audiolab": "LOVI Audio Editor",
+    "screentext": "Текст с экрана", "audiolab": "LOVI Audio Editor", "notes": "Нотный редактор",
 }
 
 
@@ -1819,6 +1819,7 @@ def _doc_target(text, files):
 
 OPENERS = (
     ("viewpdf", r"(lovi pdf|pdfcraft)"),
+    ("notes", r"(нотн\w* редактор)"),
     ("audiolab", r"(audio editor|аудиоредактор|звуков\w* редактор|студи\w* звукозапис|мультитрек|свести (трек|дорожк)|сведени)"),
     ("record", r"(запи[сш]\w* экран|скринкаст)"), ("touchpad", r"(тачпад|touchpad)"),
     ("webcam", r"(вебкамер|веб-камер|lovi камер)"), ("disk", r"(lovi память)"),
