@@ -133,6 +133,7 @@ class Mesh:
             n = normals(points, quads)
             out[a:b] += n[src[a:b]] * np.array(self.push[a:b])[:, None]
             if self.trousers and self.part[a] == CLOTH:
+                self.coat(out, points, a, b)
                 self.tailor(out, points, a, b)
             if self.part[a] == SKIRT:                # подол до пола и шире
                 t = smoothstep(.6, -7.3, BASE[src[a:b], 1])
@@ -201,7 +202,7 @@ def tailor(self, out, points, a, b):
     src = np.array(self.source[a:b])
     heads, _ = joints(points)
     rest = BASE[src]
-    legs = (rest[:, 1] < .3) & (of(ARM + HAND)[src] < .1)
+    legs = (rest[:, 1] < -.62) & (of(ARM + HAND)[src] < .1)
     for s, sign in (("L", 1), ("R", -1)):
         hip, knee, ankle = heads[AT[f"upperleg01.{s}"]], heads[AT[f"lowerleg01.{s}"]], heads[AT[f"foot.{s}"]]
         mine = np.flatnonzero(legs & (rest[:, 0] * sign > 0))
@@ -228,7 +229,64 @@ def tailor(self, out, points, a, b):
         out[np.arange(a, b)[mine]] = moved
 
 
-Mesh.tailor = tailor
+def coat(self, out, points, a, b):
+    """Пиджак: ткань натянута между выступами тела, а не обтягивает его. Метры.
+
+    На каждой высоте берётся выпуклая оболочка туловища: ложбина спины, поясница и всё, что ниже, под ней
+    пропадают. Плюс припуск на свободу, у пояса больше, к подолу расклешено."""
+    from scipy.spatial import ConvexHull
+    src = np.array(self.source[a:b])
+    rest = BASE[src]
+    arm = of(ARM + HAND)[src] + .5 * W[src][:, [AT["clavicle.L"], AT["clavicle.R"]]].sum(1) * (np.abs(rest[:, 0]) > 1.35)
+    body_ = np.flatnonzero((rest[:, 1] > -.78) & (rest[:, 1] < 5.75) & (arm < .6))
+    solid = np.flatnonzero((rest[:, 1] > -1.1) & (rest[:, 1] < 5.9) & (arm < .12))
+    base = out[a:b].copy()
+    new = base.copy()
+    for i in body_:
+        y = base[i, 1]
+        near = base[solid][np.abs(base[solid][:, 1] - y) < .045][:, [0, 2]]
+        if len(near) < 8:
+            continue
+        near = np.concatenate([near, near * [-1, 1]])
+        hull = near[ConvexHull(near).vertices]
+        middle = np.array([0, near[:, 1].mean()])
+        d = base[i, [0, 2]] - middle
+        far = np.linalg.norm(d) + 1e-6
+        d /= far
+        # луч из середины до оболочки
+        best = 0
+        for p, q in zip(hull, np.roll(hull, -1, axis=0)):
+            e = q - p
+            det = d[0] * -e[1] + e[0] * d[1]
+            if abs(det) < 1e-9:
+                continue
+            t = ((p - middle)[0] * -e[1] + e[0] * (p - middle)[1]) / det
+            u = (d[0] * (p - middle)[1] - d[1] * (p - middle)[0]) / det
+            if t > 0 and -1e-6 <= u <= 1 + 1e-6:
+                best = max(best, t)
+        h = rest[i, 1]
+        back = smoothstep(.1, -.6, d[1])
+        ease = .008 + .010 * np.exp(-((h - 2.3) / 1.0) ** 2) * (1 + back) + .020 * smoothstep(.9, -.7, h)
+        want = best + ease
+        k = (1 - smoothstep(.12, .5, arm[i])) * (1 - .75 * smoothstep(5.0, 5.7, h))
+        r = far * (1 - k) + max(want, far) * k
+        new[i, [0, 2]] = middle + d * r
+    # разгладить: ткань не держит мелочей
+    index = {v: n for n, v in enumerate(src)}
+    links = [set() for _ in src]
+    for f in next(q for q, x, y in self.sets if x == a):
+        for p, q in zip(f, f[1:] + f[:1]):
+            links[index[p]].add(index[q])
+            links[index[q]].add(index[p])
+    soft = np.zeros(len(src))
+    soft[body_] = (1 - smoothstep(.1, .6, arm[body_])) * smoothstep(-.78, -.45, rest[body_, 1]) * (1 - smoothstep(5.2, 5.75, rest[body_, 1]))
+    for _ in range(5):
+        mean = np.array([new[list(l)].mean(axis=0) if l else new[n] for n, l in enumerate(links)])
+        new += (mean - new) * (.5 * soft)[:, None] * [1, .3, 1]
+    out[a:b] = new
+
+
+Mesh.tailor, Mesh.coat = tailor, coat
 
 
 def pack(array, kind):

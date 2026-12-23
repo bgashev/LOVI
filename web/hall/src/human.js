@@ -68,11 +68,12 @@ const PAINT = /* glsl */`
         float vest = inside(2.75 - r.y + ax * .8); shirt = mix(shirt, uCloth * 1.5, vest);
         c = mix(c, shirt, open);
       }
-      if (ax < .86 && r.y > 5.72 + .12 * step(r.z, 0.) - .12 * smoothstep(.3, .0, ax) * step(0., r.z)) c = white * .97;
+      if (r.y > (r.z > .1 ? 5.50 + .42 * ax : 5.62 + .30 * ax) && ax < 1.0) c = white * .97;
       float tie = inside(.075 + .24 * smoothstep(.03, .3, ax) - abs(r.y - 5.62)) * inside(.36 - ax) * step(.2, r.z);
       c = mix(c, vec3(.012), tie); gloss = max(gloss, tie * .5);
       if (r.z > 0. && r.y < 1.55 && r.y > -.45) c = mix(c, uCloth * .3, line(r.x - .05 - (1.55 - r.y) * .16, .035));
-      c = mix(c, uCloth * .3, line(r.y + .5, .05) * step(ax, 2.4));
+      if (r.z < 0. && r.y > -.8) { c = mix(c, uCloth * .35, line(r.x, .03) * step(r.y, 5.6)); c = mix(c, uCloth * .2, line(ax - .62, .035) * step(r.y, .7)); c = mix(c, uCloth * .55, line(ax - 1.0 + .10 * (5. - r.y) * .5, .025) * step(.7, r.y) * step(r.y, 4.6)); }
+      c = mix(c, uCloth * .2, line(r.y + .66, .06) * step(ax, 2.4));
       float sleeve = dot(vec3(ax, r.y, r.z) - vec3(3.13, 3.49, .13), vec3(.52, -.458, .718));
       c = mix(c, white, smoothstep(1.93, 1.95, sleeve) * step(2.6, ax) * step(0., r.y));
       return c;
