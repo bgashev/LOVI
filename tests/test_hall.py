@@ -50,6 +50,12 @@ class Scene(unittest.TestCase):
         self.assertLess(high[20], .05)
         self.assertGreater(high[100], .3)
         self.assertEqual(len(hall.singers(voice(line, side=1.5), 0, 16)), 3)
+        # куплет низко, припев высоко — это один человек; а кто именно, можно поправить самому
+        wide = voice([(1.2, 110), (.8, 0)] * 6 + [(1.2, 330), (.8, 0)] * 6)
+        self.assertEqual(len(hall.singers(wide, 0, 24)), 1)
+        self.assertEqual([p["woman"] for p in hall.singers(wide, 0, 24, "duet")], [False, True])
+        self.assertEqual([p["woman"] for p in hall.singers(voice([(1.2, 370), (.8, 0)] * 8), 0, 16, "him")], [False])
+        self.assertEqual(len(hall.singers(voice(line), 0, 16, "trio")), 3)
         self.assertEqual(hall.singers(np.zeros((44100 * 5, 2), np.int16), 0, 5), [])
 
     def test_page_opens(self):

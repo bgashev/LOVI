@@ -311,6 +311,7 @@ class Piano(QObject):
         self.at = self.zero = 0              # отсчёт микшера; отсчёт, где секунда begin
         self.begin, self.finish, self.on = 0.0, 0.0, False
         self.idle = 0
+        self.hold, self.held = set(), 0      # без этих звуков не начинаем; сколько уже ждём
         self.lock, self.wake, self.alive = threading.Lock(), threading.Event(), True
         self.wanted = []
         self.space, self.pedal, self.hall = piano.DEFAULT, False, None
@@ -432,15 +433,18 @@ class Piano(QObject):
                 if at < begin + AHEAD:
                     keys.append(key)
                     line.append((at,))
-        soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for n, k in zip(line, keys) if n[0] < begin + AHEAD]
+        soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for _, k in sorted(
+            ((n[0], k) for n, k in zip(line, keys) if n[0] < begin + AHEAD), key=lambda x: x[0])]
         self.want(soon, True)
+        # струнные достаются с диска дольше рояля: начинаем, когда первые звуки готовы, иначе вступление съестся
+        self.hold, self.held = ({k for start, k in self.queue if start < self.zero + .8 * RATE} if band else set()), 0
         self.on = True
         return True
 
     def stop(self):
         if not self.on:
             return
-        self.on, self.queue = False, []
+        self.on, self.queue, self.hold = False, [], set()
         for one in self.live:                      # гасим коротко, без щелчка
             one[2] = min(one[2], self.at + int(.08 * RATE))
         self.stopped.emit()
@@ -473,6 +477,14 @@ class Piano(QObject):
         waiting = []
         with self.lock:
             coming = []
+            if self.hold:
+                self.hold -= set(self.tones)
+                self.held += size
+                if not self.hold or self.held > 8 * RATE:
+                    self.hold = set()
+                else:                              # всё впереди сдвигается на этот кусочек тишины
+                    self.zero += size
+                    self.queue = [(start + size, key) for start, key in self.queue]
             for start, key in self.queue:
                 if start >= b:
                     if start < b + AHEAD * RATE and key not in self.tones:

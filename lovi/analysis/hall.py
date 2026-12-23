@@ -60,11 +60,16 @@ def pitch(wave, begin, seconds):
     return out
 
 
-def singers(wave, begin, seconds, want=0):
+WOMAN = 60.0                 # медиана голоса выше до первой октавы — скорее женский
+WHO = {"auto": "Авто", "him": "Он", "her": "Она", "duet": "Дуэт", "trio": "Трио"}
+
+
+def singers(wave, begin, seconds, who="auto"):
     """Кто поёт: [{"woman", "level": [40 раз в секунду]}]. wave — дорожка голоса (N, 2) int16.
 
     Дуэт слышен по высоте: фразы делятся на два далёких регистра, и у каждого певца свои фразы.
-    Подпевка слышна по ширине: ведущий голос стоит посередине, хор — по бокам. want — сколько просили сами."""
+    Подпевка слышна по ширине: ведущий голос стоит посередине, хор — по бокам. Высокого тенора от женского голоса
+    по высоте не отличить, поэтому who — кого поставил сам человек (ключ WHO)."""
     level = swell(wave, begin, seconds)
     heard = pitch(wave, begin, seconds)
     voiced = heard[~np.isnan(heard)]
@@ -100,29 +105,33 @@ def singers(wave, begin, seconds, want=0):
         spread = np.mean(np.minimum(np.abs(marks - a), np.abs(marks - b)))
         if b - a > 8.5 and .18 < share < .82 and spread < (b - a) * .27:
             two = (float(a), float(b))
+            # один певец с большим диапазоном поёт куплет низко, припев высоко; двое сменяют друг друга часто
+            turns = [abs(p[2] - a) < abs(p[2] - b) for p in phrases]
+            if who == "auto" and sum(x != y for x, y in zip(turns, turns[1:])) < len(turns) * .4:
+                two = None
     side = (wave[:, 0].astype(np.int32) - wave[:, 1])[::16].astype(np.float32)
     mid = (wave[:, 0].astype(np.int32) + wave[:, 1])[::16].astype(np.float32)
     wide = float((side ** 2).mean() / max(1e-6, (mid ** 2).mean()))
-    if two and want != 1:
+    if two and who in ("auto", "duet"):
         out = []
         for low in (True, False):
             mask = np.zeros(len(level), np.float32)
             for start, end, high, _ in phrases:
                 if (abs(high - two[0]) < abs(high - two[1])) == low:
                     mask[max(0, start * 4 - 4):end * 4 + 4] = 1
-            out.append({"woman": (two[0] if low else two[1]) > 57.5, "level": level * mask})
-        if want == 3:
-            out.append({"woman": True, "level": np.convolve(level, np.ones(9) / 9, "same") * .6})
+            out.append({"woman": (two[0] if low else two[1]) > WOMAN, "level": level * mask})
+        if who == "duet":
+            out[0]["woman"], out[1]["woman"] = False, True
         return out
-    lead = {"woman": middle > 57.5, "level": level}
-    extra = want - 1 if want else (2 if wide > .16 else 0)
+    lead = {"woman": who == "her" or who != "him" and middle > WOMAN, "level": level}
+    extra = {"him": 0, "her": 0, "duet": 1, "trio": 2}.get(who, 2 if wide > .16 else 0)
     # подпевают в громких местах — там, где бока и слышны
     soft = np.convolve(level, np.ones(61) / 61, "same")
     chorus = level * np.clip((soft - np.percentile(soft, 55)) / max(.05, float(np.ptp(soft)) * .3), 0, 1)
-    return [lead] + [{"woman": bool(n % 2 == 0) or lead["woman"], "level": chorus} for n in range(extra)]
+    return [lead] + [{"woman": not lead["woman"] if who == "duet" else bool(n % 2 == 0) or lead["woman"], "level": chorus} for n in range(extra)]
 
 
-def scene(score, live, begin=0.0, voice=None, title="", artist="", want=0):
+def scene(score, live, begin=0.0, voice=None, title="", artist="", who="auto"):
     """Всё, что нужно сцене. Секунды — те же, что в дорожках плеера."""
     notes, starts = [], None
     for hand, only in ((0, (True, False)), (1, (False, True))):
@@ -150,9 +159,9 @@ def scene(score, live, begin=0.0, voice=None, title="", artist="", want=0):
     if voice is not None:
         length = max(length, len(voice) / piano.RATE)
         people = [{"woman": bool(p["woman"]), "level": [round(float(v), 2) for v in p["level"]]}
-                  for p in singers(voice, 0, len(voice) / piano.RATE, want)]
+                  for p in singers(voice, 0, len(voice) / piano.RATE, who)]
     return {"length": round(length, 2), "title": title, "artist": artist, "piano": sorted(notes), "band": band,
-            "singers": people, "energy": [round(float(v), 2) for v in energy]}
+            "singers": people, "who": who if voice is not None else "", "energy": [round(float(v), 2) for v in energy]}
 
 
 class Hall(QWidget):
@@ -189,6 +198,8 @@ class Hall(QWidget):
         parent.installEventFilter(self)
 
     def open(self, data):
+        self.alive = False
+        self.beat.stop()
         self.data = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         self.setGeometry(self.parent().rect())
         self.view.load(QUrl.fromLocalFile(str(PAGE)))

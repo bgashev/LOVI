@@ -454,6 +454,7 @@ class ScoreView(QWidget):
         self.result, self.level, self.token, self.made = None, arrange.level_of(level), 0, {}
         self.busy = self.keep = self.choosing = self.hall_wait = False
         self.stage = None
+        self.who = {}                                # песня → кто поёт на сцене, если поправили сами
         self.tuned = 0          # сколько долей поправили ноты: пульту пора перерисовать аккорды
         self.title, self.artist = "", ""
         self.moment, self.loop, self.rate, self.source = 0.0, None, 1.0, "piano"
@@ -1413,9 +1414,9 @@ class ScoreView(QWidget):
         self.close_cards()
         return True
 
-    def open_hall(self):
+    def open_hall(self, again=False):
         """«Слушать из зала»: те же ноты и тот же звук, но на сцене."""
-        if self.stage or self.level not in self.made or self.source == "record" and not self.timing():
+        if self.stage and not again or self.level not in self.made or self.source == "record" and not self.timing():
             return
         if self.source == "record":         # на сцене играют наши ноты, а не запись
             self.listen.select("piano")
@@ -1429,12 +1430,13 @@ class ScoreView(QWidget):
         score, live = self.made[self.level]["score"], self.source == "song"
         sung = ready["stems"].get("voice") if self.rate == 1 else None
         begin = max(0.0, score.begin) if live else 0.0
+        who = self.who.get(self.page.path, "auto")
         self.close_cards()
         self.choosing = False
 
         def work():
             try:
-                data = hall.scene(score, live, begin, sung, self.title, self.artist)
+                data = hall.scene(score, live, begin, sung, self.title, self.artist, who)
             except Exception as problem:
                 data = str(problem)[:120]
             self.staged.emit(data)
@@ -1444,6 +1446,8 @@ class ScoreView(QWidget):
         if isinstance(data, str) or self.isHidden():
             return self.page.toast("Сцена не открылась: " + str(data)) if isinstance(data, str) else None
         from . import hall
+        if self.stage:                      # сменили, кто поёт: та же сцена, другие люди
+            return self.stage.open(data)
         try:
             self.stage = hall.Hall(self.window(), self.hall_time)
         except ImportError:
@@ -1461,6 +1465,9 @@ class ScoreView(QWidget):
             self.toggle()
         elif word == "close":
             self.leave_hall()
+        elif word.startswith("who="):
+            self.who[self.page.path] = word[4:]
+            self.open_hall(again=True)
         elif word.startswith("seek="):
             at, timing = float(word[5:]), self.timing()
             self.seek(timing.record.time(min(timing.piano.beat(at), timing.total)) if self.source == "piano" else at)
