@@ -33,6 +33,22 @@ CSS_FAMILIES = ", ".join(f"'{name}'" for name in FAMILIES)
 WINDOW = {"radius": 24}
 
 
+def is_full(window):
+    """Окно занимает весь экран. Состоянию окна верим не до конца: безрамочное окно, которое развернула
+    сама Windows, иногда о себе этого не знает, поэтому смотрим и на размер."""
+    if window is None:
+        return False
+    if window.isMaximized() or window.isFullScreen():
+        return True
+    screen = window.screen()
+    return bool(screen) and window.geometry().contains(screen.availableGeometry().adjusted(2, 2, -2, -2))
+
+
+def corner(widget):
+    """Радиус углов окна, в котором стоит widget: во весь экран углы прямые."""
+    return 0 if is_full(widget.window()) else 24
+
+
 def window_shape(rect, radius=None) -> QPainterPath:
     """Скруглённый контур окна (у развёрнутого углы прямые)."""
     path = QPainterPath()

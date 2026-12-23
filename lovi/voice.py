@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import engine, store, toolwork
+from . import engine, songname, store, toolwork
 
 RATE = 44100
 NAME = "UVR-MDX-NET-Inst_HQ_3.onnx"
@@ -368,7 +368,7 @@ def split(path, folder, kind="mp3", progress=_never, cancelled=_never, net=None,
                 raise
             studio = False                   # сильную не скачать, а обычная под рукой: лучше так, чем никак
     progress(0.0, "Читаю звук…")
-    targets = free_names(folder, Path(path).stem, kind)
+    targets = free_names(folder, songname.tidy(Path(path).stem), kind)
     if net is None and second is None:  # счёт уходит в отдельный процесс: окно не дёргается
         from . import heavy
         from .analysis import apart

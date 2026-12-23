@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .dropline import DropLine
 from .lightpass import LightPass, shots
-from .widgets import reduced_motion
+from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
@@ -4308,7 +4308,7 @@ class Toolbox(QWidget):
 
     def paintEvent(self, _):
         p = painter(self)
-        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        radius = corner(self)
         p.fillPath(window_shape(self.rect(), radius), QColor(T["bg"]))
         if self.page:
             return

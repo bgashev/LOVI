@@ -84,7 +84,7 @@ from .rail import GearButton, HomeBack
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       style, window_shape)
 from .viewers import sheet
 
@@ -676,6 +676,7 @@ class Window(QWidget):
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
             return
+        WINDOW["radius"] = 0 if is_full(self) else 24      # развернуть могла и сама Windows, без нашего ведома
         self.place_home()
         if self.peek:
             self.peek.setGeometry(self.rect())
@@ -3749,7 +3750,7 @@ class Window(QWidget):
 
     def changeEvent(self, event):
         if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
-            full = self.isMaximized() or self.isFullScreen()
+            full = is_full(self)
             WINDOW["radius"] = 0 if full else 24
             for grip in self.grips:
                 grip.setVisible(not full)

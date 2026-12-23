@@ -11,7 +11,7 @@ from . import comet
 from .mosaic import (H, MID, W, Eased, around, blurred, box, clamp, clock, color, ease,
                      frac, glow, layer, mix, shape, smooth, text, track, weight)
 from .parts import font
-from .widgets import T, WINDOW, button, window_shape
+from .widgets import corner, T, button, window_shape
 
 WARM = 1.0    # секунд меряем скорость, прежде чем решить
 LONG = 3.0    # сцена нужна, только если качать ещё дольше
@@ -258,7 +258,7 @@ class Scene(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                          | QPainter.SmoothPixmapTransform)
-        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        radius = corner(self)
         window = window_shape(self.rect(), radius)
         p.setClipPath(window)
         gone = 0.0 if self.leaving is None else clamp(self.leaving / .45)

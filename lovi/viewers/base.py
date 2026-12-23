@@ -2,16 +2,17 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QVBoxLayout,
                                QWidget)
 
 from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..typeface import DISPLAY, LOGO
-from ..widgets import T, button, label, round_menu
+from ..widgets import T, button, is_full, label, round_menu
 from .. import shadow
+from ..menusigns import dress
 from . import KINDS, TITLES, kind_of
 
 RADIUS, TOP = 20, 52
@@ -210,39 +211,22 @@ class ViewerWindow(QWidget):
             self.host.reveal_path(Path(self.path))
 
     # значок по названию строки: одинаковые дела во всех просмотрщиках выглядят одинаково
-    SIGNS = {"Править в LOVI Photo": "photo", "Удалить фон": "cutout", "Увеличить изображение": "upscale",
-             "Увеличить превью": "upscale", "Растр в вектор": "vector", "Превью в «Растр в вектор»": "vector",
-             "Превью в фоторедактор": "photo", "Конвертировать": "convert", "Сжать": "compress", "Обрезать звук": "audio",
-             "Анализ звука": "analysis", "Быстрая обрезка": "video", "Удалить голос": "voice",
-             "Скопировать картинку": "lens:copy", "Сохранить PNG…": "lens:down", "Сохранить как…": "lens:down",
-             "Распаковать всё": "viewarchive", "Новый архив": "lens:plus", "Спросить LOVI AI про файл": "star",
-             "Отправить на телефон": "lens:phone", "Показать в папке": "lens:folder",
-             "Открывать такие файлы всегда в LOVI…": "lens:check", "Окно LOVI Studio": "lens:window"}
-
-    def sign(self, title):
-        """Значок для строки меню."""
-        from ..genfill import sparkle
-        from ..llm import lens
-        from ..toolparts import draw_icon
-        name, ratio = self.SIGNS.get(title), self.devicePixelRatioF()
-        pix = QPixmap(int(20 * ratio), int(20 * ratio))
-        pix.setDevicePixelRatio(ratio)
-        pix.fill(Qt.transparent)
-        if name:
-            p = QPainter(pix)
-            p.setRenderHint(QPainter.Antialiasing)
-            if name == "star":
-                sparkle(p, QPointF(10, 10), 17, T["ac"])
-            elif name.startswith("lens:"):
-                lens.draw(p, name[5:], QPointF(10, 10), 18, QColor(T["mu"]))
+    def fill_menu(self, menu, entries):
+        """Строки меню со значками: [(название, действие или список вложенных) или None]. Возвращает {строка: действие}."""
+        actions = {}
+        for entry in entries:
+            if entry is None:
+                menu.addSeparator()
+            elif isinstance(entry[1], list):
+                inside = round_menu(QMenu(entry[0], menu))
+                menu.addMenu(inside)
+                actions.update(self.fill_menu(inside, entry[1]))
             else:
-                draw_icon(p, name, QPointF(10, 10), 18, QColor(T["mu"]), 1.3)
-            p.end()
-        return QIcon(pix)
+                actions[menu.addAction(entry[0])] = entry[1]
+        return actions
 
     def lovi_menu(self):
         menu = round_menu(QMenu(self))
-        menu.setStyleSheet("QMenu::item { padding: 8px 20px 8px 12px; } QMenu::icon { padding-left: 12px; }")
         entries = [*self.lovi_entries()] if self.path else []
         if self.path:
             entries += [None, ("Спросить LOVI AI про файл", lambda: self.to_tool("ai")),
@@ -250,12 +234,8 @@ class ViewerWindow(QWidget):
                         ("Показать в папке", self.reveal)]
         entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
                     ("Окно LOVI Studio", self.main_window)]
-        actions = {}
-        for entry in entries:
-            if entry is None:
-                menu.addSeparator()
-            else:
-                actions[menu.addAction(self.sign(entry[0]), entry[0])] = entry[1]
+        actions = self.fill_menu(menu, entries)
+        dress(menu)
         chosen = menu.exec(self.menu_spot(menu, self.lovi))
         if chosen:
             actions[chosen]()
@@ -295,7 +275,7 @@ class ViewerWindow(QWidget):
         self.drops.setVisible(not full)
 
     def shape(self):
-        full = self.isMaximized() or self.isFullScreen()
+        full = is_full(self)
         round_corners(self, full)
         for grip in self.grips:
             grip.setVisible(not full)

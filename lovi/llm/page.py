@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import healer, stats, store as appstore
+from .. import healer, songname, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
 from ..studio import TOP, SIDE, FullPage
@@ -3881,7 +3881,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def notes_files_out(self, pick, path, data):
         """Сложить PDF, MIDI и тексты в «LOVI AI», первый лист — картинкой для карточки."""
         folder, cache = str(self.out_folder()), self.notes_cache()
-        stem, name = os.path.splitext(os.path.basename(path))[0], os.path.basename(path)
+        stem, name = songname.tidy(os.path.splitext(os.path.basename(path))[0]), songname.short(path)
         task, result, out = pick["task"], data["result"], {}
         if pick["shift"]:
             stem += f" ({pick['shift']:+d})"
@@ -3934,7 +3934,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.answer = None
         made = {"kind": "notes", "step": "result", "pick": pick, "src": path, "files": [path],
                 "info": info, "out": out}
-        self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
+        self.add_note(made, notesjob.told(pick, info, songname.short(path)))
 
     # --- 3D-объекты ------------------------------------------------------------------
 

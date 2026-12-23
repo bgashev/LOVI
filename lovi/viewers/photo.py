@@ -11,6 +11,8 @@ from PySide6.QtCore import QFile, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QKeySequence, QMovie, QPainter, QPainterPath, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
+from .. import wallpaper
+from ..menusigns import dress
 from ..parts import font
 from ..toolparts import painter
 from ..widgets import T, reduced_motion, round_menu
@@ -517,9 +519,11 @@ class Viewer(ViewerWindow):
     kind = "photo"
     floating = True
     ready = Signal(str, object, str)
+    told = Signal(str)                 # чем кончилась работа в фоне
 
     def __init__(self, host=None):
         super().__init__(host)
+        self.told.connect(self.say)
         self.canvas = Canvas()
         self.canvas.note = "Брось сюда фото"
         self.root.addWidget(self.canvas, 1)
@@ -710,18 +714,33 @@ class Viewer(ViewerWindow):
         if self.path:
             entries += [("Вписать в окно", self.canvas.fit), ("Один к одному", lambda: self.canvas.set_zoom(1.0)),
                         ("Остановить слайд-шоу" if self.slides.isActive() else "Слайд-шоу", self.slideshow), None,
-                        ("Скопировать картинку", self.copy), ("Показать в папке", self.reveal),
+                        ("Скопировать картинку", self.copy), *self.set_as(), ("Показать в папке", self.reveal),
                         ("В корзину", self.trash)]
-        actions = {}
-        for entry in entries:
-            if entry is None:
-                menu.addSeparator()
-            else:
-                actions[menu.addAction(entry[0])] = entry[1]
+        actions = self.fill_menu(menu, entries)
+        dress(menu)
         chosen = menu.exec(self.menu_spot(menu, self.more_btn) if self.cap.isVisible() and
                            self.cap.holds(self.cursor().pos()) else self.cursor().pos())
         if chosen:
             actions[chosen]()
+
+    def set_as(self):
+        """Строка «Установить как» с вложенными местами."""
+        places = wallpaper.places()
+        return [("Установить как", [(title, lambda key=key, title=title: self.wear(key, title)) for key, title in places])] \
+            if places and not self.canvas.image.isNull() else []
+
+    def wear(self, key, title):
+        image = self.canvas.image.copy()
+
+        def work():
+            try:
+                wallpaper.put(image, key)
+                line = "Готово: " + title.lower()
+            except Exception as problem:
+                line = "Не получилось: " + (str(problem) or "система не ответила")
+            self.told.emit(line)
+        self.say("Ставлю…")
+        threading.Thread(target=work, daemon=True).start()
 
     def slideshow(self):
         if self.slides.isActive():

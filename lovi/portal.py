@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QWidget
 
 from .island import GLYPHS, glyph
 from .parts import font
-from .widgets import T, WINDOW, window_shape
+from .widgets import corner, T, window_shape
 
 TOP = 48             # ниже шапки окна: сюда не заходит пунктир
 FADE, SWALLOW = .18, 1.0
@@ -89,7 +89,7 @@ class Portal(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         window = self.parentWidget()
         width, height = self.width(), self.height()
-        p.setClipPath(window_shape(self.rect(), 0 if window.isMaximized() else WINDOW["radius"]))
+        p.setClipPath(window_shape(self.rect(), corner(window)))
         now = self.now
         home = window.drop_home()
         cx, cy = home.x(), home.y()

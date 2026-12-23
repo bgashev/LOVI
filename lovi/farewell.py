@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QWidget
 
-from .widgets import T, WINDOW, window_shape
+from .widgets import corner, T, window_shape
 
 GRAIN, SAND_TIME = 6, .9
 FALL_TIME = 1.35
@@ -48,7 +48,7 @@ def snapshot(widget, rect, background=False, radius=0):
 
 def window_clip(widget):
     window = widget.window()
-    return window_shape(window.rect(), 0 if window.isMaximized() else WINDOW["radius"])
+    return window_shape(window.rect(), corner(window))
 
 
 class Dust(QWidget):

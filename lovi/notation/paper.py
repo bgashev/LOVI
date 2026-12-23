@@ -350,7 +350,7 @@ def paint_row(p, row, ink):
 
 def paint_title(p, score, ink):
     p.setPen(QColor(ink))
-    engrave._write(p, WIDTH / 2, 215, score.title, 78, "middle", display=True, bold=True)
+    engrave.headline(p, WIDTH / 2, 215, score.title, 78, INNER)
     for name, (_, x, y, size, anchor) in FIELDS.items():
         line = credit(score, name)
         if line:

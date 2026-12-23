@@ -10,7 +10,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFontMetrics, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .. import voiceparts
+from .. import songname, voiceparts
 from ..widgets import T
 from . import chips, dots, lens, miniplayer, resultparts, roles, trust
 from .deed import Deed
@@ -126,10 +126,10 @@ class Files:
         names = QVBoxLayout()
         names.setSpacing(0)
         size = _size(path) if there else "удалён"
-        name = kit.Elide(role[1], 14, bold=True) if role else kit.FileName(os.path.basename(path), 13)
+        name = kit.Elide(role[1], 14, bold=True) if role else kit.FileName(songname.short(path), 13)
         name.setToolTip(path)
         names.addWidget(name)
-        under = kit.Elide(f"{size} · {os.path.basename(path)}" if role else size, 11, muted=True)
+        under = kit.Elide(f"{size} · {songname.short(path)}" if role else size, 11, muted=True)
         under.setToolTip(path)
         names.addWidget(under)
         widget.setAccessibleName(f"{role[1]}: {os.path.basename(path)}" if role else os.path.basename(path))

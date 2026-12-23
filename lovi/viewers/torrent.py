@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
 
 from ..editor.controls import IconButton
 from ..screenrec.keys import Key, ModeSwitch
+from ..menusigns import dress
 from ..widgets import label, round_menu
 from . import kind_of, open_viewer
 from .archive import weight
@@ -352,6 +353,7 @@ class Viewer(ViewerWindow):
                    ("Скопировать хэш", lambda: QApplication.clipboard().setText(key)),
                    ("Убрать…", self.remove)]
         actions = {menu.addAction(name): slot for name, slot in entries}
+        dress(menu)
         chosen = menu.exec(point)
         if chosen:
             actions[chosen]()
@@ -576,6 +578,7 @@ class Viewer(ViewerWindow):
         menu = round_menu(QMenu(self))
         actions = {menu.addAction("Открывать .torrent и magnet в LOVI…"): self.make_default,
                    menu.addAction("Окно LOVI Studio"): self.main_window}
+        dress(menu)
         chosen = menu.exec(self.lovi.mapToGlobal(self.lovi.rect().bottomLeft()))
         if chosen:
             actions[chosen]()

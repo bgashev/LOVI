@@ -18,6 +18,7 @@ FADE = .26         # секунд на появление и уход
 HIGH = 56          # высота самой капсулы
 HUD = 52           # место над ней под короткую надпись
 MARGIN = 10        # поля под тень
+NIGHT = "#0B0A09"   # подложка в тёмной теме: почти чёрная, поверх кино серая бросалась в глаза
 SPACE, AIR = 3, 7   # просвет между кнопками и вокруг волны
 
 
@@ -38,7 +39,7 @@ def plate(p, rect, alpha, radius=None):
     for grow, dark in ((7, 7), (4, 11), (2, 16)):
         p.setBrush(QColor(0, 0, 0, round(dark * alpha)))
         p.drawRoundedRect(rect.adjusted(-grow, -grow + 3, grow, grow + 3), radius + grow, radius + grow)
-    p.setBrush(shade("card", .93 * alpha))
+    p.setBrush(shade(NIGHT if QColor(T["bg"]).lightness() < 90 else "card", .94 * alpha))
     p.drawRoundedRect(rect, radius, radius)
     p.setBrush(Qt.NoBrush)
     p.setPen(QPen(shade("fg", .10 * alpha), 1))

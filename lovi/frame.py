@@ -5,7 +5,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRect, QRectF
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
-from .widgets import T, window_shape
+from .widgets import T, is_full, window_shape
 
 GRIP, CORNER = 6, 14
 
@@ -21,6 +21,8 @@ class Corners(QWidget):
         self.setStyleSheet("background: transparent;")  # стиль окна не должен красить нас
 
     def paintEvent(self, _):
+        if is_full(self.window()):          # во весь экран углы прямые, что бы окно о себе ни думало
+            return
         outside = QPainterPath()
         outside.addRect(QRectF(self.rect()))
         p = QPainter(self)
@@ -117,7 +119,7 @@ class Drop(QAbstractButton):
 
     def full(self):
         window = self.window()
-        return window.isMaximized() or window.isFullScreen()
+        return is_full(window)
 
     def sync_tip(self):
         """Средняя капля во весь экран превращается в «Свернуть в окно»."""

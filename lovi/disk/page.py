@@ -21,6 +21,7 @@ from ..toolparts import painter
 from ..toolwork import Cancelled
 from ..upscaleparts import PANEL
 from ..voiceparts import Segments, capsule, flat, header, place_header
+from ..menusigns import dress
 from ..widgets import T, round_menu
 from . import scan
 from .parts import (Basket, Hero, Plate, Tree, Treemap, picture, glyph_of, KIND_GLYPH)
@@ -649,6 +650,7 @@ QHeaderView {{ background: transparent; }}
         menu.addSeparator()
         move = menu.addAction("В корзину", lambda: self.trash([node]))
         move.setEnabled(not scan.protected(path) and node is not self.result.root)
+        dress(menu)
         menu.popup(at)
 
     def enter(self, node):
