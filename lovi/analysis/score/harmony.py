@@ -218,6 +218,26 @@ def vote(bars):
     return fixed
 
 
+def trim_noise(bars):
+    """Шум клипа до музыки (двери, голоса, гул) нейросеть иногда зовёт аккордом. Если перед первой
+    настоящей музыкой долгая пустота, а до неё только сомнительное, это не музыка. То же в конце."""
+    def cut(order):
+        seen, firm = 0, False
+        for n, bar in enumerate(order[:len(order) // 4]):
+            if not any(bar.chords):
+                continue
+            after = order[n + 1:]
+            hole = next((k for k, b in enumerate(after) if any(b.chords)), len(after))
+            firm = firm or any(s for s, c in zip(bar.sure, bar.chords) if c)
+            if hole >= (8 if firm else 4):      # перед песней в клипе бывает и чужая музыка
+                seen = n + 1
+        return seen
+    for bar in bars[:cut(bars)]:
+        bar.chords = [None] * bar.beats
+    for bar in bars[::-1][:cut(bars[::-1])]:
+        bar.chords = [None] * bar.beats
+
+
 def grid(result):
     """Готовые такты для аранжировки и число долей, исправленных по повторам."""
     bars = bars_of(result)

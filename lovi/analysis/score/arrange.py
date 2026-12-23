@@ -1,27 +1,28 @@
-"""Ноты для фортепиано, три вида (раньше их было пять, и ни один не радовал).
+"""Ноты для фортепиано, два вида.
 
-1 «Легко»        — мелодия одной линией не мельче восьмых и один бас на смену аккорда.
-4 «Как в песне»  — мелодия, бас и гармония, услышанные в записи, в удобном для рук виде (record.py);
-                   «Все ноты» — всё услышанное без упрощений (detail.py).
-5 «Аккорды»      — левая берёт октаву, правая аккорд; можно повторять по долям и «нажать педаль».
+5 «Аккорды»        — левая берёт октаву, правая аккорд: проверенная гармония без украшений.
+6 «Аккомпанемент»  — живое сопровождение по тем же аккордам, фактура по разделам (accomp.py).
+
+Виды 1 и 4 (ноты, услышанные нейросетью: record.py, detail.py) из программы убраны — получалось плохо.
+Уровень 4 ещё пишет MIDI «как в записи» по просьбе в LOVI AI.
 
 Время внутри такта — в шестнадцатых (доля = 4)."""
 from dataclasses import dataclass, field
 
-from . import harmony, spelling
+from . import lead, harmony, spelling
 
 BEAT = 4
-LEVELS = {1: "Легко", 4: "Как в песне", 5: "Аккорды"}
+LEVELS = {6: "Аккомпанемент", 5: "Аккорды"}
 HEARS = (1, 4)          # этим видам нужны ноты, услышанные в записи
 
 
-def level_of(value, default=4):
-    """Вид нот из настроек и старых разговоров: «Средний» и «Концертный» теперь «Как в песне»."""
+def level_of(value, default=6):
+    """Вид нот из настроек и старых разговоров: всё убранное теперь «Аккомпанемент»."""
     try:
         value = int(value)
     except (TypeError, ValueError):
         return default
-    return value if value in LEVELS else 4 if value in (2, 3) else default
+    return value if value in LEVELS else default
 
 
 @dataclass
@@ -69,13 +70,15 @@ class Score:
     size: int
     measures: list
     fixed: int = 0
-    hall: bool = False        # «педаль»: звук тянется в большом зале
+    hall: int = 0             # педаль: 0 нет, 1 до доли, 2 до двух, 3 до смены гармонии
     unit: int = BEAT          # во скольких долях времени записан удар
     compound: bool = False    # удар — четверть с точкой: 6/8, 9/8, 12/8
     swing: bool = False       # восьмые записаны ровно, играются «длинная-короткая»
     live: bool = False        # прослушивание дышит вместе с записью
     begin: float = 0.0        # с какой секунды записи начинаются ноты
     origins: dict = field(default_factory=dict)   # (тик, midi) → услышанная нота: по ней нота правится
+    harmony: list = field(default_factory=list)    # [(тик, такт, Chord, Key)] — смены аккордов (lead.py)
+    strings: list = field(default_factory=list)    # [strings.Part] — партии струнных, если их просили
 
     def notes(self):
         """[(такт, голос, место, тик от начала, длина с лигами, [midi], [id на листе])] — каждая нота один раз."""
@@ -183,9 +186,29 @@ class Hands:
         self.level = level
         self.right = None
         self.bass = None
+        self.path, self.at = [], -1      # план голосов на всю песню: [(аккорд, ноты, бас, приметы)]
+
+    def follow(self, line, above=None, high=False):
+        """Обращения подбираются сразу на всю последовательность (lovi/theory/voices.py)."""
+        notes = lead.plan(line, self, above, high)
+        self.bass = None
+        self.path = [(item[2], high, self.low(item[2]), lead.facts(line, n))
+                     for n, (item, high) in enumerate(zip(line, notes))]
+
+    def find(self, chord, move=False):
+        """Место аккорда в плане: нынешний или следующий."""
+        for spot in (self.at, self.at + 1, self.at - 1, self.at - 2):
+            if 0 <= spot < len(self.path) and self.path[spot][0] == chord:
+                if move:
+                    self.at = spot
+                return self.path[spot]
+        return None
 
     def voicing(self, chord):
-        """Midi-высоты аккорда для правой руки: обращение, ближайшее к прошлому."""
+        """Midi-высоты аккорда для правой руки: обращение по плану, а без него — ближайшее к прошлому."""
+        found = self.find(chord, True)
+        if found:
+            return list(found[1])
         tones = list(chord.tones)
         if self.level == 1:
             tones = tones[:3]
@@ -220,6 +243,9 @@ class Hands:
         return best
 
     def low(self, chord):
+        found = self.find(chord)
+        if found:
+            return found[2]
         low, high = {1: (43, 54), 5: (36, 47)}[self.level]
         near = self.bass if self.bass is not None else (low + high) // 2
         self.bass = _closest(chord.low, low, high, near)
@@ -275,14 +301,18 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=True):
+def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3, style="pop",
+            band=None):
     """Разбор песни → Score выбранного вида. full — все услышанные ноты; None — решить самим:
     соло рояля пишем целиком, песню с голосом — так, чтобы её можно было сыграть."""
-    level = level_of(level)
+    from . import styles
+    level = level if level in HEARS else level_of(level)
+    style = styles.style_of(style) if level == 6 else "pop"
     bars, fixed = harmony.grid(result)
     bpm = int(float(result["bpm"]["val"]))
     size = int(result.get("size") or 4)
     # пустые такты по краям (тишина) в нотах не нужны
+    harmony.trim_noise(bars)
     while bars and not any(bars[0].chords):
         title = bars[0].section
         bars.pop(0)
@@ -290,13 +320,24 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
             bars[0].section = title
     while bars and not any(bars[-1].chords):
         bars.pop()
+    # начало срезано вместе с «Куплетом 1» — нумерация идёт заново
+    named = {}
+    for bar in bars:
+        head, _, tail = bar.section.rpartition(" ")
+        if head and tail.isdigit():
+            named[head] = named.get(head, 0) + 1
+            bar.section = f"{head} {named[head]}"
     simplify = (lambda c: c.triad()) if level == 1 else (lambda c: c)
-    hands, out = Hands(level if level != 4 else 5), []
+    hands, out, written = Hands(level if level == 1 else 5), [], []
     previous = None
+    if level == 5:
+        hands.follow(lead.harmony(bars, [spans(bar, simplify, most=0) for bar in bars]),
+                     lambda chord, bass: bass + 12)
+    dressed = styles.colour(bars, [spans(bar, simplify, most=1 if level == 1 else 0) for bar in bars], style, flair)
     for n, bar in enumerate(bars):
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
                           pickup=n == 0 and bar.beats < size)
-        segments = spans(bar, simplify, most=1 if level == 1 else 0)
+        segments = dressed[n]
         for start, _, chord in segments:
             if chord and (chord != previous or start == 0 and (bar.section or n % 4 == 0)):
                 measure.symbols.append((start, chord))
@@ -310,6 +351,17 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
         elif level == 5:
             _chords(measure, bar, hands, segments, bpm, last, repeat, pedal)
         out.append(measure)
+        written.append(segments)
+    if level == 6 and out:
+        from . import accomp
+        accomp.write(out, written, bpm, flair, style)
+    elif level == 5 and out:
+        from . import accomp
+        accomp.express(out, accomp.places_of(out))
+    if level == 6 and out:
+        if not pedal:
+            for measure in out:
+                measure.pedal.clear()
     unit, mood, origins = BEAT, "", {}
     if level in HEARS:
         from . import detail, record
@@ -334,6 +386,15 @@ def arrange(result, level, repeat=True, pedal=True, net="fast", full=None, live=
         found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
-    return Score(level, bpm, size, out, fixed, hall=level == 5 and pedal, unit=unit,
-                 compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
-                 begin=bars[0].start if bars else 0.0, origins=origins)
+    hall = min(3 if pedal is True else int(pedal), styles.PEDAL.get(style, 3)) if level in (5, 6) else 0
+    score = Score(level, bpm, size, out, fixed, hall=hall, unit=unit,
+                 compound=mood == "compound", swing=mood == "swing" or styles.swings(style, bpm), live=live and level == 4,
+                 begin=bars[0].start if bars else 0.0, origins=origins,
+                 harmony=lead.harmony(out, written, unit))
+    # в джазе и роке параллельные ходы — часть языка, их не правим
+    if level in (5, 6) and style in ("pop", "classic"):
+        lead.polish(score)
+    if band and level in (5, 6):
+        from . import strings
+        score.strings = strings.write(score, band, style, flair)
+    return score

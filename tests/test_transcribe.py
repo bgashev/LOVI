@@ -66,7 +66,7 @@ class ChordsLevel(unittest.TestCase):
 
     def test_octave_and_chord(self):
         from lovi.analysis.score import arrange, musicxml
-        score = arrange.arrange(self.result(), 5)
+        score = arrange.arrange(self.result(), 5, repeat=True)
         first = score.measures[0]
         self.assertEqual(len(first.left), 1)
         low, high = [p[0] for p in first.left[0].pitches]

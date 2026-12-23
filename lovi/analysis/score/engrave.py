@@ -45,7 +45,7 @@ class Page:
     notes: dict = None       # имя ноты → QRectF головки
 
 
-def _flatten(source):
+def _flatten(source, rests=False, staves=None):
     root = ET.fromstring(source)
     defs = {g.get("id"): g for d in root.findall(NS + "defs") for g in d}
     inner = root.find(NS + "svg")
@@ -75,7 +75,8 @@ def _flatten(source):
         for i, child in reversed(list(enumerate(el))):
             tag = child.tag.replace(NS, "")
             name = child.get("class", "")
-            if tag in ("style", "desc", "title") or "Milestone" in name or "placeholder" in name or name.startswith("label"):
+            if tag in ("style", "desc", "title") or "Milestone" in name and not any(
+                    "voltaBracket" in g.get("class", "") for g in child.iter(NS + "g")) or "placeholder" in name:
                 el.remove(child)
                 continue
             if tag == "text":
@@ -101,28 +102,72 @@ def _flatten(source):
             for staff in child.findall(NS + "g"):
                 if not staff.get("class", "").startswith("staff"):
                     continue
+                before = len(ys)
                 for line in staff.findall(NS + "path"):
                     values = line.get("d", "").replace("M", " ").replace("L", " ").split()
                     xs += [float(v) for v in values[0::2]]
                     ys += [float(v) for v in values[1::2]]
+                if staves is not None and not measures and len(ys) > before:
+                    staves.append((min(ys[before:]), max(ys[before:])))
             if xs:
                 measures.append((min(xs), min(ys), max(xs), max(ys)))
 
     def notes(el):
         """Головки: у каждой своё имя из MusicXML, по нему нота подсвечивается и правится."""
         for child in el.iter(NS + "g"):
-            if child.get("class") != "note" or not child.get("id", "").startswith("n"):
+            pause = rests and child.get("class") in ("rest", "mRest") and child.get("id", "").startswith("r")
+            if not pause and (child.get("class") != "note" or not child.get("id", "").startswith("n")):
                 continue
-            use = next((u for g in child.findall(NS + "g") if g.get("class") == "notehead"
-                        for u in g.iter(NS + "use")), None)
+            use = next(child.iter(NS + "use"), None) if pause else \
+                next((u for g in child.findall(NS + "g") if g.get("class") == "notehead"
+                      for u in g.iter(NS + "use")), None)
             if use is not None:
                 move, _, size = use.get("transform", "").partition(")")
                 x, y = (float(v) for v in move.split("(")[1].split(","))
                 k = float(size.split("(")[1].split(",")[0])
                 heads[child.get("id")] = (x, y - 128 * k, 300 * k, 256 * k)
 
+    def signs(el):
+        """Оттенки, вилочки, надписи: где лежат, чтобы их можно было выбрать."""
+        for child in el.iter(NS + "g"):
+            name = child.get("id", "")
+            if not name.startswith("m-") or name in heads:
+                continue
+            xs, ys = [], []
+            for node in child.iter():
+                tag = node.tag.replace(NS, "")
+                if tag == "use":
+                    move, _, _ = node.get("transform", "").partition(")")
+                    x, y = (float(v) for v in move.split("(")[1].split(","))
+                    xs += [x, x + 260]
+                    ys += [y - 200, y + 60]
+                elif tag == "text":
+                    line = " ".join("".join(node.itertext()).split())
+                    size = max([float(str(n.get("font-size", "0")).rstrip("px") or 0) for n in node.iter()] + [300])
+                    x, y = float(node.get("x", 0)), float(node.get("y", 0))
+                    wide = len(line) * size * .66
+                    x -= wide / 2 if node.get("text-anchor") == "middle" else 0
+                    xs += [x, x + wide]
+                    ys += [y - size * .8, y + size * .25]
+                elif tag in ("path", "polyline", "polygon", "rect"):
+                    if tag == "rect":
+                        x, y = float(node.get("x", 0)), float(node.get("y", 0))
+                        xs += [x, x + float(node.get("width", 0))]
+                        ys += [y, y + float(node.get("height", 0))]
+                        continue
+                    raw = node.get("d") or node.get("points") or ""
+                    for c in "MLCQZHV,":
+                        raw = raw.replace(c, " ")
+                    values = [float(v) for v in raw.split()]
+                    xs += values[0::2]
+                    ys += values[1::2]
+            if xs and max(xs) > min(xs):
+                heads[name] = (min(xs), min(ys), max(xs) - min(xs), max(max(ys) - min(ys), 120))
+
     boxes(inner)
     notes(inner)
+    if rests:
+        signs(inner)
     walk(inner, "")
     width, height = (float(v) for v in root.get("viewBox").split()[2:])
     scale = width / float(inner.get("viewBox").split()[2])
@@ -139,6 +184,8 @@ def _flatten(source):
              for x, y, anchor, size, line, kind in texts]
     rects = [QRectF((a + dx) * scale, (b + dy) * scale, (c - a) * scale, (d - b) * scale)
              for a, b, c, d in measures]
+    if staves is not None:              # верх и низ каждого стана строки
+        staves[:] = [((a + dy) * scale, (b + dy) * scale) for a, b in staves]
     heads = {key: QRectF((x + dx) * scale, (y + dy) * scale, w * scale, h * scale)
              for key, (x, y, w, h) in heads.items()}
     return ET.tostring(out), width, height, texts, rects, heads
@@ -201,12 +248,15 @@ def _layout(xml, options):
     kit = _toolkit()
     wide, tall = (HEIGHT, WIDTH) if options.landscape else (WIDTH, HEIGHT)
     # verovio считает размеры листа до масштабирования: делим, чтобы вышли настоящие миллиметры
-    scale = SIZES[options.size] / 100
+    staves = xml.count("<score-part ") + 1        # партитура для ансамбля гравируется мельче
+    size = round(SIZES[options.size] * (1 if staves == 2 else .82 if staves < 5 else .64))
+    scale = size / 100
     kit.setOptions({"pageWidth": int(wide / scale), "pageHeight": int((tall - FIRST - BOTTOM) / scale),
                     "pageMarginLeft": int(SIDE / scale), "pageMarginRight": int(SIDE / scale),
-                    "pageMarginTop": 60, "pageMarginBottom": 20, "scale": SIZES[options.size],
+                    "pageMarginTop": 60, "pageMarginBottom": 20, "scale": size,
                     "footer": "none", "header": "none", "breaks": "line", "svgViewBox": True,
-                    "adjustPageHeight": False, "spacingStaff": 12, "spacingSystem": 14})
+                    "adjustPageHeight": False, "systemDivider": "none",
+                    "spacingStaff": 12 if staves == 2 else 8, "spacingSystem": 14 if staves == 2 else 9})
     if not kit.loadData(xml):
         raise RuntimeError("ноты не разложились по листам")
     pages, count = [], 0

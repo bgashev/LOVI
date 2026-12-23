@@ -1,5 +1,6 @@
 """Score → MusicXML. Знаки альтерации расставляются по правилам такта."""
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 
 from . import spelling, tempo
 from .arrange import BEAT, name
@@ -21,7 +22,7 @@ TRIPLET = {8: ("quarter", 0), 4: ("eighth", 0)}
 DOTTED = {48: ("whole", 1), 24: ("half", 1), 12: ("quarter", 1), 8: ("quarter", 0), 6: ("eighth", 1),
           4: ("eighth", 0), 2: ("16th", 0)}
 SIGN = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
-PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4}
+PER_LINE = {1: 4, 2: 4, 3: 2, 4: 2, 5: 4, 6: 2}
 
 
 def sub(parent, tag, value=None, **attrs):
@@ -132,7 +133,7 @@ def _staff(node, lines, staff, voice, signs, total, unit, compound=False, bar=0)
                (bar, places[n] * 2 + (staff == 1)))
 
 
-def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", compound=False, where=(0, 0)):
+def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", compound=False, where=(0, 0), called=name):
     four = total == 4 * unit
     beams = _beams(notes, unit * 2 if four and unit == BEAT else unit, unit, compound)
     tuplets = _tuplets(notes)
@@ -141,7 +142,7 @@ def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", 
         whole_rest = not note.pitches and note.start == 0 and note.length == total
         for n, (midi, step, alter) in enumerate(note.pitches or [(None, None, None)]):
             node = sub(measure_node, "note", **({"print_object": "no"} if note.hidden else {}),
-                       **({"id": name(*where, i, n)} if midi is not None else {}))
+                       **({"id": called(*where, i, n)} if midi is not None else {}))
             if n:
                 sub(node, "chord")
             if midi is None:
@@ -191,25 +192,107 @@ def _voice(measure_node, notes, staff, voice, shown, total, unit=BEAT, stem="", 
                     sub(box, tag, **attrs)
 
 
+CLEFS = {"G": ("G", 2), "F": ("F", 4), "C3": ("C", 3), "C4": ("C", 4)}
+
+
+def bowed(bar, spot, index, pitch):
+    """Имя ноты струнной партии на листе: b<партия>-<такт>-<место>."""
+    return f"b{bar}-{spot}-{index}"
+
+
+def _section(node, title):
+    mark = sub(node, "direction", placement="above")
+    sub(sub(mark, "direction-type"), "rehearsal", title)
+    sub(mark, "staff", 1)
+
+
+def _strings(root, part_list, score, breaks, sections):
+    """Станы струнных над роялем, каждый в своём ключе."""
+    for order, one in enumerate(score.strings):
+        code = f"S{order + 1}"
+        info = sub(part_list, "score-part", id=code)
+        sub(info, "part-name", one.name)
+        sub(info, "part-abbreviation", one.short)
+        part = sub(root, "part", id=code)
+        signs = beats = clef = None
+        for index, m in enumerate(score.measures):
+            node = sub(part, "measure", number=m.number, **({"implicit": "yes"} if m.pickup else {}))
+            if index in breaks:
+                sub(node, "print", new_system="yes")
+            time = score.size if m.pickup else m.beats
+            if index == 0 or m.signs != signs or time != beats or one.clefs[index] != clef:
+                box = sub(node, "attributes")
+                if index == 0:
+                    sub(box, "divisions", score.unit)
+                if m.signs != signs:
+                    sub(sub(box, "key"), "fifths", m.signs)
+                if time != beats:
+                    block = sub(box, "time")
+                    sub(block, "beats", time)
+                    sub(block, "beat-type", 4)
+                if one.clefs[index] != clef:
+                    sign, line = CLEFS[one.clefs[index]]
+                    mark = sub(box, "clef")
+                    sub(mark, "sign", sign)
+                    sub(mark, "line", line)
+                if index == 0 and one.shift:
+                    move = sub(box, "transpose")
+                    sub(move, "diatonic", 0)
+                    sub(move, "chromatic", 0)
+                    sub(move, "octave-change", -1)
+                signs, beats, clef = m.signs, time, one.clefs[index]
+            if order == 0 and index == 0:
+                _words(node, f"♩ = {score.bpm}" + ("  swing" if score.swing else ""), font_weight="bold")
+            if order == 0 and m.section and sections:
+                _section(node, m.section)
+            if index in one.words:
+                _words(node, one.words[index], "above", 1, font_style="italic")
+            if m.dynamic and any(n.pitches for n in one.measures[index]):
+                _words(node, m.dynamic, "below", 1, font_style="italic", font_weight="bold")
+            notes = one.measures[index]
+            if one.shift:
+                notes = [replace(n, pitches=[(p[0] + one.shift, *p[1:]) for p in n.pitches]) for n in notes]
+            shown = {(i, midi): sign for (_, i, midi), sign in _accidentals([notes], m.signs).items()}
+            _voice(node, notes, 1, 1, shown, m.beats * score.unit, score.unit, "", False, (order, index), bowed)
+            if index == len(score.measures) - 1:
+                sub(sub(node, "barline", location="right"), "bar-style", "light-heavy")
+
+
+def breaks_of(score, per_line, sections):
+    """Такты, с которых начинается новая строка."""
+    out, in_line = set(), 0
+    for index, m in enumerate(score.measures):
+        if index and (in_line >= per_line or (m.section and sections and in_line >= 2)):
+            out.add(index)
+            in_line = 0
+        in_line += 0 if m.pickup else 1
+    return out
+
+
 def write(score, chords=True, sections=True, per_line=0):
     """Строка MusicXML. per_line — тактов в строке (0 — по уровню)."""
-    per_line = per_line or PER_LINE[score.level]
+    per_line = per_line or PER_LINE[score.level] + (1 if len(score.strings) > 1 else 0) + (len(score.strings) > 3)
     root = ET.Element("score-partwise", version="3.1")
     part_list = sub(root, "part-list")
+    breaks = breaks_of(score, per_line, sections)
+    if score.strings:
+        sub(part_list, "part-group", type="start", number=1)
+        sub(part_list[-1], "group-symbol", "bracket")
+        sub(part_list[-1], "group-barline", "yes")
+        _strings(root, part_list, score, breaks, sections)
+        sub(part_list, "part-group", type="stop", number=1)
     info = sub(part_list, "score-part", id="P1")
-    sub(info, "part-name", "Фортепиано", print_object="no")
+    sub(info, "part-name", "Фортепиано", **({} if score.strings else {"print_object": "no"}))
+    if score.strings:
+        sub(info, "part-abbreviation", "Ф-но")
     part = sub(root, "part", id="P1")
     signs = beats = None
     pulse = "♩." if score.compound else "♩"
-    in_line = 0
     for index, m in enumerate(score.measures):
         node = sub(part, "measure", number=m.number, **({"implicit": "yes"} if m.pickup else {}))
         total = m.beats * score.unit
-        new_line = index and (in_line >= per_line or (m.section and sections and in_line >= 2))
-        if new_line:
+        if index in breaks:
             sub(node, "print", new_system="yes")
-            in_line = 0
-        in_line += 0 if m.pickup else 1
         time = score.size if m.pickup else m.beats
         if index == 0 or m.signs != signs or time != beats:
             attributes = sub(node, "attributes")
@@ -228,17 +311,15 @@ def write(score, chords=True, sections=True, per_line=0):
                     sub(clef, "sign", sign)
                     sub(clef, "line", line)
             signs, beats = m.signs, time
-        if index == 0:
+        if index == 0 and not score.strings:
             _words(node, f"{pulse} = {score.bpm}" + ("  swing" if score.swing else ""), font_weight="bold")
         for beat, kind, value in m.tempo:
             if kind == "tempo" and index:
                 _words(node, f"{pulse} = {value}", font_weight="bold", offset=beat * score.unit)
             elif kind != "tempo":
                 _words(node, tempo.WORDS[kind], font_style="italic", offset=beat * score.unit)
-        if m.section and sections:
-            mark = sub(node, "direction", placement="above")
-            sub(sub(mark, "direction-type"), "rehearsal", m.section)
-            sub(mark, "staff", 1)
+        if m.section and sections and not score.strings:
+            _section(node, m.section)
         if m.dynamic:
             _words(node, m.dynamic, "below", 1, font_style="italic", font_weight="bold")
         if chords:

@@ -245,6 +245,7 @@ class Lively(QAbstractButton):
         self.key, self.name = key, name
         self.glow = 0.0
         self.home = None
+        self.veiled = False   # плитку сейчас рисует «Свет» (lightpass.py)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(name)
@@ -340,6 +341,8 @@ class Row(Lively):
         super().keyPressEvent(event)
 
     def paintEvent(self, _):
+        if self.veiled:
+            return
         p = self.canvas()
         p.setPen(Qt.NoPen)
         p.setBrush(mix(T["card"], T["ac"], .06 * max(0.0, min(1.0, self.glow))))

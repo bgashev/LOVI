@@ -39,7 +39,7 @@ def question(made):
         return "Что сделать?", "Слушаю начало…" if piano is None else \
             "Похоже на соло рояля" if piano else "Тут не только рояль"
     if step == "level":
-        return "Какие ноты?", "«Легко»: мелодия и бас. «Как в песне»: ближе к записи"
+        return "Какие ноты?", "«Аккорды»: только гармония. «Аккомпанемент»: с арпеджио и ритмом"
     if step == "net":
         return "Чем слушать?", "Советую Transkun: тут один рояль" if piano else \
             "MuScriptor: некоммерчески и только для музыки, на которую есть права"
@@ -248,10 +248,9 @@ class ResultCard(QWidget):
                 link.setToolTip(f"Лежит в папке «LOVI AI»: {os.path.basename(path)}")
                 row.addWidget(link)
         row.addStretch()
-        xml = out.get("xml", "")
-        if os.path.isfile(xml):
-            edit = pill("Править", lambda: self.opened.emit(xml))
-            edit.setToolTip("Открыть ноты в редакторе (MuseScore и другие)")
+        if os.path.isfile(out.get("notes", "")):
+            edit = pill("Править", lambda: self.opened.emit("editor"))
+            edit.setToolTip("Открыть эти ноты в «Нотном редакторе»")
             row.addWidget(edit)
         row.addWidget(pill("В «Анализ звука»", lambda: self.opened.emit("analysis"), soft=True))
         panel.box.addLayout(row)
@@ -340,7 +339,11 @@ def shifted(steps):
 def follow_ups(pick):
     """[(ключ, надпись)] — что предложить после результата."""
     if pick["task"] in ("notes", "all"):
-        out = [("simpler", "Сделай проще")] if pick["level"] != 1 else []
+        level = notesjob.arrange.level_of(pick["level"])
+        out = [("quartet", "Добавь струнный квартет")] if not any((pick.get("band") or {}).values()) else \
+            [("nostrings", "Убери струнные")]
+        out.append(("jazz", "Сделай в джазе") if pick.get("style", "pop") == "pop" else ("pop", "Верни обычный стиль"))
+        out += [("simpler", "Сделай проще")] if level == 6 else []
         out += [("down", "Транспонируй на тон ниже"), ("chords", "Покажи только аккорды")]
         if pick["level"] == 4:
             out.append(("relisten", "Переслушай другой нейросетью"))

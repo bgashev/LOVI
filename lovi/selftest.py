@@ -347,6 +347,15 @@ def run_selftest(report_path) -> int:
         audio, _ = piano.render(score)
         if float(abs(audio).max()) < .05:
             raise RuntimeError("рояль молчит")
+        from .analysis import hall
+        from .analysis.score import bows, strings
+        band = arrange.arrange(song, 6, band="quartet")
+        when, starts = piano.clock(band, False)
+        wave = bows.render(band.strings, strings.played(band, band.strings, when), int((starts[-1] + 2) * piano.RATE))
+        if float(abs(wave).max()) < .05:
+            raise RuntimeError("струнные молчат")
+        if not hall.ready() or not (hall.PAGE.parent / "people.js").exists():
+            raise RuntimeError("нет файлов сцены")
         return f"листов: {len(pages)}, PDF {os.path.getsize(target)} байт"
 
     def viewing():  # просмотрщики открываются в собранной программе, PDF правится

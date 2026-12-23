@@ -134,6 +134,7 @@ class Screen(unittest.TestCase):
             file.write(b"0" * 64)
         self.page.show_result(np.zeros((2, 44100), np.float32), sonata())
         self.page.show_state()
+        self.page.score.level = 4      # редактор услышанных нот: из меню убран, код пока жив
         self.page.open_notes()
         self.view = self.page.score
         self.assertTrue(spin(lambda: 4 in self.view.made and self.page.beam.isHidden()))
@@ -234,6 +235,50 @@ class Screen(unittest.TestCase):
         self.click(view.timing().notes[3][4][0])
         self.assertFalse(view.card.can)
         self.shot("level5")
+
+    def test_style_row(self):
+        view = self.view
+        view.levels.select("6")
+        self.assertTrue(spin(lambda: 6 in view.made))
+        view.toggle_how()
+        self.assertTrue(view.rect().contains(view.how_card.geometry()))
+        view.style_row.select("jazz")
+        self.assertTrue(spin(lambda: 6 in view.made))
+        self.assertTrue(view.made[6]["score"].swing)
+        self.assertEqual(self.kept["notes_style"], "jazz")
+        view.toggle_how()
+        spin(lambda: False, .6)
+        self.shot("styles")
+        view.how_card.hide()
+        view.levels.select("5")              # у «Аккордов» стиля нет
+        self.assertTrue(spin(lambda: 5 in view.made))
+        view.toggle_how()
+        self.assertTrue(view.style_row.isHidden())
+
+    def test_strings_and_faders(self):
+        view = self.view
+        view.levels.select("6")
+        self.assertTrue(spin(lambda: 6 in view.made and view.play_btn.isEnabled(), 90))
+        view.toggle_how()
+        view.band_row.select("quartet")
+        self.assertTrue(spin(lambda: 6 in view.made and len(view.made[6]["score"].strings) == 4))
+        self.assertTrue(view.how_card.isVisible())          # состав можно выбирать дальше
+        view.seats.shift("cello", 1)
+        self.assertTrue(spin(lambda: 6 in view.made and sum(p.count for p in view.made[6]["score"].strings) == 5))
+        self.assertEqual(self.kept["notes_band"]["cello"], 2)
+        spin(lambda: False, .4)
+        self.shot("band")
+        self.assertTrue(spin(lambda: view.play_btn.isEnabled(), 90))
+        ready = view.sounds[view.key]
+        self.assertEqual(set(ready["stems"]), {"piano", "strings"})
+        view.toggle_mix()
+        self.assertEqual([i.title for _, i in view.mix_card.rows], ["Рояль", "Струнные"])
+        view.choosing = False
+        view.how_card.hide()
+        self.shot("mix")
+        view.faders["strings"].setValue(40)
+        self.assertEqual(self.kept["notes_mix"]["strings"], 40)
+        self.assertLess(view.gains(ready)["strings"], ready["unit"]["strings"] * .3)
 
     def test_layers_animation_while_listening(self):
         """«По записи» слушает долго: на сцене «Расслоение», а когда ноты готовы, его нет."""

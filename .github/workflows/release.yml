@@ -50,7 +50,7 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all tesserocr --collect-all zxingcpp --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/hall;lovi/hall" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -219,20 +219,17 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Загрузчик, Конвертер и Компрессор: новые стартовые экраны со стеклянными плитками." \
-            "- Конвертер и Компрессор: рядом с «Выбрать файлы» — взять всю папку или вставить из буфера." \
-            "- Выбранный раздел в инструментах отмечает капля, которая растекается в черту." \
-            "- LOVI AI при первом запуске предлагает модель именно под твой компьютер." \
+            "- Ноты песни в шести жанрах: поп, джаз, классика, рок, босса-нова, лоу-фай." \
+            "- Струнные к роялю: от одной скрипки до камерного оркестра, у каждой партии свои ноты и свой ключ, звук записан с настоящих инструментов." \
+            "- «Слушать из зала»: сцена с пианистом, струнниками и певцами, руки играют то, что звучит." \
+            "- Громкость рояля, голоса и струнных настраивается отдельно, прямо во время игры." \
+            "- Нотный редактор: струнные партии, альтовый и теноровый ключи." \
+            "- LOVI AI: проси словами «ноты с квартетом» или «переделай в джаз», потом правь: «добавь скрипку», «на тон ниже», «открой в редакторе»." \
             "" \
             "Стало лучше:" \
-            "- Скачивание модели само продолжается после обрыва связи." \
-            "- Значки в шапке появляются и уступают друг другу плавно." \
-            "- Размытие у краёв чата LOVI AI появляется сразу и выглядит мягче." \
-            "- Из LOVI AI в LOVI Память переходишь с готовым анализом диска, без повторного сканирования." \
-            "" \
-            "Исправлено:" \
-            "- Кнопка «В LOVI»: ровная стрелка, и по ней теперь можно нажать." \
-            "- Прогноз времени при анализе диска больше не повторяет прошедшее время." \
+            "- Аккорды, размер и доли определяются точнее, особенно в живых записях." \
+            "- Рояль по умолчанию звучит в зале, другие помещения на выбор." \
+            "- Переход между разделами: мягкий луч света вместо резкой смены." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

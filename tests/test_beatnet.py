@@ -64,6 +64,17 @@ class Grid(unittest.TestCase):
         for gaps in (steady, slower, .5 * (1 + .3 * np.sin(np.arange(159) / 9)), .6 * np.linspace(1, .6, 159)):
             self.assertEqual(self.check(gaps), 4)
 
+    def test_click_track_fills_the_quiet_intro(self):
+        """Песня под метроном: тихое вступление, где сеть слышит триоли, получает ту же ровную сетку."""
+        step, rng = .7059, np.random.default_rng(3)
+        song = 40 * step + np.arange(300) * step + rng.normal(0, .008, 300)
+        intro = np.arange(1, 40 * step, step * 4 / 3) + rng.normal(0, .03, len(np.arange(1, 40 * step, step * 4 / 3)))
+        times, starts, size = meter.grid(np.concatenate([intro, song]), song[::4])
+        self.assertEqual(size, 4)
+        self.assertAlmostEqual(float(np.median(np.diff(times))), step, 3)
+        self.assertLess(np.abs(np.diff(times) - step).max(), .01)
+        self.assertEqual({b - a for a, b in zip(starts, starts[1:])}, {4})
+
     def test_mistakes_do_not_tear_bars(self):
         self.check(np.full(159, .5), drop=(16, 60, 100), false=(30, 77, 130), extra=(21, 90))
 

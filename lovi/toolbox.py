@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .dropline import DropLine
+from .lightpass import LightPass, shots
+from .widgets import reduced_motion
 from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, stats, toolwork, viewers, voice, voiceparts
@@ -58,7 +60,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("metro", "Метроном", "Темп, доли, 10 звуков", "tool.metro"),
          ("tuner", "Тюнер", "Гитара, бас, скрипка, голос", "tool.tuner"),
          ("dictate", "Диктовка везде", "Голос в любое поле", "tool.dictate"),
-         ("notes", "Нотный редактор", "Ноты и табы", "tool.notes"),
+         ("notes", "Нотный редактор", "Писать и слушать ноты", "tool.notes"),
          ("record", "Запись экрана", "Экран, окно, область", "tool.record"),
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
@@ -76,7 +78,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
-SOON = ("editor", "notes")  # капсула «В разработке»; у notes страницы нет
+SOON = ("editor",)  # капсула «В разработке»
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -126,7 +128,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "notes", "dictate", "timer", "screentext"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "screentext"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -136,6 +138,8 @@ def suits(key, path):
         return ext in PHOTO
     if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
+    if key == "notes":
+        return ext in (".lovinotes", ".musicxml", ".mxl")
     if key == "audiolab":
         return ext in convert.AUDIO_TYPES or ext in convert.VIDEO_TYPES
     if key == "editor":
@@ -3338,9 +3342,10 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "webcam": ("phonecam.page", "PhoneCamPage"),
         "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "audiolab": ("audiolab.page", "AudioPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
+        "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
         "editor": ("soon", "CutPage")}
-ANNOUNCED = ("notes",)  # карточки-анонсы: инструмента ещё нет
+ANNOUNCED = ()  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
 
 
@@ -3384,6 +3389,7 @@ class Toolbox(QWidget):
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
         self.drop_line = DropLine(self)
+        self.light = LightPass(self)
         self.group = None  # открытая категория
         self.pin_sheet = PinSheet(self, {card.key: card.name for card in self.cards},
                                   self.pick_pin)
@@ -3502,9 +3508,19 @@ class Toolbox(QWidget):
         super().keyPressEvent(event)
 
     def enter(self, key):
+        was = self.group
+        if key == was and not self.waiting and not self.query():
+            return
+        sideways = bool(was) and self.isVisible() and not (self.page or self.waiting or self.query() or reduced_motion())
+        self.light.finish()
+        old = shots(self.shown()) if sideways else []
         self.group = key
         self.arrange()
-        self.rise()
+        if old:      # соседняя категория: плитки стоят, по ним проходит свет
+            names = [c[0] for c in CATEGORIES]
+            self.light.run(old, self.shown(), 1 if names.index(key) > names.index(was) else -1)
+        else:
+            self.rise()
         self.setFocus()
         self.update()
 
@@ -3868,6 +3884,7 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def arrange(self):
+        self.light.finish()   # раскладка меняется: недосмотренный «Свет» уступает
         items = self.shown()
         for card in (*self.cards, *self.tiles):
             card.setVisible(card in items)

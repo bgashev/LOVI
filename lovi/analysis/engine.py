@@ -71,6 +71,7 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     if net is not None:  # номера сильных долей сдвигаются на достроенное начало
         strong_at = [i + len(head) for i in strong_at]
     edges = np.append(times, duration)
+    even = None if net is None else rhythm.even(times, len(head), len(times) - len(tail))
 
     step(.46, "Слушаем строй")
     heard_mix = harmony.peaks(low)
@@ -100,6 +101,8 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
         grid_tone = harmony.tonal(grid_full) * np.clip((.3 - grid_flat) / .15, 0, 1)
     frame = np.clip((edges[:-1] * rhythm.FPS).astype(int), 0, len(env) - 1)
     pulse = clear[frame]
+    if even is not None:         # доли нашла нейросеть: ровность видна по ним самим, а не по силе ударов
+        pulse = np.where(even, np.maximum(pulse, .5), np.minimum(pulse, .05))
 
     step(.72, "Считаем такты и размер")
 
@@ -233,6 +236,13 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
             devs.append(found_dev)
     devs.sort(key=lambda d: d["start"])
 
+    if net is not None and size == 2 and chords is not None:
+        # поп и рок почти не пишут на две четверти: это половинки такта на четыре
+        joined = structure.pair_bars(bars, path)
+        if joined:
+            keys = [keys[k] for k, _ in joined]
+            bars, size = [bar for _, bar in joined], 4
+
     step(.96, "Отмечаем сомнения")
     # размер один на песню; «свободно» только там, где пульса нет долго
     alive = [bool(np.median(grid_tone[a:b]) >= .12 or np.median(pulse[a:b]) > .35) for a, b in bars]
@@ -284,7 +294,7 @@ def analyze(audio, progress=lambda *_: None, cancelled=lambda: False, forced_bpm
     shown = str(int(round(bpm)))
     if forced_bpm:  # человек сказал сам: показываем его число
         result["bpm"] = mark("bpm", 0, duration, str(int(round(forced_bpm))), "ok")
-    elif float(np.median(clear)) < .12:
+    elif float(np.median(pulse)) < .12:
         result["bpm"] = mark("bpm", 0, duration, shown, "none",
                              why="Ровного пульса нет: темп посчитать не из чего.")
     elif other:

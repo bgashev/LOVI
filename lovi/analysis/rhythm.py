@@ -152,6 +152,18 @@ def meter(accent, penalty=2.5, sizes=(4, 3)):
     return [states[i] for i in path[::-1]]
 
 
+def even(times, first, last, wide=4, slack=.12):
+    """Для каждой доли: идёт ли рядом ровный шаг. Достроенные края (до first и с last) не в счёт."""
+    gaps = np.diff(times)
+    if not len(gaps):
+        return np.zeros(len(times), bool)
+    local = np.array([np.median(gaps[max(0, i - wide):i + wide + 1]) for i in range(len(gaps))])
+    good = np.abs(gaps / local - 1) < slack
+    good = np.append(good, good[-1])
+    at = np.arange(len(times))
+    return good & (at >= first) & (at < last)
+
+
 def meter_margin(accent, size):
     """Насколько уверенно в куске акценты повторяются с шагом size, а не с другим."""
     a = accent - accent.mean()

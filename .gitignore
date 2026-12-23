@@ -8,3 +8,4 @@ release/
 lovi.ico
 ffmpeg.zip
 ffmpeg-src/
+node_modules/

@@ -5,7 +5,8 @@ import json
 import os
 import struct
 
-from . import structure
+from . import structure, tonic
+from ..theory import meaning
 from .harmony import KEYS, NAMES
 
 LISTS = ("parts", "chords", "meters")
@@ -57,17 +58,26 @@ def part_at(result, t):
     return next((p for p in result["parts"] if p["start"] <= t < p["end"]), result["parts"][-1])
 
 
-def degree(result, chord):
-    """(ступень римскими, функция T/S/D) или ("", "")."""
+def sense(result, chord):
+    """Смысл аккорда в его тональности (theory.meaning.Meaning) или None."""
     own = parse(chord["val"])
     key = parse(part_at(result, (chord["start"] + chord["end"]) / 2)["val"])
     if not own or not key:
-        return "", ""
-    step = (own[0] - key[0]) % 12
-    roman = ("I", "♭II", "II", "III", "III", "IV", "♯IV", "V", "VI", "VI", "VII", "VII")[step]
-    function = ("T", "S", "S", "T", "T", "S", "D", "D", "S", "T" if not minor(key[1]) else "S",
-                "D", "D")[step]
-    return roman.lower() if minor(own[1]) or own[1] == "dim" else roman, function
+        return None
+    items = result["chords"]
+    at = next((n for n, c in enumerate(items) if c is chord), None)
+    after = parse(items[at + 1]["val"]) if at is not None and at + 1 < len(items) else None
+    quality = own[1].partition("/")[0]
+    if quality not in meaning.SHAPES:
+        quality = "m" if minor(quality) else ""
+    return meaning.explain(own[0] % 12, quality, meaning.Key(key[0] % 12, minor(key[1])),
+                           after[0] % 12 if after else None)
+
+
+def degree(result, chord):
+    """(ступень римскими, функция T/S/D) или ("", "")."""
+    found = sense(result, chord)
+    return (found.roman, found.function) if found else ("", "")
 
 
 def degree_in(chord, key_value):
@@ -107,7 +117,8 @@ def modulations(result):
 
 
 def prepare(result):
-    """Запомнить, как было найдено: к этому можно вернуться."""
+    """Запомнить, как было найдено: к этому можно вернуться. Старым разборам заодно поправить тонику."""
+    tonic.settle(result)
     for item in markers(result):
         item.setdefault("orig", {k: copy.copy(item[k]) for k in ("start", "end", "val", "st")})
     return result
