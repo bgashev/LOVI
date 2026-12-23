@@ -213,6 +213,58 @@ def notes(score, clock=None):
     return sorted(out)
 
 
+def pedal_moves(score, clock):
+    """[(секунда, отпускают ли)] — когда нога работает педалью."""
+    spans = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
+    out = []
+    for n, (at, a, b, rate) in enumerate(clock.pieces):
+        for s in spans:
+            if a <= s.t < b:
+                begin = at + (s.t - a) / rate
+                out += [(begin + .02, False), (clock.after(n, begin, s.end - s.t), True)]
+    return sorted(out)
+
+
+class Hall:
+    """Помещение вживую: свёртка маленькими блоками, задержка 12 мс спрятана в самом отклике."""
+    BLOCK = 512
+
+    def __init__(self, space, pedal):
+        size = self.BLOCK
+        tail = piano.answer(space, pedal)[:, size:]
+        count = max(1, -(-tail.shape[1] // size))
+        padded = np.zeros((2, count * size), np.float32)
+        padded[:, :tail.shape[1]] = tail
+        self.parts = np.fft.rfft(padded.reshape(2, count, size), 2 * size, axis=2).astype(np.complex64)
+        self.past = np.zeros_like(self.parts)
+        self.at = 0
+        self.rest = np.zeros((2, size), np.float32)
+        self.came = np.zeros((2, 0), np.float32)
+        self.gone = np.zeros((2, size), np.float32)
+        self.quiet = 0
+
+    def feed(self, dry):
+        """Сухой звук → столько же отклика."""
+        size, count = self.BLOCK, self.parts.shape[1]
+        self.came = np.concatenate([self.came, dry], axis=1)
+        made = [self.gone]
+        while self.came.shape[1] >= size:
+            block, self.came = self.came[:, :size], self.came[:, size:]
+            self.quiet = 0 if np.abs(block).max() > 1e-5 else self.quiet + 1
+            if self.quiet > count + 1:                     # давно тишина: считать нечего
+                made.append(np.zeros((2, size), np.float32))
+                continue
+            self.at = (self.at - 1) % count
+            self.past[:, self.at] = np.fft.rfft(block, 2 * size, axis=1)
+            order = np.concatenate([self.past[:, self.at:], self.past[:, :self.at]], axis=1)
+            wave = np.fft.irfft((order * self.parts).sum(axis=1), 2 * size, axis=1).astype(np.float32)
+            made.append(wave[:, :size] + self.rest)
+            self.rest = wave[:, size:]
+        out = np.concatenate(made, axis=1)
+        self.gone = out[:, dry.shape[1]:]
+        return out[:, :dry.shape[1]]
+
+
 class Piano(QObject):
     moved = Signal(float)        # секунда, что звучит сейчас
     stopped = Signal()
@@ -228,6 +280,7 @@ class Piano(QObject):
         self.idle = 0
         self.lock, self.wake, self.alive = threading.Lock(), threading.Event(), True
         self.wanted = []
+        self.space, self.pedal, self.hall = "room", False, None
         self.timer = QTimer(self)
         self.timer.setInterval(8)
         self.timer.timeout.connect(self.flush)
@@ -250,7 +303,10 @@ class Piano(QObject):
                         break
                 try:
                     self.bank = self.bank or piano.available()
-                    made = piano.tone(key[0], key[1], key[2], self.bank) * .5 if self.bank else np.zeros((2, 8), np.float32)
+                    if key[0] == "pedal":
+                        made = piano.press(0, key[1])[1] * .5
+                    else:
+                        made = piano.tone(key[0], key[1], key[2], self.bank) * .5 if self.bank else np.zeros((2, 8), np.float32)
                 except Exception:
                     made = np.zeros((2, 8), np.float32)
                 with self.lock:
@@ -285,6 +341,13 @@ class Piano(QObject):
         self.timer.start()
         return True
 
+    def set_space(self, space, pedal=None):
+        """Сменить помещение на ходу: новое подхватывает со следующего звука."""
+        pedal = self.pedal if pedal is None else pedal
+        if (space, pedal) != (self.space, self.pedal) or self.hall is None:
+            self.space, self.pedal = space, pedal
+            self.hall = Hall(space, pedal)
+
     def close(self):
         self.timer.stop()
         if self.sink:
@@ -310,17 +373,19 @@ class Piano(QObject):
             one[2] = min(one[2], self.at + int(.12 * RATE))
         self.queue = [(self.at, k) for k in keys]
 
-    def play(self, line, begin, finish):
-        """line — notes(); с секунды begin до finish."""
+    def play(self, line, begin, finish, moves=()):
+        """line — notes(); с секунды begin до finish. moves — pedal_moves()."""
         if not self.open():
             return False
         self.live = []
         self.begin, self.finish = begin, finish
-        line = [n for n in line if n[0] >= begin - .001]
+        self.set_space(self.space, bool(moves))
+        line = [n for n in piano.touch(line) if n[0] >= begin - .006]
         keys = [self.key(*n[1:]) for n in line]
         self.zero = self.at + int(.12 * RATE)
         self.queue = [(self.zero + int((n[0] - begin) * RATE), k) for n, k in zip(line, keys)]
-        soon = [k for n, k in zip(line, keys) if n[0] < begin + AHEAD]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up)) for at, up in moves if at >= begin]
+        soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for n, k in zip(line, keys) if n[0] < begin + AHEAD]
         self.want(soon, True)
         self.on = True
         return True
@@ -352,7 +417,7 @@ class Piano(QObject):
                 self.queue = []
                 self.stopped.emit()
         self.idle = 0 if self.on or self.live or self.queue else self.idle + 1
-        if self.idle > 400:                        # тишина три секунды: карту отпускаем
+        if self.idle > 750:                        # эхо отзвучало, тишина: карту отпускаем
             self.close()
 
     def mix(self, size):
@@ -391,6 +456,9 @@ class Piano(QObject):
                 left.append(one)
         self.live = left
         self.at = b
+        if self.hall is None:
+            self.set_space(self.space)
+        out = out + self.hall.feed(out)
         # мягкий потолок вместо хрипа на громких аккордах
         out = np.where(np.abs(out) > .8, np.sign(out) * (.8 + .2 * np.tanh((np.abs(out) - .8) / .2)), out)
         return (out.T * 32767).astype("<i2").tobytes()

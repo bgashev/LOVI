@@ -1,6 +1,7 @@
 """Нотный редактор: мышь, клавиши, отмена, черновик, звук."""
 import os
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -36,7 +37,7 @@ class Screen(unittest.TestCase):
     def setUp(self):
         from lovi.notation import page
         self.home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        patch = mock.patch.object(page.store, "data_dir", lambda: self.home.name)
+        patch = mock.patch.object(page.store, "data_dir", lambda: Path(self.home.name))
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.home.cleanup)

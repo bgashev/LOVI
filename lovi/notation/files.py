@@ -8,7 +8,7 @@ import numpy as np
 from .. import toolwork
 from . import derive, edit, paper
 from .model import ARTS, DYNAMS, JUMPS, Q, WHOLE, Event, Mark, Pitch, Score, Span, Tuplet, key_alter
-from .sound import RATE, Clock, notes
+from .sound import RATE, Clock, notes, pedal_moves
 
 TYPES = {WHOLE: "whole", WHOLE // 2: "half", Q: "quarter", Q // 2: "eighth", Q // 4: "16th", Q // 8: "32nd", Q // 16: "64th"}
 ARTIC = {"stacc": "staccato", "ten": "tenuto", "acc": "accent", "marc": "strong-accent"}
@@ -91,12 +91,14 @@ def midi(score):
 
 
 # --- звук ---------------------------------------------------------------------------------
-def audio(score, progress=lambda *_: None, cancelled=lambda: False):
+def audio(score, progress=lambda *_: None, cancelled=lambda: False, space="room"):
     from ..analysis.score import piano
-    line, bank = notes(score), piano.available()
+    clock = Clock(score)
+    line, bank = piano.touch(notes(score, clock)), piano.available()
+    moves = pedal_moves(score, clock)
     if not line or not bank:
         raise toolwork.Failed("играть нечего" if bank else "звуки рояля не найдены")
-    out = np.zeros((2, int((max(n[0] + n[1] for n in line) + 2.5) * RATE)), np.float32)
+    out = np.zeros((2, int((max(n[0] + n[1] for n in line) + 2 + min(4.5, piano.SPACES[space][0])) * RATE)), np.float32)
     made = {}
     for n, (begin, seconds, key, loud) in enumerate(line):
         if n % 40 == 0:
@@ -109,7 +111,11 @@ def audio(score, progress=lambda *_: None, cancelled=lambda: False):
         a = int(begin * RATE)
         stop = min(out.shape[1], a + made[name].shape[1])
         out[:, a:stop] += made[name][:, :stop - a]
-    out = piano.room(out)
+    for at, up in moves:
+        a, sound = int(at * RATE), piano.press(0, up)[1]
+        stop = min(out.shape[1], a + sound.shape[1])
+        out[:, a:stop] += sound[:, :max(0, stop - a)]
+    out = piano.room(out, space, bool(moves))
     peak = float(np.abs(out).max())
     return out * (.89 / peak) if peak else out
 

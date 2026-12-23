@@ -397,6 +397,9 @@ class ScoreView(QWidget):
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "off", 152, 36, True)
+        self.space = kept.get("notes_space") if kept.get("notes_space") in piano.ROOMS else "room"
+        self.rooms = Segmented(list(piano.ROOMS.items()), self.space, 76, 36, True)
+        self.rooms.changed.connect(self.set_space)
         self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)
         self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
@@ -626,7 +629,14 @@ class ScoreView(QWidget):
         """Какой звук нужен сейчас: (что играет, руки, скорость)."""
         if self.source == "record":
             return "record", self.page.source_file(), self.rate
-        return self.source, self.made[self.level]["id"], (self.left_btn.on, self.right_btn.on), self.rate
+        return self.source, self.made[self.level]["id"], (self.left_btn.on, self.right_btn.on), self.space, self.rate
+
+    def set_space(self, space):
+        """Помещение, где стоит рояль: ноты те же, меняется только звук."""
+        self.space = space
+        self.remember(notes_space=space)
+        if self.source != "record":
+            self.swap()
 
     def sound(self):
         """Поставить нужный звук: готовый сразу, иначе сделать в фоне."""
@@ -640,7 +650,7 @@ class ScoreView(QWidget):
         self.play_btn.setEnabled(False)
         self.ready_line = ""
         self.show_time()
-        page = self.page
+        page, space = self.page, self.space
         mix, song = page.audio, page.path
         token, score = self.token, self.made[self.level]["score"]
         folder, rate, hands = self.page.temp.name, self.rate, (self.left_btn.on, self.right_btn.on)
@@ -663,10 +673,10 @@ class ScoreView(QWidget):
                         if backing.share(mix, minus) < backing.HARDLY:
                             raise toolwork.Failed("голоса в записи почти нет")
                         self.preparing.emit(token, key, "свожу")
-                        both = piano.with_voice(score, mix - minus, cancelled=gone, hands=hands)
+                        both = piano.with_voice(score, mix - minus, cancelled=gone, hands=hands, space=space)
                         voice.write_audio(both, path, "wav")
                     else:
-                        voice.write_audio(piano.render(score, cancelled=gone, hands=hands)[0], path, "wav")
+                        voice.write_audio(piano.render(score, cancelled=gone, hands=hands, space=space)[0], path, "wav")
                 if rate != 1:
                     from .page import stretch
                     slow = name + "-slow.wav"
@@ -1040,7 +1050,8 @@ class ScoreView(QWidget):
         self.close_cards()
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
-            [("Правая рука", self.repeat), ("Педаль", self.pedal)] if self.level == 5 else [("Креативность", self.flair), ("Педаль", self.pedal)]
+            [("Правая рука", self.repeat), ("Педаль", self.pedal), ("Реверберация", self.rooms)] if self.level == 5 else \
+            [("Креативность", self.flair), ("Педаль", self.pedal), ("Реверберация", self.rooms)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)

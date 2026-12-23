@@ -322,15 +322,15 @@ class NoteCard(QWidget):
 
 
 class Song(QWidget):
-    """«Пьеса»: тональность, размер, темп и такты."""
+    """«Пьеса»: тональность, размер, темп, такты и помещение."""
     asked = Signal(str)
-    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"))
+    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("space", "Звучит в"))
 
     def __init__(self, parent):
         super().__init__(parent)
         self.pick, self.less, self.more = {}, {}, {}
         for name, title in self.ROWS:
-            if name in ("key", "meter"):
+            if name in ("key", "meter", "space"):
                 self.pick[name] = IconButton("", "", lambda name=name: self.asked.emit(name), "flat", self)
                 self.pick[name].setAccessibleName(title)
             else:

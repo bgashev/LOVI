@@ -222,6 +222,33 @@ class Files(unittest.TestCase):
         self.assertEqual(data.count(b"MTrk"), 3)
 
 
+class Room(unittest.TestCase):
+    def test_live_hall_equals_the_exact_one(self):
+        """Свёртка кусками любой длины даёт тот же зал, что и целиком."""
+        import numpy as np
+        from lovi.analysis.score import piano
+        rng = np.random.default_rng(3)
+        dry = rng.standard_normal((2, 30000)).astype(np.float32) * .1
+        for space in piano.ROOMS:
+            hall = sound.Hall(space, True)
+            out, a = [], 0
+            while a < dry.shape[1]:
+                size = int(rng.integers(64, 3000))
+                out.append(dry[:, a:a + size] + hall.feed(dry[:, a:a + size]))
+                a += size
+            exact = piano.room(dry, space, True)
+            early = piano.answer(space, True)[:, :512]
+            self.assertLess(np.abs(np.concatenate(out, axis=1) - exact).max(), .02 + np.abs(early).sum() * .4, space)
+
+    def test_bigger_room_rings_longer(self):
+        import numpy as np
+        from lovi.analysis.score import piano
+        click = np.zeros((2, 60000), np.float32)
+        click[:, 0] = 1
+        late = [float(np.square(piano.room(click, space)[:, 30000:]).sum()) for space in piano.ROOMS]
+        self.assertEqual(late, sorted(late))
+
+
 class Fingers(unittest.TestCase):
     def one(self, line, **more):
         return "".join(str(f[0]) for f in hands.fingering([[n] for n in line], **more))

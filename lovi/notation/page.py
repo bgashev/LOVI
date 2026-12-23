@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea
 
 from .. import stats, store
 from ..analysis.icons import IconButton
+from ..analysis.score.piano import ROOMS
 from ..studio import TOP, FullPage, drop_menu, text
 from ..toolparts import painter
 from ..voiceparts import cool
@@ -18,7 +19,7 @@ from .model import LEFT, Q, RIGHT, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .parts import NoteCard, Signs, Song, Tool
 from .sheet import Sheet
-from .sound import Clock, Piano, notes
+from .sound import Clock, Piano, notes, pedal_moves
 
 MASK = "Ноты LOVI (*.lovinotes)"
 OPEN = "Ноты (*.lovinotes *.musicxml *.mxl *.xml)"
@@ -68,6 +69,8 @@ class NotesPage(FullPage):
         self.held, self.chord = set(), None          # клавиши MIDI-клавиатуры, нажатые вместе
         self.second = 0.0
         self.piano = Piano(self)
+        space = store.load_settings().get("notes_space")
+        self.piano.space = space if space in ROOMS else "room"
         self.piano.moved.connect(self.follow)
         self.piano.stopped.connect(self.halted)
         self.piano.failed.connect(self.say)
@@ -237,13 +240,13 @@ class NotesPage(FullPage):
 
     def write_out(self, kind, target):
         if kind in ("mp3", "wav"):                             # звук считается в стороне, писать ноты можно дальше
-            score, stop = Score.parse(self.score.dump()), threading.Event()
+            score, stop, space = Score.parse(self.score.dump()), threading.Event(), self.piano.space
             self.busy = stop
 
             def work():
                 from .. import voice
                 try:
-                    made = files.audio(score, self.stepped.emit, stop.is_set)
+                    made = files.audio(score, self.stepped.emit, stop.is_set, space)
                     voice.write_audio(made, target, kind)
                     self.exported.emit(target, "")
                 except Exception as problem:
@@ -915,7 +918,8 @@ class NotesPage(FullPage):
             return
         bar = self.score.bar_at(self.spot())
         values = {"key": key_name(*self.score.key(bar)), "meter": "%d/%d" % self.score.meter(bar),
-                  "bpm": str(self.score.bpm), "bars": str(self.score.bars)}
+                  "bpm": str(self.score.bpm), "bars": str(self.score.bars),
+                  "space": ROOMS[self.piano.space]}
         box = self.song_btn.geometry()
         self.song.show_values(values, max(box.right(), 320), box.bottom() + 10)
 
@@ -933,6 +937,8 @@ class NotesPage(FullPage):
             at = next(b for b, *_ in reversed(self.score.meters) if b <= bar)
             drop_menu(self.song.pick["meter"], [(f"{n}/{d}", lambda n=n, d=d: self.do(
                 lambda: edit.set_meter(self.score, at, n, d))) for n, d in METERS])
+        elif name == "space":
+            drop_menu(self.song.pick["space"], [(title, lambda key=key: self.set_space(key)) for key, title in ROOMS.items()])
         elif name in ("bpm+", "bpm-"):
             to = max(20, min(300, self.score.bpm + (1 if name[-1] == "+" else -1)))
             self.do(lambda: setattr(self.score, "bpm", to))
@@ -945,6 +951,13 @@ class NotesPage(FullPage):
                 self.do(lambda: edit.delete_bars(self.score, last, last))
             elif busy:
                 self.say("В последнем такте есть ноты: сначала убери их")
+
+    def set_space(self, space):
+        self.piano.set_space(space)
+        settings = store.load_settings()
+        settings["notes_space"] = space
+        store.save_settings(settings)
+        self.show_song()
 
     def other_keys(self, at, minor):
         QTimer.singleShot(0, lambda: drop_menu(self.song.pick["key"], [
@@ -989,7 +1002,7 @@ class NotesPage(FullPage):
         finish = max(n[0] + n[1] for n in line)
         if begin >= max(n[0] for n in line) + .01:
             begin = 0.0
-        if self.piano.play(line, begin, finish):
+        if self.piano.play(line, begin, finish, pedal_moves(self.score, self.clock)):
             self.play_btn.set_icon("stop")
             self.line = sorted(self.score.events, key=lambda e: e.t)
             self.paint_state()
