@@ -20,6 +20,12 @@ python make_icon.py --mac
 iconutil -c icns lovi.iconset -o lovi.icns
 
 DENO=$(python -c "import deno; print(deno.find_deno_bin())")
+# тесты сцены запускают браузерный движок, и он оставляет в своём фреймворке папку Versions/Resources:
+# PyInstaller принимает её за версию, и подпись программы не сходится
+WEB=$(python -c "import os, PySide6; print(os.path.join(os.path.dirname(PySide6.__file__), 'Qt/lib/QtWebEngineCore.framework/Versions'))")
+ls -la "$WEB" || true
+[ -d "$WEB/A" ] && rm -rf "$WEB/Resources"
+
 python -m PyInstaller --noconfirm --clean --windowed --name LOVI --icon lovi.icns \
   --osx-bundle-identifier bgashev.lovi \
   --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all gallery_dl \
