@@ -12,7 +12,7 @@ from ..analysis.score import spelling
 Q = 1680                     # тиков в четверти: делится и на 64-е, и на триоли, квинтоли, септоли
 WHOLE = 4 * Q
 RIGHT, LEFT = 0, 1           # станы
-FORMAT = 1
+FORMAT = 2                   # 2 — со струнными; без них файл пишется прежним, его откроет и старая версия
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,10 @@ ARTS = {"stacc": "Стаккато", "ten": "Тенуто", "acc": "Акцент
         "trill": "Трель", "mord": "Мордент", "prall": "Пралльтриллер", "turn": "Группетто"}
 DYNAMS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "fp")
 JUMPS = {"fine": "Fine", "dc": "D.C.", "dcfine": "D.C. al Fine", "segno": "Segno", "ds": "D.S.", "dsfine": "D.S. al Fine"}
-CLEFS = {"G": 30, "F": 18}   # ступень на нижней линейке
+CLEFS = {"G": 30, "F": 18, "C3": 24, "C4": 22}   # ступень на нижней линейке; C3 — альтовый, C4 — теноровый
+# струнные партии: ключ по умолчанию, название, сокращение
+STRINGS = {"violin1": ("G", "Скрипка I", "Скр. I"), "violin2": ("G", "Скрипка II", "Скр. II"), "viola": ("C3", "Альт", "Альт"),
+           "cello": ("F", "Виолончель", "Влч."), "bass": ("F", "Контрабас", "Кб.")}
 
 
 def spell(midi, fifths, minor=False):
@@ -133,7 +136,27 @@ class Score:
     repeats: list = field(default_factory=list)                      # (такт, "start" | "end" | ключ JUMPS)
     voltas: list = field(default_factory=list)                       # (первый такт, последний, номер)
     clefs: list = field(default_factory=list)                        # (такт, стан, "G" | "F") — смены ключа
+    parts: list = field(default_factory=list)                        # струнные над роялем: (партия, сколько человек); станы 2, 3, …
     top: int = 1                                                     # следующий свободный id
+
+    # --- станы: 0 и 1 — рояль, дальше струнные ---
+    @property
+    def staves(self):
+        """Станы сверху вниз."""
+        return [*range(2, 2 + len(self.parts)), RIGHT, LEFT]
+
+    def part(self, staff):
+        """Струнная партия на этом стане или None."""
+        return self.parts[staff - 2] if 2 <= staff < 2 + len(self.parts) else None
+
+    def drop(self, staff):
+        """На сколько ступеней звучит ниже написанного: контрабас — на октаву."""
+        part = self.part(staff)
+        return 7 if part and part[0] == "bass" else 0
+
+    def first_clef(self, staff):
+        part = self.part(staff)
+        return STRINGS[part[0]][0] if part else "F" if staff == LEFT else "G"
 
     # --- сетка тактов ---
     def meter(self, bar):
@@ -167,11 +190,11 @@ class Score:
         return self.key(self.bar_at(t))
 
     def clef(self, bar, staff):
-        return next((c for b, s, c in reversed(sorted(self.clefs)) if s == staff and b <= bar), "F" if staff else "G")
+        return next((c for b, s, c in reversed(sorted(self.clefs)) if s == staff and b <= bar), self.first_clef(staff))
 
     def base(self, staff, t):
         """Какая ступень звучит на нижней линейке стана в момент t: зависит от ключа и октавного пунктира."""
-        base = CLEFS[self.clef(self.bar_at(t), staff)]
+        base = CLEFS[self.clef(self.bar_at(t), staff)] - self.drop(staff)
         for s in self.spans:
             if s.staff == staff and s.kind in ("up8", "down8") and s.t <= t < s.end:
                 return base + (7 if s.kind == "up8" else -7)
@@ -195,7 +218,7 @@ class Score:
         return self.top - 1
 
     # --- снимки и файл ---
-    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs")
+    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs", "parts")
 
     def snapshot(self):
         return (self.title, self.author, self.bpm, self.bars, self.top, *(tuple(getattr(self, n)) for n in self.LISTS))
@@ -206,14 +229,14 @@ class Score:
             setattr(self, name, list(value))
 
     def dump(self):
-        body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "repeats", "voltas", "clefs")}
+        body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "repeats", "voltas", "clefs", "parts")}
         high = lambda some: [[p.midi, p.step, p.alter, *([p.finger] if p.finger else [])] for p in some]
         body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), high(e.pitches),
                            *([list(e.arts), high(e.grace)] if e.arts or e.grace else [])] for e in self.events]
         body["spans"] = [list(asdict(x).values()) for x in self.spans]
         body["tuplets"] = [list(asdict(x).values()) for x in self.tuplets]
         body["marks"] = [list(asdict(m).values()) for m in self.marks]
-        return json.dumps({"lovi": "notes", "format": FORMAT, **body}, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps({"lovi": "notes", "format": 2 if self.parts else 1, **body}, ensure_ascii=False, separators=(",", ":"))
 
     @classmethod
     def parse(cls, source):
@@ -232,7 +255,7 @@ class Score:
         out.marks = [Mark(*m) for m in body.get("marks", [])]
         out.slurs = [tuple(s) for s in body.get("slurs", [])]
         out.spans = [Span(*x) for x in body.get("spans", [])]
-        for name in ("repeats", "voltas", "clefs"):
+        for name in ("repeats", "voltas", "clefs", "parts"):
             setattr(out, name, [tuple(x) for x in body.get(name, [])])
         out.top = max([int(body.get("top", 1)), *(e.id + 1 for e in out.events)])
         return out
@@ -266,6 +289,27 @@ def from_arranged(made, title="", author=""):
                                 RIGHT if line % 2 else LEFT, line // 2, names, note.velocity,
                                 ("ferm",) * note.fermata + ("arp",) * (note.roll and len(names) > 1)))
     out.spans = [Span(a, b, "pedal", LEFT) for a, b in sorted(set(pedals)) if b > a]
+    for n, part in enumerate(made.strings):
+        staff = 2 + n
+        out.parts.append((part.key, part.count))
+        was, going = STRINGS[part.key][0], None
+        for bar, (clef, line) in enumerate(zip(part.clefs, part.measures)):
+            if clef != was:
+                out.clefs.append((bar, staff, clef))
+                was = clef
+            if bar in part.words:
+                out.marks.append(Mark(starts[bar], "words", part.words[bar], staff))
+            for note in line:
+                if not note.pitches:
+                    going = None
+                    continue
+                pitch = Pitch(*note.pitches[0])
+                if note.tie_from and going is not None and out.events[going].pitches[0].midi == pitch.midi:
+                    out.events[going] = replace(out.events[going], d=out.events[going].d + note.length * unit)
+                    continue
+                going = len(out.events)
+                out.events.append(Event(out.fresh(), starts[bar] + note.start * unit, note.length * unit, staff, 0, (pitch,),
+                                        note.velocity, ("ferm",) * note.fermata))
     if made.swing:
         out.marks.append(Mark(0, "words", "Swing"))
     return out

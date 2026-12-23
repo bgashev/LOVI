@@ -45,7 +45,7 @@ class Page:
     notes: dict = None       # имя ноты → QRectF головки
 
 
-def _flatten(source, rests=False):
+def _flatten(source, rests=False, staves=None):
     root = ET.fromstring(source)
     defs = {g.get("id"): g for d in root.findall(NS + "defs") for g in d}
     inner = root.find(NS + "svg")
@@ -102,10 +102,13 @@ def _flatten(source, rests=False):
             for staff in child.findall(NS + "g"):
                 if not staff.get("class", "").startswith("staff"):
                     continue
+                before = len(ys)
                 for line in staff.findall(NS + "path"):
                     values = line.get("d", "").replace("M", " ").replace("L", " ").split()
                     xs += [float(v) for v in values[0::2]]
                     ys += [float(v) for v in values[1::2]]
+                if staves is not None and not measures and len(ys) > before:
+                    staves.append((min(ys[before:]), max(ys[before:])))
             if xs:
                 measures.append((min(xs), min(ys), max(xs), max(ys)))
 
@@ -181,6 +184,8 @@ def _flatten(source, rests=False):
              for x, y, anchor, size, line, kind in texts]
     rects = [QRectF((a + dx) * scale, (b + dy) * scale, (c - a) * scale, (d - b) * scale)
              for a, b, c, d in measures]
+    if staves is not None:              # верх и низ каждого стана строки
+        staves[:] = [((a + dy) * scale, (b + dy) * scale) for a, b in staves]
     heads = {key: QRectF((x + dx) * scale, (y + dy) * scale, w * scale, h * scale)
              for key, (x, y, w, h) in heads.items()}
     return ET.tostring(out), width, height, texts, rects, heads

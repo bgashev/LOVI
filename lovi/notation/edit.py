@@ -30,6 +30,17 @@ def grow(score, t):
         score.bars += 1
 
 
+def set_parts(score, parts):
+    """Состав струнных: [(партия, число)] сверху вниз. Ноты оставшихся партий едут за своим станом, лишних — уходят."""
+    old = {key: 2 + n for n, (key, _) in enumerate(score.parts)}
+    way = {RIGHT: RIGHT, LEFT: LEFT, **{old[key]: 2 + n for n, (key, _) in enumerate(parts) if key in old}}
+    for name in ("events", "tuplets", "marks", "spans"):
+        setattr(score, name, [moved(x, staff=way[x.staff]) for x in getattr(score, name) if x.staff in way])
+    score.clefs = sorted((b, way[s], c) for b, s, c in score.clefs if s in way)
+    score.parts = [tuple(p) for p in parts]
+    tidy(score)
+
+
 def clear(score, staff, voice, a, b, keep=None):
     """Освободить [a, b): начавшееся раньше укорачивается, начавшееся внутри убирается."""
     out = []
@@ -288,7 +299,7 @@ def delete_bars(score, first, last):
         score.bars = 1
         return
     key, meter = score.key(min(last + 1, score.bars - 1)), score.meter(min(last + 1, score.bars - 1))
-    for staff in (RIGHT, LEFT):
+    for staff in score.staves:
         for voice in (0, 1):
             clear(score, staff, voice, a, b)
     score.tuplets = [x for x in score.tuplets if not a <= x.t < b]
@@ -352,6 +363,9 @@ def paste(score, piece, t, staff=None):
     """Вставить кусок с места t. staff — куда, если кусок с одного стана. Возвращает новые id."""
     staves = {e.staff for e in piece["events"]}
     move = staff - next(iter(staves)) if staff is not None and len(staves) == 1 else 0
+    here = score.staves                    # струнную партию могли убрать, пока кусок лежал в буфере
+    piece = {**piece, "events": [e for e in piece["events"] if e.staff + move in here],
+             "tuplets": [x for x in piece["tuplets"] if x.staff + move in here]}
     grow(score, t + piece["length"])
     for lane in {(e.staff, e.voice) for e in piece["events"]}:
         clear(score, lane[0] + move, lane[1], t, t + piece["length"])
@@ -361,7 +375,7 @@ def paste(score, piece, t, staff=None):
         new = moved(e, id=score.fresh(), t=e.t + t, staff=e.staff + move)
         names[e.id] = new.id
         score.events.append(new)
-    score.slurs += [(names[a], names[b]) for a, b in piece["slurs"]]
+    score.slurs += [(names[a], names[b]) for a, b in piece["slurs"] if a in names and b in names]
     mend(score)
     tidy(score)
     return list(names.values())
@@ -479,9 +493,9 @@ def set_clef(score, bar, staff, shape):
     if score.clef(bar, staff) != shape:
         score.clefs = sorted([*score.clefs, (bar, staff, shape)])
     # смены, которые теперь ничего не меняют, лишние
-    kept, now = [], {RIGHT: "G", LEFT: "F"}
+    kept, now = [], {s: score.first_clef(s) for s in score.staves}
     for b, s, c in sorted(score.clefs):
-        if now[s] != c:
+        if now.get(s, c) != c:
             kept.append((b, s, c))
             now[s] = c
     score.clefs = kept

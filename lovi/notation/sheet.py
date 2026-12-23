@@ -120,8 +120,7 @@ class Sheet(QWidget):
         box = row.bars[0][1]
         if not row.bars[0][1].left() <= x - placed.x <= row.bars[-1][1].right():
             return None
-        middle = (row.staff(0) + row.staff(1) - 4 * row.space) / 2
-        staff = RIGHT if y < middle else LEFT
+        staff = row.near_staff(y)
         reach = 6.5 * row.space
         if y < box.top() - reach or y > box.bottom() + reach:
             return None

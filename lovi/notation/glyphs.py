@@ -1,4 +1,5 @@
 """Нотные знаки контурами (шрифт Leipzig, OFL): для кнопок и ноты под мышкой. 250 единиц — промежуток между линейками."""
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainterPath, QTransform
 
 SHAPES = {
@@ -109,3 +110,26 @@ def note(level):
         path.setFillRule(path.fillRule().WindingFill)
         ready[key] = path
     return ready[key]
+
+
+def alto():
+    """Ключ «до» в единицах знака: две черты и две дуги, середина в нуле."""
+    if "alto" not in ready:
+        path = QPainterPath()
+        path.addRect(0, -500, 110, 1000)
+        path.addRect(160, -500, 34, 1000)
+        for way in (-1, 1):
+            arc = QPainterPath()
+            arc.moveTo(194, 0)
+            arc.cubicTo(270, way * 60, 300, way * 130, 310, way * 210)
+            arc.cubicTo(350, way * 110, 640, way * 90, 640, way * 300)
+            arc.cubicTo(640, way * 470, 480, way * 510, 380, way * 500)
+            arc.cubicTo(260, way * 490, 230, way * 400, 290, way * 365)
+            arc.cubicTo(350, way * 340, 390, way * 400, 360, way * 460)
+            arc.cubicTo(470, way * 480, 500, way * 420, 500, way * 300)
+            arc.cubicTo(500, way * 170, 400, way * 150, 310, way * 270)
+            arc.cubicTo(290, way * 150, 250, way * 80, 194, way * 30)
+            path.addPath(arc)
+        path.setFillRule(Qt.WindingFill)
+        ready["alto"] = path
+    return ready["alto"]

@@ -183,6 +183,23 @@ def track(key, count, notes, length, stop=lambda: False):
     return out
 
 
+def one(key, count, midi, seconds, loud, pluck=False, legato=False):
+    """Отдельная нота группы на своём месте (2, N): для редактора, где ноты звучат по одной."""
+    bank, angle = BANKS[key], SEATS[key][0]
+    solo = key.startswith("violin") and count <= 2
+    layers = [(0, 0, 0.0, 0.0)] if count == 1 else [(0, -2, 0.0, -.8), (1, 3, .009, .8)] if solo else desks(count)
+    out = np.zeros((2, 1), np.float32)
+    for number, (spare, cents, late, place) in enumerate(layers):
+        piece = snap(bank, midi, loud, spare, cents) if pluck else \
+            bow("solo" if solo else bank, midi, seconds, loud, legato, spare, cents, None)
+        piece = seat(np.pad(piece, ((0, 0), (int(late * RATE), 0))), float(np.clip(angle + place * WIDE[key], -1, 1)))
+        wide = np.zeros((2, max(out.shape[1], piece.shape[1])), np.float32)
+        wide[:, :out.shape[1]] += out
+        wide[:, :piece.shape[1]] += piece
+        out = wide
+    return out * (LEVEL[key] * .62 / len(layers) ** .55)
+
+
 def render(parts, played, length, space=piano.DEFAULT, stop=lambda: False, progress=lambda *_: None):
     """Весь ансамбль в помещении: (2, length). Дальние пульты слышно больше через зал."""
     near, far = np.zeros((2, length), np.float32), np.zeros((2, length), np.float32)

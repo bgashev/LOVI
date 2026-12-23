@@ -65,6 +65,17 @@ class Tool(QAbstractButton):
             p.translate(c.x() - own.center().x() * size, c.y() - own.center().y() * size)
             p.scale(size, size)
             p.fillPath(path, ink)
+        elif kind in ("cclef3", "cclef4"):
+            path = glyphs.alto()
+            size = 17 / path.boundingRect().height()
+            line = c.y() + (0 if kind == "cclef3" else -4.25)     # середина знака стоит на линейке «до»
+            p.setPen(QPen(ink, 1))
+            for n in range(-2, 3):
+                p.drawLine(QPointF(c.x() - 12, c.y() + n * 4.25), QPointF(c.x() + 12, c.y() + n * 4.25))
+            p.setPen(Qt.NoPen)
+            p.translate(c.x() - path.boundingRect().center().x() * size, line)
+            p.scale(size, size)
+            p.fillPath(path, ink)
         elif kind in ("gclef", "fclef"):
             path = glyphs.shape(kind)
             own = path.boundingRect()
@@ -242,7 +253,8 @@ class Signs(QWidget):
         ("Рука", [(f"say:{n}", f"Палец {n}", f"Alt+{n}") for n in range(1, 6)] +
          [("say:авто", "Подобрать пальцы: выбранному или всему", ""), ("say:нет", "Убрать пальцы", ""),
           ("pedal", "Педаль", "P"), ("say:8va", "Октавой выше", ""), ("say:8vb", "Октавой ниже", ""),
-          ("gclef", "Скрипичный ключ с этого такта", ""), ("fclef", "Басовый ключ с этого такта", "")]),
+          ("gclef", "Скрипичный ключ с этого такта", ""), ("fclef", "Басовый ключ с этого такта", ""),
+          ("cclef3", "Альтовый ключ с этого такта", ""), ("cclef4", "Теноровый ключ с этого такта", "")]),
         ("Форма", [("repeat1", "Реприза: начало", ""), ("repeat2", "Реприза: конец", ""), ("volta1", "Первая вольта", ""),
                    ("volta2", "Вторая вольта", ""), ("segno", "Сеньо", ""), ("say:D.S.", "От сеньо", ""),
                    ("say:D.C.", "С начала", ""), ("say:Fine", "Fine: здесь конец", ""),
@@ -324,13 +336,13 @@ class NoteCard(QWidget):
 class Song(QWidget):
     """«Пьеса»: тональность, размер, темп, такты и помещение."""
     asked = Signal(str)
-    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("space", "Звучит в"))
+    ROWS = (("key", "Тональность"), ("meter", "Размер"), ("bpm", "Темп"), ("bars", "Такты"), ("strings", "Струнные"), ("space", "Звучит в"))
 
     def __init__(self, parent):
         super().__init__(parent)
         self.pick, self.less, self.more = {}, {}, {}
         for name, title in self.ROWS:
-            if name in ("key", "meter", "space"):
+            if name in ("key", "meter", "strings", "space"):
                 self.pick[name] = IconButton("", "", lambda name=name: self.asked.emit(name), "flat", self)
                 self.pick[name].setAccessibleName(title)
             else:

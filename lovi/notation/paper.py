@@ -40,11 +40,16 @@ class Row:
     points: list = field(default_factory=list)       # [(тик, x)] — середины головок по времени
     renderer: object = None
     bases: dict = field(default_factory=dict)        # {(такт, стан): [(тик, ступень нижней линейки)]}
+    order: tuple = (0, 1)                            # станы сверху вниз
+    edges: list = field(default_factory=list)        # [(верх, низ)] каждого стана в том же порядке
 
     def staff(self, which):
         """y нижней линейки стана."""
-        box = self.bars[0][1]
-        return box.top() + 4 * self.space if which == 0 else box.bottom()
+        return self.edges[self.order.index(which)][1]
+
+    def near_staff(self, y):
+        """Стан, к которому ближе высота y."""
+        return min(self.order, key=lambda s: abs(y - sum(self.edges[self.order.index(s)]) / 2))
 
     def base(self, staff, t):
         """Ступень на нижней линейке в момент t: ключи и пунктиры её меняют."""
@@ -78,6 +83,11 @@ class Row:
             if x <= x2:
                 return a + (b - a) * max(0.0, min(1.0, (x - x1) / max(1e-6, x2 - x1)))
         return points[-1][0]
+
+
+def fine(score):
+    """Насколько мельче гравируется партитура со струнными."""
+    return 1 if not score.parts else .8 if len(score.parts) < 3 else .66
 
 
 def weight(score, bar, moments):
@@ -149,7 +159,8 @@ class Stock:
         return (first, last, last == score.bars, score.bpm if first == 0 else 0,
                 tuple(score.key(b) for b in range(max(0, first - 1), last)),
                 tuple(score.meter(b) for b in range(max(0, first - 1), last)),
-                tuple(score.clef(b, s) for s in (0, 1) for b in range(max(0, first - 1), last)) if score.clefs else (),
+                tuple(score.clef(b, s) for s in score.staves for b in range(max(0, first - 1), last)) if score.clefs else (),
+                tuple(key for key, _ in score.parts),
                 frozenset(x for b in range(first, last) for x in self.bars[b]))
 
 
@@ -167,11 +178,12 @@ class Press:
         key = (stock.stamp(first, last), round(share, 2))
         if key not in self.ready:
             writer = Writer(score, first, last)
-            row = self.engrave(writer.write(), share, first, last)
+            row = self.engrave(writer.write(), share, first, last, SCALE * fine(score))
+            row.order = tuple(score.staves)
             row.open, row.enter = writer.open, writer.enter
             row.points = self.points(score, row)
             starts = score.starts()
-            for staff in (0, 1):
+            for staff in score.staves:
                 edges = {starts[b] for b in range(first, last)} | {
                     max(starts[first], min(starts[last], x)) for s in score.spans
                     if s.kind in ("up8", "down8") and s.staff == staff for x in (s.t, s.end)}
@@ -183,26 +195,26 @@ class Press:
         self.ready.move_to_end(key)
         return self.ready[key]
 
-    def engrave(self, source, share, first, last):
+    def engrave(self, source, share, first, last, size=SCALE):
         with engrave.LOCK:
             if self.kit is None:
                 self.kit = engrave._toolkit()
-            scale = SCALE / 100
+            scale = size / 100
             self.kit.setOptions({
-                "pageWidth": int(INNER * share / scale), "pageHeight": 20000, "scale": SCALE, "pageMarginLeft": 0,
+                "pageWidth": int(INNER * share / scale), "pageHeight": 20000, "scale": int(round(size)), "pageMarginLeft": 0,
                 "pageMarginRight": 0, "pageMarginTop": 0, "pageMarginBottom": 0, "footer": "none", "header": "none",
                 "breaks": "line", "svgViewBox": True, "adjustPageHeight": True,
                 "minLastJustification": 0, "spacingStaff": 11, "spacingSystem": 0, "mnumInterval": 0, "xmlIdSeed": 1})
             if not self.kit.loadData(source):
                 raise RuntimeError("строка нот не разложилась")
             svg = self.kit.renderToSVG(1)
-        body, width, height, texts, rects, heads = engrave._flatten(svg, rests=True)
+        body, width, height, texts, rects, heads = engrave._flatten(svg, rests=True, staves=(staves := []))
         k = INNER * share / width
         inner = float(re.search(r'class="definition-scale"[^>]*viewBox="0 0 ([\d.]+)', svg)[1])
         grow = lambda r: QRectF(r.x() * k, r.y() * k, r.width() * k, r.height() * k)
         return Row(first, last, body, width * k, height * k, [(x * k, y * k, a, size * k, line, kind)
                    for x, y, a, size, line, kind in texts], {n: grow(r) for n, r in heads.items()},
-                   [(first + i, grow(r)) for i, r in enumerate(rects)], 180 * width / inner * k, [], [])
+                   [(first + i, grow(r)) for i, r in enumerate(rects)], 180 * width / inner * k, [], [], edges=[(a * k, b * k) for a, b in staves])
 
     def points(self, score, row):
         starts = score.starts()
@@ -272,7 +284,7 @@ class Layout:
         self.rows, self.pages = [], 1
         y = TOP + HEAD
         stock = Stock(score)
-        for first, last, share in lines(score, INNER / 16.6, stock.moments):
+        for first, last, share in lines(score, INNER / 16.6 / fine(score) - 8 * bool(score.parts), stock.moments):
             row = press.row(score, first, last, share, stock)
             if y + row.height > HEIGHT - BOTTOM and self.rows and self.rows[-1].page == self.pages - 1:
                 self.pages += 1
@@ -325,8 +337,8 @@ def paint_row(p, row, ink):
                 continue
             edge = row.bars[-1][1].right() if side > 0 else row.bars[0][1].left() + 6.5 * row.space
             left = box.center().x() if box else row.bars[0][1].left() + 6.5 * row.space
-            up = 1 if staff == 0 else -1
-            y = (box.center().y() if box else row.staff(staff) - row.space * (5 if staff == 0 else -1)) - up * row.space * (1.0 if kind == "tie" else 1.5)
+            up = -1 if staff == 1 else 1
+            y = (box.center().y() if box else row.staff(staff) - row.space * (-1 if staff == 1 else 5)) - up * row.space * (1.0 if kind == "tie" else 1.5)
             if side < 0:
                 edge = min(edge, left - 1.6 * row.space)
             path = QPainterPath(QPointF(left + side * row.space * .5 * (kind == "tie"), y))
@@ -344,7 +356,9 @@ def paint_title(p, score, ink):
 
 
 def brace(p, row, ink):
-    """Фигурная скобка слева от станов."""
+    """Фигурная скобка слева от станов. В партитуре со струнными скобки и подписи уже есть на строке."""
+    if len(row.order) > 2:
+        return
     top, low = row.bars[0][1].top(), row.bars[0][1].bottom()
     middle, half, x = (top + low) / 2, (low - top) / 2, row.bars[0][1].left() - 6
     path = QPainterPath(QPointF(x, top))

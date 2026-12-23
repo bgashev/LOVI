@@ -230,7 +230,7 @@ class Bar:
 
 def bars(score, first, last):
     """[Bar] для тактов first…last-1."""
-    lines = {(s, v): score.line(s, v) for s in (0, 1) for v in (0, 1)}
+    lines = {(s, v): score.line(s, v) for s in score.staves for v in (0, 1)}
     out = []
     for index in range(first, last):
         out.append(Bar(index, {lane: bar(score, index, *lane, line) for lane, line in lines.items()}))

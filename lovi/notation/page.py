@@ -19,7 +19,7 @@ from .model import LEFT, Q, RIGHT, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .parts import NoteCard, Signs, Song, Tool
 from .sheet import Sheet
-from .sound import Clock, Piano, notes, pedal_moves
+from .sound import Clock, Piano, bowed, notes, pedal_moves
 
 MASK = "Ноты LOVI (*.lovinotes)"
 OPEN = "Ноты (*.lovinotes *.musicxml *.mxl *.xml)"
@@ -382,6 +382,8 @@ class NotesPage(FullPage):
             self.say(f"Лист не разложился: {problem}")
             return
         self.caret = max(0, min(self.caret, self.score.end))
+        if self.staff not in self.score.staves:
+            self.staff = RIGHT
         self.sheet.goal = self.sheet.ghost = None
         self.sheet.set_layout(self.layout_)
         self.paint_state()
@@ -560,7 +562,7 @@ class NotesPage(FullPage):
         self.do(lambda: self.place(staff, t, pitch, True))
         self.alter = None
         if not self.rest:
-            self.piano.ping([pitch.midi])
+            self.piano.ping([pitch.midi], part=self.score.part(self.staff))
         self.paint_state()
 
     def choose_head(self, touch):
@@ -585,7 +587,7 @@ class NotesPage(FullPage):
         if not self.pen and len(self.picked) == 1:
             self.read_length(event)
         self.base = (self.score.snapshot(), dict(self.picked), midi)
-        self.piano.ping([midi])
+        self.piano.ping([midi], part=self.score.part(event.staff))
         self.paint_state()
 
     def read_length(self, event):
@@ -633,7 +635,7 @@ class NotesPage(FullPage):
                 fresh[i] = made if some is not None else None
             self.picked = fresh
         if heard is not None and heard != getattr(self, "last_heard", None):
-            self.piano.ping([heard])
+            self.piano.ping([heard], part=self.score.part(self.staff))
         self.last_heard = heard
         self.relay()
 
@@ -688,7 +690,7 @@ class NotesPage(FullPage):
             fresh[id] = None if some is None else {p.midi for p in new}
             heard += [p.midi for p in new]
         self.picked = fresh
-        self.piano.ping(heard[:6])
+        self.piano.ping(heard[:6], part=self.score.part(self.staff))
 
     def drop(self):
         if self.chosen:
@@ -786,8 +788,9 @@ class NotesPage(FullPage):
             self.do(lambda: edit.span(score, a, b, "pedal", LEFT))
         elif kind in ("say:8va", "say:8vb"):
             self.do(lambda: edit.span(score, a, b, "up8" if kind.endswith("va") else "down8", self.staff))
-        elif kind in ("gclef", "fclef"):
-            self.do(lambda: edit.set_clef(score, first, self.staff, kind[0].upper()))
+        elif kind in ("gclef", "fclef", "cclef3", "cclef4"):
+            shape = {"gclef": "G", "fclef": "F", "cclef3": "C3", "cclef4": "C4"}[kind]
+            self.do(lambda: edit.set_clef(score, first, self.staff, shape))
         elif kind in ("repeat1", "repeat2"):
             self.do(lambda: edit.sign(score, first if kind == "repeat1" else last, "start" if kind == "repeat1" else "end"))
         elif kind in ("volta1", "volta2"):
@@ -879,6 +882,10 @@ class NotesPage(FullPage):
             self.do(lambda: self.each(lambda e, p: edit.respell(p)))
         elif name == "hand":
             other = LEFT if event.staff == RIGHT else RIGHT
+            if event.staff > 1:                            # струнная нота уходит соседу: сверху вниз и снова наверх
+                other = 2 + (event.staff - 1) % len(self.score.parts)
+                if other == event.staff:
+                    return self.say("Другой струнной партии здесь нет")
 
             def go():
                 new = edit.across(self.score, event, pitch.midi, other)
@@ -919,7 +926,7 @@ class NotesPage(FullPage):
         bar = self.score.bar_at(self.spot())
         values = {"key": key_name(*self.score.key(bar)), "meter": "%d/%d" % self.score.meter(bar),
                   "bpm": str(self.score.bpm), "bars": str(self.score.bars),
-                  "space": ROOMS[self.piano.space]}
+                  "strings": self.band_name(), "space": ROOMS[self.piano.space]}
         box = self.song_btn.geometry()
         self.song.show_values(values, max(box.right(), 320), box.bottom() + 10)
 
@@ -937,6 +944,10 @@ class NotesPage(FullPage):
             at = next(b for b, *_ in reversed(self.score.meters) if b <= bar)
             drop_menu(self.song.pick["meter"], [(f"{n}/{d}", lambda n=n, d=d: self.do(
                 lambda: edit.set_meter(self.score, at, n, d))) for n, d in METERS])
+        elif name == "strings":
+            from ..analysis.score import strings
+            drop_menu(self.song.pick["strings"], [(title, lambda key=key: self.set_band(key))
+                                                  for key, (title, _) in strings.READY.items()])
         elif name == "space":
             drop_menu(self.song.pick["space"], [(title, lambda key=key: self.set_space(key)) for key, title in ROOMS.items()])
         elif name in ("bpm+", "bpm-"):
@@ -951,6 +962,21 @@ class NotesPage(FullPage):
                 self.do(lambda: edit.delete_bars(self.score, last, last))
             elif busy:
                 self.say("В последнем такте есть ноты: сначала убери их")
+
+    def band_name(self):
+        from ..analysis.score import strings
+        key = strings.ready_of(strings.band_of(dict(self.score.parts)))
+        return strings.READY[key][0] if key else "Свой состав"
+
+    def set_band(self, key):
+        """Состав струнных: появляются пустые станы, свои ноты остаются на месте."""
+        from ..analysis.score import strings
+        parts = [(k, n) for k, n in strings.band_of(key).items() if n]
+        lost = {k for k, _ in self.score.parts} - {k for k, _ in parts}
+        gone = any(self.score.part(e.staff) and self.score.part(e.staff)[0] in lost for e in self.score.events)
+        self.do(lambda: edit.set_parts(self.score, parts))
+        if gone:
+            self.say("Партии с нотами убраны. Вернуть: Ctrl+Z")
 
     def set_space(self, space):
         self.piano.set_space(space)
@@ -996,13 +1022,15 @@ class NotesPage(FullPage):
             return self.piano.stop()
         self.clock = Clock(self.score)
         line = notes(self.score, self.clock)
-        if not line:
+        band = [(self.score.part(s), rows) for s, rows in bowed(self.score, self.clock).items()]
+        every = [*line, *(n for _, rows in band for n in rows)]
+        if not every:
             return self.say("Пока нечего играть: поставь первую ноту")
         begin = self.clock.second(min(self.caret, self.score.end - 1)) if self.pen or self.picked or not self.second else self.second
-        finish = max(n[0] + n[1] for n in line)
-        if begin >= max(n[0] for n in line) + .01:
+        finish = max(n[0] + n[1] for n in every)
+        if begin >= max(n[0] for n in every) + .01:
             begin = 0.0
-        if self.piano.play(line, begin, finish, pedal_moves(self.score, self.clock)):
+        if self.piano.play(line, begin, finish, pedal_moves(self.score, self.clock), band):
             self.play_btn.set_icon("stop")
             self.line = sorted(self.score.events, key=lambda e: e.t)
             self.paint_state()
@@ -1031,7 +1059,7 @@ class NotesPage(FullPage):
     def key_down(self, midi, force):
         if not self.isVisible():
             return
-        self.piano.ping([midi], max(.2, force))
+        self.piano.ping([midi], max(.2, force), self.score.part(self.staff) if self.pen else None)
         if not self.pen:
             return
         first = not self.held
@@ -1155,7 +1183,7 @@ class NotesPage(FullPage):
             self.pen = True
             self.keys.open()
         line = [e for e in self.score.line(*self.lane()) if e.t < self.caret or e.id in self.picked]
-        near = line[-1].pitches[-1].place if line else 35 if self.staff == RIGHT else 21
+        near = line[-1].pitches[-1].place if line else self.score.base(self.staff, self.caret if self.caret < self.score.end else 0) + 5 if self.staff > 1 else 35 if self.staff == RIGHT else 21
         place = min((o * 7 + step for o in range(0, 10)), key=lambda x: (abs(x - near), -x))
         there = self.score.get(next(iter(self.picked))) if join and len(self.picked) == 1 else None
         if there:
@@ -1165,7 +1193,7 @@ class NotesPage(FullPage):
         rest, self.rest = self.rest, False
         self.do(lambda: self.place(self.staff, t, pitch, bool(there)))
         self.rest, self.alter = rest, None
-        self.piano.ping([pitch.midi])
+        self.piano.ping([pitch.midi], part=self.score.part(self.staff))
         self.show_caret()
 
     def step(self, way, wide, bars):
@@ -1197,7 +1225,7 @@ class NotesPage(FullPage):
                 self.picked = {e.id: {e.pitches[-1].midi}}
                 self.caret = e.t
                 self.read_length(e)
-                self.piano.ping([p.midi for p in e.pitches])
+                self.piano.ping([p.midi for p in e.pitches], part=self.score.part(e.staff))
         self.second = 0.0                     # играть отсюда: место помнит курсор
         self.show_caret()
 

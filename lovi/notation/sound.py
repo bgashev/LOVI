@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
-from ..analysis.score import piano
+from ..analysis.score import bows, piano
 from .model import Q, at_place
 
 RATE = piano.RATE
@@ -198,7 +198,7 @@ def notes(score, clock=None):
     marks = [t for t, _ in levels]
     sudden = {m.t: m.text for m in score.marks if m.kind == "dynam" and m.text in ("sfz", "fp")}
     pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
-    events = sorted(score.events, key=lambda e: e.t)
+    events = sorted((e for e in score.events if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
@@ -216,6 +216,34 @@ def notes(score, clock=None):
                 made = [(x, max(d, until - x) if x + d > begin + seconds * .4 else d, m, v) for x, d, m, v in made]
             out += made
     return sorted(out)
+
+
+def bowed(score, clock=None):
+    """Струнные: {стан: [(секунда, длительность, midi, сила, щипком)]} по времени, с повторами."""
+    if not score.parts:
+        return {}
+    clock = clock or Clock(score)
+    levels = loudness(score)
+    marks = [t for t, _ in levels]
+    out = {}
+    for staff in range(2, 2 + len(score.parts)):
+        line = sorted((e for e in score.events if e.staff == staff), key=lambda e: e.t)
+        times = [e.t for e in line]
+        said = sorted((m.t, m.text.lower().startswith("pizz")) for m in score.marks
+                      if m.kind == "words" and m.staff == staff and m.text.lower().startswith(("pizz", "arco")))
+        rows = []
+        for n, (at, a, b, rate) in enumerate(clock.pieces):
+            for e in line[bisect_left(times, a):bisect_left(times, b)]:
+                begin = at + (e.t - a) / rate
+                seconds = clock.after(n, begin, e.d) - begin
+                loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - .04
+                loud += .13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)
+                pluck = next((on for t, on in reversed(said) if t <= e.t), False)
+                share = .5 if "stacc" in e.arts else 1.0
+                for p in e.pitches:
+                    rows.append((begin, max(.08, seconds * share), p.midi, max(.15, min(.95, loud)), pluck))
+        out[staff] = sorted(rows)
+    return out
 
 
 def pedal_moves(score, clock):
@@ -310,6 +338,8 @@ class Piano(QObject):
                     self.bank = self.bank or piano.available()
                     if key[0] == "pedal":
                         made = piano.press(0, key[1])[1] * .5
+                    elif key[0] == "bow":
+                        made = bows.one(*key[1:]) * .5
                     else:
                         made = piano.tone(key[0], key[1], key[2], self.bank) * .5 if self.bank else np.zeros((2, 8), np.float32)
                 except Exception:
@@ -368,18 +398,18 @@ class Piano(QObject):
         self.close()
 
     # --- управление ---
-    def ping(self, midis, loud=.6):
-        """Нажать клавиши: ноту поставили или выбрали."""
+    def ping(self, midis, loud=.6, part=None):
+        """Нажать клавиши: ноту поставили или выбрали. part — (партия, сколько человек), если это струнные."""
         if self.on or not midis or not self.open():
             return
-        keys = [self.key(.7, m, loud) for m in midis]
+        keys = [("bow", *part, m, .8, round(loud, 1), False, False) if part else self.key(.7, m, loud) for m in midis]
         self.want(keys, True)
         for one in self.live:                      # прошлая проба мягко уступает
             one[2] = min(one[2], self.at + int(.12 * RATE))
         self.queue = [(self.at, k) for k in keys]
 
-    def play(self, line, begin, finish, moves=()):
-        """line — notes(); с секунды begin до finish. moves — pedal_moves()."""
+    def play(self, line, begin, finish, moves=(), band=()):
+        """line — notes(); с секунды begin до finish. moves — pedal_moves(). band — [((партия, число), её ноты из bowed())]."""
         if not self.open():
             return False
         self.live = []
@@ -390,6 +420,18 @@ class Piano(QObject):
         self.zero = self.at + int(.12 * RATE)
         self.queue = [(self.zero + int((n[0] - begin) * RATE), k) for n, k in zip(line, keys)]
         self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up)) for at, up in moves if at >= begin]
+        for part, rows in band:                    # смычок начинает чуть раньше доли: звуку нужно раскрыться
+            for n, (at, seconds, midi, loud, pluck) in enumerate(rows):
+                if at < begin - .006:
+                    continue
+                before = rows[n - 1] if n else None
+                tied = bool(before) and not before[4] and at - before[0] - before[1] < .03 and before[2] != midi
+                key = ("bow", *part, midi, round(seconds, 1) or .1, round(loud, 1), pluck, tied)
+                start = self.zero + int((at - begin - (0 if pluck else .03 if tied else .05)) * RATE)
+                self.queue.append((max(self.at, start), key))
+                if at < begin + AHEAD:
+                    keys.append(key)
+                    line.append((at,))
         soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for n, k in zip(line, keys) if n[0] < begin + AHEAD]
         self.want(soon, True)
         self.on = True
