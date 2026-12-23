@@ -2581,6 +2581,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             # со ссылкой в сообщении прошлые файлы ни при чём: иначе после первой же
             # загрузки или QR следующая ссылка переставала пониматься
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
+            if not files and not quoted and self.notes_change(question):
+                return
             steps = [] if quoted or route.talk(question) else skills.understand(question, known)
             if not steps and not quoted:     # правила не узнали — ищем по смыслу
                 mode, found = route.guess(question, known)
@@ -2935,7 +2937,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                              if m["role"] == "user"), "")
                 pick = notesjob.asked(said) or notesjob.asked(
                     "ноты" if steps[0][0] == "piano_notes" else "разбор трека")
-                if pick["task"] in ("info", "chords"):   # «анализ песни» — сразу анализ, без вопросов
+                args = steps[0][1]
+                if args.get("style") and notesjob.styles.style_of(args["style"]) != "pop":
+                    pick.update(style=notesjob.styles.style_of(args["style"]), level=6)
+                if args.get("strings") and not any((pick.get("band") or {}).values()):
+                    pick["band"] = notesjob.band_asked(str(args["strings"])) or notesjob.strings.band_of(args["strings"])
+                if pick.pop("sure", False) or pick["task"] in ("info", "chords"):   # «анализ песни» — сразу анализ, без вопросов
                     return self.notes_run(pick, sound[0])
                 return self.add_note_step("task", pick, sound[0])
         if len(steps) == 1:
@@ -3651,16 +3658,38 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def wants_notes(self, question, attached, known, steps):
         """(выбор, файлы), если просят ноты или разбор записи. Иначе None."""
-        if any(key not in ("analyze_audio", "piano_notes") for key, _ in steps):
-            return None
         pick, sound = notesjob.asked(question), self.notes_files(known)
+        ours = ("analyze_audio", "piano_notes") + (("convert", "sound", "voice_style") if pick and pick.get("sure") else ())
+        if any(key not in ours for key, _ in steps):
+            return None                      # «переделай в джаз» правила принимают за конвертер, а это ноты
         if not pick or not sound:
             return None
         if not attached and not re.search(
-                r"(сдела|напиши|дай|покажи|разбери|проанализируй|определи|сними|собери|выпиши)",
+                r"(сдела|напиши|дай|покажи|разбери|проанализируй|определи|сними|собери|выпиши|передел|перелож|аранжир|добав|хочу)",
                 question, re.I):
             return None  # вопрос о прошлом результате: пусть отвечает модель
         return pick, sound
+
+    def notes_change(self, question):
+        """Правка словами к последним нотам в разговоре: «теперь в джазе», «добавь скрипку», «открой в редакторе»."""
+        last = next((m.get("media") or {} for m in reversed(self.chat["messages"]) if m["role"] == "assistant"), {})
+        if last.get("kind") != "notes" or last.get("step") != "result":
+            return False
+        edit = notesjob.to_editor(question) and os.path.isfile(last["out"].get("notes", ""))
+        pick = None if edit else notesjob.changed(question, last["pick"])
+        if not edit and not pick:
+            return False
+        if self.reply.running:
+            self.box.say("Дождись ответа или нажми «Стоп»")
+            return True
+        self.input.clear()
+        if edit:                                     # просто открывается: отвечать тут нечего
+            self.notes_open(last, "editor")
+            return True
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.notes_run(pick, last["src"])
+        return True
 
     def notes_here(self, question, pick, files):
         if self.reply.running:
@@ -3676,6 +3705,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.place(Message("user", question, "", names))
         self.input.clear()
         self.attached, self.paths, self.loose = [], [], []
+        if pick.pop("sure", False):
+            return self.notes_run(pick, files[0])
         self.add_note_step("task", pick, files[0])
 
     def add_note(self, made, content):
@@ -3766,7 +3797,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             pick["task"] = "notes"
             return self.add_note_step("level", pick, path)
         if key == "simpler":
-            pick["level"] = 1
+            pick.update(level=5, style="pop")
+        elif key in ("quartet", "nostrings"):
+            pick["band"] = notesjob.strings.band_of("quartet" if key == "quartet" else "none")
+        elif key in ("jazz", "pop"):
+            pick.update(style=key, level=6)
         elif key == "down":
             pick["shift"] -= 2
         elif key == "chords":
@@ -3778,6 +3813,18 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def notes_open(self, made, what):
         if what == "analysis":
             return self.open_place({"tool": "analysis"}, [made["src"]])
+        if what == "editor":
+            from ..notation.model import Score
+            try:
+                with open(made["out"]["notes"], encoding="utf-8") as source:
+                    score = Score.parse(source.read())
+            except (OSError, ValueError, KeyError):
+                return self.box.say("Эти ноты больше не открыть: сделай их заново")
+            tools = self.box.host.tools
+            self.open_place({"tool": "notes"}, [])
+            if tools.page is not None and tools.page.key == "notes":
+                tools.page.take(score, made["src"])
+            return
         if os.path.isfile(what) and not QDesktopServices.openUrl(QUrl.fromLocalFile(what)):
             self.box.say("Нечем открыть этот файл: для правки нот поставь MuseScore")
 
@@ -3810,9 +3857,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     data["options"] = engrave.Options(
                         title=title, subtitle=" · ".join(x for x in (artist, level) if x))
                     data["xml"] = musicxml.write(score)
+                    from ..notation.model import from_arranged
+                    data["notes"] = from_arranged(score, title, artist).dump()
                     data["pages"] = engrave.layout(data["xml"], data["options"])
                     data["wav"] = notesjob.sound(
-                        score, cache, lambda v: progress(.94 + .05 * v, "Настраиваю рояль"),
+                        score, cache, lambda v: progress(.94 + .05 * v, "Собираю ансамбль" if score.strings else "Настраиваю рояль"),
                         cancelled)
             return data
 
@@ -3843,6 +3892,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             png = os.path.splitext(data["wav"])[0] + ".png"
             scoreview.picture(pages[0], 0, len(pages), options, 940, 1.0).save(png, "PNG")
             out["png"] = png
+            if data.get("notes"):                    # эти же ноты для «Нотного редактора»
+                out["notes"] = os.path.splitext(data["wav"])[0] + ".lovinotes"
+                with open(out["notes"], "w", encoding="utf-8") as file:
+                    file.write(data["notes"])
         if data.get("midi"):
             write("midi", "ноты", "mid", data["midi"])
         if data.get("xml"):

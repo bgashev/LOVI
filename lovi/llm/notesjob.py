@@ -12,7 +12,7 @@ import numpy as np
 
 from .. import toolwork, voice
 from ..analysis import apart, backing, beatnet, chordnet, dsp, engine, model, pianonet, rechord, songnet, transcribe
-from ..analysis.score import arrange, harmony, piano, styles
+from ..analysis.score import arrange, bows, harmony, piano, strings, styles
 
 MEDIA = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".mp4", ".mkv",
          ".mov", ".webm", ".avi", ".m4v")
@@ -29,6 +29,94 @@ KEEP_WAV = 12
 STYLE_WORDS = (("jazz", r"\bджаз|\bjazz|\bсвинг"), ("classic", r"\bкласси(к|ч)"), ("bossa", r"\bбосс?а\b|\bбоссанов|\bбосс[ауе]-?\s?нов|\bbossa"),
                ("lofi", r"\bлоу?-?\s?фай|\blo-?\s?fi\b"), ("rock", r"\bрок(е|а|овы\w+|ово\w+)?\b|\brock\b"),
                ("pop", r"\bпоп(с\w+)?\b|\bpop\b"))
+REMAKE = r"\b(передела\w*|перелож\w*|аранжир\w*|кавер\w*|верси\w+|в стиле|сыграй)\b"
+STRING = r"(струнн|квартет|трио\b|камерн\w* (оркестр|состав)|скрипк|скрипок|скрипач|альт(а|ы|ом|ов|ами)?\b|виолончел|контрабас)"
+NUMBERS = {"одн": 1, "дв": 2, "тр": 3, "четыр": 4, "пят": 5, "шест": 6, "сем": 7, "восем": 8}
+PLAYERS = (("violin1", r"(скрипк|скрипок|скрипач)\w*"), ("viola", r"альт(а|ы|ом|ов|ами)?\b"), ("cello", r"виолончел\w*"),
+           ("bass", r"контрабас\w*"))
+AWAY = re.compile(r"(\bбез|убери|убрать|выкинь|удали)\s+(\w+\s+)?" + STRING)
+WISH = r"\b(в|как|под|с|со|для|без|еще|теперь|добав\w*|сдела\w*|давай|пусть|хочу|нужн\w*|убери|убрать|выкинь|удали|стил\w*|верси\w*|передел\w*|перелож\w*|верни)\b"
+
+
+def band_asked(text):
+    """Состав струнных словами: «с квартетом», «2 скрипки и виолончель», «без струнных». None — про них ни слова."""
+    text = " " + (text or "").lower().replace("ё", "е") + " "
+    if not re.search(STRING, text):
+        return None
+    if AWAY.search(text):
+        return strings.band_of("none")
+    if re.search(r"квартет", text):
+        return strings.band_of("quartet")
+    if re.search(r"\bтрио\b", text):
+        return strings.band_of("trio")
+    if re.search(r"камерн\w* (оркестр|состав)", text):
+        return strings.band_of("chamber")
+    band = {}
+    for key, words in PLAYERS:
+        found = re.search(r"(?:\b(\w+)\s+)?(?:\w*(?:ые|ых|ими)\s+)?\b" + words, text)
+        if not found:
+            continue
+        before = found.group(1) or ""
+        count = int(before) if before.isdigit() else next(
+            (n for word, n in NUMBERS.items() if re.fullmatch(word + r"(а|е|и|о|ь|у|ой|умя|ух|емя|ех|ьмя|ю|ью|на|ну)?", before)), 0)
+        if not count:                       # «скрипки» без числа — двое, «скрипка» и «для скрипки» — одна
+            count = 2 if before not in ("для", "партию", "партия", "соло") and re.search(r"(скрипки|скрипками|скрипок|альты|альтами|альтов|виолончели|виолончелями|контрабасы)\b",
+                                   found.group(0)) else 1
+        band[key] = count
+    if band.get("violin1", 0) >= 2:         # несколько скрипок — первые и вторые
+        band["violin2"] = band["violin1"] // 2
+        band["violin1"] -= band["violin2"]
+    return strings.band_of(band or "quartet")
+
+
+def style_asked(text):
+    return next((key for key, words in STYLE_WORDS if re.search(words, text)), "")
+
+
+def changed(question, pick):
+    """Правка словами к готовым нотам: «а теперь джаз», «добавь квартет», «на тон ниже». Новый выбор или None."""
+    text = " " + (question or "").lower().replace("ё", "е").strip() + " "
+    if len(text) > 90 or pick.get("task") not in ("notes", "all") or re.match(r"\s*(как|почему|зачем|что|где|кто|сколько)\b", text):
+        return None
+    out = dict(pick)
+    wish = re.search(WISH, text) or len(text.split()) == 1          # «люблю джаз» — разговор, «в джазе» — просьба
+    band, style = (band_asked(text), style_asked(text)) if wish else (None, "")
+    if band is not None:
+        named = {key for key, words in PLAYERS if re.search(r"\b" + words, text)}
+        if AWAY.search(text) and named:                               # «убери виолончель» — остальные играют
+            band = {k: 0 if k in named or k == "violin2" and "violin1" in named else n
+                    for k, n in strings.band_of(pick.get("band")).items()}
+        elif re.search(r"\b(добав|еще)", text) and any(band.values()):      # «добавь контрабас» — к тем, кто уже есть
+            now = strings.band_of(pick.get("band"))
+            band = {k: max(n, now[k]) for k, n in band.items()}
+        out["band"] = band
+    if style:
+        out.update(style=style, level=6)
+    if re.search(r"\b(проще|попроще|полегче|только аккорд\w*|аккордами)\b", text):
+        out.update(level=5, style="pop")
+    elif re.search(r"\b(аккомпанемент\w*|с арпеджио)\b", text):
+        out["level"] = 6
+    way = re.search(r"\b(выше|вверх|подними)\b", text) and 1 or re.search(r"\b(ниже|вниз|опусти)\b", text) and -1
+    if way:
+        if re.search(r"\bоктав", text):
+            return None                      # целой октавой ноты не сдвигают: рука уйдёт с листа
+        number = re.search(r"\b(\d+|полтора|одн\w*|дв\w|три|четыре|пять|шесть)\s+(полу)?тон", text)
+        count = 1.0
+        if number:
+            word = number.group(1)
+            count = int(word) if word.isdigit() else 1.5 if word == "полтора" else next(
+                (n for k, n in NUMBERS.items() if word.startswith(k)), 1)
+        half = "полутон" in text or "полтона" in text
+        steps = int(count if half else count * 2)
+        shift = pick["shift"] + way * steps
+        out["shift"] = (shift + 6) % 12 - 6 if abs(shift) > 6 else shift
+    return out if out != pick else None
+
+
+def to_editor(question):
+    """«Открой в редакторе», «хочу поправить ноты»."""
+    text = (question or "").lower().replace("ё", "е")
+    return len(text) < 80 and bool(re.search(r"\b(в|через) (нотн\w+ )?редактор|(поправ|правит|исправ|отредактир)\w* (\w+ )?(нот|парти)", text))
 
 
 # --- что просят ---------------------------------------------------------------------------
@@ -37,7 +125,9 @@ def asked(question):
     text = " " + (question or "").lower().replace("ё", "е") + " "
     if re.match(r"\s*(как|почему|зачем|что такое|где)\b", text):
         return None
-    if re.search(r"\b(ноты|нот\b|нотн|партитур|сними на слух)", text):
+    band, style = band_asked(text), style_asked(text)
+    if re.search(r"\b(ноты|нот\b|нотн|партитур|сними на слух)", text) or band and any(band.values()) \
+            and re.search(r"\b(добав|напиш|сдела|хочу|перелож|передела|аранжир)", text) or style and re.search(REMAKE, text):
         task = "notes"
     elif re.search(r"\bаккорд", text):
         task = "chords"
@@ -52,7 +142,10 @@ def asked(question):
     for word, level in (("аккомпанемент", 6), ("арпедж", 6), ("аккордами", 5), ("прост", 5), ("легк", 5)):
         if word in text:
             pick["level"] = level
-    pick["style"] = next((key for key, words in STYLE_WORDS if re.search(words, text)), "pop")
+    pick["style"] = style or "pop"
+    pick["band"] = band or strings.band_of("none")
+    if task == "notes" and (style or band):  # сказал, какие именно: спрашивать больше нечего
+        pick["sure"] = True
     if pick["style"] != "pop":          # стиль есть только у аккомпанемента
         pick["level"] = 6
     return pick
@@ -78,6 +171,9 @@ def title(pick):
     style = styles.style_of(pick.get("style"))
     if style != "pop" and arrange.level_of(pick["level"]) == 6:
         words.append(styles.NAMES[style].lower())
+    band = strings.called(strings.band_of(pick.get("band")))
+    if band:
+        words.append(band[0].lower() + band[1:])
     return f"{NAMES[pick['task']]}: " + ", ".join(words)
 
 
@@ -85,7 +181,8 @@ def title(pick):
 def kind(pick):
     """Подпись вида под названием: «Аккомпанемент · Джаз»."""
     level, style = arrange.level_of(pick["level"]), styles.style_of(pick.get("style"))
-    return dict(LEVELS)[level] + (f" · {styles.NAMES[style]}" if level == 6 and style != "pop" else "")
+    band = strings.called(strings.band_of(pick.get("band")))
+    return dict(LEVELS)[level] + (f" · {styles.NAMES[style]}" if level == 6 and style != "pop" else "") + (f" · {band}" if band else "")
 
 
 def looks_like_piano(audio):
@@ -165,15 +262,32 @@ def midi(score):
         force = max(1, min(127, round(velocity * 127)))
         events.append((start, 1, bytes([0x90, pitch, force])))
         events.append((stop, 0, bytes([0x80, pitch, 0])))
+    def packed(events, head=b""):
+        body, last = bytearray(head), 0
+        for at, _, data in sorted(events, key=lambda e: e[:2]):
+            body.extend(model._length(at - last) + data)
+            last = at
+        body.extend(b"\x00\xff\x2f\x00")
+        return b"MTrk" + struct.pack(">I", len(body)) + bytes(body)
+
     body = bytearray(b"\x00\xff\x51\x03" + round(60e6 / score.bpm).to_bytes(3, "big"))
     body += bytes([0, 255, 0x58, 4, score.size, 2, 24, 8])
-    last = 0
-    for at, _, data in sorted(events, key=lambda e: e[:2]):
-        body += model._length(at - last) + data
-        last = at
-    body += b"\x00\xff\x2f\x00"
-    return b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq) + b"MTrk" + struct.pack(">I", len(body)) \
-        + bytes(body)
+    tracks = [packed(events, body)]
+    if score.strings:                        # каждая струнная партия — своей дорожкой и своим тембром
+        when, _ = piano.clock(score, False)
+        for channel, (part, line) in enumerate(zip(score.strings, strings.played(score, score.strings, when).values()), 1):
+            program = {"viola": 41, "cello": 42, "bass": 43}.get(part.key, 40)
+            name, own, now = part.name.encode("utf-8"), [], None
+            for at, seconds, pitch, velocity, pluck in line:
+                start = round(at * score.bpm / 60 * ppq)
+                stop = max(start + 1, round((at + seconds) * score.bpm / 60 * ppq))
+                if pluck != now:             # щипок в General MIDI — отдельный инструмент
+                    own.append((start, .5, bytes([0xC0 | channel, 45 if pluck else program])))
+                    now = pluck
+                own.append((start, 1, bytes([0x90 | channel, pitch, max(1, min(127, round(velocity * 127)))])))
+                own.append((stop, 0, bytes([0x80 | channel, pitch, 0])))
+            tracks.append(packed(own, b"\x00\xff\x03" + model._length(len(name)) + name))
+    return b"MThd" + struct.pack(">IHHH", 6, int(len(tracks) > 1), len(tracks), ppq) + b"".join(tracks)
 
 
 # --- долгая часть -------------------------------------------------------------------------
@@ -233,7 +347,8 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
     score = None
     if pick["task"] in ("notes", "all", "midi"):
         progress(.92, "Раскладываю ноты")
-        how = {"net": pick["net"], "full": pick["full"], "style": pick.get("style", "pop")}
+        how = {"net": pick["net"], "full": pick["full"], "style": pick.get("style", "pop"),
+               "band": strings.band_of(pick.get("band"))}
         score = arrange.arrange(result, pick["level"], **how)
         if not score.measures:
             raise toolwork.Failed("в разборе нет ни одного аккорда")
@@ -243,7 +358,20 @@ def work(path, home, pick, progress=lambda *_: None, cancelled=lambda: False):
 def sound(score, folder, progress=lambda *_: None, cancelled=lambda: False):
     """Партитура → WAV для кнопки «Слушать». Старые такие файлы подчищаются."""
     os.makedirs(folder, exist_ok=True)
-    audio, _ = piano.render(score, progress, cancelled)
+    bowed = bool(score.strings) and bows.ready()
+    audio, _ = piano.render(score, (lambda v: progress(v * .6)) if bowed else progress, cancelled)
+    if bowed:
+        def gone():
+            if cancelled():
+                raise toolwork.Cancelled()
+            return False
+        when, _ = piano.clock(score, score.live)
+        wave = bows.render(score.strings, strings.played(score, score.strings, when), audio.shape[1], stop=gone,
+                           progress=lambda v: progress(.6 + v * .4))
+        level = piano.loudness(wave)
+        audio = audio + wave * (piano.loudness(audio) * .8 / level if level else 1)
+        peak = float(np.abs(audio).max())
+        audio = audio * min(1.0, .9 / peak) if peak else audio
     digest = hashlib.sha1(midi(score)).hexdigest()[:16]
     target = os.path.join(folder, f"chat-{digest}.wav")
     voice.write_audio(audio, target, "wav")

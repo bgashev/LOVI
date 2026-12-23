@@ -37,6 +37,30 @@ class Words(unittest.TestCase):
         self.assertIsNone(notesjob.asked("убери голос"))
         self.assertIsNone(notesjob.asked("сожми видео"))
 
+    def test_strings_and_style_by_words(self):
+        band = lambda q: tuple((notesjob.asked(q) or {"band": {}})["band"].values())
+        for question, want in (("сделай ноты с квартетом", (1, 1, 1, 1, 0)), ("ноты для скрипки и рояля", (1, 0, 0, 0, 0)),
+                               ("ноты: 5 скрипок, три альта, 2 виолончели и контрабас", (3, 2, 3, 2, 1)),
+                               ("напиши ноты с камерным оркестром", (5, 4, 3, 3, 1)), ("сделай ноты", (0, 0, 0, 0, 0))):
+            self.assertEqual(band(question), want, question)
+        self.assertTrue(notesjob.asked("переделай песню в босса-нову")["sure"])
+        self.assertNotIn("sure", notesjob.asked("сделай ноты по этой записи"))
+
+    def test_changes_by_words(self):
+        pick = notesjob.asked("ноты с квартетом")
+        change = lambda q: notesjob.changed(q, pick)
+        self.assertEqual(change("а теперь в джазе")["style"], "jazz")
+        self.assertEqual(tuple(change("добавь контрабас")["band"].values()), (1, 1, 1, 1, 1))
+        self.assertEqual(tuple(change("убери виолончель")["band"].values()), (1, 1, 1, 0, 0))
+        self.assertFalse(any(change("без струнных")["band"].values()))
+        self.assertEqual([change(q)["shift"] for q in ("на тон ниже", "на полтора тона выше", "на 3 полутона ниже", "на полтона выше")],
+                         [-2, 3, -3, 1])
+        self.assertEqual(change("сделай проще")["level"], 5)
+        for talk in ("спасибо, круто", "люблю джаз", "что за аккорд в припеве?", "сожми видео", "обожаю скрипку"):
+            self.assertIsNone(change(talk), talk)
+        self.assertTrue(notesjob.to_editor("открой в нотном редакторе"))
+        self.assertFalse(notesjob.to_editor("открой видеоредактор"))
+
     def test_steps(self):
         pick = notesjob.asked("ноты")
         self.assertEqual(notesjob.next_step("task", pick), "level")
@@ -152,6 +176,29 @@ class Chat(unittest.TestCase):
                     self.assertTrue(os.path.isfile(made["out"][name]), name)
                 self.assertEqual(chat.earlier_files(), [path])
                 chat.show_chat()
+                # словами: другой жанр и струнные — сразу, без вопросов; потом эти же ноты в редакторе
+                chat.input.setPlainText("теперь в джазе с квартетом")
+                chat.send()
+                self.wait(lambda: not chat.task and last().get("step") == "result" and last() is not made, 150)
+                made = last()
+                self.assertEqual(made["pick"]["style"], "jazz")
+                with open(made["out"]["midi"], "rb") as file:
+                    self.assertEqual(file.read().count(b"MTrk"), 5)
+                with open(made["out"]["notes"], encoding="utf-8") as file:
+                    self.assertIn("violin1", file.read())
+                if os.environ.get("LOVI_SHOTS"):
+                    chat.show_chat()
+                    self.app.processEvents()
+                    self.card(chat).grab().save(os.path.join(os.environ["LOVI_SHOTS"], "карточка нот.png"))
+                chat.input.setPlainText("открой в редакторе")
+                chat.send()
+                self.app.processEvents()
+                self.assertEqual(window.tools.page.key, "notes")
+                self.assertEqual(len(window.tools.page.score.parts), 4)
+                self.assertEqual(window.tools.page.source, path)
+                window.tools.open("llm")
+                chat = window.tools.page
+                made = last()
                 self.card(chat).followed.emit("chords")
                 self.wait(lambda: not chat.task and last().get("step") == "result"
                           and last() is not made)
