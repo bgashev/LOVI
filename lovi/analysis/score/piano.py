@@ -94,6 +94,8 @@ def events(score, live=None, hands=(True, True)):
                 length = sum(score.measures[i].lines[line][k].length for i, k in score.chain(index, line, spot))
                 if m.pedal:     # педаль держит звук до своей смены
                     until = next((p for p in changes if p > note.start), changes[-1])
+                    if score.hall == 1:          # «чуть»: не дольше доли
+                        until = min(until, note.start + score.unit)
                     length = max(length, until - note.start)
                 begin = when(index, note.start)
                 seconds = (when(index, note.start + length) - begin) * (1.8 if note.fermata else .98)
@@ -136,6 +138,8 @@ def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True
             if cancelled():
                 raise toolwork.Cancelled()
             progress(n / len(notes) * .9)
+        if score.hall == 3:          # «густо»: звук заезжает на следующий аккорд
+            seconds += .6
         key = (midi, round(seconds, 2), round(velocity, 2))
         if key not in made:
             made[key] = tone(midi, seconds, velocity, bank)
@@ -143,7 +147,8 @@ def render(score, progress=lambda *_: None, cancelled=lambda: False, hands=(True
         a = int(at * RATE)
         stop = min(out.shape[1], a + piece.shape[1])
         out[:, a:stop] += piece[:, :stop - a]
-    out = room(out, 2.4, .27) if score.hall else room(out)
+    halls = {2: (2.4, .3), 3: (3.2, .44)}
+    out = room(out, *halls[score.hall]) if score.hall in halls else room(out)
     peak = float(np.abs(out).max())
     if peak > 0:
         out *= .89 / peak

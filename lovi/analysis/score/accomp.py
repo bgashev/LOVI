@@ -2,8 +2,10 @@
 
 Фактура зависит от раздела песни и внутри раздела не скачет:
   вступление и финал — бас и квинта половинами, аккорд перебором (волной);
-  куплет             — левая ведёт арпеджио 1-5-8-5 (во второй раз шире, до децимы), правая держит;
-  припев             — левая октавами с подхватом, правая ритмом 3+3+2 (во второй раз по долям);
+  куплет             — левая раскладывает 1-5-10-5 и 1-5-8-10 по очереди (во второй раз ещё шире,
+                       со второй ступенью лада), в правой по тактам двигается один голос;
+  припев             — левая октавами с подхватом (во второй раз арпеджио), правая ритмом 3+3+2
+                       (во второй раз по долям);
   бридж и проигрыш   — бас тянется, правая раскладывает аккорд вверх.
 В конце каждого четвёртого такта перед сменой гармонии правая поднимается к следующему аккорду.
 Время в шестнадцатых (доля = 4)."""
@@ -39,6 +41,34 @@ def bass_tones(chord, base, ceiling):
     return fifth, octave, tenth if tenth < ceiling else octave
 
 
+def lift(high, floor):
+    """Обращения вверх, пока весь аккорд правой не окажется выше floor."""
+    high = sorted(high)
+    while high[0] <= floor:
+        high = sorted(high[1:] + [high[0] + 12])
+    return high
+
+
+def scale(signs):
+    """Ступени лада по знакам при ключе (мажор и параллельный натуральный минор)."""
+    return {(7 * signs + step) % 12 for step in (0, 2, 4, 5, 7, 9, 11)}
+
+
+def added(chord, signs, octave):
+    """Вторая ступень над басом-тоникой аккорда, если она принадлежит ладу; иначе None."""
+    if octave % 12 != chord.root or (chord.root + 2) % 12 not in scale(signs):
+        return None
+    return octave + 2
+
+
+def moved(chord, high, signs):
+    """Тот же аккорд, где тоника заменена на вторую ступень (add2 без диссонанса с ладом)."""
+    if (chord.root + 2) % 12 not in scale(signs):
+        return None
+    out = [m + 2 if m % 12 == chord.root else m for m in high]
+    return sorted(set(out)) if out != high else None
+
+
 class Player:
     def __init__(self, bpm):
         self.hands = Hands(5)
@@ -51,12 +81,14 @@ class Player:
         self.turn = self.times.get(self.kind, 0)
         self.times[self.kind] = self.turn + 1
 
-    def cell(self, measure, chord, start, length, fill):
-        """Одна гармония внутри такта: пишет обе руки."""
+    def cell(self, measure, chord, start, length, fill, bar=0):
+        """Одна гармония внутри такта: пишет обе руки. bar — номер такта внутри раздела."""
         total = measure.beats * BEAT
-        high = self.hands.voicing(chord)
         base = self.hands.low(chord)
-        fifth, octave, tenth = bass_tones(chord, base, min(high))
+        fifth, octave, tenth = bass_tones(chord, base, 127)
+        # левая раскладывается до децимы, поэтому правую при нужде поднимаем обращением
+        high = lift(self.hands.voicing(chord), octave if self.kind in ("bridge", "chorus") else tenth)
+        ninth = added(chord, measure.signs, octave)          # вторая ступень, только если она в ладу
         measure.pedal.append(start)
 
         def put(line, at, size, midis, loud, **extra):
@@ -66,41 +98,60 @@ class Player:
 
         def run(line, pattern, step, loud, accent):
             for n, at in enumerate(range(start, start + length, step)):
-                put(line, at, step, pattern[n % len(pattern)], accent if n == 0 else loud)
+                put(line, at, step, [pattern[n % len(pattern)]], accent if n == 0 else loud)
 
-        def rhythm(line, sizes, midis, loud, accent):
+        def rhythm(line, cells, loud, accent):
             at, n = start, 0
             while at < start + length:
-                size = sizes[n % len(sizes)]
+                size, midis = cells[n % len(cells)]
                 put(line, at, size, midis, accent if n == 0 else loud)
                 at, n = at + size, n + 1
 
         step = 4 if self.bpm > FAST else 2
         second = self.turn % 2 == 1
+        colour = ninth or octave
         if self.kind == "calm":
-            run(measure.left, [[base], [fifth]], 8, .46, .52)
-            put(measure.right, start, length, high, .5, roll=True)
+            run(measure.left, [base, fifth, octave, tenth], BEAT, .44, .52)
+            put(measure.right, start, length, high, .48, roll=True)
         elif self.kind == "verse":
-            wave = [[base], [fifth], [octave], [tenth], [octave], [fifth]] if second else \
-                [[base], [fifth], [octave], [fifth]]
+            if second:          # второй куплет: волна шире, через вторую ступень
+                wave = [base, fifth, octave, colour, tenth, colour, octave, fifth]
+            elif bar % 2:       # нечётный такт — до-соль-ми-соль, чётный — вверх и обратно
+                wave = [base, fifth, octave, tenth, octave, fifth, octave, fifth]
+            else:
+                wave = [base, fifth, tenth, fifth]
             run(measure.left, wave, step, .42, .55)
-            if second and length >= 2 * BEAT:          # второй куплет: правая дышит со второй доли
+            moving = moved(chord, high, measure.signs)
+            if second and length >= 2 * BEAT:          # правая дышит со второй доли
                 put(measure.right, start, BEAT, [high[-1]], .5)
                 put(measure.right, start + BEAT, length - BEAT, high[:-1] or high, .46)
+            elif bar % 2 == 0 and length >= 4 * BEAT and moving:
+                half = length // 2                     # подвижный голос: ступень уходит во вторую
+                put(measure.right, start, half, high, .5)
+                put(measure.right, start + half, length - half, moving, .46)
             else:
                 put(measure.right, start, length, high, .5)
         elif self.kind == "bridge":
-            put(measure.left, start, length, [base, fifth] if fifth > base else [base], .46)
-            climb = [*high, high[0] + 12]
+            put(measure.left, start, length, [base, fifth], .46)
+            climb = [*high, high[0] + 12, high[1] + 12]
             for n, midi in enumerate(climb):
                 at = start + n * 2
-                last = n == len(climb) - 1
                 if at < start + length:
-                    put(measure.right, at, length - n * 2 if last else 2, [midi], .44 + n * .03)
+                    last = n == len(climb) - 1
+                    put(measure.right, at, length - n * 2 if last else 2, [midi], .42 + n * .03)
         else:                                          # припев
-            pair = [base, octave] if octave == base + 12 else [base]
-            rhythm(measure.left, (6, 2, 8), pair, .56, .68)
-            rhythm(measure.right, (BEAT,) if second or self.bpm > SLOW_ENOUGH else (6, 6, 4), high, .56, .68)
+            pair = [base, octave]
+            if second:
+                run(measure.left, [base, fifth, octave, fifth, tenth, fifth, octave, fifth], step, .52, .68)
+            else:
+                rhythm(measure.left, [(6, pair), (2, [fifth]), (4, pair), (2, [fifth]), (2, [octave])], .54, .68)
+            sizes = (BEAT,) if second or self.bpm > SLOW_ENOUGH else (6, 6, 4)
+            moving = moved(chord, high, measure.signs)
+            cells = [(size, high) for size in sizes]
+            if bar % 2 == 0 and moving:                # каждый второй такт последний удар — с подвижным голосом
+                cells = cells if len(cells) > 1 else cells * 4
+                cells[-1] = (cells[-1][0], moving)
+            rhythm(measure.right, cells, .56, .68)
         if fill:
             self.lead_in(measure, chord, high, start, length)
 
@@ -154,4 +205,4 @@ def write(measures, segments, bpm):
                 continue
             fill = (since % 4 == 0 and turns and spot == len(parts) - 1 and length >= 2 * BEAT
                     and player.kind in ("verse", "chorus"))
-            player.cell(measure, chord, start, length, fill)
+            player.cell(measure, chord, start, length, fill, since)

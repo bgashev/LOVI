@@ -385,7 +385,7 @@ class ScoreView(QWidget):
         # верхняя строка
         self.levels = Segments([(str(k), v) for k, v in arrange.LEVELS.items()], str(self.level), 92, 40, True)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
-        self.how = {"repeat": False, "pedal": True,
+        self.how = {"repeat": False, "pedal": kept.get("notes_pedal") if kept.get("notes_pedal") in (0, 1, 2, 3) else 2,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
@@ -395,12 +395,14 @@ class ScoreView(QWidget):
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 152, 36, True)
-        self.pedal = Segmented([("on", "С педалью"), ("off", "Без педали")], "on", 152, 36, True)
+        self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Густо")],
+                               str(self.how["pedal"]), 76, 36, True)
         self.net.changed.connect(self.pick_net)
         self.live.changed.connect(lambda key: self.change_how("live", key == "live"))
         self.full.changed.connect(lambda key: self.change_how("full", key == "full"))
         for name, item in (("repeat", self.repeat), ("pedal", self.pedal)):
-            item.changed.connect(lambda key, name=name: self.change_how(name, key == "on"))
+            item.changed.connect(lambda key, name=name:
+                                 self.change_how(name, int(key) if name == "pedal" else key == "on"))
         self.how_btn = IconButton("tune", "Как писать", self.toggle_how, "flat", self)
         self.undo_btn = IconButton("undo", "", self.undo, "flat", self)
         self.left_btn = IconButton("", "Левая", lambda: self.toggle_hand(0), "flat", self)
@@ -498,9 +500,10 @@ class ScoreView(QWidget):
         if self.how[name] == value:
             return
         self.how[name] = value
-        if name in ("net", "full"):
+        if name in ("net", "full", "pedal"):
             self.remember(**{"notes_" + name: value})
-        self.made.pop(5 if name in ("repeat", "pedal") else 4, None)
+        for level in (5, 6) if name in ("repeat", "pedal") else (4,):
+            self.made.pop(level, None)
         self.how_card.hide()
         self.choose(self.level)
 
@@ -997,7 +1000,7 @@ class ScoreView(QWidget):
         self.close_cards()
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
-            [("Правая рука", self.repeat), ("Звук", self.pedal)] if self.level == 5 else [("Звук", self.pedal)]
+            [("Правая рука", self.repeat), ("Педаль", self.pedal)] if self.level == 5 else [("Педаль", self.pedal)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)

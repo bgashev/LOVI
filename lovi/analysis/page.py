@@ -16,6 +16,7 @@ from ..toolparts import field_rect, painter
 from ..voiceparts import Segments, cool
 from ..widgets import T, Segmented, button, label
 from . import apart, backing, beatnet, chordnet, dsp, engine, model, rhythm
+from . import speech
 from .apart import write_wav
 from .cosmos import NoteBeam, StarDust
 from .icons import IconButton
@@ -303,7 +304,7 @@ class AnalysisPage(FullPage):
         self.kind.changed.connect(self.change_kind)
         self.words = WordsView(self)
         self.words.closed.connect(self.leave_words)
-        self.back_to_notes = False
+        self.back_to_notes, self.talk = False, False
         self.words_btn = IconButton("doc", "Расшифровка", self.open_words, "flat", self)
         self.group = (self.words_btn, *self.group)
         self.dust, self.beam = StarDust(self), NoteBeam(self)
@@ -372,7 +373,7 @@ class AnalysisPage(FullPage):
         writing = self.writing()
         self.kind.setVisible(self.result is None)
         self.words.setVisible(writing)
-        self.words_btn.setVisible(ready and not writing)
+        self.words_btn.setVisible(ready and not writing and self.talk)   # на песне она пишет кашу
         self.invite.setVisible(not ready and not writing)
         ready = ready and not writing
         notes = notes and not writing
@@ -608,6 +609,7 @@ class AnalysisPage(FullPage):
 
     def show_result(self, audio, result):
         self.audio, self.result = audio, model.prepare(result)
+        self.talk = speech.is_speech(audio)
         self.rate = 1.0
         self.rate_btn.setText("×1")
         self.loop = False
