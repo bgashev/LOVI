@@ -1,12 +1,14 @@
 """Вид переписки: масштаб реплик. Шрифт один — «Круглый». Кнопка «Аа» в шапке открывает плашку масштаба."""
+import math
 import re
+import time
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QWidget
 
 from .. import typeface
-from ..widgets import T
+from ..widgets import T, reduced_motion
 from . import lens
 
 # Выбор шрифтов убран по просьбе: остаётся только «Круглый»
@@ -57,64 +59,181 @@ def step(direction):
 
 
 class Panel(QWidget):
-    """Прозрачный слой во всю страницу; плашка стоит под кнопкой «Аа»."""
+    """Прозрачный слой во всю страницу; под кнопкой «Tt» — узкая капсула: мелкая «А», деления, крупная «А».
+    Цифры нет, пока её не ждут: процент всплывает у бегунка, когда масштаб меняют."""
+    WIDE, HIGH, EDGE = 176, 38, 38
 
     def __init__(self, page, choose):
         """choose(масштаб, шрифт) — применить и запомнить."""
         super().__init__(page)
         self.page, self.choose = page, choose
         self.body = QWidget(self)
-        column = QVBoxLayout(self.body)
-        column.setContentsMargins(14, 14, 14, 14)
-        column.setSpacing(10)
-        row = QHBoxLayout()
-        self.caption = QLabel("Масштаб")
-        self.less = lens.capsule("−", "go", lambda: self.pick(zoom=step(-1)))
-        self.more = lens.capsule("+", "go", lambda: self.pick(zoom=step(1)))
-        self.value = lens.capsule("100%", "", lambda: self.pick(zoom=100))
-        self.value.setToolTip("Вернуть 100%")
-        row.addWidget(self.caption)
-        row.addStretch()
-        for button in (self.less, self.value, self.more):
-            row.addWidget(button)
-        column.addLayout(row)
+        self.body.setFixedSize(self.WIDE, self.HIGH)
+        self.body.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.at = float(STEPS.index(zoom))        # где бегунок на экране; едет к нужному делению
+        self.come, self.tip, self.held, self.closing = 0.0, 0.0, False, False
+        self.stamp = 0.0
+        self.clock = QTimer(self)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.setInterval(12)
+        self.clock.timeout.connect(self.tick)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Масштаб чата")
         self.hide()
 
+    # --- выбор ---
     def pick(self, **what):
-        self.choose(what.get("zoom", zoom), face)
+        value = what.get("zoom", zoom)
+        if value != zoom:
+            self.choose(value, face)
+        self.tip = 1.6
         self.sync()
 
     def sync(self):
-        self.value.setText(f"{zoom}%")
-        self.less.setEnabled(zoom > STEPS[0])
-        self.more.setEnabled(zoom < STEPS[-1])
-        self.caption.setStyleSheet(f"color:{T['fg']}; font-size:13px; font-weight:800;")
+        self.setAccessibleDescription(f"{zoom}%")
+        self.wake()
 
+    def track(self):
+        box = QRectF(self.body.geometry())
+        return box.left() + self.EDGE, box.right() - self.EDGE, box.center().y()
+
+    def take(self, x):
+        left, right, _ = self.track()
+        share = max(0.0, min(1.0, (x - left) / (right - left)))
+        self.pick(zoom=STEPS[round(share * (len(STEPS) - 1))])
+
+    # --- показать и убрать ---
     def open_at(self, point):
         self.setGeometry(self.page.rect())
-        self.sync()
-        self.body.adjustSize()
-        x = max(8, min(point.x(), self.width() - self.body.width() - 8))
+        x = max(8, min(point.x(), self.width() - self.WIDE - 8))
         self.body.move(x, point.y())
+        self.at, self.tip, self.closing, self.held = float(STEPS.index(zoom)), 0.0, False, False
+        self.come = 1.0 if reduced_motion() else 0.0
         self.show()
         self.raise_()
+        self.setFocus()
+        self.sync()
 
+    def leave(self):
+        """Уходит тем же путём, каким пришла."""
+        if reduced_motion():
+            return self.hide()
+        self.closing = True
+        self.wake()
+
+    def wake(self):
+        if not self.clock.isActive():
+            self.stamp = time.monotonic()
+            self.clock.start()
+        self.update()
+
+    def tick(self):
+        now = time.monotonic()
+        passed, self.stamp = min(.05, now - self.stamp), now
+        goal = 0.0 if self.closing else 1.0
+        self.come += (goal - self.come) * (1 - math.exp(-passed * 17))
+        spot = STEPS.index(zoom)
+        self.at += (spot - self.at) * (1 - math.exp(-passed * 20))
+        if not self.held:
+            self.tip = max(0.0, self.tip - passed)
+        self.update()
+        if self.closing and self.come < .02:
+            self.clock.stop()
+            self.closing = False
+            return self.hide()
+        if abs(goal - self.come) < .003 and abs(spot - self.at) < .003 and (self.held or not self.tip):
+            self.come, self.at = goal, float(spot)
+            self.clock.stop()
+
+    # --- мышь и клавиши ---
+    def mousePressEvent(self, event):
+        spot = event.position()
+        box = QRectF(self.body.geometry())
+        if not box.contains(spot):
+            return self.leave()
+        if spot.x() < box.left() + self.EDGE - 8:
+            return self.pick(zoom=step(-1))
+        if spot.x() > box.right() - self.EDGE + 8:
+            return self.pick(zoom=step(1))
+        self.held = True
+        self.take(spot.x())
+
+    def mouseMoveEvent(self, event):
+        inside = QRectF(self.body.geometry()).contains(event.position())
+        self.setCursor(Qt.PointingHandCursor if inside or self.held else Qt.ArrowCursor)
+        if self.held:
+            self.take(event.position().x())
+
+    def mouseReleaseEvent(self, _):
+        self.held = False
+        self.wake()
+
+    def mouseDoubleClickEvent(self, event):
+        if QRectF(self.body.geometry()).contains(event.position()):
+            self.pick(zoom=100)
+
+    def wheelEvent(self, event):
+        self.pick(zoom=step(1 if event.angleDelta().y() > 0 else -1))
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Left, Qt.Key_Down, Qt.Key_Minus):
+            self.pick(zoom=step(-1))
+        elif event.key() in (Qt.Key_Right, Qt.Key_Up, Qt.Key_Plus, Qt.Key_Equal):
+            self.pick(zoom=step(1))
+        elif event.key() == Qt.Key_Escape:
+            self.leave()
+        else:
+            super().keyPressEvent(event)
+
+    # --- вид ---
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         box = QRectF(self.body.geometry()).adjusted(.5, .5, -.5, -.5)
-        for grow, alpha in ((14, 6), (9, 8), (5, 10)):
+        k = max(0.0, min(1.0, self.come))
+        p.setOpacity(k)
+        p.translate(box.left() + 60, box.top())      # вырастает из кнопки над собой
+        p.scale(.94 + .06 * k, .94 + .06 * k)
+        p.translate(-box.left() - 60, -box.top() - 8 * (1 - k))
+        half = box.height() / 2
+        for grow, alpha in ((10, 6), (6, 9), (3, 12)):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, alpha))
-            p.drawRoundedRect(box.adjusted(-grow, -grow + 8, grow, grow + 8), 26 + grow, 26 + grow)
-        p.setPen(QPen(lens.tint("fg", .12), 1))
+            p.drawRoundedRect(box.adjusted(-grow, -grow + 5, grow, grow + 5), half + grow, half + grow)
+        p.setPen(QPen(lens.tint("fg", .10), 1))
         p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 26, 26)
+        p.drawRoundedRect(box, half, half)
+        for x, size, on in ((box.left() + 19, 11, zoom > STEPS[0]), (box.right() - 19, 17, zoom < STEPS[-1])):
+            letter = font(size)
+            letter.setWeight(QFont.DemiBold)
+            p.setFont(letter)
+            p.setPen(lens.tint("fg", .85 if on else .28))
+            p.drawText(QRectF(x - 14, box.top(), 28, box.height()), Qt.AlignCenter, "А")
+        left, right, y = self.track()
+        gap = (right - left) / (len(STEPS) - 1)
+        knob = left + self.at * gap
+        p.setPen(QPen(lens.tint("fg", .16), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(left, y), QPointF(right, y))
+        p.setPen(QPen(QColor(T["ac"]), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(left, y), QPointF(knob, y))
+        p.setPen(Qt.NoPen)
+        p.setBrush(lens.tint("fg", .45))              # обычный размер: одна метка на дорожке
+        p.drawEllipse(QPointF(left + STEPS.index(100) * gap, y), 2.4, 2.4)
+        size = 6.5 + (1.2 if self.held else 0)
+        p.setBrush(QColor(T["fg"]))
+        p.drawEllipse(QPointF(knob, y), size, size)
+        told = min(1.0, self.tip * 3)
+        if told > 0:                                  # процент под бегунком, пока меняют
+            p.setOpacity(k * told)
+            tag = QRectF(knob - 23, box.bottom() + 7, 46, 22)
+            p.setBrush(QColor(T["card"]))
+            p.setPen(QPen(lens.tint("fg", .10), 1))
+            p.drawRoundedRect(tag, 11, 11)
+            p.setPen(QColor(T["fg"]))
+            p.setFont(font(11))
+            p.drawText(tag, Qt.AlignCenter, f"{zoom}%")
         p.end()
-
-    def mousePressEvent(self, event):
-        if not self.body.geometry().contains(event.position().toPoint()):
-            self.hide()
 
 
 def short_dashes(text):

@@ -23,6 +23,7 @@ class Slot:
         self.widget, self.gap = widget, gap
         self.goal, self.at = 0.0, 0.0     # куда идём и где сейчас, по времени
         self.span, self.y = None, None    # ширина, под которую расступились соседи
+        self.spot = None                  # стоит не в ряду, а в своей точке (QPoint)
         self.fade = QGraphicsOpacityEffect(widget)
         self.fade.setEnabled(False)
         widget.setGraphicsEffect(self.fade)
@@ -93,6 +94,9 @@ class HeadRow(QObject):
             if slot.gap is None:
                 continue
             widget, share = slot.widget, ease(slot.at)
+            if slot.spot is not None:
+                widget.move(slot.spot)
+                continue
             if slot.span is None or not slot.at:
                 slot.span = float(widget.width())
             if slot.at or slot.goal:

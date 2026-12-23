@@ -1,4 +1,5 @@
 """«LOVI AI»: один разговор. Текст, картинки, видео и голос считает сам компьютер."""
+import math
 import os
 import re
 import threading
@@ -1134,6 +1135,7 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
+        self.pulled = time.monotonic()         # окно тянут: рой доплывает, а не прыгает за каждой строкой
         self.rail.move(RAIL_X, 9)
         self.rail.raise_()
         self.place_drawer()
@@ -1152,6 +1154,11 @@ class LlmPage(FullPage):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
             self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
+        mini = getattr(self, "mini", None)
+        if mini is not None and mini.isVisible() and getattr(self, "mini_goal", None):
+            # колонка поехала вместе с окном: рой в том же кадре, не дожидаясь перекладки текста
+            self.mini_goal = (max(0, self.stack.x() + 70 + left_pad + flow.GUTTER - mini.width() - 12), self.mini_goal[1])
+            mini.move(self.mini_goal[0], mini.y())
 
     def grow_input(self):
         lines = self.input.document().size().height()  # строк, не пикселей
@@ -1389,8 +1396,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def open_look(self):
         if self.look is None:
             self.look = chatlook.Panel(self, self.set_look)
-        if self.look.isVisible():
-            return self.look.hide()
+        if self.look.isVisible() and not self.look.closing:
+            return self.look.leave()
         self.look.open_at(QPoint(self.rail.x(), self.rail.y() + self.rail.height() + 8))
 
     def set_look(self, zoom, face):
@@ -2128,11 +2135,44 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return
         park = self.stack.y() + 6
         if not answers or not answers[-1].isVisible():
+            self.mini_home = None
             return mini.move(8, park)
         spot = answers[-1].mapTo(self, QPoint(0, 0))
         left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
         y = spot.y() + 16 - mini.height() // 2
-        mini.move(max(0, left - mini.width() - 12), max(park, min(y, low - mini.height())))
+        # текст переложился (окно тянут, пришёл новый ответ) — рой доплывает; просто прокрутка — едет с текстом
+        home = (answers[-1], y + bar.value())
+        was, self.mini_home = getattr(self, "mini_home", None), home
+        goal = max(park, min(y, low - mini.height()))
+        if was is None or reduced_motion():
+            self.mini_off = 0.0
+        elif was != home or time.monotonic() - getattr(self, "pulled", 0.0) < .3:
+            self.mini_off = float(mini.y() - goal)
+        self.mini_goal = (max(0, left - mini.width() - 12), goal)
+        self.swim_mini()
+
+    def swim_mini(self):
+        """Рой мягко догоняет своё место: по высоте, а по ширине стоит вровень с колонкой."""
+        clock = getattr(self, "mini_clock", None)
+        if clock is None:
+            clock = self.mini_clock = QTimer(self)
+            clock.setTimerType(Qt.PreciseTimer)
+            clock.setInterval(12)
+            clock.timeout.connect(self.swim_step)
+        x, y = self.mini_goal
+        self.mini.move(x, round(y + self.mini_off))
+        if abs(self.mini_off) > .5 and not clock.isActive():
+            self.mini_stamp = time.monotonic()
+            clock.start()
+
+    def swim_step(self):
+        now = time.monotonic()
+        passed, self.mini_stamp = min(.05, now - self.mini_stamp), now
+        self.mini_off *= math.exp(-passed * 11)
+        if abs(self.mini_off) <= .5:
+            self.mini_off = 0.0
+            self.mini_clock.stop()
+        self.swim_mini()
 
     def to_end(self):
         bar = self.scroll.verticalScrollBar()

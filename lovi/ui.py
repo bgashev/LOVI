@@ -1074,10 +1074,10 @@ class Window(QWidget):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
         self.head = HeadRow(self, self.after.place)
         for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
-                            (self.login_pill, 8)):
+                            (self.login_pill, 8), (self.taskdock.button, 8)):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
-            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher) else 12
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher, self.taskdock.button) else 12
         for widget in (self.gear_btn, self.caption, self.after.moon):
             self.head.add(widget)
         for widget in (self.gear_btn, self.caption, self.phone_btn):

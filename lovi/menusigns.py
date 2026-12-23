@@ -30,7 +30,7 @@ SIGNS = {
     # PDF
     "Каждый лист отдельным файлом…": "split", "По диапазонам…": "order",
     # LOVI
-    "Спросить LOVI AI про файл": "star", "Отправить на телефон": "lens:phone", "На телефон": "lens:phone",
+    "Отправить на телефон": "lens:phone", "На телефон": "lens:phone",
     "Открывать такие файлы всегда в LOVI…": "lens:check", "Открывать .torrent и magnet в LOVI…": "lens:check",
     "Окно LOVI Studio": "lens:window",
 }
@@ -45,7 +45,6 @@ def name_of(title):
 
 def sign(title, ratio=1.0, colour=None):
     """Значок строки. Для незнакомой — пустое место той же ширины, чтобы подписи стояли в ряд."""
-    from .genfill import sparkle
     from .llm import lens
     from .toolparts import draw_icon
     name = name_of(title)
@@ -56,9 +55,7 @@ def sign(title, ratio=1.0, colour=None):
         tone = QColor(colour or T["mu"])
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        if name == "star":
-            sparkle(p, QPointF(10, 10), 17, T["ac"])
-        elif name.startswith("lens:"):
+        if name.startswith("lens:"):
             lens.draw(p, name[5:], QPointF(10, 10), 18, tone)
         else:
             draw_icon(p, name, QPointF(10, 10), 18, tone, 1.3)
