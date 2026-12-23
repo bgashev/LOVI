@@ -45,7 +45,7 @@ class Page:
     notes: dict = None       # имя ноты → QRectF головки
 
 
-def _flatten(source):
+def _flatten(source, rests=False):
     root = ET.fromstring(source)
     defs = {g.get("id"): g for d in root.findall(NS + "defs") for g in d}
     inner = root.find(NS + "svg")
@@ -111,10 +111,12 @@ def _flatten(source):
     def notes(el):
         """Головки: у каждой своё имя из MusicXML, по нему нота подсвечивается и правится."""
         for child in el.iter(NS + "g"):
-            if child.get("class") != "note" or not child.get("id", "").startswith("n"):
+            pause = rests and child.get("class") in ("rest", "mRest") and child.get("id", "").startswith("r")
+            if not pause and (child.get("class") != "note" or not child.get("id", "").startswith("n")):
                 continue
-            use = next((u for g in child.findall(NS + "g") if g.get("class") == "notehead"
-                        for u in g.iter(NS + "use")), None)
+            use = next(child.iter(NS + "use"), None) if pause else \
+                next((u for g in child.findall(NS + "g") if g.get("class") == "notehead"
+                      for u in g.iter(NS + "use")), None)
             if use is not None:
                 move, _, size = use.get("transform", "").partition(")")
                 x, y = (float(v) for v in move.split("(")[1].split(","))

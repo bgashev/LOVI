@@ -408,6 +408,7 @@ class ScoreView(QWidget):
                                  self.change_how(name, key == "on" if name == "repeat" else int(key)))
         self.how_btn = IconButton("tune", "Как писать", self.toggle_how, "flat", self)
         self.undo_btn = IconButton("undo", "", self.undo, "flat", self)
+        self.edit_btn = IconButton("notes", "В редактор", self.to_editor, "flat", self)
         self.left_btn = IconButton("", "Левая", lambda: self.toggle_hand(0), "flat", self)
         self.right_btn = IconButton("", "Правая", lambda: self.toggle_hand(1), "flat", self)
         self.peek_btn = IconButton("notes", "Ноты", self.toggle_peek, "flat", self)
@@ -445,6 +446,7 @@ class ScoreView(QWidget):
         for item in (self.levels, self.time, self.listen, self.note):
             item.setParent(self)
         for item, tip in ((self.play_btn, "Играть или пауза (пробел)"), (self.undo_btn, "Отменить правку ноты"),
+                          (self.edit_btn, "Открыть эти ноты в «Нотном редакторе»"),
                           (self.left_btn, "Левая рука: слышно или нет"), (self.right_btn, "Правая рука: слышно или нет"),
                           (self.peek_btn, "Строка нот над клавишами"), (self.loop_btn, "Крутить четыре такта по кругу (L)"),
                           (self.metro_btn, "Метроном: щёлкает вместе с музыкой"),
@@ -854,6 +856,20 @@ class ScoreView(QWidget):
             self.source, self.pending = key, (self.moment, resume)
             self.sound()
 
+    def to_editor(self):
+        """Эти же ноты — в «Нотный редактор», на то же место песни."""
+        made = self.made.get(self.level)
+        if not made:
+            return
+        from ..notation.model import Q, from_arranged
+        self.pause()
+        score = from_arranged(made["score"], self.title, self.artist)
+        beat = max(0.0, self.timing().record.beat(self.moment))
+        box, song, moment = self.page.box, self.page.path, self.moment
+        box.open("notes")
+        if box.page is not None and box.page.key == "notes":
+            box.page.take(score, song, int(beat * Q), moment)
+
     def toggle_hand(self, hand):
         item, other = (self.left_btn, self.right_btn) if hand == 0 else (self.right_btn, self.left_btn)
         if item.on and not other.on:        # молчать обеим незачем: меняемся местами
@@ -1053,7 +1069,7 @@ class ScoreView(QWidget):
         self.how_btn.setVisible(self.level in (5, 6))
         self.undo_btn.setVisible(bool(self.steps) and self.level == 4)
         x = w
-        groups = [[self.undo_btn], [self.how_btn], [self.left_btn, self.right_btn, self.peek_btn]]
+        groups = [[self.undo_btn], [self.how_btn, self.edit_btn], [self.left_btn, self.right_btn, self.peek_btn]]
         room = w - self.levels.width() - 24
         need = sum(i.sizeHint().width() + 8 for g in groups for i in g if not i.isHidden())
         for group in groups:

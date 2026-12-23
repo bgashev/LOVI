@@ -1,0 +1,356 @@
+"""Правки партитуры. Каждая функция меняет Score на месте и оставляет его верным:
+голоса не накладываются сами на себя, за концом пьесы появляются новые такты."""
+from .model import LEFT, Q, RIGHT, WHOLE, Mark, Pitch, Tuplet, Event, at_place, moved, spell
+from ..analysis.score import spelling
+
+LOW, HIGH = 21, 108          # клавиатура рояля
+
+
+def swap(score, old, new):
+    score.events[score.events.index(old)] = new
+    return new
+
+
+def tidy(score):
+    """Лиги без своих нот, пустые многоли и метки за концом — вон."""
+    known = {e.id for e in score.events}
+    score.slurs = [s for s in score.slurs if s[0] in known and s[1] in known]
+    end = score.end
+    score.marks = [m for m in score.marks if m.t < end]
+    score.pedals = [t for t in score.pedals if t < end]
+
+
+def grow(score, t):
+    """Тактов хватает до t."""
+    while score.end < t:
+        score.bars += 1
+
+
+def clear(score, staff, voice, a, b, keep=None):
+    """Освободить [a, b): начавшееся раньше укорачивается, начавшееся внутри убирается."""
+    out = []
+    for e in score.events:
+        if e is keep or e.staff != staff or e.voice != voice or e.end <= a or e.t >= b:
+            out.append(e)
+        elif e.t < a:
+            out.append(moved(e, d=a - e.t))
+    score.events = out
+    # многоль, задетая не целиком, теряет смысл: её остаток убираем вместе с ней
+    for x in [x for x in score.tuplets if x.staff == staff and x.voice == voice and x.t < b and x.end > a]:
+        inside = x.t <= a and b <= x.end and (a - x.t) * x.num % x.d == 0 or x.t == a and x.end == b
+        if not inside:
+            score.tuplets.remove(x)
+            score.events = [e for e in score.events if e is keep or not (
+                e.staff == staff and e.voice == voice and x.t <= e.t < x.end)]
+
+
+def put(score, staff, voice, t, d, pitches, loud=0.0):
+    """Поставить ноту или аккорд поверх того, что было."""
+    grow(score, t + d)
+    clear(score, staff, voice, t, t + d)
+    event = Event(score.fresh(), t, d, staff, voice, tuple(sorted(pitches, key=lambda p: p.midi)), loud)
+    score.events.append(event)
+    tidy(score)
+    return event
+
+
+def join(score, event, pitch):
+    """Добавить звук в аккорд."""
+    if any(p.midi == pitch.midi for p in event.pitches):
+        return event
+    return swap(score, event, moved(event, pitches=tuple(sorted((*event.pitches, pitch), key=lambda p: p.midi))))
+
+
+def remove(score, picked):
+    """picked — {id: {midi…} или None — всё событие}."""
+    out = []
+    for e in score.events:
+        if e.id not in picked:
+            out.append(e)
+            continue
+        some = picked[e.id]
+        left = tuple(p for p in e.pitches if some is not None and p.midi not in some)
+        if left:
+            out.append(moved(e, pitches=left))
+    score.events = out
+    tidy(score)
+
+
+def resize(score, event, d):
+    """Новая длина; что мешает справа, уступает."""
+    d = max(Q // 16, d)
+    grow(score, event.t + d)
+    if d > event.d:
+        clear(score, event.staff, event.voice, event.end, event.t + d, keep=event)
+    return swap(score, event, moved(event, d=d))
+
+
+def pitch_to(score, event, old, new):
+    """Заменить звук old (midi) на Pitch new; None, если нельзя."""
+    if not LOW <= new.midi <= HIGH or any(p.midi == new.midi and p.midi != old for p in event.pitches):
+        return None
+    rest = [p for p in event.pitches if p.midi != old]
+    return swap(score, event, moved(event, pitches=tuple(sorted((*rest, new), key=lambda p: p.midi))))
+
+
+def stepped(score, event, pitch, steps):
+    """Звук на steps ступеней выше по ладу."""
+    return at_place(pitch.place + steps, None, score.key_at(event.t)[0])
+
+
+def half(score, event, pitch, n):
+    """Звук на n полутонов выше: вверх пишем диезами, вниз бемолями, свои ноты лада — как в ключе."""
+    fifths, minor = score.key_at(event.t)
+    midi = pitch.midi + n
+    if n % 12 == 0:
+        return Pitch(midi, pitch.step, pitch.alter)
+    for place in range(pitch.place - 1, pitch.place + 2):
+        own = at_place(place, None, fifths)
+        if own.midi == midi:
+            return own
+    for step, natural in zip(spelling.LETTERS, spelling.NATURAL):
+        if natural == midi % 12:
+            return Pitch(midi, step, 0)
+    side = 1 if n > 0 else -1
+    natural = (midi - side) % 12
+    return Pitch(midi, spelling.LETTERS[spelling.NATURAL.index(natural)], side)
+
+
+def respell(pitch):
+    """Та же клавиша другим именем: до-диез ↔ ре-бемоль."""
+    at = spelling.LETTERS.index(pitch.step)
+    for way in (1, -1) if pitch.alter >= 0 else (-1, 1):
+        letter = (at + way) % 7
+        alter = (pitch.midi - spelling.NATURAL[letter] + 6) % 12 - 6
+        if abs(alter) <= 1:
+            return Pitch(pitch.midi, spelling.LETTERS[letter], alter)
+    return pitch
+
+
+def sharpen(score, event, midi, alter):
+    """Поставить знак alter на ту же линейку."""
+    pitch = next(p for p in event.pitches if p.midi == midi)
+    return pitch_to(score, event, midi, Pitch(pitch.midi - pitch.alter + alter, pitch.step, alter))
+
+
+def shift(score, event, t, staff=None, voice=None):
+    """Перенести событие в другое место, руку или голос."""
+    staff, voice = event.staff if staff is None else staff, event.voice if voice is None else voice
+    t = max(0, t)
+    grow(score, t + event.d)
+    score.events.remove(event)
+    clear(score, staff, voice, t, t + event.d)
+    new = moved(event, t=t, staff=staff, voice=voice)
+    score.events.append(new)
+    return new
+
+
+def across(score, event, midi, staff):
+    """Один звук аккорда — в другую руку (к тому, что там уже стоит в этот миг)."""
+    pitch = next(p for p in event.pitches if p.midi == midi)
+    remove(score, {event.id: {midi}})
+    there = next((e for e in score.events if e.staff == staff and e.voice == event.voice and e.t == event.t), None)
+    if there:
+        return join(score, there, pitch)
+    return put(score, staff, event.voice, event.t, event.d, [pitch], event.loud)
+
+
+def tuplet(score, staff, voice, t, d, num=3, den=2):
+    """Разбить [t, t + d) на num равных; ноты, что там начинались, садятся на новые места.
+    None, если отрезок выходит за такт или задевает другую многоль."""
+    if t + d > score.starts()[score.bar_at(t) + 1] or any(
+            x.staff == staff and x.voice == voice and x.t < t + d and x.end > t for x in score.tuplets):
+        return None
+    was = [e for e in score.line(staff, voice) if t <= e.t < t + d]
+    clear(score, staff, voice, t, t + d)
+    score.tuplets.append(Tuplet(t, d, staff, voice, num, den))
+    made = [moved(e, t=t + k * d // num, d=d // num) for k, e in enumerate(was[:num])]
+    score.events += made
+    tidy(score)
+    return made
+
+
+def untuplet(score, x):
+    """Убрать многоль: ноты остаются обычными, сколько влезет."""
+    was = [e for e in score.line(x.staff, x.voice) if x.t <= e.t < x.end]
+    score.tuplets.remove(x)
+    for e in was:
+        score.events.remove(e)
+    size = x.d // x.den
+    out = [moved(e, t=x.t + k * size, d=size) for k, e in enumerate(was[:x.den])]
+    score.events += out
+    tidy(score)
+    return out
+
+
+def mend(score):
+    """Многоли, через которые теперь проходит тактовая черта, становятся обычными нотами."""
+    for x in list(score.tuplets):
+        if x.end > score.starts()[score.bar_at(x.t) + 1]:
+            untuplet(score, x)
+
+
+def slur(score, ids):
+    """Лига от первой до последней из выбранных; уже есть такая — снять."""
+    events = sorted((e for e in score.events if e.id in ids), key=lambda e: (e.t, e.staff))
+    if len(events) < 2:
+        return False
+    first = events[0]
+    last = [e for e in events if e.staff == first.staff and e.voice == first.voice][-1]
+    if last is first:
+        return False
+    pair = (first.id, last.id)
+    if pair in score.slurs:
+        score.slurs.remove(pair)
+    else:
+        score.slurs.append(pair)
+    return True
+
+
+def tie(score, event):
+    """Связать с такими же звуками следующего события: два становятся одним, если одинаковы."""
+    after = next((e for e in score.line(event.staff, event.voice) if e.t == event.end), None)
+    if not after or {p.midi for p in after.pitches} != {p.midi for p in event.pitches}:
+        return None
+    score.events.remove(after)
+    score.slurs = [tuple(event.id if x == after.id else x for x in s) for s in score.slurs]
+    out = swap(score, event, moved(event, d=event.d + after.d))
+    score.slurs = [s for s in score.slurs if s[0] != s[1]]
+    tidy(score)
+    return out
+
+
+def transpose(score, picked, semitones):
+    """Выбранное (или всё, если picked пуст) на semitones. Вся пьеса меняет и знаки при ключе."""
+    everything = not picked
+    before = {e.id: score.key_at(e.t) for e in score.events}
+    if everything:
+        score.keys = [(bar, spelling.fifths((spelling.pc(*spelling.TONICS[f]) + semitones - (3 if m else 0)) % 12, m), m)
+                      for bar, f, m in score.keys]
+    out = []
+    for e in score.events:
+        if everything or e.id in picked:
+            fifths, minor = score.key_at(e.t) if everything else before[e.id]
+            high = [spell(p.midi + semitones, fifths, minor) for p in e.pitches]
+            if min(p.midi for p in high) >= LOW and max(p.midi for p in high) <= HIGH:
+                e = moved(e, pitches=tuple(high))
+        out.append(e)
+    score.events = out
+    if everything:
+        from ..analysis.score import harmony
+        marks = []
+        for m in score.marks:
+            chord = harmony.read(m.text) if m.kind == "chord" else None
+            if chord:
+                fifths, minor = score.key_at(m.t)
+                new = harmony.Chord((chord.root + semitones) % 12, chord.quality,
+                                    None if chord.bass is None else (chord.bass + semitones) % 12)
+                m = Mark(m.t, m.kind, new.name(fifths, minor), m.staff)
+            marks.append(m)
+        score.marks = marks
+
+
+# --- такты ---
+def _slide(score, t, by):
+    """Всё, что начинается с t, сдвинуть на by тиков."""
+    go = lambda x: moved(x, t=x.t + by) if x.t >= t else x
+    score.events = [go(e) for e in score.events]
+    score.tuplets = [go(x) for x in score.tuplets]
+    score.marks = [go(m) for m in score.marks]
+    score.pedals = [p + by if p >= t else p for p in score.pedals]
+
+
+def insert_bars(score, bar, count=1):
+    """Пустые такты перед bar (bar == bars — в конец)."""
+    t, size = score.starts()[bar], score.size(min(bar, score.bars - 1))
+    score.events = [moved(e, d=t - e.t) if e.t < t < e.end else e for e in score.events]
+    _slide(score, t, size * count)
+    score.keys = [(b + count if b >= bar and b else b, *rest) for b, *rest in score.keys]
+    score.meters = [(b + count if b >= bar and b else b, *rest) for b, *rest in score.meters]
+    score.bars += count
+
+
+def delete_bars(score, first, last):
+    """Вырезать такты first…last включительно; хотя бы один остаётся."""
+    starts = score.starts()
+    a, b = starts[first], starts[last + 1]
+    count = last - first + 1
+    if count >= score.bars:
+        score.events, score.tuplets, score.marks, score.pedals, score.slurs = [], [], [], [], []
+        score.bars = 1
+        return
+    key, meter = score.key(min(last + 1, score.bars - 1)), score.meter(min(last + 1, score.bars - 1))
+    for staff in (RIGHT, LEFT):
+        for voice in (0, 1):
+            clear(score, staff, voice, a, b)
+    score.tuplets = [x for x in score.tuplets if not a <= x.t < b]
+    score.marks = [m for m in score.marks if not a <= m.t < b]
+    score.pedals = [p for p in score.pedals if not a <= p < b]
+    _slide(score, b, a - b)
+    for name, own in (("keys", key), ("meters", meter)):
+        kept = [x for x in getattr(score, name) if x[0] < first] + [(first, *own)] + \
+            [(x[0] - count, *x[1:]) for x in getattr(score, name) if x[0] > last + 1]
+        out = []
+        for x in kept:
+            if not out or out[-1][1:] != x[1:]:
+                out.append(x)
+        setattr(score, name, out)
+    score.bars -= count
+    tidy(score)
+
+
+def set_key(score, bar, fifths, minor):
+    """Тональность с такта bar. Ноты звучат как звучали, меняется только запись."""
+    score.keys = sorted([k for k in score.keys if k[0] != bar] + [(bar, fifths, minor)])
+    until = next((k[0] for k in score.keys if k[0] > bar), score.bars)
+    starts = score.starts()
+    score.events = [moved(e, pitches=tuple(spell(p.midi, fifths, minor) for p in e.pitches))
+                    if starts[bar] <= e.t < starts[until] else e for e in score.events]
+
+
+def set_meter(score, bar, n, d):
+    """Размер с такта bar: музыка остаётся на месте, такты перечерчиваются."""
+    end = max([score.end, *(e.end for e in score.events)])
+    score.meters = sorted([m for m in score.meters if m[0] < bar] + [(bar, n, d)])
+    score.bars = max(bar + 1, 1)
+    grow(score, end)
+    mend(score)
+
+
+# --- буфер ---
+def copy(score, ids):
+    """Выбранное → кусок: [(сдвиг, событие)], многоли, длина."""
+    events = [e for e in score.events if e.id in ids]
+    if not events:
+        return None
+    first = min(e.t for e in events)
+    lanes = {(e.staff, e.voice) for e in events}
+    last = max(e.end for e in events)
+    tuplets = [x for x in score.tuplets if (x.staff, x.voice) in lanes and first <= x.t and x.end <= max(last, x.t + 1)]
+    return {"events": [moved(e, t=e.t - first) for e in events], "length": last - first,
+            "tuplets": [moved(x, t=x.t - first) for x in tuplets],
+            "slurs": [s for s in score.slurs if set(s) <= {e.id for e in events}]}
+
+
+def paste(score, piece, t, staff=None):
+    """Вставить кусок с места t. staff — куда, если кусок с одного стана. Возвращает новые id."""
+    staves = {e.staff for e in piece["events"]}
+    move = staff - next(iter(staves)) if staff is not None and len(staves) == 1 else 0
+    grow(score, t + piece["length"])
+    for lane in {(e.staff, e.voice) for e in piece["events"]}:
+        clear(score, lane[0] + move, lane[1], t, t + piece["length"])
+    score.tuplets += [moved(x, t=x.t + t, staff=x.staff + move) for x in piece["tuplets"]]
+    names = {}
+    for e in piece["events"]:
+        new = moved(e, id=score.fresh(), t=e.t + t, staff=e.staff + move)
+        names[e.id] = new.id
+        score.events.append(new)
+    score.slurs += [(names[a], names[b]) for a, b in piece["slurs"]]
+    mend(score)
+    tidy(score)
+    return list(names.values())
+
+
+def grid(d):
+    """Шаг, по которому садится нота длиной d."""
+    return min(Q, d if d in (WHOLE >> k for k in range(7)) else d // 3)

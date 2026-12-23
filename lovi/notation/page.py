@@ -1,0 +1,1083 @@
+"""«Нотный редактор»: экран инструмента."""
+import os
+
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QFileDialog, QFrame, QLineEdit, QScrollArea
+
+from .. import stats, store
+from ..analysis.icons import IconButton
+from ..studio import TOP, FullPage, drop_menu, text
+from ..toolparts import painter
+from ..voiceparts import cool
+from ..widgets import T
+from . import edit
+from .keys_in import KeysIn
+from .model import LEFT, Q, RIGHT, WHOLE, Pitch, Score, at_place, moved, spell
+from .paper import Layout, Press
+from .parts import NoteCard, Song, Tool
+from .sheet import Sheet
+from .sound import Piano, notes
+
+MASK = "Ноты LOVI (*.lovinotes)"
+RU = ("До", "Ре", "Ми", "Фа", "Соль", "Ля", "Си")
+MAJORS = ("До-бемоль", "Соль-бемоль", "Ре-бемоль", "Ля-бемоль", "Ми-бемоль", "Си-бемоль", "Фа", "До", "Соль", "Ре", "Ля", "Ми",
+          "Си", "Фа-диез", "До-диез")
+MINORS = ("Ля-бемоль", "Ми-бемоль", "Си-бемоль", "Фа", "До", "Соль", "Ре", "Ля", "Ми", "Си", "Фа-диез", "До-диез", "Соль-диез",
+          "Ре-диез", "Ля-диез")
+METERS = ((4, 4), (3, 4), (2, 4), (6, 8), (12, 8), (9, 8), (3, 8), (5, 4), (7, 8), (2, 2))
+LETTERS = {Qt.Key_C: 0, Qt.Key_D: 1, Qt.Key_E: 2, Qt.Key_F: 3, Qt.Key_G: 4, Qt.Key_A: 5, Qt.Key_B: 6}
+SIGN = {-2: "♭♭", -1: "♭", 0: "", 1: "♯", 2: "𝄪"}
+
+
+def key_name(fifths, minor):
+    return (MINORS if minor else MAJORS)[fifths + 7] + (" минор" if minor else " мажор")
+
+
+def say(pitch):
+    return f"{RU['CDEFGAB'.index(pitch.step)]}{SIGN[pitch.alter]} {pitch.octave}"
+
+
+class NotesPage(FullPage):
+    key, title, empty = "notes", "Нотный редактор", "Открыть ноты"
+    want, least = (1220, 820), (940, 660)
+    masks = MASK
+
+    def __init__(self, box):
+        super().__init__(box)
+        self.consent.hide()
+        self.score, self.path, self.dirty = Score(), "", False
+        self.press, self.layout_ = Press(), None
+        self.past, self.future = [], []
+        self.level, self.dots, self.rest, self.alter = 2, 0, False, None     # чем пишем: 2 — четверть
+        self.voice, self.staff, self.caret, self.pen = 0, RIGHT, 0, True
+        self.picked = {}                             # {id: {midi…} или None — целиком}
+        self.piece = None                            # буфер
+        self.base = None                             # снимок до перетаскивания
+        self.held, self.chord = set(), None          # клавиши MIDI-клавиатуры, нажатые вместе
+        self.second = 0.0
+        self.piano = Piano(self)
+        self.piano.moved.connect(self.follow)
+        self.piano.stopped.connect(self.halted)
+        self.piano.failed.connect(self.say)
+        self.keys = KeysIn(self)
+        self.keys.pressed.connect(self.key_down)
+        self.keys.released.connect(lambda midi: self.held.discard(midi))
+
+        self.sheet = Sheet(self)
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidget(self.sheet)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setFocusPolicy(Qt.NoFocus)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"
+                                  "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }"
+                                  f"QScrollBar::handle:vertical {{ background: {T['line']}; border-radius: 4px; min-height: 48px; }}"
+                                  "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
+                                  "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.place_card())
+        self.sheet.pressed.connect(self.on_press)
+        self.sheet.dragged.connect(self.on_drag)
+        self.sheet.released.connect(self.on_release)
+        self.sheet.framed.connect(self.on_frame)
+        self.sheet.titled.connect(self.edit_title)
+        self.card = NoteCard(self)
+        self.card.asked.connect(self.on_card)
+        self.song = Song(self)
+        self.song.asked.connect(self.on_song)
+        self.entry = QLineEdit(self)
+        self.entry.setAlignment(Qt.AlignCenter)
+        self.entry.hide()
+        self.entry.editingFinished.connect(self.title_done)
+
+        self.song_btn = IconButton("tune", "Пьеса", self.toggle_song, "flat", self)
+        self.file_btn = IconButton("file", "Файл", self.file_menu, "flat", self)
+        self.back_song = IconButton("wave", "Разбор", self.to_analysis, "flat", self)
+        self.back_song.setToolTip("Вернуться к разбору этой песни")
+        self.back_song.hide()
+        self.source = ""                             # песня, из разбора которой пришли ноты
+        self.head = (self.back_song, self.song_btn, self.file_btn)
+        self.play_btn = IconButton("play", "", self.toggle, "go", self)
+        self.play_btn.setToolTip("Играть  ·  Пробел")
+        tool = lambda *a: Tool(*a)
+        self.pen_btn = tool("pen", "Перо: клик ставит ноту", self.toggle_pen, self, "N")
+        self.note_btns = [tool(f"note{n}", name, lambda n=n: self.set_level(n), self, key) for n, (name, key) in enumerate(
+            (("Целая", "7"), ("Половинная", "6"), ("Четверть", "5"), ("Восьмая", "4"), ("Шестнадцатая", "3"),
+             ("Тридцать вторая", "2")))]
+        self.dot_btn = tool("dot", "С точкой", self.toggle_dot, self, ".")
+        self.tuplet_btn = tool("tuplet", "Триоль", self.toggle_tuplet, self, "Ctrl+3")
+        self.rest_btn = tool("rest4", "Пауза", self.toggle_rest, self, "0")
+        self.sign_btns = {a: tool(kind, name, lambda a=a: self.set_sign(a), self, key) for a, kind, name, key in (
+            (-1, "flat", "Бемоль", "−"), (0, "natural", "Бекар", "="), (1, "sharp", "Диез", "+"))}
+        self.tie_btn = tool("tie", "Связать одинаковые", self.do_tie, self, "T")
+        self.slur_btn = tool("slur", "Лига", self.do_slur, self, "S")
+        self.voice_btns = [tool(f"voice{v + 1}", f"Голос {v + 1}", lambda v=v: self.set_voice(v), self,
+                                f"Ctrl+Alt+{v + 1}") for v in (0, 1)]
+        self.undo_btn = tool("undo", "Отменить", self.undo, self, "Ctrl+Z")
+        self.redo_btn = tool("redo", "Вернуть", self.redo, self, "Ctrl+Y")
+        self.bin_btn = tool("bin", "Удалить", self.drop, self, "Del")
+        self.groups = [[self.pen_btn], [*self.note_btns, self.dot_btn, self.tuplet_btn, self.rest_btn],
+                       [*self.sign_btns.values(), self.tie_btn, self.slur_btn], self.voice_btns,
+                       [self.undo_btn, self.redo_btn, self.bin_btn]]
+        self.caps = []
+        self.keeper = QTimer(self)
+        self.keeper.setSingleShot(True)
+        self.keeper.setInterval(900)
+        self.keeper.timeout.connect(self.keep)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.wake()
+
+    # --- файл ------------------------------------------------------------------------
+    @property
+    def nest(self):
+        return os.path.join(str(store.data_dir()), "notation")
+
+    @property
+    def draft(self):
+        return os.path.join(self.nest, "черновик.lovinotes")
+
+    def wake(self):
+        """Открыться там, где остановились."""
+        try:
+            with open(self.draft, encoding="utf-8") as source:
+                self.score = Score.parse(source.read())
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            self.score = Score()
+        self.fresh()
+
+    def fresh(self):
+        """Партитура сменилась целиком."""
+        self.piano.stop()
+        self.past, self.future, self.picked = [], [], {}
+        self.caret, self.second = 0, 0.0
+        self.pen = not self.score.events
+        self.relay()
+
+    def keep(self):
+        """Черновик пишется сам: закрыть программу не страшно."""
+        try:
+            os.makedirs(self.nest, exist_ok=True)
+            self.write(self.draft)
+        except OSError:
+            pass
+
+    def write(self, target):
+        with open(target + ".tmp", "w", encoding="utf-8") as out:
+            out.write(self.score.dump())
+        os.replace(target + ".tmp", target)
+
+    def open_score(self, score, path=""):
+        """Показать готовую партитуру (из файла или из другого инструмента)."""
+        self.score, self.path, self.dirty = score, path, not path
+        self.source = ""
+        self.back_song.hide()
+        self.fresh()
+        self.arrange()
+        self.keeper.start()
+
+    def take(self, score, song="", t=0, moment=0.0):
+        """Ноты из другого инструмента: прежний черновик откладывается, место в песне сохраняется."""
+        self.guard(lambda: self.open_score(score))
+        self.source = song
+        self.back_song.setVisible(bool(song))
+        self.arrange()
+        self.caret = max(0, min(t - t % Q, score.end - 1))      # на долю: оттуда удобно продолжать
+        self.second = self.caret * 60 / score.bpm / Q
+        self.show_caret()
+
+    def to_analysis(self):
+        song, box = self.source, self.box
+        if not os.path.isfile(song):
+            return self.say("Песня переехала или удалена: разбор не открыть")
+        self.piano.stop()
+        box.open("analysis")
+        page = box.page
+        if page is not None and page.key == "analysis" and (page.path != song or not page.result):
+            page.load(song)
+
+    def file_menu(self):
+        drop_menu(self.file_btn, [("Новая", self.new), ("Открыть…", self.browse), ("Сохранить", self.save),
+                                  ("Сохранить как…", self.save_as)])
+
+    def new(self):
+        self.guard(lambda: self.open_score(Score()))
+
+    def guard(self, action):
+        """Несохранённое не пропадает молча: прошлая партитура уходит в запасной файл."""
+        if self.dirty and self.score.events:
+            try:
+                os.makedirs(self.nest, exist_ok=True)
+                self.write(os.path.join(self.nest, "прошлый черновик.lovinotes"))
+            except OSError:
+                pass
+        action()
+
+    def browse(self):
+        start = self.box.host.settings.get("folder", "")
+        path, _ = QFileDialog.getOpenFileName(self.window(), "Открыть ноты", start,
+                                              MASK + ";;Прошлый черновик (прошлый*.lovinotes)")
+        if path:
+            self.load(path)
+
+    def load(self, path):
+        try:
+            with open(path, encoding="utf-8") as source:
+                score = Score.parse(source.read())
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as problem:
+            return self.say(f"Не открылось: {str(problem)[:80] or 'файл повреждён'}")
+        self.guard(lambda: self.open_score(score, path))
+        self.dirty = False
+
+    def add(self, paths):
+        good = [p for p in paths if p.lower().endswith(".lovinotes")]
+        if good:
+            self.load(good[0])
+
+    def clear(self):
+        pass
+
+    def save(self):
+        if not self.path:
+            return self.save_as()
+        try:
+            self.write(self.path)
+            self.dirty = False
+            self.say("Сохранено")
+        except OSError:
+            self.say("Не сохранилось: папка недоступна или файл занят")
+
+    def save_as(self):
+        name = "".join(c for c in self.score.title if c not in '\\/:*?"<>|').strip() or "Ноты"
+        start = self.path or os.path.join(self.box.host.settings.get("folder", ""), name + ".lovinotes")
+        path, _ = QFileDialog.getSaveFileName(self.window(), "Сохранить ноты", start, MASK)
+        if path:
+            self.path = path if path.lower().endswith(".lovinotes") else path + ".lovinotes"
+            self.save()
+
+    def say(self, line):
+        self.box.toast(line)
+
+    # --- правка с отменой ---------------------------------------------------------------
+    def do(self, action, hear=True):
+        """Выполнить правку. Если ничего не изменилось, отмены не будет."""
+        before = self.score.snapshot()
+        out = action()
+        if self.score.snapshot() != before:
+            self.past.append((before, self.caret))
+            self.past = self.past[-300:]
+            self.future = []
+            self.touched()
+        self.relay()
+        return out
+
+    def touched(self):
+        self.dirty = True
+        self.keeper.start()
+        if self.piano.on:
+            self.piano.stop()
+
+    def travel(self, one, other):
+        if not one:
+            return
+        shot, caret = one.pop()
+        other.append((self.score.snapshot(), self.caret))
+        self.score.restore(shot)
+        self.caret, self.picked = min(caret, self.score.end - 1), {}
+        self.touched()
+        self.relay()
+
+    def undo(self):
+        self.travel(self.past, self.future)
+
+    def redo(self):
+        self.travel(self.future, self.past)
+
+    def relay(self):
+        """Переложить строки (готовые берутся из памяти) и обновить кнопки."""
+        known = {e.id: {p.midi for p in e.pitches} for e in self.score.events}
+        self.picked = {id: some if some is None else some & known[id] for id, some in self.picked.items()
+                       if id in known and (some is None or some & known[id])}
+        try:
+            self.layout_ = Layout(self.press, self.score)
+        except RuntimeError as problem:
+            self.say(f"Лист не разложился: {problem}")
+            return
+        self.caret = max(0, min(self.caret, self.score.end))
+        self.sheet.goal = self.sheet.ghost = None
+        self.sheet.set_layout(self.layout_)
+        self.paint_state()
+
+    def names(self, picked=None):
+        """Имена головок выбранного."""
+        out = set()
+        for placed in self.layout_.rows if self.layout_ else ():
+            for name in placed.row.heads:
+                if name[0] != "n":
+                    continue
+                id, _, k = map(int, name[1:].split("_"))
+                some = (self.picked if picked is None else picked).get(id, ())
+                event = self.by_id.get(id)
+                if event and (some is None or k < len(event.pitches) and event.pitches[k].midi in some):
+                    out.add(name)
+        return out
+
+    def paint_state(self):
+        self.by_id = {e.id: e for e in self.score.events}
+        self.sheet.picked = self.names()
+        self.sheet.pen = self.pen
+        self.sheet.caret = self.caret if self.pen and not self.piano.on else None
+        for n, item in enumerate(self.note_btns):
+            item.set_on(n == self.level)
+        self.dot_btn.set_on(bool(self.dots))
+        self.rest_btn.set_on(self.rest)
+        self.pen_btn.set_on(self.pen)
+        self.tuplet_btn.set_on(bool(self.score.tuplet_at(*self.lane(), self.spot())))
+        for a, item in self.sign_btns.items():
+            item.set_on(a == self.alter)
+        for v, item in enumerate(self.voice_btns):
+            item.set_on(v == self.voice)
+        self.undo_btn.setEnabled(bool(self.past))
+        self.redo_btn.setEnabled(bool(self.future))
+        self.bin_btn.setEnabled(bool(self.picked))
+        self.tie_btn.setEnabled(bool(self.picked))
+        self.slur_btn.setEnabled(len(self.picked) > 1)
+        self.sheet.update()
+        self.place_card()
+        self.show_song()
+        self.update()
+
+    # --- чем пишем -------------------------------------------------------------------
+    def brush(self):
+        return self.level, self.dots, self.rest, self.alter
+
+    @property
+    def length(self):
+        base = WHOLE >> self.level
+        return base * 3 // 2 if self.dots else base
+
+    def lane(self):
+        return self.staff, self.voice
+
+    def spot(self):
+        one = self.one()
+        return one[0].t if one and not self.pen else min(self.caret, self.score.end - 1)
+
+    def snap(self, staff, t):
+        """Ближайшее место сетки для нынешней длительности."""
+        t = max(0, min(self.score.end - 1, t + Q // 40))      # у самой черты — уже следующий такт
+        x = self.score.tuplet_at(staff, self.voice, int(t))
+        if x:
+            size = x.d // x.num
+            return x.t + min(x.num - 1, round((t - x.t) / size)) * size
+        bar = self.score.bar_at(int(t))
+        start, size = self.score.starts()[bar], self.score.size(bar)
+        step = min(WHOLE // self.score.meter(bar)[1] if self.level <= 2 else Q, WHOLE >> self.level)
+        return start + max(0, min((size - 1) // step, round((t - start) / step))) * step
+
+    def set_level(self, level):
+        self.level = level
+        self.restyle()
+
+    def toggle_dot(self):
+        self.dots = 0 if self.dots else 1
+        self.restyle()
+
+    def restyle(self):
+        """Новая длительность — и для пера, и для выбранных нот."""
+        events = [self.by_id[i] for i in self.picked]
+        if events and not self.pen:
+            self.do(lambda: [self.stretch(e) for e in sorted(events, key=lambda e: e.t)])
+        else:
+            self.paint_state()
+
+    def stretch(self, event):
+        event = self.score.get(event.id)
+        if event:
+            x = self.score.tuplet_at(event.staff, event.voice, event.t)
+            d = self.length * x.den // x.num if x else self.length
+            edit.resize(self.score, event, min(d, x.end - event.t) if x else d)
+
+    def toggle_rest(self):
+        self.rest = not self.rest
+        if self.rest and self.picked and not self.pen:
+            self.rest = False
+            return self.drop()
+        self.paint_state()
+
+    def set_sign(self, alter):
+        if self.picked and not self.pen:
+            return self.do(lambda: self.each(lambda e, p: Pitch(p.midi - p.alter + alter, p.step, alter)))
+        self.alter = None if self.alter == alter else alter
+        self.paint_state()
+
+    def set_voice(self, voice):
+        if self.picked and not self.pen:
+            events = [self.by_id[i] for i in self.picked if self.by_id[i].voice != voice]
+            if events:
+                self.do(lambda: [edit.shift(self.score, self.score.get(e.id), e.t, voice=voice) for e in events
+                                 if self.score.get(e.id)])
+        self.voice = voice
+        self.paint_state()
+
+    def toggle_pen(self):
+        self.pen = not self.pen
+        if self.pen:
+            one = self.one()
+            if one:
+                self.caret, self.staff, self.voice = one[0].t, one[0].staff, one[0].voice
+            self.picked = {}
+            self.keys.open()
+        self.paint_state()
+
+    # --- поставить ноту --------------------------------------------------------------
+    def place(self, staff, t, pitch, join=False, loud=0.0):
+        """Нота, звук в аккорд или пауза в месте t. Возвращает событие."""
+        x = self.score.tuplet_at(staff, self.voice, t)
+        d = self.length
+        if x:
+            d = min(max(x.d // x.num, d * x.den // x.num // (x.d // x.num) * (x.d // x.num)), x.end - t)
+        self.staff = staff
+        if self.rest:
+            edit.grow(self.score, t + d)
+            edit.clear(self.score, staff, self.voice, t, t + d)
+            self.caret = t + d
+            return None
+        there = next((e for e in self.score.events if e.staff == staff and e.voice == self.voice and e.t == t), None)
+        if there and join:
+            out = edit.join(self.score, there, pitch)
+        else:
+            out = edit.put(self.score, staff, self.voice, t, d, [pitch], loud)
+        self.caret = out.end
+        self.picked = {out.id: {pitch.midi}}
+        return out
+
+    def on_press(self, touch):
+        self.close_song()
+        if touch["name"].startswith("n"):
+            return self.choose_head(touch)
+        if touch["name"]:                                      # пауза: место ввода
+            bar, lane, at = touch["name"][1:].split("_")
+            self.staff, self.voice = int(lane[0]), int(lane[1])
+            self.caret, self.picked = self.score.starts()[int(bar)] + int(at), {}
+            self.second = self.caret * 60 / self.score.bpm / Q
+            return self.paint_state()
+        spot = touch["spot"]
+        if not spot:
+            self.picked = {}
+            return self.paint_state()
+        _, staff, t, place = spot
+        fifths, _ = self.score.key_at(t)
+        pitch = at_place(place, self.alter, fifths)
+        if not edit.LOW <= pitch.midi <= edit.HIGH:
+            return
+        self.do(lambda: self.place(staff, t, pitch, True))
+        self.alter = None
+        if not self.rest:
+            self.piano.ping([pitch.midi])
+        self.paint_state()
+
+    def choose_head(self, touch):
+        id, _, k = map(int, touch["name"][1:].split("_"))
+        event = self.by_id[id]
+        midi, mods = event.pitches[k].midi, touch["mods"]
+        if mods & Qt.ControlModifier:
+            some = set(self.picked.get(id) or (p.midi for p in event.pitches) if id in self.picked else ())
+            some ^= {midi}
+            self.picked[id] = some
+            if not some:
+                self.picked.pop(id)
+        elif mods & Qt.ShiftModifier and self.picked:
+            times = [self.by_id[i].t for i in self.picked] + [event.t]
+            staves = {self.by_id[i].staff for i in self.picked} | {event.staff}
+            self.picked = {e.id: None for e in self.score.events if e.staff in staves and min(times) <= e.t <= max(times)}
+        elif not (id in self.picked and (self.picked[id] is None or midi in self.picked[id])):
+            self.picked = {id: {midi}}
+        self.staff, self.voice = event.staff, event.voice
+        self.caret = event.t
+        self.second = event.t * 60 / self.score.bpm / Q
+        if not self.pen and len(self.picked) == 1:
+            self.read_length(event)
+        self.base = (self.score.snapshot(), dict(self.picked), midi)
+        self.piano.ping([midi])
+        self.paint_state()
+
+    def read_length(self, event):
+        x = self.score.tuplet_at(event.staff, event.voice, event.t)
+        d = event.d * x.num // x.den if x else event.d
+        for level in range(6):
+            for dots in (0, 1):
+                if (WHOLE >> level) * (3 if dots else 2) // 2 == d:
+                    self.level, self.dots = level, dots
+
+    # --- тянуть мышью ----------------------------------------------------------------
+    def on_drag(self, touch, time, steps):
+        if not self.base:
+            return
+        shot, picked, midi = self.base
+        steps = round(steps)
+        id = int(touch["name"][1:].split("_")[0])
+        self.score.restore(shot)
+        self.picked = dict(picked)
+        main = self.score.get(id)
+        goal = main.t
+        if time:
+            goal = self.snap(main.staff, main.t + time)
+        by = goal - main.t
+        heard = None
+        if by:
+            for e in sorted((self.score.get(i) for i in picked), key=lambda e: -e.t if by > 0 else e.t):
+                if self.score.get(e.id) and e.t + by >= 0:
+                    edit.shift(self.score, self.score.get(e.id), e.t + by)
+        if steps:
+            fresh = {}
+            for i, some in picked.items():
+                event = self.score.get(i)
+                if not event:
+                    continue
+                made = set()
+                for p in sorted(event.pitches, key=lambda p: -p.midi if steps > 0 else p.midi):
+                    if some is None or p.midi in some:
+                        new = edit.stepped(self.score, event, p, steps)
+                        changed = edit.pitch_to(self.score, event, p.midi, new)
+                        event = changed or event
+                        made.add(new.midi if changed else p.midi)
+                        if i == id and p.midi == midi and changed:
+                            heard = new.midi
+                fresh[i] = made if some is not None else None
+            self.picked = fresh
+        if heard is not None and heard != getattr(self, "last_heard", None):
+            self.piano.ping([heard])
+        self.last_heard = heard
+        self.relay()
+
+    def on_release(self, moved_far):
+        if self.base and moved_far and self.score.snapshot() != self.base[0]:
+            self.past.append((self.base[0], self.caret))
+            self.future = []
+            edit.tidy(self.score)
+            self.touched()
+        self.base, self.last_heard = None, None
+        self.relay()
+
+    def on_frame(self, box, number, add):
+        picked = dict(self.picked) if add else {}
+        for placed in self.layout_.rows:
+            if placed.page != number:
+                continue
+            for name, head in placed.row.heads.items():
+                if name[0] == "n" and box.contains(head.translated(placed.x, placed.y).center()):
+                    id, _, k = map(int, name[1:].split("_"))
+                    event = self.by_id[id]
+                    if picked.get(id, ()) is not None:
+                        picked.setdefault(id, set()).add(event.pitches[k].midi)
+        self.picked = picked
+        self.paint_state()
+
+    # --- действия с выбранным --------------------------------------------------------
+    def one(self):
+        """(событие, Pitch), если выбран ровно один звук."""
+        if len(self.picked) != 1:
+            return None
+        id, some = next(iter(self.picked.items()))
+        event = self.score.get(id)
+        if not event:
+            return None
+        chosen = [p for p in event.pitches if some is None or p.midi in some]
+        return (event, chosen[0]) if len(chosen) == 1 else None
+
+    def each(self, change):
+        """Каждому выбранному звуку — новый Pitch от change(событие, звук)."""
+        fresh, heard = {}, []
+        for id, some in self.picked.items():
+            event = self.score.get(id)
+            chosen = [p for p in event.pitches if some is None or p.midi in some]
+            new = [change(event, p) for p in chosen]
+            rest = [p for p in event.pitches if p not in chosen]
+            if len({p.midi for p in (*rest, *new)}) < len(event.pitches) or \
+                    any(not edit.LOW <= p.midi <= edit.HIGH for p in new):
+                fresh[id] = some
+                continue
+            edit.swap(self.score, event, moved(event, pitches=tuple(sorted((*rest, *new), key=lambda p: p.midi))))
+            fresh[id] = None if some is None else {p.midi for p in new}
+            heard += [p.midi for p in new]
+        self.picked = fresh
+        self.piano.ping(heard[:6])
+
+    def drop(self):
+        if self.picked:
+            first = min(self.by_id[i].t for i in self.picked)
+            self.do(lambda: edit.remove(self.score, dict(self.picked)))
+            self.picked, self.caret = {}, first
+            self.paint_state()
+
+    def do_tie(self):
+        """Соединить с такой же нотой дальше; если её нет — продлить на свою длину."""
+        events = [self.by_id[i] for i in self.picked]
+        if not events:
+            return
+
+        def go():
+            for e in sorted(events, key=lambda e: -e.t):
+                e = self.score.get(e.id)
+                if e and not edit.tie(self.score, e):
+                    edit.resize(self.score, e, e.d + self.length)
+        self.do(go)
+
+    def do_slur(self):
+        if not self.do(lambda: edit.slur(self.score, set(self.picked))):
+            self.say("Выбери две ноты или больше в одной руке")
+
+    def toggle_tuplet(self, num=3):
+        staff, voice = self.lane()
+        one = self.one()
+        t = one[0].t if one else self.caret
+        if one:
+            staff, voice = one[0].staff, one[0].voice
+        there = self.score.tuplet_at(staff, voice, t)
+        if there:
+            return self.do(lambda: edit.untuplet(self.score, there))
+        den = {3: 2, 5: 4, 6: 4, 7: 4}[num]
+        d = one[0].d if one and not self.pen else (WHOLE >> self.level) * (2 if self.level > 2 else 1)
+        if d % num or d // num < Q // 24 or t + d > self.score.starts()[min(self.score.bar_at(t) + 1, self.score.bars)]:
+            return self.say("Здесь не помещается: слишком коротко или мешает тактовая черта")
+
+        def go():
+            edit.grow(self.score, t + d)
+            edit.tuplet(self.score, staff, voice, t, d, num, den)
+        self.do(go)
+        self.staff, self.voice, self.caret, self.pen = staff, voice, t, True
+        size = d // den
+        self.level = next((n for n in range(6) if WHOLE >> n == size), self.level)
+        self.dots = 0
+        self.picked = {}
+        self.paint_state()
+
+    def on_card(self, name):
+        one = self.one()
+        if not one:
+            return
+        event, pitch = one
+        if name == "drop":
+            self.drop()
+        elif name in ("octave+", "octave-"):
+            n = 12 if name.endswith("+") else -12
+            self.do(lambda: self.each(lambda e, p: Pitch(p.midi + n, p.step, p.alter)))
+        elif name == "respell":
+            self.do(lambda: self.each(lambda e, p: edit.respell(p)))
+        elif name == "hand":
+            other = LEFT if event.staff == RIGHT else RIGHT
+
+            def go():
+                new = edit.across(self.score, event, pitch.midi, other)
+                self.picked = {new.id: {pitch.midi}}
+                self.staff = other
+            self.do(go)
+
+    def place_card(self):
+        one = self.one()
+        if not one or self.pen or self.base or self.piano.on or not self.song.isHidden():
+            return self.card.hide()
+        event, pitch = one
+        k = event.pitches.index(pitch)
+        box = self.sheet.head_box(f"n{event.id}_0_{k}")
+        if box is None:
+            return self.card.hide()
+        area = QRectF(self.scroll.geometry())
+        spot = box.translated(self.sheet.mapTo(self, self.sheet.rect().topLeft()))
+        if not area.contains(spot.center()):
+            return self.card.hide()
+        self.card.show_at(say(pitch), spot, area)
+
+    # --- пьеса -----------------------------------------------------------------------
+    def toggle_song(self):
+        if self.song.isHidden():
+            self.song.show()
+            self.show_song()
+            self.place_card()
+        else:
+            self.close_song()
+
+    def close_song(self):
+        self.song.hide()
+
+    def show_song(self):
+        if self.song.isHidden():
+            return
+        bar = self.score.bar_at(self.spot())
+        values = {"key": key_name(*self.score.key(bar)), "meter": "%d/%d" % self.score.meter(bar),
+                  "bpm": str(self.score.bpm), "bars": str(self.score.bars)}
+        box = self.song_btn.geometry()
+        self.song.show_values(values, max(box.right(), 320), box.bottom() + 10)
+
+    def on_song(self, name):
+        bar = self.score.bar_at(self.spot())
+        # знак или размер ставится туда, где он сейчас действует: так меняется вся часть
+        if name == "key":
+            at = next(b for b, *_ in reversed(self.score.keys) if b <= bar)
+            minor = self.score.key(bar)[1]
+            entries = [(key_name(f, m), lambda f=f, m=m: self.do(lambda: edit.set_key(self.score, at, f, m)))
+                       for m in (minor,) for f in range(-6, 7)]
+            entries.append(("Мажорные…" if minor else "Минорные…", lambda: self.other_keys(at, not minor)))
+            drop_menu(self.song.pick["key"], entries)
+        elif name == "meter":
+            at = next(b for b, *_ in reversed(self.score.meters) if b <= bar)
+            drop_menu(self.song.pick["meter"], [(f"{n}/{d}", lambda n=n, d=d: self.do(
+                lambda: edit.set_meter(self.score, at, n, d))) for n, d in METERS])
+        elif name in ("bpm+", "bpm-"):
+            to = max(20, min(300, self.score.bpm + (1 if name[-1] == "+" else -1)))
+            self.do(lambda: setattr(self.score, "bpm", to))
+        elif name == "bars+":
+            self.do(lambda: edit.insert_bars(self.score, self.score.bars))
+        elif name == "bars-":
+            last = self.score.bars - 1
+            busy = any(e.end > self.score.starts()[last] for e in self.score.events)
+            if last and not busy:
+                self.do(lambda: edit.delete_bars(self.score, last, last))
+            elif busy:
+                self.say("В последнем такте есть ноты: сначала убери их")
+
+    def other_keys(self, at, minor):
+        QTimer.singleShot(0, lambda: drop_menu(self.song.pick["key"], [
+            (key_name(f, minor), lambda f=f: self.do(lambda: edit.set_key(self.score, at, f, minor))) for f in range(-6, 7)]))
+
+    def edit_title(self):
+        box = self.sheet.on_screen(0, QRectF(300, 130, 1500, 110)).translated(self.sheet.mapTo(self, self.sheet.rect().topLeft()))
+        self.entry.setStyleSheet(f"QLineEdit {{ background: white; color: #16130f; border: 2px solid {T['ac']}; "
+                                 f"border-radius: 14px; font-size: {max(16, int(box.height() * .5))}px; font-weight: 800; }}")
+        self.entry.setGeometry(box.toRect())
+        self.entry.setText(self.score.title)
+        self.entry.show()
+        self.entry.raise_()
+        self.entry.setFocus()
+        self.entry.selectAll()
+
+    def title_done(self):
+        if self.entry.isHidden():
+            return
+        name = self.entry.text().strip() or "Без названия"
+        self.entry.hide()
+        self.do(lambda: setattr(self.score, "title", name))
+        self.setFocus()
+
+    # --- звук ------------------------------------------------------------------------
+    def toggle(self):
+        if self.piano.on:
+            return self.piano.stop()
+        line = notes(self.score)
+        if not line:
+            return self.say("Пока нечего играть: поставь первую ноту")
+        beat = 60 / self.score.bpm / Q
+        begin = self.caret * beat if self.pen or self.picked else self.second
+        finish = max(n[0] + n[1] for n in line)
+        if begin >= max(n[0] for n in line) + .01:
+            begin = 0.0
+        if self.piano.play(line, begin, finish):
+            self.play_btn.set_icon("stop")
+            self.line = sorted(self.score.events, key=lambda e: e.t)
+            self.paint_state()
+
+    def follow(self, second):
+        t = second * Q * self.score.bpm / 60
+        self.second = second
+        self.sheet.playing = max(0, min(t, self.score.end - 1))
+        now = {e.id: None for e in self.line if e.t <= t < e.end}
+        if now != getattr(self, "now", None):
+            self.now = now
+            self.sheet.sounding = self.names(now)
+        box = self.sheet.row_box(int(self.sheet.playing))
+        bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
+        if box.top() < bar.value() or box.bottom() > bar.value() + high:
+            goal = max(0, int(box.top() - 40))
+            bar.setValue(bar.value() + int((goal - bar.value()) * .2) if abs(goal - bar.value()) > 4 else goal)
+        self.sheet.update()
+
+    def halted(self):
+        self.play_btn.set_icon("play")
+        self.sheet.playing, self.sheet.sounding, self.now = None, set(), None
+        self.paint_state()
+
+    # --- MIDI-клавиатура --------------------------------------------------------------
+    def key_down(self, midi, force):
+        if not self.isVisible():
+            return
+        self.piano.ping([midi], max(.2, force))
+        if not self.pen:
+            return
+        first = not self.held
+        self.held.add(midi)
+        pitch = spell(midi, *self.score.key_at(min(self.caret, self.score.end - 1)))
+        chord = self.score.get(self.chord) if self.chord and not first else None
+        rest, self.rest = self.rest, False
+
+        def go():
+            if chord:                                  # клавиши, взятые вместе, — один аккорд
+                out = edit.join(self.score, chord, pitch)
+            else:
+                out = self.place(self.staff, self.caret, pitch)
+            self.chord, self.picked = out.id, {out.id: None}
+        self.do(go)
+        self.rest = rest
+        self.show_caret()
+
+    # --- клавиши ---------------------------------------------------------------------
+    def keyPressEvent(self, event):
+        key, mods = event.key(), event.modifiers()
+        ctrl, shift, alt = (bool(mods & m) for m in (Qt.ControlModifier, Qt.ShiftModifier, Qt.AltModifier))
+        # буквы узнаём по месту на клавиатуре: в русской раскладке они те же
+        native = event.nativeVirtualKey()
+        if 65 <= native <= 90:
+            key = native
+        if self.hotkey(key, ctrl, shift, alt):
+            return event.accept()
+        super().keyPressEvent(event)
+
+    def hotkey(self, key, ctrl, shift, alt):
+        if ctrl and alt and key in (Qt.Key_1, Qt.Key_2):
+            self.set_voice(key - Qt.Key_1)
+        elif ctrl and key == Qt.Key_Z:
+            self.redo() if shift else self.undo()
+        elif ctrl and key == Qt.Key_Y:
+            self.redo()
+        elif ctrl and key == Qt.Key_S:
+            self.save_as() if shift else self.save()
+        elif ctrl and key == Qt.Key_O:
+            self.browse()
+        elif ctrl and key == Qt.Key_A:
+            self.pen, self.picked = False, {e.id: None for e in self.score.events}
+            self.paint_state()
+        elif ctrl and key in (Qt.Key_C, Qt.Key_X):
+            piece = edit.copy(self.score, set(self.picked))
+            if piece:
+                self.piece = piece
+                if key == Qt.Key_X:
+                    self.drop()
+        elif ctrl and key == Qt.Key_V:
+            self.paste()
+        elif ctrl and key in (Qt.Key_3, Qt.Key_5, Qt.Key_6, Qt.Key_7):
+            self.toggle_tuplet(key - Qt.Key_0)
+        elif key in (Qt.Key_Up, Qt.Key_Down) and self.picked:
+            way = 1 if key == Qt.Key_Up else -1
+            if alt:
+                self.do(lambda: self.each(lambda e, p: edit.stepped(self.score, e, p, way)))
+            else:
+                n = way * (12 if ctrl else 1)
+                self.do(lambda: self.each(lambda e, p: edit.half(self.score, e, p, n)))
+        elif key in (Qt.Key_Left, Qt.Key_Right):
+            self.step(1 if key == Qt.Key_Right else -1, shift, ctrl)
+        elif ctrl:
+            return False
+        elif key == Qt.Key_Space:
+            self.toggle()
+        elif key in (Qt.Key_Delete, Qt.Key_Backspace):
+            if self.pen and key == Qt.Key_Backspace and not self.picked:
+                self.step(-1, False, False)
+            self.drop()
+        elif key == Qt.Key_N:
+            self.toggle_pen()
+        elif key == Qt.Key_T:
+            self.do_tie()
+        elif key == Qt.Key_S:
+            self.do_slur()
+        elif key == Qt.Key_H:
+            self.on_card("hand")
+        elif key in LETTERS:
+            self.letter(LETTERS[key], shift)
+        elif Qt.Key_2 <= key <= Qt.Key_7:
+            self.set_level(Qt.Key_7 - key)
+        elif key == Qt.Key_0:
+            if self.pen:
+                rest, self.rest = self.rest, True
+                self.do(lambda: self.place(self.staff, self.caret, None))
+                self.rest = rest
+                self.picked = {}
+                self.show_caret()
+            else:
+                self.toggle_rest()
+        elif key in (Qt.Key_Period, Qt.Key_Comma):
+            self.toggle_dot()
+        elif key in (Qt.Key_Minus, Qt.Key_Equal, Qt.Key_Plus):
+            self.set_sign({Qt.Key_Minus: -1, Qt.Key_Equal: 0, Qt.Key_Plus: 1}[key])
+        elif key in (Qt.Key_Home, Qt.Key_End):
+            self.caret, self.picked = (0 if key == Qt.Key_Home else self.score.end - 1), {}
+            self.second = self.caret * 60 / self.score.bpm / Q
+            self.show_caret()
+        else:
+            return False
+        return True
+
+    def letter(self, step, join):
+        """Нота буквой: октава — ближайшая к прошлой; с Shift — в тот же аккорд."""
+        if not self.pen:
+            one = self.one()
+            if one:
+                self.caret, self.staff, self.voice = one[0].t, one[0].staff, one[0].voice
+            self.pen = True
+            self.keys.open()
+        line = [e for e in self.score.line(*self.lane()) if e.t < self.caret or e.id in self.picked]
+        near = line[-1].pitches[-1].place if line else 35 if self.staff == RIGHT else 21
+        place = min((o * 7 + step for o in range(0, 10)), key=lambda x: (abs(x - near), -x))
+        there = self.score.get(next(iter(self.picked))) if join and len(self.picked) == 1 else None
+        if there:
+            place = next(o * 7 + step for o in range(0, 11) if o * 7 + step > there.pitches[-1].place)
+        t = there.t if there else self.caret
+        pitch = at_place(place, self.alter, self.score.key_at(min(t, self.score.end - 1))[0])
+        rest, self.rest = self.rest, False
+        self.do(lambda: self.place(self.staff, t, pitch, bool(there)))
+        self.rest, self.alter = rest, None
+        self.piano.ping([pitch.midi])
+        self.show_caret()
+
+    def step(self, way, wide, bars):
+        """Стрелки: по нотам; с Shift — тянуть выделение; с Ctrl — по тактам."""
+        if bars:
+            bar = self.score.bar_at(self.spot()) + way
+            self.caret, self.picked = self.score.starts()[max(0, min(self.score.bars - 1, bar))], {}
+        elif self.pen and not wide:
+            line = self.score.line(*self.lane())
+            marks = {e.t for e in line} | {e.end for e in line}
+            size = WHOLE >> self.level
+            free = self.caret + way * size
+            near = [m for m in marks if (m - self.caret) * way > 0]
+            goal = min([*near, free], key=lambda m: abs(m - self.caret))
+            self.caret, self.picked = max(0, min(self.score.end, goal)), {}
+        else:
+            line = self.score.line(*self.lane())
+            now = [n for n, e in enumerate(line) if e.id in self.picked]
+            if not now:
+                n = next((n for n, e in enumerate(line) if e.t >= self.caret), len(line) - 1)
+            else:
+                n = (max(now) if way > 0 else min(now)) + way
+            if not 0 <= n < len(line):
+                return
+            if wide:
+                self.picked[line[n].id] = None
+            else:
+                e = line[n]
+                self.picked = {e.id: {e.pitches[-1].midi}}
+                self.caret = e.t
+                self.read_length(e)
+                self.piano.ping([p.midi for p in e.pitches])
+        self.second = min(self.caret, self.score.end - 1) * 60 / self.score.bpm / Q
+        self.show_caret()
+
+    def show_caret(self):
+        """Место ввода всегда на виду."""
+        self.paint_state()
+        box = self.sheet.row_box(min(self.caret, self.score.end - 1))
+        bar, high = self.scroll.verticalScrollBar(), self.scroll.viewport().height()
+        if box.top() < bar.value() or box.bottom() > bar.value() + high:
+            bar.setValue(max(0, int(box.top() - 40)))
+
+    def paste(self):
+        if not self.piece:
+            return
+        t = self.caret if self.pen or not self.picked else min(self.by_id[i].t for i in self.picked)
+        new = self.do(lambda: edit.paste(self.score, self.piece, min(t, self.score.end), self.staff))
+        self.picked = {i: None for i in new}
+        self.caret = t + self.piece["length"]
+        self.show_caret()
+
+    def escape(self):
+        if not self.entry.isHidden():
+            self.entry.hide()
+        elif not self.song.isHidden():
+            self.close_song()
+        elif self.piano.on:
+            self.piano.stop()
+        elif self.pen and self.score.events:
+            self.toggle_pen()
+        elif self.picked:
+            self.picked = {}
+        else:
+            return False
+        self.paint_state()
+        return True
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier:
+            self.sheet.zoom = max(.6, min(2.4, self.sheet.zoom * (1.1 if event.angleDelta().y() > 0 else 1 / 1.1)))
+            self.sheet.fit()
+            self.place_card()
+            return event.accept()
+        super().wheelEvent(event)
+
+    # --- экран -----------------------------------------------------------------------
+    def heading_text(self):
+        return self.score.title if self.score.events else self.title
+
+    def status(self):
+        bar = self.score.bar_at(self.spot())
+        saved = "" if not self.path else " · " + os.path.basename(self.path) + (" · изменён" if self.dirty else "")
+        return f"{key_name(*self.score.key(bar))} · {self.score.bpm}{saved}"
+
+    def arrange(self):
+        super().arrange()
+        if not hasattr(self, "caps"):
+            return
+        for item in (self.back_btn,):
+            item.setStyleSheet(f"QPushButton {{ background: {cool().name()}; border: none; border-radius: 22px; }}")
+        self.caps = []
+        x = self.width() - 22
+        head = [i for i in self.head if not i.isHidden()]
+        wides = [i.sizeHint().width() - 6 for i in head]
+        x -= sum(wides) + 10
+        self.caps.append(QRectF(x, TOP + 4, sum(wides) + 10, 44))
+        self.head_edge = x - 8
+        at = x + 4
+        for item, wide in zip(head, wides):
+            item.setGeometry(int(at), TOP + 8, wide, 36)
+            at += wide + 2
+        low = self.height() - 70
+        self.play_btn.setGeometry(22, low + 2, 54, 54)
+        count = sum(map(len, self.groups))
+        room = self.width() - 22 - 90 - 10 * (len(self.groups) - 1) - 8 * len(self.groups)
+        cell = max(30, min(44, room // count))
+        total = count * cell + 8 * len(self.groups) + 10 * (len(self.groups) - 1)
+        x = max(90, (self.width() - total) / 2 + 30)
+        x = min(x, self.width() - 22 - total)
+        for group in self.groups:
+            self.caps.append(QRectF(x, low + 6, len(group) * cell + 8, 46))
+            for n, item in enumerate(group):
+                item.setGeometry(int(x + 4 + n * cell), low + 10, cell, 38)
+            x += len(group) * cell + 18
+        self.scroll.setGeometry(14, TOP + 60, self.width() - 28, low - TOP - 66)
+        self.place_card()
+        self.show_song()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(cool())
+        for box in self.caps:
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+
+    def refresh(self):
+        super().refresh()
+        stats.track("tool.notes")
+        self.keys.open()
+        self.setFocus()
+
+    def retheme(self):
+        super().retheme()
+        self.arrange()
+
+    def hideEvent(self, event):
+        if not hasattr(self, "caps"):
+            return super().hideEvent(event)
+        self.piano.stop()
+        self.piano.close()
+        if self.keeper.isActive():
+            self.keeper.stop()
+            self.keep()
+        super().hideEvent(event)
+
+    def halt(self):
+        self.piano.stop()
+
+    def shutdown(self):
+        if self.keeper.isActive():
+            self.keeper.stop()
+            self.keep()
+        self.keys.close()
+        self.piano.shutdown()
