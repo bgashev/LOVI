@@ -119,7 +119,7 @@ def events(score, live=None, hands=(True, True)):
                     late = n * .045 if note.roll else n * .004
                     loud = note.velocity
                     if score.level in (5, 6) and len(note.pitches) > 1:     # ведёт верх в правой и бас в левой
-                        lead = n == (0 if line % 2 else len(note.pitches) - 1)
+                        lead = n == (len(note.pitches) - 1 if line % 2 else 0)       # линии: левая, правая
                         loud *= 1 if lead else .8
                     out.append((begin + late, seconds, midi, loud))
     return sorted(out), starts

@@ -5,6 +5,7 @@
 и соседние ступени лада. Под длинной нотой правая тихо раскладывает аккорд.
 Чем выше уровень, тем подвижнее линия и богаче левая. Ритмы только из восьмых, четвертей и четверти
 с точкой: рисунок 3+3+2 на слух путается с триолями."""
+from ...theory.voices import hidden, parallel
 from .accomp import added, bass_tones, scale
 from .arrange import BEAT, _chord_notes, hold
 
@@ -78,11 +79,18 @@ def tune(player, measure, parts, bar, level):
             aim = middle + first + (second - first) * at / total
             strong = n == 0 or size >= BEAT
             if strong:
-                before = notes[-1][2] if notes else player.voice
+                was = notes[-1] if notes else None
+                before = was[2] if was else player.voice
+                here = player.hands.find(chord) if n == 0 else None
+                bass, old = player.hands.low(chord), player.frame
                 pool = [m for m in range(67, 90) if m % 12 in tones]
                 # ближе к дуге, без больших скачков и без топтания на одной ноте
                 pick = min(pool, key=lambda m: abs(m - aim) + .45 * abs(m - (before or aim))
-                           + (4 if m == before else 0))
+                           + (4 if m == before else 0)
+                           + (manners(before, old, m, bass, here) if n == 0 else 0))
+                if n == 0:
+                    player.hands.voicing(chord)          # план голосов идёт вместе с мелодией
+                    player.frame = (bass, player.hands.find(chord))
                 notes.append([at, size, pick, chord])
             else:
                 notes.append([at, size, None, chord])
@@ -103,14 +111,39 @@ def tune(player, measure, parts, bar, level):
         else:                               # проходящая
             note[2] = step(before, steps, way)
         note[2] = min(91, max(65, note[2]))
+        ahead = notes[n + 1] if n + 1 < len(notes) else None
+        if ahead and ahead[2] is not None and ahead[3] != note[3]:      # перед сменой гармонии не ведём параллелей
+            low, new = player.hands.low(note[3]), player.hands.low(ahead[3])
+            if parallel(note[2], low, ahead[2], new) is not None:
+                for other in (step(ahead[2], steps, 1), step(ahead[2], steps, -1), step(before, steps, -way)):
+                    if 65 <= other <= 91 and parallel(other, low, ahead[2], new) is None:
+                        note[2] = other
+                        break
     if notes:
         player.voice = notes[-1][2]
     return notes
 
 
-def under(top, chord, floor, count):
+def manners(before, old, midi, bass, here):
+    """Штраф мелодии за невежливый вход в новую гармонию: параллели с басом, брошенный вводный тон."""
+    if before is None or not old:
+        return 0
+    low, was = old
+    cost = 9 if parallel(before, low, midi, bass) is not None else 2.5 if hidden(before, low, midi, bass) else 0
+    if was:
+        known = was[3]
+        if known["lead"] is not None and known["resolves"] and before % 12 == known["lead"]:
+            cost += 0 if midi == before + 1 else 6
+        if known["seventh"] is not None and before % 12 == known["seventh"]:
+            cost += 0 if midi - before in (0, -1, -2) else 5
+    return cost
+
+
+def under(top, chord, floor, count, lead=None):
     """Тоны аккорда под верхней нотой, не ближе терции к ней и в пределах октавы."""
     tones = {(chord.root + t) % 12 for t in chord.tones}
+    if lead is not None and top % 12 == lead:      # вводный тон не удваиваем
+        tones.discard(lead)
     pool = [m for m in range(top - 3, max(floor, top - 13), -1) if m % 12 in tones]
     # терция и септима важнее удвоенной тоники
     third = (chord.root + chord.tones[1]) % 12
@@ -212,10 +245,12 @@ def write_bar(player, measure, parts, bar, level, ahead, opens):
                 count = 1 if head else 0
             else:
                 count = 2 if head else 1 if size >= BEAT and level >= 4 else 0
-            chordal = under(top, chord, floor, count)
+            known = player.hands.find(chord)
+            lead = known[3]["lead"] if known else None
+            chordal = under(top, chord, floor, count, lead)
             if kind == "chorus" and level == 5 and size >= BEAT and top + 12 <= 93 and top - 12 <= floor + 3:
                 chordal = [m for m in chordal if m >= top - 9][:1]
-            inner = under(top, chord, floor, 3)
+            inner = under(top, chord, floor, 3, lead)
             if size >= 8 and level >= 4 and kind in ("verse", "chorus") and inner and not quick:
                 # длинная нота звенит, а под ней тихо раскладывается аккорд
                 hold(measure.right, at, 2, total, _chord_notes([*chordal, top], chord, measure), velocity=.6)

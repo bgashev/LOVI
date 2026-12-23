@@ -9,7 +9,7 @@
 Время внутри такта — в шестнадцатых (доля = 4)."""
 from dataclasses import dataclass, field
 
-from . import harmony, spelling
+from . import lead, harmony, spelling
 
 BEAT = 4
 LEVELS = {6: "Аккомпанемент", 5: "Аккорды"}
@@ -77,6 +77,7 @@ class Score:
     live: bool = False        # прослушивание дышит вместе с записью
     begin: float = 0.0        # с какой секунды записи начинаются ноты
     origins: dict = field(default_factory=dict)   # (тик, midi) → услышанная нота: по ней нота правится
+    harmony: list = field(default_factory=list)    # [(тик, такт, Chord, Key)] — смены аккордов (lead.py)
 
     def notes(self):
         """[(такт, голос, место, тик от начала, длина с лигами, [midi], [id на листе])] — каждая нота один раз."""
@@ -184,9 +185,29 @@ class Hands:
         self.level = level
         self.right = None
         self.bass = None
+        self.path, self.at = [], -1      # план голосов на всю песню: [(аккорд, ноты, бас, приметы)]
+
+    def follow(self, line, above=None, high=False):
+        """Обращения подбираются сразу на всю последовательность (lovi/theory/voices.py)."""
+        notes = lead.plan(line, self, above, high)
+        self.bass = None
+        self.path = [(item[2], high, self.low(item[2]), lead.facts(line, n))
+                     for n, (item, high) in enumerate(zip(line, notes))]
+
+    def find(self, chord, move=False):
+        """Место аккорда в плане: нынешний или следующий."""
+        for spot in (self.at, self.at + 1, self.at - 1, self.at - 2):
+            if 0 <= spot < len(self.path) and self.path[spot][0] == chord:
+                if move:
+                    self.at = spot
+                return self.path[spot]
+        return None
 
     def voicing(self, chord):
-        """Midi-высоты аккорда для правой руки: обращение, ближайшее к прошлому."""
+        """Midi-высоты аккорда для правой руки: обращение по плану, а без него — ближайшее к прошлому."""
+        found = self.find(chord, True)
+        if found:
+            return list(found[1])
         tones = list(chord.tones)
         if self.level == 1:
             tones = tones[:3]
@@ -221,6 +242,9 @@ class Hands:
         return best
 
     def low(self, chord):
+        found = self.find(chord)
+        if found:
+            return found[2]
         low, high = {1: (43, 54), 5: (36, 47)}[self.level]
         near = self.bass if self.bass is not None else (low + high) // 2
         self.bass = _closest(chord.low, low, high, near)
@@ -294,6 +318,9 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
     simplify = (lambda c: c.triad()) if level == 1 else (lambda c: c)
     hands, out, written = Hands(level if level == 1 else 5), [], []
     previous = None
+    if level == 5:
+        hands.follow(lead.harmony(bars, [spans(bar, simplify, most=0) for bar in bars]),
+                     lambda chord, bass: bass + 12)
     for n, bar in enumerate(bars):
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
                           pickup=n == 0 and bar.beats < size)
@@ -346,6 +373,8 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
         found = tempo.marks(spans_of, bpm) if level == 4 else {}
         for n, (measure, lengths) in enumerate(zip(out, spans_of)):
             measure.spans, measure.tempo = lengths, found.get(n, [])
-    return Score(level, bpm, size, out, fixed, hall=(3 if pedal is True else int(pedal)) if level in (5, 6) else 0, unit=unit,
+    score = Score(level, bpm, size, out, fixed, hall=(3 if pedal is True else int(pedal)) if level in (5, 6) else 0, unit=unit,
                  compound=mood == "compound", swing=mood == "swing", live=live and level == 4,
-                 begin=bars[0].start if bars else 0.0, origins=origins)
+                 begin=bars[0].start if bars else 0.0, origins=origins,
+                 harmony=lead.harmony(out, written, unit))
+    return lead.polish(score) if level in (5, 6) else score

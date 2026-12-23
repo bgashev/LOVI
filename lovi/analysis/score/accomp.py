@@ -12,6 +12,7 @@
 линия, левая шире, на 4 и 5 подводка к припеву (bold.py).
 Громкость не зависит от уровня: её раскладывает express() по разделам, фразам и долям.
 Время в шестнадцатых (доля = 4)."""
+from . import lead
 from .arrange import BEAT, Hands, _chord_notes, hold
 
 CALM = ("вступ", "финал", "конц")
@@ -66,8 +67,8 @@ def added(chord, signs, octave):
 
 def moved(chord, high, signs):
     """Тот же аккорд, где тоника заменена на вторую ступень (add2 без диссонанса с ладом)."""
-    if (chord.root + 2) % 12 not in scale(signs):
-        return None
+    if (chord.root + 2) % 12 not in scale(signs) or max(high) % 12 == chord.root:
+        return None         # двигается внутренний голос: верх ведёт мелодию по плану
     out = [m + 2 if m % 12 == chord.root else m for m in high]
     return sorted(set(out)) if out != high else None
 
@@ -79,6 +80,7 @@ class Player:
         self.times = {}          # вид фактуры → сколько таких разделов уже было
         self.kind, self.turn = "verse", 0
         self.voice = None        # последняя нота мелодической линии (bold.py)
+        self.frame = None        # (бас, место в плане) прошлой гармонии
 
     def section(self, title):
         self.kind = mood(title)
@@ -205,6 +207,7 @@ def write(measures, segments, bpm, flair=2):
     """measures — пустые такты, segments — [(начало, длина, Chord|None)] каждого."""
     from . import bold
     player = Player(bpm, flair)
+    player.hands.follow(lead.harmony(measures, segments), lambda chord, base: bass_tones(chord, base, 127)[2], True)
     player.section(measures[0].section if measures else "")
     chords = [[c for _, _, c in s if c] for s in segments]
     since, places = 0, []
