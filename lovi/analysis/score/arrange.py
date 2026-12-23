@@ -276,7 +276,7 @@ def _chords(measure, bar, hands, segments, bpm, last, repeat, pedal):
             at += size
 
 
-def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=2):
+def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live=True, flair=3):
     """Разбор песни → Score выбранного вида. full — все услышанные ноты; None — решить самим:
     соло рояля пишем целиком, песню с голосом — так, чтобы её можно было сыграть."""
     level = level if level in HEARS else level_of(level)
@@ -315,6 +315,10 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
     if level == 6 and out:
         from . import accomp
         accomp.write(out, written, bpm, flair)
+    elif level == 5 and out:
+        from . import accomp
+        accomp.express(out, accomp.places_of(out))
+    if level == 6 and out:
         if not pedal:
             for measure in out:
                 measure.pedal.clear()

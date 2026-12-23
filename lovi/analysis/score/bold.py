@@ -1,122 +1,158 @@
-"""«Смело»: тот же набор аккордов, но каждый такт фразы сыгран по-своему.
+"""Креативность 3–5: у правой руки своя мелодическая линия, у левой широкое арпеджио.
 
-Всё, что не входит в аккорд, берётся только из лада по ключу: задержание (sus4 → терция),
-вторая ступень, подходящая нота баса перед сменой гармонии, пробежка перед припевом."""
-from .accomp import added, bass_tones, lift, scale
+Линия строится так: ритм такта берётся из мотива раздела (мотив повторяется каждые четыре такта,
+поэтому слышен как мысль), опорные ноты — тоны аккорда ближе к дуге фразы, слабые — проходящие
+и соседние ступени лада. Под длинной нотой правая тихо раскладывает аккорд.
+Чем выше уровень, тем подвижнее линия и богаче левая. Ритмы только из восьмых, четвертей и четверти
+с точкой: рисунок 3+3+2 на слух путается с триолями."""
+from .accomp import added, bass_tones, scale
 from .arrange import BEAT, _chord_notes, hold
 
+RHYTHM = {      # вид → уровень → четыре такта мотива, длины в шестнадцатых
+    "calm": {3: ((16,), (8, 8), (16,), (8, 8)),
+             4: ((8, 8), (8, 4, 4), (8, 8), (12, 4)),
+             5: ((8, 4, 4), (6, 2, 8), (8, 4, 4), (12, 4))},
+    "verse": {3: ((8, 8), (12, 4), (8, 8), (8, 4, 4)),
+              4: ((6, 2, 8), (8, 4, 4), (6, 2, 8), (4, 4, 4, 2, 2)),
+              5: ((6, 2, 4, 4), (4, 2, 2, 8), (6, 2, 4, 4), (4, 2, 2, 4, 2, 2))},
+    "chorus": {3: ((8, 4, 4), (8, 8), (8, 4, 4), (4, 4, 4, 4)),
+               4: ((6, 2, 4, 4), (8, 4, 4), (6, 2, 4, 4), (4, 4, 4, 2, 2)),
+               5: ((6, 2, 4, 2, 2), (8, 4, 2, 2), (6, 2, 4, 2, 2), (4, 2, 2, 4, 2, 2))},
+    "bridge": {3: ((16,), (8, 8), (8, 8), (4, 4, 4, 4)),
+               4: ((8, 8), (8, 4, 4), (4, 4, 8), (4, 4, 4, 4)),
+               5: ((8, 8), (6, 2, 8), (4, 4, 4, 4), (2, 2, 2, 2, 2, 2, 2, 2))},
+}
+CONTOUR = {     # куда тянется линия относительно середины раздела, полутоны по долям такта
+    "calm": ((0, 2), (3, 0), (-2, 1), (0, -3)),
+    "verse": ((-3, 0), (2, 0), (0, 4), (2, -2)),
+    "chorus": ((0, 3), (5, 2), (2, 5), (7, 3)),
+    "bridge": ((-6, -4), (-3, 0), (0, 3), (3, 8)),
+}
+MIDDLE = {"calm": 77, "verse": 73, "chorus": 78, "bridge": 74}
 
-def near(midi, signs, down=True):
-    """Соседняя ступень лада под (или над) нотой."""
-    step = -1 if down else 1
-    midi += step
-    while midi % 12 not in scale(signs):
-        midi += step
+
+def ladder(chord, signs):
+    """Ступени, по которым можно идти на этом аккорде: лад, исправленный под его тоны."""
+    tones = {(chord.root + t) % 12 for t in chord.tones}
+    strange = tones - scale(signs)
+    keep = {s for s in scale(signs) if not any((s - t) % 12 in (1, 11) for t in strange)}
+    return keep | tones
+
+
+def step(midi, steps, way):
+    """Соседняя ступень: way = 1 вверх, -1 вниз."""
+    midi += way
+    while midi % 12 not in steps:
+        midi += way
     return midi
 
 
-def suspended(chord, high, signs):
-    """Аккорд, где терция задержана квартой; None, если кварта не из лада."""
-    third = (chord.root + chord.tones[1]) % 12
-    fourth = (chord.root + 5) % 12
-    if chord.tones[1] not in (3, 4) or fourth not in scale(signs):
-        return None
-    return sorted({m + (fourth - third) % 12 if m % 12 == third else m for m in high})
-
-
-def even(midis, size, loud, count):
-    return [(size, [midis[n % len(midis)]], loud + (.1 if n == 0 else 0)) for n in range(count)]
-
-
-def cell(player, measure, chord, start, length, bar, ahead, opens):
-    """bar — номер такта в разделе; ahead — следующий аккорд; opens — дальше начинается припев."""
-    total = measure.beats * BEAT
-    signs, kind, fast = measure.signs, player.kind, player.bpm > 140
-    base = player.hands.low(chord)
-    fifth, octave, tenth = bass_tones(chord, base, 127)
-    twelfth = fifth + 12
-    high = lift(player.hands.voicing(chord), twelfth if kind == "verse" else tenth)
-    top = high[-1]
-    ninth = added(chord, signs, octave) or octave
-    count = length // 2
-    sus = suspended(chord, high, signs)
-    measure.pedal.append(start)
-    second = player.turn % 2 == 1
-    way = (bar + (2 if second else 0)) % 4
-
-    if kind == "verse":
-        if way == 0:            # широкая волна и задержание, которое разрешается в терцию
-            left = even([base, fifth, tenth, twelfth, tenth, fifth], 2, .42, count)
-            right = [(length // 2, sus, .52), (length - length // 2, high, .46)] if sus else [(length, high, .5)]
-        elif way == 1:          # правая рассыпается сверху вниз синкопами 3+3+2
-            left = even([base, fifth, octave, fifth], BEAT, .44, length // BEAT)
-            line = [top, high[-2], high[0], high[-2], top, high[0]]
-            right = [(size, [line[n]], .52 if n % 3 == 0 else .44) for n, size in enumerate((3, 3, 2, 3, 3, 2))]
-        elif way == 2:          # левая через вторую ступень, правая вступает со второй доли
-            left = even([base, fifth, octave, ninth, tenth, ninth, octave, fifth], 2, .42, count)
-            right = [(2, [top], .52), (2, high[:-1], .4), (BEAT + 2, high, .48), (2, [near(top, signs, False)], .46),
-                     (BEAT, high, .44)]
-        else:                   # бас долгими, правая поднимается по аккорду и дальше вверх
-            left = [(2 * BEAT, [base, fifth], .48), (2 * BEAT, [octave], .42)]
-            climb = [*high, *[m + 12 for m in high]]
-            right = even(climb[:7], 2, .42, 7) + [(2, [climb[-1]], .5)]
-            right = [(s, m, .4 + n * .02) for n, (s, m, _) in enumerate(right)]
-    elif kind == "chorus":
-        full = sorted({*high, high[0] + 12})
-        low = [base, octave]
-        if way % 2 == 0:
-            left = [(6, low, .7), (2, low, .54), (BEAT, [fifth], .56), (BEAT, low, .6)]
-            right = [(3, full, .72), (3, full, .6), (2, full, .58), (2, high, .54), (2, full, .66), (4, full, .6)]
-        else:                   # аккорд на доле, верхний голос отвечает на «и»
-            left = even([base, fifth, octave, fifth, tenth, fifth, octave, fifth], 2, .54, count)
-            right = []
-            for n in range(length // BEAT):
-                right += [(2, full, .7 if n == 0 else .6), (2, [near(full[-1], signs, False) if n % 2 else full[-1]], .5)]
-    elif kind == "calm":
-        left = even([base, fifth, tenth, twelfth], BEAT, .42, length // BEAT)
-        bells = [m + 12 if m + 12 <= 91 else m for m in (top, high[-2], high[0], high[-2])]
-        right = [(2 * BEAT, high, .44), (BEAT, [bells[0]], .42), (BEAT, [bells[1]], .38)] if bar % 2 == 0 \
-            else [(BEAT, [bells[0]], .42), (BEAT, [bells[1]], .4), (BEAT, [bells[2]], .38), (BEAT, [bells[3]], .36)]
-    else:                       # бридж: нарастает
-        left = [(BEAT, [base, octave], .42 + .07 * n) for n in range(length // BEAT)]
-        climb = [*high, high[0] + 12, high[1] + 12]
-        right = even(climb, 2, .42, len(climb))
-        right = [(s, m, .4 + n * .05) for n, (s, m, _) in enumerate(right)]
-        right[-1] = (max(2, length - 2 * (len(right) - 1)), right[-1][1], right[-1][2])
-
-    if fast:                    # быстро: короткие ноты склеиваем попарно, руки успевают
-        left, right = thin(left), thin(right)
-    left, right = fit(left, length), fit(right, length)
-    if opens and length >= 2 * BEAT:        # перед припевом: пробежка вверх по ладу
-        step = 2 if fast or player.bpm > 104 else 1
-        notes = [top + 12 if top + 12 <= 88 else top]
-        for _ in range(2 * BEAT // step - 1):
-            notes.append(near(notes[-1], signs))
-        notes.reverse()
-        right = fit(right, length - 2 * BEAT) + [(step, [m], .46 + .03 * n) for n, m in enumerate(notes)]
-    elif ahead and ahead != chord and kind in ("verse", "chorus") and way % 2 == 1 and length >= 2 * BEAT:
-        target = player.hands.low(ahead)    # подход баса: ступень под следующим
-        left = fit(left, length - 2) + [(2, [near(target, signs)], .5)]
-
-    for line, cells in ((measure.left, left), (measure.right, right)):
-        at = start
-        for size, midis, loud in cells:
-            hold(line, at, size, total, _chord_notes(midis, chord, measure), velocity=loud)
-            at += size
-
-
-def thin(cells):
-    out = []
-    for size, midis, loud in cells:
-        if out and out[-1][0] < BEAT and size < BEAT:
-            out[-1] = (out[-1][0] + size, out[-1][1], out[-1][2])
-        else:
-            out.append((size, midis, loud))
+def clip(sizes, start, length):
+    """Кусок ритма такта, попавший в [start, start + length)."""
+    out, at = [], 0
+    for size in sizes:
+        a, b = max(at, start), min(at + size, start + length)
+        if b > a:
+            out.append((a, b - a))
+        at += size
+    if at < start + length:
+        a = max(at, start)
+        out.append((a, start + length - a))
     return out
 
 
-def fit(cells, length):
-    """Ровно length: лишнее отрезаем, недостающее добираем повтором рисунка."""
+def tune(player, measure, parts, bar, level):
+    """Линия такта: {начало: (длина, высота)} по каждому куску с аккордом."""
+    kind, signs = player.kind, measure.signs
+    total = measure.beats * BEAT
+    sizes = RHYTHM[kind][level][bar % 4]
+    first, second = CONTOUR[kind][bar % 4]
+    # второй раз тот же раздел звучит чуть выше
+    middle = MIDDLE[kind] + (2 if player.turn else 0) + (1 if level == 5 else 0)
+    notes = []
+    for start, length, chord in parts:
+        if not chord:
+            continue
+        tones = {(chord.root + t) % 12 for t in chord.tones}
+        for n, (at, size) in enumerate(clip(sizes, start, length)):
+            aim = middle + first + (second - first) * at / total
+            strong = n == 0 or size >= BEAT
+            if strong:
+                before = notes[-1][2] if notes else player.voice
+                pool = [m for m in range(67, 90) if m % 12 in tones]
+                # ближе к дуге, без больших скачков и без топтания на одной ноте
+                pick = min(pool, key=lambda m: abs(m - aim) + .45 * abs(m - (before or aim))
+                           + (4 if m == before else 0))
+                notes.append([at, size, pick, chord])
+            else:
+                notes.append([at, size, None, chord])
+    for n, note in enumerate(notes):
+        if note[2] is not None:
+            continue
+        steps = ladder(note[3], signs)
+        before = notes[n - 1][2]
+        after = next((x[2] for x in notes[n + 1:] if x[2] is not None), None)
+        if after is None:
+            after = before + (3 if n % 2 else -3)
+        way = 1 if after > before else -1
+        if after == before:                 # вспомогательная ступень
+            note[2] = step(before, steps, 1)
+        elif abs(after - before) > 7:       # далеко: через тон аккорда
+            tones = {(note[3].root + t) % 12 for t in note[3].tones}
+            note[2] = step(before, tones, way)
+        else:                               # проходящая
+            note[2] = step(before, steps, way)
+        note[2] = min(91, max(65, note[2]))
+    if notes:
+        player.voice = notes[-1][2]
+    return notes
+
+
+def under(top, chord, floor, count):
+    """Тоны аккорда под верхней нотой, не ближе терции к ней и в пределах октавы."""
+    tones = {(chord.root + t) % 12 for t in chord.tones}
+    pool = [m for m in range(top - 3, max(floor, top - 13), -1) if m % 12 in tones]
+    # терция и септима важнее удвоенной тоники
+    third = (chord.root + chord.tones[1]) % 12
+    pool.sort(key=lambda m: (m % 12 != third, m % 12 == top % 12, -m))
+    return sorted(pool[:count])
+
+
+def left_hand(player, chord, signs, start, length, bar, level):
+    """[(длина, ноты, сила)] левой руки."""
+    base = player.hands.low(chord)
+    fifth, octave, tenth = bass_tones(chord, base, 127)
+    ninth = added(chord, signs, octave) or octave
+    twelfth = fifth + 12 if fifth + 12 <= 64 else octave
+    kind, slow = player.kind, player.bpm <= 84
+    size = BEAT if player.bpm > 140 else 2
+    if kind == "calm":
+        line = [base, fifth, tenth, octave] if bar % 2 == 0 else [base, octave, tenth, fifth]
+        return [(BEAT, [m], .5) for m in line]
+    if kind == "bridge":
+        if level == 3:
+            return [(8, [base, fifth], .5), (8, [octave], .46)]
+        return [(BEAT, [base, octave] if n == 0 else [m], .5) for n, m in enumerate((base, fifth, octave, fifth))]
+    if kind == "verse":
+        waves = {3: ([base, fifth, octave, tenth, octave, fifth, octave, fifth],
+                     [base, fifth, tenth, fifth, octave, fifth, tenth, fifth]),
+                 4: ([base, fifth, octave, tenth, twelfth, tenth, octave, fifth],
+                     [base, fifth, ninth, tenth, octave, fifth, tenth, fifth]),
+                 5: ([base, fifth, ninth, tenth, twelfth, tenth, ninth, fifth],
+                     [base, fifth, octave, tenth, twelfth, tenth, ninth, octave])}
+        return [(size, [m], .5) for m in waves[level][bar % 2]]
+    deep = [base - 12, base] if base >= 40 and level >= 4 else [base, octave]      # припев
+    if level == 3:
+        return [(BEAT, deep, .6), (BEAT, [fifth], .46), (BEAT, [octave], .5), (BEAT, [fifth], .46)]
+    if level == 5 and slow:         # медленная песня: шестнадцатые, волна на две октавы
+        wave = [base, fifth, octave, tenth, twelfth, tenth, octave, fifth]
+        return [(1, deep if n == 0 else [wave[n % 8]], .58 if n == 0 else .44) for n in range(16)]
+    wave = [None, fifth, octave, tenth, octave, fifth, tenth, fifth] if level == 4 or bar % 2 else \
+        [None, fifth, octave, tenth, twelfth, tenth, octave, fifth]
+    return [(size, deep if m is None else [m], .6 if m is None else .46) for m in wave]
+
+
+def spread(cells, length):
     out, used, n = [], 0, 0
     while used < length:
         size, midis, loud = cells[n % len(cells)]
@@ -124,3 +160,75 @@ def fit(cells, length):
         out.append((size, midis, loud))
         used, n = used + size, n + 1
     return out
+
+
+def write_bar(player, measure, parts, bar, level, ahead, opens):
+    """bar — номер такта в разделе с нуля; ahead — аккорд следующего такта; opens — дальше припев."""
+    total, signs, kind = measure.beats * BEAT, measure.signs, player.kind
+    line = tune(player, measure, parts, bar, level)
+    quick = player.bpm > 140
+    for spot, (start, length, chord) in enumerate(parts):
+        if not chord:
+            hold(measure.right, start, length, total, [])
+            hold(measure.left, start, length, total, [])
+            continue
+        measure.pedal.append(start)
+        left = spread(left_hand(player, chord, signs, start, length, bar, level), length)
+        after = parts[spot + 1][2] if spot + 1 < len(parts) else ahead
+        if after and after != chord and length >= 8 and kind in ("verse", "chorus") \
+                and (bar % 2 or level == 5) and left[-1][0] == 2:
+            target = player.hands.low(after)            # бас подходит к следующему по ступени
+            come = step(target, ladder(chord, signs), -1 if target > left[0][1][0] else 1)
+            left[-1] = (2, [come], .48)
+        floor = max(m for _, midis, _ in left for m in midis)
+        at = start
+        for size, midis, loud in left:
+            hold(measure.left, at, size, total, _chord_notes(midis, chord, measure), velocity=loud)
+            at += size
+
+        mine = [n for n in line if start <= n[0] < start + length]
+        run = opens and spot == len(parts) - 1 and length >= 8 and level >= 4
+        if run:                 # перед припевом: вверх по ступеням, на 5 — шестнадцатыми, если темп позволяет
+            unit = 1 if level == 5 and player.bpm <= 96 else 2
+            count = 8 // unit
+            cut = start + length - 8
+            mine = [[a, min(s, cut - a), m, c] for a, s, m, c in mine if a < cut]
+            steps = ladder(chord, signs)
+            climb = [80 if level == 4 else 84]
+            while climb[0] % 12 not in steps:
+                climb[0] += 1
+            for _ in range(count - 1):
+                climb.append(step(climb[-1], steps, -1))
+            climb = [m for m in reversed(climb)]
+            while climb[0] <= floor:
+                climb = [m + 12 for m in climb]
+        for n, (at, size, top, _) in enumerate(mine):
+            while top <= floor:
+                top += 12
+            head = n == 0
+            if kind == "chorus":
+                count = 3 if head and level >= 4 else 2 if size >= BEAT else 0
+            elif kind == "calm":
+                count = 1 if head else 0
+            else:
+                count = 2 if head else 1 if size >= BEAT and level >= 4 else 0
+            chordal = under(top, chord, floor, count)
+            if kind == "chorus" and level == 5 and size >= BEAT and top + 12 <= 93 and top - 12 <= floor + 3:
+                chordal = [m for m in chordal if m >= top - 9][:1]
+            inner = under(top, chord, floor, 3)
+            if size >= 8 and level >= 4 and kind in ("verse", "chorus") and inner and not quick:
+                # длинная нота звенит, а под ней тихо раскладывается аккорд
+                hold(measure.right, at, 2, total, _chord_notes([*chordal, top], chord, measure), velocity=.6)
+                order = [inner[-1], inner[0], inner[len(inner) // 2]]
+                for k in range(1, size // 2):
+                    hold(measure.right, at + k * 2, 2, total,
+                         _chord_notes([order[(k - 1) % len(order)]], chord, measure), velocity=.36)
+                if size % 2:
+                    hold(measure.right, at + size - 1, 1, total, [], velocity=.3)
+            else:
+                hold(measure.right, at, size, total, _chord_notes([*chordal, top], chord, measure),
+                     velocity=.6 if size >= BEAT else .52)
+        if run:
+            for k, midi in enumerate(climb):
+                hold(measure.right, cut + k * unit, unit, total, _chord_notes([midi], chord, measure),
+                     velocity=.46 + .12 * k / len(climb))

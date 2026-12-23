@@ -47,14 +47,15 @@ def tone(midi, seconds, velocity, bank):
     index = where.astype(int)
     part = where - index
     out = source[:, index] * (1 - part) + source[:, np.minimum(index + 1, source.shape[1] - 1)] * part
-    if velocity < .75:      # тише — значит и мягче по тембру
-        soft = (np.concatenate([out[:, :1], out[:, :-1]], axis=1) + out) / 2
-        mix = (.75 - velocity) / .75
-        out = out * (1 - mix) + soft * mix
+    if velocity < .85 and length > 64:      # тише — значит и мягче: молоточек не возбуждает верхние обертоны
+        edge = max(900 * 2 ** (velocity * 5), 440 * 2 ** ((midi - 69) / 12) * 2)
+        size = 1 << int(np.ceil(np.log2(length)))
+        freq = np.fft.rfftfreq(size, 1 / RATE)
+        out = np.fft.irfft(np.fft.rfft(out, size) / (1 + (freq / edge) ** 2), size)[:, :length]
     release = max(0, length - int(seconds * RATE))
     if release:
         out[:, -release:] *= np.exp(-np.linspace(0, 5, release))
-    fade = min(48, length)
+    fade = min(48 + int(max(0, .6 - velocity) * 500), length)     # тихий удар не щёлкает
     out[:, :fade] *= np.linspace(0, 1, fade)
     return out.astype(np.float32) * velocity ** 1.4
 
@@ -101,7 +102,11 @@ def events(score, live=None, hands=(True, True)):
                 seconds = (when(index, note.start + length) - begin) * (1.8 if note.fermata else .98)
                 for n, (midi, _, _) in enumerate(sorted(note.pitches)):
                     late = n * .045 if note.roll else n * .004
-                    out.append((begin + late, seconds, midi, note.velocity))
+                    loud = note.velocity
+                    if score.level in (5, 6) and len(note.pitches) > 1:     # ведёт верх в правой и бас в левой
+                        lead = n == (0 if line % 2 else len(note.pitches) - 1)
+                        loud *= 1 if lead else .8
+                    out.append((begin + late, seconds, midi, loud))
     return sorted(out), starts
 
 

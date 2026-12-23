@@ -26,7 +26,7 @@ class Accompaniment(unittest.TestCase):
                 ("Бридж", "D", "Fm G Cm Bb"), ("Финал", "E", "Cm Ab Eb Bb")]
         for bpm in (68, 120, 172):
             for beats in (3, 4):
-                for flair in (1, 2, 3):
+                for flair in (1, 2, 3, 4, 5):
                     with self.subTest(bpm=bpm, beats=beats, flair=flair):
                         score = arrange.arrange(result(song, bpm=bpm, key="C", size=beats), 6, flair=flair)
                         self.check(score)
@@ -35,7 +35,7 @@ class Accompaniment(unittest.TestCase):
     def test_nothing_outside_key_and_chord(self):
         song = [("Куплет", "A", "C Am F G"), ("Припев", "B", "F G Em Am"), ("Бридж", "C", "Dm G C C")]
         white = {0, 2, 4, 5, 7, 9, 11}
-        for flair in (1, 2, 3):
+        for flair in (1, 2, 3, 4, 5):
             for m in arrange.arrange(result(song, bpm=96, key="C"), 6, flair=flair).measures:
                 for line in (m.left, m.right):
                     self.assertLessEqual({p[0] % 12 for n in line for p in n.pitches}, white)
@@ -43,8 +43,27 @@ class Accompaniment(unittest.TestCase):
     def test_flairs_differ(self):
         song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F")]
         sizes = [sum(len(n.pitches) for m in arrange.arrange(result(song, bpm=100, key="C"), 6, flair=f).measures
-                     for n in m.right + m.left) for f in (1, 2, 3)]
-        self.assertEqual(len(set(sizes)), 3)
+                     for n in m.right + m.left) for f in (1, 2, 3, 4, 5)]
+        self.assertEqual(len(set(sizes)), 5)
+
+    def test_no_triplet_like_rhythm(self):
+        """Группы по три шестнадцатых на слух — триоли: их быть не должно."""
+        song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F"), ("Бридж", "C", "F G Am G")]
+        for flair in (1, 2, 3, 4, 5):
+            for m in arrange.arrange(result(song, bpm=92, key="C"), 6, flair=flair).measures:
+                self.assertNotIn(3, {n.length for n in m.left + m.right})
+
+    def test_dynamics(self):
+        song = [("Вступление", "A", "C G Am F"), ("Куплет", "B", "C G Am F"), ("Припев", "C", "C G Am F"),
+                ("Финал", "D", "C G Am C")]
+        for flair in (1, 2, 3, 4, 5):
+            m = arrange.arrange(result(song, bpm=92, key="C"), 6, flair=flair).measures
+            loud = [sum(n.velocity for n in bar.right) / len(bar.right) for bar in m]
+            part = [sum(loud[k:k + 4]) / 4 for k in (0, 4, 8, 12)]
+            self.assertLess(part[0], part[1])
+            self.assertLess(part[1] + .1, part[2])
+            self.assertLess(part[3], part[1])
+            self.assertTrue(m[0].dynamic and m[8].dynamic)
 
     def test_verse_and_chorus_differ(self):
         song = [("Куплет", "A", "C G Am F"), ("Припев", "B", "C G Am F")]

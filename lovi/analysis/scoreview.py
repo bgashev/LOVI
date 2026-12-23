@@ -383,12 +383,12 @@ class ScoreView(QWidget):
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         # верхняя строка
-        self.levels = Segments([(str(k), v) for k, v in arrange.LEVELS.items()], str(self.level), 92, 40, True)
+        self.levels = Segments([(str(k), v) for k, v in arrange.LEVELS.items()], str(self.level), 128, 40, True)
         self.levels.changed.connect(lambda key: self.choose(int(key)))
         self.how = {"repeat": False, "pedal": kept.get("notes_pedal") if kept.get("notes_pedal") in (0, 1, 2, 3) else 3,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
                     "full": kept.get("notes_full"), "live": True,
-                    "flair": kept.get("notes_flair") if kept.get("notes_flair") in (1, 2, 3) else 2}
+                    "flair": kept.get("notes_flair") if kept.get("notes_flair") in (1, 2, 3, 4, 5) else 3}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
             self.how["net"] = "fast"
         self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 142, 36, True)
@@ -396,7 +396,7 @@ class ScoreView(QWidget):
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 152, 36, True)
-        self.flair = Segmented([("1", "Просто"), ("2", "Живо"), ("3", "Смело")], str(self.how["flair"]), 101, 36, True)
+        self.flair = Segmented([(str(n), str(n)) for n in range(1, 6)], str(self.how["flair"]), 61, 36, True)
         self.pedal = Segmented([("0", "Нет"), ("1", "Чуть"), ("2", "Средне"), ("3", "Полная")],
                                str(self.how["pedal"]), 76, 36, True)
         self.net.changed.connect(self.pick_net)
@@ -1002,7 +1002,7 @@ class ScoreView(QWidget):
         self.close_cards()
         rows = [("Кто слушает запись", self.net), ("Сколько нот писать", self.full),
                 ("Темп рояля", self.live)] if self.level == 4 else \
-            [("Правая рука", self.repeat), ("Педаль", self.pedal)] if self.level == 5 else [("Фантазия", self.flair), ("Педаль", self.pedal)]
+            [("Правая рука", self.repeat), ("Педаль", self.pedal)] if self.level == 5 else [("Креативность", self.flair), ("Педаль", self.pedal)]
         line = transcribe.NETS[self.how["net"]][1] if self.level == 4 else ""
         box = self.how_btn.geometry()
         self.how_card.show_rows(rows, line, box.right() + 4, box.bottom() + 8)
@@ -1025,7 +1025,7 @@ class ScoreView(QWidget):
             return
         self.close_cards() if not self.origin else None
         self.caps = []
-        self.levels.set_cell(92 if w > 1060 else 82)
+        self.levels.set_cell(128 if w > 1060 else 118)
         self.levels.move(0, 0)
         # справа от уровней: плашка с тем, что нужно именно сейчас
         self.how_btn.setVisible(self.level in (5, 6))

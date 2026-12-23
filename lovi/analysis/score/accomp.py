@@ -4,12 +4,13 @@
   вступление и финал — бас и квинта половинами, аккорд перебором (волной);
   куплет             — левая раскладывает 1-5-10-5 и 1-5-8-10 по очереди (во второй раз ещё шире,
                        со второй ступенью лада), в правой по тактам двигается один голос;
-  припев             — левая октавами с подхватом (во второй раз арпеджио), правая ритмом 3+3+2
+  припев             — левая октавами с подхватом (во второй раз арпеджио), правая четвертью с точкой
                        (во второй раз по долям);
   бридж и проигрыш   — бас тянется, правая раскладывает аккорд вверх.
 В конце каждого четвёртого такта перед сменой гармонии правая поднимается к следующему аккорду.
-Фантазия: 1 «Просто» — ровные доли без украшений; 2 «Живо» — описанное выше; 3 «Смело» — фактура
-меняется по тактам (bold.py): задержания, подходы баса, синкопы, пробежка перед припевом.
+Креативность: 1 — ровные доли без украшений; 2 — описанное выше; 3–5 — у правой своя мелодическая
+линия, левая шире, на 4 и 5 подводка к припеву (bold.py).
+Громкость не зависит от уровня: её раскладывает express() по разделам, фразам и долям.
 Время в шестнадцатых (доля = 4)."""
 from .arrange import BEAT, Hands, _chord_notes, hold
 
@@ -77,6 +78,7 @@ class Player:
         self.bpm, self.flair = bpm, flair
         self.times = {}          # вид фактуры → сколько таких разделов уже было
         self.kind, self.turn = "verse", 0
+        self.voice = None        # последняя нота мелодической линии (bold.py)
 
     def section(self, title):
         self.kind = mood(title)
@@ -147,7 +149,7 @@ class Player:
                 run(measure.left, [base, fifth, octave, fifth, tenth, fifth, octave, fifth], step, .52, .68)
             else:
                 rhythm(measure.left, [(6, pair), (2, [fifth]), (4, pair), (2, [fifth]), (2, [octave])], .54, .68)
-            sizes = (BEAT,) if second or self.bpm > SLOW_ENOUGH else (6, 6, 4)
+            sizes = (BEAT,) if second or self.bpm > SLOW_ENOUGH else (6, 2, 4, 4)
             moving = moved(chord, high, measure.signs)
             cells = [(size, high) for size in sizes]
             if bar % 2 == 0 and moving:                # каждый второй такт последний удар — с подвижным голосом
@@ -203,15 +205,15 @@ def write(measures, segments, bpm, flair=2):
     """measures — пустые такты, segments — [(начало, длина, Chord|None)] каждого."""
     from . import bold
     player = Player(bpm, flair)
-    player.titles = [m.section for m in measures]
     player.section(measures[0].section if measures else "")
     chords = [[c for _, _, c in s if c] for s in segments]
-    since = 0
+    since, places = 0, []
     for n, (measure, parts) in enumerate(zip(measures, segments)):
         if n and measure.section:
             player.section(measure.section)
             since = 0
         since += 1
+        places.append((player.kind, player.turn, since - 1))
         total = measure.beats * BEAT
         last = n == len(measures) - 1
         if last:
@@ -229,6 +231,11 @@ def write(measures, segments, bpm, flair=2):
                  velocity=.56, fermata=True, roll=True)
             continue
         turns = bool(chords[n + 1]) and bool(chords[n]) and chords[n + 1][0] != chords[n][-1]
+        if flair >= 3:
+            opens = bool(measures[n + 1].section) and mood(measures[n + 1].section) == "chorus"
+            bold.write_bar(player, measure, parts, since - 1, min(flair, 5),
+                           chords[n + 1][0] if chords[n + 1] else None, opens)
+            continue
         for spot, (start, length, chord) in enumerate(parts):
             if not chord:
                 hold(measure.right, start, length, total, [])
@@ -238,11 +245,68 @@ def write(measures, segments, bpm, flair=2):
                     and player.kind in ("verse", "chorus"))
             if flair == 1:
                 player.simple(measure, chord, start, length)
-            elif flair == 3:
-                ahead = parts[spot + 1][2] if spot + 1 < len(parts) else \
-                    chords[n + 1][0] if chords[n + 1] else None
-                opens = spot == len(parts) - 1 and mood(measures[n + 1].section) == "chorus" \
-                    and bool(measures[n + 1].section)
-                bold.cell(player, measure, chord, start, length, since - 1, ahead, opens)
             else:
                 player.cell(measure, chord, start, length, fill, since)
+    express(measures, places)
+
+
+# --- громкость ----------------------------------------------------------------------------
+LEVEL = {"calm": .36, "verse": .47, "bridge": .42, "chorus": .68}
+MARKS = ((.40, "p"), (.50, "mp"), (.62, "mf"), (.74, "f"), (9, "ff"))
+
+
+def places_of(measures):
+    """[(вид, который раз, номер такта в разделе)] — для нот, написанных не здесь."""
+    out, times, kind, turn, since = [], {}, "verse", 0, 0
+    for n, measure in enumerate(measures):
+        if measure.section or n == 0:
+            kind, since = mood(measure.section), 0
+            turn = times.get(kind, 0)
+            times[kind] = turn + 1
+        out.append((kind, turn, since))
+        since += 1
+    return out
+
+
+def express(measures, places):
+    """Нюансы: уровень раздела, дуга фразы, подъём к припеву, угасание в конце, вес долей.
+
+    Сила, с которой ноту написали, остаётся разницей голосов внутри руки (.5 — середина)."""
+    ends = [n for n in range(len(places)) if n + 1 == len(places) or places[n + 1][2] == 0]
+    shown = ""
+    for n, (measure, (kind, turn, since)) in enumerate(zip(measures, places)):
+        end = next(e for e in ends if e >= n)
+        size, left = end - (n - since) + 1, end - n
+        level = LEVEL[kind] + min(turn, 2) * .035
+        ahead = places[end + 1][0] if end + 1 < len(places) else ""
+        slope, word = 0.0, ""                   # как меняется громкость за такт
+        if kind == "bridge":                    # бридж растёт целиком
+            slope = .22 / size
+            level += slope * since
+        elif ahead == "chorus" and kind != "chorus" and left < 2:
+            slope = .07
+            level += slope * (1 - left)
+            word = "cresc." if left == min(1, size - 1) else ""
+        elif not ahead and kind == "calm":      # песня уходит
+            slope = -.10 / size
+            level += slope * since
+            word = "dim." if since == 1 else ""
+        else:                                   # дуга фразы из четырёх тактов
+            level += (0.0, .02, .035, -.015)[since % 4]
+        if since == 0:
+            sign = next(name for edge, name in MARKS if level < edge)
+            measure.dynamic = sign if sign != shown else ""
+            shown = sign
+        elif word:
+            measure.dynamic, shown = word, ""
+        total = measure.beats * BEAT
+        for hand, line in ((0, measure.right), (1, measure.left)):
+            for spot, note in enumerate(line):
+                if note.tie_from and spot:
+                    note.velocity = line[spot - 1].velocity
+                    continue
+                beat = .035 if note.start == 0 else .012 if note.start == total // 2 else \
+                    0.0 if note.start % BEAT == 0 else -.03
+                alive = ((n * 7 + note.start * 5 + hand * 3) % 11 - 5) * .003     # не под линейку
+                loud = level + slope * note.start / total + (note.velocity - .5) * .75 + beat + alive
+                note.velocity = round(min(.95, max(.16, loud - (.07 if hand else 0))), 3)
