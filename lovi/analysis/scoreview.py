@@ -365,7 +365,7 @@ class ScoreView(QWidget):
         kept = store.load_settings()
         self.look = "keys" if kept.get("notes_view") == "keys" else "sheet"
         level = kept.get("notes_level")
-        self.result, self.level, self.token, self.made = None, level if level in arrange.LEVELS else 2, 0, {}
+        self.result, self.level, self.token, self.made = None, arrange.level_of(level), 0, {}
         self.busy = self.keep = False
         self.tuned = 0          # сколько долей поправили ноты: пульту пора перерисовать аккорды
         self.title, self.artist = "", ""
@@ -387,11 +387,11 @@ class ScoreView(QWidget):
         self.levels.changed.connect(lambda key: self.choose(int(key)))
         self.how = {"repeat": True, "pedal": True,
                     "net": kept.get("notes_net") if kept.get("notes_net") in transcribe.NETS else "fast",
-                    "full": bool(kept.get("notes_full", True)), "live": True}
+                    "full": kept.get("notes_full"), "live": True}
         if self.how["net"] == "song" and not kept.get(songnet.AGREED):
             self.how["net"] = "fast"
         self.net = Segmented([(k, v[0]) for k, v in transcribe.NETS.items()], self.how["net"], 142, 36, True)
-        self.full = Segmented([("simple", "Упрощённо"), ("full", "Подробно")],
+        self.full = Segmented([("simple", "Удобно играть"), ("full", "Все ноты")],
                               "full" if self.how["full"] else "simple", 142, 36, True)
         self.live = Segmented([("live", "Как в записи"), ("even", "Ровно")], "live", 142, 36, True)
         self.repeat = Segmented([("on", "Повторять аккорд"), ("off", "Держать")], "on", 152, 36, True)
@@ -533,7 +533,7 @@ class ScoreView(QWidget):
         token, result, level, options = self.token, self.result, self.level, self.options(self.level)
         how, page = dict(self.how), self.page
         # слушать запись долго: вместо сухой строки — «Расслоение». При первом открытии идёт «Нотный луч»
-        if level == 4 and transcribe.slot(how["net"]) not in result and self.isVisible() and page.beam.isHidden():
+        if level in arrange.HEARS and not transcribe.ready(result, how["net"]) and self.isVisible() and page.beam.isHidden():
             self.say("")
             self.layers.begin(result["wave"], how["net"] == "piano")
         else:
@@ -546,14 +546,15 @@ class ScoreView(QWidget):
             made, error = None, ""
             try:
                 heard = transcribe.slot(how["net"])
-                if level == 4 and heard not in result:
+                if level in arrange.HEARS and not transcribe.ready(result, how["net"]):
                     say = lambda share, line: self.stepped.emit(share * .8, line)
                     result[heard] = listen(page.audio, how["net"],
-                                           backing.cache(model.session(page.home, page.path)), say, stop)
+                                           backing.cache(model.session(page.home, page.path)), say, stop,
+                                           transcribe.guide(result))
                 with LOCK:
                     if stop():
                         return
-                    if level == 4:
+                    if level in arrange.HEARS:
                         self.tuned = rechord.apply(result, result[heard], transcribe.TRUST[how["net"]])
                     made = build(result, level, options,
                                  lambda share, line: self.stepped.emit(.8 + share * .2, line), stop, how)
@@ -913,9 +914,9 @@ class ScoreView(QWidget):
         if self.origin:
             line = f"{'Правая' if note[3] else 'Левая'} рука, длится долей: {long}"
         elif self.level == 4:
-            line = "Правка нот есть в «Подробно»"
+            line = "Править можно в «Как в песне», «Все ноты»"
         else:
-            line = "Править можно в «По записи»"
+            line = "Править можно в «Как в песне»"
         self.card.show_note(note[2], note[3], line, bool(self.origin), spot)
 
     def find_again(self):
@@ -1167,7 +1168,7 @@ class ExportDialog(QDialog):
         self.save_btn = button("Сохранить PDF", "go", self.save)
         side = QVBoxLayout()
         side.setSpacing(9)
-        for title, item in (("НАЗВАНИЕ", self.title), ("ИСПОЛНИТЕЛЬ", self.author), ("УРОВНИ В ФАЙЛЕ", levels),
+        for title, item in (("НАЗВАНИЕ", self.title), ("ИСПОЛНИТЕЛЬ", self.author), ("ЧТО В ФАЙЛЕ", levels),
                             ("РАЗМЕР НОТ", self.size), ("ЛИСТ A4", self.turn)):
             head = label(title)
             head.setStyleSheet(f"color: {T['mu']}; font-size: 10px; font-weight: 800;")
@@ -1225,8 +1226,8 @@ class ExportDialog(QDialog):
     def layouts(self):
         parts = []
         for level in self.chosen():
-            if level == 4 and transcribe.slot(self.view.how["net"]) not in self.view.result:
-                raise toolwork.Failed("сначала открой уровень «По записи»")
+            if level in arrange.HEARS and not transcribe.ready(self.view.result, self.view.how["net"]):
+                raise toolwork.Failed("сначала открой «Как в песне» или «Легко»")
             if level not in self.scores:
                 self.scores[level] = arrange.arrange(self.view.result, level, **self.view.how)
             options = self.options(level)

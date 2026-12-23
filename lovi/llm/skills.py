@@ -473,8 +473,8 @@ def piano_notes(files, args, say, cancelled, ctx):
     level = int(float(args.get("level") or 4))
     net = args.get("net") if args.get("net") in ("fast", "song", "piano") else "fast"
     if net == "song" and not store.load_settings().get(songnet.AGREED):
-        raise toolwork.Failed("сначала прими условия MuScriptor: «Анализ звука» → «По записи» → «Как писать»")
-    pick = {"task": "notes", "level": level if level in (1, 2, 3, 4) else 4, "net": net,
+        raise toolwork.Failed("сначала прими условия MuScriptor: «Анализ звука» → «Как в песне» → «Как писать»")
+    pick = {"task": "notes", "level": notesjob.arrange.level_of(level), "net": net,
             "full": True, "shift": 0, "piano": None}
 
     def one(path, part):
@@ -484,7 +484,7 @@ def piano_notes(files, args, say, cancelled, ctx):
         part(.96, "Раскладываю ноты по листам")
         title, artist = scoreview.split_name(path)
         options = engrave.Options(title=title, subtitle=" · ".join(
-            x for x in (artist, dict(notesjob.LEVELS)[pick["level"]]) if x))
+            x for x in (artist, dict(notesjob.LEVELS)[notesjob.arrange.level_of(pick["level"])]) if x))
         stem = toolwork._stem(path)
         sheet = str(convert.free_path(ctx["folder"], f"{stem} — ноты", "pdf"))
         engrave.pdf(sheet, [(engrave.layout(musicxml.write(score), options), options)])
@@ -987,7 +987,7 @@ SKILLS = {skill.key: skill for skill in (
           "Определить темп, тональность и аккорды, сделать MIDI"),
     Skill("piano_notes", "Пишу ноты", AUDIO + VIDEO, piano_notes,
           "Фортепианная партия песни: ноты в PDF и MIDI",
-          {"level": _number("1 простой, 2 средний, 3 концертный, 4 по записи"),
+          {"level": _number("1 легко, 4 как в песне, 5 аккорды"),
            "net": _text("для уровня 4: fast любая музыка, song точнее для песен, piano соло рояля", "fast", "song", "piano")}),
     Skill("make_qr", "Делаю QR-код", ANY, make_qr, "Сделать QR-код из текста или ссылки",
           {"text": _text("что зашить в код"),

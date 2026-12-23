@@ -73,13 +73,13 @@ def hear(folder, ask, progress, cancelled):
         return transcribe.hear_piano(audio, progress, cancelled)
     if ask["net"] == "song":
         return transcribe.hear_song(audio, progress, cancelled)
-    return transcribe.hear(audio, ask["minus"], progress, cancelled)
+    return transcribe.hear(audio, ask["minus"], progress, cancelled, known=ask.get("known"))
 
 
-def listen(audio, net, minus, progress, cancelled):
+def listen(audio, net, minus, progress, cancelled, known=None):
     """Услышать ноты в отдельном процессе, а если он не поднялся — прямо здесь."""
     try:
-        return run("hear", {"net": net, "minus": minus}, audio, progress, cancelled)[0]
+        return run("hear", {"net": net, "minus": minus, "known": known}, audio, progress, cancelled)[0]
     except Unavailable:
         pass
     from . import transcribe
@@ -87,7 +87,7 @@ def listen(audio, net, minus, progress, cancelled):
         return transcribe.hear_piano(audio, progress, cancelled)
     if net == "song":
         return transcribe.hear_song(audio, progress, cancelled)
-    return transcribe.hear(audio, minus, progress, cancelled)
+    return transcribe.hear(audio, minus, progress, cancelled, known=known)
 
 
 JOBS = {"read": read, "hear": hear}

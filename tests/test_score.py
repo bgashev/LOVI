@@ -66,10 +66,26 @@ class Harmony(unittest.TestCase):
         self.assertEqual(bars[13].chords[0].name(0, False), "Dm")
 
 
+def sung(r):
+    """К разбору — услышанные ноты: голос поёт тоны аккордов по долям, ниже звучит бас."""
+    voice, back = [], []
+    for i, (a, b) in enumerate(zip(r["beats"], r["beats"][1:])):
+        chord = next((c for c in r["chords"] if c["start"] <= a + .01 < c["end"]), None)
+        found = harmony.read(chord["val"]) if chord else None
+        if found:
+            voice.append([a, b - .03, 60 + (found.root + found.tones[i % 3]) % 12, .8])
+            if i % 2 == 0:
+                back.append([a, b, 36 + found.root % 12, .7])
+    r["heard"] = {"voice": voice, "back": back, "ear": 2}
+    return r
+
+
 class Arrangement(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scores = {level: arrange.arrange(result(), level) for level in (1, 2, 3)}
+        cls.scores = {}
+        for level in arrange.LEVELS:
+            cls.scores[level] = arrange.arrange(sung(result()), level)
 
     def test_measures_are_full(self):
         for level, score in self.scores.items():
@@ -91,7 +107,7 @@ class Arrangement(unittest.TestCase):
                 high = [p[0] for n in m.right for p in n.pitches]
                 if low and high:
                     self.assertLessEqual(max(low), max(high))
-                    self.assertGreaterEqual(min(high), 60)
+                    self.assertGreaterEqual(min(high), 55)
                     self.assertGreaterEqual(min(low), 36)
 
     def test_spelling_matches_pitch(self):
@@ -101,19 +117,28 @@ class Arrangement(unittest.TestCase):
                     for midi, step, alter in note.pitches:
                         self.assertEqual(spelling.pc(step, alter), midi % 12)
 
-    def test_levels_grow(self):
-        count = [sum(len(n.pitches) for m in s.measures for n in m.right + m.left)
-                 for s in (self.scores[1], self.scores[2], self.scores[3])]
-        self.assertLess(count[0], count[1])
-        self.assertLess(count[1], count[2])
-        first = {c.quality for m in self.scores[1].measures for _, c in m.symbols}
-        self.assertLessEqual(first, {"", "m", "dim"})
-        self.assertTrue(any(c.bass is not None for m in self.scores[2].measures for _, c in m.symbols))
+    def test_three_kinds(self):
+        self.assertEqual(list(arrange.LEVELS.values()), ["Легко", "Как в песне", "Аккорды"])
+        self.assertEqual([arrange.level_of(v) for v in (1, 2, 3, 4, 5, None, "x", 9)], [1, 4, 4, 4, 5, 4, 4, 4])
+
+    def test_easy_is_one_line_with_eighths_and_bass(self):
+        for m in self.scores[1].measures:
+            for n in m.right + m.left:
+                self.assertLessEqual(len(n.pitches), 1)
+                self.assertEqual(n.start % 2, 0)
+        tune = [n.pitches[0][0] % 12 for m in self.scores[1].measures for n in m.right if n.pitches and not n.tie_from]
+        heard = [n[2] % 12 for n in sung(result())["heard"]["voice"]]
+        self.assertEqual(tune[:8], heard[:8])
+
+    def test_low_voice_is_written_above_left_hand(self):
+        from lovi.analysis.score import record
+        line = [(i, i + 1, 50 + i % 5, .9) for i in range(20)]
+        self.assertGreaterEqual(min(n[2] for n in record.comfortable(line)), 60)
 
     def test_every_tempo_and_meter(self):
         for size, bpm in ((3, 60), (4, 190), (2, 120), (6, 90)):
-            for level in (1, 2, 3):
-                score = arrange.arrange(result(bpm=bpm, size=size), level)
+            for level in arrange.LEVELS:
+                score = arrange.arrange(sung(result(bpm=bpm, size=size)), level)
                 for m in score.measures:
                     self.assertEqual(sum(n.length for n in m.right), m.beats * 4)
                 ET.fromstring(musicxml.write(score).split("\n", 1)[1])
@@ -128,7 +153,7 @@ class Arrangement(unittest.TestCase):
 
 class Sound(unittest.TestCase):
     def test_piano_renders_in_time(self):
-        score = arrange.arrange(result([("Куплет", "A", "C G Am F")], bpm=120, key="C"), 2)
+        score = arrange.arrange(result([("Куплет", "A", "C G Am F")], bpm=120, key="C"), 5)
         audio, starts = piano.render(score)
         self.assertEqual(starts[:3], [0.0, 2.0, 4.0])
         self.assertLess(np.abs(audio).max(), .9)
@@ -155,7 +180,7 @@ class Engraving(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         from lovi.analysis.score import engrave
         QApplication.instance() or QApplication([])
-        score = arrange.arrange(result(), 3)
+        score = arrange.arrange(result(), 5)
         options = engrave.Options(title="Проверка")
         pages = engrave.layout(musicxml.write(score), options)
         self.assertEqual(sum(len(p.measures) for p in pages), len(score.measures))

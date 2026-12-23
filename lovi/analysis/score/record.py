@@ -1,4 +1,4 @@
-"""Уровень «По записи»: ноты, услышанные нейросетью, ложатся на найденные такты.
+"""«Как в песне» и «Легко»: ноты, услышанные нейросетью, ложатся на найденные такты.
 
 Чтобы не было грязи: длительности по восьмым и шестнадцатым, в аккордах только тоны
 гармонии, случайные чужие звуки отбрасываются, руке не шире октавы."""
@@ -95,6 +95,45 @@ def melody(line, heard):
     return unjump(sorted(sung + [n for n in top if not busy[n[0]]]))
 
 
+def comfortable(notes, centre=(64, 74)):
+    """Мужской голос пишут октавой выше: мелодия над левой рукой, а не внутри неё."""
+    if not notes:
+        return notes
+    pitches = sorted(p for _, _, midi, _ in notes for p in [midi])
+    middle, shift = pitches[len(pitches) // 2], 0
+    while middle + shift < centre[0] - 2 and pitches[-1] + shift + 12 <= 88:
+        shift += 12
+    while middle + shift > centre[1] + 6:
+        shift -= 12
+    return [(a, b, midi + shift, power) for a, b, midi, power in notes]
+
+
+def easy(measures, bars, heard, beats=()):
+    """«Легко»: мелодия одной линией не мельче восьмых и один бас на смену аккорда."""
+    line = Timeline(bars, beats)
+    tune = {}
+    for a, b, midi, power in comfortable(melody(line, heard)):
+        start = 2 * round(a / 2)
+        if start < line.length and (start not in tune or b - a > tune[start][1] - tune[start][0]):
+            tune[start] = (start, max(start + 2, 2 * round(b / 2)), midi)
+    right = events([(a, min(b, line.length), [midi]) for a, b, midi in (tune[k] for k in sorted(tune))])
+    left, last = [], 45
+    for i, bar in enumerate(bars):
+        for beat, chord in enumerate(bar.chords):
+            new = beat == 0 or chord != bar.chords[beat - 1]
+            if not chord or not new or (beat % 2 and bar.beats != 3):
+                continue
+            last = base._closest(chord.low, 40, 53, last)
+            left.append((line.offsets[i] + beat * base.BEAT, [last]))
+    lefts = [(a, min(left[n + 1][0] if n + 1 < len(left) else line.length, a + 16), p)
+             for n, (a, p) in enumerate(left)]
+    for measure in measures:
+        measure.right.clear()
+        measure.left.clear()
+    put(measures, line, "right", right, .75)
+    put(measures, line, "left", lefts, .5)
+
+
 def events(starts):
     """[(начало, конец, [midi])] без наложений и без огрызков с паузами.
 
@@ -118,7 +157,7 @@ def under(line, slot, top, candidates, most):
     for midi in sorted(set(candidates), reverse=True):
         if len(chosen) > most:
             break
-        if top - 12 <= midi <= chosen[-1] - 3 and line.fits(slot, midi) == "chord":
+        if max(55, top - 12) <= midi <= chosen[-1] - 3 and line.fits(slot, midi) == "chord":
             chosen.append(midi)
     return sorted(chosen)
 
@@ -127,7 +166,8 @@ def right_hand(line, heard):
     back = placed(line, heard.get("back", []))
     solo = not heard.get("voice")
     out = []
-    for a, b, midi, _ in melody(line, heard):
+    tune = melody(line, heard)
+    for a, b, midi, _ in tune if solo else comfortable(tune):
         near = [n[2] for n in back if abs(n[0] - a) <= 1 and n[2] >= 52]
         if not solo and a % 8 == 0 and b - a >= 4 and (chord := line.chord(a)):
             near += [m for m in range(midi - 12, midi) if (m - chord.root) % 12 in

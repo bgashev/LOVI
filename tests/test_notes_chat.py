@@ -43,7 +43,7 @@ class Words(unittest.TestCase):
         self.assertEqual(notesjob.next_step("level", pick), "net")
         self.assertEqual(notesjob.next_step("net", pick), "full")
         self.assertEqual(notesjob.next_step("full", pick), "")
-        self.assertEqual(notesjob.next_step("level", dict(pick, level=2)), "")
+        self.assertEqual(notesjob.next_step("level", dict(pick, level=5)), "")
         self.assertEqual(notesjob.next_step("task", dict(pick, task="chords")), "")
 
 
@@ -82,7 +82,7 @@ class Work(unittest.TestCase):
             path = os.path.join(folder, "вальс.wav")
             voice.write_audio(song(), path, "wav")
             home = os.path.join(folder, "analysis")
-            pick = dict(notesjob.asked("ноты"), level=2)
+            pick = dict(notesjob.asked("ноты"), level=5)
             data = notesjob.work(path, home, pick)
             self.assertTrue(data["score"].measures)
             info = notesjob.summary(data["result"])
@@ -147,7 +147,7 @@ class Chat(unittest.TestCase):
                 self.wait(lambda: last().get("step") == "level")
                 # отвеченная плашка ушла, разговор не растёт лесенкой
                 self.assertEqual(len(chat.chat["messages"]), count)
-                self.card(chat).choose("2")
+                self.card(chat).choose("5")
                 self.wait(lambda: not chat.task and last().get("step") == "result")
                 made = last()
                 for name in ("pdf", "midi", "wav", "png"):

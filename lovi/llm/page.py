@@ -3794,7 +3794,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 data["midi"] = notesjob.midi(score)
                 if pick["task"] != "midi":
                     progress(.93, "Раскладываю ноты по листам")
-                    level = dict(notesjob.LEVELS)[pick["level"]]
+                    level = dict(notesjob.LEVELS)[notesjob.arrange.level_of(pick["level"])]
                     data["options"] = engrave.Options(
                         title=title, subtitle=" · ".join(x for x in (artist, level) if x))
                     data["xml"] = musicxml.write(score)

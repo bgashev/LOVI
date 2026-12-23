@@ -991,7 +991,7 @@ class AnalysisPage(FullPage):
                 self.selected = None
             self.changed()
             self.written = self.revision
-        elif self.score.level == 4:      # услышанные ноты лежат в разборе: второй раз слушать не придётся
+        elif self.score.level in (1, 4): # услышанные ноты лежат в разборе: второй раз слушать не придётся
             self.save()
         if self.beam.isHidden():
             return
