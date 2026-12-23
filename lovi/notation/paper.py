@@ -14,7 +14,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from ..analysis.score import engrave
 from .mei import Writer
-from .model import CREDITS, Q, WHOLE
+from .model import CREDITS, Q, TAB
 
 WIDTH, HEIGHT = 2100, 2970               # A4, десятые доли миллиметра
 SIDE, TOP, HEAD, BOTTOM = 130, 130, 330, 130
@@ -49,7 +49,7 @@ class Row:
 
     def near_staff(self, y):
         """Стан, к которому ближе высота y."""
-        return min(self.order, key=lambda s: abs(y - sum(self.edges[self.order.index(s)]) / 2))
+        return min((s for s in self.order if s < TAB), key=lambda s: abs(y - sum(self.edges[self.order.index(s)]) / 2))
 
     def base(self, staff, t):
         """Ступень на нижней линейке в момент t: ключи и пунктиры её меняют."""
@@ -87,7 +87,8 @@ class Row:
 
 def fine(score):
     """Насколько мельче гравируется партитура со струнными."""
-    return 1 if not score.parts else .8 if len(score.parts) < 3 else .66
+    count = len(score.rows)
+    return (1 if count < 3 else .8 if count < 5 else .66 if count < 9 else .54) * score.setup.get("size", 100) / 100
 
 
 def weight(score, bar, moments):
@@ -105,10 +106,12 @@ def weight(score, bar, moments):
 def lines(score, capacity, moments):
     """[(первый такт, следующий за последним, доля ширины)]. moments — места звуков в каждом такте."""
     out, first, used = [], 0, 0.0
+    cuts, most = {b for b, _ in score.breaks}, score.setup.get("row", 0)
     for bar in range(score.bars):
         need = weight(score, bar, moments)
         room = capacity - 7 - abs(score.key(first)[0]) - (3 if first == 0 else 0)
-        if bar > first and (used + need > room or bar - first >= 8):
+        count = bar - first - (1 if first == 0 and score.setup.get("pickup") else 0)
+        if bar > first and (bar in cuts or used + need > room * (1.5 if most else 1) or count >= (most or 8)):
             out.append((first, bar, 1.0))
             first, used = bar, 0.0
         used += need
@@ -160,7 +163,7 @@ class Stock:
                 tuple(score.key(b) for b in range(max(0, first - 1), last)),
                 tuple(score.meter(b) for b in range(max(0, first - 1), last)),
                 tuple(score.clef(b, s) for s in score.staves for b in range(max(0, first - 1), last)) if score.clefs else (),
-                tuple(key for key, _ in score.parts),
+                tuple(score.parts), score.early(0) if first == 0 else 0, score.setup.get("size"), score.setup.get("tabs"), score.setup.get("solo"),
                 frozenset(x for b in range(first, last) for x in self.bars[b]))
 
 
@@ -179,7 +182,7 @@ class Press:
         if key not in self.ready:
             writer = Writer(score, first, last)
             row = self.engrave(writer.write(), share, first, last, SCALE * fine(score))
-            row.order = tuple(score.staves)
+            row.order = tuple(score.rows)
             row.open, row.enter = writer.open, writer.enter
             row.points = self.points(score, row)
             starts = score.starts()
@@ -286,7 +289,8 @@ class Layout:
         stock = Stock(score)
         for first, last, share in lines(score, INNER / 16.6 / fine(score) - 8 * bool(score.parts), stock.moments):
             row = press.row(score, first, last, share, stock)
-            if y + row.height > HEIGHT - BOTTOM and self.rows and self.rows[-1].page == self.pages - 1:
+            forced = (first, "page") in score.breaks
+            if (forced or y + row.height > HEIGHT - BOTTOM) and self.rows and self.rows[-1].page == self.pages - 1:
                 self.pages += 1
                 y = TOP
             self.rows.append(Placed(row, self.pages - 1, SIDE, y))
@@ -390,7 +394,7 @@ def paint_hints(p, score, ink, over=""):
 
 def brace(p, row, ink):
     """Фигурная скобка слева от станов. В партитуре со струнными скобки и подписи уже есть на строке."""
-    if len(row.order) > 2:
+    if row.order != (0, 1):
         return
     top, low = row.bars[0][1].top(), row.bars[0][1].bottom()
     middle, half, x = (top + low) / 2, (low - top) / 2, row.bars[0][1].left() - 6

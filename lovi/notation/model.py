@@ -12,7 +12,9 @@ from ..analysis.score import spelling
 Q = 1680                     # тиков в четверти: делится и на 64-е, и на триоли, квинтоли, септоли
 WHOLE = 4 * Q
 RIGHT, LEFT = 0, 1           # станы
-FORMAT = 2                   # 2 — со струнными; без них файл пишется прежним, его откроет и старая версия
+FORMAT = 3                   # 2 — со струнными, 3 — другие инструменты, затакт, вёрстка; простой файл пишется прежним,
+                             # его откроет и старая версия
+VOICES = 4                   # голосов на стане
 
 
 @dataclass(frozen=True)
@@ -92,16 +94,30 @@ class Span:
 
 
 ARTS = {"stacc": "Стаккато", "ten": "Тенуто", "acc": "Акцент", "marc": "Маркато", "ferm": "Фермата", "arp": "Арпеджиато",
-        "trill": "Трель", "mord": "Мордент", "prall": "Пралльтриллер", "turn": "Группетто"}
+        "trill": "Трель", "mord": "Мордент", "prall": "Пралльтриллер", "turn": "Группетто", "trem": "Тремоло", "breath": "Дыхание", "gliss": "Глиссандо к следующей ноте"}
 DYNAMS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "fp")
-JUMPS = {"fine": "Fine", "dc": "D.C.", "dcfine": "D.C. al Fine", "segno": "Segno", "ds": "D.S.", "dsfine": "D.S. al Fine"}
+JUMPS = {"fine": "Fine", "dc": "D.C.", "dcfine": "D.C. al Fine", "segno": "Segno", "ds": "D.S.", "dsfine": "D.S. al Fine",
+         "coda": "Coda", "tocoda": "To Coda", "dccoda": "D.C. al Coda", "dscoda": "D.S. al Coda"}
+MARKS = ("segno", "coda")    # знаки, а не слова: стоят в начале такта
 # кто что сделал: подсказка на пустом месте и что дописать перед именем
 CREDITS = {"subtitle": ("Подзаголовок", ""), "words": ("Автор слов", "Слова: "), "author": ("Композитор", ""),
            "arranger": ("Чья обработка", "Обработка: "), "rights": ("Авторские права", "")}
-CLEFS = {"G": 30, "F": 18, "C3": 24, "C4": 22}   # ступень на нижней линейке; C3 — альтовый, C4 — теноровый
+CLEFS = {"G": 30, "F": 18, "C3": 24, "C4": 22, "P": 30}   # ступень на нижней линейке; C3 — альтовый, C4 — теноровый
 # струнные партии: ключ по умолчанию, название, сокращение
 STRINGS = {"violin1": ("G", "Скрипка I", "Скр. I"), "violin2": ("G", "Скрипка II", "Скр. II"), "viola": ("C3", "Альт", "Альт"),
            "cello": ("F", "Виолончель", "Влч."), "bass": ("F", "Контрабас", "Кб.")}
+# все партии сверху вниз: ключ, название, сокращение. Голос тенора, гитара и бас-гитара звучат октавой ниже записи
+PARTS = {"voice": ("G", "Голос", "Голос"), "soprano": ("G", "Сопрано", "С."), "alto": ("G", "Альты", "А."),
+         "tenor": ("G", "Тенор", "Т."), "bassvoice": ("F", "Басы", "Б."), "flute": ("G", "Флейта", "Фл."),
+         "guitar": ("G", "Гитара", "Гит."), "bassguitar": ("F", "Бас-гитара", "Бас"), "drums": ("P", "Ударные", "Уд."), **STRINGS}
+LOWER = {"bass", "tenor", "guitar", "bassguitar"}
+SUNG = ("voice", "soprano", "alto", "tenor", "bassvoice")
+TUNING = {"guitar": (64, 59, 55, 50, 45, 40), "bassguitar": (43, 38, 33, 28)}       # струны от первой
+TAB = 100                    # стан с табами: номер стана инструмента + TAB. Только рисуется, нот на нём нет
+# ударные пишутся ступенями: ступень → (номер в General MIDI, крестиком ли)
+DRUMS = {29: (44, True), 30: (35, False), 31: (36, False), 32: (45, False), 33: (43, False), 34: (37, True), 35: (38, False),
+         36: (47, False), 37: (50, False), 38: (51, True), 39: (42, True), 40: (49, True)}
+KIT = {**{gm: place for place, (gm, _) in DRUMS.items()}, 40: 35, 46: 39, 41: 33, 48: 37, 57: 40, 55: 40, 59: 38, 53: 38, 39: 35, 52: 40}
 
 
 def spell(midi, fifths, minor=False):
@@ -142,13 +158,34 @@ class Score:
     clefs: list = field(default_factory=list)                        # (такт, стан, "G" | "F") — смены ключа
     parts: list = field(default_factory=list)                        # струнные над роялем: (партия, сколько человек); станы 2, 3, …
     credits: dict = field(default_factory=dict)                      # CREDITS → имя или строка
+    breaks: list = field(default_factory=list)                       # (такт, "line" | "page") — перенос перед ним
+    # вёрстка и звук: pickup — тиков в затакте, size — кегль в процентах, row — тактов в строке, tabs — с табами,
+    # solo — без рояля, mix — {партия: громкость 0…1.5}, mute — [партии]
+    setup: dict = field(default_factory=dict)
     top: int = 1                                                     # следующий свободный id
 
     # --- станы: 0 и 1 — рояль, дальше струнные ---
     @property
     def staves(self):
         """Станы сверху вниз."""
-        return [*range(2, 2 + len(self.parts)), RIGHT, LEFT]
+        grand = [] if self.setup.get("solo") and self.parts else [RIGHT, LEFT]
+        return [*range(2, 2 + len(self.parts)), *grand]
+
+    @property
+    def rows(self):
+        """То же вместе с табами: они идут под станом своего инструмента."""
+        tabs = self.setup.get("tabs")
+        return [x for s in self.staves for x in ((s, TAB + s) if tabs and self.kind(s) in TUNING else (s,))]
+
+    def kind(self, staff):
+        """Ключ партии на стане: "drums", "cello"…; у рояля — ""."""
+        part = self.part(staff)
+        return part[0] if part else ""
+
+    @property
+    def sung(self):
+        """Стан, под которым пишутся слова: голос, а без него — верхний."""
+        return next((s for s in self.staves if self.kind(s) in SUNG), self.staves[0])
 
     def part(self, staff):
         """Струнная партия на этом стане или None."""
@@ -156,12 +193,11 @@ class Score:
 
     def drop(self, staff):
         """На сколько ступеней звучит ниже написанного: контрабас — на октаву."""
-        part = self.part(staff)
-        return 7 if part and part[0] == "bass" else 0
+        return 7 if self.kind(staff) in LOWER else 0
 
     def first_clef(self, staff):
         part = self.part(staff)
-        return STRINGS[part[0]][0] if part else "F" if staff == LEFT else "G"
+        return PARTS[part[0]][0] if part else "F" if staff == LEFT else "G"
 
     # --- сетка тактов ---
     def meter(self, bar):
@@ -170,13 +206,22 @@ class Score:
     def key(self, bar):
         return next((f, m) for b, f, m in reversed(self.keys) if b <= bar)
 
-    def size(self, bar):
+    def full(self, bar):
+        """Сколько тиков в такте по размеру."""
         n, d = self.meter(bar)
         return n * WHOLE // d
 
+    def size(self, bar):
+        """Сколько тиков в такте на деле: затакт короче."""
+        return self.setup.get("pickup") or self.full(0) if bar == 0 else self.full(bar)
+
+    def early(self, bar):
+        """Чего не хватает затакту в начале."""
+        return self.full(bar) - self.size(bar)
+
     def starts(self):
         """Начала всех тактов и конец последнего."""
-        stamp = (self.bars, tuple(self.meters))
+        stamp = (self.bars, tuple(self.meters), self.setup.get("pickup"))
         if getattr(self, "_stamp", None) != stamp:
             out = [0]
             for bar in range(self.bars):
@@ -223,28 +268,35 @@ class Score:
         return self.top - 1
 
     # --- снимки и файл ---
-    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs", "parts")
+    LISTS = ("keys", "meters", "events", "tuplets", "slurs", "marks", "spans", "repeats", "voltas", "clefs", "parts", "breaks")
 
     def snapshot(self):
-        return (self.title, self.author, self.bpm, self.bars, self.top, tuple(sorted(self.credits.items())), *(tuple(getattr(self, n)) for n in self.LISTS))
+        return (self.title, self.author, self.bpm, self.bars, self.top, tuple(sorted(self.credits.items())),
+                tuple(sorted(self.setup.items(), key=lambda x: x[0])), *(tuple(getattr(self, n)) for n in self.LISTS))
 
     def restore(self, shot):
         self.title, self.author, self.bpm, self.bars, self.top = shot[:5]
         self.credits = dict(shot[5])
-        for name, value in zip(self.LISTS, shot[6:]):
+        self.setup = dict(shot[6])
+        for name, value in zip(self.LISTS, shot[7:]):
             setattr(self, name, list(value))
 
     def dump(self):
         body = {name: getattr(self, name) for name in ("title", "author", "bpm", "bars", "top", "keys", "meters", "slurs", "repeats", "voltas", "clefs", "parts")}
         if self.credits:
             body["credits"] = self.credits
+        if self.breaks:
+            body["breaks"] = self.breaks
+        if self.setup:
+            body["setup"] = self.setup
+        fresh = self.breaks or self.setup or any(k not in STRINGS for k, _ in self.parts) or any(e.voice > 1 for e in self.events)
         high = lambda some: [[p.midi, p.step, p.alter, *([p.finger] if p.finger else [])] for p in some]
         body["events"] = [[e.id, e.t, e.d, e.staff, e.voice, round(e.loud, 3), high(e.pitches),
                            *([list(e.arts), high(e.grace)] if e.arts or e.grace else [])] for e in self.events]
         body["spans"] = [list(asdict(x).values()) for x in self.spans]
         body["tuplets"] = [list(asdict(x).values()) for x in self.tuplets]
         body["marks"] = [list(asdict(m).values()) for m in self.marks]
-        return json.dumps({"lovi": "notes", "format": 2 if self.parts else 1, **body}, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps({"lovi": "notes", "format": 3 if fresh else 2 if self.parts else 1, **body}, ensure_ascii=False, separators=(",", ":"))
 
     @classmethod
     def parse(cls, source):
@@ -264,8 +316,10 @@ class Score:
         out.marks = [Mark(*m) for m in body.get("marks", [])]
         out.slurs = [tuple(s) for s in body.get("slurs", [])]
         out.spans = [Span(*x) for x in body.get("spans", [])]
-        for name in ("repeats", "voltas", "clefs", "parts"):
+        out.setup = dict(body.get("setup") or {})
+        for name in ("repeats", "voltas", "clefs", "parts", "breaks"):
             setattr(out, name, [tuple(x) for x in body.get(name, [])])
+        out.parts = [x for x in out.parts if x[0] in PARTS]
         out.top = max([int(body.get("top", 1)), *(e.id + 1 for e in out.events)])
         return out
 

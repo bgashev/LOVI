@@ -79,6 +79,14 @@ def draw(p, kind, box, color):
         p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
         p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
         line((12, 18), (12, 21))
+    elif kind == "rec":
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(6, 6, 12, 12))
+    elif kind == "mix":
+        for x, y in ((6, 9), (12, 15), (18, 7)):
+            line((x, 4), (x, 20))
+            p.drawEllipse(QRectF(x - 2.4, y - 2.4, 4.8, 4.8))
     elif kind == "metro":
         line((9, 20), (7, 6), (17, 6), (15, 20), (9, 20))
         line((12, 16), (16, 7))

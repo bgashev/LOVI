@@ -203,7 +203,7 @@ class Mixer(unittest.TestCase):
         try:
             key = player.key(.5, 60, .6)
             player.tones[key] = np.full((2, 4000), .3, np.float32)
-            player.queue = [(1000, key)]
+            player.queue = [(1000, key, 1.0)]
             made = np.frombuffer(player.mix(3000), "<i2").reshape(-1, 2)
             self.assertEqual(int(np.argmax(np.abs(made[:, 0]) > 0)), 1000)
             self.assertGreater(abs(int(np.frombuffer(player.mix(1000), "<i2")[0])), 5000)

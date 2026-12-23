@@ -118,7 +118,7 @@ class OnPage(unittest.TestCase):
         page = self.page
         page.set_band("quartet")
         self.assertEqual(page.score.staves, [2, 3, 4, 5, 0, 1])
-        self.assertEqual(page.band_name(), "Квартет")
+        self.assertEqual(page.band_name(), "Квартет и рояль")
         page.pen = True
         page.set_level(2)
         row = page.layout_.rows[0].row
