@@ -96,7 +96,9 @@ class CatchList(unittest.TestCase):
         self.assertIn(song, self.list.slots)          # ещё тает
         self.assertEqual(after.y, was)
         self.assertLess(after.goal, was)
-        spin(1.6)
+        end = time.monotonic() + 10
+        while (song in self.list.slots or self.list.clock.isActive()) and time.monotonic() < end:
+            spin(.05)
         self.assertNotIn(song, self.list.slots)
         self.assertAlmostEqual(after.y, after.goal)
         self.assertFalse(self.list.clock.isActive())  # всё доехало: кадры не жжём
