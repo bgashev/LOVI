@@ -180,6 +180,79 @@ def fits(key, chord):
     return (inside - .75) * 1.2 + bonus
 
 
+def heads_of(first, phase, period):
+    """Аккорды, с которых начинается каждый круг. Вставной такт сбивает счёт: подхватываем заново."""
+    home, out, at = CHORDS[first[phase]][0], [], phase
+    while at < len(first):
+        near = [i for i in range(at, min(at + period, len(first)))
+                if first[i] is not None and CHORDS[first[i]][0] == home]
+        if near:
+            at = near[0]
+        if first[at] is not None:
+            out.append(first[at])
+        at += period
+    return out
+
+
+def tonic_lean(bars):
+    """Что тоника в паре параллельных: +1 — минор, -1 — мажор, 0 — не понять.
+
+    bars — [(доля такта, номер аккорда)…] по тактам, по порядку; пустой такт — []. Ноты у
+    параллельных тональностей общие, поэтому профиль нот тут слеп: Cm–Ab–Eb–Bb он зовёт
+    ми-бемоль мажором. Человек слышит тонику по местам: с чего начинается круг аккордов,
+    чем начата и кончена песня, что стоит после доминанты.
+    Возвращает {номер минорной тональности: перевес}."""
+    first = [bar[0][1] if bar else None for bar in bars]
+    chain = [c for bar in bars for _, c in bar]
+    chain = [c for i, c in enumerate(chain) if not i or c != chain[i - 1]]
+    if len(chain) < 3:
+        return {}
+
+    def is_triad(chord, root, minor):
+        r, kind, _ = CHORDS[chord]
+        return r == root and (kind in ("m", "m7") if minor else kind in ("", "maj7", "7"))
+
+    # круг аккордов: самый короткий период, на котором такты повторяются
+    period, phase = 0, 0
+    for size in (2, 4, 8):
+        pairs = [(a, b) for a, b in zip(first, first[size:]) if a is not None and b is not None]
+        if len(pairs) >= 2 * size and np.mean([CHORDS[a][0] == CHORDS[b][0] for a, b in pairs]) > .7 \
+                and len({CHORDS[c][0] for c in first if c is not None}) > 1:
+            period = size
+            phase = next(i for i, c in enumerate(first) if c is not None) % size
+            break
+    out = {}
+    for tonic in range(12):
+        major = (tonic + 3) % 12
+        votes = []          # (вес, +1 минор / -1 мажор)
+
+        def vote(weight, chord):
+            if chord is None:
+                return
+            if is_triad(chord, tonic, True):
+                votes.append((weight, 1))
+            elif is_triad(chord, major, False):
+                votes.append((weight, -1))
+        vote(2.0, chain[0])
+        vote(.6 if period else 2.0, chain[-1])   # песня на круге часто просто затухает
+        if period:                       # каждый оборот начинается с опоры
+            heads = heads_of(first, phase, period)
+            for chord in heads:
+                vote(3.0 / len(heads), chord)
+        links = list(zip(chain, chain[1:]))
+        strong = [(a, b) for a, b in links if (CHORDS[a][0] - CHORDS[b][0]) % 12 == 7
+                  and CHORDS[a][1] in ("", "7")]
+        for a, b in strong:              # мажорная доминанта и её разрешение
+            if CHORDS[a][0] == (tonic + 7) % 12 and is_triad(b, tonic, True):
+                votes.append((6.0 / max(len(links) / 8, 1), 1))
+            elif CHORDS[a][0] == (tonic + 10) % 12 and is_triad(b, major, False):
+                votes.append((3.0 / max(len(links) / 8, 1), -1))
+        total = sum(w for w, _ in votes)
+        if total:
+            out[tonic] = sum(w * s for w, s in votes) / max(total, 3.0)
+    return out
+
+
 def relative(a, b):
     (ta, ma), (tb, mb) = KEYS[a], KEYS[b]
     return ma != mb and (tb - ta) % 12 == (3 if ma else 9)
