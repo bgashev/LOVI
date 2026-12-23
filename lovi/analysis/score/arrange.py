@@ -310,6 +310,7 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
     bpm = int(float(result["bpm"]["val"]))
     size = int(result.get("size") or 4)
     # пустые такты по краям (тишина) в нотах не нужны
+    harmony.trim_noise(bars)
     while bars and not any(bars[0].chords):
         title = bars[0].section
         bars.pop(0)

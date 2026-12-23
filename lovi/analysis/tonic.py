@@ -4,7 +4,7 @@
 разборы: их не приходится слушать заново, а правки человека и дорожка без вокала остаются."""
 from . import harmony
 
-EDITION = 2          # сменились правила — сохранённые разборы пересмотрят тонику при открытии
+EDITION = 3          # сменились правила — сохранённые разборы пересмотрят тонику при открытии
 FIRM, SURE, LONG = .34, .6, 16
 
 
@@ -41,6 +41,7 @@ def settle(result):
     if result.get("tonic") == EDITION:
         return result
     result["tonic"] = EDITION
+    _absorb(result)
     groups = []
     for part in result["parts"]:
         home = _home(part["val"])
@@ -53,6 +54,65 @@ def settle(result):
         kept += parts if home is None or any(p["st"] == "ok" for p in parts) else _group(result, home, parts)
     result["parts"][:] = kept
     return result
+
+
+def _inside(result, part):
+    """[(сколько секунд, номер аккорда)] внутри участка."""
+    from .rechord import _index
+    out = []
+    for item in result["chords"]:
+        size, index = min(item["end"], part["end"]) - max(item["start"], part["start"]), _index(item["val"])
+        if size > .1 and index is not None:
+            out.append((size, index))
+    return out
+
+
+def _scale(value):
+    from .model import parse
+    root, kind = parse(value)
+    steps = (0, 2, 3, 5, 7, 8, 10, 11) if kind.startswith("m") else (0, 2, 4, 5, 7, 9, 11)
+    return {(root + s) % 12 for s in steps}
+
+
+def _absorb(result):
+    """Лишние тональности: обрывок без аккордов — не тональность, а участок, где каждый аккорд
+    свой и для более длинного соседа, — не модуляция."""
+    from .model import parse
+    parts = result["parts"]
+    for part in parts:
+        length = part["end"] - part["start"]
+        if part["st"] != "ok" and parse(part["val"]) and len(parts) > 1 \
+                and sum(s for s, _ in _inside(result, part)) < .3 * length:
+            part.update(val="?", st="none", alt=[], why="Здесь нет гармонии, по которой можно судить о тональности.")
+            part.pop("orig", None)
+    again = True
+    while again:
+        again = False
+        for n, part in enumerate(parts):
+            for near in (n - 1, n + 1):
+                if not 0 <= near < len(parts) or "ok" in (part["st"], parts[near]["st"]):
+                    continue
+                other = parts[near]
+                known, there = parse(part["val"]), parse(other["val"])
+                if not known and not there:
+                    same = True
+                elif not known or not there:
+                    continue
+                else:
+                    held = _inside(result, part)
+                    ours = _scale(other["val"])
+                    strange = sum(s for s, i in held if not {(harmony.CHORDS[i][0] + t) % 12 for t in harmony.CHORDS[i][2]} <= ours)
+                    same = _home(part["val"]) != _home(other["val"]) and bool(held) \
+                        and part["end"] - part["start"] < other["end"] - other["start"] \
+                        and strange <= .04 * sum(s for s, _ in held)
+                if same:
+                    other["start"], other["end"] = min(part["start"], other["start"]), max(part["end"], other["end"])
+                    other.pop("orig", None)
+                    parts.pop(n)
+                    again = True
+                    break
+            if again:
+                break
 
 
 def _group(result, home, parts):

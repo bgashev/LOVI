@@ -101,6 +101,110 @@ def barlines(count, strong):
     return [i for i, state in enumerate(path) if states[state][1] == 0]
 
 
+CLOSE = .075                                 # доля шага: удар попал на щелчок метронома
+
+
+def click(beats):
+    """(шаг, сдвиг), если песня записана под метроном, иначе None.
+
+    Ищется одна ровная сетка на всю песню. Живой темп гуляет, и на такую сетку попадает мало ударов."""
+    beats = np.asarray(beats, float)
+    if len(beats) < 48:
+        return None
+    base, long = pulse(beats), beats[-1] - beats[0]
+
+    def fit(steps):
+        turns = np.exp(2j * np.pi * beats[None, :] / steps[:, None]).mean(axis=1)
+        best = int(np.abs(turns).argmax())
+        return steps[best], (np.angle(turns[best]) / (2 * np.pi) * steps[best]) % steps[best]
+
+    fine = base * base * .1 / long
+    step, shift = fit(np.arange(base * .96, base * 1.04, fine))
+    step, shift = fit(np.arange(step - 2 * fine, step + 2 * fine, fine / 12))
+    near = np.abs(off(beats, step, shift)) < CLOSE
+    if near.mean() < .6:
+        return None
+    # на сетке должен лежать длинный кусок подряд, а не случайные удары там и сям
+    held = np.convolve(near.astype(float), np.ones(16) / 16, "valid")
+    if (held > .9).mean() < .4:
+        return None
+    for _ in range(2):              # уточнить по попавшим
+        number = np.round((beats - shift) / step)
+        near = np.abs(off(beats, step, shift)) < CLOSE
+        # только плотные куски: случайные попадания из живого конца тянут шаг в сторону
+        good = near & (np.convolve(near.astype(float), np.ones(9) / 9, "same") > .95)
+        good = good if good.sum() > 24 else near
+        step, shift = np.polyfit(number[good], beats[good], 1)
+    return float(step), float(shift)
+
+
+def off(times, step, shift):
+    """Насколько удары мимо щелчков, в долях шага: -0.5…0.5."""
+    return ((np.asarray(times, float) - shift) / step + .5) % 1 - .5
+
+
+def loose(beats, step):
+    """Живой ли это кусок: шаг в нём ровный, но свой. Дроби от метронома (триоли, половины) — не свой темп."""
+    gaps = np.diff(beats)
+    if len(gaps) < 8:
+        return False
+    local = np.array([np.median(gaps[max(0, i - 3):i + 4]) for i in range(len(gaps))])
+    if np.mean(np.abs(gaps / local - 1) < .1) < .75:
+        return False
+    if np.mean(np.abs(np.diff(np.log(gaps))) < .06) > .85 and np.ptp(local) > .08 * np.median(local):
+        return True             # плавное замедление или ускорение
+    ratio = float(np.median(gaps)) / step
+    return min(abs(ratio / r - 1) for r in (1 / 3, 1 / 2, 2 / 3, 3 / 4, 1, 4 / 3, 3 / 2, 2, 3)) > .03
+
+
+def steady(beats, downs, times):
+    """Сетка по метроному: (доли, номера сильных долей) или None. times — обычная сетка fill().
+
+    Куски, где нейросеть сбилась (тихое вступление, провал ударных), получают те же ровные доли;
+    такты в них отсчитываются от ближайшего места, где счёт слышен."""
+    found = click(beats)
+    if not found:
+        return None
+    step, shift = found
+    near = np.abs(off(beats, step, shift)) < CLOSE
+    share = np.convolve(near.astype(float), np.ones(9), "same") / np.convolve(np.ones(len(near)), np.ones(9), "same")
+    firm = share > .7
+    first, last = beats[0], beats[-1]
+    solid = beats[firm]
+    # вступление и конец могут быть сыграны свободно: их темп не трогаем
+    free_head = loose(beats[beats < solid[0]], step)
+    free_tail = loose(beats[beats > solid[-1]], step)
+    a = solid[0] if free_head else first
+    b = solid[-1] if free_tail else last
+    ticks = np.arange(np.ceil((a - shift) / step - .3), np.floor((b - shift) / step + .3) + 1)
+    line = shift + ticks * step
+    line = line[line >= 0]
+    head = times[times < line[0] - .45 * step] if free_head else np.zeros(0)
+    tail = times[times > line[-1] + .45 * step] if free_tail else np.zeros(0)
+    out = np.concatenate([head, line, tail])
+    heard = [t for t in downs if firm[int(np.argmin(np.abs(beats - t)))]]
+    strong = {int(np.argmin(np.abs(out - t))) for t in heard}
+    if len(strong) < 3:
+        return None
+    ordered = np.array(sorted(strong))
+    sizes, votes = np.unique(np.diff(ordered), return_counts=True)
+    size = int(sizes[votes.argmax()])
+    if size not in SIZES:
+        return None
+    phase = np.bincount(ordered[(ordered >= len(head)) & (ordered < len(head) + len(line))] % size, minlength=size)
+    if phase.max() >= .85 * phase.sum():        # счёт ни разу не сдвинулся: оговорки сети не в счёт
+        strong = set(range(len(head) + (int(phase.argmax()) - len(head)) % size, len(head) + len(line), size))
+    for i in range(len(head), len(head) + len(line)):       # где счёт не слышен — от ближайшего слышного
+        if not firm[int(np.argmin(np.abs(beats - out[i])))]:
+            anchor = int(ordered[np.argmin(np.abs(ordered - i))])
+            if (i - anchor) % size == 0:
+                strong.add(i)
+    for t in downs:
+        if t < line[0] - .45 * step or t > line[-1] + .45 * step:
+            strong.add(int(np.argmin(np.abs(out - t))))
+    return out, sorted(strong)
+
+
 def grid(beats, downs):
     """(доли, номера начал тактов, долей в такте) или None, если опереться не на что."""
     beats = np.unique(np.asarray(beats, float))
@@ -108,6 +212,9 @@ def grid(beats, downs):
         return None
     times = fill(lone(beats))
     strong = sorted({int(np.argmin(np.abs(times - t))) for t in downs})
+    even = steady(beats, downs, times)
+    if even:
+        times, strong = even
     if len(strong) < 3:
         return None
     raw, votes = np.unique(np.diff(strong), return_counts=True)
@@ -117,4 +224,9 @@ def grid(beats, downs):
     if len(starts) < 2:
         return None
     lengths, counts = np.unique(np.diff(starts), return_counts=True)
-    return times, starts, int(lengths[counts.argmax()])
+    size = int(lengths[counts.argmax()])
+    if starts[1] - starts[0] > size and counts.max() > .8 * counts.sum():
+        # первый такт-великан — это несколько обычных и затакт перед ними
+        starts = list(range(starts[1] % size if starts[1] % size >= starts[0] else starts[0], starts[1], size)) + starts[1:]
+        starts = sorted({s for s in starts if s >= 0})
+    return times, starts, size
