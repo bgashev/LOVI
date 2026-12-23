@@ -103,8 +103,11 @@ class Gate(QWidget):
             self.place()
         return False
 
+    def spot(self):
+        return self.dock.geometry().adjusted(-AIR, -AIR, AIR, AIR)
+
     def place(self):
-        self.setGeometry(self.dock.geometry().adjusted(-AIR, -AIR, AIR, AIR))
+        self.setGeometry(self.spot())
         self.raise_()
 
     def showEvent(self, event):
@@ -128,6 +131,9 @@ class Gate(QWidget):
                 mote[1] = (mote[1] - mote[3] * gap * 1.6) % 1.0
         if self.opening and now - self.opening >= MORPH:
             return self.unlock()
+        # скрытое поле не присылает Move/Resize: при растягивании окна сверяемся сами
+        if self.geometry() != self.spot():
+            self.place()
         self.update()
 
     # --- геометрия и мышь ------------------------------------------------------------
