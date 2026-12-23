@@ -101,10 +101,9 @@ function qrShape(D,text){const q=qrcode(0,'M');q.addData(unescape(encodeURICompo
   for(const[x,y]of cells)for(let i=0;i<k*k;i++)p.push([-1+(x+((i%k)+.5)/k)*u,1-(y+((i/k|0)+.5)/k)*u,0,0])
   return D.shape(p,{k:10,size:u/k*(D.asp<1.05?1.12:1.38)})}
 // цвет в рисунке: #fff светлая, #f00 акцент, #0f0 живая часть (своё движение в шейдере)
-const download=n=>fromCanvas(900,900,x=>{x.lineWidth=16;x.strokeStyle='#fff';x.beginPath();x.roundRect(90,400,720,430,70);x.stroke();
+const download=n=>{const k=n*.3|0;return fromCanvas(900,900,x=>{x.lineWidth=16;x.strokeStyle='#fff';x.beginPath();x.roundRect(90,400,720,430,70);x.stroke();
   x.fillStyle='#fff';x.beginPath();x.moveTo(385,520);x.lineTo(385,710);x.lineTo(550,615);x.closePath();x.fill()
-  x.fillRect(170,772,560,8);x.fillStyle='#f00';x.fillRect(170,768,240,16);x.beginPath();x.arc(410,776,17,0,7);x.fill()
-  x.fillStyle='#0f0';x.fillRect(405,300,90,150);x.beginPath();x.moveTo(330,435);x.lineTo(570,435);x.lineTo(450,560);x.closePath();x.fill()},n,2/900,.06)
+  x.fillRect(170,772,560,8);x.fillStyle='#f00';x.fillRect(170,768,240,16);x.beginPath();x.arc(410,776,17,0,7);x.fill()},n-k,2/900,.06).concat(fromCanvas(900,900,x=>{x.fillStyle='#0f0';x.fillRect(405,300,90,150);x.beginPath();x.moveTo(330,435);x.lineTo(570,435);x.lineTo(450,560);x.closePath();x.fill()},k,2/900,.06))}
 const cat=n=>{const bg=fromCanvas(900,900,x=>{x.fillStyle=x.strokeStyle='#0f0';x.beginPath();x.arc(660,235,105,0,7);x.fill();x.lineWidth=5
     for(let k=0;k<9;k++){x.beginPath();for(let X=30;X<=870;X+=10)x.lineTo(X,560+k*36+Math.sin(X/95+k*.7)*26*(1-k/12));x.stroke()}
     for(const[X,Y,R]of[[120,130,7],[230,260,5],[330,90,6],[480,170,5],[820,420,6],[90,380,5],[800,90,6],[540,60,5]]){x.beginPath();x.arc(X,Y,R*1.6,0,7);x.fill()}
@@ -154,12 +153,14 @@ const ready=Promise.race([Promise.all([document.fonts.load('900 80px LoviWord','
 Promise.all([ready,mask(17000,MASKT)]).then(([,mk])=>{
   const n=D.N,core=D.shape(ball(n),{k:3,size:.013,w:1.16,h:1.16}),kitty=D.shape(cat(n),{k:5,size:.0095,w:1,h:1}),voices=D.shape(stems(n),{k:1,size:.0085,w:1.52,h:.86})
   const S=[D.shape(word(n),{size:.0058}),D.shape(download(n),{k:4,size:.0085,w:.85,h:1}),kitty,D.shape(cube(n),{k:6,size:.0085,w:1,h:1}),D.shape(song(n),{k:9,size:.0085,w:1.6,h:.75}),D.shape(ring(n),{k:7,size:.0098,w:1.15,h:1}),D.shape(devices(n),{k:8,size:.008,w:1.18,h:.7}),qrShape(D,'https://lovi.voob.kz'),core,core,core,D.shape(mk,{size:.005,w:1.4625,h:1})]
+  // рисунок стоит у середины экрана рядом с текстом, а не у края
+  const side=(i,hw)=>{const p=D.fit(S[i],0,0,hw,i==7?.6:.68);p[0]=(p[2]*S[i].w+.1)*(i%2?1:-1);return p}
   const place=i=>{const a=D.asp,ph=mob()
     if(i==0)return D.fit(S[0],0,ph?.3:.27,Math.min(a*.86,1.32),.62)
     if(i==TRY)return D.fit(core,0,ph?.17:.07,a*.6,ph?.34:.4)
     if(i==ALL)return D.fit(core,0,ph?.12:.2,a*.4,ph?.26:.27)
     if(i==L)return D.fit(S[L],0,ph?.2:.25,a*.9,.56)
-    return ph?D.fit(S[i],0,.27,a*.86,.46):D.fit(S[i],a*(i%2?.45:-.45),0,a*.44,i==7?.6:.68)}
+    return ph?D.fit(S[i],0,.27,a*.86,.46):side(i,Math.min(a*.45-.08,.7))}
 
   // --- «Попробуй»: файл бросают в ядро, рой превращается в результат
   let A=core,B=core,m=1,mode='ball',near=0,cut=0,old=null
@@ -211,7 +212,7 @@ Promise.all([ready,mask(17000,MASKT)]).then(([,mk])=>{
     for(const o of orb){if(R<.02){if(o.v!==0){o.e.style.visibility='hidden';o.v=0}continue}o.v=1
       const a=o.a+spin*1.6+(1-k)*2.4,x=Math.cos(a)*o.r,Z=Math.sin(a)*o.r,q=1/(1-Z*.32),rx=ph?stage.clientWidth*.4:Math.min(stage.clientWidth*.36,h0*.78),ry=h0*(ph?.27:.25)
       o.e.style.visibility='visible';o.e.style.zIndex=Z>0?5:1;o.e.style.opacity=R*(.35+.65*(Z*.5+.5));o.e.style.transform=`translate(${x*rx*R*q}px,${-C[1]*h0/2-o.y*ry*R}px) scale(${q*(.3+.7*R)})`}
-    ts.forEach((t,j)=>{const d=j-pos,o=cl((j==L?1.2:1.35)-Math.abs(d)*4.4);t.style.setProperty('--d',d*1.6);t.style.setProperty('--o',j==0?o*Math.max(0,intro*2-1):o);t.style.visibility=o>0?'visible':'hidden'})
+    ts.forEach((t,j)=>{const d0=j-pos,d=Math.sign(d0)*Math.max(0,Math.abs(d0)-.13),o=cl((j==L?1.2:1.35)-Math.abs(d0)*4.4);t.style.setProperty('--d',d*1.6);t.style.setProperty('--o',j==0?o*Math.max(0,intro*2-1):o);t.style.visibility=o>0?'visible':'hidden'})
     const now=Math.round(pos);if(rail.n!==now){rail.n=now;rb.forEach((b,j)=>j==now?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'))}}
   loop()})
 })()
