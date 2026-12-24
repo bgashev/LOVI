@@ -37,7 +37,7 @@ def fits(events, lengths, bar):
     """Голос идёт встык с начала такта и кончается ровно на тактовой черте."""
     at = Fraction(0)
     for e, d in zip(events, lengths):
-        if e.onset is None or Fraction(round(e.onset * 48), 48) != at:
+        if e.onset is None or abs(Fraction(round(e.onset * 48), 48) - at) > Fraction(1, 96):   # пятые доли в сетку 1/48 не ложатся
             return False
         at += d
     return at == bar
@@ -178,6 +178,51 @@ def regroup(order, bar, duration):
     return True
 
 
+# --- длительность не та --------------------------------------------------------------------
+TYPES = ("whole", "half", "quarter", "eighth", "16th", "32nd", "64th")
+
+
+def doubt(p, most=9.0):
+    """Цена поправки: сеть уверена на 95 % — дешевле, на 99,99 % — почти запрет."""
+    return min(most, -math.log(max(1e-6, 1 - p)))
+
+
+def retype(order, bar, duration):
+    """Голос не складывается, но сложится, если у одной ноты другая длительность: лишнее ребро, непонятая точка.
+    Меняем только ту, в которой сеть сомневалась, и только когда остальные ноты при этом встают туда, где сеть их
+    слышит. Короткий такт чаще значит пропавшую ноту, поэтому к нему строже."""
+    events = [e for e in order if e.grace == "none"]
+    if not bar or not 3 <= len(events) <= 24 or not usable(events) or any(e.tup == "other" for e in events):
+        return False
+    total = sum(duration(e.typ, e.dots, "none") for e in events)
+    limit = 7.0 if total > bar else 3.2
+    found = []
+    for e in events:
+        if e.typ not in TYPES:
+            continue
+        k, was = TYPES.index(e.typ), (e.typ, e.dots)
+        ways = [(TYPES[k + step], dots) for step in (-1, 1) for dots in {e.dots, 0} if 0 <= k + step < len(TYPES)]
+        ways += [(e.typ, 1 - e.dots)] if e.kind == "note" and e.dots < 2 else []
+        for typ, dots in ways:
+            cost = (doubt(e.sure) if typ != was[0] else 0) + (doubt(e.sure_dots) if dots != was[1] else 0)
+            if cost > limit:
+                continue
+            e.typ, e.dots = typ, dots
+            answer = solve(events, bar, duration)
+            e.typ, e.dots = was
+            if answer:
+                found.append((answer[0] - cost, id(e), e, typ, dots, answer[1]))
+    if not found:
+        return False
+    found.sort(key=lambda one: -one[0])
+    best = found[0]
+    if best[0] < -4.0 * len(events) or len(found) > 1 and best[0] - found[1][0] < .7:
+        return False
+    best[2].typ, best[2].dots = best[3], best[4]
+    put(events, best[5])
+    return True
+
+
 # --- кому из голосов нота ------------------------------------------------------------------
 class Atom:
     """Ноты одного аккорда: одно место, одна длительность."""
@@ -293,10 +338,18 @@ def judge(atoms, marks, names, bar, sp, duration, memory, exact=False):
             score += found[0]
         elif line:
             events = [roots[i] for i in line]
-            if exact or not any(e.kind == "note" for e in events) or sum(duration(e.typ, e.dots, "3/2") for e in events) >= bar:
+            if exact and not apart(roots, line, lines) or not any(e.kind == "note" for e in events) or sum(duration(e.typ, e.dots, "3/2") for e in events) >= bar:
                 return None
             score -= 6 + 4 * len(line)
     return score, lines, full
+
+
+def apart(roots, line, lines):
+    """Голос виден по штилям: у его нот все штили в одну сторону, а у нот другого голоса над ними — в другую."""
+    from_, stems = min(line), {roots[i].stem for i in line if roots[i].kind == "note"}
+    other = {roots[i].stem for one in lines if one != line for i in one
+             if roots[i].kind == "note" and roots[i].x >= roots[from_].x - 1e-6 or i + 1 == from_}
+    return len(line) > 1 and len(stems) == 1 and "" not in stems and bool(other) and not stems & other and "" not in other
 
 
 def quarters(roots, bar, sp, duration):

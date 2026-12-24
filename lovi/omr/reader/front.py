@@ -425,7 +425,27 @@ def ink_mask(gray):
     """Ink pixels of a page: darker than 35 % of the way from its paper (median) to its ink (1st percentile), so a
     thin anti-aliased line on a small render counts as well as a thick stroke on a 1-bit scan. A scan's frame is
     not ink (unframe)."""
-    return _dark(unframe(gray))
+    return _unedge(_dark(unframe(gray)))
+
+
+def _unedge(dark):
+    """LOVI: потемневший или рваный край бумаги у самого края картинки — не нотный знак. Прямую рамку убирает
+    unframe, а кривая тень остаётся и проходит насквозь через все промежутки между станами, поэтому системы слипаются.
+    Такое пятно касается бока картинки, высокое и узкое; стан, доходящий до края, широкий и остаётся."""
+    import numpy as np
+    from scipy import ndimage
+    H, W = dark.shape
+    if not (dark[:, 0].any() or dark[:, -1].any()):
+        return dark
+    marks, _ = ndimage.label(dark, np.ones((3, 3), int))
+    at = ndimage.find_objects(marks)
+    out = dark
+    for k in np.unique(np.concatenate([marks[:, 0], marks[:, -1]])):
+        if k and at[k - 1][0].stop - at[k - 1][0].start > .04 * H and at[k - 1][1].stop - at[k - 1][1].start < .12 * W:
+            if out is dark:
+                out = dark.copy()
+            out[at[k - 1]] &= marks[at[k - 1]] != k
+    return out
 
 
 def clean_page(gray):
@@ -549,6 +569,7 @@ def _systems(syms: list[Sym], staves: list[Staff], gray=None, ink: bool = False,
                 decided[k - 1] = False            # white between them: a brace box claiming otherwise is wrong
             elif _braced(syms, a, b):
                 decided[k - 1] = True
+        _rejoin(syms, staves, decided)
     systems: list[System] = []
     for k, st in enumerate(staves):
         if k == 0:
@@ -584,6 +605,29 @@ def _systems(syms: list[Sym], staves: list[Staff], gray=None, ink: bool = False,
             cols.append(row)
         sy.columns = cols
     return systems
+
+
+def _rejoin(syms: list[Sym], staves: list[Staff], decided: list) -> None:
+    """LOVI: у романса каждая система — голос и рояль, а одна распалась на голос отдельно и рояль отдельно (черту
+    слева срезало краем снимка). Если соседние куски вместе дают обычную для листа систему и тактовые черты у них
+    совпадают, это одна система."""
+    sizes, at = [], [0]
+    for k, linked in enumerate(decided, 1):
+        if not linked:
+            sizes.append(k - at[-1])
+            at.append(k)
+    sizes.append(len(staves) - at[-1])
+    usual = max(set(sizes), key=lambda n: (sizes.count(n), n))
+    if usual < 2 or sizes.count(usual) < 2:
+        return
+
+    def beside(a: Staff, b: Staff) -> bool:
+        ea, eb = ([syms[k].box[2] for k in st.bars[:-1]] for st in (a, b))
+        near = lambda one, other: sum(any(abs(x - y) <= ALIGN_TOL_SP * a.sp for y in other) for x in one)
+        return len(ea) > 1 and len(eb) > 1 and near(ea, eb) >= ALIGN_FRAC * len(ea) and near(eb, ea) >= ALIGN_FRAC * len(eb)
+    for i in range(len(sizes) - 1):
+        if sizes[i] + sizes[i + 1] == usual and beside(staves[at[i + 1] - 1], staves[at[i + 1]]):
+            decided[at[i + 1] - 1] = True
 
 
 def _joint_bars(syms: list[Sym], staves: list[Staff], sy: System, gray) -> None:
@@ -721,6 +765,43 @@ def _line_starts(gray, staves: list[Staff]) -> None:
         near = [f for f in found if abs((f.top + f.bottom) / 2 - st.mid) < st.sp]
         if near:
             st.line_x0 = float(near[0].x0)
+
+
+def _trim(mask, staves: list[Staff], syms: list[Sym]) -> None:
+    """LOVI: на гнутой странице станы берутся по рамкам тактов, а первая рамка порой тянется до края бумаги. Стан
+    начинается и кончается там, где на самом деле идут его пять линеек: иначе черту системы ищут на полях."""
+    import numpy as np
+    H, W = mask.shape
+
+    def runs(st, box):
+        """Где вдоль рамки такта видны все пять линеек: [(x0, x1)] подряд идущих столбцов."""
+        x0, y0, x1, y1 = box
+        a, b, sp = max(0, int(x0)), min(W, int(x1) + 1), (y1 - y0) / 4
+        need = max(4, int(2.5 * sp))
+        if b - a < 2 * need:
+            return []
+        best = np.zeros(b - a - need + 1)
+        for shift in np.arange(-1.5, 1.6, .25) * sp:                # строка у края листа бывает выше или ниже своей середины
+            rows = [mask[max(0, int(y0 + shift + k * sp - .3 * sp)):max(1, min(H, int(y0 + shift + k * sp + .3 * sp) + 1)), a:b].any(axis=0)
+                    for k in range(5)]
+            best = np.maximum(best, np.convolve(sum(r.astype(float) for r in rows) >= 5, np.ones(need) / need, "valid"))
+        full = np.convolve(mask[max(0, int(y0)):int(y1) + 1, a:b].mean(axis=0), np.ones(need) / need, "valid")
+        good = np.nonzero((best >= .85) & (full < .6))[0]
+        return [float(a + good[0]), float(a + good[-1] + need)] if len(good) > .3 * (b - a) else []
+    for st in staves:
+        if not st.bars:
+            continue
+        first, last = runs(st, syms[st.bars[0]].box), runs(st, syms[st.bars[-1]].box)
+        held = [s.box for s in syms if s.p >= .5 and s.fam in ("clef", "keySig", "note", "rest", "barLine")
+                and st.y0 - st.sp <= s.cy <= st.y1 + st.sp]
+        if held and first:                                      # знаки стана не отрезаем
+            first[0] = min(first[0], min(b[0] for b in held) - .5 * st.sp)
+        if held and last:
+            last[1] = max(last[1], max(b[2] for b in held))
+        if first and first[0] - st.x0 > 1.5 * st.sp:
+            st.x0 = float(first[0])
+        if last and st.x1 - last[1] > 1.5 * st.sp:
+            st.x1 = float(last[1])
 
 
 def _staves_score(staves: list[Staff], syms: list[Sym]) -> float:
@@ -965,11 +1046,14 @@ def build(dets: list[dict], width: float, height: float, image=None, cands: list
     mask = ink_mask(gray) if gray is not None else None
     ink_path = bool(staves)
     if staves:
+        _trim(mask, staves, syms)
         systems = _systems(syms, staves, mask, ink=True, levels=gray)
     else:
         staves = _staves(syms)
         _fill_gaps(syms, staves)
         _snap_bars(syms, staves)
+        if mask is not None:
+            _trim(mask, staves, syms)
         systems = _systems(syms, staves, mask, levels=gray)
     _assign(syms, staves)
     if cands:
