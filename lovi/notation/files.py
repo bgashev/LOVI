@@ -672,7 +672,7 @@ def _part(out, part, only, first):
         out.bars = len(measures)
     voices = {}
     for bar, measure in enumerate(measures):
-        at, last, longest = start, start, start
+        at, last, longest, said = start, start, start, []
         for node in measure:
             if node.tag == "attributes":
                 divisions = float(node.findtext("divisions") or divisions)
@@ -704,7 +704,8 @@ def _part(out, part, only, first):
                 elif first and node.findtext("bar-style") == "light-light" and node.get("location", "right") == "right":
                     out.repeats.append((bar, "dbl"))
                 if first and ending is not None:
-                    number = int((ending.get("number") or "1").split(",")[0].strip() or 1)
+                    digits = "".join(c for c in (ending.get("number") or "").split(",")[0] if c.isdigit())
+                    number = int(digits or 1)
                     if ending.get("type") == "start":
                         waiting["volta"] = (bar, number)
                     elif "volta" in waiting:
@@ -713,7 +714,8 @@ def _part(out, part, only, first):
             elif node.tag == "harmony" and node.find("root/root-step") is not None:
                 out.marks.append(Mark(at + _offset(node, divisions), "chord", _chord(node)))
             elif node.tag == "direction":
-                tempo = _heard(out, node, at + _offset(node, divisions), bar, only, open_spans, first) or tempo
+                ends = any(x.get("type") == "stop" for x in node.findall("direction-type/*"))
+                said.append((at + _offset(node, divisions), not ends, node))
             elif node.tag == "note":
                 staff = only if only is not None else int(node.findtext("staff") or 1) - 1
                 if node.find("grace") is not None:
@@ -736,6 +738,9 @@ def _part(out, part, only, first):
                     _put(out, node, last, d, staff, voice, chord, waiting, slurs)
                 if not chord:
                     _group(out, node, last, d, staff, voice, tuplets)
+        # знаки по времени, а не по порядку в файле: педаль берут у одной руки, а снимают у другой
+        for t, _, node in sorted(said, key=lambda one: one[:2]):
+            tempo = _heard(out, node, t, bar, only, open_spans, first) or tempo
         full = score_size(out, 0)
         if bar == 0 and not out.setup.get("pickup") and 0 < longest - start < full and len(measures) > 1:      # затакт: сдвигаем к концу первого такта
             by, mine = full - (longest - start), lambda staff: only is None or staff == only
