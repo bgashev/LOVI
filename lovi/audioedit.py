@@ -894,7 +894,7 @@ class AudioEdit(Page):
         whole = edit["a"] < .05 and edit["b"] > self.wave.length - .05
         same = os.path.splitext(self.path)[1].lower() == "." + self.format.key()
         if whole and same and not toolwork.edit_changes(edit):
-            return "Пока без изменений", False
+            return "Без изменений", False
         return "Сохранить", True
 
     def job(self):
