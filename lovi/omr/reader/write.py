@@ -26,6 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
+from . import square
 from .read import Reading
 from .vocab import TYPE_QUARTERS, key_alter
 
@@ -492,6 +493,7 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
             sc = _decode_rhythm(order, strict=single_staff_part and len(vs) == 1, bar_len=bar_len)
             if score is not None and sc is not None:
                 score.append(sc)
+            square.straighten(order, bar_len, _duration)        # LOVI: ложные триоли от цифр аппликатуры
         elif ONSET_GAPS:
             _tuplets_from_onsets(order)
         out = []

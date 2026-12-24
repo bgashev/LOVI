@@ -104,20 +104,20 @@ class Catalog(unittest.TestCase):
 
 
 def test_ears_reloads_model_if_forgotten():
-    from lovi.llm import ears, hear
+    from lovi.llm import ears, hearing
     e = ears.Ears()
     e.folder = "/x"
     ears.Ears._model = None
     made = []
-    orig = hear.Recognizer
-    hear.Recognizer = lambda folder: (made.append(folder) or (lambda audio: "привет"))
+    orig = hearing.opened
+    hearing.opened = lambda folder: (made.append(folder) or (lambda audio: "привет"))
     try:
         assert e.recognize(None) == "привет"
         e.forget()
         assert ears.Ears._model is None
         assert e.recognize(None) == "привет" and len(made) == 2
     finally:
-        hear.Recognizer = orig
+        hearing.opened = orig
         ears.Ears._model = None
 
 

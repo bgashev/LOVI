@@ -86,7 +86,26 @@ class Keep(unittest.TestCase):
 
     def keeper(self, ram, settings=None):
         with mock.patch.object(ready.store, "memory_gb", return_value=ram):
-            return ready.Keeper(Host(settings))
+            made = ready.Keeper(Host(settings))
+        made.born = made.moved = float("-inf")      # программа открыта давно, человек не печатает
+        return made
+
+    def test_launch_belongs_to_the_person(self):
+        keeper = self.keeper(32)
+        keeper.born = time.monotonic()
+        with mock.patch.object(keeper, "model", return_value="m.gguf"), \
+                mock.patch.object(ready, "file_gb", return_value=5.6), \
+                mock.patch.object(self.server, "warm") as warm:
+            keeper.prepare()
+            warm.assert_not_called()            # окно только открылось: загрузка подождёт
+            self.assertTrue(keeper.soon.isActive())
+            keeper.born = float("-inf")
+            keeper.moved = time.monotonic()
+            keeper.prepare()
+            warm.assert_not_called()            # человек водит мышью
+            keeper.moved = float("-inf")
+            keeper.prepare()
+        warm.assert_called_once()
 
     def test_strong_pc_warms_quietly(self):
         keeper = self.keeper(32)

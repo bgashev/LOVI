@@ -3076,11 +3076,12 @@ class Window(QWidget):
 
     def resume_torrents(self):
         """С прошлого раза остались загрузки — продолжаем сами."""
+        folder = os.path.join(str(store.data_dir()), "torrents")     # сам движок открываем, только если он нужен
         try:
-            from .torrent.service import pending
-        except ImportError:
+            waiting = any(name.endswith(".resume") for name in os.listdir(folder))
+        except OSError:
             return
-        if pending() and not self.gate:
+        if waiting and not self.gate:
             self.start_torrents()
 
     def view(self, paths, section=shellmenu.VIEW):
@@ -4051,8 +4052,7 @@ class Window(QWidget):
             server = llm_ready.engine.shared()   # модель могла прогреться и без открытого чата
             self.ai_keeper.stop_reading()
             if server.uses(models.place(key)):
-                server.cool()
-                server.stop()
+                server.let_go()
             models.remove(key)
         except OSError:
             return "Файл занят: перезапусти программу и удали ещё раз."
