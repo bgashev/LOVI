@@ -45,7 +45,7 @@ jobs:
     needs: ready
     if: needs.ready.outputs.run == ''
     strategy:
-      fail-fast: true
+      fail-fast: false       # видеть сразу все падения, а не по одному за запуск
       matrix:
         os: [windows-latest, macos-15]
         part: [1, 2]

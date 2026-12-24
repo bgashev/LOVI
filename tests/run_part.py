@@ -19,10 +19,13 @@ START = """import sys, unittest
 sys.path[:0] = [{root!r}, {here!r}]
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
-done = unittest.main(module=None, argv=["x", "-v", {name!r}], exit=False).result
+from lovi import typeface
+typeface.load()     # без окна на экране у системы нет ни одного шрифта, а у программы свои есть всегда
+# ran держим целиком: окна при разборе роняли Python уже после тестов
+ran = unittest.main(module=None, argv=["x", "-v", {name!r}], exit=False)
 sys.stdout.flush(); sys.stderr.flush()
 import os
-os._exit(0 if done.wasSuccessful() else 1)
+os._exit(0 if ran.result.wasSuccessful() else 1)
 """
 
 
