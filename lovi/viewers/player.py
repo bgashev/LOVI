@@ -323,9 +323,14 @@ class Viewer(ViewerWindow):
     def open_page(self, name):
         self.show_page(None if self.page == name else name)
 
+    def backdrop(self):
+        return "#000000" if hasattr(self, "stage") and self.stage.mode == "video" else super().backdrop()
+
     def arrange(self):
         """Что показывать для музыки, а что для видео."""
         self.stage.mode = "empty" if not self.path else "music" if self.sound else "video"
+        if getattr(self, "halo", None):     # кайма углов одного цвета с фоном
+            self.halo.update()
         self.stage.full = self.isFullScreen()
         self.cap, self.lovi = self.deck.cap, self.deck.lovi
         allowed = ("queue", "eq", "tone") if self.sound else ("pic", "subs", "tone")

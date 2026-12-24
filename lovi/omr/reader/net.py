@@ -53,6 +53,36 @@ def peaks(obj, most, least):
     return ys[order], xs[order], score[order]
 
 
+HIDDEN, UNLIKE = .3, math.log(3.0)      # вершина рядом с чужой: насколько яркая и насколько другого размера
+
+
+def hidden(obj, size, taken, most=400):
+    """Знаки, чей центр попал в центр знака другого размера: нота ровно посередине такта, точка под лигой.
+
+    Вершины ищутся в окне 3×3, и из двух соседних остаётся одна, обычно рамка такта. Здесь каждая клетка
+    спорит только с соседями своего размера, поэтому нота рядом с рамкой такта не пропадает."""
+    heat = 1 / (1 + np.exp(-np.clip(obj, -60, 60)))
+    high, wide = heat.shape
+    own = np.zeros(heat.shape, bool)
+    own[taken] = True
+    ys, xs = np.nonzero((heat > HIDDEN) & ~own)
+    free, beside = np.ones(len(ys), bool), np.zeros(len(ys), bool)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if not (dy or dx):
+                continue
+            y, x = ys + dy, xs + dx
+            inside = (y >= 0) & (y < high) & (x >= 0) & (x < wide)
+            y, x = np.clip(y, 0, high - 1), np.clip(x, 0, wide - 1)
+            alike = np.abs(size[:, y, x] - size[:, ys, xs]).max(0) < UNLIKE
+            louder = (heat[y, x] > heat[ys, xs]) | (heat[y, x] == heat[ys, xs]) & (dy * wide + dx < 0)
+            free &= ~(inside & alike & (louder | own[y, x]))
+            beside |= inside & own[y, x] & ~alike
+    good = np.nonzero(free & beside)[0]
+    good = good[np.argsort(-heat[ys[good], xs[good]], kind="stable")][:most]
+    return ys[good], xs[good], heat[ys[good], xs[good]]
+
+
 def softmax(z):
     e = np.exp(z - z.max(-1, keepdims=True))
     return e / e.sum(-1, keepdims=True)
@@ -87,6 +117,8 @@ class Detector:
         cy, cx, heat = peaks(obj[0, 0], KEEP, conf * .5)
         if not len(cy):
             return []
+        more = hidden(obj[0, 0], reg[0, :2], (cy, cx))
+        cy, cx, heat = (np.concatenate(pair) for pair in zip((cy, cx, heat), more))
         cls, refine, attr, r = self.verifier.run(["cls", "refine", "attr", "r"], {
             "f": f, "reg": reg, "cy": cy[None].astype(np.int64), "cx": cx[None].astype(np.int64)})
         chance = softmax(cls[0].astype(np.float64))[:, :len(CLASSES)]
@@ -98,7 +130,37 @@ class Detector:
         boxes = np.stack([x - wide / 2, y - high / 2, x + wide / 2, y + high / 2], 1)
         good = np.nonzero(scores > conf)[0]
         good = good[nms(boxes[good], scores[good], kinds[good])] if good.size else good
+        self.fitted(good, boxes, kinds)
+        good = self.single(good, boxes, kinds)
         return [self.record(boxes[k] / scale, scores[k], CLASSES[kinds[k]], attr[0, k]) for k in good]
+
+    @staticmethod
+    def fitted(good, boxes, kinds):
+        """Головка под самой серединой ребра берёт себе его ширину, и дальше её за ноту не считают. Место у неё верное,
+        а размер у всех головок листа один."""
+        heads = [k for k in good if CLASSES[kinds[k]].startswith("note_")]
+        if len(heads) < 12:
+            return
+        size = np.median(boxes[heads][:, 2:] - boxes[heads][:, :2], axis=0)
+        for k in heads:
+            wide = boxes[k, 2:] - boxes[k, :2]
+            if (wide > 1.7 * size).any():
+                middle = (boxes[k, :2] + boxes[k, 2:]) / 2
+                wide = np.where(wide > 1.3 * size, size, wide)
+                boxes[k] = np.concatenate([middle - wide / 2, middle + wide / 2])
+
+    @staticmethod
+    def single(good, boxes, kinds):
+        """Одну головку сеть порой обводит дважды: тесно и вместе со знаком альтерации. Остаётся уверенная."""
+        middle, size = (boxes[:, :2] + boxes[:, 2:]) / 2, np.minimum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1])
+        heads, keep = [], []
+        for k in good:                          # уже по убыванию уверенности
+            if CLASSES[kinds[k]].startswith("note_"):
+                if any(np.abs(middle[k] - middle[o]).max() < .3 * min(size[k], size[o]) for o in heads):
+                    continue
+                heads.append(k)
+            keep.append(k)
+        return keep
 
     @staticmethod
     def record(box, score, name, logits):

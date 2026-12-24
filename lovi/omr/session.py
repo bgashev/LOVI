@@ -59,10 +59,18 @@ class Page:
 
     @property
     def doubts(self):
-        """Номера тактов, которые стоит проверить: сеть не уверена или бумага в этом месте мутная."""
+        """Номера тактов, которые стоит проверить: сеть не уверена, бумага мутная или программа решила не по листу."""
         if not self.result:
             return []
-        return [n for n, (box, sure) in enumerate(self.result["bars"]) if sure < reading.DOUBT or self.foggy(box)]
+        return [n for n, (box, sure) in enumerate(self.result["bars"]) if self.shaky(n, box, sure)]
+
+    def shaky(self, n, box, sure):
+        return sure < reading.DOUBT or n in self.changed or self.foggy(box)
+
+    @property
+    def changed(self):
+        """Такты, где записано не то, что прочитано."""
+        return {one["bar"] for one in self.result.get("fixes", ())}
 
     def foggy(self, box):
         """Попал ли такт на мутный кусок заметной своей частью."""
@@ -115,11 +123,21 @@ def sheets(path):
         yield opened(path)
 
 
+def cut(image, quad):
+    """Рамка листа отрезала бы ноты: снаружи остаются станы. На скане без фона за край бумаги порой сходит
+    полоска тени или линейка стана, и лист терял целую систему."""
+    data = paper.grey(image, 1400)
+    rows = paper.staves(data, 15)
+    y = [corner[1] * data.shape[0] for corner in quad]
+    out = sum(not min(y) < row[1] < max(y) for row in rows)
+    return len(rows) >= 12 and out > .2 * len(rows)
+
+
 def straight(image, quad=None):
     """Фото или скан → ровный лист. Без углов ищем их сами; не нашлись — лист и так во весь кадр."""
     if quad is None:
         quad = edges.find(image, paper.find(paper.grey(image, 720)))
-        if quad is not None and paper.area(quad) > .96:
+        if quad is not None and (paper.area(quad) > .96 or cut(image, quad)):
             quad = None
     flat = paper.flatten(image, quad) if quad is not None else image
     return paper.level(paper.upright(flat))
@@ -131,6 +149,7 @@ class Session(QObject):
     landed = Signal(object)         # новая страница готова: (Page)
     said = Signal(str)              # короткое сообщение человеку
     finished = Signal()             # на телефоне нажали «Готово»
+    resumed = Signal()              # вернулись доснять
     EYE = paper.Watcher
     words = None                    # надписи страницы телефона, если они не про ноты
 
@@ -147,6 +166,7 @@ class Session(QObject):
         self.closed = threading.Event()
         self.by_hand = False
         self.own, self.given = False, None      # телефон ищет лист и снимает сам; его контур к снимку
+        self.resting = False        # на телефоне нажали «Готово»: камера погашена, связь ещё держим
         self.waiting = 0.0          # снимок заказан и ещё не пришёл
         self.net_share, self.net_error = None, ""
         for work in (self.watch, self.develop, self.read):
@@ -175,6 +195,7 @@ class Session(QObject):
 
     def close_link(self, thanks=False):
         hub, self.hub = self.hub, None
+        self.resting = False
         self.latest = self.shown = None
         if hub:
             if thanks:
@@ -185,7 +206,7 @@ class Session(QObject):
 
     @property
     def phone(self):
-        return self.hub.active if self.hub else None
+        return self.hub.active if self.hub and not self.resting else None
 
     @property
     def asking(self):
@@ -202,12 +223,17 @@ class Session(QObject):
 
     def got_photo(self, data):
         self.photos.put(data)
+        self.tell({"t": "got"})     # дошёл: телефон может его забыть
 
     def heard(self, message):
         kind = message.get("t")
         if kind == "ready":
             self.auto = message.get("auto") is not False
             self.own = self.watcher.rare = message.get("own") is True
+            if self.resting:
+                self.resting = False
+                self.resumed.emit()
+                self.changed.emit()
             if self.fixing:
                 self.ask()
         elif kind == "quad":
@@ -220,8 +246,18 @@ class Session(QObject):
             self.by_hand = True             # нажали сами: тот же лист значит «переснять»
         elif kind == "skip":
             self.skip()
-        elif kind == "done":
-            self.finished.emit()
+        elif kind == "done" and self.hub:
+            first, self.resting = not self.resting, True
+            self.tell({"t": "rest"})        # телефон повторяет «Готово», пока не услышит ответ
+            if first:
+                self.shown = None
+                self.give_up()
+                self.finished.emit()
+
+    def give_up(self):
+        """Телефон отпустили, мутный кусок уже не переснимут: читаем как есть. Снимок в очереди сначала вклеим."""
+        if self.resting and self.fixing and not self.photos.unfinished_tasks:
+            self.skip()
 
     # --- поток кадров --------------------------------------------------------------------
     def watch(self):
@@ -230,7 +266,7 @@ class Session(QObject):
                 continue
             self.fresh.clear()
             data, hub = self.latest, self.hub
-            if data is None or hub is None:
+            if data is None or hub is None or self.resting:
                 continue
             try:
                 image = QImage.fromData(data, "JPG")
@@ -266,7 +302,11 @@ class Session(QObject):
             except Exception:
                 self.tell({"t": "again", "hint": "blur"})
                 self.watcher.rearm()
+            finally:
+                self.photos.task_done()
+            self.give_up()
             self.waiting = 0.0
+            self.changed.emit()
 
     def tell(self, message):
         if self.hub:
@@ -302,7 +342,7 @@ class Session(QObject):
 
     def settle(self, page):
         """Страница снята. Есть мутный кусок — просим подойти ближе, нет — читаем."""
-        if page.spots and page.tries < TRIES:
+        if page.spots and page.tries < TRIES and not self.resting:
             self.fixing = page
             self.watcher.rearm()
             return self.ask()
@@ -323,7 +363,7 @@ class Session(QObject):
         page.tries += 1
         if made is None:
             self.said.emit("Не узнал этот кусок: захвати чуть больше вокруг")
-            if page.tries < TRIES + 1:
+            if page.tries < TRIES + 1 and not self.resting:
                 self.watcher.rearm()
                 return self.tell({"t": "again", "hint": "close"})
         else:
@@ -417,17 +457,17 @@ class Session(QObject):
     # --- итог ------------------------------------------------------------------------------
     @property
     def busy(self):
-        return any(p.state in ("wait", "read") for p in self.pages)
+        return bool(self.photos.unfinished_tasks) or any(p.state in ("wait", "read") for p in self.pages)
 
     @property
     def good(self):
         return [p for p in self.pages if p.result]
 
     def gather(self):
-        """(партитура, места по тактам: (Page, рамка, уверенность))"""
+        """(партитура, места по тактам: (Page, рамка, уверенность, правки не по листу))"""
         pages = self.good
         score, places = join.together([p.result for p in pages])
-        return score, [(pages[n], box, min(sure, .5) if pages[n].foggy(box) else sure) for n, box, sure in places]
+        return score, [(pages[n], box, min(sure, .5) if pages[n].foggy(box) else sure, own) for n, box, sure, own in places]
 
     def close(self):
         self.closed.set()

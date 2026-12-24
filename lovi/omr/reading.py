@@ -33,7 +33,7 @@ def prepare(progress=lambda *_: None, cancelled=lambda: False, opener=None):
 
 
 def nets():
-    if not _nets:
+    if "find" not in _nets:
         from .reader import net
         trunk, verifier, evidence = (toolwork.open_net(name) for name, *_ in FILES)
         _nets.update(find=net.Detector(trunk, verifier), read=net.Evidence(evidence))
@@ -42,8 +42,9 @@ def nets():
 
 # --- работа (в дочернем процессе) ------------------------------------------------------
 def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
-    """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author}}"""
-    from .reader import fingers, net, revise, write
+    """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author},
+    fixes: [что решено не по листу, см. reader/trace.py]}"""
+    from .reader import fingers, net, revise, signs, write
     progress(.02, "Открываю нейросеть")
     detector, evidence = nets()
     if cancelled():
@@ -54,11 +55,18 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
     if sum(d["cls"].startswith("note_") and d["conf"] > .4 for d in dets) < 2:
         raise toolwork.Failed("на этой странице не нашлось нот")
     progress(.82, "Читаю по тактам")
-    dets = fingers.clean(dets)
+    figures, dets = dets, fingers.clean(dets)
     rd = revise.read_revised(dets, image.width, image.height, evidence, image=image, attention=False)
-    progress(.92, "Записываю")
-    xml = write.write(rd, image=image)
-    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd)}
+    kept = {id(d) for d in dets}
+    rd.figures = [d["xyxy"] for d in figures if id(d) not in kept and d["conf"] >= .3]
+    signs.mend(rd, image)
+    progress(.92, "Читаю слова")
+    texts, lyrics = written(image, rd)
+    if cancelled():
+        raise toolwork.Cancelled()
+    progress(.97, "Записываю")
+    xml = write.write(rd, texts, image=image, lyrics=lyrics)
+    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes}
 
 
 def sure(r):
@@ -93,6 +101,15 @@ def bars(rd):
     return out
 
 
+def written(image, rd):
+    """Указания и текст под голосом. Нет языков или движка — ноты важнее, идём без слов."""
+    try:
+        from . import words
+        return words.read(image, rd)
+    except Exception:
+        return [], {}
+
+
 def heading(image, rd):
     """Название и автор над первой строкой: самая крупная надпись и та, что прижата вправо."""
     out = {}
@@ -102,7 +119,7 @@ def heading(image, rd):
         from ..screentext import engine
         langs = [k for k in ("rus", "eng") if k not in engine.missing(["rus", "eng"])]
         first = min(s.y0 for s in rd.layout.staves)
-        top = image.crop((0, 0, image.width, int(first - 2 * rd.layout.sp)))
+        top = image.crop((0, 0, image.width, int(first - 2 * rd.layout.sp))).convert("RGB")
         if not langs or top.height < 3 * rd.layout.sp or engine.spotter() is None:
             return out
         with tesserocr.PyTessBaseAPI(path=str(engine.folder()) + os.sep, lang="+".join(langs),
@@ -125,10 +142,24 @@ def heading(image, rd):
 
 
 # --- со стороны окна -----------------------------------------------------------------
+def alphabet():
+    """Языки для слов на листе (28 МБ, один раз). Не скачались — читаем без слов и до перезапуска не пробуем."""
+    from ..screentext import engine
+    if _nets.get("words asked"):
+        return
+    _nets["words asked"] = True
+    for lang in engine.missing(["eng", "rus"]):
+        try:
+            engine.fetch(lang)
+        except Exception:
+            return
+
+
 def page(image, progress=lambda *_: None, cancelled=lambda: False):
     """Прочитать страницу: в другом процессе, а если он не поднялся — здесь."""
     from ..analysis import apart
     grey = image.convert("L")
+    alphabet()
     try:
         return apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
     except apart.Unavailable:

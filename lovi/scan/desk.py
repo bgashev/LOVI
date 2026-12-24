@@ -66,6 +66,7 @@ class Desk(base.Desk):
         self.saved.connect(self.on_saved)
         self.session.finished.disconnect()
         self.session.finished.connect(self.phone_done)
+        self.unpack = False             # телефон закончил: открыть листы, когда последний расправится
 
     # --- разметка ------------------------------------------------------------------------
     def shown_rail(self):
@@ -120,7 +121,8 @@ class Desk(base.Desk):
         session = self.session
         if self.saving:
             return
-        if not session.pages and not session.coming:
+        if not session.pages and not session.busy:
+            self.wish = False
             return self.say("Сначала сними или добавь хотя бы один лист")
         if session.busy:
             self.wish = True
@@ -148,12 +150,23 @@ class Desk(base.Desk):
 
     def phone_done(self):
         """На телефоне нажали «Готово»: телефон можно убрать, листы открываем для проверки."""
-        if not self.session.pages:
+        self.unpack = True
+        self.on_change()
+
+    def on_change(self):
+        super().on_change()
+        if not self.unpack or self.session.busy:
             return
-        self.session.close_link(thanks=True)
+        self.unpack = False
+        if not self.session.pages:
+            return self.sorry("Ни одного листа ещё нет")
         self.choose(self.session.pages[0])
         self.scroll_ = 0.0
         self.say("Выбери вид и сохрани")
+
+    def back_to_camera(self):
+        self.unpack = self.wish = False
+        self.choose(None)
 
     def folder(self):
         return self.options["folder"] or os.path.expanduser("~")

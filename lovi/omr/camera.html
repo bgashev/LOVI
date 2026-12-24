@@ -74,6 +74,9 @@ button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:poin
 #over{position:fixed;inset:0;display:none;place-content:center;justify-items:center;gap:12px;text-align:center;padding:30px;background:var(--ink);z-index:7}
 #over svg{width:64px;height:64px;color:var(--ac)}
 #over h1{margin:0;font-size:23px}#over p{margin:0;color:var(--mu);font-weight:500}
+#more{justify-self:center;margin-top:12px;height:48px;padding:0 26px;border-radius:24px;transition:transform .16s}
+#more:active{transform:scale(.95)}
+.gone #more{display:none}
 .dead #over{display:grid;animation:come .5s}
 @keyframes come{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){#art,#beam,#art .n{animation:none}}
@@ -94,7 +97,7 @@ button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:poin
 <!--/art--><g clip-path="url(#c)"><g id="beam"><rect x="24" y="4" width="142" height="40" fill="url(#g)" stroke="none"/><path d="M24 44h142" stroke="__AC__" stroke-width="2.5"/></g></g>
 <g stroke="__AC__" stroke-width="4"><path d="M10 34V20A16 16 0 0 1 26 4h14M150 4h14a16 16 0 0 1 16 16v14M180 186v14a16 16 0 0 1-16 16h-14M40 216H26a16 16 0 0 1-16-16v-14"/></g></svg>
 <h1>Сканер нот</h1><p id="why">Положи ноты на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button></div>
-<div id="over"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p></div>
+<div id="over"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p><button id="more" class="glass">Снять ещё</button></div>
 <script type="text/plain" id="eye">
 "use strict";
 /* Глаз телефона: где в кадре лист. Тот же способ, что в paper.find на компьютере, но без дороги по Wi-Fi. */
@@ -206,12 +209,16 @@ function find(v, w, h) {
 /* Белый лист на светлом столе: по яркости его не отделить, зато края — четыре длинные прямые.
    Близнец lovi/omr/edges.py: меняешь тут — меняй и там. */
 const SLOPES = Array.from({length:41}, (_, i) => -.5 + i * .025);
+const WIDE = 8;                         // шире этого меняется свет, а не край бумаги
+// фонарик светит пятном: яркость стола плавно падает, и этот склон принимали за край листа. Вычитаем его
+const steep = (near, far) => near * far <= 0 ? near : Math.sign(near) * Math.max(0, Math.abs(near) - Math.abs(far));
 function field(part, w, h) {
   const n = w * h, gx = new Float32Array(n), gy = new Float32Array(n), force = new Float32Array(n), light = new Float32Array(n), ink = [];
   const c = part.map(v => soft(sweep(sweep(v, w, h, true, 4), w, h, false, 4), w, h));
   for (let i = 0; i < n; i++) { light[i] = (c[0][i] + c[1][i] + c[2][i]) / 3; const d = (light[i] - (part[0][i] + part[1][i] + part[2][i]) / 3) / Math.max(40, light[i]); if (d > .12) ink.push([i % w, (i / w) | 0, d]); }
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    const i = y * w + x; let a = 0, b = 0; for (const v of c) { a += ((v[i + 1] - v[i - 1]) / 2) ** 2; b += ((v[i + w] - v[i - w]) / 2) ** 2; }
+    const i = y * w + x, l = Math.max(0, x - WIDE), r = Math.min(w - 1, x + WIDE), t = Math.max(0, y - WIDE), d = Math.min(h - 1, y + WIDE); let a = 0, b = 0;
+    for (const v of c) { a += steep((v[i + 1] - v[i - 1]) / 2, (v[y * w + r] - v[y * w + l]) / (r - l)) ** 2; b += steep((v[i + w] - v[i - w]) / 2, (v[d * w + x] - v[t * w + x]) / (d - t)) ** 2; }
     gx[i] = Math.sqrt(a); gy[i] = Math.sqrt(b); force[i] = Math.min(1, Math.max(0, (Math.sqrt(a + b) - 1.4) / 3)); }
   const near = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) for (let k = Math.max(0, x - 1); k <= Math.min(w - 1, x + 1); k++) if (force[j * w + k] > v) v = force[j * w + k]; near[y * w + x] = v; }
@@ -240,12 +247,45 @@ function strip(light, q, w, h, k, i, from, count, inside) {  // яркость �
   return out;
 }
 function trusted(m) { return Math.min(...m) >= .5 && m.reduce((a, b) => a + b) / m.length >= .74; }
-function byEdges(part, w, h, rough) {
-  const f = field(part, w, h);
-  let gone = [];
+const onRim = q => q.map((a, i) => { const b = q[(i + 1) % 4]; return [0, 1].some(n => [0, 1].some(s => Math.abs(a[n] - s) < .012 && Math.abs(b[n] - s) < .012)); });
+const toPix = (q, w, h) => q.map(p => [p[0] * w - .5, p[1] * h - .5]), toShare = (q, w, h) => q.map(p => [Math.min(1, Math.max(0, (p[0] + .5) / w)), Math.min(1, Math.max(0, (p[1] + .5) / h))]);
+const apart = (a, b) => Math.max(...a.map((p, i) => Math.max(Math.abs(p[0] - b[i][0]), Math.abs(p[1] - b[i][1]))));
+function firstLook(m, q, w, h, off) { return (m[0]+m[1]+m[2]+m[3]) / 4 + .5 * Math.min(...m) + .15 * area(q) / (w * h) - .08 * off.filter(Boolean).length; }
+function closeLook(f, q, w, h, score) {  // дорогие проверки: бумага внутри, стол снаружи, строки не отрезаны
+  const inn = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, .93, n, .08, 12)), out = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, 1.08, n, .08, 12));
+  if (out.length > 6 && middleOf(inn) / Math.max(1, middleOf(out)) <= .84) return null;
+  const even = Math.min(...[0, 1, 2, 3].map(n => middleOf(strip(f.light, q, w, h, .965, n, .12, 14, true)) / Math.max(1, middleOf(strip(f.light, q, w, h, .74, n, .12, 14, true)))));
+  let all = 0, away = 0;      // рамка, отрезающая написанное, — не край листа
+  if (f.ink.length >= 60) for (const [x, y, v] of f.ink) { all += v; const far = Math.max(...q.map((a, i) => { const b = q[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1]; return -(dx * (y - a[1]) - dy * (x - a[0])) / (Math.hypot(dx, dy) || 1); })); if (far > 2 && far < 11) away += v; }
+  return score - .25 * Math.max(0, .96 - even) - (all ? 1.2 * away / all : 0);
+}
+function weigh(f, q, w, h) {  // насколько рамка похожа на лист; null — не лист
+  const off = onRim(toShare(q, w, h)); if (off.filter(Boolean).length > 2 || !regular(q)) return null;
+  const m = marksOf(f.near, q, w, h).map((v, n) => off[n] ? .62 : v);
+  return trusted(m) ? closeLook(f, q, w, h, firstLook(m, q, w, h, off)) : null;
+}
+function settle(f, q, w, h, R) {  // сдвинуть каждую сторону на ближайший край: до R точек, дальше — точнее точки
+  const off = onRim(toShare(q, w, h)), N = 30;
+  const sides = q.map((a, i) => {
+    const b = q[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1], long = Math.hypot(dx, dy) || 1, nx = -dy / long, ny = dx / long, wide = 2 * R + 1, rows = [];
+    if (off[i]) return [a, b];
+    for (let n = 0; n < N; n++) { const t = .06 + .88 * n / (N - 1), row = new Float32Array(wide + 2);
+      for (let k = 0; k < wide; k++) { const x = a[0] + dx * t + nx * (k - R), y = a[1] + dy * t + ny * (k - R), u = Math.round(x), v = Math.round(y); if (u >= 1 && v >= 1 && u < w - 1 && v < h - 1) { const j = v * w + u; row[k + 1] = f.force[j] * Math.min(1, (Math.abs(nx) * f.gx[j] + Math.abs(ny) * f.gy[j]) / (Math.hypot(f.gx[j], f.gy[j]) || 1)); } }
+      rows.push([t, row]); }
+    let best = -1, at = [0, 0];
+    for (let p = -R; p <= R; p++) for (let r = -R; r <= R; r++) { let sum = 0; for (const [t, row] of rows) { const k = p + (r - p) * t + R + 1, j = Math.floor(k), z = k - j; sum += row[j] * (1 - z) + (row[j + 1] || 0) * z; } sum *= 1 - .012 * (Math.abs(p) + Math.abs(r)); if (sum > best) { best = sum; at = [p, r]; } }
+    let s0 = 0, s1 = 0, s2 = 0, g0 = 0, g1 = 0;      // середина края у каждой точки, по ним прямая
+    for (const [t, row] of rows) { const mid = at[0] + (at[1] - at[0]) * t, k = Math.round(mid) + R + 1; let sum = 0, on = 0; for (let j = Math.max(1, k - 2); j <= Math.min(wide, k + 2); j++) { sum += row[j]; on += row[j] * (j - R - 1); }
+      if (sum < .3) continue; const g = on / sum - mid, z = Math.min(1.5, sum); s0 += z; s1 += z * t; s2 += z * t * t; g0 += z * g; g1 += z * g * t; }
+    const det = s0 * s2 - s1 * s1; if (s0 > 6 && det > .02 * s0 * s0) { const m = (s0 * g1 - s1 * g0) / det, c = (g0 - m * s1) / s0; at = [at[0] + Math.max(-2, Math.min(2, c)), at[1] + Math.max(-2, Math.min(2, c + m))]; }
+    return [[a[0] + nx * at[0], a[1] + ny * at[0]], [b[0] + nx * at[1], b[1] + ny * at[1]]];
+  });
+  const made = q.map((_, i) => meet(...sides[(i + 3) % 4], ...sides[i]));
+  return made.some((p, i) => !p || Math.hypot(p[0] - q[i][0], p[1] - q[i][1]) > 3 * R + 3) ? null : made;
+}
+function byEdges(f, w, h, rough) {
   if (rough) {
-    gone = rough.map((a, i) => { const b = rough[(i + 1) % 4]; return [0, 1].some(n => [0, 1].some(s => Math.abs(a[n] - s) < .012 && Math.abs(b[n] - s) < .012)); });
-    let m = marksOf(f.near, rough.map(p => [p[0] * w - .5, p[1] * h - .5]), w, h); const lost = gone.filter(Boolean).length;
+    const gone = onRim(rough), lost = gone.filter(Boolean).length; let m = marksOf(f.near, toPix(rough, w, h), w, h);
     if (lost === 1) m = m.filter((_, i) => !gone[i]);
     if (trusted(m)) return rough;
     if (lost > 1) rough = null;
@@ -263,31 +303,43 @@ function byEdges(part, w, h, rough) {
       const [t, d] = lie[j][1] < lie[j2][1] ? [j, j2] : [j2, j], off = [t >= bl, r >= bs, d >= bl, l >= bs]; if (off.filter(Boolean).length > 2) continue;
       const q = [cross(stand[l], lie[t]), cross(stand[r], lie[t]), cross(stand[r], lie[d]), cross(stand[l], lie[d])];
       if (q.some(p => p[0] < -.06 * h || p[1] < -.06 * h || p[0] > w * 1.06 || p[1] > h * 1.06)) continue;
-      const size = area(q) / (w * h); if (size < .15 || !regular(q)) continue;
+      if (area(q) / (w * h) < .15 || !regular(q)) continue;
       const m = marksOf(f.near, q, w, h).map((v, n) => off[n] ? .62 : v); if (!trusted(m)) continue;
-      made.push([(m[0]+m[1]+m[2]+m[3]) / 4 + .5 * Math.min(...m) + .15 * size - .08 * off.filter(Boolean).length, q]);
+      made.push([firstLook(m, q, w, h, off), q]);
     }
   }
   made.sort((a, b) => b[0] - a[0]);
-  for (let [score, q] of made.slice(0, 60)) {
-    if (score <= best) break;
-    const inn = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, .93, n, .08, 12)), out = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, 1.08, n, .08, 12));
-    if (out.length > 6 && middleOf(inn) / Math.max(1, middleOf(out)) <= .84) continue;
-    const even = Math.min(...[0, 1, 2, 3].map(n => middleOf(strip(f.light, q, w, h, .965, n, .12, 14, true)) / Math.max(1, middleOf(strip(f.light, q, w, h, .74, n, .12, 14, true)))));
-    let all = 0, away = 0;      // рамка, отрезающая написанное, — не край листа
-    if (f.ink.length >= 60) for (const [x, y, v] of f.ink) { all += v; const far = Math.max(...q.map((a, i) => { const b = q[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1]; return -(dx * (y - a[1]) - dy * (x - a[0])) / (Math.hypot(dx, dy) || 1); })); if (far > 2 && far < 11) away += v; }
-    score -= .25 * Math.max(0, .96 - even) + (all ? 1.2 * away / all : 0);
-    if (score > best) { best = score; found = q; }
+  for (const [first, q] of made.slice(0, 60)) {
+    if (first <= best) break;
+    const score = closeLook(f, q, w, h, first); if (score !== null && score > best) { best = score; found = q; }
   }
   if (!found) return rough || null;
-  return found.map(p => [Math.min(1, Math.max(0, (p[0] + .5) / w)), Math.min(1, Math.max(0, (p[1] + .5) / h))]);
+  return toShare(found, w, h);
 }
-function look(pixels, w, h) {  // дерево и кожа тёплые, бумага — нет: сначала смотрим на самый слабый цвет
+function whole(rgb, least, f, w, h) {  // весь кадр заново, без оглядки на прошлый
+  let one = find(least, w, h);          // дерево и кожа тёплые, бумага — нет: сначала смотрим на самый слабый цвет
+  if (!one || one[1] < .93) { const two = find(rgb[1], w, h); if (two && (!one || two[1] > one[1])) one = two; }
+  const got = byEdges(f, w, h, one && one[0]); if (!got) return null;
+  const near = settle(f, toPix(got, w, h), w, h, 3); return near && weigh(f, near, w, h) !== null ? toShare(near, w, h) : got;
+}
+/* Рамка держится за свой лист: в новом кадре ищем край рядом с прошлым местом, а весь кадр
+   перебираем изредка. На другое место рамка уходит, только если оно лучше несколько раз подряд. */
+let held = null, tick = 0, votes = 0, rival = null;
+function look(pixels, w, h) {
   const n = w * h, r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n), least = new Float32Array(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) { r[i] = pixels[j]; g[i] = pixels[j + 1]; b[i] = pixels[j + 2]; least[i] = Math.min(r[i], g[i], b[i]); }
-  let one = find(least, w, h);
-  if (!one || one[1] < .93) { const two = find(g, w, h); if (two && (!one || two[1] > one[1])) one = two; }
-  return byEdges([r, g, b], w, h, one && one[0]);
+  const f = field([r, g, b], w, h);
+  let own = null, sure = null;
+  if (held) { own = settle(f, toPix(held, w, h), w, h, 6); sure = own && weigh(f, own, w, h); if (sure === null) own = null; else own = toShare(own, w, h); }
+  if (own && ++tick % 5 && !votes) return held = own;         // появился соперник — проверяем его сразу
+  const got = whole([r, g, b], least, f, w, h), same = got && rival && apart(got, rival) < .04;
+  if (!got) { if (own) votes = 0; rival = null; return own ? held = own : null; }
+  if (!held) { rival = got; return same ? held = got : null; }        // первому впечатлению не верим: пусть повторится
+  if (apart(got, own || held) < .03) { votes = 0; rival = null; return held = own || got; }
+  const better = own ? (weigh(f, toPix(got, w, h), w, h) || 0) > sure + .05 : true;
+  votes = better ? same ? votes + 1 : 1 : 0; rival = better ? got : null;
+  if (votes >= (own ? 3 : 2)) { votes = 0; rival = null; return held = got; }
+  return own ? held = own : held;
 }
 if (typeof importScripts === "function") onmessage = async e => {
   const {bmp, send} = e.data, k = LONG / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
@@ -403,7 +455,7 @@ async function camera() {
   try { stream = await navigator.mediaDevices.getUserMedia(want(3840)); }
   catch (e) { if (e.name === "NotAllowedError") throw e; stream = await navigator.mediaDevices.getUserMedia(want(1920)); }
   view.srcObject = stream; track = stream.getVideoTracks()[0];
-  track.onended = () => !dead && camera().catch(() => {});
+  track.onended = () => !dead && !resting && camera().catch(() => {});
   await view.play().catch(() => {});
   setTimeout(() => {
     const caps = track.getCapabilities ? track.getCapabilities() : {};
@@ -416,7 +468,8 @@ const jpeg = (canvas, q) => new Promise(done => canvas.toBlob(done, "image/jpeg"
 
 /* Лист ищет сам телефон в отдельном потоке: контур идёт за бумагой без задержки, а рисование не ждёт.
    Компьютеру уходит несколько кадров в секунду: он судит о резкости, свете и о том, новая ли это страница. */
-let eye = null, looking = false, sending = false, sentAt = 0, cost = 0, can = false, canAt = 0, holdOff = 0, seenAt = 0, still = 0, trail = [];
+let eye = null, looking = false, sending = false, sentAt = 0, cost = 0, can = false, canAt = 0, holdOff = 0, seenAt = 0, still = 0, trail = [], doubt = 0, calm = false, calmAt = 0;
+let resting = false, known = false, load = null, snap = null, tries = 0;     // «Готово» нажато; компьютер это услышал; снимок, который ещё не дошёл
 function wake() {
   if (eye || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return;
   try {
@@ -431,23 +484,26 @@ async function ship(buffer) { try { if (allowed) await push(1, buffer); } catch 
 function follow(q) {
   const now = performance.now();
   if (fixing) return;
-  if (!q) { if (now - seenAt > 350) { goal = null; trail = []; still = 0; if (!shooting) share = 0; } return; }
+  if (!q) { if (now - seenAt > 350) { goal = null; trail = []; still = 0; calm = false; if (!shooting) share = 0; } return; }
   const gap = Math.min(120, now - seenAt); seenAt = now;
   // мелкую дрожь самого поиска глушим, большое движение пускаем сразу
-  const far = goal ? Math.max(...q.map((p, i) => Math.hypot(p[0] - goal[i][0], p[1] - goal[i][1]))) : 1, pull = Math.min(1, .3 + far * 12);
+  const far = goal ? Math.max(...q.map((p, i) => Math.hypot(p[0] - goal[i][0], p[1] - goal[i][1]))) : 1, pull = Math.min(1, .18 + far * 14);
   goal = goal ? q.map((p, i) => p.map((v, j) => mix(goal[i][j], v, pull))) : q;
   trail.push([now, goal]); while (trail.length > 2 && now - trail[1][0] > 170) trail.shift();
   const old = trail[0], moved = Math.max(...goal.map((p, i) => Math.hypot(p[0] - old[1][i][0], p[1] - old[1][i][1])));
   if (shooting) return;
-  const good = can && now - canAt < 1200 && now > holdOff && now - old[0] > 90;
-  still = good && moved < .011 ? still + gap : Math.max(0, still - gap * (good ? 1.5 : 6));
+  // руки живые: замерли — строже, уже считаем — мягче, поэтому кольцо не сбрасывается от вздоха
+  const heard = can && now - canAt < 1200 && now > holdOff, steady = now - old[0] > 90 && moved < (calm ? .024 : .013);
+  if (steady) { if (!calm) calmAt = now; calm = true; } else if (moved > .045 || now - calmAt > 260) calm = false;
+  if (steady) calmAt = now;
+  if (heard && steady) { if (!doubt) still += gap; } else still = Math.max(0, still - gap * (moved > .045 ? 5 : 1));
   share = auto ? Math.min(1, still / 480) : 0;
-  if (can && now - canAt < 1200 && now > holdOff) hint(still > 60 ? "ok" : "hold");
+  if (heard) hint(calm ? "ok" : "hold");
   if (auto && share >= 1) { still = 0; shoot(); }
 }
 async function frames(now) {
   requestAnimationFrame(frames);
-  if (!allowed || shooting || !view.videoWidth) return;
+  if (!allowed || shooting || resting || !view.videoWidth) return;
   const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
   if (eye) {
     if (looking || now - last < Math.max(30, cost * 4)) return;
@@ -477,8 +533,8 @@ async function push(kind, buffer) {
   else if (ws.readyState === 1) { if (kind === 1) inflight++; ws.send(data); }
 }
 
-async function shoot() {
-  if (shooting || !allowed) return;
+function shoot() { if (!shooting && allowed && !resting) snap = take(); }
+async function take() {
   shooting = true; body.classList.add("busy"); share = 1;
   $("flash").animate([{opacity:.0}, {opacity:.75, offset:.25}, {opacity:0}], {duration:320, easing:"ease-out"});
   if (navigator.vibrate) navigator.vibrate(18);
@@ -496,16 +552,23 @@ async function shoot() {
       full.getContext("2d", {alpha:false}).drawImage(view, 0, 0); blob = await jpeg(full, .92);
     }
     hint("send");
-    if (eye && goal && !fixing) await tell({t:"quad", q:goal});
-    await push(3, await blob.arrayBuffer());
+    load = {quad:eye && goal && !fixing ? goal : null, data:await blob.arrayBuffer(), at:0};
+    if (resting) dark();
+    await deliver();
   } catch (e) { shooting = false; body.classList.remove("busy"); }
   setTimeout(rest, 6000);
 }
-function rest() { shooting = false; share = still = 0; can = false; holdOff = performance.now() + 450; body.classList.remove("busy"); }
+/* Снимок держим, пока компьютер не скажет «дошёл»: связь могла оборваться на полпути. */
+async function deliver() {
+  if (!load || !allowed || load.at && performance.now() - load.at < 15000) return;
+  const mine = load; mine.at = performance.now();
+  try { if (mine.quad) await tell({t:"quad", q:mine.quad}); await push(3, mine.data); } catch (e) { mine.at = 0; }
+}
+function rest() { shooting = false; share = still = doubt = 0; can = calm = false; holdOff = performance.now() + 450; body.classList.remove("busy"); }
 
 /* ---------- страница снята: летит в стопку ---------- */
 function landed(m) {
-  rest(); pages = m.n;
+  rest(); pages = m.n; if (resting) return;
   const stack = $("stack"), to = stack.getBoundingClientRect(), fly = document.createElement("div"), q = quad ? quad.map(place) : null;
   const xs = q ? q.map(p => p[0]) : [innerWidth * .15, innerWidth * .85], ys = q ? q.map(p => p[1]) : [innerHeight * .2, innerHeight * .75];
   const l = Math.min(...xs), t = Math.min(...ys);
@@ -522,6 +585,7 @@ function landed(m) {
   }, 800);
 }
 function ask(m) {  // какой кусок переснять
+  if (resting) return;
   fixing = !!m.spots.length;
   $("fix").classList.toggle("on", fixing);
   if (!fixing) return;
@@ -538,26 +602,55 @@ function tell(message) {
 }
 function got(m) {
   if (m.t === "wait") hint("wait");
-  else if (m.t === "ok") { allowed = true; inflight = 0; sending = false; wake(); ready(); hint("page"); }
+  else if (m.t === "ok") { allowed = true; inflight = 0; sending = false; if (load) load.at = 0; deliver(); if (resting) { known = false; leave(); } else { wake(); ready(); hint("page"); } }
+  else if (m.t === "got") { load = null; if (resting) { rest(); leave(); } }
+  else if (m.t === "rest") { known = true; if (resting && !tries) cover(...END); }
+  else if (m.t === "sorry") { if (resting) { tries = 1; cover("Нужно доснять", m.note, "page"); } }
   else if (m.t === "a") inflight = Math.max(0, inflight - 1);
   else if (m.t === "see") {
-    if (eye && !fixing) { can = !!m.can; canAt = performance.now(); if (!shooting && !can) hint(goal && m.hint === "page" ? "hold" : m.hint); }
+    if (eye && !fixing) { doubt = m.can ? 0 : doubt + 1; if (m.can || doubt > 1) can = !!m.can; canAt = performance.now(); if (!shooting && !can) hint(goal && m.hint === "page" ? "hold" : m.hint); }
     else { goal = m.q; if (!shooting) { share = m.share; hint(m.hint); } }
   }
   else if (m.t === "shoot") { if (auto) shoot(); }
   else if (m.t === "page") landed(m);
   else if (m.t === "fix") ask(m);
-  else if (m.t === "again") { rest(); hint(m.hint || "blur"); }
-  else if (m.t === "end") finish("Ноты на компьютере", "Собираю партитуру. Телефон можно убрать.");
+  else if (m.t === "again") { rest(); if (!resting) hint(m.hint || "blur"); else if (m.hint !== "next") { tries = 1; cover("Последний лист не вышел", "Вернись и сними его ещё раз.", "page"); } }
+  else if (m.t === "end") finish(...END);
   else if (m.t === "no") finish("Компьютер отключил телефон", "Открой код ещё раз, чтобы вернуться.");
   else if (m.t === "busy") finish("Подключился другой телефон", "");
+  else if (m.t === "off" && resting && known) finish(...END);
   else if (m.t === "off") finish("Сканер закрыт", "Открой его на компьютере и наведи камеру на код.");
   else if (m.t === "gone") { allowed = false; tell({t:"hello", id, touch:true}); }
 }
-function finish(title, note) {
-  dead = true; allowed = false; $("overt").textContent = title; $("overn").textContent = note; body.classList.add("dead");
-  if (ws) ws.close(); if (view.srcObject) view.srcObject.getTracks().forEach(t => t.stop());
+const END = ["Ноты на компьютере", "Собираю партитуру. Телефон можно убрать."];
+function cover(title, note, icon = "ok") { $("overt").textContent = title; $("overn").textContent = note; document.querySelector("#over svg").innerHTML = I[icon]; body.classList.add("dead"); }
+function dark() {  // камера и фонарик гаснут, телефону можно спать
+  if (view.srcObject) view.srcObject.getTracks().forEach(t => t.stop());
+  view.srcObject = null; torch = false; $("torch").classList.remove("on"); goal = null; trail = [];
+  if (lock) { lock.release().catch(() => {}); lock = null; }
 }
+function finish(title, note) {
+  dead = true; allowed = false; cover(title, note); body.classList.add("gone"); dark();
+  if (ws) ws.close();
+}
+/* «Готово»: телефон свободен сразу, а не когда компьютер всё прочтёт. Снимок в дороге доезжает, и только
+   потом говорим «всё»; не услышали — повторяем. Связь остаётся: можно вернуться и доснять. */
+function leave() { if (resting && !known && !load && !shooting && allowed) tell({t:"done"}); }
+async function done() {
+  if (resting || dead) return;
+  resting = true; known = false; tries = 0; fixing = false; $("fix").classList.remove("on");
+  cover("Готово", "Передаю последние страницы.");
+  if (!shooting) dark();
+  else { await snap; dark(); if (!load) rest(); }
+  leave();
+}
+async function more() {
+  if (!resting || dead) return;
+  try { await camera(); } catch (e) { return cover("Камера не открылась", "Закрой другие программы с камерой и попробуй снова.", "page"); }
+  resting = false; rest(); body.classList.remove("dead"); awake();
+  if (allowed) { wake(); ready(); } hint(allowed ? "page" : "lost");
+}
+setInterval(() => { if (dead) return; if (load) deliver(); else leave(); }, 1000);
 function connect() {
   let opened = false;
   ws = new WebSocket("wss://" + location.host + base + "/ws?id=" + id);
@@ -571,7 +664,7 @@ function connect() {
 }
 setInterval(() => !dead && (posting || ws && ws.readyState === 1) && tell({t:"ping"}), 300);   // ответы сервера едут с нашими словами
 async function awake() { try { lock = await navigator.wakeLock.request("screen"); } catch (e) {} }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !dead && body.classList.contains("live")) { awake(); if (track && track.readyState === "ended") camera().catch(() => {}); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !dead && !resting && body.classList.contains("live")) { awake(); if (track && track.readyState === "ended") camera().catch(() => {}); } });
 
 $("start").onclick = async () => {
   $("start").disabled = true;
@@ -583,7 +676,8 @@ $("start").onclick = async () => {
   body.classList.add("live"); awake(); connect(); requestAnimationFrame(frames);
 };
 $("shot").onclick = () => { if (!shooting) { tell({t:"hand"}); shoot(); } };
-$("done").onclick = () => tell({t:"done"});
+$("done").onclick = done;
+$("more").onclick = more;
 $("skip").onclick = () => { ask({spots:[]}); tell({t:"skip"}); hint("next"); };
 $("auto").onclick = () => { auto = !auto; $("auto").classList.toggle("on", auto); ready(); };
 $("torch").onclick = () => { torch = !torch; $("torch").classList.toggle("on", torch); track.applyConstraints({advanced:[{torch}]}).catch(() => {}); };

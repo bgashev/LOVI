@@ -1,4 +1,5 @@
 """Бесшовная рамка: окно без полосы заголовка."""
+import math
 import sys
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from .widgets import T, is_full, window_shape
 
 GRIP, CORNER = 6, 14
+RIM = 10     # на столько радиус внутренней дуги каймы больше: в углу выходит полоска около 4 px
 
 
 class Corners(QWidget):
@@ -31,12 +33,33 @@ class Corners(QWidget):
         p.fillPath(outside.subtracted(window_shape(QRectF(self.rect()), self.radius)), QColor("black"))
 
 
-def corner_way(native, platform=sys.platform, build=None):
+def corner_mask(rect, radius):
+    """Маска для окна с каймой: в углах остаются только пиксели, целиком лежащие внутри дуги.
+    Полпикселя запаса — на округление при масштабе экрана 125 и 150%."""
+    region = QRegion(rect.adjusted(0, radius, 0, -radius))
+    for y in range(radius):
+        reach = math.sqrt(max(0.0, (radius - .5) ** 2 - (radius - y) ** 2))
+        cut = math.ceil(radius - reach)
+        for row in (rect.top() + y, rect.bottom() - y):
+            region = region.united(QRect(rect.left() + cut, row, rect.width() - 2 * cut, 1))
+    return region
+
+
+def rim_shape(rect, radius):
+    """Кайма: четыре тонких серпа по углам. Снаружи — дуга окна, внутри — дуга положе,
+    поэтому к прямым сторонам серпы сходят на нет."""
+    return window_shape(rect, radius).subtracted(window_shape(rect, radius + RIM))
+
+
+def corner_way(native, platform=sys.platform, build=None, rim=False):
     """Чем скруглять окно. Обычно — прозрачное окно, как главное: системное скругление
     Windows 11 на безрамочных просмотрщиках не срабатывало. С видео прозрачность капризничает,
-    поэтому ему на Windows 11 — система, на Windows 10 — маска."""
+    поэтому ему на Windows 11 — система, на Windows 10 — маска. Плееру (rim) система углы не
+    скругляла и на Windows 11: у него маска, а её зубцы закрывает гладкая кайма в окне тени."""
     if platform != "win32" or not native:
         return "smooth"
+    if rim:
+        return "rim"
     if build is None:
         build = sys.getwindowsversion().build
     if build >= 22000:
@@ -44,9 +67,11 @@ def corner_way(native, platform=sys.platform, build=None):
     return "mask"
 
 
-def prepare_corners(window, radius, native=False):
-    """Звать в __init__, пока у окна ещё нет системного окна."""
-    window.corner_way, window.corner_radius = corner_way(native), radius
+def prepare_corners(window, radius, native=False, rim=None):
+    """Звать в __init__, пока у окна ещё нет системного окна. rim() — цвет, которым окно залито
+    в углах: этим цветом shadow.Halo рисует кайму, и на фоне окна её не видно."""
+    window.corner_way, window.corner_radius = corner_way(native, rim=rim is not None), radius
+    window.corner_rim = rim if window.corner_way == "rim" else None
     window.corners = None
     if window.corner_way == "smooth":
         window.setAttribute(Qt.WA_TranslucentBackground)
@@ -70,6 +95,8 @@ def round_corners(window, full):
             pass
     elif full:
         window.clearMask()
+    elif way == "rim":
+        window.setMask(corner_mask(window.rect(), window.corner_radius))
     else:
         window.setMask(QRegion(window_shape(QRectF(window.rect()), window.corner_radius)
                                .toFillPolygon().toPolygon()))

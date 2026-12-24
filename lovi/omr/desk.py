@@ -65,6 +65,7 @@ class Desk(QWidget):
         self.session.landed.connect(self.on_landed)
         self.session.said.connect(self.say)
         self.session.finished.connect(self.gather)
+        self.session.resumed.connect(self.back_to_camera)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -162,21 +163,33 @@ class Desk(QWidget):
     def gather(self):
         """Собрать партитуру; если что-то ещё читается — дождаться."""
         session = self.session
-        if not session.pages:
-            return self.say("Сначала сними или добавь хотя бы одну страницу")
+        if not session.pages and not session.busy:
+            self.wish = False
+            return self.sorry("Сначала сними или добавь хотя бы одну страницу")
         if session.busy:
             self.wish = True
+            if session.resting and self.picked is None and session.pages:
+                self.picked = session.pages[0]      # камера погашена: показываем, как читаются страницы
             return
         self.wish = False
         if not session.good:
-            return self.say("Ни одна страница не прочиталась")
+            return self.sorry("Ни одна страница не прочиталась")
         try:
             score, places = session.gather()
         except Exception as problem:
-            return self.say(f"Не собралось: {str(problem)[:80]}")
+            return self.sorry(f"Не собралось: {str(problem)[:80]}")
         session.close_link(thanks=True)
         self.shutdown()
         self.done.emit(score, places)
+
+    def sorry(self, line):
+        """Не вышло: говорим здесь и на телефоне, если его уже отпустили."""
+        self.say(line)
+        if self.session.resting:
+            self.session.tell({"t": "sorry", "note": line + "."})
+
+    def back_to_camera(self):
+        self.wish, self.picked = False, None
 
     # --- плавность ----------------------------------------------------------------------
     def to(self, name, goal, first=None):
@@ -610,14 +623,14 @@ class Desk(QWidget):
 
     def paint_bars(self, p, leaf, page, now):
         """Прочитанные такты загораются волной; шаткие остаются отмеченными."""
-        since = now - self.was.get(page.id, now - 9)
-        for n, (frame, sure) in enumerate(page.result["bars"]):
+        since, doubts = now - self.was.get(page.id, now - 9), set(page.doubts)
+        for n, (frame, _) in enumerate(page.result["bars"]):
             part = since - n * .035
             if part <= 0:
                 continue
             x0, y0, x1, y1 = frame
             zone = QRectF(leaf.left() + x0 * leaf.width(), leaf.top() + y0 * leaf.height(), (x1 - x0) * leaf.width(), (y1 - y0) * leaf.height())
-            shaky = sure < reading.DOUBT or page.foggy(frame)
+            shaky = n in doubts
             glow = max(0.0, 1 - part / .7) if part < .7 else 0.0
             if glow:
                 p.setPen(Qt.NoPen)

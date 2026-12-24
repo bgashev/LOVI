@@ -26,7 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from . import square
+from . import square, trace
 from .read import Reading
 from .vocab import TYPE_QUARTERS, key_alter
 
@@ -89,9 +89,14 @@ class Event:
     arpeggiate: bool = False
     pre: list = field(default_factory=list)         # directions written before the note: (kind, payload, below)
     post: list = field(default_factory=list)        # ... and after it
+    lyric: tuple | None = None                      # LOVI: (слог, begin|middle|end|single)
+    sure: float = 1.0                               # LOVI: уверенность сети в длительности и в точке
+    sure_dots: float = 1.0
+    wide: bool = False                              # LOVI: в аккорде есть секунда, головки по обе стороны штиля
     copied: bool = False                            # a measure-repeat copy (spanners attach to the original only)
     onset: float | None = None                      # the model's onset in the bar (quarters) and its confidence
     onset_p: float = 0.0
+    read: dict | None = None                        # LOVI: как эту ноту прочитала сеть, до всех поправок
     dist: dict | None = None                        # the model's onset / tuplet distributions (joint decoding)
 
 
@@ -156,6 +161,10 @@ def _plan_parts(rd: Reading) -> list[PartPlan]:
             for p in cov:
                 taken[p] = True
             plans.append(PartPlan(staves=cov))
+    # LOVI: скобку рояля срезало краем снимка: снизу скрипичный и басовый станы подряд — это всё равно рояль
+    if not plans and K in (2, 3) and [_opening_clef(rd, k) for k in tmpl.staves[-2:]] == ["G2", "F4"]:
+        taken[K - 2] = taken[K - 1] = True
+        plans.append(PartPlan(staves=[K - 2, K - 1]))
     for p in range(K):
         if not taken[p]:
             plans.append(PartPlan(staves=[p]))
@@ -320,6 +329,18 @@ def _bar_state(rd: Reading, staff: int, bar: int, prev: dict) -> dict:
         for k in ("key", "time", "clef"):
             if r[k]["v"] is not None:
                 state[k] = r[k]["v"]
+    # LOVI: два ключа подряд до первой ноты (печатный басовый и сразу скрипичный): действует последний. Ключ посреди
+    # такта действует со своего места, а начало такта остаётся в прежнем
+    L = rd.layout
+    here = [s for s in L.syms if s.staff == staff and s.bar == bar and _real(rd, s.i)]
+    clefs = sorted((s.cx, _clef_of_cls(_cls(rd, s.i))) for s in here if _fam(_cls(rd, s.i)) == "clef")
+    notes = [s.cx for s in here if _fam(_cls(rd, s.i)) in ("note", "rest")]
+    before = [c for x, c in clefs if not notes or x < min(notes)]
+    inside = [c for x, c in clefs if notes and x > min(notes)]
+    if notes and before and (inside or len(before) > 1):
+        state["clef"] = before[-1]
+    elif inside and state["clef"] == inside[-1]:
+        state["clef"] = prev["clef"]
     return state
 
 
@@ -334,6 +355,14 @@ def _texts_near(texts, box, sp):
                 y0 - 6 * sp < (ty0 + ty1) / 2 < y0 + (y1 - y0) / 2:
             return int(t["text"])
     return None
+
+
+def _heard(r: dict, clef: str = "G2") -> dict:
+    """LOVI: чтение сети до поправок — с ним в конце сверяется то, что записано."""
+    old = {"cls": r["cls"]["v"], "chord": r.get("chord", 0) > .5, **{k: r[k]["v"] for k in trace.FIELDS if k in r}, **r.get("read", {})}
+    step, octave = _pitch(clef, old["pos"]) if "pos" in old else ("C", 4)
+    return {"pos": old.get("pos"), "place": r["pos"]["v"] if "pos" in r else None, "typ": _type_of(old["cls"]), "dots": old["dots"], "tup": old["tup"], "voice": old["voice"], "grace": old.get("grace", "none"),
+            "chord": old["chord"], "step": step, "octave": octave}
 
 
 def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tuple[list[Event], list, dict]:
@@ -370,12 +399,15 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
                       chord=r.get("chord", 0) > 0.5, grace=r["grace"]["v"], tup=r["tup"]["v"], step=step,
                       octave=octv, alter=alt, tie=r.get("tie", 0) > 0.5, unpitched=cur == "perc",
                       si=s.i, stem=s.attrs.get("stem_dir") if s.attrs.get("stem_dir") in ("up", "down") else "",
-                      onset=r.get("onset"), onset_p=r.get("onset_p", 0.0), dist=_dists(r))
+                      onset=r.get("onset"), onset_p=r.get("onset_p", 0.0), dist=_dists(r),
+                      sure=r["cls"].get("p", 1.0), sure_dots=r["dots"].get("p", 1.0))
+            e.read = _heard(r, cur)
             events.append(e)
         elif f == "rest":
             events.append(Event(x=s.cx, kind="rest", typ=_type_of(c), dots=r["dots"]["v"], voice=r["voice"]["v"],
                                 tup=r["tup"]["v"], si=s.i, onset=r.get("onset"), onset_p=r.get("onset_p", 0.0),
-                                dist=_dists(r)))
+                                dist=_dists(r), sure=r["cls"].get("p", 1.0), sure_dots=r["dots"].get("p", 1.0),
+                                read=_heard(r)))
         elif f == "mRest":
             events.append(Event(x=s.cx, kind="mrest", voice=1, si=s.i))
         elif f == "multiRest":
@@ -398,10 +430,11 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
         elif f == "barLine":
             if c == "barLine_repeat_start" and s.cx < (bx0 + bx1) / 2:
                 marks["left"] = "repeat_start"
-            elif c in BAR_RIGHT and s.cx >= (bx0 + bx1) / 2:
+            elif c in BAR_RIGHT and (s.cx >= (bx0 + bx1) / 2 or s.cx > max(notes_x, default=math.inf)):
                 marks["right"] = c
         elif f == "ending":
-            marks["endings"].append((c[len("ending_"):], s.box))
+            number = c[len("ending_"):]             # LOVI: цифру не разобрали — вторая после первой, иначе первая
+            marks["endings"].append((number if number.isdigit() else None, s.box))
         elif f == "clef" and s.cx > first_x:
             dirs.append((s.cx, "clef", _clef_of_cls(c), None))
     _decode_alters(rd, syms, events, sp)
@@ -473,8 +506,16 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
     """Events per voice, in time order. A chord member (chord head > 0.5) joins the root nearest it in x within
     1.5 staff spaces in its voice (a root is a note the model did not call a member); without one it stands alone."""
     vs: dict[int, list[Event]] = {}
+    # LOVI: пауза на весь такт среди нот — это молчит другой голос. В голосе с нотами она занимала целый такт, и
+    # всё, что стоит после неё, вылетало за черту
+    silent = [e for e in events if e.kind == "mrest"]
+    sound = [e for e in events if e.kind != "mrest"]
+    if silent and any(e.grace == "none" for e in sound):
+        free = [v for v in range(1, 5) if all(e.voice != v for e in sound)]
+        for e, v in zip(silent, free + [free[-1] if free else 4] * len(silent)):
+            e.voice = v
     if ONSET_GAPS and RHYTHM_DECODE and square.FINAL:      # при выборе размера ноты не двигаем
-        square.settle(events, bar_len, sp, _duration)       # LOVI: ноты по своим голосам, чтобы такт сложился
+        square.settle(sound, bar_len, sp, _duration)        # LOVI: ноты по своим голосам, чтобы такт сложился
     for e in sorted(events, key=lambda e: e.x):
         vs.setdefault(e.voice, []).append(e)
     for v, evs in list(vs.items()):
@@ -498,8 +539,16 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
                 score.append(sc)
             # LOVI: ложные триоли от цифр аппликатуры; триоли, у которых цифры нет
             if not square.straighten(order, bar_len, _duration) and square.FINAL:
-                square.regroup(order, bar_len, _duration)
+                for e in order:
+                    tones = members.get(id(e), [])
+                    e.sure, e.sure_dots = min([e.sure, *(m.sure for m in tones)]), min([e.sure_dots, *(m.sure_dots for m in tones)])
+                if not square.regroup(order, bar_len, _duration) and not square.whole(order, bar_len, _duration):
+                    square.retype(order, bar_len, _duration)
                 square.tidy(order)
+            if square.FINAL:
+                for e in order:                 # у аккорда одна длительность на все ноты
+                    for m in members.get(id(e), []):
+                        m.typ, m.dots = e.typ, e.dots
         elif ONSET_GAPS:
             _tuplets_from_onsets(order)
         out = []
@@ -509,11 +558,13 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
             if ONSET_GAPS and e.grace == "none" and e.onset is not None and e.onset_p >= ONSET_P:
                 # the model's onset places the event; the running sum of durations only where it is unsure
                 at = Fraction(round(e.onset * 48), 48)
-                if at != cursor:
+                if abs(at - cursor) > Fraction(1, 48):          # LOVI: пятые и седьмые доли в сетку 1/48 не ложатся
                     out.append(Event(x=e.x - 0.01, kind="gap", voice=e.voice, dur=at - cursor))
                     cursor = at
             out.append(e)
             cursor += e.dur
+            tones = sorted(STEPS.index(n.step) + 7 * n.octave for n in [e, *members.get(id(e), [])]) if e.kind == "note" else []
+            e.wide = any(b - a == 1 for a, b in zip(tones, tones[1:]))
             for m in members.get(id(e), []):
                 m.dur, m.tup = e.dur, e.tup
                 out.append(m)
@@ -652,6 +703,8 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
             # head over it has it down, at its left
             h = sym[e.si].box
             x = h[2] if b.cy < sym[e.si].cy else h[0]
+            if e.wide:      # LOVI: у секунды головки по обе стороны штиля
+                return b.box[0] - BEAM_REACH * sp <= h[2] and h[0] <= b.box[2] + BEAM_REACH * sp
             return b.box[0] - BEAM_REACH * sp <= x <= b.box[2] + BEAM_REACH * sp
         return [e for k in near_staves for e in notes_on.get(k, []) if not e.chord and e.grace == "none"
                 and id(e) not in claimed and reach(e)
@@ -740,6 +793,8 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
                     e.octave += shift
                 inside[0].pre.append(("octave", (typ, size), shift < 0))
                 inside[-1].post.append(("octave", ("stop", size), shift < 0))
+        elif c == "pedal" and s.box[2] - s.box[0] < PEDAL_LINE * sp:
+            continue                                # LOVI: «Ped.» и звёздочка — парой, ниже
         elif c == "pedal":
             inside = [e for e in evs if s.box[0] - sp <= sym[e.si].cx <= s.box[2] + sp]
             if inside:
@@ -748,6 +803,7 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
         elif c in ("repeatMark_segno", "repeatMark_coda") and evs:
             e = min(evs, key=lambda e: abs(sym[e.si].cx - s.cx))
             e.pre.append(("segno" if c.endswith("segno") else "coda", None, False))
+    _press_pedal(rd, notes_on, [s for s in spanners if _cls(rd, s.i) == "pedal"])
     # OCR'd words over / under a staff (tempo and expression marks): before the nearest note
     for t in texts or ():
         if t.get("role") not in ("dir", "tempo", "expression", "words"):
@@ -776,6 +832,42 @@ def _attach(rd: Reading, built: list, plans: list, texts: list, place: list, mas
             e.pre.append(("words_dashes", str(t["text"]).strip(), below))
             reached = [n for n in notes_on[k] if sym[n.si].cx <= end]
             (max(reached, key=lambda n: sym[n.si].cx) if reached else e).post.append(("dashes_stop", None, below))
+
+
+PEDAL_LINE, PEDAL_WORD = 6.0, 2.4        # шире — скобка целиком; уже второго — звёздочка (в промежутках линеек)
+
+
+def _press_pedal(rd: Reading, notes_on: dict, marks: list) -> None:
+    """LOVI: «Ped.» нажимает педаль у ноты над началом слова, звёздочка снимает у ноты, под которой стоит, а если
+    дальше в такте нот нет, то после последней. Новое «Ped.» без звёздочки снимает и сразу берёт."""
+    L, down = rd.layout, None                   # down — нота, у которой педаль взята и ещё не снята
+    sym = L.syms
+    for n, sy in enumerate(L.systems):
+        low = sy.staves[-1]
+        sp = L.staves[low].sp
+        hands = sy.staves[-2:]
+        notes = sorted((e for k in hands for e in notes_on.get(k, []) if e.grace == "none"), key=lambda e: e.x)
+        for s in sorted((s for s in marks if s.staff == low and s.box[2] - s.box[0] < PEDAL_LINE * sp), key=lambda s: s.cx):
+            if not notes:
+                continue
+            if s.box[2] - s.box[0] >= PEDAL_WORD * sp:
+                at = min(notes, key=lambda e: (abs(e.x - (s.box[0] + sp)) + (.5 * sp if sym[e.si].staff != low else 0)))
+                if down is at:
+                    continue
+                if down is not None:
+                    at.pre.append(("pedal_sign", "stop", True))
+                at.pre.append(("pedal_sign", "start", True))
+                down = at
+            elif down is not None:
+                right = [e for e in notes if e.x >= s.cx - 1.2 * sp and e is not down]
+                bar = L.staves[low].bars[s.bar] if 0 <= s.bar < len(L.staves[low].bars) else None
+                edge = sym[bar].box[2] if bar is not None else L.staves[low].x1
+                if right and right[0].x <= min(edge, s.cx + 2.5 * sp):
+                    right[0].pre.append(("pedal_sign", "stop", True))
+                else:
+                    left = [e for e in notes if e.x < s.cx]
+                    (left[-1] if left else notes[0]).post.append(("pedal_sign", "stop", True))
+                down = None
 
 
 def _dashes_after(mask, box, sp: float) -> float | None:
@@ -1253,7 +1345,7 @@ def _part_names(rd: Reading, plans: list, texts: list, place: list) -> list[str 
     return names
 
 
-def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None, image=None) -> str:
+def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None, image=None, lyrics: dict | None = None) -> str:
     """``image``: the page (PIL image or grey array), for what is read off the ink here (dashes after words)."""
     L = rd.layout
     plans = _plan_parts(rd)
@@ -1278,7 +1370,9 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                 pg = _sub(plist, "part-group", type="start", number=g + 1)
                 _sub(pg, "group-symbol", sym)
         sp_ = _sub(plist, "score-part", id=f"P{n + 1}")
-        _sub(sp_, "part-name", names[n] or f"Part {n + 1}")
+        # LOVI: отдельный стан над роялем — голос. Без имени партию при открытии не узнать, и вокальная строка пропадала
+        sings = len(pl.staves) == 1 and n + 1 < len(plans) and len(plans[n + 1].staves) == 2
+        _sub(sp_, "part-name", names[n] or ("Voice" if sings else f"Part {n + 1}"))
         for g, (a, b, sym) in enumerate(groups):
             if b == n:
                 _sub(plist, "part-group", type="stop", number=g + 1)
@@ -1337,6 +1431,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                                  bar_len=_time_len(state[k_i]["time"]), score=fit)
                     prev_events[k_i] = ev or prev_events[k_i]
                     m["staves"].append({"staff": staff, "bar": j, "voices": vs, "dirs": dirs, "marks": marks,
+                                        "read": ev, "sp": L.staves[staff].sp,
                                         "state": dict(state[k_i])})
                     if marks["end_clef"]:                      # a clef inside the bar holds for the bars after it
                         state[k_i]["clef"] = marks["end_clef"]
@@ -1350,6 +1445,8 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
     meter = _page_meter(rd, build)
     square.FINAL = True
     built, all_durs, _ = build(meter)
+
+    _number_endings(built)
 
     # ties: a tied note's partner is the next note of its voice with the same step and octave (this bar or next);
     # the page then has to agree (_drawn_ties)
@@ -1378,6 +1475,11 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                             partner = f
                             break
                     pairs.append((e, partner, partner is not None and groups[f_i] == groups[a_i] + 1))
+    for measures in built:
+        for m in measures:
+            for st in m["staves"]:
+                for evs in st["voices"].values() if st else ():
+                    _no_fermata_inside(evs)
     kept = _drawn_ties(rd, pairs)
     for n, (e, partner, _) in enumerate(pairs):
         if n not in kept:
@@ -1393,9 +1495,14 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
         from .front import ink_mask
         mask = ink_mask(np.asarray(image.convert("L") if hasattr(image, "convert") else image))
     _attach(rd, built, plans, texts, place, mask)
+    for measures in built if lyrics else ():        # LOVI: слоги под нотами голоса: {знак: (слог, вид)}
+        for e in (e for m in measures for st in m["staves"] if st for evs in st["voices"].values() for e in evs):
+            if e.kind == "note" and not e.chord and not e.copied:
+                e.lyric = lyrics.get(e.si)
 
     # each bar column is as long as most staves make it; a voice running past that is cut there
     bar_ends = _column_lengths(built)
+    before = {id(e): (e.typ, e.dots) for ms in built for m in ms for st in m["staves"] if st for evs in st["voices"].values() for e in evs}
     for measures in built:
         for m_i, m in enumerate(measures):
             for st in m["staves"]:
@@ -1404,6 +1511,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                         st["voices"][v] = _chop(evs, bar_ends[m_i])
                         all_durs.update(e.dur for e in st["voices"][v])
     all_durs.update(n for n in bar_ends if n)
+    _keep_trace(rd, built, columns, before, meter)
 
     all_durs |= {_time_len(m["staves"][0]["state"]["time"]) for ms in built for m in ms
                  if m["staves"] and m["staves"][0]}
@@ -1433,8 +1541,28 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                     # its first bar: a reader sets the part up from there (Verovio crashes on a staff 2 it never saw)
                     attrs = _sub(meas, "attributes")
                     _sub(attrs, "divisions", div)
+                    # LOVI: без ключа в первом такте стан рисуется пустым и дальше: берём то, с чем партия вступит
+                    later = next((s for ms in measures for s in ms["staves"] if s), None)
+                    if later:
+                        _sub(_sub(attrs, "key"), "fifths", later["state"]["key"])
+                        last.update(key=later["state"]["key"])
+                        if later["state"]["time"] != "other":
+                            t = _sub(attrs, "time", print_object="no")
+                            b, bt = later["state"]["time"].split("/")
+                            _sub(t, "beats", b); _sub(t, "beat-type", bt)
+                            last.update(time=later["state"]["time"])
                     if len(pl.staves) > 1:
                         _sub(attrs, "staves", len(pl.staves))
+                    for i in range(len(pl.staves)) if later else ():
+                        opens = next((ms["staves"][i]["state"]["clef"] for ms in measures if ms["staves"][i]), None)
+                        sign, line, octc = CLEF_XML.get(opens or "G2", ("G", 2, 0))
+                        ce = _sub(attrs, "clef", number=i + 1) if len(pl.staves) > 1 else _sub(attrs, "clef")
+                        _sub(ce, "sign", sign)
+                        if line:
+                            _sub(ce, "line", line)
+                        if octc:
+                            _sub(ce, "clef-octave-change", octc)
+                        last["clefs"][i] = opens
                 continue
             key, time = first["state"]["key"], first["state"]["time"]
             clefs = [s["state"]["clef"] if s else last["clefs"][i] for i, s in enumerate(staves)]
@@ -1504,6 +1632,10 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                         _sub(fw, "staff", staff_no)
                     pos_q = bar_end
                     continue
+                # LOVI: один голос на стане — это первый голос, как бы сеть его ни назвала: иначе у первого рисуется
+                # пустая пауза. Залигованный с соседним тактом остаётся при своём номере
+                if len(vs) == 1 and 1 not in vs and not any(e.tie or e.tie_stop for evs in vs.values() for e in evs):
+                    vs = {1: next(iter(vs.values()))}
                 for v_i, (v, evs) in enumerate(sorted(vs.items())):
                     if pos_q:
                         _sub(_sub(meas, "backup"), "duration", units(pos_q))
@@ -1598,8 +1730,88 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
         '"http://www.musicxml.org/dtds/partwise.dtd">\n' + ET.tostring(root, encoding="unicode")
 
 
+def _keep_trace(rd: Reading, built: list, columns: list, before: dict, meter: str | None) -> None:
+    """LOVI: все решения, принятые не по листу, — в rd.fixes, а в rd.sums — сходится ли такт чистым чтением и после правок."""
+    L = rd.layout
+    number = {}
+    for n, (s_i, col) in enumerate(columns):
+        for pos, k in enumerate(L.systems[s_i].staves):
+            number.update({(k, j): n for j, c in enumerate(L.systems[s_i].columns[pos]) if c == col})
+    fixes, rd.sums, written = trace.signs(rd, lambda staff, bar: number.get((staff, bar))), [], set()
+    for measures in built:
+        for m_i, m in enumerate(measures):
+            for st in m["staves"]:
+                if st is None:
+                    continue
+                written.update(e.si for e in st["read"])
+                short = m_i == 0 and st["marks"]["meter"] or st["marks"]["right"] in SHORT_RIGHT
+                own, sums = trace.bar(m_i, st["staff"], st, before, _duration, _time_len(st["state"]["time"]), short)
+                fixes += own
+                if sums:
+                    rd.sums.append((m_i, st["staff"], *sums))
+                fixes += [trace.fix(m_i, st["staff"], "sign", why="номер вольты не разобран, поставлен", now=n)
+                          for n in st["marks"].get("guessed", ())]
+    for s in L.syms:                                # ноты, до записи не дошедшие вовсе
+        if s.staff >= 0 and _real(rd, s.i) and _fam(_cls(rd, s.i)) == "note" and s.i not in written and (s.staff, s.bar) in number:
+            fixes.append(trace.fix(number[s.staff, s.bar], s.staff, "gone", ["нота"], why="такт не попал в партитуру"))
+    for (staff, bar), many in sorted(Counter((s.staff, s.bar) for s in L.syms if s.i in rd.tok and rd.tok[s.i].get("inset")).items()):
+        if (staff, bar) in number:
+            fixes.append(trace.fix(number[staff, bar], staff, "sign", now=str(many), why="мелкая вставка у стана не записана, нот"))
+    for box in getattr(rd, "figures", ()):          # цифры, которые сочли аппликатурой, а не триолью
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        k = min(range(len(L.staves)), key=lambda k: max(L.staves[k].y0 - y, y - L.staves[k].y1, 0) + max(L.staves[k].x0 - x, x - L.staves[k].x1, 0))
+        j = min(range(len(L.staves[k].bars)), key=lambda j: abs((L.bar_box(k, j)[0] + L.bar_box(k, j)[2]) / 2 - x), default=None)
+        if (k, j) in number:
+            fixes.append(trace.fix(number[k, j], k, "sign", why="цифра у ноты сочтена аппликатурой, а не триолью"))
+    for top, xs in getattr(rd, "revised", {}).items():
+        for x in xs:
+            j = min(range(len(L.staves[top].bars)), key=lambda j: abs(L.syms[L.staves[top].bars[j]].box[2] - x))
+            if (top, j) in number:
+                fixes += [trace.fix(n, top, "line", why="тактовая черта добавлена по длине такта") for n in (number[top, j], number[top, j] + 1) if n < len(columns)]
+    first = next((st for ms in built for m in ms[:1] for st in m["staves"] if st), None)
+    if meter and first and not first["marks"]["meter"]:
+        fixes.append(trace.fix(0, first["staff"], "meter", now=meter, why="размер не напечатан, взят по тактам"))
+    rd.fixes = trace.together(fixes)
+
+
+def _number_endings(built: list) -> None:
+    """LOVI: у вольты без разобранной цифры номер по порядку: после первой вторая, после любой другой снова первая."""
+    for measures in built:
+        last, at = 0, -9
+        for m_i, m in enumerate(measures):
+            for st in m["staves"]:
+                if not st or not st["marks"]["endings"]:
+                    continue
+                fresh = []
+                for number, box in st["marks"]["endings"]:
+                    if number is None:
+                        st["marks"].setdefault("guessed", []).append(str(last + 1 if m_i - at <= 4 and last else 1))
+                        number = str(last + 1 if m_i - at <= 4 and last else 1)
+                    last, at = int(number), m_i
+                    fresh.append((number, box))
+                st["marks"]["endings"] = fresh
+
+
+def _no_fermata_inside(evs: list) -> None:
+    """LOVI: в старых изданиях цифра «3» стоит с дужкой, и сеть видит в ней фермату. Фермата останавливает ноту, внутри
+    триоли ей не место: оставляем только на последней ноте группы."""
+    inside = False
+    for e in evs:
+        if e.kind == "gap" or e.grace != "none":
+            continue
+        if not e.chord:
+            if e.tuplet_mark == "start":
+                inside = True
+            elif e.tuplet_mark == "stop":
+                inside = False
+        if inside and "fermata" in e.marks:
+            e.marks = [m for m in e.marks if m != "fermata"]
+
+
 def _direction(meas, d, staff_no):
     x, kind, payload, below = d
+    if kind == "pedal_sign" and staff_no:
+        staff_no = 2                                # LOVI: педаль пишут под нижним станом, чья бы нота ни была рядом
     if kind == "clef":
         attrs = _sub(meas, "attributes")
         sign, line, octc = CLEF_XML.get(payload, ("G", 2, 0))
@@ -1621,6 +1833,8 @@ def _direction(meas, d, staff_no):
         _sub(dt, "octave-shift", type=typ, size=size)
     elif kind == "pedal":
         _sub(dt, "pedal", type=payload, line="yes")
+    elif kind == "pedal_sign":
+        _sub(dt, "pedal", type=payload, line="no", sign="yes")
     elif kind in ("segno", "coda"):
         _sub(dt, kind)
     elif kind == "words":
@@ -1712,3 +1926,7 @@ def _note(meas, e: Event, dur: int, voice: int, staff_no, whole_rest: bool = Fal
                 _sub(te, t_)
         if ferm:
             _sub(nn, "fermata")
+    if e.lyric:
+        le = _sub(ne, "lyric", number="1")
+        _sub(le, "syllabic", e.lyric[1])
+        _sub(le, "text", e.lyric[0])

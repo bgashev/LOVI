@@ -24,8 +24,9 @@ typeface.load()     # без окна на экране у системы нет
 # ran держим целиком: окна при разборе роняли Python уже после тестов
 ran = unittest.main(module=None, argv=["x", "-v", {name!r}], exit=False)
 sys.stdout.flush(); sys.stderr.flush()
-import os
-os._exit(0 if ran.result.wasSuccessful() else 1)
+# итог уже известен: выходим, как сама программа, — os._exit на Windows выгружает DLL и иногда падает после тестов
+from lovi.selftest import _leave
+_leave(0 if ran.result.wasSuccessful() else 1)
 """
 
 
