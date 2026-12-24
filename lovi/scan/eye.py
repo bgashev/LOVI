@@ -86,21 +86,7 @@ class Watcher(paper.Watcher):
         self.away, self.stay = 0, None if self.quad is None else self.quad.copy()
 
     def look(self, data):
-        got = self.spot(data)
-        thumb = np.asarray(Image.fromarray(data.astype(np.uint8)).resize((48, 48), Image.BOX), np.float32)
-        wave = 1.0 if self.last is None else float(np.abs(thumb - self.last).mean() / 40)
-        self.last = thumb
-        shake = wave
-        if got is None:
-            self.lost += 1
-            if self.lost > 5:
-                self.quad = None
-        else:
-            step = 1.0 if self.quad is None else float(np.abs(got - self.quad).max())
-            shake = step
-            pull = min(1.0, .25 + step * 9)
-            self.quad = got if self.quad is None else self.quad + (got - self.quad) * pull
-            self.lost = 0
+        shake, wave = self.follow(data)
         hint = self.advise(data)
         if self.fired:
             gone = self.quad is None or wave > .30 or (
@@ -114,11 +100,10 @@ class Watcher(paper.Watcher):
             if self.fired:
                 return {"quad": self.quad, "hint": "next", "share": 0.0, "staves": 0}
         if hint == "ok":
-            if shake < self.quiet:
-                self.calm += 1
+            if self.steady(shake):
                 self.since = self.since or time.monotonic()
             else:
-                self.calm, self.since, hint = max(0, self.calm - 3), 0.0, "hold"
+                self.since, hint = 0.0, "hold"
         else:
             self.calm, self.since = 0, 0.0
         share = self.calm / self.HOLD

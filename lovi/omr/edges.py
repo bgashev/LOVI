@@ -1,7 +1,7 @@
 """Лист по краям: белая бумага на светлом столе яркостью почти не отличается, зато её края — четыре
 длинные прямые. Собираем прямые, перебираем четвёрки и берём ту, под которой края есть по всей длине.
 
-Тот же расчёт живёт на телефоне (camera.html, поиск «lines»): меняешь здесь — меняй и там."""
+Тот же расчёт живёт на телефоне (camera.html, скрипт eye): меняешь здесь — меняй и там."""
 import numpy as np
 from PIL import Image
 from scipy import ndimage
@@ -11,7 +11,19 @@ WIPE = 9                        # окно, которым стираем стр
 SLOPES = np.arange(-.5, .501, .025)
 KEEP = 11                       # прямых каждого направления в переборе
 AWAY = .62                      # сторона за кадром: края не видно, но и против ничего
+WIDE = 8                        # шире этого меняется свет, а не край бумаги
 WEAK, SURE = .5, .74            # сторона хуже всех и в среднем: доля длины, где край правда виден
+
+
+def steep(clean, axis):
+    """Крутизна вдоль оси без плавного склона. Фонарик светит пятном: яркость стола падает к краям,
+    и этот склон принимали за край листа."""
+    near = (np.roll(clean, -1, axis) - np.roll(clean, 1, axis)) / 2
+    at = np.arange(clean.shape[axis])
+    left, right = np.maximum(0, at - WIDE), np.minimum(len(at) - 1, at + WIDE)
+    span = (right - left).reshape([-1 if n == axis else 1 for n in range(3)])
+    far = (np.take(clean, right, axis) - np.take(clean, left, axis)) / span
+    return np.where(near * far <= 0, near, np.sign(near) * np.maximum(0, np.abs(near) - np.abs(far)))
 
 
 def field(image):
@@ -21,8 +33,7 @@ def field(image):
     data = np.asarray(small, np.float32)
     clean = np.stack([ndimage.gaussian_filter(ndimage.minimum_filter(ndimage.maximum_filter(data[..., n], WIPE), WIPE), 1, truncate=3)
                       for n in range(3)], -1)
-    across = (np.roll(clean, -1, 1) - np.roll(clean, 1, 1)) / 2
-    down = (np.roll(clean, -1, 0) - np.roll(clean, 1, 0)) / 2
+    across, down = steep(clean, 1), steep(clean, 0)
     across[:, [0, -1]] = down[:, [0, -1]] = across[[0, -1]] = down[[0, -1]] = 0
     gx, gy = np.sqrt((across ** 2).sum(-1)), np.sqrt((down ** 2).sum(-1))
     force = np.sqrt(gx ** 2 + gy ** 2)
@@ -121,11 +132,83 @@ def outside(quad):
             for i in range(4)]
 
 
+def first_look(marks, share, off):
+    return np.mean(marks) + .5 * min(marks) + .15 * share - .08 * sum(off)
+
+
+def close_look(clean, ink, quad, score):
+    """Дорогие проверки: бумага внутри, стол снаружи, строки не отрезаны. None — не лист."""
+    if bright(clean, quad) <= .84:              # фото и рамка внутри листа темнее бумаги вокруг
+        return None
+    return score - .25 * max(0, .96 - even(clean, quad)) - 1.2 * left_out(ink, quad)
+
+
+def weigh(seen, quad):
+    """Насколько рамка (в точках) похожа на лист; None — не лист."""
+    from . import paper
+    force, _, _, clean, ink = seen
+    size = np.array(force.shape[::-1], float)
+    off = outside(np.clip((quad + .5) / size, 0, 1))
+    if sum(off) > 2 or not paper.regular(quad):
+        return None
+    marks = [AWAY if o else m for o, m in zip(off, supports(ndimage.maximum_filter(force, 3), quad))]
+    if min(marks) < WEAK or np.mean(marks) < SURE:
+        return None
+    return close_look(clean, ink, quad, first_look(marks, paper.area(quad) / size.prod(), off))
+
+
+def settle(seen, quad, reach):
+    """Сдвинуть каждую сторону на ближайший край: до reach точек, дальше — точнее точки. Рамка в точках."""
+    from . import paper
+    force, gx, gy = seen[:3]
+    high, wide = force.shape
+    off = outside(np.clip((quad + .5) / [wide, high], 0, 1))
+    t, steps, sides = np.linspace(.06, .94, 30), np.arange(-reach, reach + 1), []
+    for i in range(4):
+        a, b = quad[i], quad[(i + 1) % 4]
+        if off[i]:
+            sides.append((a, b))
+            continue
+        way = b - a
+        out = np.array([-way[1], way[0]]) / max(1e-6, np.linalg.norm(way))
+        at = a + way * t[:, None, None] + out * steps[:, None]
+        x, y = np.rint(at[..., 0]).astype(int), np.rint(at[..., 1]).astype(int)
+        inside = (x >= 1) & (y >= 1) & (x < wide - 1) & (y < high - 1)
+        x, y = x.clip(0, wide - 1), y.clip(0, high - 1)
+        along = np.minimum(1, (abs(out[0]) * gx[y, x] + abs(out[1]) * gy[y, x]) / np.maximum(1e-6, np.hypot(gx[y, x], gy[y, x])))
+        row = np.where(inside, force[y, x] * along, 0)
+        p, r = (one.ravel() for one in np.meshgrid(steps, steps, indexing="ij"))
+        k = p[:, None] + (r - p)[:, None] * t + reach
+        j = np.floor(k).astype(int)
+        z, n = k - j, np.arange(len(t))
+        total = (row[n, j] * (1 - z) + row[n, np.minimum(j + 1, 2 * reach)] * z).sum(1) * (1 - .012 * (np.abs(p) + np.abs(r)))
+        best = int(total.argmax())
+        ends = np.array([p[best], r[best]], float)
+        mid = ends[0] + (ends[1] - ends[0]) * t             # середина края у каждой точки, по ним прямая
+        close = np.where(np.abs(steps - np.rint(mid)[:, None]) <= 2, row, 0)
+        power = close.sum(1)
+        good = power >= .3
+        if good.sum() > 6:
+            gap = (close[good] * steps).sum(1) / power[good] - mid[good]
+            m, c = np.polyfit(t[good], gap, 1, w=np.sqrt(np.minimum(1.5, power[good]))) if np.ptp(t[good]) > .4 else (0.0, 0.0)
+            ends += np.clip([c, c + m], -2, 2)
+        sides.append((a + out * ends[0], b + out * ends[1]))
+    made = [paper.meet(*sides[i - 1], *sides[i]) for i in range(4)]
+    if any(one is None for one in made):
+        return None
+    made = np.array(made)
+    return made if np.linalg.norm(made - quad, axis=1).max() <= 3 * reach + 3 else None
+
+
 def find(image, rough=None):
     """Углы листа в долях кадра или None. rough — пятно, найденное по яркости: если его края
     подтвердились, оно и есть лист."""
+    return search(field(image), rough)
+
+
+def search(seen, rough=None):
     from . import paper
-    force, gx, gy, clean, ink = field(image)
+    force, gx, gy, clean, ink = seen
     high, wide = force.shape
     size = np.array([wide, high], float)
     near = ndimage.maximum_filter(force, 3)
@@ -163,19 +246,63 @@ def find(image, rough=None):
                     marks = [AWAY if o else m for o, m in zip(off, supports(near, quad))]
                     if min(marks) < WEAK or np.mean(marks) < SURE:
                         continue
-                    made.append((np.mean(marks) + .5 * min(marks) + .15 * part - .08 * sum(off), len(made), quad))
+                    made.append((first_look(marks, part, off), len(made), quad))
     best = None
-    for score, _, quad in sorted(made, key=lambda one: -one[0])[:60]:       # дорогие проверки — только лучшим
-        if best is not None and score <= best[0]:
+    for first, _, quad in sorted(made, key=lambda one: -one[0])[:60]:       # дорогие проверки — только лучшим
+        if best is not None and first <= best[0]:
             break
-        if bright(clean, quad) <= .84:          # фото и рамка внутри листа темнее бумаги вокруг
-            continue
-        score -= .25 * max(0, .96 - even(clean, quad)) + 1.2 * left_out(ink, quad)
-        if best is None or score > best[0]:
+        score = close_look(clean, ink, quad, first)
+        if score is not None and (best is None or score > best[0]):
             best = score, quad
     if best is None:            # прямых не нашлось: пятну верим, если это не весь стол
         return None if rough is None or sum(outside(rough)) > 1 else np.asarray(rough, float)
     return np.clip((best[1] + .5) / size, 0, 1)
+
+
+class Holder:
+    """Рамка держится за свой лист: в новом кадре ищем край рядом с прошлым местом, а весь кадр
+    перебираем изредка. На другое место рамка уходит, только если оно лучше несколько раз подряд."""
+    EVERY, NEAR, BETTER = 5, .03, .05
+
+    def __init__(self):
+        self.quad, self.rival, self.votes, self.tick = None, None, 0, 0
+
+    def look(self, image, rough):
+        """rough() — пятно по яркости; считаем его, только когда перебираем весь кадр."""
+        seen = field(image)
+        size = np.array(seen[0].shape[::-1], float)
+        points = lambda quad: quad * size - .5
+        share = lambda quad: np.clip((quad + .5) / size, 0, 1)
+        own, sure = None, None
+        if self.quad is not None:
+            moved = settle(seen, points(self.quad), 6)
+            sure = None if moved is None else weigh(seen, moved)
+            own = None if sure is None else share(moved)
+        self.tick += 1
+        if own is not None and self.tick % self.EVERY and not self.votes:      # появился соперник — проверяем его сразу
+            self.quad = own
+            return own
+        got = search(seen, rough())
+        if got is not None:
+            exact = settle(seen, points(got), 3)
+            if exact is not None and weigh(seen, exact) is not None:
+                got = share(exact)
+        if got is None:
+            self.rival, self.votes = None, 0
+            if own is not None:
+                self.quad = own
+            return own
+        if self.quad is None or np.abs(got - (self.quad if own is None else own)).max() < self.NEAR:
+            self.rival, self.votes, self.quad = None, 0, got if own is None else own
+            return self.quad
+        same = self.rival is not None and np.abs(got - self.rival).max() < .04
+        better = own is None or (weigh(seen, points(got)) or 0) > sure + self.BETTER
+        self.votes, self.rival = (self.votes + 1 if same else 1, got) if better else (0, None)
+        if self.votes >= (2 if own is None else 3):
+            self.quad, self.rival, self.votes = got, None, 0
+        elif own is not None:
+            self.quad = own
+        return self.quad
 
 
 def cross(stand, lie, wide, high):
