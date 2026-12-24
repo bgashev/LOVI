@@ -172,6 +172,10 @@ class Net:
         if gpu:
             names.insert(0, device.provider()[0])
         path = self.path + (".onnx" if gpu else "-cpu.onnx")    # процессору 32 бита быстрее
+        # на процессоре веса в 16 битах расширяются по ходу счёта: развернуть их заранее — это 7 ГБ памяти
+        if not gpu:
+            options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
+            options.add_session_config_entry("session.disable_prepacking", "1")
         self.session, self.gpu = onnxruntime.InferenceSession(path, options, providers=names), gpu
 
     def __call__(self, piece):

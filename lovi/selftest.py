@@ -491,6 +491,23 @@ def run_selftest(report_path) -> int:
         return "https"
 
     check("phone-camera", phone_camera)
+
+    def scanner():
+        """Сканер нот: страница для телефона, словари движка и графы сильного удаления лежат внутри."""
+        import zipfile
+        from pathlib import Path
+        from .neural import erasenet
+        from .omr import session
+        from .omr.reader import instruments, links, net, revise, write
+        if "Сканер нот" not in session.PAGE.read_text(encoding="utf-8"):
+            raise RuntimeError("нет страницы сканера")
+        if not (instruments and links and revise and write and (Path(net.__file__).parent / "NOTICE").is_file()):
+            raise RuntimeError("движок нот собран не целиком")
+        with zipfile.ZipFile(Path(erasenet.__file__).with_name("erase.zip")) as box:
+            box.testzip()
+        return f"знаков: {len(net.CLASSES)}"
+
+    check("scanner", scanner)
     def voice_check():
         command = [sys.executable, "--voice-check"] if getattr(sys, "frozen", False) else \
             [sys.executable, "-c", "import sherpa_onnx"]

@@ -11,7 +11,7 @@ from .. import brush, store as appstore, toolwork, voice
 from ..analysis import beatnet, chordnet, pianonet
 from ..llm import catalog, guides, hear, media
 from ..llm import store as llmstore
-from ..neural import findobject, inpaint, redraw, upscaler
+from ..neural import erasenet, findobject, inpaint, redraw, upscaler
 from ..parts import font
 from ..toolwork import Cancelled
 from ..widgets import T, button, label
@@ -69,6 +69,8 @@ def tools():
              "Вокал от музыки не отделить"),
         item("lama", "Стереть объект", "LaMa", inpaint.SIZE, [inpaint.NAME], inpaint.ready,
              lambda p, c: inpaint.prepare(shares(p), c), "Ластик не сможет дорисовать фон"),
+        item("erase", "Стереть объект сильно", "PowerPaint, фон рисуется заново", erasenet.SIZE, erasenet.files(),
+             erasenet.ready, lambda p, c: erasenet.prepare(p, c), "Крупные предметы на фото будет нечем убрать"),
         item("find", "Стереть словами", "CLIPSeg",
              findobject.SIZE + sum(w[2] for w in findobject.WORDS),
              [findobject.NAME, *(w[0] for w in findobject.WORDS)], findobject.ready,

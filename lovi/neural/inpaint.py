@@ -66,11 +66,20 @@ def clusters(mask, cells=96):
 
 
 SPOT, TOTAL = .06, .12      # больше этой доли кадра LaMa дорисовывает кашу: одно пятно и всё вместе
+HUGE = "слишком большой кусок: до седьмой части кадра за раз"
 HEAVY = "слишком большой кусок: выделяй мелкие предметы, до 6% кадра"
 
 
-def too_big(mask):
-    """Не великовато ли выделение для этой нейросети. mask — массив или «L» (белое — стереть).
+def widen(selection, size):
+    """Выделение чуть шире нарисованного: иначе по контуру остаётся тень предмета."""
+    from PIL import ImageFilter
+    grow = max(3, round(max(size) / 400) | 1)
+    grown = selection.convert("L").point(lambda v: 255 if v > 40 else 0)
+    return grown.filter(ImageFilter.MaxFilter(min(grow, 15) | 1))
+
+
+def too_big(mask, spot=SPOT, total=TOTAL):
+    """Не великовато ли выделение для этой нейросети (у сильной свои пределы). mask — массив или «L» (белое — стереть).
 
     Считаем закрашенное, а не рамку вокруг: длинный провод через всё небо убирается хорошо."""
     from PIL import Image
@@ -80,9 +89,9 @@ def too_big(mask):
     if k < 1:
         small = small.resize((max(1, round(small.width * k)), max(1, round(small.height * k))), Image.BILINEAR)
     data = np.asarray(small) > 40
-    if data.mean() > TOTAL:
+    if data.mean() > total:
         return True
-    return any(data[top:bottom, left:right].sum() > data.size * SPOT for left, top, right, bottom in clusters(data))
+    return any(data[top:bottom, left:right].sum() > data.size * spot for left, top, right, bottom in clusters(data))
 
 
 def window(box, size):
@@ -96,25 +105,29 @@ def window(box, size):
     return left, top, left + w, top + h
 
 
-def erase(picture, selection, progress=lambda *_: None, cancelled=lambda: False, run=run_net):
-    """PIL RGB(A) + маска L (белое — стереть) → новая картинка того же размера."""
+def erase(picture, selection, progress=lambda *_: None, cancelled=lambda: False, run=run_net, strong=False, variant=0):
+    """PIL RGB(A) + маска L (белое — стереть) → новая картинка того же размера. strong — сильной сетью."""
     from PIL import Image, ImageFilter
-    if too_big(selection):
-        raise toolwork.Failed(HEAVY)
+    from . import erasenet
+    if too_big(selection, *((erasenet.SPOT, erasenet.TOTAL) if strong else (SPOT, TOTAL))):
+        raise toolwork.Failed(HUGE if strong else HEAVY)
     if run is run_net:
         from .. import heavy
         from ..analysis import apart
         if heavy.outside():
             try:
-                return heavy.erase(picture, selection, progress, cancelled)
+                return heavy.erase(picture, selection, progress, cancelled, strong, variant)
             except apart.Unavailable:
                 pass                # процесс не поднялся: считаем здесь
     alpha = picture.getchannel("A") if picture.mode == "RGBA" else None
+    if strong:
+        out = erasenet.erase(picture, selection, progress, cancelled, variant=variant)
+        if alpha is not None:
+            out = out.convert("RGBA")
+            out.putalpha(alpha)
+        return out
     out = picture.convert("RGB")
-    # выделение чуть расширяем: иначе по контуру остаётся тень предмета
-    grow = max(3, round(max(picture.size) / 400) | 1)
-    grown = selection.convert("L").point(lambda v: 255 if v > 40 else 0)
-    grown = grown.filter(ImageFilter.MaxFilter(min(grow, 15) | 1))
+    grow, grown = max(3, round(max(picture.size) / 400) | 1), widen(selection, picture.size)
     boxes = clusters(np.asarray(grown) > 0)
     for i, box in enumerate(boxes):
         if cancelled():

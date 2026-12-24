@@ -61,10 +61,10 @@ def masks(paths, each, cancelled):
     apart.run("masks", {"paths": [str(p) for p in paths]}, None, _never, cancelled, event=ready)
 
 
-def erase(picture, selection, progress, cancelled):
+def erase(picture, selection, progress, cancelled, strong=False, variant=0):
     """«Стереть объект»: открытие нейросети замораживало окно на секунды, здесь оно никому не мешает."""
     made = []
-    apart.run("erase", {}, None, progress, cancelled, stay=True,
+    apart.run("erase", {"strong": strong, "variant": variant}, None, progress, cancelled, stay=True,
               arrays={"in": _give(picture), "mask": np.asarray(selection.convert("L"))},
               take=lambda folder: made.append(_picture(folder, "out.npy")))
     return made[0]
@@ -118,7 +118,8 @@ def _masks(folder, ask, progress, cancelled, tell):
 
 def _erase(folder, ask, progress, cancelled, tell):
     from .neural import inpaint
-    made = inpaint.erase(_picture(folder, "in.npy"), _picture(folder, "mask.npy"), progress, cancelled)
+    made = inpaint.erase(_picture(folder, "in.npy"), _picture(folder, "mask.npy"), progress, cancelled,
+                         strong=ask.get("strong", False), variant=ask.get("variant", 0))
     np.save(os.path.join(folder, "out.npy"), _give(made))
 
 

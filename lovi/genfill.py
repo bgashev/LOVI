@@ -12,9 +12,9 @@ from PySide6.QtGui import (QBitmap, QColor, QConicalGradient, QFontMetricsF, QIm
                            QTransform)
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from . import heavy, stats, toolwork
+from . import heavy, stats, store, toolwork
 from .llm import lens
-from .neural import inpaint
+from .neural import erasenet, inpaint
 from .parts import font
 from .widgets import T
 from .viewers import sheet
@@ -70,6 +70,7 @@ class FillLayer(QWidget):
         self.stamp, self.born = 0, 0.0   # номер выделения; когда оно появилось
         self.ready = (None, None, [])    # выделение на экране: (ключ, путь, [(кольцо, длина)])
         self.grid = (None, [], 1.0)      # точки внутри него
+        self.strong = False              # работает сильная сеть: ей можно куски больше
         self.heavy = False               # выделено больше, чем нейросеть дорисует прилично
         self.shape = QPainterPath()      # выделение векторами в точках превью: чёткое при любом зуме
         self.stroke = []                 # точки текущего мазка кисти (в точках превью)
@@ -238,11 +239,16 @@ class FillLayer(QWidget):
         ys, xs = np.where(data)
         self.bounds = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
         self.inside = data
-        self.heavy = inpaint.too_big(data)
+        self.weigh()
         self.stamp += 1
         self.born = _now()
         self.selected.emit(True)
         self.update()
+
+    def weigh(self):
+        """Не великовато ли выделение: у быстрой и сильной сети разные пределы."""
+        if self.inside is not None:
+            self.heavy = inpaint.too_big(self.inside, *((erasenet.SPOT, erasenet.TOTAL) if self.strong else ()))
 
     # --- ход работы ---
     def begin(self):
@@ -580,7 +586,7 @@ class Island(QWidget):
     again = Signal()           # «Ещё»: тот же выбор другим вариантом
     picked = Signal(str)       # выбрали «Убрать», «Фон» или «Заменить»
     soon = Signal(str)         # нажали то, чего ещё нет
-    models = Signal(QPointF)   # нажали на модель: где показать меню (глобально)
+    models = Signal()          # сменить сеть: быстрая или сильная
 
     HEIGHT = 56
 
@@ -617,13 +623,16 @@ class Island(QWidget):
         if state == "busy":
             return 8 + 36 + 150 + 82 + 8
         if state == "done":
-            return 8 + 36 + 70 + (86 if self.generative() else 0) + 126 + 8
-        return 8 + (self.MANY if self.heavy else self.GO) + 6 + 34 + 8
+            return 8 + 36 + 70 + (86 if self.strong else 0) + 126 + 8
+        return 8 + (self.MANY if self.heavy else self.GO + 6 + self.CHIP) + 6 + 34 + 8
 
     FREE = 196   # поле «что нарисовать»
     GO = 116     # кнопка «Убрать»
     MANY = 292   # вместо неё, когда выделено слишком много
+    CHIP = 108   # какой сетью: «Быстро» или «Сильно»
     heavy = False
+    strong = False
+    flip_at = -9.0
 
     def generative(self):
         return False   # генерации по описанию больше нет
@@ -741,10 +750,20 @@ class Island(QWidget):
     def draw_choose(self, p, box, t):
         """Одна главная кнопка «Убрать» (акцент, искра) и крестик «снять выделение»."""
         goer = QRectF(8, 8, self.MANY if self.heavy else self.GO, 40)
-        if self.heavy:
+        if self.heavy and self.strong:
             p.setPen(self.ink())
             p.setFont(font(13, True))
-            p.drawText(goer, Qt.AlignCenter, "Слишком много: выдели предмет поменьше")
+            p.drawText(goer, Qt.AlignCenter, "Слишком много: до седьмой части кадра")
+            return self.draw_kill(p, goer)
+        if self.heavy:                      # быстрой сети не по силам: предлагаем ту, что справится
+            self.hits.append((goer, "model"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(self.tone(46 if self.hover == "model" else 28))
+            p.drawRoundedRect(goer, 20, 20)
+            self.draw_power(p, QPointF(goer.left() + 24, goer.center().y()), True, t)
+            p.setPen(self.ink())
+            p.setFont(font(13, True))
+            p.drawText(goer.adjusted(44, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, "Крупно: включить сильную сеть")
             return self.draw_kill(p, goer)
         self.hits.append((goer, "go"))
         p.setPen(Qt.NoPen)
@@ -757,7 +776,42 @@ class Island(QWidget):
         p.setPen(QColor(T["on"]))
         p.setFont(font(13, True))
         p.drawText(goer.adjusted(42, 0, -14, 0), Qt.AlignVCenter | Qt.AlignLeft, "Убрать")
-        self.draw_kill(p, goer)
+        chip = QRectF(goer.right() + 6, 11, self.CHIP, 34)
+        self.hits.append((chip, "model"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(self.tone(40 if self.hover == "model" else 22))
+        p.drawRoundedRect(chip, 17, 17)
+        self.draw_power(p, QPointF(chip.left() + 19, chip.center().y()), self.strong, t)
+        # слово перелистывается вверх, как табло
+        turn = ease((t - self.flip_at) / .38)
+        p.save()
+        shape = QPainterPath()
+        shape.addRoundedRect(chip, 17, 17)
+        p.setClipPath(shape)
+        p.setFont(font(12, True))
+        base = p.opacity()
+        for word, move, alpha in (("Быстро" if self.strong else "Сильно", -22 * turn, 1 - turn),
+                                  ("Сильно" if self.strong else "Быстро", 22 * (1 - turn), turn)):
+            if alpha > .01:
+                p.setOpacity(base * alpha)
+                p.setPen(self.ink())
+                p.drawText(chip.adjusted(35, move, 0, move), Qt.AlignVCenter | Qt.AlignLeft, word)
+        p.restore()
+        self.draw_kill(p, chip)
+
+    def draw_power(self, p, at, strong, t):
+        """Молния — быстрая сеть, искра с переливом — сильная."""
+        if strong:
+            p.save()
+            p.translate(at)
+            p.setPen(Qt.NoPen)
+            p.setBrush(swirl(t * 60 % 360, .34))
+            p.drawEllipse(QPointF(0, 0), 11, 11)
+            p.restore()
+            return sparkle(p, at, 16, T["ac"])
+        p.setPen(QPen(QColor(T["mu"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPolygon(QPolygonF([at + QPointF(x, y) for x, y in ((1.5, -8), (-5, 1.5), (-.5, 1.5), (-1.5, 8), (5, -1.5), (.5, -1.5))]))
 
     def draw_kill(self, p, goer):
         kill = QRectF(goer.right() + 6, 11, 34, 34)
@@ -814,7 +868,7 @@ class Island(QWidget):
         p.setPen(ink)
         p.setFont(font(13, True))
         p.drawText(QRectF(54, 8, 80, 40), Qt.AlignVCenter | Qt.AlignLeft, "Готово")
-        if self.generative():
+        if self.strong:                     # у сильной сети каждый раз новый вариант
             more = QRectF(self.width() - 8 - 118 - 8 - 78, 10, 78, 36)
             self.hits.append((more, "again"))
             p.setPen(Qt.NoPen)
@@ -859,8 +913,7 @@ class Island(QWidget):
         elif key == "again":
             self.again.emit()
         elif key == "model":
-            chip = next((r for r, k in self.hits if k == "model"), QRectF())
-            self.models.emit(QPointF(self.mapToGlobal(QPointF(chip.left(), chip.bottom() + 6).toPoint())))
+            self.models.emit()
         elif key == "go":
             self.go.emit()
         elif key == "stop":
@@ -993,7 +1046,7 @@ class GenFill(QObject):
         self.island.picked.connect(lambda _: self.label())
         self.last = None          # (выделение PIL, описание, режим) для кнопки «Ещё»
         self.island.soon.connect(lambda text: editor.box.say(text))
-        self.island.models.connect(self.model_menu)
+        self.island.models.connect(self.switch)
         self.tools.chosen.connect(self.choose_tool)
         self.tools.sized.connect(self.set_brush)
         self.layer.sized.connect(lambda size: self.tools.set_size(size, False))
@@ -1017,13 +1070,15 @@ class GenFill(QObject):
         if problem:
             return self.editor.box.say(problem)
         self.on = True
+        self.apply_strong(bool(self.editor.box.host.settings.get(erasenet.CHOICE)))
+        self.variant = 0
         self.label()
         self.layer.open(self.editor.small.size)
         self.tools.show()
         self.tools.raise_()
         self.editor.arrange()
         self.editor.box.say("Выдели область: лассо, рамка или кисть")
-        if inpaint.ready() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        if not self.layer.strong and inpaint.ready() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             heavy.wake_eraser()          # пока человек выделяет, нейросеть уже открывается
 
     def leave(self):
@@ -1055,14 +1110,30 @@ class GenFill(QObject):
         from .llm import store as model_store
         return model_store.Store(self.editor.box.host.settings.get("llm_folder") or None)
 
-    def model_menu(self, where):
-        """Модель заливки одна: LaMa убирает выделенное и дорисовывает фон."""
-        from PySide6.QtWidgets import QMenu
-        from .neural import inpaint
-        menu = QMenu(self.editor)
-        lama = menu.addAction("Убрать объект" + ("" if inpaint.ready() else " (нейросеть скачается при первом запуске)"))
-        lama.setEnabled(False)
-        menu.exec(where.toPoint())
+    def switch(self):
+        """«Быстро» ↔ «Сильно». Сильную сеть один раз надо скачать, поэтому сперва спрашиваем."""
+        if self.layer.strong or erasenet.ready():
+            return self.set_strong(not self.layer.strong)
+        from .llm.sure import Ask
+        Ask(self.editor.window(), "Сильная нейросеть",
+            "Рисует фон заново: дерево, плитку, блики. Берёт предметы до седьмой части кадра. "
+            f"Скачаю {max(1, round(erasenet.left() / 1e9))} ГБ, один раз. С видеокартой это быстро, без неё предмет займёт пару минут.",
+            yes="Включить", no="Не сейчас", on_yes=lambda: self.set_strong(True), danger=False, high=268)
+
+    def set_strong(self, on):
+        settings = self.editor.box.host.settings
+        settings[erasenet.CHOICE] = on
+        store.save_settings(settings)
+        self.apply_strong(on)
+
+    def apply_strong(self, on):
+        if on != self.island.strong:
+            self.island.flip_at = _now()
+        self.layer.strong = self.island.strong = on
+        self.layer.weigh()
+        self.layer.update()
+        self.island.heavy = self.layer.has() and self.layer.heavy
+        self.island.settle()
 
     def label(self):
         """Модель в интерфейсе не называем: человеку важен результат, а не имя нейросети."""
@@ -1136,7 +1207,7 @@ class GenFill(QObject):
             return
         e = self.editor
         if self.layer.heavy:
-            return e.box.say(inpaint.HEAVY.capitalize())
+            return e.box.say(inpaint.HUGE.capitalize()) if self.layer.strong else self.switch()
         index = e.index
         path = e.paths[index]
         source = e.erased.get(path, path)
@@ -1159,10 +1230,12 @@ class GenFill(QObject):
         e.box.busy.emit()
 
     def erase_job(self, picture, selection):
+        strong, variant = self.layer.strong, self.variant
+
         def job(progress, cancelled):
-            inpaint.prepare(progress, cancelled)
-            progress(0.0, "Дорисовываю фон")
-            return inpaint.erase(picture, selection, progress, cancelled)
+            (erasenet if strong else inpaint).prepare(progress, cancelled)
+            progress(0.0, "Рисую фон заново" if strong else "Дорисовываю фон")
+            return inpaint.erase(picture, selection, progress, cancelled, strong=strong, variant=variant)
         return job
 
     def again(self):
@@ -1176,6 +1249,7 @@ class GenFill(QObject):
         self.island.prompt.setText(words)
         self.island.settle("choose", True)
         self.label()
+        self.variant += 1
         self.start()
 
     def progress(self, share, caption):
