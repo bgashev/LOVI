@@ -157,6 +157,28 @@ class Trace(unittest.TestCase):
         self.assertEqual([boxes[5][0], boxes[5][2]], [100, 112])
 
 
+class Clef(unittest.TestCase):
+    """Какой ключ действует в начале такта."""
+
+    def state(self, *signs_, said="bass", before="G2"):
+        from lovi.omr.reader import write
+        rd = page((200, 0))
+        rd.tok[0] = {"real": {"p": 1.0}, "cls": {"v": "measure", "p": 1.0}, "key": {"v": 0}, "time": {"v": None}, "clef": {"v": said}}
+        for cls, x in signs_:
+            put(rd, cls, x, 220)
+        return write._bar_state(rd, 0, 0, {"key": 0, "time": "4/4", "clef": before})["clef"]
+
+    def test_second_clef_right_after_the_first_wins(self):
+        self.assertEqual(self.state(("clef_F4", 20), ("clef_G2", 60), ("note_eighth", 120), said="F4"), "G2")
+
+    def test_clef_inside_the_bar_does_not_reach_back(self):
+        self.assertEqual(self.state(("note_eighth", 60), ("clef_F4", 120), ("note_eighth", 200), said="F4"), "G2")
+        self.assertEqual(self.state(("clef_G2", 20), ("note_eighth", 60), ("clef_F4", 120), ("note_eighth", 200), said="F4"), "G2")
+
+    def test_plain_bar_keeps_what_was_read(self):
+        self.assertEqual(self.state(("note_eighth", 60), said="F4"), "F4")
+
+
 class Third(unittest.TestCase):
     def test_extra_voice_finds_a_place_or_is_reported(self):
         from lovi.omr import join
