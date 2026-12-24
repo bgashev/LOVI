@@ -5,7 +5,7 @@
 import math
 from statistics import median
 
-from . import front
+from . import front, trace
 from .vocab import POS_MAX
 
 STAR = 2.4                  # «Ped.» шире этого (в промежутках линеек), звёздочка уже
@@ -35,6 +35,7 @@ def bar_at(L, staff, x):
 
 
 def mend(rd, image=None):
+    trace.hear(rd)              # до поправок запоминаем, что прочитано на самом деле
     heights(rd)
     pedals(rd)
     odd_groups(rd)

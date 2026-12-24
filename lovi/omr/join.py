@@ -6,14 +6,15 @@ from dataclasses import replace
 
 from ..notation import edit, files
 from ..notation.model import Q, Score
+from .reader import trace
 
 
-def score_of(xml):
+def score_of(xml, lost=None):
     handle, path = tempfile.mkstemp(suffix=".musicxml")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(xml)
-        return files.from_musicxml(path)
+        return files.from_musicxml(path, lost)
     finally:
         os.unlink(path)
 
@@ -25,13 +26,17 @@ def lead(name):
 
 
 def together(pages):
-    """pages — [{xml, bars, head}] по порядку. Возвращает (партитура, [(страница, рамка, уверенность)] по тактам)."""
+    """pages — [{xml, bars, head, fixes}] по порядку. Возвращает партитуру и по тактам
+    [(страница, рамка, уверенность, правки не по листу)]."""
     out, places, tempo = None, [], None
     for number, page in enumerate(pages):
-        one = score_of(page["xml"])
+        lost = []
+        one = score_of(page["xml"], lost)
+        own = trace.together(page.get("fixes", []) + [trace.fix(bar, staff, "gone", [trace.NOTES[step]], why="третий голос на стане записать некуда")
+                                                      for bar, staff, step, _ in lost])
         room = page["bars"][:one.bars]
         room += [(None, 1.0)] * (one.bars - len(room))
-        places += [(number, box, sure) for box, sure in room]
+        places += [(number, box, sure, [f for f in own if f["bar"] == n]) for n, (box, sure) in enumerate(room)]
         if out is None:
             out = one
             out.setup.pop("pickup", None) if len(one.meters) and one.setup.get("pickup", 0) >= one.full(0) else None
@@ -46,7 +51,7 @@ def together(pages):
         if head.get("author") and not out.author:
             out.author = head["author"]
     edit.tidy(out)
-    return out, [(page, box, min(sure, .4) if odd(out, bar) else sure) for bar, (page, box, sure) in enumerate(places)]
+    return out, [(page, box, min(sure, .4) if odd(out, bar) else sure, own) for bar, (page, box, sure, own) in enumerate(places)]
 
 
 def odd(score, bar):

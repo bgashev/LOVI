@@ -3,6 +3,7 @@ import os
 import tempfile
 import types
 import unittest
+from fractions import Fraction
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,7 +11,7 @@ import numpy as np
 
 from lovi.notation import files
 from lovi.omr import words
-from lovi.omr.reader import front, net, signs, square
+from lovi.omr.reader import front, net, signs, square, trace
 from lovi.omr.reader.vocab import TUPLETS
 from lovi.omr.reader.write import Event, _duration, _no_fermata_inside, _number_endings
 
@@ -94,6 +95,57 @@ class Sheet(unittest.TestCase):
         image = Image.fromarray(data)
         self.assertTrue(session.cut(image, [(0, .5), (1, .5), (1, 1), (0, 1)]))
         self.assertFalse(session.cut(image, [(.02, .02), (.98, .02), (.98, .98), (.02, .98)]))
+
+
+class Trace(unittest.TestCase):
+    """Ни одна поправка не проходит молча."""
+
+    @staticmethod
+    def read(e, **was):
+        e.read = {"typ": e.typ, "dots": e.dots, "tup": e.tup, "voice": e.voice, "grace": e.grace, "chord": e.chord,
+                  "step": e.step, "octave": e.octave, "pos": 0, "place": 0, **was}
+        e.dur = _duration(e.typ, e.dots, e.tup)
+        return e
+
+    def look(self, events, voices=None, before=None):
+        kept = voices or {1: events}
+        return trace.bar(0, 0, {"read": events, "voices": kept, "sp": 10.0}, before or {}, _duration, Fraction(4))
+
+    def test_untouched_bar_is_silent(self):
+        notes = [self.read(note(x, "quarter")) for x in (0, 50, 100, 150)]
+        self.assertEqual(self.look(notes), ([], (True, True)))
+
+    def test_changed_length_and_lost_note_are_told(self):
+        notes = [self.read(note(x, "quarter")) for x in (0, 50, 100, 150, 200)]
+        notes[0].read["typ"] = "eighth"
+        fixes, (clean, fits) = self.look(notes, {1: notes[:4]})
+        self.assertEqual({one["kind"] for one in fixes}, {"gone", "length"})
+        self.assertEqual((clean, fits), (False, True))
+        said = " / ".join(trace.say(one) for one in trace.together(fixes))
+        self.assertIn("на листе восьмая, стало четверть", said)
+        self.assertTrue(said.startswith("не вошло в такт: до, четверть"))
+
+    def test_renumbered_voice_is_not_a_change_but_a_moved_note_is(self):
+        notes = [self.read(note(x, "quarter", voice=2), voice=1) for x in (0, 50, 100, 150)]
+        self.assertEqual(self.look(notes, {2: notes})[0], [])
+        notes[3].read["voice"] = 2
+        self.assertEqual([one["kind"] for one in self.look(notes, {2: notes})[0]], ["voice"])
+
+
+class Third(unittest.TestCase):
+    def test_extra_voice_finds_a_place_or_is_reported(self):
+        from lovi.omr import join
+        body = "".join(f"<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>{long}</duration><voice>{n}</voice><staff>1</staff></note>"
+                       f"<backup><duration>{long}</duration></backup>" for n, (step, long) in enumerate(zip("CDEFGA", (8, 6, 4, 3, 2, 1)), 1))
+        head = "<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>"
+        xml = ('<score-partwise><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">'
+               f'<measure number="1">{head}{body}</measure></part></score-partwise>')
+        lost = []
+        score = join.score_of(xml, lost)
+        self.assertEqual(sum(len(e.pitches) for e in score.events) + len(lost), 6)      # ни одна не пропала молча
+        self.assertTrue(lost)
+        page = {"xml": xml, "bars": [((0, 0, 1, 1), .99)], "head": {}}
+        self.assertEqual(join.together([page])[1][0][3][0]["kind"], "gone")
 
 
 class Signs(unittest.TestCase):

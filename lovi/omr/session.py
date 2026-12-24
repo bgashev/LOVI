@@ -59,10 +59,18 @@ class Page:
 
     @property
     def doubts(self):
-        """Номера тактов, которые стоит проверить: сеть не уверена или бумага в этом месте мутная."""
+        """Номера тактов, которые стоит проверить: сеть не уверена, бумага мутная или программа решила не по листу."""
         if not self.result:
             return []
-        return [n for n, (box, sure) in enumerate(self.result["bars"]) if sure < reading.DOUBT or self.foggy(box)]
+        return [n for n, (box, sure) in enumerate(self.result["bars"]) if self.shaky(n, box, sure)]
+
+    def shaky(self, n, box, sure):
+        return sure < reading.DOUBT or n in self.changed or self.foggy(box)
+
+    @property
+    def changed(self):
+        """Такты, где записано не то, что прочитано."""
+        return {one["bar"] for one in self.result.get("fixes", ())}
 
     def foggy(self, box):
         """Попал ли такт на мутный кусок заметной своей частью."""
@@ -456,10 +464,10 @@ class Session(QObject):
         return [p for p in self.pages if p.result]
 
     def gather(self):
-        """(партитура, места по тактам: (Page, рамка, уверенность))"""
+        """(партитура, места по тактам: (Page, рамка, уверенность, правки не по листу))"""
         pages = self.good
         score, places = join.together([p.result for p in pages])
-        return score, [(pages[n], box, min(sure, .5) if pages[n].foggy(box) else sure) for n, box, sure in places]
+        return score, [(pages[n], box, min(sure, .5) if pages[n].foggy(box) else sure, own) for n, box, sure, own in places]
 
     def close(self):
         self.closed.set()

@@ -1,16 +1,19 @@
-"""Сверка: сомнительный такт и тот же кусок с бумаги рядом. Стрелками — к следующему."""
+"""Сверка: сомнительный такт и тот же кусок с бумаги рядом. Стрелками — к следующему.
+
+Если программа записала не то, что прочитала, в шапке сказано, что было и что стало."""
 import time
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
-from ..studio import card, text
+from ..studio import card, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T
 from . import art
 from .desk import Desk, blend, ease, fitted, tinted
+from .reader import trace
 
 SIZE = QSize(600, 212)
 KEYS = (("prev", "Прошлый такт"), ("fine", "Всё верно"), ("next", "Следующий такт"), ("shut", "Закрыть сверку"))
@@ -36,8 +39,9 @@ class Check(QWidget):
         self.hide()
 
     def begin(self, places, limit):
-        """places — [(Page, рамка в долях листа, уверенность)] по тактам партитуры."""
-        self.queue = [(bar, page, box) for bar, (page, box, sure) in enumerate(places) if box and sure < limit]
+        """places — [(Page, рамка в долях листа, уверенность, правки не по листу)] по тактам партитуры."""
+        self.queue = [(bar, page, box, [trace.say(one) for one in own]) for bar, (page, box, sure, own) in enumerate(places)
+                      if box and (own or sure < limit)]
         self.at, self.total = 0, len(self.queue)
         if not self.queue:
             return self.hide()
@@ -48,7 +52,7 @@ class Check(QWidget):
 
     def turn(self, way):
         self.at = (self.at + way) % len(self.queue)
-        bar, page, box = self.queue[self.at]
+        bar, page, box, _ = self.queue[self.at]
         self.old, self.way, self.since = self.now, way or 1, time.monotonic()
         self.now = self.cut(page, box)
         self.clock.start()
@@ -96,13 +100,24 @@ class Check(QWidget):
         return {"prev": QRectF(self.width() / 2 - 128, y, 40, 40), "fine": QRectF(self.width() / 2 - 80, y, 160, 40),
                 "next": QRectF(self.width() / 2 + 88, y, 40, 40), "shut": QRectF(self.width() - 46, 10, 34, 34)}
 
+    @property
+    def said(self):
+        """Что в этом такте записано не по листу."""
+        return self.queue[self.at][3] if self.queue else []
+
     def paintEvent(self, _):
         p = painter(self)
         body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         card(p, body, 26)
         text(p, QRectF(20, 10, 300, 34), "Сверь с бумагой", 15, T["fg"], 800, True, Qt.AlignLeft | Qt.AlignVCenter)
         bar = self.queue[self.at][0] + 1 if self.queue else 0
-        text(p, QRectF(158, 11, 260, 34), f"такт {bar}  ·  {self.at + 1} из {len(self.queue)}", 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
+        said = self.said
+        line = f"такт {bar}  ·  {self.at + 1} из {len(self.queue)}" + (f"  ·  {said[0]}" if said else "")
+        more = f"  и ещё {len(said) - 1}" if len(said) > 1 else ""
+        p.setFont(face(12, 600))
+        wide, meter = self.width() - 158 - 56, p.fontMetrics()
+        line = meter.elidedText(line, Qt.ElideRight, wide - meter.horizontalAdvance(more)) + more
+        text(p, QRectF(158, 11, wide, 34), line, 12, T["mu"], 600, align=Qt.AlignLeft | Qt.AlignVCenter)
         room = QRectF(16, 48, self.width() - 32, self.height() - 108)
         p.save()
         p.setClipPath(Desk.rounded(room, 14))
@@ -139,7 +154,7 @@ class Check(QWidget):
     def mouseMoveEvent(self, event):
         self.over = next((k for k, box in self.boxes().items() if box.contains(event.position())), None)
         self.setCursor(Qt.PointingHandCursor if self.over else Qt.ArrowCursor)
-        self.setToolTip(dict(KEYS).get(self.over, ""))
+        self.setToolTip(dict(KEYS).get(self.over) or "\n".join(line[:1].upper() + line[1:] for line in self.said))
         self.clock.start()
 
     def leaveEvent(self, _):
