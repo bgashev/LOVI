@@ -87,7 +87,8 @@ class Keep(unittest.TestCase):
     def keeper(self, ram, settings=None):
         with mock.patch.object(ready.store, "memory_gb", return_value=ram):
             made = ready.Keeper(Host(settings))
-        made.born = made.moved = float("-inf")      # программа открыта давно, человек не печатает
+        from PySide6.QtGui import QCursor
+        made.born, made.spot = float("-inf"), QCursor.pos()      # программа открыта давно, мышь стоит
         return made
 
     def test_launch_belongs_to_the_person(self):
@@ -100,12 +101,15 @@ class Keep(unittest.TestCase):
             warm.assert_not_called()            # окно только открылось: загрузка подождёт
             self.assertTrue(keeper.soon.isActive())
             keeper.born = float("-inf")
-            keeper.moved = time.monotonic()
+            keeper.spot = None
             keeper.prepare()
             warm.assert_not_called()            # человек водит мышью
-            keeper.moved = float("-inf")
             keeper.prepare()
         warm.assert_called_once()
+
+    def test_does_not_listen_to_every_event(self):
+        """Фильтр на всю программу гонит через Python каждое событие: окна открывались втрое дольше."""
+        self.assertIs(ready.Keeper.eventFilter, ready.QObject.eventFilter)
 
     def test_strong_pc_warms_quietly(self):
         keeper = self.keeper(32)
