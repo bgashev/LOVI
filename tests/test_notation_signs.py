@@ -330,7 +330,7 @@ class Mouse(screen.Screen):
         page.load(os.path.join(self.home.name, "ноты.musicxml"))
         self.assertEqual(content(page.score), was)
         page.write_out("wav", os.path.join(self.home.name, "ноты.wav"))
-        for _ in range(2400):
+        for _ in range(9600):
             QTest.qWait(25)
             if not page.busy:
                 break

@@ -4234,6 +4234,16 @@ class Toolbox(QWidget):
                 page.shutdown()
 
     # --- вид ---
+    def tint(self, crumb):
+        crumb.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; color: {T['fg' if crumb.key == self.group else 'mu']}; "
+            "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
+
+    def retheme(self):
+        """Тема сменилась уже после раскладки (закрыли инструмент со своей темой): перекрасить вкладки."""
+        for crumb in self.crumbs:
+            self.tint(crumb)
+
     def arrange(self):
         self.light.finish()   # раскладка меняется: недосмотренный «Свет» уступает
         items = self.shown()
@@ -4259,9 +4269,7 @@ class Toolbox(QWidget):
         for crumb in self.crumbs:
             crumb.setVisible(inside)
             on = crumb.key == self.group
-            crumb.setStyleSheet(
-                f"QPushButton {{ background: transparent; border: none; color: {T['fg' if on else 'mu']}; "
-                "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
+            self.tint(crumb)
             width = crumb.fontMetrics().horizontalAdvance(crumb.text()) + 6
             crumb.setGeometry(x, TOP + 12, width, 28)
             if on and inside:

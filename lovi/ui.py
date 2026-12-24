@@ -4314,6 +4314,7 @@ class Window(QWidget):
             self.browser.open()
         if self.editor:
             self.editor.retheme()
+        self.tools.retheme()
         for page in self.tools.pages.values():
             if hasattr(page, "retheme"):
                 page.retheme()
