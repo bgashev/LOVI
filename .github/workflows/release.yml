@@ -1,5 +1,7 @@
 name: Release
-# Новая версия выходит сама: поменяли номер в lovi/__init__.py и отправили в main.
+# Порядок: правки в ветку editor и один запуск руками (тесты и сборка идут одновременно, ~15 минут).
+# Зелёный — влить в main: выпуск возьмёт готовые файлы той же проверенной сборки и выйдет за пару минут.
+# Если код в main хоть чем-то отличается от проверенного, он честно соберётся и проверится заново.
 on:
   push:
     branches: [main, mac]  # ветка mac: только проверочная сборка, без выпуска
@@ -7,12 +9,64 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}  # новая проверка сразу сменяет старую
 
 jobs:
+  # Есть ли уже зелёная сборка ровно этого кода: сравниваем отпечаток всех файлов
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || exit 0
+          tree() { gh api "repos/$REPO/git/commits/$1" --jq .tree.sha; }
+          mine=$(tree "$GITHUB_SHA")
+          for line in $(gh api "repos/$REPO/actions/workflows/release.yml/runs?branch=editor&event=workflow_dispatch&status=success&per_page=5" \
+              --jq '.workflow_runs[]|"\(.id):\(.head_sha)"'); do
+            [ "$(tree "${line#*:}")" = "$mine" ] || continue
+            files=$(gh api "repos/$REPO/actions/runs/${line%%:*}/artifacts" --jq '[.artifacts[]|select(.expired|not)|.name]|sort|join(",")')
+            [ "$files" = "mac,windows" ] || continue
+            echo "Проверенная сборка: ${line%%:*}"
+            echo "run=${line%%:*}" >> "$GITHUB_OUTPUT"
+            break
+          done
+
+  tests:
+    needs: ready
+    if: needs.ready.outputs.run == ''
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [windows-latest, macos-15]
+        part: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Dependencies
+        run: |
+          python -m pip install -U pip
+          python -m pip install -r requirements.txt pypdf
+      - name: Unit tests
+        run: python tests/run_part.py ${{ matrix.part }} 2
+
   windows:
+    needs: ready
+    if: needs.ready.outputs.run == ''
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -21,6 +75,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+          cache: pip
 
       - name: Version
         shell: pwsh
@@ -32,9 +87,6 @@ jobs:
         run: |
           python -m pip install -U pip
           python -m pip install -r requirements.txt pyinstaller pypdf
-
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
 
       - name: Build program
         shell: pwsh
@@ -144,6 +196,8 @@ jobs:
           retention-days: 7
 
   mac:
+    needs: ready
+    if: needs.ready.outputs.run == ''
     runs-on: macos-15  # Apple Silicon
     timeout-minutes: 45
     steps:
@@ -152,14 +206,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+          cache: pip
 
       - name: Dependencies
         run: |
           python -m pip install -U pip
           python -m pip install -r requirements.txt pyinstaller pypdf
-
-      - name: Unit tests
-        run: QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 
       - name: Real check
         if: github.ref == 'refs/heads/mac'
@@ -201,8 +253,11 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [windows, mac]  # обе системы выходят только вместе
-    if: github.ref == 'refs/heads/main'
+    needs: [ready, tests, windows, mac]  # обе системы выходят только вместе
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.ready.result == 'success' &&
+      (needs.ready.outputs.run != '' ||
+      (needs.tests.result == 'success' && needs.windows.result == 'success' && needs.mac.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -211,6 +266,12 @@ jobs:
         with:
           path: release
           merge-multiple: true
+          run-id: ${{ needs.ready.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Files are whole
+        run: |
+          cd release
+          for f in LOVI-Setup.exe LOVI-mac.dmg; do test -s "$f"; tr -d '\r' < "$f.sha256" | sha256sum -c -; done
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
