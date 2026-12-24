@@ -174,7 +174,20 @@ def glass_switch(p, rect, t, enabled=True, focus=False):
     p.setPen(QPen(QColor(T["fg"]), 1.5) if focus else Qt.NoPen)
     p.setBrush(clip.blend(voiceparts.fill().name(), T["ac"], min(max(t, 0.0), 1.0)))
     p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-    glass_lens(p, QRectF(rect.x() + 3 + (rect.width() - 28) * t, rect.y() + 3, 22, 22), 11)
+    size = rect.height() - 6        # ручка от высоты подложки: на низком тумблере она вылезала за край
+    knob = QRectF(rect.x() + 3 + (rect.width() - size - 6) * t, rect.y() + 3, size, size)
+    track = QPainterPath()
+    track.addRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+    p.setClipPath(track, Qt.IntersectClip)      # тень ручки остаётся внутри тумблера
+    glass_lens(p, knob, size / 2)
+    if QColor(T["bg"]).lightness() < 128 and t > 0:     # на цвете тёмная линза мутная: включённая светлеет
+        light = QLinearGradient(knob.topLeft(), knob.bottomLeft())
+        light.setColorAt(0, QColor(255, 255, 255))
+        light.setColorAt(1, QColor(236, 234, 240))
+        p.setOpacity(p.opacity() * min(t, 1.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(light)
+        p.drawEllipse(knob)
     p.restore()
 
 

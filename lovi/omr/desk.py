@@ -11,7 +11,7 @@ from ..phonecam import guide
 from ..studio import TOP, card, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
-from ..widgets import T, reduced_motion
+from ..widgets import T, WINDOW, reduced_motion, window_shape
 from . import art, reading
 from .session import PICTURES, Session
 
@@ -249,16 +249,19 @@ class Desk(QWidget):
     def ground(self):
         """Фон с мягким светом снизу: считается один раз на размер окна и цвет."""
         ratio = self.devicePixelRatioF()
-        key = (self.width(), self.height(), ratio, T["bg"], T["ac"])
+        key = (self.width(), self.height(), ratio, T["bg"], T["ac"], WINDOW["radius"])
         if getattr(self, "ground_for", None) != key:
             made = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
             made.setDevicePixelRatio(ratio)
-            made.fill(QColor(T["bg"]))
+            made.fill(Qt.transparent)               # углы окна скруглены: за ними пусто
             glow = QRadialGradient(QPointF(self.stage().center().x(), self.height() + 120), self.width() * .55)
             glow.setColorAt(0, tinted(T["ac"], .13))
             glow.setColorAt(1, tinted(T["ac"], 0))
             p = QPainter(made)
-            p.fillRect(self.rect(), glow)
+            p.setRenderHint(QPainter.Antialiasing)
+            shape = window_shape(QRectF(self.rect()))
+            p.fillPath(shape, QColor(T["bg"]))
+            p.fillPath(shape, glow)
             p.end()
             self.ground_, self.ground_for = made, key
         return self.ground_
@@ -849,6 +852,8 @@ class Desk(QWidget):
         return next((page for page in self.session.pages if page.id == number), None)
 
     def mouseMoveEvent(self, event):
+        if self.carried:
+            return event.ignore()
         at = event.position()
         if self.pressed and self.pressed.startswith("leaf.") and (self.held_ or (at - self.from_).manhattanLength() > 8):
             page = self.leaf_of(self.pressed)
@@ -865,7 +870,24 @@ class Desk(QWidget):
     def leaveEvent(self, _):
         self.over = None
 
+    HEAD = 56           # полоса сверху, за которую таскают окно
+    carried = False     # сейчас тащат окно, а не лист
+
+    def on_head(self, event):
+        """Пустое место шапки: мышь отдаём окну. Полотно лежит во всё окно и раньше её съедало."""
+        at = event.position()
+        return self.mapTo(self.window(), at.toPoint()).y() < self.HEAD and not self.key_at(at)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.on_head(event):
+            return event.ignore()
+        self.mousePressEvent(event)
+
     def mousePressEvent(self, event):
+        self.carried = event.button() == Qt.LeftButton and self.on_head(event)
+        if self.carried:
+            self.pressed = None
+            return event.ignore()
         if event.button() != Qt.LeftButton:
             return
         self.pressed, self.from_ = self.key_at(event.position()), event.position()
@@ -875,6 +897,9 @@ class Desk(QWidget):
                 self.hold = event.position().y() - self.leaf_box(self.session.pages.index(page)).top()
 
     def mouseReleaseEvent(self, event):
+        if self.carried:
+            self.carried = False
+            return event.ignore()
         key, self.pressed = self.pressed, None
         if self.held_:
             page, y = self.held_

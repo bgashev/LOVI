@@ -43,6 +43,7 @@ def tiles(p, at, size, colour):
 
 class Switcher(QWidget):
     picked = Signal(int)
+    aside = 0           # совсем узкое окно: чуть посторониться влево от соседей
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -95,11 +96,15 @@ class Switcher(QWidget):
         return [wide + (ICON - wide) * self.fold
                 for wide in (metrics.horizontalAdvance(name) + AIR for name in NAMES)]
 
+    def width_when(self, folded):
+        metrics = QFontMetricsF(font(11))
+        return PAD * 2 + sum(ICON if folded else metrics.horizontalAdvance(name) + AIR for name in NAMES)
+
     def place(self):
         width = round(sum(self.widths()) + PAD * 2)
         self.setFixedSize(width, HIGH)
         if self.parentWidget():
-            self.move((self.parentWidget().width() - width) // 2, 12)
+            self.move((self.parentWidget().width() - width) // 2 - self.aside, 12)
 
     def box(self, i):
         wide = self.widths()

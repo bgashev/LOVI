@@ -1,4 +1,5 @@
 """«Мост» между компьютерами: сигналы соседей, согласие получателя и защита приёма."""
+import os
 import http.client
 import json
 import zipfile
@@ -38,7 +39,7 @@ def test_send_and_receive(tmp_path):
             nearby.send(peer(item), [str(big), str(empty)], "Отправитель", shares.append)
         assert shares[-1] == 1.0
         paths, name = got[0]
-        assert name == "Отправитель" and [p.rsplit("/", 1)[-1] for p in paths] == ["ролик.mp4", "пусто.txt"]
+        assert name == "Отправитель" and [os.path.basename(p) for p in paths] == ["ролик.mp4", "пусто.txt"]
         assert len(list((tmp_path / "in").iterdir())) == 4
     finally:
         item.stop()

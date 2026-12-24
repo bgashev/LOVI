@@ -9,13 +9,14 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
 from ..phonecam import cert, server
-from . import join, paper, reading
+from . import edges, join, paper, reading
 
 PAGE = Path(__file__).with_name("camera.html")
 PHOTO = 16 * 1024 * 1024            # самый большой снимок
@@ -117,8 +118,7 @@ def sheets(path):
 def straight(image, quad=None):
     """Фото или скан → ровный лист. Без углов ищем их сами; не нашлись — лист и так во весь кадр."""
     if quad is None:
-        small = paper.grey(image, 720)
-        quad = paper.find(small)
+        quad = edges.find(image, paper.find(paper.grey(image, 720)))
         if quad is not None and paper.area(quad) > .96:
             quad = None
     flat = paper.flatten(image, quad) if quad is not None else image
@@ -146,6 +146,7 @@ class Session(QObject):
         self.photos, self.jobs = queue.Queue(), queue.Queue()
         self.closed = threading.Event()
         self.by_hand = False
+        self.own, self.given = False, None      # телефон ищет лист и снимает сам; его контур к снимку
         self.waiting = 0.0          # снимок заказан и ещё не пришёл
         self.net_share, self.net_error = None, ""
         for work in (self.watch, self.develop, self.read):
@@ -206,8 +207,15 @@ class Session(QObject):
         kind = message.get("t")
         if kind == "ready":
             self.auto = message.get("auto") is not False
+            self.own = self.watcher.rare = message.get("own") is True
             if self.fixing:
                 self.ask()
+        elif kind == "quad":
+            try:
+                quad = np.asarray(message.get("q"), float)
+                self.given = quad if quad.shape == (4, 2) and np.isfinite(quad).all() and np.abs(quad).max() < 2 else None
+            except (TypeError, ValueError):
+                self.given = None
         elif kind == "hand":
             self.by_hand = True             # нажали сами: тот же лист значит «переснять»
         elif kind == "skip":
@@ -228,7 +236,8 @@ class Session(QObject):
                 image = QImage.fromData(data, "JPG")
                 if image.isNull():
                     continue
-                grey = paper.grey(Image.open(io.BytesIO(data)), paper.LIVE)
+                self.watcher.colour = Image.open(io.BytesIO(data)).convert("RGB")
+                grey = paper.grey(self.watcher.colour, paper.LIVE)
                 if self.fixing:
                     seen = self.watcher.look_close(grey, self.fixing.usual)
                 else:
@@ -238,8 +247,8 @@ class Session(QObject):
             self.shown, self.seen = image, seen
             quad = seen["quad"]
             hub.tell({"t": "see", "q": None if quad is None else [[round(float(v), 4) for v in p] for p in quad],
-                      "hint": seen["hint"], "share": round(seen["share"], 2)})
-            if seen["share"] >= 1 and self.auto and time.monotonic() > self.waiting:
+                      "hint": seen["hint"], "share": round(seen["share"], 2), "can": seen["hint"] in ("ok", "hold")})
+            if seen["share"] >= 1 and self.auto and (self.fixing or not self.own) and time.monotonic() > self.waiting:
                 self.waiting = time.monotonic() + 7
                 hub.tell({"t": "shoot"})
             self.framed.emit()
@@ -263,10 +272,15 @@ class Session(QObject):
         if self.hub:
             self.hub.tell(message)
 
+    def live_quad(self):
+        """Контур из живого кадра: свой у телефона точнее, он снят в тот же миг."""
+        quad, self.given = self.given, None
+        return self.seen["quad"] if quad is None else quad
+
     def take(self, image):
-        quad = paper.find(paper.grey(image, 720))
-        if quad is None and self.seen["quad"] is not None:
-            quad = self.seen["quad"]            # на снимке край не нашёлся — берём из живого кадра
+        quad, live = edges.find(image, paper.find(paper.grey(image, 720))), self.live_quad()
+        if quad is None and live is not None:
+            quad = live            # на снимке край не нашёлся — берём из живого кадра
         page = Page(straight(image, quad))
         if len(paper.staves(paper.grey(page.flat, 1800))) < 3:
             self.watcher.rearm()

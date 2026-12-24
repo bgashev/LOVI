@@ -231,6 +231,20 @@ class Watcher:
     CALM, HOLD = .014, 7        # на какую долю кадра может сдвинуться угол; столько спокойных кадров до снимка
     STILL = .10                 # то же для снимка поближе, где углов не видно
 
+    RARE = .06                  # телефон следит за дрожью сам и шлёт кадры реже: между ними лист успевает уплыть
+    rare = False
+
+    colour = None               # тот же кадр в цвете: по нему виднее края белого листа на светлом столе
+
+    def spot(self, data):
+        from . import edges
+        rough = find(data)
+        return rough if self.colour is None else edges.find(self.colour, rough)
+
+    @property
+    def quiet(self):
+        return self.RARE if self.rare else self.CALM
+
     def __init__(self):
         self.quad, self.calm, self.last, self.lost = None, 0, None, 0
         self.fired = False      # эту страницу уже сняли: ждём, пока её сменят
@@ -250,7 +264,7 @@ class Watcher:
 
     def look(self, data):
         """data — серый кадр (float32). Возвращает {quad, hint, share}."""
-        got = find(data)
+        got = self.spot(data)
         thumb = np.asarray(Image.fromarray(data.astype(np.uint8)).resize((48, 48), Image.BOX), np.float32)
         shake = 1.0 if self.last is None else float(np.abs(thumb - self.last).mean() / 40)
         self.last = thumb
@@ -269,12 +283,12 @@ class Watcher:
         hint = self.advise(data, rows)
         if self.fired:
             # узнаём лист не в каждом кадре, а когда он лежит спокойно: на лету приметы смазаны
-            if hint == "ok" and shake < self.CALM and not self.seen_before(data):
+            if hint == "ok" and shake < self.quiet and not self.seen_before(data):
                 self.rearm()
             else:
                 return {"quad": self.quad, "hint": "next", "share": 0.0, "staves": len(rows)}
         if hint == "ok":
-            if shake < self.CALM:
+            if shake < self.quiet:
                 self.calm += 1
             else:
                 self.calm = max(0, self.calm - 3)

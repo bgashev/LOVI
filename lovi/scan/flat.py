@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from ..omr import paper
+from ..omr import edges, paper
 
 AROUND = .055           # столько вокруг листа смотрим, в долях стороны
 SAMPLES = 72
@@ -179,7 +179,7 @@ def sheet(image, quad=None, bend=True):
     """Фото или скан → (ровный лист, углы или None). quad — если человек поставил рамку сам."""
     own = quad is not None
     if not own:
-        quad = paper.find(paper.grey(image, 720))
+        quad = edges.find(image, paper.find(paper.grey(image, 720)))
         if quad is not None and paper.area(quad) > .965:
             quad = None
     if quad is None:
