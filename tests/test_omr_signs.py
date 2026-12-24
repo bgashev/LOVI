@@ -82,6 +82,20 @@ class Systems(unittest.TestCase):
         self.assertTrue((front._unedge(dark) == dark).all())
 
 
+class Sheet(unittest.TestCase):
+    def test_frame_never_cuts_staves_off(self):
+        from PIL import Image
+
+        from lovi.omr import session
+        data = np.full((1400, 1000, 3), 255, np.uint8)
+        for top in range(120, 1300, 200):
+            for n in range(5):
+                data[top + 12 * n:top + 12 * n + 2, 80:920] = 0
+        image = Image.fromarray(data)
+        self.assertTrue(session.cut(image, [(0, .5), (1, .5), (1, 1), (0, 1)]))
+        self.assertFalse(session.cut(image, [(.02, .02), (.98, .02), (.98, .98), (.02, .98)]))
+
+
 class Signs(unittest.TestCase):
     def test_wild_height_returns_to_its_place(self):
         rd = page((100, 0))

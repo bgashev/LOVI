@@ -115,11 +115,21 @@ def sheets(path):
         yield opened(path)
 
 
+def cut(image, quad):
+    """Рамка листа отрезала бы ноты: снаружи остаются станы. На скане без фона за край бумаги порой сходит
+    полоска тени или линейка стана, и лист терял целую систему."""
+    data = paper.grey(image, 1400)
+    rows = paper.staves(data, 15)
+    y = [corner[1] * data.shape[0] for corner in quad]
+    out = sum(not min(y) < row[1] < max(y) for row in rows)
+    return len(rows) >= 12 and out > .2 * len(rows)
+
+
 def straight(image, quad=None):
     """Фото или скан → ровный лист. Без углов ищем их сами; не нашлись — лист и так во весь кадр."""
     if quad is None:
         quad = edges.find(image, paper.find(paper.grey(image, 720)))
-        if quad is not None and paper.area(quad) > .96:
+        if quad is not None and (paper.area(quad) > .96 or cut(image, quad)):
             quad = None
     flat = paper.flatten(image, quad) if quad is not None else image
     return paper.level(paper.upright(flat))
