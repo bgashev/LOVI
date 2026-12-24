@@ -542,8 +542,10 @@ def _read(path):
         return source.read()
 
 
-def from_musicxml(path):
-    """Фортепианная партия (или первые две партии) из MusicXML."""
+def from_musicxml(path, lost=None):
+    """Фортепианная партия (или первые две партии) из MusicXML. lost — список, куда сложить то, чему в партитуре
+    не нашлось места: (такт, стан, ступень, октава)."""
+    lost = [] if lost is None else lost
     source = _read(path)
     if b"<!ENTITY" in source:
         raise ValueError("файл с чужими вставками")
@@ -584,7 +586,10 @@ def from_musicxml(path):
         out.setup["solo"] = 1
     out.keys, out.meters, tempo = [], [], None
     for n, (part, only) in enumerate([*main, *((p, 2 + k) for k, (_, p) in enumerate(band))]):
-        tempo = _part(out, part, only, first=not n) or tempo
+        tempo = _part(out, part, only, first=not n, lost=lost) or tempo
+    used = [p for p, _ in main] + [p for _, p in band]
+    for part in (p for p in parts if not any(p is one for one in used)):
+        lost += [(bar, -1, *_name(note)) for bar, m in enumerate(part.findall("measure")) for note in m.findall("note") if note.find("pitch") is not None]
     pickup = out.setup.get("pickup")
     if pickup and not 0 < pickup < out.full(0):
         out.setup.pop("pickup")
@@ -664,7 +669,7 @@ def _bowed_name(name, taken):
     return None if key in taken else key
 
 
-def _part(out, part, only, first):
+def _part(out, part, only, first, lost):
     divisions, start, tempo = 1, 0, None
     waiting, slurs, open_spans, tuplets, clefs = {}, {}, {}, {}, {0: "G", 1: "F"}
     measures = part.findall("measure")
@@ -728,6 +733,8 @@ def _part(out, part, only, first):
                     last, at = at, at + d
                     longest = max(longest, at)
                 if staff not in out.staves or d <= 0 or node.find("cue") is not None:
+                    if node.find("pitch") is not None and node.find("cue") is None:
+                        lost.append((bar, staff, *_name(node)))
                     continue
                 name = (staff, node.findtext("voice") or "1")
                 order = voices.setdefault(staff, [])
@@ -735,7 +742,8 @@ def _part(out, part, only, first):
                     order.append(name)
                 voice = min(VOICES - 1, order.index(name))
                 if node.find("pitch") is not None or node.find("unpitched") is not None:
-                    _put(out, node, last, d, staff, voice, chord, waiting, slurs)
+                    if not _put(out, node, last, d, staff, voice, chord, waiting, slurs) and node.find("pitch") is not None:
+                        lost.append((bar, staff, *_name(node)))
                 if not chord:
                     _group(out, node, last, d, staff, voice, tuplets)
         # знаки по времени, а не по порядку в файле: педаль берут у одной руки, а снимают у другой
@@ -785,7 +793,12 @@ def _height(node):
     return Pitch(midi, step, max(-2, min(2, alter)), int(finger) if finger.isdigit() and int(finger) < 6 else 0)
 
 
+def _name(node):
+    return node.findtext("pitch/step"), int(node.findtext("pitch/octave") or 4)
+
+
 def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
+    """Нота на своё место; False — места ей не нашлось."""
     pitch = _height(node)
     ties = {x.get("type") for x in node.findall("tie")}
     lane = (staff, voice)
@@ -793,18 +806,28 @@ def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
         there = next((e for e in reversed(out.events) if e.staff == staff and e.voice == voice and
                       (e.t == t or e.id in waiting.get("tied", {}).get(lane, ()) and e.end == t + d)), None)
         if there:
-            if all(p.midi != pitch.midi for p in there.pitches) and there.t == t:
-                edit.swap(out, there, edit.moved(there, pitches=tuple(sorted((*there.pitches, pitch), key=lambda p: p.midi))))
-            return
+            if there.t != t or any(p.midi == pitch.midi for p in there.pitches):
+                return any(p.midi == pitch.midi for p in there.pitches)
+            edit.swap(out, there, edit.moved(there, pitches=tuple(sorted((*there.pitches, pitch), key=lambda p: p.midi))))
+            return True
     if "stop" in ties:
         there = next((e for e in reversed(out.events) if e.staff == staff and e.voice == voice and e.end == t
                       and any(p.midi == pitch.midi for p in e.pitches)), None)
         if there:
             edit.swap(out, there, edit.moved(there, d=there.d + d))
             waiting.setdefault("tied", {}).setdefault(lane, set()).add(there.id)
-            return
-    if any(e.staff == staff and e.voice == voice and e.t < t + d and e.end > t for e in out.events[-40:]):
-        return                                                # третий голос: места ему нет
+            return True
+    busy = [e for e in out.events[-80:] if e.staff == staff and e.t < t + d and e.end > t]
+    if any(e.voice == voice for e in busy):                   # третий голос: пробуем туда, где его ноты никому не мешают
+        same = next((e for e in busy if e.t == t and e.d == d), None)
+        if same:
+            if all(p.midi != pitch.midi for p in same.pitches):
+                edit.swap(out, same, edit.moved(same, pitches=tuple(sorted((*same.pitches, pitch), key=lambda p: p.midi))))
+            return True
+        free = [v for v in range(VOICES) if all(e.voice != v for e in busy)]
+        if not free or node.find("notations/tuplet") is not None or node.find("time-modification") is not None:
+            return False
+        voice = free[0]
     arts = []
     marks = node.find("notations")
     if marks is not None:
@@ -825,6 +848,7 @@ def _put(out, node, t, d, staff, voice, chord, waiting, slurs):
             first = slurs.pop(name)
             if first != event.id:
                 out.slurs.append((first, event.id))
+    return True
 
 
 def _group(out, node, t, d, staff, voice, tuplets):

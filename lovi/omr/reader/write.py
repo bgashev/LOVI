@@ -26,7 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from . import square
+from . import square, trace
 from .read import Reading
 from .vocab import TYPE_QUARTERS, key_alter
 
@@ -96,6 +96,7 @@ class Event:
     copied: bool = False                            # a measure-repeat copy (spanners attach to the original only)
     onset: float | None = None                      # the model's onset in the bar (quarters) and its confidence
     onset_p: float = 0.0
+    read: dict | None = None                        # LOVI: как эту ноту прочитала сеть, до всех поправок
     dist: dict | None = None                        # the model's onset / tuplet distributions (joint decoding)
 
 
@@ -344,6 +345,14 @@ def _texts_near(texts, box, sp):
     return None
 
 
+def _heard(r: dict, clef: str = "G2") -> dict:
+    """LOVI: чтение сети до поправок — с ним в конце сверяется то, что записано."""
+    old = {"cls": r["cls"]["v"], "chord": r.get("chord", 0) > .5, **{k: r[k]["v"] for k in trace.FIELDS if k in r}, **r.get("read", {})}
+    step, octave = _pitch(clef, old["pos"]) if "pos" in old else ("C", 4)
+    return {"pos": old.get("pos"), "place": r["pos"]["v"] if "pos" in r else None, "typ": _type_of(old["cls"]), "dots": old["dots"], "tup": old["tup"], "voice": old["voice"], "grace": old.get("grace", "none"),
+            "chord": old["chord"], "step": step, "octave": octave}
+
+
 def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tuple[list[Event], list, dict]:
     """The bar's events, plus its directions [(x, kind, payload)] and bar-line marks."""
     L = rd.layout
@@ -380,11 +389,13 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
                       si=s.i, stem=s.attrs.get("stem_dir") if s.attrs.get("stem_dir") in ("up", "down") else "",
                       onset=r.get("onset"), onset_p=r.get("onset_p", 0.0), dist=_dists(r),
                       sure=r["cls"].get("p", 1.0), sure_dots=r["dots"].get("p", 1.0))
+            e.read = _heard(r, cur)
             events.append(e)
         elif f == "rest":
             events.append(Event(x=s.cx, kind="rest", typ=_type_of(c), dots=r["dots"]["v"], voice=r["voice"]["v"],
                                 tup=r["tup"]["v"], si=s.i, onset=r.get("onset"), onset_p=r.get("onset_p", 0.0),
-                                dist=_dists(r), sure=r["cls"].get("p", 1.0), sure_dots=r["dots"].get("p", 1.0)))
+                                dist=_dists(r), sure=r["cls"].get("p", 1.0), sure_dots=r["dots"].get("p", 1.0),
+                                read=_heard(r)))
         elif f == "mRest":
             events.append(Event(x=s.cx, kind="mrest", voice=1, si=s.i))
         elif f == "multiRest":
@@ -1400,6 +1411,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                                  bar_len=_time_len(state[k_i]["time"]), score=fit)
                     prev_events[k_i] = ev or prev_events[k_i]
                     m["staves"].append({"staff": staff, "bar": j, "voices": vs, "dirs": dirs, "marks": marks,
+                                        "read": ev, "sp": L.staves[staff].sp,
                                         "state": dict(state[k_i])})
                     if marks["end_clef"]:                      # a clef inside the bar holds for the bars after it
                         state[k_i]["clef"] = marks["end_clef"]
@@ -1470,6 +1482,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
 
     # each bar column is as long as most staves make it; a voice running past that is cut there
     bar_ends = _column_lengths(built)
+    before = {id(e): (e.typ, e.dots) for ms in built for m in ms for st in m["staves"] if st for evs in st["voices"].values() for e in evs}
     for measures in built:
         for m_i, m in enumerate(measures):
             for st in m["staves"]:
@@ -1478,6 +1491,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                         st["voices"][v] = _chop(evs, bar_ends[m_i])
                         all_durs.update(e.dur for e in st["voices"][v])
     all_durs.update(n for n in bar_ends if n)
+    _keep_trace(rd, built, columns, before, meter)
 
     all_durs |= {_time_len(m["staves"][0]["state"]["time"]) for ms in built for m in ms
                  if m["staves"] and m["staves"][0]}
@@ -1696,6 +1710,47 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
         '"http://www.musicxml.org/dtds/partwise.dtd">\n' + ET.tostring(root, encoding="unicode")
 
 
+def _keep_trace(rd: Reading, built: list, columns: list, before: dict, meter: str | None) -> None:
+    """LOVI: все решения, принятые не по листу, — в rd.fixes, а в rd.sums — сходится ли такт чистым чтением и после правок."""
+    L = rd.layout
+    number = {}
+    for n, (s_i, col) in enumerate(columns):
+        for pos, k in enumerate(L.systems[s_i].staves):
+            number.update({(k, j): n for j, c in enumerate(L.systems[s_i].columns[pos]) if c == col})
+    fixes, rd.sums, written = trace.signs(rd, lambda staff, bar: number.get((staff, bar))), [], set()
+    for measures in built:
+        for m_i, m in enumerate(measures):
+            for st in m["staves"]:
+                if st is None:
+                    continue
+                written.update(e.si for e in st["read"])
+                short = m_i == 0 and st["marks"]["meter"] or st["marks"]["right"] in SHORT_RIGHT
+                own, sums = trace.bar(m_i, st["staff"], st, before, _duration, _time_len(st["state"]["time"]), short)
+                fixes += own
+                if sums:
+                    rd.sums.append((m_i, st["staff"], *sums))
+                fixes += [trace.fix(m_i, st["staff"], "sign", why="номер вольты не разобран, поставлен", now=n)
+                          for n in st["marks"].get("guessed", ())]
+    for s in L.syms:                                # ноты, до записи не дошедшие вовсе
+        if s.staff >= 0 and _real(rd, s.i) and _fam(_cls(rd, s.i)) == "note" and s.i not in written and (s.staff, s.bar) in number:
+            fixes.append(trace.fix(number[s.staff, s.bar], s.staff, "gone", ["нота"], why="такт не попал в партитуру"))
+    for box in getattr(rd, "figures", ()):          # цифры, которые сочли аппликатурой, а не триолью
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        k = min(range(len(L.staves)), key=lambda k: max(L.staves[k].y0 - y, y - L.staves[k].y1, 0) + max(L.staves[k].x0 - x, x - L.staves[k].x1, 0))
+        j = min(range(len(L.staves[k].bars)), key=lambda j: abs((L.bar_box(k, j)[0] + L.bar_box(k, j)[2]) / 2 - x), default=None)
+        if (k, j) in number:
+            fixes.append(trace.fix(number[k, j], k, "sign", why="цифра у ноты сочтена аппликатурой, а не триолью"))
+    for top, xs in getattr(rd, "revised", {}).items():
+        for x in xs:
+            j = min(range(len(L.staves[top].bars)), key=lambda j: abs(L.syms[L.staves[top].bars[j]].box[2] - x))
+            if (top, j) in number:
+                fixes += [trace.fix(n, top, "line", why="тактовая черта добавлена по длине такта") for n in (number[top, j], number[top, j] + 1) if n < len(columns)]
+    first = next((st for ms in built for m in ms[:1] for st in m["staves"] if st), None)
+    if meter and first and not first["marks"]["meter"]:
+        fixes.append(trace.fix(0, first["staff"], "meter", now=meter, why="размер не напечатан, взят по тактам"))
+    rd.fixes = trace.together(fixes)
+
+
 def _number_endings(built: list) -> None:
     """LOVI: у вольты без разобранной цифры номер по порядку: после первой вторая, после любой другой снова первая."""
     for measures in built:
@@ -1707,6 +1762,7 @@ def _number_endings(built: list) -> None:
                 fresh = []
                 for number, box in st["marks"]["endings"]:
                     if number is None:
+                        st["marks"].setdefault("guessed", []).append(str(last + 1 if m_i - at <= 4 and last else 1))
                         number = str(last + 1 if m_i - at <= 4 and last else 1)
                     last, at = int(number), m_i
                     fresh.append((number, box))

@@ -623,14 +623,14 @@ class Desk(QWidget):
 
     def paint_bars(self, p, leaf, page, now):
         """Прочитанные такты загораются волной; шаткие остаются отмеченными."""
-        since = now - self.was.get(page.id, now - 9)
-        for n, (frame, sure) in enumerate(page.result["bars"]):
+        since, doubts = now - self.was.get(page.id, now - 9), set(page.doubts)
+        for n, (frame, _) in enumerate(page.result["bars"]):
             part = since - n * .035
             if part <= 0:
                 continue
             x0, y0, x1, y1 = frame
             zone = QRectF(leaf.left() + x0 * leaf.width(), leaf.top() + y0 * leaf.height(), (x1 - x0) * leaf.width(), (y1 - y0) * leaf.height())
-            shaky = sure < reading.DOUBT or page.foggy(frame)
+            shaky = n in doubts
             glow = max(0.0, 1 - part / .7) if part < .7 else 0.0
             if glow:
                 p.setPen(Qt.NoPen)

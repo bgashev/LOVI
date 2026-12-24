@@ -42,7 +42,8 @@ def nets():
 
 # --- работа (в дочернем процессе) ------------------------------------------------------
 def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
-    """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author}}"""
+    """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author},
+    fixes: [что решено не по листу, см. reader/trace.py]}"""
     from .reader import fingers, net, revise, signs, write
     progress(.02, "Открываю нейросеть")
     detector, evidence = nets()
@@ -54,8 +55,10 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
     if sum(d["cls"].startswith("note_") and d["conf"] > .4 for d in dets) < 2:
         raise toolwork.Failed("на этой странице не нашлось нот")
     progress(.82, "Читаю по тактам")
-    dets = fingers.clean(dets)
+    figures, dets = dets, fingers.clean(dets)
     rd = revise.read_revised(dets, image.width, image.height, evidence, image=image, attention=False)
+    kept = {id(d) for d in dets}
+    rd.figures = [d["xyxy"] for d in figures if id(d) not in kept and d["conf"] >= .3]
     signs.mend(rd, image)
     progress(.92, "Читаю слова")
     texts, lyrics = written(image, rd)
@@ -63,7 +66,7 @@ def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
         raise toolwork.Cancelled()
     progress(.97, "Записываю")
     xml = write.write(rd, texts, image=image, lyrics=lyrics)
-    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd)}
+    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd), "fixes": rd.fixes}
 
 
 def sure(r):
