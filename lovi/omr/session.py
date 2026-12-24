@@ -131,6 +131,7 @@ class Session(QObject):
     landed = Signal(object)         # новая страница готова: (Page)
     said = Signal(str)              # короткое сообщение человеку
     finished = Signal()             # на телефоне нажали «Готово»
+    resumed = Signal()              # вернулись доснять
     EYE = paper.Watcher
     words = None                    # надписи страницы телефона, если они не про ноты
 
@@ -147,6 +148,7 @@ class Session(QObject):
         self.closed = threading.Event()
         self.by_hand = False
         self.own, self.given = False, None      # телефон ищет лист и снимает сам; его контур к снимку
+        self.resting = False        # на телефоне нажали «Готово»: камера погашена, связь ещё держим
         self.waiting = 0.0          # снимок заказан и ещё не пришёл
         self.net_share, self.net_error = None, ""
         for work in (self.watch, self.develop, self.read):
@@ -175,6 +177,7 @@ class Session(QObject):
 
     def close_link(self, thanks=False):
         hub, self.hub = self.hub, None
+        self.resting = False
         self.latest = self.shown = None
         if hub:
             if thanks:
@@ -185,7 +188,7 @@ class Session(QObject):
 
     @property
     def phone(self):
-        return self.hub.active if self.hub else None
+        return self.hub.active if self.hub and not self.resting else None
 
     @property
     def asking(self):
@@ -202,12 +205,17 @@ class Session(QObject):
 
     def got_photo(self, data):
         self.photos.put(data)
+        self.tell({"t": "got"})     # дошёл: телефон может его забыть
 
     def heard(self, message):
         kind = message.get("t")
         if kind == "ready":
             self.auto = message.get("auto") is not False
             self.own = self.watcher.rare = message.get("own") is True
+            if self.resting:
+                self.resting = False
+                self.resumed.emit()
+                self.changed.emit()
             if self.fixing:
                 self.ask()
         elif kind == "quad":
@@ -220,8 +228,18 @@ class Session(QObject):
             self.by_hand = True             # нажали сами: тот же лист значит «переснять»
         elif kind == "skip":
             self.skip()
-        elif kind == "done":
-            self.finished.emit()
+        elif kind == "done" and self.hub:
+            first, self.resting = not self.resting, True
+            self.tell({"t": "rest"})        # телефон повторяет «Готово», пока не услышит ответ
+            if first:
+                self.shown = None
+                self.give_up()
+                self.finished.emit()
+
+    def give_up(self):
+        """Телефон отпустили, мутный кусок уже не переснимут: читаем как есть. Снимок в очереди сначала вклеим."""
+        if self.resting and self.fixing and not self.photos.unfinished_tasks:
+            self.skip()
 
     # --- поток кадров --------------------------------------------------------------------
     def watch(self):
@@ -230,7 +248,7 @@ class Session(QObject):
                 continue
             self.fresh.clear()
             data, hub = self.latest, self.hub
-            if data is None or hub is None:
+            if data is None or hub is None or self.resting:
                 continue
             try:
                 image = QImage.fromData(data, "JPG")
@@ -266,7 +284,11 @@ class Session(QObject):
             except Exception:
                 self.tell({"t": "again", "hint": "blur"})
                 self.watcher.rearm()
+            finally:
+                self.photos.task_done()
+            self.give_up()
             self.waiting = 0.0
+            self.changed.emit()
 
     def tell(self, message):
         if self.hub:
@@ -302,7 +324,7 @@ class Session(QObject):
 
     def settle(self, page):
         """Страница снята. Есть мутный кусок — просим подойти ближе, нет — читаем."""
-        if page.spots and page.tries < TRIES:
+        if page.spots and page.tries < TRIES and not self.resting:
             self.fixing = page
             self.watcher.rearm()
             return self.ask()
@@ -323,7 +345,7 @@ class Session(QObject):
         page.tries += 1
         if made is None:
             self.said.emit("Не узнал этот кусок: захвати чуть больше вокруг")
-            if page.tries < TRIES + 1:
+            if page.tries < TRIES + 1 and not self.resting:
                 self.watcher.rearm()
                 return self.tell({"t": "again", "hint": "close"})
         else:
@@ -417,7 +439,7 @@ class Session(QObject):
     # --- итог ------------------------------------------------------------------------------
     @property
     def busy(self):
-        return any(p.state in ("wait", "read") for p in self.pages)
+        return bool(self.photos.unfinished_tasks) or any(p.state in ("wait", "read") for p in self.pages)
 
     @property
     def good(self):

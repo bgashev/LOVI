@@ -5,11 +5,11 @@
 самим окном ничего не рисует, так что ничего не перекрывает и не обрезает."""
 import sys
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from .widgets import WINDOW
+from .widgets import WINDOW, is_full
 
 REACH = 18      # насколько тень выходит за окно, px
 DEPTH = 3       # и насколько сдвинута вниз: свет сверху
@@ -25,6 +25,11 @@ class Halo(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.owner, self.cache, self.cache_key = owner, None, None
 
+    def rim(self):
+        """Цвет каймы, если углы окна обрезаны маской (frame.corner_way), иначе None."""
+        colour = getattr(self.owner, "corner_rim", None)
+        return colour and colour()
+
     def plate(self, width, height):
         """Готовая картинка кольца: слоями от самого прозрачного к самому тёмному."""
         key = (width, height)
@@ -35,7 +40,7 @@ class Halo(QWidget):
         p = QPainter(image)
         p.setRenderHint(QPainter.Antialiasing)
         inner = QRectF(REACH, REACH + DEPTH, width - 2 * REACH, height - 2 * REACH - DEPTH)
-        radius = WINDOW["radius"]
+        radius = self.owner.corner_radius if self.rim() else WINDOW["radius"]
         steps = REACH
         for i in range(steps):
             grow = REACH - i               # от дальнего слоя к ближнему
@@ -57,6 +62,12 @@ class Halo(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.drawImage(0, 0, self.plate(self.width(), self.height()))
+        rim = self.rim()
+        if rim and not is_full(self.owner):     # гладкий край поверх зубцов маски
+            from .frame import rim_shape
+            p.setRenderHint(QPainter.Antialiasing)
+            box = QRectF(self.rect()).adjusted(REACH, REACH, -REACH, -REACH - DEPTH)
+            p.fillPath(rim_shape(box, self.owner.corner_radius), QColor(rim))
         p.end()
 
     def follow(self):
@@ -89,6 +100,9 @@ class Follower(QObject):
             if kind == QEvent.Close:
                 self.halo.hide()
             else:
+                if kind == QEvent.Move and self.halo.isVisible() and self.halo.rim():
+                    # кайма — часть края окна, ей отставать нельзя
+                    self.halo.move(watched.frameGeometry().topLeft() - QPoint(REACH, REACH))
                 self.later.start()   # один пересчёт за цикл, а не на каждое событие
         return False
 

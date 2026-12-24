@@ -54,7 +54,8 @@ class ViewerWindow(QWidget):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         self.host, self.path = host, None
         self.press_at = None
-        prepare_corners(self, RADIUS, native=self.kind == "player")
+        player = self.kind == "player"
+        prepare_corners(self, RADIUS, native=player, rim=self.backdrop if player else None)
         shadow.attach(self)  # отдельное окно не сливается с тем, что под ним
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -290,6 +291,10 @@ class ViewerWindow(QWidget):
             self.shape()
             self.full_changed(self.isFullScreen())
         super().changeEvent(event)
+
+    def backdrop(self):
+        """Цвет, которым окно залито в углах."""
+        return T["bg"]
 
     def paintEvent(self, _):
         QPainter(self).fillRect(self.rect(), QColor(T["bg"]))

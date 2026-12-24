@@ -238,8 +238,37 @@ class Watcher:
 
     def spot(self, data):
         from . import edges
-        rough = find(data)
-        return rough if self.colour is None else edges.find(self.colour, rough)
+        if self.colour is None:
+            return find(data)
+        if self.holder is None:
+            self.holder = edges.Holder()
+        return self.holder.look(self.colour, lambda: find(data))
+
+    def follow(self, data):
+        """Новый кадр: рамка идёт за листом. Возвращает (сдвиг рамки, перемена всего кадра)."""
+        got = self.spot(data)
+        thumb = np.asarray(Image.fromarray(data.astype(np.uint8)).resize((48, 48), Image.BOX), np.float32)
+        wave = 1.0 if self.last is None else float(np.abs(thumb - self.last).mean() / 40)
+        self.last = thumb
+        if got is None:
+            self.lost += 1
+            if self.lost > 5:
+                self.quad = None
+            return wave, wave
+        step = 1.0 if self.quad is None else float(np.abs(got - self.quad).max())
+        # контур не скачет: мелкую дрожь глушим сильно, большое движение пускаем сразу
+        self.quad = got if self.quad is None else self.quad + (got - self.quad) * min(1.0, .25 + step * 9)
+        self.lost = 0
+        return step, wave
+
+    def steady(self, shake):
+        """Замер ли человек. Замирать — строже, а начатый отсчёт лёгкая дрожь только притормозит."""
+        if shake < self.quiet * (1.7 if self.calm else 1):
+            self.calm += 1
+            return True
+        far = shake > 3 * self.quiet
+        self.calm = max(0, self.calm - (3 if far else 1))
+        return self.calm > 0 and not far
 
     @property
     def quiet(self):
@@ -247,6 +276,7 @@ class Watcher:
 
     def __init__(self):
         self.quad, self.calm, self.last, self.lost = None, 0, None, 0
+        self.holder = None      # помнит лист между кадрами, пока кадры цветные
         self.fired = False      # эту страницу уже сняли: ждём, пока её сменят
         self.sign = []
 
@@ -264,21 +294,7 @@ class Watcher:
 
     def look(self, data):
         """data — серый кадр (float32). Возвращает {quad, hint, share}."""
-        got = self.spot(data)
-        thumb = np.asarray(Image.fromarray(data.astype(np.uint8)).resize((48, 48), Image.BOX), np.float32)
-        shake = 1.0 if self.last is None else float(np.abs(thumb - self.last).mean() / 40)
-        self.last = thumb
-        if got is None:
-            self.lost += 1
-            if self.lost > 5:
-                self.quad = None
-        else:
-            step = 1.0 if self.quad is None else float(np.abs(got - self.quad).max())
-            shake = step
-            # контур не скачет: мелкую дрожь глушим сильно, большое движение пускаем сразу
-            pull = min(1.0, .25 + step * 9)
-            self.quad = got if self.quad is None else self.quad + (got - self.quad) * pull
-            self.lost = 0
+        shake, _ = self.follow(data)
         rows = staves(data)
         hint = self.advise(data, rows)
         if self.fired:
@@ -287,14 +303,10 @@ class Watcher:
                 self.rearm()
             else:
                 return {"quad": self.quad, "hint": "next", "share": 0.0, "staves": len(rows)}
-        if hint == "ok":
-            if shake < self.quiet:
-                self.calm += 1
-            else:
-                self.calm = max(0, self.calm - 3)
-                hint = "hold"
-        else:
+        if hint != "ok":
             self.calm = 0
+        elif not self.steady(shake):
+            hint = "hold"
         share = min(1.0, self.calm / self.HOLD)
         return {"quad": self.quad, "hint": hint, "share": share, "staves": len(rows)}
 

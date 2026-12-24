@@ -65,6 +65,7 @@ class Desk(QWidget):
         self.session.landed.connect(self.on_landed)
         self.session.said.connect(self.say)
         self.session.finished.connect(self.gather)
+        self.session.resumed.connect(self.back_to_camera)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -162,21 +163,33 @@ class Desk(QWidget):
     def gather(self):
         """Собрать партитуру; если что-то ещё читается — дождаться."""
         session = self.session
-        if not session.pages:
-            return self.say("Сначала сними или добавь хотя бы одну страницу")
+        if not session.pages and not session.busy:
+            self.wish = False
+            return self.sorry("Сначала сними или добавь хотя бы одну страницу")
         if session.busy:
             self.wish = True
+            if session.resting and self.picked is None and session.pages:
+                self.picked = session.pages[0]      # камера погашена: показываем, как читаются страницы
             return
         self.wish = False
         if not session.good:
-            return self.say("Ни одна страница не прочиталась")
+            return self.sorry("Ни одна страница не прочиталась")
         try:
             score, places = session.gather()
         except Exception as problem:
-            return self.say(f"Не собралось: {str(problem)[:80]}")
+            return self.sorry(f"Не собралось: {str(problem)[:80]}")
         session.close_link(thanks=True)
         self.shutdown()
         self.done.emit(score, places)
+
+    def sorry(self, line):
+        """Не вышло: говорим здесь и на телефоне, если его уже отпустили."""
+        self.say(line)
+        if self.session.resting:
+            self.session.tell({"t": "sorry", "note": line + "."})
+
+    def back_to_camera(self):
+        self.wish, self.picked = False, None
 
     # --- плавность ----------------------------------------------------------------------
     def to(self, name, goal, first=None):

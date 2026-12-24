@@ -285,7 +285,7 @@ class Session(base.Session):
 
     @property
     def busy(self):
-        return bool(self.coming) or any(p.state == "wait" for p in self.pages)
+        return bool(self.coming or self.photos.unfinished_tasks) or any(p.state == "wait" for p in self.pages)
 
     @property
     def good(self):
