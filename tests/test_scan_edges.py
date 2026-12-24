@@ -68,7 +68,7 @@ class Edges(unittest.TestCase):
                 file.write(source + f"\nconst fs = require('fs'), path = require('path');console.log(JSON.stringify({json.dumps(sizes)}"
                            ".map(([w, h], i) => { const see = () => look(new Uint8ClampedArray(fs.readFileSync(path.join(__dirname, i + '.bin'))), w, h);"
                            " held = null; see(); return see(); })))")
-            made = subprocess.run(["node", script], capture_output=True, text=True, timeout=60)
+            made = subprocess.run(["node", script], capture_output=True, encoding="utf-8", timeout=60)
         for name, quad in zip(CASES, json.loads(made.stdout)):
             self.assertIsNotNone(quad, name)
             self.assertLess(np.abs(np.array(quad) - TRUE).max(), .045, name)

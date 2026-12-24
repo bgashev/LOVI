@@ -77,7 +77,7 @@ class Steady(unittest.TestCase):
             script = node(source + "\nconst all = require('fs').readFileSync(require('path').join(__dirname, 'all.bin')), out = [];"
                           "for (let i = 0; i < all.length; i += 172800) out.push(look(all.subarray(i, i + 172800), 180, 240));"
                           "console.log(JSON.stringify(out));", folder)
-            made = subprocess.run(["node", script], capture_output=True, text=True, timeout=120)
+            made = subprocess.run(["node", script], capture_output=True, encoding="utf-8", timeout=120)
         self.check(json.loads(made.stdout))
 
     def test_new_place_is_noticed(self):
@@ -99,7 +99,7 @@ class Steady(unittest.TestCase):
 class Phone(unittest.TestCase):
     def play(self, steps):
         with tempfile.TemporaryDirectory() as folder:
-            made = subprocess.run(["node", os.path.join(HERE, "phone_page.js"), PAGE, node(steps, folder)], capture_output=True, text=True, timeout=60)
+            made = subprocess.run(["node", os.path.join(HERE, "phone_page.js"), PAGE, node(steps, folder)], capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual(made.returncode, 0, made.stderr)
         return json.loads(made.stdout)
 
