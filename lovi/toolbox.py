@@ -72,6 +72,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
          ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
          ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
+         ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
          ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
          ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
@@ -89,6 +90,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "webcam": "веб камера вебка микрофон телефон webcam zoom obs",
          "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
+         "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
          "screentext": "текст с экрана распознать ocr считать скопировать скриншот qr кьюар что зашито казахский",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
@@ -120,8 +122,8 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
-    ("photo", "Фото", "", "", ("viewphoto", "vector", "screentext", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
+    ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "screentext", "viewcdr", "convert", "compress")),
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -137,6 +139,8 @@ def suits(key, path):
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
         return ext in PHOTO
+    if key == "scanner":
+        return ext in PHOTO or ext in (".pdf", ".heic", ".heif")
     if key in ("cutout", "photo", "lphoto"):
         return ext in PHOTO or ext == ".gif"
     if key == "notes":
@@ -3668,7 +3672,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "scanner": ("scan.page", "ScanPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),

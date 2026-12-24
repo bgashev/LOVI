@@ -130,6 +130,7 @@ class Hub:
         слова страницы, которых мы не знаем: ими пользуется сканер нот."""
         self.host = host
         self.page, self.photo, self.heard, self.limit = Path(page), photo, heard, limit
+        self.words = lambda page: page      # своя надпись на общей странице (сканер нот и просто «Сканер»)
         self.settings = clean_settings(settings or {})
         self.video, self.audio = video, audio
         self.token = secrets.token_urlsafe(9)
@@ -330,7 +331,7 @@ class _Handler(BaseHTTPRequestHandler):
         if rest is None:
             return self.reply(404)
         if rest == "" and self.path.split("?")[0].endswith("/"):
-            page = self.server.hub.page.read_bytes().replace(b"__AC__", self.server.hub.accent.encode())
+            page = self.server.hub.words(self.server.hub.page.read_bytes()).replace(b"__AC__", self.server.hub.accent.encode())
             return self.reply(200, page, "text/html")
         if rest != "ws" or self.headers.get("Upgrade", "").lower() != "websocket":
             return self.reply(404)
