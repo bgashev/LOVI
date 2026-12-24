@@ -164,6 +164,12 @@ def edges(tone, sheet, power):
 def letters(tone, sheet, look):
     """Чёрные буквы на белом: порог свой в каждом месте, поэтому бледный карандаш не теряется."""
     ink = 1 - tone
+    # бледная сплошная заливка (маркер, серая графа) в двух цветах стала бы кляксой: считаем её бумагой
+    k = max(1, round(5 * sheet.reach))
+    high, wide = ink.shape
+    flat = ink[:high // k * k, :wide // k * k].reshape(high // k, k, wide // k, k).mean((1, 3))
+    fill = ndimage.maximum_filter(ndimage.minimum_filter(flat, 4), 6)
+    ink = np.clip(ink - scaled(fill * (1 - step(fill, .3, .5)), (wide, high)), 0, 1)
     k = max(1, round(6 * sheet.reach))
     high, wide = ink.shape
     small = ink[:high // k * k, :wide // k * k].reshape(high // k, k, wide // k, k).max((1, 3))
