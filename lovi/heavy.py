@@ -61,6 +61,27 @@ def masks(paths, each, cancelled):
     apart.run("masks", {"paths": [str(p) for p in paths]}, None, _never, cancelled, event=ready)
 
 
+def erase(picture, selection, progress, cancelled, strong=False, variant=0):
+    """«Стереть объект»: открытие нейросети замораживало окно на секунды, здесь оно никому не мешает."""
+    made = []
+    apart.run("erase", {"strong": strong, "variant": variant}, None, progress, cancelled, stay=True,
+              arrays={"in": _give(picture), "mask": np.asarray(selection.convert("L"))},
+              take=lambda folder: made.append(_picture(folder, "out.npy")))
+    return made[0]
+
+
+def wake_eraser():
+    """Инструмент открыли: нейросеть грузится заранее, пока человек выделяет."""
+    import threading
+
+    def work():
+        try:
+            apart.run("wake", {}, stay=True)
+        except Exception:
+            pass                    # не вышло заранее — откроется при работе
+    threading.Thread(target=work, daemon=True).start()
+
+
 # --- со стороны дочернего процесса ---------------------------------------------------
 def _split(folder, ask, progress, cancelled, tell):
     from . import voice
@@ -95,4 +116,22 @@ def _masks(folder, ask, progress, cancelled, tell):
         tell({"ready": number})
 
 
-JOBS = {"split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}
+def _erase(folder, ask, progress, cancelled, tell):
+    from .neural import inpaint
+    made = inpaint.erase(_picture(folder, "in.npy"), _picture(folder, "mask.npy"), progress, cancelled,
+                         strong=ask.get("strong", False), variant=ask.get("variant", 0))
+    np.save(os.path.join(folder, "out.npy"), _give(made))
+
+
+def _wake(folder, ask, progress, cancelled, tell):
+    from .neural import inpaint
+    side = inpaint.SIDE
+    inpaint.run_net(np.zeros((1, 3, side, side), np.float32), np.zeros((1, 1, side, side), np.float32))
+
+
+def _score(folder, ask, progress, cancelled, tell):
+    from .omr import reading
+    return reading.recognise(_picture(folder, "in.npy"), progress, cancelled)
+
+
+JOBS = {"score": _score, "erase": _erase, "wake": _wake, "split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}

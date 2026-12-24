@@ -1,10 +1,17 @@
 """Раздел «LOVI ID» в настройках: пропуск с аватаркой, имя, почта, пароль, выход."""
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QFont, QColor, QPainter, QPen
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+import math
+import time
 
-from .. import typeface
-from ..widgets import T, label
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QRadialGradient
+from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QVBoxLayout,
+                               QWidget)
+
+from .. import typeface, voiceparts
+from ..llm import lens
+from ..parts import font
+from ..prefs import kit
+from ..widgets import T, animate, label, reduced_motion
 from . import PASSWORD, api, face, later, session
 from .codeboxes import CodeBoxes
 from .crop import CropVeil, load
@@ -13,39 +20,53 @@ from .gate import EMAIL
 WIDTH = 560
 
 
-class StatTile(QWidget):
-    """Плитка с числом: сколько чатов, фактов в памяти и так далее."""
+class CardKey(QAbstractButton):
+    """Круглая кнопка на пропуске: сфотографировать, убрать, переименовать."""
 
-    def __init__(self, value, caption):
-        super().__init__()
-        self.value, self.caption = str(value), caption
-        self.setFixedHeight(74)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    def __init__(self, icon, tip, parent, slot):
+        super().__init__(parent)
+        self.icon_name = icon
+        self.setFixedSize(32, 32)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.clicked.connect(lambda _=False: slot())
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        p.setPen(QPen(QColor(T["line"]), 1))
-        p.setBrush(QColor(T["card"]))
-        p.drawRoundedRect(box, 20, 20)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(typeface.display(22, QFont.Black))
-        p.drawText(QRectF(16, 10, box.width() - 24, 34), Qt.AlignVCenter | Qt.AlignLeft, self.value)
-        p.setPen(QColor(T["mu"]))
-        p.setFont(typeface.display(11, QFont.Bold))
-        p.drawText(QRectF(16, 44, box.width() - 24, 20), Qt.AlignVCenter | Qt.AlignLeft,
-                   p.fontMetrics().elidedText(self.caption, Qt.ElideRight, int(box.width() - 28)))
+        p.setRenderHint(QPainter.Antialiasing)
+        hot = self.underMouse() or self.hasFocus()
+        if hot:
+            p.setPen(Qt.NoPen)
+            p.setBrush(kit.ink("fg", .12))
+            p.drawEllipse(self.rect())
+        lens.draw(p, self.icon_name, QPointF(16, 16), 17, kit.ink("fg", 1.0 if hot else .7))
+
+
+class NameEdit(QLineEdit):
+    """Имя правится прямо на пропуске: Enter или щелчок мимо сохраняют, Esc оставляет как было."""
+    ended = Signal(bool)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            return self.ended.emit(False)
+        super().keyPressEvent(event)
 
 
 class IdCard(QWidget):
-    """Маленький пропуск: аватарка, имя и почта. Щелчок меняет фото."""
+    """Пропуск: аватарка, имя и почта. Щелчок по фото меняет его, по имени — переименовывает.
+    Свет на карточке тянется за курсором."""
     clicked = Signal()
+    dropped = Signal()          # убрать фото
+    named = Signal(str)
+    HIGH, SPOT = 136, QRectF(22, 22, 92, 92)
 
     def __init__(self):
         super().__init__()
         self.name, self.email, self.pix = "", "", None
-        self.old, self.mix, self.spin = None, 1.0, None   # прежнее фото, ход смены, кольцо ожидания
+        self.old, self.mix = None, 1.0            # прежнее фото и ход смены
+        self.lit, self.light, self.aim = 0.0, QPointF(68, 68), None
         self.fade = QVariantAnimation(self)
         self.fade.setDuration(620)
         self.fade.setEasingCurve(QEasingCurve.OutCubic)
@@ -58,13 +79,27 @@ class IdCard(QWidget):
         self.turn.setEndValue(360.0)
         self.turn.setLoopCount(-1)
         self.turn.valueChanged.connect(lambda _: self.update())
-        self.setFixedHeight(112)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Загрузить фото")
+        self.clock = QTimer(self)
+        self.clock.setInterval(16)
+        self.clock.timeout.connect(self.glide)
+        self.stamp = 0.0
+        self.setFixedHeight(self.HIGH)
+        self.setMouseTracking(True)
+        self.edit = NameEdit(self)
+        self.edit.setMaxLength(60)
+        self.edit.setAccessibleName("Имя")
+        self.edit.hide()
+        self.edit.returnPressed.connect(lambda: self.finish(True))
+        self.edit.editingFinished.connect(lambda: self.finish(True))
+        self.edit.ended.connect(self.finish)
+        self.photo = CardKey("camera", "Загрузить фото", self, self.clicked.emit)
+        self.bin = CardKey("trash", "Удалить фото", self, self.dropped.emit)
+        self.pen = CardKey("pencil", "Изменить имя", self, self.rename)
 
     def show_who(self, name, email, pix, before=None):
         """before — фото, что было на карточке до перестройки: новое проявится поверх него."""
         self.name, self.email, self.pix = name, email, pix
+        self.bin.setVisible(pix is not None)
         same = (before is None) == (pix is None) and (
             pix is None or before.cacheKey() == pix.cacheKey())
         if same:
@@ -72,6 +107,7 @@ class IdCard(QWidget):
         else:
             self.old, self.mix = before, 0.0
             self.fade.start()
+        self.place()
         self.update()
 
     def moved(self, value):
@@ -86,20 +122,95 @@ class IdCard(QWidget):
             self.turn.stop()
         self.update()
 
+    # --- имя ---
+    def name_box(self):
+        return QRectF(136, 38, self.width() - 136 - 92, 34)
+
+    def rename(self):
+        box = self.name_box().toRect()
+        self.edit.setStyleSheet(f"QLineEdit {{ background: transparent; color: {T['fg']}; border: none; "
+                                f"border-bottom: 2px solid {T['ac']}; border-radius: 0; padding: 0; "
+                                f"font-family: '{typeface.DISPLAY}'; font-size: 22px; font-weight: 800; }}")
+        self.edit.setText(self.name)
+        self.edit.setGeometry(box)
+        self.edit.show()
+        self.edit.setFocus()
+        self.edit.selectAll()
+        self.pen.hide()
+        self.update()
+
+    def finish(self, keep):
+        if self.edit.isHidden():
+            return
+        text = self.edit.text().strip()
+        self.edit.hide()
+        self.pen.show()
+        if keep and text and text != self.name:
+            self.name = text
+            self.named.emit(text)
+        self.place()
+        self.update()
+
+    # --- мышь и свет ---
+    def place(self):
+        self.photo.move(self.width() - 46, 14)
+        self.bin.move(self.width() - 80, 14)
+        wide = QFontMetricsF(typeface.display(22, QFont.Black)).horizontalAdvance(self.name or "Без имени")
+        box = self.name_box()
+        self.pen.move(int(min(box.right() - 30, box.left() + wide + 8)), int(box.top() + 1))
+
+    def resizeEvent(self, _):
+        self.place()
+
+    def mouseMoveEvent(self, event):
+        spot = event.position()
+        self.aim = spot
+        self.setCursor(Qt.PointingHandCursor if self.SPOT.contains(spot) else
+                       Qt.IBeamCursor if self.name_box().contains(spot) else Qt.ArrowCursor)
+        self.setToolTip("Загрузить фото" if self.SPOT.contains(spot) else "")
+        self.wake()
+
+    def leaveEvent(self, _):
+        self.aim = None
+        self.wake()
+
+    def wake(self):
+        if not reduced_motion() and not self.clock.isActive():
+            self.stamp = time.monotonic()
+            self.clock.start()
+
+    def glide(self):
+        now = time.monotonic()
+        passed, self.stamp = min(.05, now - self.stamp), now
+        goal = self.aim or self.SPOT.center()
+        over = 1.0 if self.aim is not None and self.SPOT.contains(self.aim) else 0.0
+        k = 1 - math.exp(-passed * 6)
+        self.light += (goal - self.light) * k
+        self.lit += (over - self.lit) * (1 - math.exp(-passed * 14))
+        self.update()
+        if (goal - self.light).manhattanLength() < .5 and abs(over - self.lit) < .01:
+            self.light, self.lit = QPointF(goal), over
+            self.clock.stop()
+
     def mouseReleaseEvent(self, event):
-        if self.rect().contains(event.position().toPoint()):
+        if self.SPOT.contains(event.position()):
             self.clicked.emit()
+        elif self.name_box().contains(event.position()):
+            self.rename()
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         card = QRectF(self.rect())
         p.setPen(Qt.NoPen)
         p.setBrush(face.card_fill(card))
-        p.drawRoundedRect(card, 24, 24)
-        p.setBrush(face.card_glow(card))
-        p.drawRoundedRect(card, 24, 24)
-        spot = QRectF(18, 18, 68, 68)
+        p.drawRoundedRect(card, 28, 28)
+        glow = QRadialGradient(self.light, 210)
+        for at, alpha in ((0, .34), (.5, .12), (1, 0)):
+            glow.setColorAt(at, kit.ink("ac", alpha))
+        p.setBrush(glow)
+        p.drawRoundedRect(card, 28, 28)
+        spot = self.SPOT
         if self.mix < 1.0:   # прежнее гаснет, новое вырастает из чуть меньшего и проявляется
             p.setOpacity(1.0 - self.mix)
             face.paint_face(p, spot, self.name, self.old)
@@ -113,7 +224,7 @@ class IdCard(QWidget):
             p.restore()
             p.setOpacity(1.0)
             halo = QColor(T["fg"])   # круг расходится от фото
-            halo.setAlpha(int(110 * (1.0 - self.mix)))   # круг расходится от фото
+            halo.setAlpha(int(110 * (1.0 - self.mix)))
             p.setPen(QPen(halo, 2))
             p.setBrush(Qt.NoBrush)
             spread = 6 * self.mix
@@ -121,20 +232,102 @@ class IdCard(QWidget):
             p.setPen(Qt.NoPen)
         else:
             face.paint_face(p, spot, self.name, self.pix)
+        if self.lit > .01:                       # под курсором фото темнеет и показывает камеру
+            shade = QColor(0, 0, 0, round(120 * self.lit))
+            if self.pix is None:                 # буква под камерой не просвечивает
+                shade = kit.ink("soft", self.lit)
+            p.setBrush(shade)
+            p.drawEllipse(spot)
+            p.setOpacity(self.lit)
+            lens.draw(p, "camera", spot.center(), 24, QColor("#FFFFFF"))
+            p.setOpacity(1.0)
         if self.turn.state() == QVariantAnimation.Running:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["fg"]), 2.4, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(spot.adjusted(-5, -5, 5, 5), -int(self.turn.currentValue() * 16), 100 * 16)
-            p.setPen(Qt.NoPen)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(typeface.display(19, QFont.Black))
-        width = self.width() - 124
-        p.drawText(QRectF(104, 26, width, 28), Qt.AlignVCenter | Qt.AlignLeft,
-                   p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, width))
-        p.setFont(typeface.display(12, QFont.Bold))
+        box = self.name_box()
+        if self.edit.isHidden():
+            p.setPen(QColor(T["fg"]))
+            p.setFont(typeface.display(22, QFont.Black))
+            p.drawText(box.adjusted(0, 0, -34, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                       p.fontMetrics().elidedText(self.name or "Без имени", Qt.ElideRight, int(box.width() - 34)))
+        p.setFont(typeface.display(13, QFont.Bold))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(104, 56, width, 20), Qt.AlignVCenter | Qt.AlignLeft,
-                   p.fontMetrics().elidedText(self.email, Qt.ElideRight, width))
+        p.drawText(QRectF(box.left(), box.bottom() + 2, self.width() - 160, 22), Qt.AlignVCenter | Qt.AlignLeft,
+                   p.fontMetrics().elidedText(self.email, Qt.ElideRight, self.width() - 160))
+
+
+class Path(QAbstractButton):
+    """Строка-кнопка: значок, что это и нынешнее значение, справа стрелка. Нажимается целиком."""
+
+    def __init__(self, icon, name, value, slot, top=True, bad=False):
+        super().__init__()
+        self.icon_key, self.value, self.top, self.bad = icon, value, top, bad
+        self.setText(name)
+        self.setAccessibleName(f"{name}. {value}")
+        self.setFixedHeight(62)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.lit, self.anim = 0.0, None
+        self.clicked.connect(lambda _=False: slot())
+
+    def light(self, on):
+        if self.anim:
+            try:
+                self.anim.stop()
+            except RuntimeError:
+                pass
+        self.anim = animate(self, self.lit, float(on), 180, self.shine)
+
+    def shine(self, value):
+        self.lit = value
+        self.update()
+
+    def enterEvent(self, _):
+        self.light(True)
+
+    def leaveEvent(self, _):
+        self.light(False)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.light(event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason))
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.light(False)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        if self.top:
+            line = kit.ink("fg", .09 * (1 - self.lit))
+            p.fillRect(0, 0, self.width(), 1, line)
+        if self.lit:                              # подсветка чуть шире строки
+            p.setPen(Qt.NoPen)
+            p.setBrush(kit.ink("bad" if self.bad else "fg", .07 * self.lit))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0, 3, 0, -3), 16, 16)
+        x = 8 * self.lit
+        tone = QColor(T["bad"]) if self.bad else None
+        p.setPen(Qt.NoPen)
+        fill = QColor(tone) if tone else voiceparts.fill()
+        if tone:
+            fill.setAlphaF(.14)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(x, 14, 34, 34), 11, 11)
+        kit.draw_icon(p, self.icon_key, x + 8.5, 22.5, 17, "bad" if self.bad else "fg")
+        p.setPen(tone or QColor(T["fg"]))
+        p.setFont(font(14))
+        room = self.width() - 46 - 40
+        two = bool(self.value)
+        p.drawText(QRectF(x + 46, 11 if two else 0, room, 21 if two else self.height()), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+        if two:
+            p.setPen(QColor(T["mu"]))
+            p.setFont(font(12, False))
+            p.drawText(QRectF(x + 46, 32, room, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(self.value, Qt.ElideMiddle, int(room)))
+        lens.draw(p, "right", QPointF(self.width() - 16 + 2 * self.lit, self.height() / 2), 15,
+                  tone or kit.ink("fg", .35 + .5 * self.lit))
 
 
 class AccountPage(QWidget):
@@ -209,82 +402,54 @@ class AccountPage(QWidget):
         self.fields[key] = item
         return item
 
-    def _section(self, box, title, gap=10):
-        box.addSpacing(gap)
-        caption = label(title, "muted")
-        caption.setStyleSheet(f"font-size: 11px; font-weight: 800; letter-spacing: 1px; color: {T['mu']};"
-                              " background: transparent;")
-        box.addWidget(caption)
-
-    def _line(self, box, title, value, button_text, slot):
-        """Строка «что · значение · кнопка» для почты и пароля."""
-        holder = QWidget()
-        row = QHBoxLayout(holder)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
-        column = QVBoxLayout()
-        column.setSpacing(0)
-        column.addWidget(label(title, "plain"))
-        column.addWidget(label(value, "muted"))
-        row.addLayout(column)
-        row.addStretch()
-        row.addWidget(self._glass(button_text, slot))
-        box.addWidget(holder)
-
     def _main(self, box, who):
-        from ..prefs.kit import SwitchRow
+        box.setSpacing(12)
         self.card = IdCard()
         now = face.picture()
         self.card.show_who(who.get("name") or "", who.get("email") or "", now, self.shown)
         self.shown = now
         self.card.clicked.connect(self.pick)
+        self.card.dropped.connect(lambda: self.picture(None))
+        self.card.named.connect(self.save_name)
         box.addWidget(self.card)
-        drop = self._glass("Удалить фото", lambda: self.picture(None))
-        self._row(box, self._glass("Загрузить фото", self.pick), drop, None)
-        drop.setVisible(face.picture() is not None)  # только после вставки: без родителя это было бы окно
-        self._section(box, "ПРОФИЛЬ")
-        name = face.field("Имя", False, 60)
-        name.setText(who.get("name") or "")
-        name.returnPressed.connect(self.save_name)
-        self.fields["name"] = name
-        self._row(box, name, self._glass("Сохранить", self.save_name))
-        self._section(box, "ВХОД И ЗАЩИТА")
-        self._line(box, "Почта", who.get("email") or "", "Сменить", lambda: self.go("email"))
-        self._line(box, "Пароль", "Код придёт на почту", "Сменить", self.start_password)
-        self._section(box, "LOVI AI")
+        safe = kit.Card("shield", "", header=False)
+        safe.add(Path("mail", "Почта", who.get("email") or "", lambda: self.go("email"), top=False))
+        safe.add(Path("key", "Пароль", "Код для смены придёт на почту", self.start_password))
         size = self.models_size() if callable(self.models_size) else ""
-        self._line(box, "Модели на диске", size or "пока нет", "Открыть", self.open_models.emit)
-        box.addSpacing(6)
-        self._row(box, face.link("Выйти из аккаунта", self.sign_out),
-                  face.link("Удалить аккаунт", lambda: self.go("delete")), None)
+        safe.add(Path("chip", "Модели LOVI AI", size or "Пока нет", self.open_models.emit))
+        box.addWidget(safe)
+        leave = kit.Card("exit", "", header=False)
+        leave.add(Path("exit", "Выйти из аккаунта", "", self.sign_out, top=False))
+        leave.add(Path("bin", "Удалить аккаунт", "", lambda: self.go("delete"), bad=True))
+        box.addWidget(leave)
 
-    def _title(self, box, title, text):
-        box.addWidget(label(title, "title"))
-        hint = label(text, "muted")
-        hint.setWordWrap(True)
-        box.addWidget(hint)
+    def _step(self, box, icon, title, text, tone=None):
+        """Шаг (почта, пароль, удаление): та же плашка, что в остальных настройках."""
+        card = kit.Card(icon, title, text, tone)
+        card.body.setContentsMargins(18, 14, 18, 18)
+        card.body.setSpacing(12)
+        box.addWidget(card)
+        return card.body
 
     def _finish_row(self, box, text, slot):
-        self._row(box, face.ink(text, slot), face.link("Отмена", lambda: self.go("")), None)
+        self._row(box, face.ink(text, slot), self._glass("Отмена", lambda: self.go("")), None)
 
     def _email(self, box, who):
-        self._title(box, "Новая почта", "Пришлём код для подтверждения.")
+        box = self._step(box, "mail", "Новая почта", "Пришлём код для подтверждения.")
         self._field(box, "email", "новая@почта.kz").returnPressed.connect(self.send_email)
         self._finish_row(box, "Получить код", self.send_email)
 
     def _email_code(self, box, who):
-        self._title(box, "Коды из писем",
-                    f"Сначала код с новой почты {self.new_email}. Если письмо пришло и на "
-                    "старую, введи и его.")
-        for caption in ("С НОВОЙ ПОЧТЫ", "СО СТАРОЙ, ЕСЛИ ПРИШЁЛ"):
-            box.addWidget(label(caption, "day"))
+        box = self._step(box, "mail", "Коды из писем", f"Код с новой почты {self.new_email}. Пришло и на старую — введи оба.")
+        for caption in ("С новой почты", "Со старой, если пришёл"):
+            box.addWidget(label(caption, "muted"))
             codes = CodeBoxes()
             box.addWidget(codes, 0, Qt.AlignLeft)
             self.codes.append(codes)
         self._finish_row(box, "Подтвердить", self.confirm_email)
 
     def _pass(self, box, who):
-        self._title(box, "Новый пароль", f"Код отправили на {who.get('email')}.")
+        box = self._step(box, "key", "Новый пароль", f"Код отправили на {who.get('email')}.")
         codes = CodeBoxes()
         box.addWidget(codes, 0, Qt.AlignLeft)
         self.codes.append(codes)
@@ -292,16 +457,38 @@ class AccountPage(QWidget):
         self._finish_row(box, "Сменить пароль", self.confirm_password)
 
     def _delete(self, box, who):
-        self._title(box, "Удалить аккаунт",
-                    "Имя, почта и аватарка сотрутся с сервера насовсем. Файлы на компьютере "
-                    "останутся. Для подтверждения введи пароль.")
-        self._field(box, "pass", "пароль", True).returnPressed.connect(self.delete)
+        box = self._step(box, "bin", "Удалить аккаунт", "Имя, почта и аватарка сотрутся с сервера насовсем. "
+                         "Файлы на компьютере останутся.", T["bad"])
+        self._field(box, "pass", "Пароль для подтверждения", True).returnPressed.connect(self.delete)
         self._finish_row(box, "Удалить навсегда", self.delete)
 
     # --- действия ----------------------------------------------------------
     def go(self, flow, message=""):
+        moved = flow != self.flow
         self.flow, self.message = flow, message
         self.build()
+        if moved and self.isVisible() and not reduced_motion():
+            self.arrive()
+
+    def arrive(self):
+        """Новый шаг проступает снизу, а не выскакивает."""
+        body = self.body
+        veil = QGraphicsOpacityEffect(body)
+        veil.setOpacity(0.0)
+        body.setGraphicsEffect(veil)
+        home = body.pos()
+
+        def step(value):
+            if self.body is body:
+                veil.setOpacity(value)
+                body.move(home.x(), home.y() + round(16 * (1 - value)))
+
+        def done():
+            if self.body is body:
+                body.setGraphicsEffect(None)
+                body.move(home)
+
+        self.coming = animate(self, 0.0, 1.0, 300, step, done=done)
 
     def say(self, text):
         self.message = text
@@ -345,10 +532,7 @@ class AccountPage(QWidget):
         self.run(lambda: session.set_avatar(data),
                  lambda _: self.go("", "Фото обновлено." if data else "Фото удалено."))
 
-    def save_name(self):
-        name = self.fields["name"].text().strip()
-        if not name:
-            return self.say("Имя не может быть пустым.")
+    def save_name(self, name):
         self.run(lambda: session.set_name(name), lambda _: self.go("", "Имя сохранено."))
 
     new_email = ""

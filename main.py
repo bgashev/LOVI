@@ -49,6 +49,10 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.prober import serve
         sys.exit(serve())
+    if len(sys.argv) > 1 and sys.argv[1] == "--analysis-stay":
+        attach_streams()
+        from lovi.analysis.apart import stay
+        sys.exit(stay())
     if len(sys.argv) > 2 and sys.argv[1] == "--analysis":
         attach_streams()
         from lovi.analysis.apart import serve

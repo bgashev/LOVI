@@ -303,6 +303,11 @@ class Ribbon(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
+        for group in self.groups:       # места групп — сразу, а не через пару кругов событий
+            group.layout().invalidate()
+            group.updateGeometry()
+        self.row.invalidate()
+        self.row.activate()
 
     def fit(self):
         """Сжать группы справа налево, пока лента не поместится: сначала без подписей, потом в меню."""

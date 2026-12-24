@@ -576,12 +576,11 @@ class After(QObject):
             if tasks is not None and not tasks.isHidden():
                 edge = min(edge, tasks.x())
             return QPoint(edge - 8, y), "right"
-        near = [window.drops,
-                getattr(getattr(window, "taskdock", None), "button", None)]  # кружок «Задач»
-        edge = min(w.x() for w in near if w is not None and not w.isHidden())
         head = getattr(window, "head", None)
         if head is not None:  # ряд шапки сам знает свой край, даже пока всё в пути
-            edge = min(edge, head.left())
+            return QPoint(min(window.drops.x(), head.left()) - 8, 27), "right"
+        near = [window.drops, getattr(getattr(window, "taskdock", None), "button", None)]   # кружок «Задач»
+        edge = min(w.x() for w in near if w is not None and not w.isHidden())
         return QPoint(edge - 8, 27), "right"
 
     def place(self):

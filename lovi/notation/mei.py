@@ -1,14 +1,14 @@
 """Строка нот → MEI для Verovio. Имена: n<событие>_<кусок>_<звук> — головка, r<такт>_<стан><голос>_<место> — пауза."""
 from xml.sax.saxutils import quoteattr
 
-from .model import JUMPS, STRINGS, Q, WHOLE, key_alter
+from .model import DRUMS, JUMPS, MARKS, PARTS, STRINGS, RIGHT, TAB, TUNING, VOICES, WHOLE, key_alter, moved
 from .derive import bars as notate
 
 ACCID = {-2: "ff", -1: "f", 0: "n", 1: "s", 2: "x"}
 ARTIC = {"stacc": "stacc", "ten": "ten", "acc": "acc", "marc": "marc"}
 CONTROL = {"ferm": '<fermata {at}/>', "trill": '<trill {at}/>', "mord": '<mordent form="lower" {at}/>',
-           "prall": '<mordent form="upper" {at}/>', "turn": '<turn {at}/>', "arp": '<arpeg {at}/>'}
-SHAPES = {"G": ("G", 2), "F": ("F", 4), "C3": ("C", 3), "C4": ("C", 4)}
+           "prall": '<mordent form="upper" {at}/>', "turn": '<turn {at}/>', "arp": '<arpeg {at}/>', "breath": '<breath {at} place="above"/>'}
+SHAPES = {"G": ("G", 2), "F": ("F", 4), "C3": ("C", 3), "C4": ("C", 4), "P": ("perc", 3)}
 
 
 def head(event, part, k):
@@ -29,6 +29,40 @@ def _attributes(item):
     return f' dur="{WHOLE // item.base}"' + (f' dots="{item.dots}"' if item.dots else "")
 
 
+def fretted(score, staff):
+    """{id события: [(струна, лад)]}: рука держится рядом с прошлым местом, открытые струны можно всегда."""
+    tuning, hand, out = TUNING[score.kind(staff)], 0, {}
+    for event in score.line(staff, 0):
+        wanted, best = sorted((p.midi for p in event.pitches), reverse=True)[:len(tuning)], None
+        for low in range(0, 16):
+            free, made = list(range(len(tuning))), []
+            for midi in wanted:
+                fits = [s for s in free if midi == tuning[s] or max(1, low) <= midi - tuning[s] <= max(1, low) + 3]
+                if not fits:
+                    break
+                string = min(fits, key=lambda s: (midi - tuning[s] or 99, s)) if len(wanted) == 1 else fits[0]
+                free = [s for s in free if s > string]
+                made.append((string, midi - tuning[string]))
+            else:
+                pressed = [fret for _, fret in made if fret]
+                spot = min(pressed, default=hand)
+                cost = abs(spot - hand) * .5 + max(pressed, default=0) * .5
+                if best is None or cost < best[0]:
+                    best = cost, spot, made
+        if best is None:                                      # так не зажать: каждую ноту — где получится
+            free, made = list(range(len(tuning))), []
+            for midi in wanted:
+                string = next((s for s in free if 0 <= midi - tuning[s] <= 22), None)
+                if string is not None:
+                    free.remove(string)
+                    made.append((string, midi - tuning[string]))
+            best = 0, hand, made
+        hand = best[1]
+        if best[2]:
+            out[event.id] = best[2]
+    return out
+
+
 class Writer:
     def __init__(self, score, first, last):
         self.score, self.first, self.last = score, first, last
@@ -38,6 +72,10 @@ class Writer:
         self.enter = []          # лиги, пришедшие из прошлой строки
         self.clefs = {}          # (такт, стан) → новый ключ
         self.controls = []       # знаки у нот: пишутся в свой такт
+        self.frets = {}
+        for staff in score.staves:
+            if TAB + staff in score.rows:
+                self.frets.update(fretted(score, staff))
 
     def write(self):
         score = self.score
@@ -77,7 +115,7 @@ class Writer:
 
     def no(self, staff):
         """Каким по счёту сверху идёт стан."""
-        return self.score.staves.index(staff) + 1 if staff in self.score.staves else 1
+        return self.score.rows.index(staff) + 1 if staff in self.score.rows else 1
 
     def top(self, staff):
         """Темп, раздел и надписи рояля пишутся над верхним станом всей строки."""
@@ -88,16 +126,35 @@ class Writer:
 
         def lines(staff, name=""):
             shape, line = SHAPES[score.clef(self.first, staff)]
-            return (f'<staffDef n="{self.no(staff)}" lines="5" clef.shape="{shape}" clef.line="{line}">'
+            where = "" if shape == "perc" else f' clef.line="{line}"'
+            return (f'<staffDef n="{self.no(staff)}" lines="5" clef.shape="{shape}"{where}>'
                     + (f"<label>{name}</label>" if name else "") + "</staffDef>")
+
+        def label(key):
+            line = PARTS[key][2]
+            return line.removesuffix(" I") if key == "violin1" and only else line
+
+        def tab(staff):
+            strings = TUNING[score.kind(staff)]
+            tune = "".join(f'<course n="{n + 1}" pname="{"ccddeffggaab"[m % 12]}" oct="{m // 12 - 1}"/>' for n, m in enumerate(strings))
+            return (f'<staffDef n="{self.no(TAB + staff)}" lines="{len(strings)}" notationtype="tab.guitar">'
+                    f'<tuning>{tune}</tuning></staffDef>')
+
+        def own(staff):
+            key = score.kind(staff)
+            return lines(staff, label(key)) + (tab(staff) if TAB + staff in score.rows else "")
         grand = '<staffGrp bar.thru="true"><grpSym symbol="brace"/>%s</staffGrp>' % (lines(0) + lines(1))
         if not score.parts:
             return grand
         only = not any(key == "violin2" for key, _ in score.parts)
-        bowed = "".join(lines(2 + k, STRINGS[key][2].removesuffix(" I") if only else STRINGS[key][2])
-                        for k, (key, _) in enumerate(score.parts))
-        return ('<staffGrp><staffGrp bar.thru="true"><grpSym symbol="bracket"/>' + bowed + "</staffGrp>"
-                + grand.replace('"brace"/>', '"brace"/><label>Ф-но</label>') + "</staffGrp>")
+        bowed = [2 + k for k, (key, _) in enumerate(score.parts) if key in STRINGS]
+        others = [2 + k for k, (key, _) in enumerate(score.parts) if key not in STRINGS]
+        out = "".join(f'<staffGrp bar.thru="true">{own(s)}</staffGrp>' if TAB + s in score.rows else own(s) for s in others)
+        if bowed:
+            out += ('<staffGrp bar.thru="true"><grpSym symbol="bracket"/>' + "".join(map(own, bowed)) + "</staffGrp>")
+        if RIGHT in score.staves:
+            out += grand.replace('"brace"/>', '"brace"/><label>Ф-но</label>')
+        return f"<staffGrp>{out}</staffGrp>"
 
     def measure(self, one):
         score, bar = self.score, one.index
@@ -105,19 +162,25 @@ class Writer:
         signs = {kind for b, kind in score.repeats if b == bar}
         right = ' right="rptend"' if "end" in signs else ' right="end"' if bar == score.bars - 1 or "fine" in signs else ""
         left = ' left="rptstart"' if "start" in signs else ""
+        if not right and "dbl" in signs:
+            right = ' right="dbl"'
+        self.lyrics = {m.t: m for m in score.marks if m.kind == "lyric"}
         self.controls = []
-        out = [f'<measure n="{bar + 1}" xml:id="b{bar}"{left}{right}>']
+        short = ' metcon="false"' if score.early(bar) else ""
+        out = [f'<measure n="{bar + 1}"{short} xml:id="b{bar}"{left}{right}>']
         for staff in score.staves:
             signs = self.accidentals(one, staff, fifths)
-            second = bool(one.voices[staff, 1])
+            second = any(one.voices[staff, v] for v in range(1, VOICES))
             layers = []
-            for voice in (0, 1):
+            for voice in range(VOICES):
                 items = one.voices[staff, voice]
                 if items:
                     new = self.clefs.get((bar, staff)) if voice == 0 else None
                     sign = f'<clef shape="{SHAPES[new][0]}" line="{SHAPES[new][1]}"/>' if new else ""
                     layers.append(f'<layer n="{voice + 1}">' + sign + self.layer(items, bar, staff, voice, signs, second) + "</layer>")
             out.append(f'<staff n="{self.no(staff)}">' + "".join(layers) + "</staff>")
+            if TAB + staff in score.rows:
+                out.append(f'<staff n="{self.no(TAB + staff)}"><layer n="1">' + self.tabs(one.voices[staff, 0], staff, bar) + "</layer></staff>")
         out.append(self.marks(bar))
         out += self.controls
         out.append("</measure>")
@@ -126,10 +189,13 @@ class Writer:
     def accidentals(self, one, staff, fifths):
         """Знаки такта: {(имя события, кусок, звук): показывать ли}. Голоса делят одни и те же знаки."""
         state, out = {}, {}
-        items = sorted((i for v in (0, 1) for i in one.voices[staff, v] if i.event), key=lambda i: i.t)
+        items = sorted((i for v in range(VOICES) for i in one.voices[staff, v] if i.event), key=lambda i: i.t)
         for item in items:
             carried = item.part > 0 or item.event.t < self.starts[one.index]
             for k, p in enumerate(item.event.pitches):
+                if self.score.kind(staff) == "drums":
+                    out[item.event.id, item.part, k] = False
+                    continue
                 known = state.get(p.place, key_alter(p.step, fifths))
                 out[item.event.id, item.part, k] = p.alter != known and not carried
                 if not carried:
@@ -138,7 +204,7 @@ class Writer:
 
     def layer(self, items, bar, staff, voice, signs, second):
         out, group, tuplet = [], 0, None
-        stem = f' stem.dir="{"down" if voice else "up"}"' if second else ""
+        stem = f' stem.dir="{"down" if voice % 2 else "up"}"' if second else ""
         for n, item in enumerate(items):
             if tuplet is not None and item.tuplet is not tuplet:
                 if group:
@@ -180,14 +246,24 @@ class Writer:
                 if p.finger:
                     place = "below" if staff == 1 or voice else "above"
                     self.controls.append(f'<fing startid="#{names[k]}" staff="{self.no(staff)}" place="{place}">{p.finger}</fing>')
+        verse = self.lyrics.get(event.t) if opening and staff == self.score.sung and voice == 0 else None
+        if verse:
+            text = quoteattr(verse.text.removesuffix("-"))[1:-1]
+            inside += f'<verse xml:id="{verse.name}" n="1"><syl{self.link(verse)}>{text}</syl></verse>'
         lift = score_shift(self.score, staff, event.t)
         begun = item.part > 0 and names and len(self.names[event.id]) > 1
         tie = ("m" if item.tied else "t") if begun else "i" if item.tied else ""
+        shake = ' stem.mod="3slash"' if "trem" in event.arts else ""
         notes = []
         for k, p in enumerate(event.pitches):
             shown = signs[event.id, item.part, k]
+            if self.score.kind(staff) == "drums":
+                p = moved(p, alter=0)
+                look = ' head.shape="x"' if DRUMS.get(p.place, (0, False))[1] else ""
+            else:
+                look = ""
             accid = f' accid="{ACCID[p.alter]}"' if shown else f' accid.ges="{ACCID[p.alter]}"' if p.alter else ""
-            own = "" if len(event.pitches) > 1 else _attributes(item) + stem
+            own = ("" if len(event.pitches) > 1 else _attributes(item) + stem + shake) + look
             notes.append(f'<note xml:id="{names[k]}" pname="{p.step.lower()}" oct="{p.octave - lift}"{own}{accid}'
                          + (f' tie="{tie}"' if tie else "") + (f">{inside}</note>" if inside and len(event.pitches) == 1 else "/>"))
         small = ""
@@ -198,7 +274,29 @@ class Writer:
                             f'oct="{p.octave - lift}"{shown(p)}/>' for k, p in enumerate(event.grace))
         if len(notes) == 1:
             return small + notes[0]
-        return small + f'<chord xml:id="c{event.id}_{item.part}"{_attributes(item)}{stem}>' + inside + "".join(notes) + "</chord>"
+        return small + f'<chord xml:id="c{event.id}_{item.part}"{_attributes(item)}{stem}{shake}>' + inside + "".join(notes) + "</chord>"
+
+    def tabs(self, items, staff, bar):
+        """Те же ноты цифрами на струнах."""
+        out = []
+        for n, item in enumerate(items):
+            size = _attributes(item)
+            if item.whole:
+                out.append(f'<mSpace xml:id="s{bar}_{staff}"/>')
+                continue
+            frets = self.frets.get(item.event.id) if item.event and item.part == 0 else None
+            if not frets:
+                out.append(f'<space xml:id="s{bar}_{staff}_{n}"{size}/>')
+                continue
+            inside = "".join(f'<note xml:id="f{item.event.id}_{string}" tab.course="{string + 1}" tab.fret="{fret}"/>' for string, fret in frets)
+            out.append(f'<tabGrp xml:id="f{item.event.id}"{size}>{inside}</tabGrp>')
+        return "".join(out)
+
+    def link(self, verse):
+        """Место слога в слове: по нему между слогами встаёт чёрточка."""
+        before = [m.text for t, m in self.lyrics.items() if t < verse.t][-1:]
+        joined, goes = bool(before and before[0].endswith("-")), verse.text.endswith("-")
+        return (' wordpos="%s" con="d"' % ("m" if joined else "i")) if goes else ' wordpos="t"' if joined else ""
 
     def marks(self, bar):
         a, b = self.starts[bar], self.starts[bar + 1]
@@ -209,8 +307,8 @@ class Writer:
             out.append(f'<tempo xml:id="m-bpm-0-0" tstamp="1" staff="1" place="above">♩ = {self.score.bpm}</tempo>')
         for kind in [k for b, k in self.score.repeats if b == bar and k in JUMPS]:
             at = f'xml:id="m-jump-{bar}-0" staff="1" place="above"'
-            if kind == "segno":
-                out.append(f'<repeatMark {at} tstamp="1" func="segno"/>')
+            if kind in MARKS:
+                out.append(f'<repeatMark {at} tstamp="1" func="{kind}"/>')
             else:
                 out.append(f'<dir {at} tstamp="{beat(b - unit)}">{JUMPS[kind]}</dir>')
         edge, start = self.starts[self.last], self.starts[self.first]
@@ -274,6 +372,12 @@ class Writer:
                 self.enter.append((here[b][-1][-1], "slur", two.staff))
             elif one and two and one.t < self.starts[self.first] and two.t >= self.starts[self.last]:
                 self.open.append((None, "slur", one.staff))
+        for id, parts in here.items():
+            event = self.score.get(id)
+            if "gliss" in event.arts:
+                after = next((e for e in self.score.line(event.staff, event.voice) if e.t >= event.end), None)
+                if after and after.id in here:
+                    out.append(f'<gliss startid="#{parts[-1][-1]}" endid="#{here[after.id][0][-1]}" lform="wavy"/>')
         edge, start = self.starts[self.last], self.starts[self.first]
         for id, parts in here.items():
             event = self.score.get(id)

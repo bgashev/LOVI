@@ -1,55 +1,101 @@
+"""Окно меняет размер бесшовно: ничего не летит вдогонку, а анимации не ждут фоновой работы."""
+import os
+import tempfile
+import time
 import unittest
+from unittest import mock
 
-import numpy as np
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from lovi.neural import seamless
+from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QWidget
+
+from lovi import shadow, ui
+from lovi.llm import edges
+
+app = QApplication.instance() or QApplication([])
 
 
-def scene(h=400, w=500):
-    y, x = np.mgrid[0:h, 0:w]
-    base = np.stack([90 + x * .12, 120 + y * .08, 150 - x * .05], -1)
-    rng = np.random.default_rng(3)
-    return np.clip(base + rng.normal(0, 4, base.shape), 0, 255).astype(np.uint8)
-
-
-def hole(h=400, w=500):
-    m = np.zeros((h, w), np.uint8)
-    m[140:260, 180:320] = 255
-    return m
+def spin(ready, seconds=5):
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(.004)
+    return ready()
 
 
 class Seamless(unittest.TestCase):
-    def test_colour_shift_is_removed_at_the_edge(self):
-        orig = scene()
-        m = hole()
-        # нейросеть перерисовывает всё окно, и цвет у неё чуть «уехал» (как у LaMa)
-        patch = np.clip(orig.astype(np.int16) + np.array([34, -22, 18]), 0, 255).astype(np.uint8)
-        naive = orig.copy()
-        naive[m > 0] = patch[m > 0]
-        fixed = seamless.blend(orig, patch, m)
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.dict(os.environ, {"LOVI_DATA": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.window = ui.Window()
+        self.addCleanup(self.window.close)
+        self.window.resize(1100, 760)
+        self.window.show()
+        self.window.skip_intro()
+        app.processEvents()
 
-        def seam(img):
-            inside = img[142:146, 190:310].astype(float)           # полоса у верхнего края дыры
-            outside = img[134:138, 190:310].astype(float)
-            return abs(inside.mean(axis=(0, 1)) - outside.mean(axis=(0, 1))).max()
+    def places(self):
+        found = {}
+        for item in self.window.findChildren(QWidget):
+            if item.isVisible() and not item.parentWidget().objectName() == "dropdown":
+                spot = item.mapTo(self.window, item.rect().topLeft())
+                found[item] = (spot.x(), spot.y(), item.width(), item.height())
+        return found
 
-        self.assertGreater(seam(naive), 15)
-        self.assertLess(seam(fixed), 6)
+    def test_nothing_flies_after_resize(self):
+        window = self.window
+        window.set_section(ui.TOOLS)
+        window.tools.enter("photo")
+        window.taskdock.unfinished = lambda: [1]                    # капсула «Задачи» в шапке
+        window.taskdock.refresh(time.monotonic())
+        spin(lambda: False, .8)
+        self.assertTrue(window.taskdock.button.isVisible())
+        for size in ((1700, 1000), (1100, 760)):
+            window.resize(*size)
+            app.processEvents()
+            line = window.tools.drop_line
+            self.assertIsNone(line.anim)                            # точка раздела уже под своим словом
+            self.assertLess(abs((line.left + line.right) / 2 - line.goal), .01)
+            before = self.places()
+            spin(lambda: False, .5)
+            after = self.places()
+            flown = {type(w).__name__: (before[w], after[w]) for w in before if w in after and before[w] != after[w]}
+            self.assertEqual(flown, {})
 
-    def test_outside_is_untouched_far_away(self):
-        orig = scene()
-        fixed = seamless.blend(orig, orig[::-1].copy(), hole())
-        self.assertTrue((fixed[:60] == orig[:60]).all())
-        self.assertTrue((fixed[:, :60] == orig[:, :60]).all())
+    def test_zoom_ends_with_the_window_back(self):
+        window = self.window
+        window.halo = shadow.Halo(window)
+        window.toggle_max()
+        self.assertTrue(spin(lambda: window.zoom is None))
+        self.assertEqual(window.windowOpacity(), 1.0)
+        self.assertTrue(window.isMaximized())
+        window.toggle_max()
+        self.assertTrue(window.zoom)
+        window.halo.follow()
+        self.assertFalse(window.halo.isVisible())                   # пока окно летит, тени нет
+        self.assertTrue(spin(lambda: window.zoom is None))
+        self.assertEqual(window.windowOpacity(), 1.0)
+        spin(lambda: False, .5)
 
-    def test_smooth_patch_gets_grain(self):
-        orig = scene()
-        flat = np.full_like(orig, 128)
-        fixed = seamless.blend(orig, flat, hole())
-        centre = fixed[170:230, 210:290].astype(float)
-        self.assertGreater(centre.std(), 2.0)
 
-    def test_empty_hole_changes_nothing(self):
-        orig = scene()
-        fixed = seamless.blend(orig, orig, np.zeros(orig.shape[:2], np.uint8))
-        self.assertTrue((fixed == orig).all())
+class Blur(unittest.TestCase):
+    def test_colour_survives_and_edge_melts(self):
+        flat = QPixmap(200, edges.DEEP)
+        flat.fill(QColor("#ece5da"))
+        for layer in edges.Edges.blurred(flat):
+            self.assertEqual(layer.size(), flat.size())
+            seen = layer.toImage().convertToFormat(QImage.Format_ARGB32).pixelColor(100, 40)
+            for got, want in zip(seen.getRgb(), QColor("#ece5da").getRgb()):
+                self.assertLessEqual(abs(got - want), 2)
+        self.assertEqual(sum(edges.CURVE[0][1]), 0)                 # у самого края ничего не остаётся
+        self.assertEqual(edges.CURVE[-1][1], [1, 0, 0, 0])          # внутри — чёткий текст
+        for _, part in edges.CURVE:
+            self.assertLessEqual(sum(part), 1.0001)
+
+
+if __name__ == "__main__":
+    unittest.main()

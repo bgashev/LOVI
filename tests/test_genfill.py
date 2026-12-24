@@ -129,7 +129,7 @@ class GenFillFlow(unittest.TestCase):
         from lovi.neural import inpaint
         old = inpaint.prepare, inpaint.erase
 
-        def fake(picture, selection, progress=lambda *_: None, cancelled=lambda: False, run=None):
+        def fake(picture, selection, progress=lambda *_: None, cancelled=lambda: False, run=None, strong=False, variant=0):
             progress(.5, "Дорисовываю фон")
             out = picture.copy()
             ImageDraw.Draw(out).rectangle((0, 0, out.width, out.height), fill=(70, 110, 130))
@@ -141,8 +141,19 @@ class GenFillFlow(unittest.TestCase):
             fill.toggle()
             self.draw("rect", [(.3, .3), (.7, .7)])          # 16% кадра: столько нейросеть не потянет
             self.assertTrue(fill.island.heavy)
-            fill.start()
+            fill.start()                                     # быстрая не берёт: предлагаем сильную
             self.assertEqual(fill.island.state, "choose")
+            from lovi.llm.sure import Ask
+            asks = self.page.window().findChildren(Ask)
+            self.assertEqual(len(asks), 1)
+            asks[0].hide()
+            asks[0].deleteLater()
+            fill.layer.clear()
+            self.draw("rect", [(.3, .3), (.6, .65)])         # 10%: быстрой много, сильной в самый раз
+            self.assertTrue(fill.island.heavy)
+            fill.apply_strong(True)
+            self.assertFalse(fill.island.heavy)
+            fill.apply_strong(False)
             fill.layer.clear()
             self.draw("rect", [(.4, .4), (.55, .6)])
             self.assertFalse(fill.island.heavy)

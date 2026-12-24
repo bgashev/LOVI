@@ -1,7 +1,7 @@
 """Как записать такт: паузы, точки, лиги, рёбра — по правилам, а не как получилось."""
 from dataclasses import dataclass, field
 
-from .model import Q, WHOLE
+from .model import Q, VOICES, WHOLE
 
 VALUES = [(WHOLE >> k, dots) for k in range(7) for dots in (1, 0)]     # (основа, точек) от длинных к коротким
 
@@ -124,6 +124,7 @@ def bar(score, index, staff, voice, line=None):
     size = score.size(index)
     end = start + size
     n, d = score.meter(index)
+    early = score.early(index)                                # затакт: доли считаются от конца
     events = [e for e in (score.line(staff, voice) if line is None else line) if e.t < end and e.end > start]
     tuplets = sorted((x for x in score.tuplets if x.staff == staff and x.voice == voice and start <= x.t < end),
                      key=lambda x: x.t)
@@ -134,7 +135,7 @@ def bar(score, index, staff, voice, line=None):
     def rest(until):
         nonlocal at
         if until > at:
-            out.extend(Item(t, base, dots) for t, base, dots in split(at - start, until - start, n, d, True))
+            out.extend(Item(t, base, dots) for t, base, dots in _split(at - start, until - start, n, d, early, True))
         at = max(at, until)
 
     queue = sorted([*((x.t, 0, x) for x in tuplets), *((max(e.t, start), 1, e) for e in events)], key=lambda q: q[:2])
@@ -147,22 +148,26 @@ def bar(score, index, staff, voice, line=None):
         if any(x.t <= thing.t < x.end for x in tuplets):
             until = min(thing.end, end)                       # хвост ноты, вышедшей из многоли
             if until > at:
-                _sound(out, thing, at, until, start, end, n, d)
+                _sound(out, thing, at, until, start, end, n, d, early)
                 at = until
             continue
         rest(t)
         until = min(thing.end, end, *(x.t for x in tuplets if x.t >= t))
         if until > at:
-            _sound(out, thing, at, until, start, end, n, d)
+            _sound(out, thing, at, until, start, end, n, d, early)
             at = until
     rest(end)
     _parts(out, score, index)
-    beams(out, n, d)
+    beams(out, n, d, early)
     return out
 
 
-def _sound(out, event, a, b, start, end, n, d):
-    parts = split(a - start, b - start, n, d)
+def _split(a, b, n, d, early, rest=False):
+    return [(t - early, base, dots) for t, base, dots in split(a + early, b + early, n, d, rest)] if early else split(a, b, n, d, rest)
+
+
+def _sound(out, event, a, b, start, end, n, d, early=0):
+    parts = _split(a - start, b - start, n, d, early)
     for k, (t, base, dots) in enumerate(parts):
         out.append(Item(t, base, dots, event, 0, k < len(parts) - 1 or event.end > b))
 
@@ -179,7 +184,7 @@ def _parts(items, score, index):
             count[key] += 1
 
 
-def beams(items, n, d):
+def beams(items, n, d, early=0):
     """Рёбра: по долям, восьмые в чётных размерах — по полтакта, многоли — отдельно."""
     unit = 3 * WHOLE // d if compound(n, d) else max(Q, WHOLE // d)
     size = n * WHOLE // d
@@ -197,7 +202,7 @@ def beams(items, n, d):
         out, run = [], []
         for item in [*items, None]:
             fits = item is not None and item.event is not None and item.base < Q and item.beam == 0
-            if fits and run and (item.t // width != run[-1].t // width or item.tuplet is not run[-1].tuplet
+            if fits and run and ((item.t + early) // width != (run[-1].t + early) // width or item.tuplet is not run[-1].tuplet
                                  or run[-1].t + _real(run[-1]) != item.t):
                 out.append(run)
                 run = []
@@ -230,7 +235,7 @@ class Bar:
 
 def bars(score, first, last):
     """[Bar] для тактов first…last-1."""
-    lines = {(s, v): score.line(s, v) for s in score.staves for v in (0, 1)}
+    lines = {(s, v): score.line(s, v) for s in score.staves for v in range(VOICES)}
     out = []
     for index in range(first, last):
         out.append(Bar(index, {lane: bar(score, index, *lane, line) for lane, line in lines.items()}))

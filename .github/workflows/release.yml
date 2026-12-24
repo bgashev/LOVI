@@ -50,7 +50,7 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all tesserocr --collect-all zxingcpp --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/hall;lovi/hall" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -218,17 +218,28 @@ jobs:
           VERSION=$(python3 -c "import lovi; print(lovi.__version__)")
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
-            "Новое в LOVI Photo:" \
-            "- Новый экран: разделы сворачиваются, видно, где что изменено, а колонку настроек можно спрятать." \
-            "- Одно фото на все режимы: правки, снятый фон и увеличенная копия переезжают сами." \
-            "- Отмена и возврат по шагам: Ctrl+Z и Ctrl+Y." \
-            "- «Авто»: свет, контраст и баланс белого в один щелчок." \
-            "- Кривая с гистограммой, общая и по каналам, и пипетка белого." \
-            "- Свои фильтры: настрой цвет, сохрани и применяй к другим фото." \
+            "Новое:" \
+            "- Сканер нот: наведи телефон на бумажные ноты, он сам снимет страницы, попросит переснять мутное место, и партитура откроется в редакторе. Читает и фото с PDF." \
+            "- Сомнительные такты показывает рядом с кусочком оригинала: сверяешь и правишь." \
+            "- LOVI Photo: сильная нейросеть для удаления предметов, фон рисуется заново. Переключатель «Быстро / Сильно» прямо на фото, 2 ГБ один раз." \
+            "- «Улов» загрузчика сделан заново: ход загрузки прямо в строке, действия под рукой, поиск и плавные переезды." \
+            "- LOVI AI показывает карточку любого инструмента: назови его и открой или попроси прямо из чата. Настройки и диктовка тоже карточками." \
+            "- Удаление голоса: режим «Студия» на более сильной нейросети." \
+            "- «Обрезать звук»: полоска и воспроизведение с любого места, приближение, плавные края, повтор по кругу." \
+            "- Нотный редактор: голос, хор, флейта, гитара и бас с табами, ударные и струнные, готовые заготовки составов и микшер." \
+            "- В нём же: слова под нотами, кода, затакт, до четырёх голосов, тремоло, глиссандо, переносы строк и страниц, размер нот." \
+            "- Открывает MIDI, пишет с MIDI-клавиатуры, сохраняет PNG и партии по отдельности, печатает." \
+            "- Лига потягиванием, метроном, повтор куска, темп прослушивания, тёмный лист, композитор и обработка." \
+            "- Просмотр фото: «Установить как» для обоев и экрана блокировки, значки во всех меню." \
             "" \
             "Стало лучше:" \
-            "- «Убрать объект» сразу предупреждает, если выделено слишком много: мелкие предметы убираются чисто, крупные нет." \
-            "- Переключатель режимов больше не закрывает настройки в узком окне." \
+            "- Названия песен без «Official Video» и номеров ролика, длинные видны целиком." \
+            "- LOVI AI не подвисает во время работы, а карточки сменяют друг друга плавно." \
+            "- Окно разворачивается без мелькания, углы во весь экран прямые, шапка движется плавно." \
+            "- LOVI Камера не рвёт связь на крупных кадрах 1080p." \
+            "- Удаление объекта на фото не замораживает окно, выделение стало чётче." \
+            "- Новая страница LOVI ID." \
+            "- Audio Editor и зал с музыкантами убраны." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

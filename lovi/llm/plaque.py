@@ -10,9 +10,9 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFontMetrics, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .. import voiceparts
+from .. import songname, voiceparts
 from ..widgets import T
-from . import chips, dots, lens, miniplayer, resultparts, trust
+from . import chips, dots, lens, miniplayer, resultparts, roles, trust
 from .deed import Deed
 from .diskcard import disk_card
 from .cards import kit
@@ -30,7 +30,7 @@ DONE = {
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
-    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "disk_usage": "Диск разобран",
+    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл LOVI Photo", "disk_usage": "Диск разобран",
 }
 
 
@@ -82,7 +82,11 @@ class Files:
 
     def show_files(self, made, state, error=True):
         while self.rows.count():
-            self.rows.takeAt(0).widget().deleteLater()
+            gone = self.rows.takeAt(0).widget()
+            if isinstance(gone, Holder):
+                gone.free()                    # плеер переживает перестройку строк
+            gone.hide()
+            gone.deleteLater()
         qr = made.get("qr") if state == "done" else None
         if qr and os.path.isfile(qr.get("png", "")):
             self.rows.addWidget(resultparts.QrCard(qr))   # код карточкой вместо трёх строк с файлами
@@ -90,10 +94,12 @@ class Files:
         if shutter and state == "done" and all(os.path.exists(p) for p in shutter):
             from .erasecard import Shutter
             self.rows.addWidget(Shutter(*shutter))
+        about = roles.of(made)
         for path in [] if qr and os.path.isfile(qr.get("png", "")) else made.get("files", []):
-            self.rows.addWidget(self.row(path))
+            line = self.row(path, about.get(path))
             if path in self.players and state == "done":
-                self.rows.addWidget(self.players[path])
+                line = Holder(line, self.players[path])     # плеер внутри своей строки: видно, что играет
+            self.rows.addWidget(line)
         if made.get("trust") and state == "done":     # «Примерно» и «Придумано»; точное не помечаем
             self.rows.addWidget(trust.Badge(*made["trust"]))
         pair = made.get("compare")
@@ -106,20 +112,27 @@ class Files:
         self.note.setText(text)
         self.note.setVisible(bool(text))
 
-    def row(self, path):
-        """Строка файла: значок, имя и размер, справа кнопки на одной капсуле."""
+    def row(self, path, role=None):
+        """Строка файла: значок, имя и размер, справа кнопки на одной капсуле.
+
+        role — (значок, что это): тогда крупно написано «Только голос», а имя файла уходит в подпись."""
         there = os.path.exists(path)
         widget = Well()
         row = QHBoxLayout(widget)
         row.setContentsMargins(10, 6, 6, 6)
         row.setSpacing(10)
-        row.addWidget(chips.Badge(path))
+        row.addWidget(chips.Badge(path, icon=role[0] if role else None,
+                                  quiet=bool(role) and role[1] == roles.ORIGINAL[1]))
         names = QVBoxLayout()
         names.setSpacing(0)
-        name = kit.FileName(os.path.basename(path), 13)
+        size = _size(path) if there else "удалён"
+        name = kit.Elide(role[1], 14, bold=True) if role else kit.FileName(songname.short(path), 13)
         name.setToolTip(path)
         names.addWidget(name)
-        names.addWidget(kit.Elide(_size(path) if there else "удалён", 11, muted=True))
+        under = kit.Elide(f"{size} · {songname.short(path)}" if role else size, 11, muted=True)
+        under.setToolTip(path)
+        names.addWidget(under)
+        widget.setAccessibleName(f"{role[1]}: {os.path.basename(path)}" if role else os.path.basename(path))
         row.addLayout(names, 1)
         if there:
             group = kit.Group()
@@ -364,6 +377,9 @@ class Plaque(Files, kit.Card):
         title = made.get("title", "")
         if state == "done":
             title = DONE.get(made.get("key", ""), title)
+            last = [step.get("key") for step in made.get("chain") or [] if step.get("state") == "done"]
+            if len(last) > 1:            # цепочка: итог — это последний шаг, а не первый
+                title = DONE.get(last[-1], title)
         self.title.put(title)
         scanning = state == "run" and bool(made.get("scan"))
         self.line.setVisible(state == "run" and not scanning)
@@ -382,10 +398,32 @@ class Plaque(Files, kit.Card):
 
 class Well(QWidget):
     """Светлый «колодец» под строкой файла."""
+    bare = False
 
     def paintEvent(self, _):
+        if self.bare:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(kit.inner())
         p.drawRoundedRect(QRectF(self.rect()), 16, 16)
+
+
+class Holder(Well):
+    """Строка файла вместе с раскрытым плеером."""
+
+    def __init__(self, line, player):
+        super().__init__()
+        self.player = player
+        line.bare = True
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 10)
+        box.setSpacing(2)
+        box.addWidget(line)
+        box.addWidget(player, 0, Qt.AlignHCenter)
+        player.show()
+
+    def free(self):
+        self.layout().removeWidget(self.player)
+        self.player.setParent(None)

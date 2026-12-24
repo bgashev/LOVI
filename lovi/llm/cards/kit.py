@@ -304,7 +304,7 @@ class Card(QWidget):
         head.setSpacing(11)
         self.tile = Tile(icon)
         head.addWidget(self.tile)
-        names = QVBoxLayout()
+        names = self.names = QVBoxLayout()
         names.setSpacing(0)
         self.title = Elide(title, 14, True, head=True)
         self.sub = Elide(sub, 11, muted=True)

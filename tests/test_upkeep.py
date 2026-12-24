@@ -79,7 +79,10 @@ class Upkeep(unittest.TestCase):
                 break
         self.assertTrue(ended)
         self.assertTrue(zoom._leaving or dead)
-        QTest.qWait(200)
+        for _ in range(100):            # медленной машине двухсот миллисекунд на прощание мало
+            if dead and not zoom._leaving:
+                break
+            QTest.qWait(50)
         self.assertEqual((len(zoom._leaving), len(dead)), (0, 1))
 
 

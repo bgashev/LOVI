@@ -1253,7 +1253,6 @@ class AnalysisPage(FullPage):
         self.words.player.stop()
         self.vocal_token += 1
         self.score.token += 1
-        self.score.leave_hall()
         self.score.stop()
         self.score.player.shutdown()
         self.halt()

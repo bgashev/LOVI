@@ -84,7 +84,7 @@ from .rail import GearButton, HomeBack
 from .themedrop import ThemeDrop
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
                       style, window_shape)
 from .viewers import sheet
 
@@ -676,6 +676,7 @@ class Window(QWidget):
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
             return
+        WINDOW["radius"] = 0 if is_full(self) else 24      # развернуть могла и сама Windows, без нашего ведома
         self.place_home()
         if self.peek:
             self.peek.setGeometry(self.rect())
@@ -1040,6 +1041,9 @@ class Window(QWidget):
         if hasattr(self, "head"):
             self.head.place(phone + self.phone_btn.width())
         self.sync_logins()
+        if hasattr(self, "taskdock"):          # задачи и луна — следом, а не когда дойдёт очередь
+            self.taskdock.follow()
+            self.after.place()
 
     def sync_switch(self):
         """Переключатель в шапке: где мы и свёрнут ли он (внутри инструмента — только значки)."""
@@ -1070,10 +1074,10 @@ class Window(QWidget):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
         self.head = HeadRow(self, self.after.place)
         for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
-                            (self.login_pill, 8)):
+                            (self.login_pill, 8), (self.taskdock.button, 8)):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
-            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher) else 12
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher, self.taskdock.button) else 12
         for widget in (self.gear_btn, self.caption, self.after.moon):
             self.head.add(widget)
         for widget in (self.gear_btn, self.caption, self.phone_btn):
@@ -1085,6 +1089,7 @@ class Window(QWidget):
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
         self.sync_switch()
+        self.tool_look(self.settings.get("notes_look") if page is not None and page.key == "notes" else None)
         self.sync_logins()
         self.drops.big(full)
         self.place_drops()
@@ -3730,10 +3735,22 @@ class Window(QWidget):
 
     def zoomed(self):
         self.zoom = None
+        halo = getattr(self, "halo", None)
+        if halo is not None:             # тень проступает, а не выскакивает
+            halo.setWindowOpacity(0.0)
+            halo.follow()
+            animate(halo, 0.0, 1.0, 180, halo.setWindowOpacity)
+
+    def settle(self):
+        """Окно сменило размер: всё, что ехало на место, — сразу на месте."""
+        self.head.settle()
+        self.place_drops()
+        if self.tools.drop_line.isVisible():
+            self.tools.drop_line.settle()
 
     def changeEvent(self, event):
         if event.type() == event.Type.WindowStateChange and hasattr(self, "grips"):
-            full = self.isMaximized() or self.isFullScreen()
+            full = is_full(self)
             WINDOW["radius"] = 0 if full else 24
             for grip in self.grips:
                 grip.setVisible(not full)
@@ -4175,6 +4192,18 @@ class Window(QWidget):
             self.folder_note.setText("Папка недоступна, выбери другую")
 
     # --- тема -------------------------------------------------------------
+    own_look = None      # тема открытого инструмента, если она своя: "dark" или "light"
+
+    def look_dark(self):
+        """Какой темой рисуем сейчас: у инструмента она может быть своя."""
+        return self.dark_now() if self.own_look is None else self.own_look == "dark"
+
+    def tool_look(self, mode):
+        """Инструмент со своей темой открыли, закрыли или переключили."""
+        was, self.own_look = self.look_dark(), mode or None
+        if was != self.look_dark():
+            self.apply_theme()
+
     def dark_now(self):
         mode = self.settings["theme"]
         if mode == "system":
@@ -4208,8 +4237,8 @@ class Window(QWidget):
             drop = self.theme_drop = ThemeDrop(self, self.drop_from)
         elif show:
             fade = Fade(self)
-        T.update(THEMES["dark" if self.dark_now() else "light"])
-        T.update(accent.palette(self.settings.get("hue"), not self.dark_now()))
+        T.update(THEMES["dark" if self.look_dark() else "light"])
+        T.update(accent.palette(self.settings.get("hue"), not self.look_dark()))
         app = QApplication.instance()
         palette = app.palette()   # подсказки в полях цветом темы, а не системы (тёмный Windows давал белые)
         for group in (QPalette.Active, QPalette.Inactive, QPalette.Disabled):
@@ -4235,7 +4264,7 @@ class Window(QWidget):
             if hasattr(page, "retheme"):
                 page.retheme()
         self.update()
-        title_bar(self, self.dark_now())
+        title_bar(self, self.look_dark())
         if fade:
             fade.start()
         if drop:
@@ -4263,7 +4292,7 @@ class Window(QWidget):
 
     def apply_hue(self):
         if self.hue_slider.isSliderDown():  # пока тянут, только перерисовываем видимое
-            T.update(accent.palette(self.settings["hue"], not self.dark_now()))
+            T.update(accent.palette(self.settings["hue"], not self.look_dark()))
             for widget in self.findChildren(QWidget):
                 if widget.isVisible():
                     widget.update()
@@ -4764,6 +4793,22 @@ def drop_path(cx, cy, w, h, sharp):
     return path
 
 
+def screen_first():
+    """Окно важнее фоновой работы: анимации не ждут, пока закончит разбор, скачивание или модель.
+
+    Питон отдаёт очередь другому потоку раз в 5 мс, а кадру она нужна десятки раз: с тяжёлой работой в
+    фоне выходило два кадра в секунду. С десятой долей миллисекунды — около пятидесяти."""
+    sys.setswitchinterval(1e-4)
+    if sys.platform == "win32":
+        try:                 # модель занимает все ядра: главный поток получает своё первым
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            kernel.GetCurrentThread.restype = ctypes.c_void_p
+            kernel.SetThreadPriority(ctypes.c_void_p(kernel.GetCurrentThread()), 1)
+        except (OSError, AttributeError):
+            pass
+
+
 def title_bar(window, dark):
     """Тёмный заголовок окна в Windows 10/11."""
     if os.name != "nt":
@@ -4796,6 +4841,7 @@ def run():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("bgashev.lovi")
     QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)  # нужно встроенному браузеру
     app = clip.App(sys.argv)
+    screen_first()
     app.setStyle("Fusion")
     tips.install(app)
     typeface.load()

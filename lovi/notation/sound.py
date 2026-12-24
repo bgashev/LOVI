@@ -7,7 +7,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from ..analysis.score import bows, piano
-from .model import Q, at_place
+from .model import Q, STRINGS, at_place
+from . import voices
 
 RATE = piano.RATE
 BUFFER = int(RATE * .09) * 4
@@ -38,6 +39,10 @@ def order(score):
         out.append(bar)
         if last == "fine" and "fine" in own:
             break
+        coda = next((b for b, k in score.repeats if k == "coda" and b > bar), None)
+        if last == "coda" and "tocoda" in own and coda is not None:
+            last, bar = "end", coda
+            continue
         if "end" in own and (bar, turn) not in done and not last:
             limit = max([n for (a, b, n) in score.voltas if a > bar and a <= bar + 1], default=2)
             if turn < max(2, limit):
@@ -45,9 +50,9 @@ def order(score):
                 turn += 1
                 bar = start
                 continue
-        jump = next((k for k in own if k in ("dc", "dcfine", "ds", "dsfine")), None)
+        jump = next((k for k in own if k in ("dc", "dcfine", "dccoda", "ds", "dsfine", "dscoda")), None)
         if jump and not last:
-            last = "fine" if jump.endswith("fine") else "end"
+            last = "fine" if jump.endswith("fine") else "coda" if jump.endswith("coda") else "end"
             bar = next((b for b, k in score.repeats if k == "segno"), 0) if jump.startswith("ds") else 0
             continue
         if "end" in own:
@@ -59,7 +64,7 @@ def order(score):
 class Clock:
     """Время игры ↔ место в партитуре: темпы, замедления, ферматы и повторы."""
 
-    def __init__(self, score):
+    def __init__(self, score, pace=1.0):
         self.score = score
         starts = score.starts()
         tempos = [(0, float(score.bpm))] + sorted((m.t, float(m.text)) for m in score.marks
@@ -83,7 +88,7 @@ class Clock:
                     bpm *= 1 + (goal - 1) * (t - a) / (b - a)
             if any(a <= t < b for a, b in holds):
                 bpm /= 1.8
-            return bpm * Q / 60
+            return bpm * Q / 60 * pace
         swing = [(m.t, low.startswith(("swing", "свинг"))) for m in words
                  if (low := m.text.lower()).startswith(("swing", "свинг", "straight", "ровно"))]
         plain = len(tempos) == 1 and not bends and not holds
@@ -109,6 +114,20 @@ class Clock:
         n = max(0, bisect_right(self.seconds, second) - 1)
         at, a, b, rate = self.pieces[n]
         return min(b - 1, int(a + max(0.0, second - at) * rate))
+
+    def beats(self):
+        """[(секунда, сильная ли)] — доли для метронома по порядку игры. В 6/8 и 12/8 доля — четверть с точкой."""
+        score, starts, out = self.score, self.score.starts(), []
+        for at, a, b, rate in self.pieces:
+            bar = score.bar_at(a)
+            n, d = score.meter(bar)
+            size = 4 * Q // d * (3 if d == 8 and n % 3 == 0 and n > 3 else 1)
+            zero = starts[bar] - score.early(bar)              # в затакте доли считаются от конца
+            t = zero + -(-(a - zero) // size) * size
+            while t < b:
+                out.append((at + (t - a) / rate, t == zero))
+                t += size
+        return out
 
     def second(self, t):
         """Первая секунда, когда доходит до места t."""
@@ -153,9 +172,40 @@ def loudness(score):
     return sorted(out, key=lambda x: x[0])
 
 
-def _sounds(score, e, line, loud, begin, seconds):
+def _after(score):
+    """{id: следующее событие того же голоса} — для глиссандо."""
+    last, out = {}, {}
+    for e in sorted(score.events, key=lambda e: e.t):
+        lane = e.staff, e.voice
+        if lane in last:
+            out[last[lane]] = e
+        last[lane] = e.id
+    return out
+
+
+def _slide(e, after, begin, seconds, loud):
+    """Глиссандо: вторую половину ноты рука едет по клавишам до следующей."""
+    a, b = e.pitches[-1].midi, after.pitches[-1].midi
+    way = 1 if b > a else -1
+    keys = [m for m in range(a + way, b, way) if e.staff > 1 or m % 12 not in (1, 3, 6, 8, 10)]
+    if not keys:
+        return []
+    size = min(.09, seconds * .6 / len(keys))
+    start = begin + seconds - size * len(keys)
+    return [(start + k * size, size * 1.3, m, loud * .8) for k, m in enumerate(keys)]
+
+
+def _sounds(score, e, line, loud, begin, seconds, after=None):
     """Звуки одного события: штрихи и украшения. [(секунда, длина, midi, сила)]"""
     out, arts = [], set(e.arts)
+    if "breath" in arts:
+        seconds *= .78
+    if "gliss" in arts and after is not None:
+        out += _slide(e, after, begin, seconds, loud)
+    if "trem" in arts:                                     # тридцатьвторыми, пока нота длится
+        count = max(2, int(seconds / .085))
+        return out + [(begin + k * seconds / count, seconds / count, p.midi, max(.12, min(.95, loud * (1 if k % 2 == 0 else .86))))
+                      for k in range(count) for p in e.pitches]
     if "acc" in arts:
         loud += .13
     if "marc" in arts:
@@ -200,6 +250,7 @@ def notes(score, clock=None):
     pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
     events = sorted((e for e in score.events if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
+    after = _after(score) if any("gliss" in e.arts for e in events) else {}
     out = []
     for n, (at, a, b, rate) in enumerate(clock.pieces):
         for e in events[bisect_left(times, a):bisect_left(times, b)]:
@@ -209,7 +260,7 @@ def notes(score, clock=None):
                 .03 if e.t == score.starts()[score.bar_at(e.t)] else 0)
             if sudden.get(e.t):
                 loud = max(loud, .8)
-            made = _sounds(score, e, events, loud, begin, seconds)
+            made = _sounds(score, e, events, loud, begin, seconds, after.get(e.id))
             held = next((s for s in pedals if s.t <= e.t < s.end), None)
             if held and held.end > e.end:                  # под педалью звук живёт до её снятия
                 until = clock.after(n, begin, held.end - e.t)
@@ -225,8 +276,9 @@ def bowed(score, clock=None):
     clock = clock or Clock(score)
     levels = loudness(score)
     marks = [t for t, _ in levels]
-    out = {}
+    out, after = {}, _after(score)
     for staff in range(2, 2 + len(score.parts)):
+        drums = score.kind(staff) == "drums"
         line = sorted((e for e in score.events if e.staff == staff), key=lambda e: e.t)
         times = [e.t for e in line]
         said = sorted((m.t, m.text.lower().startswith("pizz")) for m in score.marks
@@ -239,11 +291,35 @@ def bowed(score, clock=None):
                 loud = e.loud or levels[bisect_right(marks, e.t) - 1][1] - .04
                 loud += .13 * ("acc" in e.arts) + .19 * ("marc" in e.arts)
                 pluck = next((on for t, on in reversed(said) if t <= e.t), False)
-                share = .5 if "stacc" in e.arts else 1.0
+                share = .5 if "stacc" in e.arts else .78 if "breath" in e.arts else 1.0
+                if drums or "trem" in e.arts or "gliss" in e.arts:
+                    count = max(2, int(seconds / .1)) if "trem" in e.arts else 1
+                    extra = _slide(e, after[e.id], begin, seconds, loud) if "gliss" in e.arts and e.id in after and not drums else []
+                    for k in range(count):
+                        for p in e.pitches:                # у ударных вместо высоты — ступень
+                            rows.append((begin + k * seconds / count, max(.06, seconds / count * share), p.place if drums else p.midi,
+                                         max(.15, min(.95, loud)), pluck))
+                    rows += [(x, max(.06, d), m, max(.15, min(.95, v)), pluck) for x, d, m, v in extra]
+                    continue
                 for p in e.pitches:
                     rows.append((begin, max(.08, seconds * share), p.midi, max(.15, min(.95, loud)), pluck))
         out[staff] = sorted(rows)
     return out
+
+
+def gain(score, key):
+    """Громкость партии из микшера: 0 — молчит. key — ключ партии, "" — рояль."""
+    solo = [k for k in score.setup.get("alone", ()) if k == "" and 0 in score.staves or any(k == p for p, _ in score.parts)]
+    if key in score.setup.get("mute", ()) or solo and key not in solo:
+        return 0.0
+    return float(score.setup.get("mix", {}).get(key, 1.0))
+
+
+def tone_key(part, midi, seconds, loud, pluck=False, tied=False):
+    """Имя звука партии: смычок из записей или свой."""
+    if part[0] in STRINGS:
+        return "bow", *part, midi, round(seconds, 1) or .1, round(loud, 1), pluck, tied
+    return "own", part[0], midi, 0 if part[0] == "drums" else round(seconds, 1) or .1, round(loud, 1)
 
 
 def pedal_moves(score, clock):
@@ -337,10 +413,16 @@ class Piano(QObject):
                         break
                 try:
                     self.bank = self.bank or piano.available()
-                    if key[0] == "pedal":
+                    if key[0] == "click":
+                        time = np.arange(int(.05 * RATE)) / RATE
+                        made = np.tile(np.sin(2 * np.pi * (1760 if key[1] else 1175) * time) * np.exp(-time * 95)
+                                       * (.34 if key[1] else .2), (2, 1)).astype(np.float32)
+                    elif key[0] == "pedal":
                         made = piano.press(0, key[1])[1] * .5
                     elif key[0] == "bow":
                         made = bows.one(*key[1:]) * .5
+                    elif key[0] == "own":
+                        made = voices.one(*key[1:]) * .5
                     else:
                         made = piano.tone(key[0], key[1], key[2], self.bank) * .5 if self.bank else np.zeros((2, 8), np.float32)
                 except Exception:
@@ -400,17 +482,28 @@ class Piano(QObject):
 
     # --- управление ---
     def ping(self, midis, loud=.6, part=None):
-        """Нажать клавиши: ноту поставили или выбрали. part — (партия, сколько человек), если это струнные."""
+        """Нажать клавиши: ноту поставили или выбрали. part — (партия, сколько человек), если это не рояль.
+        У ударных midis — ступени на стане."""
         if self.on or not midis or not self.open():
             return
-        keys = [("bow", *part, m, .8, round(loud, 1), False, False) if part else self.key(.7, m, loud) for m in midis]
+        keys = [tone_key(part, m, .8, loud) if part else self.key(.7, m, loud) for m in midis]
         self.want(keys, True)
         for one in self.live:                      # прошлая проба мягко уступает
             one[2] = min(one[2], self.at + int(.12 * RATE))
-        self.queue = [(self.at, k) for k in keys]
+        self.queue = [(self.at, k, 1.0) for k in keys]
 
-    def play(self, line, begin, finish, moves=(), band=()):
-        """line — notes(); с секунды begin до finish. moves — pedal_moves(). band — [((партия, число), её ноты из bowed())]."""
+    def touch_key(self, midi, loud, part=None):
+        """Клавиша поверх того, что уже играет (запись идёт под метроном)."""
+        if part and part[0] == "drums":
+            midi = voices.place_of(midi)
+        key = tone_key(part, midi, .8, loud) if part else self.key(.7, midi, loud)
+        self.want([key], True)
+        with self.lock:
+            self.queue.append((self.at, key, 1.0))
+
+    def play(self, line, begin, finish, moves=(), band=(), clicks=(), level=1.0):
+        """line — notes(); с секунды begin до finish. moves — pedal_moves(). band — [((партия, число), её ноты из bowed())].
+        clicks — Clock.beats() для метронома. level — громкость рояля; у партии она третьей: (партия, ноты, громкость)."""
         if not self.open():
             return False
         self.live = []
@@ -419,25 +512,27 @@ class Piano(QObject):
         line = [n for n in piano.touch(line) if n[0] >= begin - .006]
         keys = [self.key(*n[1:]) for n in line]
         self.zero = self.at + int(.12 * RATE)
-        self.queue = [(self.zero + int((n[0] - begin) * RATE), k) for n, k in zip(line, keys)]
-        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up)) for at, up in moves if at >= begin]
-        for part, rows in band:                    # смычок начинает чуть раньше доли: звуку нужно раскрыться
+        self.queue = [(self.zero + int((n[0] - begin) * RATE), k, level) for n, k in zip(line, keys)]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("pedal", up), level) for at, up in moves if at >= begin]
+        self.queue += [(self.zero + int((at - begin) * RATE), ("click", strong), 1.0) for at, strong in clicks
+                       if begin - .006 <= at < finish]
+        for part, rows, *force in band:            # смычок начинает чуть раньше доли: звуку нужно раскрыться
             for n, (at, seconds, midi, loud, pluck) in enumerate(rows):
                 if at < begin - .006:
                     continue
                 before = rows[n - 1] if n else None
                 tied = bool(before) and not before[4] and at - before[0] - before[1] < .03 and before[2] != midi
-                key = ("bow", *part, midi, round(seconds, 1) or .1, round(loud, 1), pluck, tied)
-                start = self.zero + int((at - begin - (0 if pluck else .03 if tied else .05)) * RATE)
-                self.queue.append((max(self.at, start), key))
+                key = tone_key(part, midi, seconds, loud, pluck, tied)
+                start = self.zero + int((at - begin - (0 if pluck or key[0] == "own" else .03 if tied else .05)) * RATE)
+                self.queue.append((max(self.at, start), key, force[0] if force else 1.0))
                 if at < begin + AHEAD:
                     keys.append(key)
                     line.append((at,))
-        soon = [("pedal", False), ("pedal", True)] * bool(moves) + [k for _, k in sorted(
+        soon = [("click", True), ("click", False)] * bool(clicks) + [("pedal", False), ("pedal", True)] * bool(moves) + [k for _, k in sorted(
             ((n[0], k) for n, k in zip(line, keys) if n[0] < begin + AHEAD), key=lambda x: x[0])]
         self.want(soon, True)
         # струнные достаются с диска дольше рояля: начинаем, когда первые звуки готовы, иначе вступление съестся
-        self.hold, self.held = ({k for start, k in self.queue if start < self.zero + .8 * RATE} if band else set()), 0
+        self.hold, self.held = ({k for start, k, _ in self.queue if start < self.zero + .8 * RATE} if band else set()), 0
         self.on = True
         return True
 
@@ -484,17 +579,17 @@ class Piano(QObject):
                     self.hold = set()
                 else:                              # всё впереди сдвигается на этот кусочек тишины
                     self.zero += size
-                    self.queue = [(start + size, key) for start, key in self.queue]
-            for start, key in self.queue:
+                    self.queue = [(start + size, key, force) for start, key, force in self.queue]
+            for start, key, force in self.queue:
                 if start >= b:
                     if start < b + AHEAD * RATE and key not in self.tones:
                         coming.append(key)
-                    waiting.append((start, key))
+                    waiting.append((start, key, force))
                 elif key in self.tones:
                     late = max(start, a)           # звук не успел: вступит сейчас, а не пропадёт
-                    self.live.append([late, self.tones[key], late + self.tones[key].shape[1]])
+                    self.live.append([late, self.tones[key], late + self.tones[key].shape[1], force])
                 elif a - start < RATE // 2:
-                    waiting.append((start, key))
+                    waiting.append((start, key, force))
             self.queue = waiting
             known = set(self.wanted)
             self.wanted += [k for k in dict.fromkeys(coming) if k not in known]
@@ -502,7 +597,7 @@ class Piano(QObject):
             self.wake.set()
         left = []
         for one in self.live:
-            start, tone, end = one
+            start, tone, end, force = one
             stop = min(b, end, start + tone.shape[1])
             if stop > max(a, start):
                 x, y = max(a, start), stop
@@ -510,7 +605,7 @@ class Piano(QObject):
                 if end < start + tone.shape[1]:    # гаснет раньше срока
                     fade = np.clip((end - np.arange(x, y)) / (.08 * RATE), 0, 1)
                     piece = piece * fade
-                out[:, x - a:y - a] += piece
+                out[:, x - a:y - a] += piece if force == 1 else piece * force
             if end > b:
                 left.append(one)
         self.live = left

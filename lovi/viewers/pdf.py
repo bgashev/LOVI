@@ -21,6 +21,7 @@ from ..editor.controls import ICONS, IconButton
 from ..loader import card
 from ..parts import font
 from ..showcase import GlassSegmented
+from ..menusigns import dress
 from ..widgets import T, button, label
 from .base import ViewerWindow
 from .pdfview import Cap, Empty, Files, Sheets
@@ -883,6 +884,7 @@ class Viewer(ViewerWindow):
         menu = round_menu(QMenu(self))
         menu.addAction("Каждый лист отдельным файлом…").triggered.connect(lambda _=False: self.split_each())
         menu.addAction("По диапазонам…").triggered.connect(lambda _=False: self.split_ranges())
+        dress(menu)
         menu.exec(self.page_dock.mapToGlobal(QPoint(self.page_dock.width() - 120, -64)))
 
     def split_each(self):

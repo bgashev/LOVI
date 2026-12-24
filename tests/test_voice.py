@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy
 
@@ -51,27 +52,63 @@ class Voice(unittest.TestCase):
         again = voice.split(source, folder, "wav", net=lambda piece: piece)
         self.assertEqual(os.path.basename(again[0]), "song (минус) 2.wav")
 
-    def test_studio_averages_two_opinions(self):
+    def test_studio_finds_voice_and_leaves_the_rest(self):
         folder = tempfile.mkdtemp()
         source = os.path.join(folder, "song.wav")
-        voice.write_audio(self.noise(voice.RATE * 2) * .5, source, "wav")
+        voice.write_audio(self.noise(voice.RATE * 21) * .5, source, "wav")
         seen = []
         made = voice.split(source, folder, "wav", lambda v, c: seen.append(v), studio=True,
-                           net=lambda piece: piece * .8, second=lambda piece: piece * .4)
-        # первая оставляет минусу 0.8, вторая находит голос 0.4 → минус 0.6; среднее 0.7
-        mix, music = voice.read_audio(source), voice.read_audio(made[0])
-        self.assertLess(float(numpy.abs(music - mix * .7).max()), 2e-4)
+                           second=lambda piece: piece * .4)
+        mix, music, sung = (voice.read_audio(p) for p in (source, *made))
+        self.assertLess(float(numpy.abs(sung - mix * .4).max()), 2e-4)     # швов между кусками нет
+        self.assertLess(float(numpy.abs(music - mix * .6).max()), 2e-4)
         self.assertEqual(seen, sorted(seen))
+        for twice in (False, True):
+            for seconds in (.3, 8, 17):
+                piece = self.noise(int(voice.RATE * seconds))
+                back = voice.separate_best(piece, lambda part: part, twice=twice)
+                self.assertLess(float(numpy.abs(back - piece).max()), 1e-5)
 
-    def test_studio_needs_both_networks(self):
-        self.assertEqual(len(voice.needed(True)) - len(voice.needed()), 1)
+    def test_studio_needs_its_own_network(self):
+        with mock.patch.object(voice.toolwork, "fetched", lambda *_: False):
+            self.assertEqual([item[1] for item in voice.needed(True)], [voice.BEST])
 
-    def test_second_spectrum_goes_back_to_sound(self):
-        piece = self.noise(voice.CHUNK)
-        spec = voice.stft(piece, voice.EXTRA_FFT)
-        back = voice.istft(spec, voice.CHUNK, voice.EXTRA_FFT)
-        self.assertEqual(spec.shape, (2, voice.EXTRA_FFT // 2 + 1, voice.FRAMES))
-        self.assertLess(float(numpy.abs(back - piece).max()), 1e-3)
+    def test_studio_spectrum_goes_back_to_sound(self):
+        class Echo:
+            def get_inputs(self):
+                return [type("Port", (), {"name": "x"})]
+
+            def run(self, _, feed):
+                assert feed["x"].shape == (1, 4, 1025, 801)
+                return [feed["x"]]
+        piece = self.noise(voice.BEST_CHUNK)
+        self.assertLess(float(numpy.abs(voice.best_vocal_of(piece, Echo()) - piece).max()), 1e-3)
+
+    def test_no_internet_means_ordinary_network(self):
+        asked = []
+
+        def fetch(progress, cancelled, studio=False):
+            raise voice.toolwork.Failed("нет сети")
+        with mock.patch.object(voice, "ready", lambda studio=False: not studio), \
+                mock.patch.object(voice, "fetch", fetch), mock.patch.object(voice, "strong_enough", lambda: True), \
+                mock.patch("lovi.heavy.split", lambda *a: asked.append(a[3])), \
+                mock.patch("lovi.heavy.outside", lambda: True):
+            voice.split("/x/a.mp3", tempfile.mkdtemp(), studio=True)
+        self.assertEqual(asked, [False])
+
+    def test_video_card_fails_quietly(self):
+        class Card:
+            def __init__(self, gpu, bad):
+                self.gpu, self.bad = gpu, bad
+
+            def run(self, *_):
+                if self.gpu and self.bad == "crash":
+                    raise RuntimeError
+                return [numpy.full(2, numpy.nan if self.gpu and self.bad == "nan" else 1.0)]
+        for bad in ("crash", "nan", ""):
+            net = voice.BestNet("x", fresh=lambda gpu: Card(gpu, bad), try_gpu=True)
+            self.assertEqual(net.run(None, {})[0][0], 1.0)
+            self.assertEqual(net.on_gpu, not bad)
 
 
 if __name__ == "__main__":

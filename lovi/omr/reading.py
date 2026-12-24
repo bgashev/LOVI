@@ -1,0 +1,135 @@
+"""Страница → ноты. Счёт идёт в отдельном процессе (heavy.JOBS), окно в это время живёт.
+
+Нейросети copista (KobiMusic, Apache 2.0) в готовом для ONNX виде качаются один раз, 123 МБ."""
+import os
+import threading
+
+import numpy as np
+
+from .. import toolwork
+
+_AT = "https://huggingface.co/ossia-music/copisteria-onnx/resolve/0f614f7bb5b629b44f85c9079d4c1050c7ce0d9f/"
+FILES = (("copista-28m-trunk.onnx", 106113024, "28a60e3d85b15679ebc2cbd854db289a5525887ad2e843ed52f1cd624f238f92"),
+         ("copista-28m-verifier.onnx", 8679468, "ead2cc870293504ebd2a3de9ba64b598b285306cae6fae84163c60a71d4d6ba5"),
+         ("copista-evidence.onnx", 8205355, "37257aacbfab45243fe47fd24d22cee4d0e24e69c78e06e2736fb9e55fcac847"))
+SIZE = sum(size for _, size, _ in FILES)
+DOUBT = .80                 # такт с уверенностью ниже этой просим проверить
+_lock = threading.Lock()
+_nets = {}
+
+
+def ready():
+    return all(toolwork.fetched(name, size) for name, size, _ in FILES)
+
+
+def prepare(progress=lambda *_: None, cancelled=lambda: False, opener=None):
+    with _lock:
+        done = 0
+        for name, size, sha in FILES:
+            toolwork.download(_AT + name + "?download=true", name, size, sha,
+                              lambda s, done=done, size=size: progress((done + s * size) / SIZE, "Качаю нейросеть"),
+                              cancelled, opener)
+            done += size
+
+
+def nets():
+    if not _nets:
+        from .reader import net
+        trunk, verifier, evidence = (toolwork.open_net(name) for name, *_ in FILES)
+        _nets.update(find=net.Detector(trunk, verifier), read=net.Evidence(evidence))
+    return _nets["find"], _nets["read"]
+
+
+# --- работа (в дочернем процессе) ------------------------------------------------------
+def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
+    """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author}}"""
+    from .reader import fingers, net, revise, write
+    progress(.02, "Открываю нейросеть")
+    detector, evidence = nets()
+    if cancelled():
+        raise toolwork.Cancelled()
+    dets = net.find(image, detector, lambda s: progress(.08 + s * .72, "Ищу ноты"))
+    if cancelled():
+        raise toolwork.Cancelled()
+    if sum(d["cls"].startswith("note_") and d["conf"] > .4 for d in dets) < 2:
+        raise toolwork.Failed("на этой странице не нашлось нот")
+    progress(.82, "Читаю по тактам")
+    dets = fingers.clean(dets)
+    rd = revise.read_revised(dets, image.width, image.height, evidence, image=image, attention=False)
+    progress(.92, "Записываю")
+    xml = write.write(rd, image=image)
+    return {"xml": xml, "bars": bars(rd), "head": heading(image, rd)}
+
+
+def sure(r):
+    """Насколько уверенно прочитан один знак: слабейшее из решений по нему."""
+    here = r["real"]["p"]
+    marks = [max(here, 1 - here)]
+    if here >= .5:
+        marks += [r[k]["p"] for k in ("cls", "pos", "alter", "dots") if k in r]
+    return min(marks)
+
+
+def bars(rd):
+    """Такты листа подряд, как они идут в MusicXML: рамка на все станы системы и уверенность."""
+    page, out = rd.layout, []
+    for system in page.systems:
+        columns = 1 + max((max(c) for c in system.columns if c), default=-1)
+        for col in range(columns):
+            cells = [(k, j, i) for pos, k in enumerate(system.staves) for j, i in enumerate(page.staves[k].bars)
+                     if system.columns[pos][j] == col]
+            if not cells:
+                continue
+            boxes = np.array([page.syms[i].box for *_, i in cells], float)
+            sp = page.staves[cells[0][0]].sp
+            inside = {(k, j) for k, j, _ in cells}
+            signs = [sure(rd.tok[s.i]) for s in page.syms if (s.staff, s.bar) in inside and s.i in rd.tok
+                     and s.cls.partition("_")[0] in ("note", "rest")]
+            # один шаткий знак — ещё не беда, поэтому берём среднее из слабейших
+            worst = sorted(signs)[:max(1, len(signs) // 5)]
+            out.append(((float(boxes[:, 0].min() / page.width), float((boxes[:, 1].min() - 2.5 * sp) / page.height),
+                         float(boxes[:, 2].max() / page.width), float((boxes[:, 3].max() + 2.5 * sp) / page.height)),
+                        round(float(np.mean(worst)), 3) if worst else 1.0))
+    return out
+
+
+def heading(image, rd):
+    """Название и автор над первой строкой: самая крупная надпись и та, что прижата вправо."""
+    out = {}
+    try:
+        import tesserocr
+
+        from ..screentext import engine
+        langs = [k for k in ("rus", "eng") if k not in engine.missing(["rus", "eng"])]
+        first = min(s.y0 for s in rd.layout.staves)
+        top = image.crop((0, 0, image.width, int(first - 2 * rd.layout.sp)))
+        if not langs or top.height < 3 * rd.layout.sp or engine.spotter() is None:
+            return out
+        with tesserocr.PyTessBaseAPI(path=str(engine.folder()) + os.sep, lang="+".join(langs),
+                                     psm=tesserocr.PSM.SINGLE_LINE) as api:
+            seen = []
+            for box in (b for row in engine.spots(top, engine.spotter()) for b in row):
+                api.SetImage(engine.plate(top.crop(tuple(int(v) for v in box))))
+                line = " ".join(api.GetUTF8Text().split()).strip(" |_-—.")
+                if sum(c.isalpha() for c in line) >= 3 and api.MeanTextConf() >= 60:
+                    seen.append((box[3] - box[1], box, line))
+        if seen:
+            tall, box, line = max(seen, key=lambda one: one[0])
+            out["title"] = line[:90]
+            right = [one for one in seen if one[1] is not box and (one[1][0] + one[1][2]) / 2 > .6 * image.width]
+            if right:
+                out["author"] = max(right, key=lambda one: one[0])[2][:90]
+    except Exception:
+        pass            # заголовок — приятная мелочь: без него ноты не хуже
+    return out
+
+
+# --- со стороны окна -----------------------------------------------------------------
+def page(image, progress=lambda *_: None, cancelled=lambda: False):
+    """Прочитать страницу: в другом процессе, а если он не поднялся — здесь."""
+    from ..analysis import apart
+    grey = image.convert("L")
+    try:
+        return apart.run("score", {}, None, progress, cancelled, stay=True, arrays={"in": np.asarray(grey)})[0]
+    except apart.Unavailable:
+        return recognise(grey, progress, cancelled)

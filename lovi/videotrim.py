@@ -6,8 +6,9 @@ from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainterPath, 
 
 from . import cutoutparts, depth, toolbox
 from .analysis.icons import IconButton
-from .audioedit import PAD, SIDE, Chip, SaveButton, Wave, iconize
+from .audioedit import PAD, RULER, SIDE, Chip, SaveButton, iconize
 from .glide import plain
+from .parts import font
 from .toolbox import TOP
 from .toolparts import field_rect, Timeline, heading, painter, pixmap_in, stamp
 from .voiceparts import Empty, Icons, Segments, capsule, flat
@@ -16,8 +17,26 @@ from .widgets import T
 
 class Strip(Timeline):
     """Дорожка из кадров: выбранный кусок лежит на матовой линзе, ручки как у «Обрезать звук»."""
-    paint_handle = Wave.paint_handle
-    paint_ruler = Wave.paint_ruler
+
+    def paint_handle(self, p, second, area, middle):
+        x = self.x(second)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]))
+        grip = QRectF(min(max(x - 6, 0), self.width() - 12), middle - 24, 12, 48)
+        p.drawRoundedRect(grip, 6, 6)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(grip.center().x() - 1, grip.center().y() - 10, 2, 20), 1, 1)
+
+    def paint_ruler(self, p, area):
+        room = max(area.width() / 70, 1)
+        step = next((s for s in RULER if self.length / s <= room), RULER[-1])
+        p.setFont(font(10, False))
+        p.setPen(QColor(T["mu"]))
+        at = 0
+        while at <= self.length:
+            x = min(max(self.x(at) - 24, 0), self.width() - 48)
+            p.drawText(QRectF(x, area.height() + 3, 48, 14), Qt.AlignCenter, stamp(at)[:-2])
+            at += step
 
     def track(self):
         return QRectF(2, 0, max(self.width() - 4, 1), max(self.height() - 18, 1))

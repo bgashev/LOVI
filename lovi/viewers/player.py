@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QStackedWidget, Q
 from ..editor.controls import ICONS, IconButton
 from ..playlist import clock
 from ..store import data_dir
+from ..menusigns import dress
 from ..widgets import round_menu
 from . import KINDS, bridge, peaks, queuelist, subs, tags
 from .base import ViewerWindow
@@ -892,6 +893,7 @@ class Viewer(ViewerWindow):
                 self.track_actions(menu, actions)
             add("Мини-плеер", self.enter_mini)
             add("Обычное окно" if self.isFullScreen() else "Во весь экран", self.toggle_full)
+        dress(menu)
         cap = self.deck.cap
         pointer = QCursor.pos()
         chosen = menu.exec(self.menu_spot(menu, self.deck.more) if cap.holds(pointer) else pointer)

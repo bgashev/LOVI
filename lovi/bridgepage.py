@@ -15,7 +15,7 @@ from .toolparts import painter
 from .typeface import display
 from .rail import HomeBack
 from .voiceparts import badge, flat
-from .widgets import T, WINDOW, button, window_shape
+from .widgets import corner, T, button, window_shape
 
 EDGE, TOP, ROW = 26, 150, 58
 SHELF, WIDEST = 56, 1680  # полка с кнопками внизу; шире этого содержимое не растёт (весь экран)
@@ -722,7 +722,7 @@ class BridgePage(QWidget):
     # --- рисование ---
     def paintEvent(self, _):
         p = painter(self)
-        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        radius = corner(self)
         p.setCompositionMode(QPainter.CompositionMode_Source)  # углы окна прозрачные
         p.fillRect(self.rect(), Qt.transparent)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)

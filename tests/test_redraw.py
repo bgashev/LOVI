@@ -126,7 +126,7 @@ class Chat(unittest.TestCase):
         import pikepdf
         from PySide6.QtWidgets import QApplication
 
-        from lovi.audiolab import core
+        from lovi import voicelab as core
         keep = QApplication.instance() or QApplication([])      # noqa: F841
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             t = np.arange(core.RATE * 2) / core.RATE

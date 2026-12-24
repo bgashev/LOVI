@@ -9,7 +9,7 @@ from .converter import clock, files, weight
 from .cutoutparts import Go, Key, Soft, face
 from .disk import parts as _glyphs  # регистрирует значки видов файлов
 from .voiceparts import badge, fill, flat
-from .widgets import T, WINDOW, window_shape
+from .widgets import corner, T, window_shape
 
 assert _glyphs.NEW
 GLYPH = {"pdf": "d_docs", "img": "photo", "vid": "d_video", "aud": "d_audio"}
@@ -165,7 +165,7 @@ class RunStage(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-        p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
+        p.fillPath(window_shape(self.rect(), corner(self)),
                    QColor(T["bg"]))
         if not self.units:
             return

@@ -2,18 +2,21 @@
 import datetime as dt
 import hashlib
 import os
-import math
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, QMimeData, QPoint, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import (QColor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QPixmap, QRegion)
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLineEdit, QMenu, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QVBoxLayout, QWidget
 
-from . import engine, sites, spill, store
+from . import engine, spill, store, voiceparts
+from .catcher import count_word
+from .catchlist import Catch, tint
+from .llm import lens
+from .menusigns import dress
 from .parts import font
-from .widgets import T, animate, button, label, round_menu, window_shape
+from .toolparts import painter
+from .typeface import DISPLAY
+from .widgets import T, animate, label, round_menu, window_shape
 
 FILTERS = [("all", "Всё"), ("run", "Идут"), ("video", "Видео"), ("audio", "Звук"), ("photo", "Фото")]
 BARS = 28
@@ -61,10 +64,10 @@ def day_of(task):
     if task.at:
         age = (dt.date.today() - dt.date.fromtimestamp(task.at)).days
         if age <= 0:
-            return "СЕГОДНЯ"
+            return "Сегодня"
         if age == 1:
-            return "ВЧЕРА"
-    return "РАНЬШЕ"
+            return "Вчера"
+    return "Раньше"
 
 
 def status_text(task):
@@ -78,11 +81,6 @@ def status_text(task):
     if task.status == "done":
         return weight(task.size) if there(task) else "файл перемещён"
     return (task.message or "Не получилось") if task.status == "error" else "Прервано"
-
-
-def meta(task):
-    site = engine.platform_of(task.url)
-    return " · ".join(x for x in (site, task.label, status_text(task)) if x)
 
 
 # --- обложки ----------------------------------------------------------------
@@ -144,265 +142,6 @@ def draw_cover(p, rect, task):
     p.restore()
 
 
-# --- строки -----------------------------------------------------------------
-class Row(QWidget):
-    """Общее для карточки загрузки и строки истории."""
-
-    def __init__(self, feed, task):
-        super().__init__()
-        self.feed, self.task = feed, task
-        self.appear = 1.0
-        self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName(task.title)
-        self.setToolTip(task.title if len(task.title) > 40 else "")
-
-    def texts(self, p, x, y, width):
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(13))
-        p.drawText(QRectF(x, y, width, 19), Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.task.title, Qt.ElideRight, int(width)))
-        bad = self.task.status == "error" or (self.task.status == "done" and not there(self.task))
-        p.setPen(QColor(T["bad"] if bad else T["mu"]))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(x, y + 20, width, 17), Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(meta(self.task), Qt.ElideRight, int(width)))
-
-    def start(self, p):
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        p.setOpacity(self.appear)
-        p.translate(-26 * (1 - self.appear), 0)
-
-    def contextMenuEvent(self, event):
-        task, window = self.task, self.feed.window_
-        menu = round_menu(QMenu(self))
-        if task.status == "done" and there(task):
-            menu.addAction("Открыть", lambda: window.open_file(task))
-            menu.addAction("Показать в папке", lambda: window.show_in_folder(task))
-            menu.addAction("На телефон", lambda: window.to_phone(task.files))
-        elif task.status != "run":
-            menu.addAction("Повторить", lambda: window.again(task))
-        menu.addAction("Скопировать ссылку", lambda: self.feed.copy(task))
-        menu.addSeparator()
-        menu.addAction("Отменить и убрать" if task.status == "run" else "Убрать из списка",
-                       lambda: window.forget(task))
-        menu.exec(event.globalPos())
-        menu.deleteLater()
-
-
-class Now(Row):
-    """То, что качается: крупнее, с полосой прогресса и графиком скорости."""
-
-    def __init__(self, feed, task, graph):
-        super().__init__(feed, task)
-        self.graph = graph
-        self.setFixedHeight(134 if graph else 76)
-        self.cancel = button("✕", "round", lambda: feed.window_.cancel_task(task))
-        self.cancel.setParent(self)
-        self.cancel.setFixedSize(30, 30)
-        self.cancel.setToolTip("Отменить загрузку")
-        self.cancel.setAccessibleName("Отменить загрузку")
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAttribute(Qt.WA_Hover)  # подсветка кромки: карточку можно открыть
-
-    def mousePressEvent(self, event):
-        event.accept()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.feed.window_.open_peek(self.task)
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            self.feed.window_.open_peek(self.task)
-        else:
-            super().keyPressEvent(event)
-
-    def resizeEvent(self, _):
-        self.cancel.move(self.width() - 42, 20)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        self.start(p)
-        rect = QRectF(self.rect()).adjusted(0, 0, 0, -6)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 22, 22)
-        p.fillPath(shape, QColor(T["bg"]))
-        draw_cover(p, QRectF(12, 11, 70, 48), self.task)
-        self.texts(p, 94, 16, self.width() - 94 - 50)
-        p.setClipPath(shape)
-        p.setPen(Qt.NoPen)
-        if self.graph:
-            speeds = list(self.task.speeds)
-            top = max(speeds + [1])
-            step = (self.width() - 28) / BARS
-            for index in range(BARS):
-                back = BARS - 1 - index
-                value = speeds[-1 - back] if back < len(speeds) else 0
-                height = 3 + 29 * value / top
-                color = QColor(T["ac"])
-                color.setAlphaF(1.0 if back == 0 and value else .38 if value else .14)
-                p.setBrush(color)
-                p.drawRoundedRect(QRectF(14 + index * step, 99 - height, step - 3, height), 2.5, 2.5)
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(11, False))
-            speed = self.task.speed
-            text = (f"Скорость {speed / 1048576:.1f} МБ/с".replace(".", ",") if speed
-                    else self.task.detail or "Ищу файл…")
-            p.drawText(QRectF(14, 102, self.width() - 28, 17), Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(text, Qt.ElideRight, self.width() - 28))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac"]))
-        done = max(0.0, min(self.task.progress, 1.0)) * rect.width()
-        p.drawRoundedRect(QRectF(-7, rect.bottom() - 6, done + 7, 13), 6, 6)
-        if self.hasFocus() or self.underMouse():
-            p.setClipping(False)
-            p.setBrush(Qt.NoBrush)
-            edge = QColor(T["ac"])
-            edge.setAlphaF(1.0 if self.hasFocus() else .55)
-            p.setPen(QPen(edge, 1.5))
-            p.drawPath(shape)
-
-
-class Item(Row):
-    """Строка истории: действия выезжают при наведении, готовый файл можно утащить."""
-
-    def __init__(self, feed, task):
-        super().__init__(feed, task)
-        self.setFixedHeight(60)
-        self.hover, self.shown, self.press, self.anim = False, 0.0, None, None
-        self.ready = task.status == "done" and there(task)
-        window = feed.window_
-        self.tray = QWidget(self)
-        self.tray.setObjectName("tray")
-        line = QHBoxLayout(self.tray)
-        line.setContentsMargins(8, 0, 0, 0)
-        line.setSpacing(4)
-        if self.ready:
-            specs = [("Открыть", "acc", lambda: window.open_file(task), "Открыть файл"),
-                     ("В папке", "soft", lambda: window.show_in_folder(task), "Показать в папке"),
-                     ("Телефон", "soft", lambda: window.to_phone(task.files),
-                      "Передать на телефон по Wi-Fi")]
-        else:
-            specs = [("Повторить", "acc", lambda: window.again(task), "Скачать ещё раз")]
-        specs.append(("✕", "soft", lambda: window.forget(task), "Убрать из списка, файл останется"))
-        self.buttons = []
-        for text, name, slot, tip in specs:
-            item = button(text, name, slot)
-            item.setToolTip(tip)
-            item.installEventFilter(self)
-            line.addWidget(item)
-            self.buttons.append(item)
-        self.tray.hide()
-        if self.ready:
-            self.setCursor(Qt.OpenHandCursor)
-
-    def eventFilter(self, obj, event):
-        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
-            QTimer.singleShot(0, self, self.refresh)
-        return False
-
-    def refresh(self):
-        wanted = self.hover or self.hasFocus() or any(b.hasFocus() for b in self.buttons)
-        stop(self.anim)
-        if wanted:
-            self.tray.show()
-        self.anim = animate(self, self.shown, float(wanted), 220, self._slide)
-
-    def _slide(self, value):
-        self.shown = value
-        self.tray.setVisible(value > .02)
-        self.place()
-        self.update()
-
-    def place(self):
-        size = self.tray.sizeHint()
-        x = self.width() - size.width() - 8 + int((size.width() + 8) * (1 - self.shown))
-        self.tray.setGeometry(x, (self.height() - 36) // 2, size.width(), 36)
-
-    def resizeEvent(self, _):
-        self.place()
-
-    def enterEvent(self, _):
-        self.hover = True
-        self.refresh()
-
-    def leaveEvent(self, _):
-        self.hover = False
-        self.refresh()
-
-    def focusInEvent(self, _):
-        self.refresh()
-
-    def focusOutEvent(self, _):
-        QTimer.singleShot(0, self, self.refresh)
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            self.buttons[0].click()
-        elif event.key() == Qt.Key_Delete:
-            self.buttons[-1].click()
-        else:
-            super().keyPressEvent(event)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.press = event.position().toPoint()
-
-    def mouseReleaseEvent(self, _):
-        self.press = None
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton and self.ready:
-            self.feed.window_.open_file(self.task)
-
-    def drag_data(self):
-        data = QMimeData()
-        data.setUrls([QUrl.fromLocalFile(f) for f in self.task.files if os.path.exists(f)])
-        return data
-
-    def mouseMoveEvent(self, event):
-        if not (self.ready and self.press is not None):
-            return
-        moved = event.position().toPoint() - self.press
-        if moved.manhattanLength() < QApplication.startDragDistance():
-            return
-        self.press = None
-        data = self.drag_data()
-        if not data.urls():
-            return self.feed.toast("Файл перемещён или удалён")
-        drag = QDrag(self)
-        drag.setMimeData(data)
-        pix = QPixmap(76, 54)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        draw_cover(p, QRectF(0, 0, 76, 54), self.task)
-        p.end()
-        drag.setPixmap(pix)
-        drag.setHotSpot(QPoint(38, 27))
-        self.feed.dragging = True
-        drag.exec(Qt.CopyAction)  # только копия: проводник не должен уносить файл
-        self.feed.dragging = False
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        self.start(p)
-        shape = QPainterPath()
-        shape.addRoundedRect(QRectF(self.rect()).adjusted(0, 1, 0, -1), 18, 18)
-        lit = max(self.shown, 1.0 if self.hasFocus() else 0.0)
-        if lit:
-            color = QColor(T["bg"])
-            color.setAlphaF(min(lit, 1.0))
-            p.fillPath(shape, color)
-        draw_cover(p, QRectF(8, 8, 62, 44), self.task)
-        covered = self.tray.width() * self.shown if self.tray.isVisible() else 0
-        self.texts(p, 82, 11, max(40, self.width() - 82 - max(26, covered + 12)))
-        if not self.shown:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(T["ok"] if self.ready else T["bad"]))
-            p.drawEllipse(QRectF(self.width() - 18, self.height() / 2 - 4, 8, 8))
-
-
 # --- панель -----------------------------------------------------------------
 class Side(QWidget):
     def paintEvent(self, _):
@@ -416,81 +155,119 @@ class Side(QWidget):
         self.setFocus()  # клик по панели не должен её закрывать
 
 
-class TabGlide(QWidget):
-    """Капля-ползунок вкладок: перетекает с кнопки на кнопку.
+class Sweep(QAbstractButton):
+    """Корзина «убрать всё»: первый щелчок раскрывает её в вопрос, второй выполняет."""
 
-    Лежит поверх кнопок и пропускает клики. Передний край капли летит быстрее
-    заднего, а подписи внутри неё перекрашиваются ровно по её контуру."""
+    def __init__(self, slot):
+        super().__init__()
+        self.slot, self.armed, self.k, self.anim = slot, False, 0.0, None
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip("Убрать всё из списка, файлы на диске останутся")
+        self.setAccessibleName("Очистить список")
+        self.setFixedSize(34, 34)
+        self.calm = QTimer(self)
+        self.calm.setSingleShot(True)
+        self.calm.setInterval(3000)
+        self.calm.timeout.connect(lambda: self.arm(False))
+        self.clicked.connect(self.press)
 
-    def __init__(self, parent, tabs, current):
-        super().__init__(parent)
-        self.tabs, self.current = tabs, current
-        self.start, self.t, self.anim = None, 1.0, None
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        for widget in (parent, *tabs.values()):
-            widget.installEventFilter(self)
+    def press(self):
+        if self.armed:
+            self.arm(False)
+            self.slot()
+        else:
+            self.arm(True)
 
-    def go(self, key):
-        if key == self.current:
-            return
-        start = self.pill()
-        if self.anim:
-            try:
-                self.anim.stop()
-            except RuntimeError:  # прошлая анимация уже удалена
-                pass
-        self.current = key
-        if not self.isVisible():
-            self.start, self.t = None, 1.0
-            return
-        self.start, self.t = start, 0.0
-        self.anim = animate(self, 0.0, 1.0, 460, self._step, QEasingCurve.Linear)
+    def arm(self, on):
+        self.armed = on
+        self.calm.start() if on else self.calm.stop()
+        stop(self.anim)
+        self.anim = animate(self, self.k, float(on), 260, self.grow)
 
-    def _step(self, value):
-        self.t = value
+    def grow(self, value):
+        self.k = value
+        self.setFixedWidth(round(34 + 84 * value))
         self.update()
 
-    def pill(self) -> QRectF:
-        end = QRectF(self.tabs[self.current].geometry())
-        if self.start is None or self.t >= 1:
-            return end
-        t = self.t
-        fast = 1 - (1 - t) ** 4                                   # передний край
-        slow = 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2  # задний край
-        right = end.center().x() > self.start.center().x()
-        a, b = (slow, fast) if right else (fast, slow)
-        left = self.start.left() + (end.left() - self.start.left()) * a
-        edge = self.start.right() + (end.right() - self.start.right()) * b
-        # растянутая капля чуть худеет
-        thin = min(3.0, abs(end.center().x() - self.start.center().x()) / 40) * math.sin(math.pi * t)
-        return QRectF(left, end.top() + thin, edge - left, end.height() - 2 * thin)
+    def paintEvent(self, _):
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        if self.k > .01:
+            tone = QColor(T["bad"])
+            tone.setAlphaF(.2 * self.k)
+            p.setBrush(tone)
+            p.drawRoundedRect(box, 16, 16)
+        elif self.underMouse() and self.isEnabled() or self.hasFocus():
+            p.setBrush(tint("fg", .12))
+            p.drawEllipse(box)
+        ink = tint("fg", .35 if not self.isEnabled() else 1.0 if self.underMouse() else .75)
+        lens.draw(p, "trash", QPointF(17, 17), 17, QColor(T["bad"]) if self.k > .5 else ink)
+        if self.k > .2:
+            p.setClipRect(self.rect())
+            p.setPen(tint("bad", self.k))
+            p.setFont(font(12))
+            p.drawText(QRectF(32, 0, 84, self.height()), Qt.AlignLeft | Qt.AlignVCenter, "Очистить?")
 
-    def eventFilter(self, source, event):
-        if event.type() in (event.Type.Resize, event.Type.Move, event.Type.Show,
-                            event.Type.LayoutRequest):
-            self.setGeometry(self.parentWidget().rect())
-            self.raise_()
-            self.update()
-        elif event.type() in (event.Type.FocusIn, event.Type.FocusOut):
-            self.update()
-        return False
+
+class Tool(QAbstractButton):
+    """Круглый значок в капсуле шапки."""
+
+    def __init__(self, icon, tip, slot):
+        super().__init__()
+        self.icon_name = icon
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.clicked.connect(lambda _=False: slot())
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        pill = self.pill()
-        radius = pill.height() / 2
-        shape = QPainterPath()
-        shape.addRoundedRect(pill, radius, radius)
-        p.fillPath(shape, QColor(T["fg"]))
-        p.setClipPath(shape)
-        p.setPen(QColor(T["bg"]))
-        for tab in self.tabs.values():
-            p.setFont(tab.font())
-            p.drawText(QRectF(tab.geometry()), Qt.AlignCenter, tab.text())
-        if self.tabs[self.current].hasFocus():
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            p.drawPath(shape)
+        p = painter(self)
+        if self.underMouse() or self.hasFocus():
+            p.setPen(Qt.NoPen)
+            p.setBrush(tint("fg", .12))
+            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        lens.draw(p, self.icon_name, QPointF(17, 17), 17, tint("fg", 1.0 if self.underMouse() else .75))
+
+
+class Ground(QWidget):
+    """Общая подложка-капсула под группой."""
+
+    def paintEvent(self, _):
+        p = painter(self)
+        p.setPen(Qt.NoPen)
+        p.setBrush(voiceparts.fill())
+        p.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+
+
+class Finder(Ground):
+    """Поиск: лупа и поле на той же подложке."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(40)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(38, 0, 10, 0)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("Найти")
+        self.edit.setAccessibleName("Найти по названию")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.setStyleSheet("QLineEdit { background: transparent; border: none; padding: 0; font-size: 13px; }")
+        row.addWidget(self.edit)
+
+    def mousePressEvent(self, _):
+        self.edit.setFocus()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = painter(self)
+        ink = tint("fg", .9 if self.edit.hasFocus() else .5)
+        p.setPen(QPen(ink, 1.7, Qt.SolidLine, Qt.RoundCap))
+        p.drawEllipse(QPointF(21, 19), 5.2, 5.2)
+        p.drawLine(QPointF(25, 23), QPointF(28.2, 26.2))
 
 
 class Feed(QWidget):
@@ -499,58 +276,51 @@ class Feed(QWidget):
     def __init__(self, window):
         super().__init__(window)
         self.window_ = window
-        self.opened, self.t, self.anim, self.dragging = False, 0.0, None, False
+        self.opened, self.t, self.anim = False, 0.0, None
         self.pieces, self.offset = [], (QRectF(), 0.0, 0.0)  # снимки на время «перелива»
-        self.filter, self.rows, self.shape_of = "all", {}, None
+        self.filter, self.ran = "all", set()      # ran: что качалось в прошлый раз
         self.side = Side(self)
         box = QVBoxLayout(self.side)
-        box.setContentsMargins(14, 14, 8, 10)
-        box.setSpacing(8)
+        box.setContentsMargins(16, 16, 10, 0)
+        box.setSpacing(12)
         head = QHBoxLayout()
-        head.setContentsMargins(6, 0, 6, 0)
-        head.setSpacing(10)
-        head.addWidget(label("Улов", "title"))
+        head.setContentsMargins(8, 0, 6, 0)
+        head.setSpacing(12)
+        name = QLabel("Улов")
+        name.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 24px; font-weight: 700;")
+        self.name = name
+        head.addWidget(name)
         self.total = label("", "muted")
-        head.addWidget(self.total, 1, Qt.AlignBottom)
-        self.clear = button("Очистить", "", window.clear_history)
-        self.clear.setToolTip("Убрать всё из списка, файлы на диске останутся")
-        head.addWidget(self.clear)
-        self.cross = button("✕", "round", window.close_drawer)
-        self.cross.setFixedSize(30, 30)
-        self.cross.setStyleSheet("border-radius: 14px;")
-        self.cross.setAccessibleName("Закрыть")
-        head.addWidget(self.cross)
+        head.addWidget(self.total, 1, Qt.AlignVCenter)
+        cap = Ground()
+        cap.setFixedHeight(40)
+        keys = QHBoxLayout(cap)
+        keys.setContentsMargins(3, 3, 3, 3)
+        keys.setSpacing(2)
+        self.clear = Sweep(window.clear_history)
+        self.cross = Tool("close", "Закрыть", window.close_drawer)
+        keys.addWidget(self.clear)
+        keys.addWidget(self.cross)
+        head.addWidget(cap)
         box.addLayout(head)
-        strip = QWidget()
-        tabs = QHBoxLayout(strip)
-        tabs.setContentsMargins(0, 0, 6, 0)
-        tabs.setSpacing(2)
-        self.tabs = {}
-        for key, text in FILTERS:
-            tab = button(text, "tab", lambda k=key: self.pick(k))
-            self.tabs[key] = tab
-            tabs.addWidget(tab)
-        tabs.addStretch()
-        box.addWidget(strip)
-        self.glide = TabGlide(strip, self.tabs, "all")
-        self.search = QLineEdit()
-        self.search.setObjectName("search")
-        self.search.setPlaceholderText("Найти по названию")
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(lambda _: self.fill())
         line = QHBoxLayout()
         line.setContentsMargins(0, 0, 6, 0)
-        line.addWidget(self.search)
+        line.setSpacing(8)
+        self.tabs = voiceparts.Segments(FILTERS, "all", 66, 40)
+        self.tabs.tone = voiceparts.fill
+        self.tabs.changed.connect(self.pick)
+        line.addWidget(self.tabs)
+        self.finder = Finder()
+        self.search = self.finder.edit
+        self.search.textChanged.connect(lambda _: self.fill())
+        line.addWidget(self.finder, 1)
         box.addLayout(line)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        body = QWidget()
-        self.list = QVBoxLayout(body)
-        self.list.setContentsMargins(0, 0, 6, 0)
-        self.list.setSpacing(0)
-        self.scroll.setWidget(body)
-        box.addWidget(self.scroll, 1)
+        self.list = Catch()
+        self.list.opened.connect(window.open_peek)
+        self.list.asked.connect(self.act)
+        self.list.missed.connect(lambda: self.toast("Файл перемещён или удалён"))
+        self.list.menu.connect(self.context)
+        box.addWidget(self.list, 1)
         self.note = label("", "toast")
         self.note.setParent(self)
         self.note.setAlignment(Qt.AlignCenter)
@@ -571,12 +341,16 @@ class Feed(QWidget):
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
-        self.pick("all", False)
+        self.filter = "all"
+        if self.tabs.key() != "all":
+            self.tabs.blockSignals(True)
+            self.tabs.select("all")
+            self.tabs.blockSignals(False)
         self.setGeometry(self.window_.rect())
         self.show()
         self.raise_()
-        self.fill()
-        self.scroll.verticalScrollBar().setValue(0)
+        self.place()
+        self.fill(True)
         self.run(1.0)
         self.clock.start(500)
         self.setFocus()
@@ -612,32 +386,19 @@ class Feed(QWidget):
         """Снимает части панели и прячет её саму: дальше рисуем только снимки."""
         self.place()
         self.side.show()
-        for index in range(self.list.count()):  # только что добавленные строки Qt покажет позже
-            item = self.list.itemAt(index).widget()
-            if item and not (item.isHidden() and item.testAttribute(Qt.WA_WState_ExplicitShowHide)):
-                item.show()
         QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         ratio = self.devicePixelRatioF()
-        parts = [item for item in self.side.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
-                 if item is not self.scroll and not item.isHidden()]
-        view, body = self.scroll.viewport(), self.scroll.widget()
-        floor = view.mapTo(self.side, QPoint(0, 0)).y() + view.height()  # ниже список обрезан
-        for index in range(self.list.count()):
-            item = self.list.itemAt(index).widget()
-            if item and not item.isHidden():
-                parts.append(item)
-        parts.sort(key=lambda item: item.mapTo(self.side, QPoint(0, 0)).y())
         self.pieces = []
-        for item in parts:
-            at = item.mapTo(self.side, QPoint(0, 0))
-            height = min(item.height(), floor - at.y()) if item.parentWidget() is body else item.height()
-            if height <= 0 or item.width() <= 0:
+        for item in self.side.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            if item is self.list or item.isHidden() or item.width() <= 0 or item.height() <= 0:
                 continue
-            pix = QPixmap(round(item.width() * ratio), round(height * ratio))
+            pix = QPixmap(round(item.width() * ratio), round(item.height() * ratio))
             pix.setDevicePixelRatio(ratio)
             pix.fill(Qt.transparent)
-            item.render(pix, QPoint(), QRegion(0, 0, item.width(), height), QWidget.DrawChildren)
-            self.pieces.append((at.x(), at.y(), pix))
+            item.render(pix, QPoint(), QRegion(item.rect()), QWidget.DrawChildren)
+            self.pieces.append((item.x(), item.y(), pix))
+        self.pieces.sort(key=lambda piece: piece[1])
+        self.pieces += self.list.pieces(self.list.x(), self.list.y())
         self.side.hide()
 
     def arrive(self):
@@ -645,7 +406,7 @@ class Feed(QWidget):
         if self.opened:
             self.t = 1.0
             self.side.show()
-            self.side.setFocus()
+            self.list.setFocus()
         else:
             self.t = 0.0
             self.hide()
@@ -659,7 +420,7 @@ class Feed(QWidget):
         return QRectF(self.window_.catcher.geometry())
 
     def panel_rect(self) -> QRectF:
-        wide = min(560, self.width() - 80)
+        wide = min(620, self.width() - 80)
         return QRectF((self.width() - wide) // 2, 52, wide, self.height() - 104)
 
     def blob_now(self):
@@ -703,12 +464,32 @@ class Feed(QWidget):
         if not self.side.geometry().contains(event.position().toPoint()):
             self.window_.close_drawer()
 
-    def pick(self, key, refill=True):
+    def pick(self, key):
         self.filter = key
-        self.glide.go(key)
-        if refill:
-            self.fill()
-            self.scroll.verticalScrollBar().setValue(0)
+        self.list.target = 0.0
+        self.fill()
+
+    def act(self, action, task):
+        window = self.window_
+        {"open": lambda: window.open_file(task), "folder": lambda: window.show_in_folder(task),
+         "phone": lambda: window.to_phone(task.files), "again": lambda: window.again(task),
+         "forget": lambda: window.forget(task), "cancel": lambda: window.cancel_task(task)}[action]()
+
+    def context(self, task, point):
+        window = self.window_
+        menu = round_menu(QMenu(self))
+        if task.status == "done" and there(task):
+            menu.addAction("Открыть", lambda: window.open_file(task))
+            menu.addAction("Показать в папке", lambda: window.show_in_folder(task))
+            menu.addAction("На телефон", lambda: window.to_phone(task.files))
+        elif task.status != "run":
+            menu.addAction("Повторить", lambda: window.again(task))
+        menu.addAction("Скопировать ссылку", lambda: self.copy(task))
+        menu.addSeparator()
+        menu.addAction("Отменить и убрать" if task.status == "run" else "Убрать из списка", lambda: window.forget(task))
+        dress(menu)
+        menu.exec(point)
+        menu.deleteLater()
 
     def shown(self):
         query = self.search.text().strip().lower()
@@ -726,53 +507,37 @@ class Feed(QWidget):
     def summary(self):
         done = [t for t in self.window_.tasks if t.status == "done"]
         size = sum(t.size for t in done)
-        self.total.setText(f"{len(done)} готово · {weight(size)}" if done else "")
+        self.total.setText(f"{len(done)} {count_word(len(done))} · {weight(size)}" if done else "")
         self.clear.setEnabled(any(t.status != "run" for t in self.window_.tasks))
 
-    def fill(self):
+    def fill(self, fresh=False):
+        """Собрать список заново: что осталось — доедет на новое место, лишнее растает."""
         if not self.isVisible():
             return
-        bar = self.scroll.verticalScrollBar()
-        position = bar.value()
-        while self.list.count():
-            item = self.list.takeAt(0)
-            if item.widget():
-                item.widget().hide()
-                item.widget().deleteLater()
-        self.rows = {}
-        found = self.shown()[:80]
+        found = self.shown()[:200]
+        groups = []
         running = [t for t in found if t.status == "run"]
         if running:
-            self.section("СЕЙЧАС")
-            for index, task in enumerate(running):
-                self.add(task, Now(self, task, index == 0))
-        for day in ("СЕГОДНЯ", "ВЧЕРА", "РАНЬШЕ"):
+            groups.append(("run", "Сейчас", running))
+        for key, day in (("today", "Сегодня"), ("yesterday", "Вчера"), ("older", "Раньше")):
             group = [t for t in found if t.status != "run" and day_of(t) == day]
             if group:
-                self.section(day)
-                for task in group:
-                    self.add(task, Item(self, task))
-        if not found:
-            empty = label("Тут пусто" if self.window_.tasks else "Улов пока пуст", "muted")
-            empty.setAlignment(Qt.AlignCenter)
-            empty.setContentsMargins(0, 60, 0, 0)
-            self.list.addWidget(empty)
-        self.list.addStretch()
+                groups.append((key, day, group))
+        asked = bool(self.search.text().strip())
+        self.list.empty = (("Не нашлось", "Попробуй другое слово") if asked else
+                           ("Сейчас ничего не качается", "Вставь ссылку на главном экране") if self.filter == "run" else
+                           ("Здесь пусто", "Таких файлов ещё не было") if self.window_.tasks else
+                           ("Улов пока пуст", "Вставь ссылку на главном экране"))
+        self.list.set(groups, fresh)
+        for task in self.ran:
+            if task.status == "done":
+                self.list.catch(task)
+        self.ran = {t for t in self.window_.tasks if t.status == "run"}
         self.summary()
-        QTimer.singleShot(0, self, lambda: bar.setValue(position))
-
-    def section(self, text):
-        head = label(text, "day")
-        head.setContentsMargins(6, 8, 0, 5)
-        self.list.addWidget(head)
-
-    def add(self, task, row):
-        self.rows[task] = row
-        self.list.addWidget(row)
 
     def touch(self, task):
-        if task in self.rows:
-            self.rows[task].update()
+        if self.isVisible() and task in self.list.slots:
+            self.list.wake()
 
     def sample(self):
         """Две точки в секунду для графика скорости."""

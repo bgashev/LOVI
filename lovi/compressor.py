@@ -23,7 +23,7 @@ from .island import faded
 from .parts import font
 from .press import Unit
 from .pressrun import RunStage
-from .widgets import T, WINDOW, label, window_shape
+from .widgets import corner, T, label, window_shape
 from .cutoutparts import Choice as Glass, Go, Key, Soft, face, icon
 from .cutoutparts import ICONS
 from .showcase import glass_lens
@@ -845,7 +845,7 @@ class Compressor(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
+        p.fillPath(window_shape(self.rect(), corner(self)),
                    QColor(T["bg"]))
         if self.state == "setup":
             flat(p, QRectF(self.panel()).adjusted(.5, .5, -.5, -.5), 26)

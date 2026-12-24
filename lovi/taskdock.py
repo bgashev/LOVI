@@ -5,7 +5,7 @@ import math
 import os
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -329,9 +329,14 @@ class TaskDock(QWidget):
         bridge = getattr(self.host, "phone_page", None)
         home = home and (bridge is None or bridge.isHidden())  # поверх «Моста» не лезем
         want = home and bool(self.visible_rows(now) or self.unfinished() or self.opened)
-        self.button.setVisible(want)
+        head = self.head()
+        if head is None:
+            self.button.setVisible(want)
+        else:
+            want = self.settle_button(head, want)
         if want:
-            self.place_button()
+            if head is None:
+                self.place_button()
             self.button.raise_()
             running = sum(r.state == "run" for r in self.visible_rows(now))
             self.setAccessibleName(f"Задачи: идёт {running}" if running else "Задачи: всё готово")
@@ -354,6 +359,39 @@ class TaskDock(QWidget):
         if self.opened:
             self.place()
             self.update()
+
+    def head(self):
+        """Ряд шапки: капсула стоит в нём последней и едет вместе с соседями."""
+        head = getattr(self.host, "head", None)
+        return head if head is not None and self.button in head.slots else None
+
+    def settle_button(self, head, want):
+        """Показать или убрать капсулу. На другое место (в строку LOVI Drop) не прыгает: тает там и
+        проступает тут. Возвращает, должна ли она сейчас быть видна."""
+        slot, radar = head.slots[self.button], getattr(self.host, "radar", None)
+        spot = None
+        if radar is not None and not radar.isHidden():
+            corner = radar.corner()
+            spot = QPoint(corner.x() - self.button.width(), corner.y() - 16)
+        if (spot is None) != (slot.spot is None) and slot.at:
+            head.want(self.button, False)
+            if slot.at:          # ещё тает на старом месте
+                return False
+        slot.spot = spot
+        head.want(self.button, want)
+        return want
+
+    def follow(self):
+        """Окно сменило размер: капсула и всплывашка сразу у своего края."""
+        if self.button.isHidden():
+            return
+        was = self.button.x()
+        head = self.head()
+        if head is None:
+            self.place_button()
+        elif head.slots[self.button].spot is not None:
+            self.settle_button(head, head.wanted(self.button))
+        self.pill.move(self.pill.x() + self.button.x() - was, self.pill.y())
 
     def place_button(self):
         phone = getattr(self.host, "phone_btn", None)

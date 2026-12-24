@@ -200,8 +200,9 @@ class Files(unittest.TestCase):
                 out.write(source)
             score = files.from_musicxml(path)
             self.assertEqual(score.meters, [(0, 3, 4)])
-            self.assertEqual([(e.t // Q, round(e.d / Q, 2)) for e in score.line(0, 0)], [(2, 1), (3, .33), (3, .33), (3, .33), (4, 5)])
-            self.assertEqual([(e.t // Q, e.d // Q) for e in score.line(1, 0)], [(3, 3), (6, 3)])
+            self.assertEqual([(e.t // Q, round(e.d / Q, 2)) for e in score.line(0, 0)], [(0, 1), (1, .33), (1, .33), (1, .33), (2, 5)])
+            self.assertEqual(score.setup, {"pickup": Q})          # затакт так и остался затактом
+            self.assertEqual([(e.t // Q, e.d // Q) for e in score.line(1, 0)], [(1, 3), (4, 3)])
             self.assertEqual(len(score.tuplets), 1)
             for bad in ("<html/>", "не ноты", "<score-partwise/>"):
                 with open(path, "w", encoding="utf-8") as out:

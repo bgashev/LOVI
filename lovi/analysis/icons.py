@@ -34,7 +34,13 @@ def draw(p, kind, box, color):
         p.setBrush(QColor(color))
         p.drawPath(_poly(points))
 
-    if kind == "play":
+    if kind == "scan":
+        for x, y in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            a, b = 4 + 16 * x, 4 + 16 * y
+            dx, dy = (4 if not x else -4), (4 if not y else -4)
+            line((a, b + dy), (a, b), (a + dx, b))
+        line((7, 12), (17, 12))
+    elif kind == "play":
         fill((8, 5), (19, 12), (8, 19))
     elif kind == "pause":
         fill((7, 6), (9, 6), (9, 18), (7, 18))
@@ -79,6 +85,14 @@ def draw(p, kind, box, color):
         p.drawRoundedRect(QRectF(9, 3, 6, 11), 3, 3)
         p.drawArc(QRectF(6, 5, 12, 13), 180 * 16, 180 * 16)
         line((12, 18), (12, 21))
+    elif kind == "rec":
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(6, 6, 12, 12))
+    elif kind == "mix":
+        for x, y in ((6, 9), (12, 15), (18, 7)):
+            line((x, 4), (x, 20))
+            p.drawEllipse(QRectF(x - 2.4, y - 2.4, 4.8, 4.8))
     elif kind == "metro":
         line((9, 20), (7, 6), (17, 6), (15, 20), (9, 20))
         line((12, 16), (16, 7))
@@ -135,6 +149,33 @@ def draw(p, kind, box, color):
         line((9, 5), (8.6, 9), (5.6, 12))
         line((15, 5), (15.4, 9), (18.4, 12))
         line((3, 19), (21, 19))
+    elif kind in ("zoomin", "zoomout"):
+        p.drawEllipse(QRectF(4, 4, 12.5, 12.5))
+        line((15, 15), (20, 20))
+        line((7.6, 10.25), (12.9, 10.25))
+        if kind == "zoomin":
+            line((10.25, 7.6), (10.25, 12.9))
+    elif kind == "sun":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(8, 8, 8, 8))
+        for a, b in (((12, 2.5), (12, 4.5)), ((12, 19.5), (12, 21.5)), ((2.5, 12), (4.5, 12)), ((19.5, 12), (21.5, 12)),
+                     ((5.3, 5.3), (6.7, 6.7)), ((17.3, 17.3), (18.7, 18.7)), ((5.3, 18.7), (6.7, 17.3)), ((17.3, 6.7), (18.7, 5.3))):
+            line(a, b)
+    elif kind == "moon":
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(19.5, 14.5))
+        path.cubicTo(12, 17.5, 6.5, 11, 9.5, 4.5)
+        path.cubicTo(1, 8, 3, 20, 12, 20)
+        path.cubicTo(15.5, 20, 18.3, 18, 19.5, 14.5)
+        p.drawPath(path)
+    elif kind in ("mark_a", "mark_b"):              # скобка и полоска, к которой она встаёт
+        way = 1 if kind == "mark_a" else -1
+        at = lambda x: 12 + (x - 12) * way
+        line((at(11), 4), (at(6), 4), (at(6), 20), (at(11), 20))
+        line((at(19), 12), (at(11), 12))
+        line((at(14), 9), (at(11), 12), (at(14), 15))
     elif kind == "stop":
         fill((7, 7), (17, 7), (17, 17), (7, 17))
     elif kind in ("keep", "cut"):

@@ -19,11 +19,12 @@ from .clip import round_menu
 from .depth import IconButton
 from .lighttable import Table, Weigh, Weigher
 from .loader import card
+from .menusigns import dress
 from .parts import font
 from .showcase import AddKey, GlassSegmented, Strip, glass, glass_lens, sign
 from .sand import COLORS, KIND_NAMES, Stage, Unit
 from .smart import halt
-from .widgets import T, groove, WINDOW, animate, button, label, window_shape
+from .widgets import corner, T, groove, animate, button, label, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 24
 ROW, GAP = 60, 8  # высота полки файлов и зазор между карточками
@@ -854,6 +855,7 @@ class Converter(QWidget):
             action.setCheckable(True)
             action.setChecked((key == "own") == own)
             action.triggered.connect(lambda _=False, key=key: (self.dest.select(key), self.refresh()))
+        dress(menu)
         menu.exec(self.dest_btn.mapToGlobal(QPoint(0, -76)))
 
     def table_rects(self):
@@ -962,7 +964,7 @@ class Converter(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
+        p.fillPath(window_shape(self.rect(), corner(self)),
                    QColor(T["bg"]))
         p.setPen(Qt.NoPen)
         if self.table_on:

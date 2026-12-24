@@ -1,6 +1,6 @@
 """Правки партитуры. Каждая функция меняет Score на месте и оставляет его верным:
 голоса не накладываются сами на себя, за концом пьесы появляются новые такты."""
-from .model import LEFT, Q, RIGHT, WHOLE, Mark, Pitch, Span, Tuplet, Event, at_place, moved, spell
+from .model import LEFT, PARTS, Q, RIGHT, VOICES, WHOLE, Mark, Pitch, Span, Tuplet, Event, at_place, moved, spell
 from ..analysis.score import spelling
 
 LOW, HIGH = 21, 108          # клавиатура рояля
@@ -22,6 +22,7 @@ def tidy(score):
     score.repeats = [r for r in score.repeats if r[0] < last]
     score.voltas = [(a, min(b, last - 1), n) for a, b, n in score.voltas if a < last]
     score.clefs = [c for c in score.clefs if c[0] < last]
+    score.breaks = [b for b in score.breaks if 0 < b[0] < last]
 
 
 def grow(score, t):
@@ -38,7 +39,76 @@ def set_parts(score, parts):
         setattr(score, name, [moved(x, staff=way[x.staff]) for x in getattr(score, name) if x.staff in way])
     score.clefs = sorted((b, way[s], c) for b, s, c in score.clefs if s in way)
     score.parts = [tuple(p) for p in parts]
+    if not parts:
+        score.setup = {k: v for k, v in score.setup.items() if k not in ("solo", "tabs")}
     tidy(score)
+
+
+def set_piano(score, on):
+    """Рояль в составе или нет. Без него должен остаться хоть кто-то."""
+    if not on and not score.parts:
+        return
+    score.setup = {**{k: v for k, v in score.setup.items() if k != "solo"}, **({} if on else {"solo": 1})}
+    if not on:
+        for name in ("events", "tuplets", "spans"):
+            setattr(score, name, [x for x in getattr(score, name) if x.staff > 1])
+        score.marks = [m for m in score.marks if m.staff > 1 or m.kind != "lyric"]
+        score.clefs = [c for c in score.clefs if c[1] > 1]
+    tidy(score)
+
+
+def toggle_part(score, key):
+    """Инструмент в состав или из состава."""
+    parts = [p for p in score.parts if p[0] != key]
+    if len(parts) == len(score.parts):
+        parts.append((key, 1))
+    set_parts(score, sorted(parts, key=lambda p: list(PARTS).index(p[0])))
+
+
+def extract(score, staves):
+    """Отдельная партия: свои ноты и всё общее (темп, разделы, повторы)."""
+    out = type(score).parse(score.dump())
+    keep = [score.part(s) for s in staves if s > 1]
+    grand = [s for s in staves if s < 2]
+    for name in ("events", "tuplets"):
+        setattr(out, name, [x for x in getattr(out, name) if x.staff in staves])
+    common = ("section", "tempo", "chord", "words")
+    out.marks = [m for m in out.marks if m.staff in staves or m.staff == 0 and m.kind in common + ("dynam",)]
+    out.spans = [s for s in out.spans if s.staff in staves or s.staff == 0 and s.kind in ("cresc", "dim")]
+    out.clefs = [c for c in out.clefs if c[1] in staves]
+    way = {s: 2 + n for n, s in enumerate(x for x in staves if x > 1)}
+    for name in ("events", "tuplets", "marks", "spans"):
+        setattr(out, name, [moved(x, staff=way.get(x.staff, x.staff)) for x in getattr(out, name)])
+    out.clefs = [(b, way.get(s, s), c) for b, s, c in out.clefs]
+    out.parts, out.breaks = keep, []
+    out.setup = {k: v for k, v in out.setup.items() if k in ("pickup", "tabs", "size")}
+    if not grand:
+        out.setup["solo"] = 1
+    tidy(out)
+    return out
+
+
+def set_pickup(score, ticks):
+    """Затакт длиной ticks (0 — без него). Музыка остаётся на месте, такты перечерчиваются."""
+    end = score.end
+    score.setup = {**{k: v for k, v in score.setup.items() if k != "pickup"},
+                   **({"pickup": ticks} if 0 < ticks < score.full(0) else {})}
+    grow(score, end)
+    mend(score)
+    tidy(score)
+
+
+def set_setup(score, **changes):
+    """Кегль, тактов в строке, громкости… None или 0 — как по умолчанию."""
+    score.setup = {k: v for k, v in {**score.setup, **changes}.items() if v}
+
+
+def part_break(score, bar, kind):
+    """Перенос перед тактом: строка → страница; такой же — снять."""
+    if not 0 < bar < score.bars:
+        return
+    same = (bar, kind) in score.breaks
+    score.breaks = sorted([b for b in score.breaks if b[0] != bar] + ([] if same else [(bar, kind)]))
 
 
 def clear(score, staff, voice, a, b, keep=None):
@@ -110,11 +180,15 @@ def pitch_to(score, event, old, new):
 
 def stepped(score, event, pitch, steps):
     """Звук на steps ступеней выше по ладу."""
+    if score.kind(event.staff) == "drums":
+        return at_place(pitch.place + steps, 0)
     return at_place(pitch.place + steps, None, score.key_at(event.t)[0])
 
 
 def half(score, event, pitch, n):
     """Звук на n полутонов выше: вверх пишем диезами, вниз бемолями, свои ноты лада — как в ключе."""
+    if score.kind(event.staff) == "drums":                    # у барабанов нет полутонов: шаг — другой барабан
+        return at_place(pitch.place + (n if abs(n) < 12 else n // 12 * 7), 0)
     fifths, minor = score.key_at(event.t)
     midi = pitch.midi + n
     if n % 12 == 0:
@@ -244,7 +318,7 @@ def transpose(score, picked, semitones):
                       for bar, f, m in score.keys]
     out = []
     for e in score.events:
-        if everything or e.id in picked:
+        if (everything or e.id in picked) and score.kind(e.staff) != "drums":
             fifths, minor = score.key_at(e.t) if everything else before[e.id]
             high = [spell(p.midi + semitones, fifths, minor) for p in e.pitches]
             if min(p.midi for p in high) >= LOW and max(p.midi for p in high) <= HIGH:
@@ -277,6 +351,7 @@ def _slide(score, t, by):
 
 def insert_bars(score, bar, count=1):
     """Пустые такты перед bar (bar == bars — в конец)."""
+    bar = max(bar, 1) if score.setup.get("pickup") else bar        # перед затактом ничего не бывает
     t, size = score.starts()[bar], score.size(min(bar, score.bars - 1))
     score.events = [moved(e, d=t - e.t) if e.t < t < e.end else e for e in score.events]
     _slide(score, t, size * count)
@@ -285,6 +360,7 @@ def insert_bars(score, bar, count=1):
     score.repeats = [(b + count if b >= bar else b, kind) for b, kind in score.repeats]
     score.voltas = [(a + count if a >= bar else a, b + count if b >= bar else b, n) for a, b, n in score.voltas]
     score.clefs = [(b + count if b >= bar else b, s, c) for b, s, c in score.clefs]
+    score.breaks = [(b + count if b >= bar else b, kind) for b, kind in score.breaks]
     score.bars += count
 
 
@@ -295,12 +371,13 @@ def delete_bars(score, first, last):
     count = last - first + 1
     if count >= score.bars:
         score.events, score.tuplets, score.marks, score.spans, score.slurs = [], [], [], [], []
-        score.repeats, score.voltas, score.clefs = [], [], []
+        score.repeats, score.voltas, score.clefs, score.breaks = [], [], [], []
+        score.setup = {k: v for k, v in score.setup.items() if k != "pickup"}
         score.bars = 1
         return
     key, meter = score.key(min(last + 1, score.bars - 1)), score.meter(min(last + 1, score.bars - 1))
     for staff in score.staves:
-        for voice in (0, 1):
+        for voice in range(VOICES):
             clear(score, staff, voice, a, b)
     score.tuplets = [x for x in score.tuplets if not a <= x.t < b]
     score.marks = [m for m in score.marks if not a <= m.t < b]
@@ -310,9 +387,12 @@ def delete_bars(score, first, last):
     back = lambda x: x - count if x > last else x
     score.repeats = [(back(x), kind) for x, kind in score.repeats if not gone(x)]
     score.clefs = [(back(x), s, c) for x, s, c in score.clefs if not gone(x)]
+    score.breaks = [(back(x), kind) for x, kind in score.breaks if not gone(x)]
     score.voltas = [(back(x) if not gone(x) else first, back(y) if not gone(y) else first - 1, n)
                     for x, y, n in score.voltas if not (gone(x) and gone(y))]
     _slide(score, b, a - b)
+    if first == 0:
+        score.setup = {k: v for k, v in score.setup.items() if k != "pickup"}
     for name, own in (("keys", key), ("meters", meter)):
         kept = [x for x in getattr(score, name) if x[0] < first] + [(first, *own)] + \
             [(x[0] - count, *x[1:]) for x in getattr(score, name) if x[0] > last + 1]
@@ -337,6 +417,8 @@ def set_key(score, bar, fifths, minor):
 def set_meter(score, bar, n, d):
     """Размер с такта bar: музыка остаётся на месте, такты перечерчиваются."""
     end = max([score.end, *(e.end for e in score.events)])
+    if bar == 0 and score.setup.get("pickup", 0) >= n * WHOLE // d:
+        score.setup = {k: v for k, v in score.setup.items() if k != "pickup"}
     score.meters = sorted([m for m in score.meters if m[0] < bar] + [(bar, n, d)])
     score.bars = max(bar + 1, 1)
     grow(score, end)
@@ -442,6 +524,45 @@ def mark(score, t, kind, text, staff=0):
         score.marks.sort(key=lambda m: m.t)
 
 
+def syllables(line):
+    """«Спи, мо-я ра-дость» → ["Спи,", "мо-", "я", "ра-", "дость"]; «_» — пропустить ноту."""
+    out = []
+    for word in line.replace("–", "-").split():
+        parts = [x for x in word.split("-") if x]
+        out += [x + "-" for x in parts[:-1]] + ([parts[-1] + ("-" if word.endswith("-") else "")] if parts else [])
+    return out
+
+
+def sung(score):
+    """Где начинаются ноты, под которыми стоят слова: первый голос вокальной партии или верхнего стана."""
+    return sorted(e.t for e in score.events if e.staff == score.sung and e.voice == 0)
+
+
+def sing(score, t, line):
+    """Разложить строку слов по нотам, начиная с t: по слогу на ноту. Возвращает, сколько слогов не поместилось."""
+    places, said = [x for x in sung(score) if x >= t], syllables(line)
+    if not said:
+        score.marks = [m for m in score.marks if m.kind != "lyric" or m.t != t]
+        return 0
+    taken = dict(zip(places, said))
+    score.marks = [m for m in score.marks if m.kind != "lyric" or m.t not in taken]
+    score.marks += [Mark(at, "lyric", text[:24], score.sung) for at, text in taken.items() if text.strip("-") != "_"]
+    score.marks.sort(key=lambda m: m.t)
+    return max(0, len(said) - len(places))
+
+
+def sung_line(score, t):
+    """Слова с этого места до конца фразы (до ноты без слога) одной строкой — чтобы поправить их разом."""
+    here, out = {m.t: m.text for m in score.marks if m.kind == "lyric"}, []
+    for at in sung(score):
+        if at < t:
+            continue
+        if at not in here:
+            break
+        out.append(here[at])
+    return " ".join(out).replace("- ", "-")
+
+
 def span(score, t, end, kind, staff=0):
     """Знак от и до: такой же снимается, похожие на этом месте уступают."""
     same = Span(t, end, kind, staff)
@@ -473,7 +594,7 @@ def sign(score, bar, kind):
         score.repeats.remove(pair)
         return
     if kind not in ("start", "end"):                          # переход в такте один
-        score.repeats = [r for r in score.repeats if r[0] != bar or r[1] in ("start", "end")]
+        score.repeats = [r for r in score.repeats if r[0] != bar or r[1] in ("start", "end", "dbl")] if kind != "dbl" else score.repeats
     score.repeats = sorted([*score.repeats, pair])
 
 

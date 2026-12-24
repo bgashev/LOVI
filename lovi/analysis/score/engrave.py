@@ -295,6 +295,23 @@ def _write(p, x, y, text, size, anchor="start", **style):
     return wide
 
 
+def headline(p, x, y, text, size, room):
+    """Название целиком: длинное становится мельче, совсем длинное — в две ровные строки."""
+    style = {"display": True, "bold": True}
+    measure = lambda line: QFontMetricsF(_font(size, **style)).horizontalAdvance(line) / 10
+    wide = measure(text)
+    if wide <= room:
+        return _write(p, x, y, text, size, "middle", **style)
+    if wide * .62 <= room or " " not in text:
+        return _write(p, x, y, text, size * room / wide, "middle", **style)
+    words = text.split()
+    cut = min(range(1, len(words)), key=lambda n: abs(measure(" ".join(words[:n])) - measure(" ".join(words[n:]))))
+    pair = " ".join(words[:cut]), " ".join(words[cut:])
+    size *= min(.62, room / max(map(measure, pair)))
+    for n, line in enumerate(pair):
+        _write(p, x, y - size * (.95 - 1.12 * n), line, size, "middle", **style)
+
+
 def paint(p, page, number, total, options, target, ink="#16130f"):
     """Нарисовать лист page в прямоугольник target."""
     p.save()
@@ -304,7 +321,7 @@ def paint(p, page, number, total, options, target, ink="#16130f"):
     p.setPen(QColor(ink))
     unit = page.inner
     if number == 0:
-        _write(p, page.width / 2, 175 * unit, options.title, 76 * unit, "middle", display=True, bold=True)
+        headline(p, page.width / 2, 175 * unit, options.title, 76 * unit, page.width - 2 * SIDE * unit)
         if options.subtitle:
             _write(p, page.width / 2, 250 * unit, options.subtitle, 38 * unit, "middle")
     else:

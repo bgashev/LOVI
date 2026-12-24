@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
 from ..parts import font
 from .. import tips
 from ..accent import shades
-from ..widgets import T, groove, thumb, WINDOW, window_shape
+from ..widgets import corner, T, groove, thumb, window_shape
 from . import guides
 
 KIND_TITLES = {"text": "Ум", "image": "Картинки", "video": "Видео", "voice": "Голос",
@@ -124,7 +124,7 @@ def grain():
 def outline(widget):
     """Контур всего окна в координатах виджета: за скруглённые углы рисовать нельзя."""
     window = widget.window()
-    radius = 0 if window.isMaximized() or window.isFullScreen() else WINDOW["radius"]
+    radius = corner(window)
     return window_shape(QRect(-widget.mapTo(window, QPoint(0, 0)), window.size()), radius)
 
 

@@ -1,9 +1,35 @@
 """Мягкие края разговора: у верха и низа текст размывается и тает, а не обрезается ровной кромкой."""
+import math
+
 from PySide6.QtCore import QPointF, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QGraphicsEffect
 
-DEEP = 64   # высота размытой полосы
+DEEP = 92   # высота размытой полосы
+STOPS = 12  # точек на кривой перехода
+# слои размытия: (во сколько раз ужать, ширина Гаусса там) — каждый следующий вдвое-втрое мягче
+LEVELS = ((2, 1.1), (4, 1.5), (8, 1.9))
+
+
+def curve():
+    """Доли слоёв от края (0) внутрь (1): [чёткий, мягкий, мягче, совсем мягкий] в каждой точке.
+
+    Сила размытия нарастает к краю плавно, а непрозрачность там же сходит в ноль: ни среза, ни
+    призраков букв. В каждой точке доли в сумме равны непрозрачности, поэтому край не белеет."""
+    rows = []
+    for n in range(STOPS + 1):
+        t = n / STOPS
+        x = min(1.0, t / .8)
+        solid = x * x * (3 - 2 * x)
+        level = len(LEVELS) * (1 - t) ** 1.6
+        low = min(int(level), len(LEVELS) - 1)
+        part = [0.0] * (len(LEVELS) + 1)
+        part[low], part[low + 1] = solid * (1 - (level - low)), solid * (level - low)
+        rows.append((t, part))
+    return rows
+
+
+CURVE = curve()
 
 
 class Edges(QGraphicsEffect):
@@ -53,22 +79,18 @@ class Edges(QGraphicsEffect):
                 continue
             edge = 0.0 if inward > 0 else float(deep)
             area = QRectF(0, 0, wide, deep)
-            # размытие нарастает к краю ступенями и считается в каждом кадре, и на ходу тоже:
-            # иначе оно «щёлкает» после остановки
-            soft, deeper = self.blurred(band)
-            # в каждой точке доли трёх слоёв в сумме не больше единицы, иначе край белеет
-            at = (0, .25, .5, .75, 1)
-            for layer, part, rest in ((band, (0, 0, .25, .75, 1), 1.0),
-                                      (soft, (0, .2, .45, .2, 0), 0.0),
-                                      (deeper, (.25, .35, .1, 0, 0), 0.0)):
-                stops = [(x, rest + (w - rest) * share) for x, w in zip(at, part)]
+            # считается в каждом кадре, и на ходу тоже: иначе размытие «щёлкает» после остановки
+            layers = [band, *self.blurred(band)]
+            for number, layer in enumerate(layers):
+                rest = 0.0 if number else 1.0
                 made = QPainter(layer)
-                self.mask(made, area, edge, edge + inward * deep, stops)
+                self.mask(made, area, edge, edge + inward * deep,
+                          [(t, rest + (part[number] - rest) * share) for t, part in CURVE])
                 made.end()
             made = QPainter(band)
             made.setCompositionMode(QPainter.CompositionMode_Plus)
-            made.drawPixmap(QPointF(0, 0), soft)
-            made.drawPixmap(QPointF(0, 0), deeper)
+            for layer in layers[1:]:
+                made.drawPixmap(QPointF(0, 0), layer)
             made.end()
             painter.drawPixmap(QPointF(0, first), band)
 
@@ -95,19 +117,44 @@ class Edges(QGraphicsEffect):
 
     @staticmethod
     def blurred(sharp):
-        """Две силы размытия. Ужимаем всегда вдвое за шаг и так же растягиваем обратно: один
-        большой скачок давал двоящиеся буквы и квадраты."""
-        sizes = [sharp.size()]
-        step, made = sharp, []
-        for _ in range(3):
-            step = step.scaled(max(1, step.width() // 2), max(1, step.height() // 2),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            sizes.append(step.size())
-        for depth in (2, 3):
-            soft = step if depth == 3 else step.scaled(
-                sizes[2], Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            for size in reversed(sizes[:depth]):
-                soft = soft.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-            soft.setDevicePixelRatio(sharp.devicePixelRatio())
-            made.append(soft)
+        """Три силы настоящего размытия по Гауссу. Мягкое считаем на уменьшенной картинке: там те же
+        пятна стоят в десятки раз дешевле, а растянутые обратно они неотличимы."""
+        made, small, size = [], sharp, 1
+        for shrink, sigma in LEVELS:
+            while size < shrink:
+                small = small.scaled(max(1, (small.width() + 1) // 2), max(1, (small.height() + 1) // 2),
+                                     Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+                size *= 2
+            small = gauss(small, sigma)       # следующий слой мягчит уже смягчённое
+            full = small
+            while full.width() * 2 < sharp.width():
+                full = full.scaled(full.width() * 2, full.height() * 2, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            full = full.scaled(sharp.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            full.setDevicePixelRatio(sharp.devicePixelRatio())
+            made.append(full)
         return made
+
+
+def gauss(pix, sigma):
+    """Размытие по Гауссу сдвинутыми копиями: по горизонтали, потом по вертикали. Всё внутри Qt."""
+    reach = max(1, round(sigma * 2.2))
+    weights = [math.exp(-k * k / (2 * sigma * sigma)) for k in range(-reach, reach + 1)]
+    for across in (True, False):
+        flat = QPixmap(pix)
+        flat.setDevicePixelRatio(1)
+        out = QPixmap(flat.size())
+        out.fill(Qt.transparent)
+        p = QPainter(out)
+        # бегущее среднее: Source с непрозрачностью смешивает и цвет, и альфу точно, а сложение (Plus)
+        # упиралось бы в потолок яркости и белило край
+        p.setCompositionMode(QPainter.CompositionMode_Source)
+        p.drawPixmap(0, 0, flat)
+        total = weights[reach]
+        for step in range(1, reach + 1):
+            for k in (-step, step):
+                total += weights[reach + step]
+                p.setOpacity(weights[reach + step] / total)
+                p.drawPixmap(k if across else 0, 0 if across else k, flat)
+        p.end()
+        pix = out
+    return pix

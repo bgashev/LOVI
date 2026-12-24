@@ -10,8 +10,9 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QV
 from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..typeface import DISPLAY, LOGO
-from ..widgets import T, button, label, round_menu
+from ..widgets import T, button, is_full, label, round_menu
 from .. import shadow
+from ..menusigns import dress
 from . import KINDS, TITLES, kind_of
 
 RADIUS, TOP = 20, 52
@@ -193,11 +194,6 @@ class ViewerWindow(QWidget):
             return host.take_files(1 if key == "convert" else 2, [path])
         if key == "phone":
             return host.to_phone([path])
-        if key == "ai":   # файл ложится во вложения чата LOVI AI
-            host.open_target("llm")
-            if host.tools.page is not None and hasattr(host.tools.page, "send_files"):
-                host.tools.page.send_files([path])
-            return
         host.open_target(key)
         if host.tools.page is not None and key != "viewpdf":
             host.tools.page.add([path])
@@ -209,21 +205,31 @@ class ViewerWindow(QWidget):
         if self.path and self.host is not None:
             self.host.reveal_path(Path(self.path))
 
-    def lovi_menu(self):
-        menu = round_menu(QMenu(self))
-        entries = [*self.lovi_entries()] if self.path else []
-        if self.path:
-            entries += [None, ("✦ Спросить LOVI AI про файл", lambda: self.to_tool("ai")),
-                        ("Отправить на телефон", lambda: self.to_tool("phone")),
-                        ("Показать в папке", self.reveal)]
-        entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
-                    ("Окно LOVI Studio", self.main_window)]
+    # значок по названию строки: одинаковые дела во всех просмотрщиках выглядят одинаково
+    def fill_menu(self, menu, entries):
+        """Строки меню со значками: [(название, действие или список вложенных) или None]. Возвращает {строка: действие}."""
         actions = {}
         for entry in entries:
             if entry is None:
                 menu.addSeparator()
+            elif isinstance(entry[1], list):
+                inside = round_menu(QMenu(entry[0], menu))
+                menu.addMenu(inside)
+                actions.update(self.fill_menu(inside, entry[1]))
             else:
                 actions[menu.addAction(entry[0])] = entry[1]
+        return actions
+
+    def lovi_menu(self):
+        menu = round_menu(QMenu(self))
+        entries = [*self.lovi_entries()] if self.path else []
+        if self.path:
+            entries += [None, ("Отправить на телефон", lambda: self.to_tool("phone")),
+                        ("Показать в папке", self.reveal)]
+        entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
+                    ("Окно LOVI Studio", self.main_window)]
+        actions = self.fill_menu(menu, entries)
+        dress(menu)
         chosen = menu.exec(self.menu_spot(menu, self.lovi))
         if chosen:
             actions[chosen]()
@@ -263,7 +269,7 @@ class ViewerWindow(QWidget):
         self.drops.setVisible(not full)
 
     def shape(self):
-        full = self.isMaximized() or self.isFullScreen()
+        full = is_full(self)
         round_corners(self, full)
         for grip in self.grips:
             grip.setVisible(not full)

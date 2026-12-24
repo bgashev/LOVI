@@ -1,4 +1,5 @@
 """«LOVI AI»: один разговор. Текст, картинки, видео и голос считает сам компьютер."""
+import math
 import os
 import re
 import threading
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import healer, stats, store as appstore
+from .. import healer, songname, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
 from ..studio import TOP, SIDE, FullPage
@@ -45,7 +46,7 @@ from .hints import Hint
 from .smooth import SmoothInput
 from .dropfx import DropField
 from .gate import Gate
-from . import flight, flow, history, route, shapes, trust, web
+from . import flight, flow, history, route, shapes, toolbook, trust, web
 from .. import voiceparts
 from ..screentext import service as screentext
 from ..screentext import engine as screenengine
@@ -1134,6 +1135,7 @@ class LlmPage(FullPage):
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
+        self.pulled = time.monotonic()         # окно тянут: рой доплывает, а не прыгает за каждой строкой
         self.rail.move(RAIL_X, 9)
         self.rail.raise_()
         self.place_drawer()
@@ -1152,6 +1154,11 @@ class LlmPage(FullPage):
             self.pads = (left_pad, right_pad)
             self.holder.layout().setContentsMargins(left_pad, 0, right_pad, 0)
             self.feed.setContentsMargins(left_pad + flow.GUTTER, 0, right_pad + 8, 0)
+        mini = getattr(self, "mini", None)
+        if mini is not None and mini.isVisible() and getattr(self, "mini_goal", None):
+            # колонка поехала вместе с окном: рой в том же кадре, не дожидаясь перекладки текста
+            self.mini_goal = (max(0, self.stack.x() + 70 + left_pad + flow.GUTTER - mini.width() - 12), self.mini_goal[1])
+            mini.move(self.mini_goal[0], mini.y())
 
     def grow_input(self):
         lines = self.input.document().size().height()  # строк, не пикселей
@@ -1389,8 +1396,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def open_look(self):
         if self.look is None:
             self.look = chatlook.Panel(self, self.set_look)
-        if self.look.isVisible():
-            return self.look.hide()
+        if self.look.isVisible() and not self.look.closing:
+            return self.look.leave()
         self.look.open_at(QPoint(self.rail.x(), self.rail.y() + self.rail.height() + 8))
 
     def set_look(self, zoom, face):
@@ -1420,6 +1427,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.mini = hero.Orb(self.mood, zoom=.36)
             self.mini.setParent(self)
             self.mini.pressed.connect(self.choose_form)
+            # поверх переписки — один раз: иначе при каждой перестановке они вылезали на открытые окна
+            self.down.raise_()
+            self.mini.raise_()
+            for over in (self.panel, getattr(self, "chooser", None), self.drawer):
+                if over is not None and over.isVisible():
+                    over.raise_()
         if not self.chat["messages"]:
             self.show_chat()
         self.talk_parts()
@@ -2117,18 +2130,49 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         low = view.mapTo(self, QPoint(0, view.height())).y()
         self.down.move(view.mapTo(self, QPoint(view.width() // 2, 0)).x() - 18, low - 44)
         self.down.setVisible(bool(self.chat["messages"]) and bar.maximum() - bar.value() > 90)
-        self.down.raise_()
         mini = getattr(self, "mini", None)
         if mini is None or not mini.isVisible():
             return
         park = self.stack.y() + 6
         if not answers or not answers[-1].isVisible():
+            self.mini_home = None
             return mini.move(8, park)
         spot = answers[-1].mapTo(self, QPoint(0, 0))
         left = self.scroll.widget().mapTo(self, QPoint(self.feed.contentsMargins().left(), 0)).x()
         y = spot.y() + 16 - mini.height() // 2
-        mini.move(max(0, left - mini.width() - 12), max(park, min(y, low - mini.height())))
-        mini.raise_()
+        # текст переложился (окно тянут, пришёл новый ответ) — рой доплывает; просто прокрутка — едет с текстом
+        home = (answers[-1], y + bar.value())
+        was, self.mini_home = getattr(self, "mini_home", None), home
+        goal = max(park, min(y, low - mini.height()))
+        if was is None or reduced_motion():
+            self.mini_off = 0.0
+        elif was != home or time.monotonic() - getattr(self, "pulled", 0.0) < .3:
+            self.mini_off = float(mini.y() - goal)
+        self.mini_goal = (max(0, left - mini.width() - 12), goal)
+        self.swim_mini()
+
+    def swim_mini(self):
+        """Рой мягко догоняет своё место: по высоте, а по ширине стоит вровень с колонкой."""
+        clock = getattr(self, "mini_clock", None)
+        if clock is None:
+            clock = self.mini_clock = QTimer(self)
+            clock.setTimerType(Qt.PreciseTimer)
+            clock.setInterval(12)
+            clock.timeout.connect(self.swim_step)
+        x, y = self.mini_goal
+        self.mini.move(x, round(y + self.mini_off))
+        if abs(self.mini_off) > .5 and not clock.isActive():
+            self.mini_stamp = time.monotonic()
+            clock.start()
+
+    def swim_step(self):
+        now = time.monotonic()
+        passed, self.mini_stamp = min(.05, now - self.mini_stamp), now
+        self.mini_off *= math.exp(-passed * 11)
+        if abs(self.mini_off) <= .5:
+            self.mini_off = 0.0
+            self.mini_clock.stop()
+        self.swim_mini()
 
     def to_end(self):
         bar = self.scroll.verticalScrollBar()
@@ -2182,11 +2226,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         start = QRect(self.dock.mapTo(self, QPoint(0, 0)), QSize(self.dock.width(), 62))
         if target.width() < 20:
             return
-        flow.hide_for_flight(message)
+        flow.keep_room(message)     # место в ленте за ней, а рисует её пока призрак
+        message.hide()
 
         def land():
             if isValid(message):
-                message.setGraphicsEffect(None)
+                message.show()
 
         field = "#000000" if QColor(T["bg"]).lightness() < 128 else T["card"]
         flow.Fly(self, message.content, start, target, field, land)
@@ -2205,7 +2250,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 QTimer.singleShot(30, self, lambda: self.fly_in(message))
                 fade = False   # своя реплика прилетает из поля ввода
             if fade and self.isVisible():
-                flow.fade_in(message)
+                if message.made or message.role != "user" and message.content:   # пустой ответ оживает сам
+                    flow.arrive(self, self.scroll, message)
             if message.role == "user":
                 self.saying = message
             else:
@@ -2583,6 +2629,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             known = files or ([] if skills.URL.search(question) else self.earlier_files())
             if not files and not quoted and self.notes_change(question):
                 return
+            tool = "" if files or quoted or skills.understand(question, []) else toolbook.named(question)
+            if tool:
+                return self.tool_here(question, tool)
             steps = [] if quoted or route.talk(question) else skills.understand(question, known)
             if not steps and not quoted:     # правила не узнали — ищем по смыслу
                 mode, found = route.guess(question, known)
@@ -3000,6 +3049,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             if songs:
                 return self.metro_song_here(songs[0])
         opening = [args for key, args in steps if key == "open_tool"]
+        if opening and len(steps) == 1 and toolbook.key_of(opening[0].get("tool")) in toolbook.BOOK:
+            files = [p for p in attached or earlier if suits(toolbook.key_of(opening[0]["tool"]), p)]
+            self.lens_here("tool", files[:20], tool=toolbook.key_of(opening[0]["tool"]), opened=True)
+            return self.open_place(opening[0], attached or earlier)
         steps = [(key, args) for key, args in steps if key != "open_tool"]
         title = skills.SKILLS[steps[0][0]].title if steps else "Открываю"
         made = {"kind": "tool", "title": title, "state": "run", "files": [], "notes": [],
@@ -3020,8 +3073,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             name = skills.PLACES.get(args.get("tool"), "")
             if not name:
                 return self.task_end(made, "fail", error="Не понял, какой инструмент открыть.")
-            made["title"] = f"Открыл: {name}"
-            self.task_end(made, "done")
             return self.open_place(args, attached or earlier)
         made["notes"].extend(fixes)
         if len(steps) > 1:   # цепочка: карточка «Нить» помнит план, чтобы повторить шаг
@@ -3202,7 +3253,11 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         elif args.get("folder") == "change":
             host.open_target("settings")
             done.append("Открыл настройки: выбери папку в разделе «Загрузки»")
-        self.note_here(". ".join(done) or "Что поменять: тему, значок в трее или папку загрузок?")
+        if done and args.get("folder"):
+            return self.note_here(". ".join(done))
+        if done:
+            self.note_here(". ".join(done))
+        self.lens_here("settings")
 
     def dictation_here(self, args):
         from ..dictate import keys
@@ -3219,8 +3274,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                         "Диктовку отметил включённой, но клавиша не отвечает: проверь её настройки")
         if action == "open" or not done:
             host.open_target("dictate")
-            done.append("Открыл «Диктовку везде»")
-        self.note_here(". ".join(done))
+        if done:
+            self.note_here(". ".join(done))
+        self.lens_here("dictate")
 
     def photo_show(self, args, photos):
         action = args.get("action")
@@ -3363,6 +3419,32 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             made["notes"].append("Выдели область лассо, рамкой или кистью и нажми на искру.")
         return self.task_end(made, "done")
 
+    def tool_here(self, question, tool):
+        """Инструмент просто назвали: показать его карточку, не гоняя модель."""
+        if not self.chat["messages"]:
+            self.clean(self.feed)
+            self.feed.setAlignment(Qt.AlignTop)
+            self.chat["title"] = question.splitlines()[0][:60]
+        self.chat["messages"].append({"role": "user", "content": question, "shown": question})
+        self.place(Message("user", question))
+        self.input.clear()
+        self.lens_here("tool", tool=tool)
+
+    def wish(self, words):
+        """Готовая просьба с карточки инструмента: уходит в чат сразу; нужен файл, а его нет — попросим."""
+        need = words.startswith(":file")
+        words = words.removeprefix(":file").strip()
+        if self.reply.running:
+            return self.status_line.setText("Сначала закончу начатое")
+        fits = not need or bool(skills.understand(words, self.paths + self.loose or self.earlier_files())
+                                or route.guess(words, self.paths + self.loose or self.earlier_files())[0])
+        self.input.setPlainText(words[:1].upper() + words[1:])
+        if fits:
+            return self.send()
+        self.input.setFocus()
+        self.input.moveCursor(QTextCursor.End)
+        self.status_line.setText("Приложи файл: перетащи его сюда или нажми «+»")
+
     def lens_here(self, card, files=(), **extra):
         """Живая плашка в разговоре. Запоминаются только пути и настройки."""
         made = {"kind": "lens", "card": card, "fresh": True,
@@ -3370,7 +3452,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         names = ", ".join(map(os.path.basename, made["files"][:5]))
         words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
                  "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
-                 "track": "паспорт трека"}[card]
+                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде",
+                 "tool": ("открыл инструмент " if extra.get("opened") else "карточка инструмента ")
+                 + skills.PLACES.get(extra.get("tool"), "")}[card]
         self.chat["messages"].append({"role": "assistant", "media": made,
                                       "content": f"(плашка: {words}. {names})".replace(". )", ")")})
         self.place(Message("assistant", made=made, page=self))
@@ -3820,6 +3904,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     score = Score.parse(source.read())
             except (OSError, ValueError, KeyError):
                 return self.box.say("Эти ноты больше не открыть: сделай их заново")
+            from ..notation import warm
+            warm.finish()
             tools = self.box.host.tools
             self.open_place({"tool": "notes"}, [])
             if tools.page is not None and tools.page.key == "notes":
@@ -3872,7 +3958,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     def notes_files_out(self, pick, path, data):
         """Сложить PDF, MIDI и тексты в «LOVI AI», первый лист — картинкой для карточки."""
         folder, cache = str(self.out_folder()), self.notes_cache()
-        stem, name = os.path.splitext(os.path.basename(path))[0], os.path.basename(path)
+        stem, name = songname.tidy(os.path.splitext(os.path.basename(path))[0]), songname.short(path)
         task, result, out = pick["task"], data["result"], {}
         if pick["shift"]:
             stem += f" ({pick['shift']:+d})"
@@ -3925,7 +4011,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.answer = None
         made = {"kind": "notes", "step": "result", "pick": pick, "src": path, "files": [path],
                 "info": info, "out": out}
-        self.add_note(made, notesjob.told(pick, info, os.path.basename(path)))
+        self.add_note(made, notesjob.told(pick, info, songname.short(path)))
 
     # --- 3D-объекты ------------------------------------------------------------------
 
@@ -3941,6 +4027,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def drop(self, message, made):
         self.chat["messages"] = [m for m in self.chat["messages"] if m.get("media") is not made]
+        flow.part(self, self.scroll, message)      # следующая карточка вырастет из этой
         self.feed.removeWidget(message)
         message.hide()
         message.deleteLater()
@@ -4266,6 +4353,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 self.input.setPlainText(question.get("shown", ""))
             self.show_chat()
         self.answer = None
+        asked = next((m.get("shown", "") for m in reversed(self.chat["messages"]) if m["role"] == "user"), "")
+        tool = toolbook.advised(text, asked) if text and not (error or stopped or self.document) else ""
+        if tool:          # посоветовал инструмент — он тут же, под ответом
+            self.lens_here("tool", tool=tool)
         document, self.document = self.document, None
         if document and text.strip() and not error and not stopped:
             self.make_document(text, *document)

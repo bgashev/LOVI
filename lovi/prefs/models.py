@@ -11,7 +11,7 @@ from .. import brush, store as appstore, toolwork, voice
 from ..analysis import beatnet, chordnet, pianonet
 from ..llm import catalog, guides, hear, media
 from ..llm import store as llmstore
-from ..neural import findobject, inpaint, redraw, upscaler
+from ..neural import erasenet, findobject, inpaint, redraw, upscaler
 from ..parts import font
 from ..toolwork import Cancelled
 from ..widgets import T, button, label
@@ -50,6 +50,11 @@ def tools():
         for index, key in enumerate(BASIC):
             upscaler.prepare(key, lambda s, *_, i=index: progress((i + s) / len(BASIC)), cancelled)
 
+    def both_voices(progress, cancelled):
+        share = voice.SIZE / (voice.SIZE + voice.BEST_SIZE)
+        voice.fetch(lambda v: progress(v * share), cancelled)
+        voice.fetch(lambda v: progress(share + v * (1 - share)), cancelled, studio=True)
+
     def analysis(progress, cancelled):
         for index, net in enumerate((beatnet, chordnet, pianonet)):
             net.fetch(lambda s, i=index: progress((i + s) / 3), cancelled)
@@ -58,12 +63,14 @@ def tools():
         item("bg", "Удалить фон", "IS-Net", toolwork.MODEL_SIZE,
              [toolwork.model_path().name], toolwork.model_ready,
              lambda p, c: toolwork.fetch_model(p, c), "«Удалить фон» не заработает"),
-        item("vox", "Убрать голос из песни", "UVR MDX-NET, обычный и «Студия»",
-             voice.SIZE + voice.EXTRA_SIZE, [voice.NAME, voice.EXTRA],
-             lambda: voice.ready(True), lambda p, c: voice.fetch(p, c, studio=True),
+        item("vox", "Убрать голос из песни", "UVR MDX-NET и Mel-Band RoFormer для «Студии»",
+             voice.SIZE + voice.BEST_SIZE, [voice.NAME, voice.BEST],
+             lambda: voice.ready() and voice.ready(True), both_voices,
              "Вокал от музыки не отделить"),
         item("lama", "Стереть объект", "LaMa", inpaint.SIZE, [inpaint.NAME], inpaint.ready,
              lambda p, c: inpaint.prepare(shares(p), c), "Ластик не сможет дорисовать фон"),
+        item("erase", "Стереть объект сильно", "PowerPaint, фон рисуется заново", erasenet.SIZE, erasenet.files(),
+             erasenet.ready, lambda p, c: erasenet.prepare(p, c), "Крупные предметы на фото будет нечем убрать"),
         item("find", "Стереть словами", "CLIPSeg",
              findobject.SIZE + sum(w[2] for w in findobject.WORDS),
              [findobject.NAME, *(w[0] for w in findobject.WORDS)], findobject.ready,

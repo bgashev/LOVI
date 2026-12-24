@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from .parts import font
 from .typeface import display
-from .widgets import T, WINDOW, button, window_shape
+from .widgets import corner, T, button, window_shape
 
 W, H, MID = 936, 640, 468
 BAD = "#E5484D"
@@ -511,7 +511,7 @@ class ListStage(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
                          | QPainter.SmoothPixmapTransform)
-        p.fillPath(window_shape(self.rect(), 0 if self.window().isMaximized() else WINDOW["radius"]),
+        p.fillPath(window_shape(self.rect(), corner(self)),
                    color("bg"))
         if not self.units:
             return

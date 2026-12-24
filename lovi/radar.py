@@ -22,7 +22,7 @@ from .home import Lively, _box, _dot, _line, obj_colour, renderer
 from .parts import font
 from .rail import SPOT, HomeBack
 from .toolparts import heading
-from .widgets import T, WINDOW, window_shape
+from .widgets import corner, T, window_shape
 
 # места вокруг центра в долях полуосей
 SPOTS = ((-.72, -.55), (.72, -.6), (.8, .4), (0, -1.0), (-1.0, .02), (1.0, -.1), (.38, .78))
@@ -622,7 +622,7 @@ class Radar(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-        radius = 0 if self.window().isMaximized() else WINDOW["radius"]
+        radius = corner(self)
         shape = window_shape(self.rect(), radius)
         p.fillPath(shape, QColor(T["bg"]))
         p.setClipPath(shape)

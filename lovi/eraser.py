@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 
 from . import stats, toolwork
 from .compare import CompareView, qimage
-from .neural import inpaint
+from .neural import erasenet, inpaint
 from .studio import FullPage, card, text
 from .toolparts import painter
 from .widgets import T, button, restyle
@@ -341,9 +341,11 @@ class EraserPage(FullPage):
         selection = self.view.selection(picture.size)
 
         def job(progress, cancelled):
-            inpaint.prepare(progress, cancelled)
+            strong = erasenet.wanted()
+            if not strong:
+                inpaint.prepare(progress, cancelled)
             progress(0.0, "Дорисовываю фон")
-            return inpaint.erase(picture, selection, progress, cancelled)
+            return inpaint.erase(picture, selection, progress, cancelled, strong=strong)
 
         self.note, self.caption = "", "Готовлюсь"
         self.work.start(job)

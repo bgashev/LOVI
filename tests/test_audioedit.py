@@ -98,7 +98,7 @@ class Panel(unittest.TestCase):
             until = time.monotonic() + 20
             while (not page.loaded() or not page.wave.peaks) and time.monotonic() < until:
                 app.processEvents()
-            self.assertEqual(page.action(), ("Пока без изменений", False))
+            self.assertEqual(page.action(), ("Без изменений", False))
             page.trim_silence()
             self.assertGreater(page.wave.edit["a"], .8)
             page.slid("fi", 99)
