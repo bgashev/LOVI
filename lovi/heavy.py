@@ -70,6 +70,15 @@ def erase(picture, selection, progress, cancelled, strong=False, variant=0):
     return made[0]
 
 
+def book(ask, progress=_never, cancelled=_never):
+    """Страницы сканера → PDF или картинки."""
+    from .scan import book as own
+    try:
+        return apart.run("book", ask, None, progress, cancelled)[0]
+    except apart.Unavailable:
+        return own.make(ask, progress, cancelled)
+
+
 def wake_eraser():
     """Инструмент открыли: нейросеть грузится заранее, пока человек выделяет."""
     import threading
@@ -134,4 +143,9 @@ def _score(folder, ask, progress, cancelled, tell):
     return reading.recognise(_picture(folder, "in.npy"), progress, cancelled)
 
 
-JOBS = {"score": _score, "erase": _erase, "wake": _wake, "split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}
+def _book(folder, ask, progress, cancelled, tell):
+    from .scan import book
+    return book.make(ask, progress, cancelled)
+
+
+JOBS = {"book": _book, "score": _score, "erase": _erase, "wake": _wake, "split": _split, "upscale": _upscale, "mask": _mask, "masks": _masks}

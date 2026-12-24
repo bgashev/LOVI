@@ -95,10 +95,37 @@ def find(data):
     level, _ = otsu(clean)
     if clean.max() - clean.min() < 24:
         return None
+    best = None
+    for part in (1, .84, .7, .58):          # на лист легла тень: порог ниже, пока лист не станет целым
+        got = sheet_at(clean, level * part)
+        if got is not None and part < 1 and not stands_out(clean, got[0]):
+            got = None                      # порог опустился до стола: это уже не лист
+        if got is not None and (best is None or got[1] > best[1]):
+            best = got
+            if got[1] > .95:
+                break
+    return best and best[0]
+
+
+def stands_out(clean, quad):
+    """Лист заметно светлее того, что вокруг, и не занимает весь кадр."""
+    if area(quad) > .9:
+        return False
+    h, w = clean.shape
+    inside = np.ones((h, w), bool)
+    yy, xx = np.mgrid[:h, :w]
+    for i in range(4):
+        (ax, ay), (bx, by) = quad[i] * [w, h], quad[(i + 1) % 4] * [w, h]
+        inside &= (bx - ax) * (yy - ay) - (by - ay) * (xx - ax) >= 0
+    return bool(inside.any()) and np.median(clean[inside]) > 1.35 * np.median(clean[~inside])
+
+
+def sheet_at(clean, level):
+    """(углы в долях, насколько пятно заполняет свой четырёхугольник) при этом пороге или None."""
     marks, count = ndimage.label(clean > level)
     if not count:
         return None
-    h, w = small.shape
+    h, w = clean.shape
     yy, xx = np.mgrid[:h, :w]
     near = np.exp(-(((yy / h - .5) ** 2 + (xx / w - .5) ** 2) / .18))   # лист человек держит посередине
     weight = ndimage.sum(near, marks, range(1, count + 1))
@@ -112,9 +139,10 @@ def find(data):
     if quad is None:
         return None
     size = area(quad)
-    if size < .12 * h * w or ndimage.binary_fill_holes(pick).sum() < .8 * size or not regular(quad):
+    full = ndimage.binary_fill_holes(pick).sum() / max(size, 1)
+    if size < .12 * h * w or full < .8 or not regular(quad):
         return None
-    return (quad + .5) / [w, h]
+    return (quad + .5) / [w, h], min(full, 1.0)
 
 
 def regular(quad):

@@ -132,7 +132,7 @@ class Chat(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def wait(self, ready, seconds=90):
+    def wait(self, ready, seconds=300):
         until = time.monotonic() + seconds
         while not ready() and time.monotonic() < until:
             self.app.processEvents()

@@ -9,11 +9,14 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer
+from PySide6.QtGui import QCursor
 
 from . import catalog, engine, store
 
 KEY = "llm_ready"      # настройка «Держать LOVI AI готовым», по умолчанию включена
 BOOT = 90              # секунд после запуска: окно и автозапуск уже успокоились
+SETTLE = 15            # секунд после запуска программа принадлежит человеку: модель не грузим
+CALM = 1.2             # и дальше начинаем, только когда мышь на миг затихла
 SLEEP = 30 * 60        # секунд без LOVI AI — модель уходит из памяти
 STRONG = 15.0          # ГБ: компьютер «на 16 ГБ» система показывает чуть меньше
 REREAD = 20 * 60       # файл, прочитанный недавно, ещё лежит в кэше
@@ -41,7 +44,11 @@ class Keeper(QObject):
 
     def __init__(self, host):
         super().__init__(host)
-        self.host = host
+        self.host, self.born = host, time.monotonic()
+        self.spot = None        # где была мышь, когда проверяли в прошлый раз
+        self.soon = QTimer(self)
+        self.soon.setSingleShot(True)
+        self.soon.timeout.connect(self.prepare)
         try:
             self.ram = store.memory_gb() or 0
         except Exception:
@@ -94,6 +101,20 @@ class Keeper(QObject):
         return SLEEP if self.on() and path and self.strong(path) else 10 * 60
 
     # --- подготовка ---
+    def patience(self):
+        """Сколько ещё подождать с фоновой загрузкой: запуск и движения человека важнее.
+
+        На мышь смотрим раз в CALM и только пока ждём. Фильтр событий на всю программу здесь нельзя:
+        он гонит через Python каждое событие, и окна открываются втрое дольше."""
+        settle = self.born + SETTLE - time.monotonic()
+        if settle > 0:
+            return settle
+        before, self.spot = self.spot, QCursor.pos()
+        if before != self.spot:
+            return CALM
+        self.spot = None
+        return 0
+
     def prepare(self):
         """Тихо подготовить модель: запуск программы, открыли LOVI AI, включили настройку."""
         if not self.on() or self.busy():
@@ -101,6 +122,9 @@ class Keeper(QObject):
         path = self.model()
         if not path:
             return
+        wait = self.patience()
+        if wait > 0:
+            return self.soon.start(int(wait * 1000) + 50)
         if self.strong(path):
             self.server.warm(path, gentle=True)
             self.touch()

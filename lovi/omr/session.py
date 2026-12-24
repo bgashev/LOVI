@@ -131,13 +131,15 @@ class Session(QObject):
     landed = Signal(object)         # новая страница готова: (Page)
     said = Signal(str)              # короткое сообщение человеку
     finished = Signal()             # на телефоне нажали «Готово»
+    EYE = paper.Watcher
+    words = None                    # надписи страницы телефона, если они не про ноты
 
     def __init__(self):
         super().__init__()
         self.hub, self.problem, self.ip, self.ips = None, "", "", []
         self.find = bridge.addresses
         self.pages, self.fixing = [], None
-        self.watcher = paper.Watcher()
+        self.watcher = self.EYE()
         self.auto, self.seen = True, {"quad": None, "hint": "page", "share": 0.0, "staves": 0}
         self.latest, self.shown, self.rate = None, None, 0.0
         self.fresh = threading.Event()
@@ -164,6 +166,8 @@ class Session(QObject):
             self.hub = server.Hub(self.ip, {"mode": "video"}, self.got_frame, None, pair, page=PAGE,
                                   photo=self.got_photo, heard=self.heard, limit=PHOTO)
             self.hub.accent = accent
+            if self.words:
+                self.hub.words = self.words
         except (OSError, ImportError, ValueError) as error:
             self.problem = f"Не получилось включить камеру: {error}"
         self.changed.emit()

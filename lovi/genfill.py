@@ -186,15 +186,15 @@ class FillLayer(QWidget):
         paint.setBrush(QColor(0, 0, 0) if self.rubber else QColor(255, 255, 255))
         piece = QPainterPath()
         if self.tool == "lasso" and len(self.trail) > 3:
-            piece.addPolygon(QPolygonF([self.to_image(p) for p in self.trail]))
-            piece.closeSubpath()
+            k = self.mask.width() / max(1.0, self.frame().width())
+            piece = smooth_loop([self.to_image(p) for p in self.trail], k)
         elif self.tool == "rect":
             a, b = self.to_image(self.origin), self.to_image(event.position())
             box = QRectF(a, b).normalized()
             if box.width() > 6 and box.height() > 6:
                 piece.addRoundedRect(box, 5, 5)
         elif self.tool == "brush" and self.stroke:
-            piece = brush_path(self.stroke, self.size * self.mask.width() / max(1.0, self.frame().width()))
+            piece = brush_path(steady(self.stroke, 5 * self.mask.width() / max(1.0, self.frame().width())), self.size * self.mask.width() / max(1.0, self.frame().width()))
         if not piece.isEmpty() and self.tool != "brush":
             paint.drawPath(piece)
         paint.end()
@@ -458,7 +458,7 @@ class FillLayer(QWidget):
         tone = QColor(T["bad"] if self.rubber else T["ac"])
         path = QPainterPath()
         if self.tool == "lasso" and self.trail:
-            path.addPolygon(QPolygonF(self.trail))
+            path = flowing(self.trail)
         elif self.tool == "rect" and self.origin is not None:
             path.addRoundedRect(QRectF(self.origin, self.here).normalized(), 6, 6)
         elif self.tool == "brush" and self.stroke:
@@ -483,6 +483,80 @@ class FillLayer(QWidget):
             p.setPen(QPen(QColor(255, 255, 255), 2))
             p.setBrush(tone)
             p.drawEllipse(self.trail[0], 5, 5)
+
+
+def evenly(points, step, loop):
+    """Точки через равные промежутки: у руки они то густо, то пусто."""
+    data = np.array([(p.x(), p.y()) for p in points], float)
+    if loop:
+        data = np.vstack([data, data[:1]])
+    steps = np.hypot(*np.diff(data, axis=0).T)
+    data = data[np.concatenate([[True], steps > 1e-6])]
+    way = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(data, axis=0).T))])
+    if len(data) < 2 or way[-1] < 2 * step:
+        return data, way[-1]
+    count = max(4, int(way[-1] / step))
+    marks = np.linspace(0, way[-1], count, endpoint=not loop)
+    return np.stack([np.interp(marks, way, data[:, i]) for i in (0, 1)], 1), way[-1]
+
+
+def seam(data):
+    """Конец обводки перехлестнул начало: режем там, где концы ближе всего, и лишний хвостик пропадает."""
+    near = max(2, len(data) // 9)
+    head, tail = data[:near], data[-near:]
+    gaps = np.hypot(*(head[:, None] - tail[None]).transpose(2, 0, 1)) + .02 * (np.arange(near)[:, None] + np.arange(near)[None, ::-1])
+    i, j = np.unravel_index(int(gaps.argmin()), gaps.shape)
+    return data[i:len(data) - near + j + 1]
+
+
+def smooth_loop(points, k=1.0):
+    """Лассо → плавный замкнутый контур: дрожь руки уходит, форма остаётся. k — точек картинки в точке экрана."""
+    from scipy.ndimage import gaussian_filter1d
+    data, long_ = evenly(points, 2.5 * k, False)
+    path = QPainterPath()
+    if len(data) < 12:
+        path.addPolygon(QPolygonF(points))
+        path.closeSubpath()
+        return path
+    data, long_ = evenly([QPointF(x, y) for x, y in seam(data)], 2.5 * k, True)
+    reach = min(11.0, max(3.5, long_ / k * .008)) / 2.5
+    for size in (reach, -reach):        # второй проход возвращает размер: одно сглаживание ужимает контур
+        soft = gaussian_filter1d(data, abs(size), axis=0, mode="wrap")
+        data = soft if size > 0 else data + (data - soft) * .85
+    return curved(data[::3] if len(data) > 60 else data)
+
+
+def curved(data):
+    """Замкнутая кривая через точки (Кэтмелл — Ром)."""
+    before, after, next_ = np.roll(data, 1, 0), np.roll(data, -1, 0), np.roll(data, -2, 0)
+    one, two = data + (after - before) / 6, after - (next_ - data) / 6
+    path = QPainterPath(QPointF(*data[0]))
+    for a, b, c in zip(one, two, after):
+        path.cubicTo(QPointF(*a), QPointF(*b), QPointF(*c))
+    path.closeSubpath()
+    return path
+
+
+def steady(points, reach):
+    """Мазок кисти без дрожи; концы остаются на месте."""
+    from scipy.ndimage import gaussian_filter1d
+    if len(points) < 6:
+        return points
+    data, _ = evenly(points, max(.5, reach / 3), False)
+    if len(data) < 6:
+        return points
+    made = gaussian_filter1d(data, 3, axis=0, mode="nearest")
+    made[0], made[-1] = data[0], data[-1]
+    return [QPointF(x, y) for x, y in made]
+
+
+def flowing(points):
+    """Линия под рукой: через середины отрезков, без углов на каждом событии мыши."""
+    path = QPainterPath(points[0])
+    for a, b in zip(points[1:], points[2:]):
+        path.quadTo(a, (a + b) / 2)
+    path.lineTo(points[-1])
+    return path
 
 
 def brush_line(points):
@@ -522,6 +596,15 @@ def outline_of(inside, side=640):
     path = QPainterPath()
     path.addRegion(QRegion(QBitmap.fromImage(mono)))
     path = path.simplified()
+    soft = QPainterPath()               # контур шёл по клеткам: лесенку превращаем в кривую
+    soft.setFillRule(Qt.OddEvenFill)
+    from scipy.ndimage import gaussian_filter1d
+    for loop in path.toSubpathPolygons():
+        data, long_ = evenly(list(loop), 1.0, True)
+        if long_ < 12:
+            continue
+        soft.addPath(curved(gaussian_filter1d(data, 2.2, axis=0, mode="wrap")[::3]))
+    path = soft if not soft.isEmpty() else path
     return QTransform.fromScale(wide / bits.shape[1], high / bits.shape[0]).map(path)
 
 

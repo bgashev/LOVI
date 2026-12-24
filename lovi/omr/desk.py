@@ -50,12 +50,16 @@ def fitted(size, box):
 
 
 class Desk(QWidget):
+    SESSION, NAME, HINTS, STEPS, MASK = Session, "Сканер нот", HINTS, STEPS, MASK
+    LEAF, RAIL, RAIL_HEAD = LEAF, RAIL, 40
+    PICK = "Страницы нот"
+
     done = Signal(object, object)       # (партитура, места тактов на бумаге)
     left = Signal()                     # закрыли, ничего не собрав
 
     def __init__(self, parent, session=None):
         super().__init__(parent)
-        self.session = session or Session()
+        self.session = session or self.SESSION()
         self.session.framed.connect(self.on_frame)
         self.session.changed.connect(self.on_change)
         self.session.landed.connect(self.on_landed)
@@ -64,7 +68,7 @@ class Desk(QWidget):
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName("Сканер нот")
+        self.setAccessibleName(self.NAME)
         self.value = {}                 # плавные величины: имя → [сейчас, цель]
         self.hot, self.over, self.pressed = [], None, None
         self.code = None
@@ -84,7 +88,7 @@ class Desk(QWidget):
         self.slow = QTimer(self)
         self.slow.setInterval(400)
         self.slow.timeout.connect(self.tick)
-        self.guide = guide.Guide(self, lambda: None, "LOVI Сканер нот")
+        self.guide = guide.Guide(self, lambda: None, "LOVI " + self.NAME)
 
     # --- жизнь ------------------------------------------------------------------------
     def start(self):
@@ -198,10 +202,10 @@ class Desk(QWidget):
 
     # --- разметка ------------------------------------------------------------------------
     def stage(self):
-        return QRectF(GAP, TOP + 64, self.width() - RAIL - 3 * GAP, self.height() - TOP - 64 - 78)
+        return QRectF(GAP, TOP + 64, self.width() - self.RAIL - 3 * GAP, self.height() - TOP - 64 - 78)
 
     def rail(self):
-        return QRectF(self.width() - RAIL - GAP, TOP + 64, RAIL, self.height() - TOP - 64 - 78)
+        return QRectF(self.width() - self.RAIL - GAP, TOP + 64, self.RAIL, self.height() - TOP - 64 - 78)
 
     def live_box(self):
         image = self.session.shown
@@ -330,7 +334,7 @@ class Desk(QWidget):
             p.setBrush(QColor(T["ok"]))
             p.drawEllipse(QPointF(x + 5, TOP + 39), 3.5, 3.5)
             x += 16
-        text(p, QRectF(x, TOP + 30, self.width() - x - RAIL - 2 * GAP, 18), line, 12, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
+        text(p, QRectF(x, TOP + 30, self.width() - x - self.RAIL - 2 * GAP, 18), line, 12, T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
 
     # --- код ---
     def paint_code(self, p, now, active):
@@ -340,7 +344,7 @@ class Desk(QWidget):
         whole = art_wide + 54 + side
         top = box.top() + max(8, (box.height() - side - 236) / 2)
         left = box.center().x() - whole / 2
-        art.page(p, QRectF(left, top + (side - art_wide * 1.18) / 2, art_wide, art_wide * 1.18), now - self.born)
+        self.picture(p, QRectF(left, top + (side - art_wide * 1.18) / 2, art_wide, art_wide * 1.18), now - self.born)
         plate = QRectF(left + art_wide + 54, top, side, side)
         self.paint_plate(p, plate, now)
         y = plate.bottom() + 26
@@ -349,7 +353,7 @@ class Desk(QWidget):
         y += 50
         wide = min(212.0, (box.width() - 24) / 3)
         x = box.center().x() - (3 * wide + 24) / 2
-        for n, (icon, title, note) in enumerate(STEPS):
+        for n, (icon, title, note) in enumerate(self.STEPS):
             cell = QRectF(x + n * (wide + 12), y, wide, 104)
             born = ease((now - self.born - .12 - n * .09) / .5)
             p.save()
@@ -366,6 +370,8 @@ class Desk(QWidget):
         y += 118
         if y + 40 <= self.height() - 70:
             self.pill(p, QRectF(box.center().x() - 124, y, 248, 38), "Телефон ругается на сайт?", "guide", "shield", active=active, quiet=True)
+
+    picture = staticmethod(art.page)
 
     def paint_plate(self, p, box, now):
         """Белая пластина с кодом; пока телефона нет, по ней проходит мягкий блик."""
@@ -508,7 +514,7 @@ class Desk(QWidget):
 
     def paint_hint(self, p, box, now):
         fresh, old = self.line
-        icon, line = HINTS.get(fresh, HINTS["page"])
+        icon, line = self.HINTS.get(fresh, self.HINTS["page"])
         p.setFont(face(15, 700))
         want = p.fontMetrics().horizontalAdvance(line) + 66
         wide = self.to("hint", want)
@@ -519,7 +525,7 @@ class Desk(QWidget):
         p.save()
         p.setClipPath(self.rounded(pill, 23), Qt.IntersectClip)
         part = ease((now - self.line_at) / .34)
-        was = HINTS.get(old, HINTS["page"])
+        was = self.HINTS.get(old, self.HINTS["page"])
         for (sign, words), move, alpha in ((was, -26 * part, 1 - part), ((icon, line), 26 * (1 - part), part)):
             if alpha <= .01 or (words == line and old != fresh and alpha < 1 and move < 0 and part >= 1):
                 continue
@@ -652,14 +658,18 @@ class Desk(QWidget):
     # --- лента страниц ---
     def leaf_box(self, n):
         rail = self.rail()
-        return QRectF(rail.left(), rail.top() + 40 + n * (LEAF + 10) - self.to("scroll", self.scroll_), rail.width(), LEAF)
+        return QRectF(rail.left(), rail.top() + self.RAIL_HEAD + n * (self.LEAF + 10) - self.to("scroll", self.scroll_), rail.width(), self.LEAF)
+
+    def leaf_spot(self, page, box):
+        """Где на карточке сама страница."""
+        return fitted(page.wide.size(), QRectF(box.left() + 10, box.top() + 10, 62, self.LEAF - 20))
 
     def most_scroll(self):
-        return max(0.0, len(self.session.pages) * (LEAF + 10) - (self.rail().height() - 40))
+        return max(0.0, len(self.session.pages) * (self.LEAF + 10) - (self.rail().height() - self.RAIL_HEAD))
 
     def scroll_to(self, page):
         if page in self.session.pages:
-            self.scroll_ = max(0.0, min(self.most_scroll(), (self.session.pages.index(page) + 1) * (LEAF + 10) - (self.rail().height() - 40)))
+            self.scroll_ = max(0.0, min(self.most_scroll(), (self.session.pages.index(page) + 1) * (self.LEAF + 10) - (self.rail().height() - self.RAIL_HEAD)))
 
     def paint_rail(self, p, now):
         rail, pages = self.rail(), self.session.pages
@@ -680,7 +690,7 @@ class Desk(QWidget):
             self.paint_leaf(p, page, self.leaf_box(place), n, now, view)
         if self.held_ and self.held_[0] in pages:
             page, y = self.held_[0], self.held_[1]
-            self.paint_leaf(p, page, QRectF(rail.left(), y, rail.width(), LEAF), pages.index(page), now, view, True)
+            self.paint_leaf(p, page, QRectF(rail.left(), y, rail.width(), self.LEAF), pages.index(page), now, view, True)
         p.restore()
 
     def paint_drop(self, p, box, seen, now):
@@ -715,7 +725,7 @@ class Desk(QWidget):
                 p.drawRoundedRect(box.adjusted(-grow, -grow + 8, grow, grow + 8), 20 + grow, 20 + grow)
         card(p, box, 20, blend(cool(), T["card"], max(lit, chosen, float(held))), blend(T["line"], T["ac"], chosen))
         flying = self.fly and self.fly[0] is page
-        leaf = fitted(page.wide.size(), QRectF(box.left() + 10, box.top() + 10, 62, LEAF - 20))
+        leaf = self.leaf_spot(page, box)
         if not flying:
             p.save()
             p.setClipPath(self.rounded(leaf, 5), Qt.IntersectClip)
@@ -757,7 +767,7 @@ class Desk(QWidget):
         ratio = self.devicePixelRatioF()
         stamp = (page.stamp, ratio)
         if getattr(page, "small_for", None) != stamp:
-            page.small = page.wide.scaled(QSize(round(62 * ratio), round((LEAF - 20) * ratio)), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            page.small = page.wide.scaled(QSize(round(62 * ratio), round((self.LEAF - 20) * ratio)), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             page.small_for = stamp
         return page.small
 
@@ -772,7 +782,7 @@ class Desk(QWidget):
         elif session.phone:
             self.pill(p, QRectF(x, y, 132, 46), "Снять", "shoot", "shot")
         ready = bool(session.pages)
-        box = QRectF(self.width() - GAP - RAIL, y, RAIL, 46)
+        box = QRectF(self.width() - GAP - self.RAIL, y, self.RAIL, 46)
         line = "Дочитываю…" if self.wish else "Собрать партитуру"
         self.pill(p, box, line, "gather", "wait" if self.wish else "score", True, ready and not self.wish)
         if self.wish:
@@ -792,7 +802,7 @@ class Desk(QWidget):
             self.fly = None
             return
         n = self.session.pages.index(page)
-        goal = fitted(page.wide.size(), QRectF(self.leaf_box(n).left() + 10, self.leaf_box(n).top() + 10, 62, LEAF - 20))
+        goal = self.leaf_spot(page, self.leaf_box(n))
         k = part * part * (3 - 2 * part)
         a, b = QPointF(start.center()), QPointF(goal.center())
         c = a + (b - a) * k + QPointF(0, -90 * math.sin(math.pi * k))
@@ -811,6 +821,9 @@ class Desk(QWidget):
         p.fillRect(box, QColor(255, 255, 255, int(190 * max(0.0, 1 - part / .3))))     # вспышка снимка
         p.restore()
 
+    def note_top(self):
+        return self.height() - 126
+
     def paint_note(self, p, now):
         part = now - self.note_at
         if not self.note or part > 3.4:
@@ -818,7 +831,7 @@ class Desk(QWidget):
         seen = ease(part / .25) * (1 - ease((part - 3) / .4))
         p.setFont(face(13, 600))
         wide = p.fontMetrics().horizontalAdvance(self.note) + 40
-        box = QRectF(self.stage().center().x() - wide / 2, self.height() - 126 + (1 - seen) * 16, wide, 40)
+        box = QRectF(self.stage().center().x() - wide / 2, self.note_top() + (1 - seen) * 16, wide, 40)
         p.save()
         p.setOpacity(seen)
         p.setPen(Qt.NoPen)
@@ -841,7 +854,7 @@ class Desk(QWidget):
             page = self.leaf_of(self.pressed)
             if page:
                 self.held_ = [page, at.y() - self.hold]
-                place = round((self.held_[1] - self.leaf_box(0).top()) / (LEAF + 10))
+                place = round((self.held_[1] - self.leaf_box(0).top()) / (self.LEAF + 10))
                 place = max(0, min(len(self.session.pages) - 1, place))
                 if self.session.pages.index(page) != place:
                     self.session.move(page, place)
@@ -865,7 +878,7 @@ class Desk(QWidget):
         key, self.pressed = self.pressed, None
         if self.held_:
             page, y = self.held_
-            self.value[f"y.{page.id}"] = [(y - self.leaf_box(0).top()) / (LEAF + 10), float(self.session.pages.index(page))]
+            self.value[f"y.{page.id}"] = [(y - self.leaf_box(0).top()) / (self.LEAF + 10), float(self.session.pages.index(page))]
             self.held_ = None
             return
         if key and key == self.key_at(event.position()):
@@ -934,7 +947,7 @@ class Desk(QWidget):
 
     # --- файлы -------------------------------------------------------------------------------------
     def browse(self):
-        paths, _ = QFileDialog.getOpenFileNames(self.window(), "Страницы нот", "", MASK)
+        paths, _ = QFileDialog.getOpenFileNames(self.window(), self.PICK, "", self.MASK)
         if paths:
             self.session.bring(paths)
 

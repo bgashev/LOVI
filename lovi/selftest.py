@@ -508,6 +508,34 @@ def run_selftest(report_path) -> int:
         return f"знаков: {len(net.CLASSES)}"
 
     check("scanner", scanner)
+
+    def paper_scanner():
+        """«Сканер» собирает двухцветный и цветной PDF в отдельном процессе."""
+        from PIL import Image, ImageDraw
+        from . import heavy
+        from .scan import crisp, ink
+        crisp.net()                     # сеть чёткости лежит внутри
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            source = os.path.join(folder, "page.png")
+            page = Image.new("RGB", (700, 990), "white")
+            ImageDraw.Draw(page).rectangle((90, 90, 400, 120), fill="black")
+            page.save(source)
+            made = heavy.book({"pages": [{"flat": source, "look": ink.Look().turned(v).pack()} for v in ("bw", "color")],
+                               "folder": folder, "name": "scan", "text": False})
+            return f"{made['pages']} листа, {made['bytes']} байт"
+
+    check("paper-scanner", paper_scanner)
+
+    def hearing_apart():
+        """Процесс модели речи поднимается: без модели он отвечает понятным отказом."""
+        from .llm import hear, hearing
+        try:
+            hearing.Far(os.path.join(tempfile.gettempdir(), "no-such-model")).close()
+        except hear.Failed as said:
+            return f"ответил: {said}"
+        raise RuntimeError("модели нет, а процесс её открыл")
+
+    check("hearing-apart", hearing_apart)
     def voice_check():
         command = [sys.executable, "--voice-check"] if getattr(sys, "frozen", False) else \
             [sys.executable, "-c", "import sherpa_onnx"]

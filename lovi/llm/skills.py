@@ -27,7 +27,7 @@ ABOUT = """КАТАЛОГ LOVI STUDIO (всё, что есть в програм
 ФОТО И ДИЗАЙН: LOVI Photo — один инструмент с тремя режимами. В редакторе есть отмена шагов (Ctrl+Z), «Авто», пипетка белого, кривая с гистограммой и свои фильтры (Фильтры → Мои); фото одно на все режимы: снятый фон и правки переезжают сами. Редактор: кадр, цвет, зерно, фильтры (из чата photo_filter, photo_adjust); во вкладке «Убрать» нейросеть стирает обведённый мелкий предмет (до 6% кадра: крупное, например человека вблизи, она не дорисует и откажется) и дорисовывает фон (из чата erase_object и fill_photo). Увеличить (upscale, ×2, ×4, ×8): Фото, Сильно сжатое, Логотип и «Дорисовать» (redraw, HYPIR: самая резкая, но детали придумывает, только для себя, не для заказов). Убрать фон (remove_background). Из чата ещё photo_show: слайд-шоу, сравнить два фото. При просмотре фото правая кнопка → «Установить как»: обои рабочего стола или экран блокировки. Растр в вектор (vectorize) — SVG и PDF. QR-код (make_qr). LOVI CDR (из чата cdr_export: вектор в PDF) — смотреть макеты CorelDRAW: вектор через сам CorelDRAW на Windows, иначе только эскиз.
 PDF и документы: LOVI PDF (open_tool tool=viewpdf) — внутри программы: читать и искать, листы (повернуть, удалить, переставить перетаскиванием, соединить, разделить, вынести), пометки (маркер, перо, текст, заметки, скрыть), подпись от руки, дата и галочка, пароль, сжатие, водяной знак, номера, распознать скан, пересказ и вопросы к документу. Word и Excel — форматы, с которыми ты работаешь прямо в чате, отдельного редактора в программе нет: прочитать DOCX, XLSX, CSV и PPTX, пересказать, ответить по содержимому, создать DOCX или XLSX (с формулами) с нуля, поправить готовый файл (edit_document: слова в DOCX, ячейки, формулы, строки и столбцы в XLSX). Готовый файл человек открывает своей программой. Таблицы XLSX и CSV между собой и в PDF — doc_convert. Текст .md или .txt в DOCX или PDF — doc_convert; речь в документ — transcribe. PDF из чата: read_aloud (прочитать вслух в MP3), pdf_stamp (надпись или картинка-подпись), pdf_marks (водяной знак, номера страниц), pdf_join, pdf_split, pdf_pages (удалить, переставить), pdf_rotate.
 ТЕЛЕФОН: LOVI TouchPad (телефон как мышь) и LOVI Камера (телефон как вебка и микрофон).
-ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ или таблицу (edit_document) — .docx, .xlsx, .txt, .md. Собрать документ (make_document) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
+ЕЩЁ ИЗ ЧАТА: Текст с экрана (screen_text) — человек обводит кусок экрана, ты читаешь текст и QR-код. Править документ или таблицу (edit_document) — .docx, .xlsx, .txt, .md. Собрать документ (make_document) — из текста в DOCX или PDF. Поставить пароль на PDF (pdf_password). Распознать скан или фото страницы (pdf_ocr). Сканер (из чата scan_document; окно open_tool tool=scanner) — фото бумаги в чистый ровный PDF: телефон сам снимает листы по Wi-Fi или берёт готовые фото; девять видов (как есть, документ, яркий, тёплый, серый, ч/б детали, ч/б чёткий, ч/б плотный, карандаш), звёздочка делает вид обычным, детали возвращает маленькая нейросеть, белизна, контраст, резкость, рамка руками, текст внутри PDF ищется. Управлять плашкой в разговоре — пауза, громкость, следующий трек (card_control).
 ПРОЧЕЕ: LOVI Timer (из чата timer) — выключить, усыпить или перезагрузить компьютер через N минут, ко времени, после задачи или «Не спать» (держит компьютер бодрым); за минуту до отбоя предупреждает, отменить можно в окне Timer.
 ПЛАШКИ В ЧАТЕ (управление прямо в разговоре): плеер (play_music), LOVI Торрент целиком — добавить по magnet или .torrent с выбором файлов, файлы, скорость, убрать, создать .torrent (torrent_status), пульт записи экрана (record_screen), телефон как камера или тачпад (open_tool), обрезка несколькими кусками (trim_card, когда время не названо), проявка фото (photo_adjust), паспорт трека (track_card), настройки программы (app_settings), диктовка (dictation), карточка любого инструмента с кнопкой «Открыть» (open_tool).
 LOVI AI — этот чат: одна локальная модель, считает на этом компьютере. Картинки по описанию программа не рисует: так и скажи. Настройки программы — app_settings. Генерации видео, музыки, голоса и 3D в программе нет.
@@ -39,7 +39,7 @@ LOVI AI — этот чат: одна локальная модель, счит�
 2. Не выдумывай функций и не говори, что сделал, если инструмент не вызывал.
 3. Не хватает файла или настройки — спроси."""
 
-BRIEF = """ИНСТРУМЕНТЫ LOVI STUDIO: Загрузчик (видео, звук, фото по ссылке), Конвертер, Компрессор, Архив, Торрент, LOVI Drop (передать файл на другое устройство); Быстрая обрезка, Запись экрана, Плеер; Обрезать звук, Удалить голос, Анализ звука (аккорды, темп, ноты в PDF), Расшифровка, Диктовка, Метроном, Тюнер; LOVI Photo (правка, увеличение, убрать фон или предмет), Растр в вектор, QR-код, LOVI CDR; LOVI PDF; TouchPad, Камера из телефона; LOVI Память (что занимает диск), LOVI Timer (выключить компьютер), Текст с экрана.
+BRIEF = """ИНСТРУМЕНТЫ LOVI STUDIO: Загрузчик (видео, звук, фото по ссылке), Конвертер, Компрессор, Архив, Торрент, LOVI Drop (передать файл на другое устройство); Быстрая обрезка, Запись экрана, Плеер; Обрезать звук, Удалить голос, Анализ звука (аккорды, темп, ноты в PDF), Расшифровка, Диктовка, Метроном, Тюнер; LOVI Photo (правка, увеличение, убрать фон или предмет), Растр в вектор, QR-код, LOVI CDR; LOVI PDF; Сканер (бумага телефоном или из фото в чистый PDF); TouchPad, Камера из телефона; LOVI Память (что занимает диск), LOVI Timer (выключить компьютер), Текст с экрана.
 Картинки, видео и музыку по описанию программа не создаёт. Спрашивают, чем сделать: назови инструмент и объясни в двух-трёх шагах."""
 
 # вопрос про саму программу или про то, чем и как что-то сделать: тут нужен каталог
@@ -399,6 +399,31 @@ def vectorize_picture(files, args, say, cancelled, ctx):
         return made
 
     return _each(files, say, one)
+
+
+def scan_document(files, args, say, cancelled, ctx):
+    """Фото документов → ровные чистые листы одним PDF."""
+    from .. import heavy
+    from ..scan import flat, ink
+    from ..omr.session import sheets
+    usual = ink.look_of(((ctx.get("settings") or {}).get("scanner") or {}).get("look"))     # вид со звёздочкой в «Сканере»
+    view = {"gray": "grey"}.get(str(args.get("view") or ""), str(args.get("view") or ""))
+    look, pages = (usual.turned(view) if view in ink.START else usual).pack(), []
+    with tempfile.TemporaryDirectory(prefix="lovi-scan-") as home:
+        for n, path in enumerate(files):
+            for image in sheets(path):
+                if cancelled():
+                    raise toolwork.Cancelled()
+                say(.5 * n / len(files), f"Расправляю лист {len(pages) + 1}")
+                target = os.path.join(home, f"{len(pages)}.jpg")
+                flat.sheet(image)[0].save(target, "JPEG", quality=95, subsampling=0)
+                pages.append({"flat": target, "look": look})
+        made = heavy.book({"pages": pages, "folder": ctx["folder"], "name": str(args.get("name") or ""), "kind": "pdf",
+                           "quality": "normal", "size": "a4", "text": args.get("text") is not False,
+                           "settings": ctx.get("settings") or {}},
+                          lambda share, line="": say(.5 + .5 * share, line), cancelled)
+    ctx.setdefault("notes", []).extend(made["notes"])
+    return made["files"]
 
 
 def pdf_join(files, args, say, cancelled, ctx):
@@ -879,7 +904,7 @@ PLACES = {
     "order": "Порядок страниц", "viewphoto": "LOVI Photo", "viewplayer": "LOVI Плеер",
     "viewpdf": "LOVI PDF", "viewcdr": "LOVI CDR", "viewarchive": "LOVI Архив",
     "viewtorrent": "LOVI Торрент", "phone": "LOVI Drop", "timer": "LOVI Timer", "dictate": "Диктовка везде",
-    "screentext": "Текст с экрана", "notes": "Нотный редактор",
+    "scanner": "Сканер", "screentext": "Текст с экрана", "notes": "Нотный редактор",
 }
 
 
@@ -986,6 +1011,10 @@ SKILLS = {skill.key: skill for skill in (
           "Перевести растровую картинку в вектор SVG или PDF",
           {"format": _text("формат", "svg", "pdf", "both"),
            "style": _text("режим", "logo", "bw", "art")}),
+    Skill("scan_document", "Делаю скан", PHOTO + PDF + (".heic", ".heif"), scan_document,
+          "Сделать из фото документов настоящий скан: найти лист, выровнять, убрать тени и собрать чистый PDF с текстом, который ищется",
+          {"view": _text("вид, только если назвали: color цветной документ, fine чёрно-белый с деталями, bw чёткий ч/б, bold плотный для бледной печати, pencil карандаш, grey серый, photo без обработки", "color", "fine", "bw", "bold", "pencil", "grey", "photo"),
+           "name": _text("имя файла, если назвали")}, many=True),
     Skill("pdf_join", "Склеиваю PDF", PDF, pdf_join, "Соединить несколько PDF в один", many=True),
     Skill("pdf_split", "Разделяю PDF", PDF, pdf_split, "Достать листы из PDF",
           {"pages": _text("например 1-3, 5; пусто — каждый лист отдельно")}),
@@ -1923,6 +1952,22 @@ def _voice_args(text):
     return args
 
 
+def _scan_args(text, files):
+    """Просят скан бумаги? Настройки или None. «Распознай скан» и ноты — другие инструменты."""
+    if re.search(r"распозна|\bнот[ыа]?\b|партитур|экран|qr|кьюар|\bв (word|ворд|docx)|текст из", text):
+        return None
+    asked = re.search(r" (отскан|просканир|сканир)\w*|(сделай|сделать|преврати|собери|переделай|нужен|хочу)[^.?]{0,30} скан(ы|а|ом)?\b|"
+                      r"(как|будто) (со )?скан(ер|а)|скан (документ|договор|паспорт|чек|страниц|лист|бумаг)", text)
+    if not asked:
+        return None
+    if files and not all(os.path.splitext(p)[1].lower() in (*PHOTO, *PDF, ".heic", ".heif") for p in files):
+        return None
+    mono = re.search(r"ч/б|\bчб\b|ч[её]рно-? ?бел", text)
+    view = "pencil" if re.search(r"карандаш", text) else "bold" if re.search(r"бледн|выцвет|плотн", text) else \
+        "fine" if mono and re.search(r"детал|полутон|подробн", text) else "bw" if mono else "color" if re.search(r"цветн", text) else "grey" if re.search(r"сер(ый|ым|ом)|оттенк", text) else ""
+    return {"view": view} if view else {}
+
+
 def understand(question, files=()):
     """[(действие, настройки)] по простым правилам. Пустой список — пусть думает модель.
 
@@ -1993,6 +2038,9 @@ def understand(question, files=()):
     wanted = _doc_target(text, files)
     if wanted:
         return [("doc_convert", {"format": wanted})]
+    scan = _scan_args(text, files)
+    if scan is not None:
+        return [("scan_document", scan)] if files else [("open_tool", {"tool": "scanner"})]
     link = URL.search(question)
     code = qrwords.parse(question)
     if code:

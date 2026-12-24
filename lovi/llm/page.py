@@ -1706,8 +1706,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.reply.running:
             return self.box.say("Модель сейчас может работать: дождись ответа")
         if self.server.uses(self.models.place(key)):
-            self.server.cool()
-            self.server.stop()
+            self.server.let_go()
         self.updating = key
         self.act(key)
         self.updating = ""
@@ -1789,8 +1788,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if self.server.uses(self.models.place(key)):
             if self.reply.running:
                 return self.box.say("Модель сейчас отвечает")
-            self.server.cool()
-            self.server.stop()
+            self.server.let_go()
         if key.startswith("file:"):  # свой файл только убираем из списка, на диске он остаётся
             own = [p for p in self.box.host.settings.get("llm_own", []) if p != key[5:]]
             self.remember_setting("llm_own", own)
@@ -3925,7 +3923,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if not os.path.isfile(path):
             return self.task_end(tool, "fail", error="Файл переместили или удалили.")
         if notesjob.needs_ears(pick) and pick["net"] in ("piano", "song") and self.server.alive:
-            self.server.stop()  # нейросети рояля нужна память
+            self.server.let_go()  # нейросети рояля нужна память
         self.task = {"made": tool, "began": time.monotonic(), "phone": False,
                      "notes": (dict(pick), path)}
         self.idle.stop()
@@ -4407,8 +4405,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.fetching.cancel()
         self.work.cancel()
         self.reply.cancel()
-        self.server.cool()
-        self.server.stop()
+        self.server.let_go()
         for work in (self.work, self.reply):
             if work.thread:
                 work.thread.join(3)

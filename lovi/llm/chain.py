@@ -57,6 +57,7 @@ LOOKS = {
     "tuner": ("Тюнер", "strings", NOTES),
     "timer": ("Таймер", "speed", WEB),
     "to_phone": ("На телефон", "lens:send", WEB),
+    "scan_document": ("Скан из фото", "scan", PDF),
     "screen_text": ("Текст с экрана", "scan", STUDY),
     "video_edit": ("Собрать видео", "film", SOUND),
     "pdf_stamp": ("Подписать PDF", "lens:pencil", PDF),

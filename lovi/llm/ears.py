@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
-from . import hear
+from . import hear, hearing
 
 KINDS = {"UInt8": (np.uint8, 128, 128.0), "Int16": (np.int16, 0, 32768.0),
          "Int32": (np.int32, 0, 2147483648.0), "Float": (np.float32, 0, 1.0)}
@@ -87,7 +87,7 @@ class Ears(QObject):
             try:
                 with self.lock:
                     if self.recognizer is None:
-                        self.recognizer = hear.Recognizer(folder)
+                        self.recognizer = hearing.opened(folder)
             except Exception:
                 pass
             finally:
@@ -137,7 +137,7 @@ class Ears(QObject):
         if model is None:
             with self.lock:
                 if Ears._model is None:
-                    Ears._model = hear.Recognizer(self.folder)
+                    Ears._model = hearing.opened(self.folder)
                 model = Ears._model
         return model(audio)
 
@@ -173,7 +173,7 @@ class Ears(QObject):
         try:
             with self.lock:
                 if self.recognizer is None:
-                    self.recognizer = hear.Recognizer(folder)
+                    self.recognizer = hearing.opened(folder)
             self.ready.emit()
             wait, fails = .45, 0
             while not stopping.wait(wait):
@@ -208,6 +208,8 @@ class Ears(QObject):
             return
         if self.lock.acquire(blocking=False):   # идёт загрузка — не выгружаем из-под неё
             try:
-                self.recognizer = None
+                model, self.recognizer = self.recognizer, None
+                if hasattr(model, "close"):
+                    model.close()
             finally:
                 self.lock.release()

@@ -308,6 +308,8 @@ class Server:
             # память могла освободиться не сразу (камера, другой инструмент): в конце ещё раз
             ways.append("processor")
             while ways:
+                if cancelled():
+                    raise Cancelled()
                 way = ways.pop(0)
                 if not ways:
                     time.sleep(1.2)
@@ -372,6 +374,18 @@ class Server:
         if heat:
             heat[0].set()
             heat[1].join(8)
+
+    def let_go(self):
+        """Отпустить модель прямо сейчас. Зовут из окна, поэтому зависший движок не ждём, а снимаем."""
+        heat, self.heat = self.heat, None
+        if heat:
+            heat[0].set()
+        process = self.process
+        if process is not None and process.poll() is None:
+            process.kill()
+        if heat:
+            heat[1].join(1)
+        self.stop()
 
     def await_warm(self, model, progress, cancelled):
         """Дождаться загрузки этой модели, начатой заранее; чужую отменить."""
