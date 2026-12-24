@@ -494,8 +494,16 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
     """Events per voice, in time order. A chord member (chord head > 0.5) joins the root nearest it in x within
     1.5 staff spaces in its voice (a root is a note the model did not call a member); without one it stands alone."""
     vs: dict[int, list[Event]] = {}
+    # LOVI: пауза на весь такт среди нот — это молчит другой голос. В голосе с нотами она занимала целый такт, и
+    # всё, что стоит после неё, вылетало за черту
+    silent = [e for e in events if e.kind == "mrest"]
+    sound = [e for e in events if e.kind != "mrest"]
+    if silent and any(e.grace == "none" for e in sound):
+        free = [v for v in range(1, 5) if all(e.voice != v for e in sound)]
+        for e, v in zip(silent, free + [free[-1] if free else 4] * len(silent)):
+            e.voice = v
     if ONSET_GAPS and RHYTHM_DECODE and square.FINAL:      # при выборе размера ноты не двигаем
-        square.settle(events, bar_len, sp, _duration)       # LOVI: ноты по своим голосам, чтобы такт сложился
+        square.settle(sound, bar_len, sp, _duration)        # LOVI: ноты по своим голосам, чтобы такт сложился
     for e in sorted(events, key=lambda e: e.x):
         vs.setdefault(e.voice, []).append(e)
     for v, evs in list(vs.items()):
@@ -1734,6 +1742,9 @@ def _keep_trace(rd: Reading, built: list, columns: list, before: dict, meter: st
     for s in L.syms:                                # ноты, до записи не дошедшие вовсе
         if s.staff >= 0 and _real(rd, s.i) and _fam(_cls(rd, s.i)) == "note" and s.i not in written and (s.staff, s.bar) in number:
             fixes.append(trace.fix(number[s.staff, s.bar], s.staff, "gone", ["нота"], why="такт не попал в партитуру"))
+    for (staff, bar), many in sorted(Counter((s.staff, s.bar) for s in L.syms if s.i in rd.tok and rd.tok[s.i].get("inset")).items()):
+        if (staff, bar) in number:
+            fixes.append(trace.fix(number[staff, bar], staff, "sign", now=str(many), why="мелкая вставка у стана не записана, нот"))
     for box in getattr(rd, "figures", ()):          # цифры, которые сочли аппликатурой, а не триолью
         x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         k = min(range(len(L.staves)), key=lambda k: max(L.staves[k].y0 - y, y - L.staves[k].y1, 0) + max(L.staves[k].x0 - x, x - L.staves[k].x1, 0))

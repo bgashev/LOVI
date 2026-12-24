@@ -130,8 +130,24 @@ class Detector:
         boxes = np.stack([x - wide / 2, y - high / 2, x + wide / 2, y + high / 2], 1)
         good = np.nonzero(scores > conf)[0]
         good = good[nms(boxes[good], scores[good], kinds[good])] if good.size else good
+        self.fitted(good, boxes, kinds)
         good = self.single(good, boxes, kinds)
         return [self.record(boxes[k] / scale, scores[k], CLASSES[kinds[k]], attr[0, k]) for k in good]
+
+    @staticmethod
+    def fitted(good, boxes, kinds):
+        """Головка под самой серединой ребра берёт себе его ширину, и дальше её за ноту не считают. Место у неё верное,
+        а размер у всех головок листа один."""
+        heads = [k for k in good if CLASSES[kinds[k]].startswith("note_")]
+        if len(heads) < 12:
+            return
+        size = np.median(boxes[heads][:, 2:] - boxes[heads][:, :2], axis=0)
+        for k in heads:
+            wide = boxes[k, 2:] - boxes[k, :2]
+            if (wide > 1.7 * size).any():
+                middle = (boxes[k, :2] + boxes[k, 2:]) / 2
+                wide = np.where(wide > 1.3 * size, size, wide)
+                boxes[k] = np.concatenate([middle - wide / 2, middle + wide / 2])
 
     @staticmethod
     def single(good, boxes, kinds):

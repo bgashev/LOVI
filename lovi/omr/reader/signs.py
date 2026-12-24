@@ -36,6 +36,7 @@ def bar_at(L, staff, x):
 
 def mend(rd, image=None):
     trace.hear(rd)              # до поправок запоминаем, что прочитано на самом деле
+    insets(rd)
     heights(rd)
     pedals(rd)
     odd_groups(rd)
@@ -43,6 +44,25 @@ def mend(rd, image=None):
         import numpy as np
         octaves(rd, front.ink_mask(np.asarray(image.convert("L") if hasattr(image, "convert") else image)))
     return rd
+
+
+# --- вставки ---------------------------------------------------------------------------
+def insets(rd):
+    """Мелкий станчик над или под строкой: редактор расшифровал украшение или предложил вариант. Это не ноты такта.
+    Узнаём по трём и больше мелким головкам рядом, которые стоят далеко за станом, хотя сеть читает их как стоящие на стане."""
+    L, found = rd.layout, {}
+    for s in L.syms:
+        if s.staff < 0 or not real(rd, s) or not cls(rd, s).startswith("note") or "pos" not in rd.tok[s.i]:
+            continue
+        sp, seen = L.staves[s.staff].sp, rd.tok[s.i]["pos"]["v"]
+        place = (L.staves[s.staff].mid - s.cy) / (sp / 2)
+        if abs(place) >= 13 and abs(seen) <= 10 and abs(seen - place) >= 8 and s.box[2] - s.box[0] <= 1.12 * sp:
+            found.setdefault((s.staff, s.bar, place > 0), []).append(s)
+    for group in found.values():
+        if len(group) >= 3:
+            for s in group:
+                rd.tok[s.i]["inset"] = True
+                rd.tok[s.i]["real"] = {**rd.tok[s.i]["real"], "p": 0.0}
 
 
 # --- высота ------------------------------------------------------------------------------
