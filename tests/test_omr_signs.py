@@ -132,6 +132,31 @@ class Trace(unittest.TestCase):
         self.assertEqual([one["kind"] for one in self.look(notes, {2: notes})[0]], ["voice"])
 
 
+    def test_silent_voice_does_not_push_notes_out(self):
+        """Пауза на весь такт у молчащего голоса, прочитанная среди нот поющего."""
+        from lovi.omr.reader.write import _chop, _voices
+        notes = [note(20 * k, "eighth", onset=k / 2) for k in range(8)]
+        made = _voices([*notes[:4], Event(x=70, kind="mrest"), *notes[4:]], 10.0, bar_len=Fraction(4))
+        kept = [e for evs in made.values() for e in _chop(evs, Fraction(4)) if e.kind == "note"]
+        self.assertEqual(len(kept), 8)
+        self.assertEqual(sorted(len([e for e in evs if e.kind == "mrest"]) for evs in made.values()), [0, 1])
+
+    def test_little_staff_beside_the_line_is_not_music_of_the_bar(self):
+        rd = page((200, 0))
+        small = [put(rd, "note_32nd", 100 + 12 * k, 130, wide=9, high=8, pos=-2) for k in range(4)]
+        big = put(rd, "note_quarter", 300, 130, wide=13, high=10, pos=18)       # настоящая высокая нота
+        signs.mend(rd)
+        self.assertTrue(all(rd.tok[s.i].get("inset") for s in small))
+        self.assertGreaterEqual(rd.tok[big.i]["real"]["p"], .5)
+
+    def test_head_under_the_middle_of_a_beam_keeps_its_size(self):
+        kinds = np.full(14, net.CLASSES.index("note_16th"))
+        boxes = np.array([[20 * k, 0, 20 * k + 12, 10] for k in range(14)], float)
+        boxes[5] = [80, -2, 132, 14]
+        net.Detector.fitted(np.arange(14), boxes, kinds)
+        self.assertEqual([boxes[5][0], boxes[5][2]], [100, 112])
+
+
 class Third(unittest.TestCase):
     def test_extra_voice_finds_a_place_or_is_reported(self):
         from lovi.omr import join
