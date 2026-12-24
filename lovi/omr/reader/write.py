@@ -329,6 +329,18 @@ def _bar_state(rd: Reading, staff: int, bar: int, prev: dict) -> dict:
         for k in ("key", "time", "clef"):
             if r[k]["v"] is not None:
                 state[k] = r[k]["v"]
+    # LOVI: два ключа подряд до первой ноты (печатный басовый и сразу скрипичный): действует последний. Ключ посреди
+    # такта действует со своего места, а начало такта остаётся в прежнем
+    L = rd.layout
+    here = [s for s in L.syms if s.staff == staff and s.bar == bar and _real(rd, s.i)]
+    clefs = sorted((s.cx, _clef_of_cls(_cls(rd, s.i))) for s in here if _fam(_cls(rd, s.i)) == "clef")
+    notes = [s.cx for s in here if _fam(_cls(rd, s.i)) in ("note", "rest")]
+    before = [c for x, c in clefs if not notes or x < min(notes)]
+    inside = [c for x, c in clefs if notes and x > min(notes)]
+    if notes and before and (inside or len(before) > 1):
+        state["clef"] = before[-1]
+    elif inside and state["clef"] == inside[-1]:
+        state["clef"] = prev["clef"]
     return state
 
 
