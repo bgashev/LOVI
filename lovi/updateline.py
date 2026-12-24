@@ -25,16 +25,14 @@ class UpdateLine(QWidget):
         self.mode, self.text, self.note, self.progress = "offer", "", "", 0.0
         self.appear, self.anim = 1.0, None
         self.cross = QRectF()
+        self.tight = False      # в шапке тесно: вместо подписи кружок со стрелкой
         self.over = ""  # что под курсором: act или cross
 
     def show_state(self, mode, text, note="", progress=0.0):
         fresh = mode != self.mode or self.isHidden()
         self.mode, self.text, self.note, self.progress = mode, text, note, progress
         self.setAccessibleName(" ".join(x for x in (text, note, ACTIONS.get(mode, "")) if x))
-        self.setToolTip(note or ("Скачать обновление" if mode == "offer" else ""))
-        wide = QFontMetricsF(font(12)).horizontalAdvance(text) + (32 if self._dot() else 14) + 14
-        self.setFixedWidth(round(wide) + (22 if mode in ACTIONS else 0))
-        self.cross = (QRectF(self.width() - 27, 4, 22, 22) if mode in ACTIONS else QRectF())
+        self.fit()
         if fresh:
             if self.anim:
                 try:
@@ -45,6 +43,22 @@ class UpdateLine(QWidget):
             self.anim = animate(self, 0.0, 1.0, 520, self._rise)
         self.show()
         self.update()
+
+    def full_width(self):
+        wide = QFontMetricsF(font(12)).horizontalAdvance(self.text) + (32 if self._dot() else 14) + 14
+        return round(wide) + (22 if self.mode in ACTIONS else 0)
+
+    def fit(self):
+        self.setFixedWidth(HIGH if self.tight else self.full_width())
+        self.cross = QRectF(self.width() - 27, 4, 22, 22) if self.mode in ACTIONS and not self.tight else QRectF()
+        self.setToolTip(" · ".join(x for x in (self.text, self.note) if x) if self.tight else
+                        self.note or ("Скачать обновление" if self.mode == "offer" else ""))
+        self.update()
+
+    def squeeze(self, on):
+        if on != self.tight:
+            self.tight = on
+            self.fit()
 
     def _dot(self):
         return self.mode == "offer"
@@ -100,6 +114,14 @@ class UpdateLine(QWidget):
         p.setPen(QPen(edge, 1.2))
         p.setBrush(Qt.NoBrush)
         p.drawPath(shape)
+        if self.tight:
+            ink = QColor(T["on" if full else "bad" if self.mode == "error" else "fg"])
+            p.setPen(QPen(ink, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            c = QPointF(self.width() / 2, HIGH / 2)
+            p.drawLine(c + QPointF(0, -6), c + QPointF(0, 4))
+            p.drawPolyline([c + QPointF(-4, .5), c + QPointF(0, 4.5), c + QPointF(4, .5)])
+            p.drawLine(c + QPointF(-5, 8), c + QPointF(5, 8))
+            return
         x = 14.0
         if self._dot():
             p.setPen(Qt.NoPen)

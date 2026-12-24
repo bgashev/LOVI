@@ -95,6 +95,211 @@ button{border:0;font:inherit;color:inherit;background:none;padding:0;cursor:poin
 <g stroke="__AC__" stroke-width="4"><path d="M10 34V20A16 16 0 0 1 26 4h14M150 4h14a16 16 0 0 1 16 16v14M180 186v14a16 16 0 0 1-16 16h-14M40 216H26a16 16 0 0 1-16-16v-14"/></g></svg>
 <h1>Сканер нот</h1><p id="why">Положи ноты на стол и наведи телефон. Снимать буду сам, как только лист станет чётким.</p><button id="start">Начать</button></div>
 <div id="over"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><h1 id="overt"></h1><p id="overn"></p></div>
+<script type="text/plain" id="eye">
+"use strict";
+/* Глаз телефона: где в кадре лист. Тот же способ, что в paper.find на компьютере, но без дороги по Wi-Fi. */
+const LONG = 240;
+let near = null, sheet = null;
+function sweep(src, w, h, pick, R = 2) {  // максимум или минимум в окне 2R+1
+  const a = new Float32Array(w * h), b = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = src[y * w + x]; for (let d = -R; d <= R; d++) { const q = x + d; if (q >= 0 && q < w) { const u = src[y * w + q]; if (pick ? u > v : u < v) v = u; } } a[y * w + x] = v; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = a[y * w + x]; for (let d = -R; d <= R; d++) { const q = y + d; if (q >= 0 && q < h) { const u = a[q * w + x]; if (pick ? u > v : u < v) v = u; } } b[y * w + x] = v; }
+  return b;
+}
+const K = [-3, -2, -1, 0, 1, 2, 3].map(d => Math.exp(-d * d / 2.88)), KS = K.reduce((a, b) => a + b);
+function soft(src, w, h) {
+  const a = new Float32Array(w * h), b = new Float32Array(w * h), at = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let d = -3; d <= 3; d++) v += K[d + 3] * src[y * w + at(x + d, w)]; a[y * w + x] = v / KS; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let d = -3; d <= 3; d++) v += K[d + 3] * a[at(y + d, h) * w + x]; b[y * w + x] = v / KS; }
+  return b;
+}
+function otsu(v) {
+  const n = new Float64Array(64); for (const x of v) n[Math.min(63, x >> 2)]++;
+  let all = v.length, sum = 0; for (let i = 0; i < 64; i++) sum += n[i] * (i * 4 + 2);
+  let low = 0, part = 0, best = 0; const gain = [];
+  for (let i = 0; i < 64; i++) { low += n[i]; part += n[i] * (i * 4 + 2); const high = all - low, g = low && high ? low * high * (part / low - (sum - part) / high) ** 2 : 0; gain.push(g); best = Math.max(best, g); }
+  const top = gain.map((g, i) => [g, i]).filter(g => g[0] >= best * .999).map(g => g[1]);
+  return (Math.floor(top.reduce((a, b) => a + b) / top.length) + 1) * 4;
+}
+function shrink(m, w, h, on) {  // на шаг крестом: on=0 — сжать, on=1 — расширить
+  const o = m.slice();
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (m[i] === on) continue;
+    if ((x ? m[i - 1] : 0) === on || (x < w - 1 ? m[i + 1] : 0) === on || (y ? m[i - w] : 0) === on || (y < h - 1 ? m[i + w] : 0) === on) o[i] = on; }
+  return o;
+}
+const area = q => Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % q.length]; return s + p[0] * n[1] - p[1] * n[0]; }, 0)) / 2;
+function meet(p, q, r, s) {
+  const a = [q[0]-p[0], q[1]-p[1]], b = [s[0]-r[0], s[1]-r[1]], c = a[0] * b[1] - a[1] * b[0]; if (Math.abs(c) < 1e-9) return null;
+  const t = ((r[0]-p[0]) * b[1] - (r[1]-p[1]) * b[0]) / c; return [p[0] + a[0] * t, p[1] + a[1] * t];
+}
+function hull(pts) {
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = list => { const o = []; for (const p of list) { while (o.length > 1 && (o[o.length-1][0]-o[o.length-2][0]) * (p[1]-o[o.length-2][1]) - (o[o.length-1][1]-o[o.length-2][1]) * (p[0]-o[o.length-2][0]) <= 0) o.pop(); o.push(p); } o.pop(); return o; };
+  return half(pts).concat(half(pts.slice().reverse()));
+}
+function four(pts) {
+  let r = hull(pts);
+  while (r.length > 4) {
+    let best = null; const n = r.length;
+    for (let i = 0; i < n; i++) {
+      const a = r[(i + n - 1) % n], b = r[i], c = r[(i + 1) % n], d = r[(i + 2) % n], at = meet(a, b, d, c);
+      if (!at || (at[0]-b[0]) * (b[0]-a[0]) + (at[1]-b[1]) * (b[1]-a[1]) < -1e-9 || (at[0]-c[0]) * (c[0]-d[0]) + (at[1]-c[1]) * (c[1]-d[1]) < -1e-9) continue;
+      const extra = area([b, at, c]); if (!best || extra < best[0]) best = [extra, i, at];
+    }
+    if (!best) return null;
+    r[best[1]] = best[2]; r.splice((best[1] + 1) % r.length, 1);
+  }
+  if (r.length !== 4) return null;
+  const x = (r[0][0]+r[1][0]+r[2][0]+r[3][0]) / 4, y = (r[0][1]+r[1][1]+r[2][1]+r[3][1]) / 4;
+  r.sort((a, b) => Math.atan2(a[1]-y, a[0]-x) - Math.atan2(b[1]-y, b[0]-x));
+  let k = 0; r.forEach((p, i) => { if (p[0] + p[1] < r[k][0] + r[k][1]) k = i; });
+  return r.slice(k).concat(r.slice(0, k));
+}
+function regular(q) {
+  const s = q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1]));
+  if (Math.min(...s) < 8 || Math.max(s[0], s[2]) > 2.2 * Math.min(s[0], s[2]) || Math.max(s[1], s[3]) > 2.2 * Math.min(s[1], s[3])) return false;
+  return q.every((p, i) => { const a = q[(i + 3) % 4], b = q[(i + 1) % 4], u = [a[0]-p[0], a[1]-p[1]], v = [b[0]-p[0], b[1]-p[1]]; return Math.abs(u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v)) <= .72; });
+}
+function sheetAt(clean, w, h, level) {
+  const mark = new Int32Array(w * h), line = new Int32Array(w * h); let best = 0, pick = 0, n = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (mark[i] || clean[i] <= level) continue;
+    let head = 0, tail = 0, sum = 0; line[tail++] = i; mark[i] = ++n;
+    while (head < tail) { const j = line[head++], x = j % w, y = (j - x) / w; sum += near[j];
+      for (const [q, ok] of [[j - 1, x > 0], [j + 1, x < w - 1], [j - w, y > 0], [j + w, y < h - 1]]) if (ok && !mark[q] && clean[q] > level) { mark[q] = n; line[tail++] = q; } }
+    if (sum > best) { best = sum; pick = n; }
+  }
+  if (!n) return null;
+  let m = new Uint8Array(w * h); for (let i = 0; i < m.length; i++) m[i] = mark[i] === pick ? 1 : 0;
+  // за краем кадра пусто: сжатие съедает и край кадра
+  const eat = s => { const o = shrink(s, w, h, 0); return o; };
+  m = eat(eat(m)); m = shrink(shrink(m, w, h, 1), w, h, 1);
+  let size = 0; for (const v of m) size += v; if (size < .12 * w * h) return null;
+  const pts = [];
+  for (let y = 0; y < h; y++) { let a = -1, b = -1; for (let x = 0; x < w; x++) if (m[y * w + x]) { if (a < 0) a = x; b = x; } if (a >= 0) { pts.push([a, y]); if (b > a) pts.push([b, y]); } }
+  const q = four(pts); if (!q) return null;
+  // дыры внутри пятна (картинка, тёмный текст) листу не мешают: считаем всё, куда не дойти снаружи
+  const out = new Uint8Array(w * h); let tail = 0, head = 0;
+  const put = i => { if (!m[i] && !out[i]) { out[i] = 1; line[tail++] = i; } };
+  for (let x = 0; x < w; x++) { put(x); put((h - 1) * w + x); } for (let y = 0; y < h; y++) { put(y * w); put(y * w + w - 1); }
+  while (head < tail) { const j = line[head++], x = j % w; if (x) put(j - 1); if (x < w - 1) put(j + 1); if (j >= w) put(j - w); if (j < w * (h - 1)) put(j + w); }
+  const whole = area(q), full = (w * h - tail) / Math.max(1, whole);
+  if (whole < .12 * w * h || full < .8 || !regular(q)) return null;
+  return [q.map(p => [(p[0] + .5) / w, (p[1] + .5) / h]), Math.min(1, full)];
+}
+function standsOut(clean, w, h, q) {
+  if (area(q) > .9) return false;
+  const a = [], b = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) (q.every((p, i) => { const n = q[(i + 1) % 4]; return (n[0]-p[0]) * w * (y - p[1] * h) - (n[1]-p[1]) * h * (x - p[0] * w) >= 0; }) ? a : b).push(clean[y * w + x]);
+  const mid = l => l.sort((m, n) => m - n)[l.length >> 1]; return a.length > 0 && b.length > 0 && mid(a) > 1.35 * mid(b);
+}
+function find(v, w, h) {
+  if (!near || near.length !== w * h) { near = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) near[y * w + x] = Math.exp(-((y / h - .5) ** 2 + (x / w - .5) ** 2) / .18); }
+  const clean = soft(sweep(sweep(v, w, h, true), w, h, false), w, h);
+  let a = 255, b = 0; for (const x of clean) { if (x < a) a = x; if (x > b) b = x; } if (b - a < 24) return null;
+  const level = otsu(clean); let best = null;
+  for (const part of [1, .84, .7, .58]) { const got = sheetAt(clean, w, h, level * part);
+    if (!got || part < 1 && !standsOut(clean, w, h, got[0])) continue;
+    if (!best || got[1] > best[1]) { best = got; if (got[1] > .95) break; } }
+  return best;
+}
+/* Белый лист на светлом столе: по яркости его не отделить, зато края — четыре длинные прямые.
+   Близнец lovi/omr/edges.py: меняешь тут — меняй и там. */
+const SLOPES = Array.from({length:41}, (_, i) => -.5 + i * .025);
+function field(part, w, h) {
+  const n = w * h, gx = new Float32Array(n), gy = new Float32Array(n), force = new Float32Array(n), light = new Float32Array(n), ink = [];
+  const c = part.map(v => soft(sweep(sweep(v, w, h, true, 4), w, h, false, 4), w, h));
+  for (let i = 0; i < n; i++) { light[i] = (c[0][i] + c[1][i] + c[2][i]) / 3; const d = (light[i] - (part[0][i] + part[1][i] + part[2][i]) / 3) / Math.max(40, light[i]); if (d > .12) ink.push([i % w, (i / w) | 0, d]); }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; let a = 0, b = 0; for (const v of c) { a += ((v[i + 1] - v[i - 1]) / 2) ** 2; b += ((v[i + w] - v[i - w]) / 2) ** 2; }
+    gx[i] = Math.sqrt(a); gy[i] = Math.sqrt(b); force[i] = Math.min(1, Math.max(0, (Math.sqrt(a + b) - 1.4) / 3)); }
+  const near = new Float32Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) for (let k = Math.max(0, x - 1); k <= Math.min(w - 1, x + 1); k++) if (force[j * w + k] > v) v = force[j * w + k]; near[y * w + x] = v; }
+  return {gx, gy, force, light, near, ink};
+}
+function longLines(f, w, h, upright) {  // стоячие: x = наклон·(y−h/2)+место; лежачие — то же, поменяв оси
+  const wide = upright ? w : h, high = upright ? h : w, at = upright ? (u, v) => v * w + u : (u, v) => u * w + v, a = upright ? f.gx : f.gy, b = upright ? f.gy : f.gx, pts = [];
+  for (let v = 0; v < high; v++) for (let u = 1; u < wide - 1; u++) { const i = at(u, v), p = f.force[i]; if (p > .12 && a[i] >= .9 * b[i] && a[i] >= a[at(u - 1, v)] && a[i] >= a[at(u + 1, v)]) pts.push([u, v - high / 2, p]); }
+  if (pts.length < 20) return [];
+  const votes = SLOPES.map(m => { const row = new Float32Array(wide + 2); for (const [u, v, p] of pts) { const s = Math.round(u - m * v); if (s >= 0 && s < wide) row[s] += p; } const o = row.slice(); for (let i = 1; i <= wide; i++) o[i] += .6 * (row[i - 1] + row[i + 1]); return o; });
+  const found = [];
+  while (found.length < 11) {
+    let best = 0, n = 0, s = 0; votes.forEach((row, i) => { for (let j = 0; j < row.length; j++) if (row[j] > best) { best = row[j]; n = i; s = j; } });
+    if (best < .16 * high) break; found.push([SLOPES[n], s]);
+    for (let i = Math.max(0, n - 3); i <= Math.min(40, n + 3); i++) for (let j = Math.max(0, s - 4); j <= Math.min(wide + 1, s + 4); j++) votes[i][j] = 0;
+  }
+  return found;
+}
+const clampTo = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v, middleOf = l => l.sort((a, b) => a - b)[l.length >> 1];
+function marksOf(near, q, w, h) {
+  return q.map((a, i) => { const b = q[(i + 1) % 4]; let hit = 0; for (let k = 0; k < 36; k++) { const t = (k + .5) / 36, x = Math.round(a[0] + (b[0]-a[0]) * t), y = Math.round(a[1] + (b[1]-a[1]) * t); if (x >= 1 && y >= 1 && x < w - 1 && y < h - 1 && near[y * w + x] > .22) hit++; } return hit / 36; });
+}
+function strip(light, q, w, h, k, i, from, count, inside) {  // яркость вдоль стороны, сдвинутой к середине
+  const cx = (q[0][0]+q[1][0]+q[2][0]+q[3][0]) / 4, cy = (q[0][1]+q[1][1]+q[2][1]+q[3][1]) / 4, a = q[i], b = q[(i + 1) % 4], out = [];
+  for (let n = 0; n < count; n++) { const t = from + (1 - 2 * from) * n / (count - 1), x = Math.round(cx + (a[0] + (b[0]-a[0]) * t - cx) * k), y = Math.round(cy + (a[1] + (b[1]-a[1]) * t - cy) * k); if (inside || x >= 0 && y >= 0 && x < w && y < h) out.push(light[clampTo(y, h) * w + clampTo(x, w)]); }
+  return out;
+}
+function trusted(m) { return Math.min(...m) >= .5 && m.reduce((a, b) => a + b) / m.length >= .74; }
+function byEdges(part, w, h, rough) {
+  const f = field(part, w, h);
+  let gone = [];
+  if (rough) {
+    gone = rough.map((a, i) => { const b = rough[(i + 1) % 4]; return [0, 1].some(n => [0, 1].some(s => Math.abs(a[n] - s) < .012 && Math.abs(b[n] - s) < .012)); });
+    let m = marksOf(f.near, rough.map(p => [p[0] * w - .5, p[1] * h - .5]), w, h); const lost = gone.filter(Boolean).length;
+    if (lost === 1) m = m.filter((_, i) => !gone[i]);
+    if (trusted(m)) return rough;
+    if (lost > 1) rough = null;
+  }
+  // лист мог не влезть: тогда его стороной служит край кадра
+  let best = 0, found = null;
+  const stand = longLines(f, w, h, true), lie = longLines(f, w, h, false), bs = stand.length, bl = lie.length, made = [];
+  stand.push([0, 0], [0, w - 1]); lie.push([0, 0], [0, h - 1]);
+  const cross = (s, l) => { const x = (s[0] * (l[1] - l[0] * w / 2 - h / 2) + s[1]) / (1 - s[0] * l[0]); return [x, l[0] * (x - w / 2) + l[1]]; };
+  for (let i = 0; i < stand.length; i++) for (let i2 = i + 1; i2 < stand.length; i2++) {
+    if (Math.abs(stand[i][1] - stand[i2][1]) < .25 * w) continue;
+    const [l, r] = stand[i][1] < stand[i2][1] ? [i, i2] : [i2, i];
+    for (let j = 0; j < lie.length; j++) for (let j2 = j + 1; j2 < lie.length; j2++) {
+      if (Math.abs(lie[j][1] - lie[j2][1]) < .25 * h) continue;
+      const [t, d] = lie[j][1] < lie[j2][1] ? [j, j2] : [j2, j], off = [t >= bl, r >= bs, d >= bl, l >= bs]; if (off.filter(Boolean).length > 2) continue;
+      const q = [cross(stand[l], lie[t]), cross(stand[r], lie[t]), cross(stand[r], lie[d]), cross(stand[l], lie[d])];
+      if (q.some(p => p[0] < -.06 * h || p[1] < -.06 * h || p[0] > w * 1.06 || p[1] > h * 1.06)) continue;
+      const size = area(q) / (w * h); if (size < .15 || !regular(q)) continue;
+      const m = marksOf(f.near, q, w, h).map((v, n) => off[n] ? .62 : v); if (!trusted(m)) continue;
+      made.push([(m[0]+m[1]+m[2]+m[3]) / 4 + .5 * Math.min(...m) + .15 * size - .08 * off.filter(Boolean).length, q]);
+    }
+  }
+  made.sort((a, b) => b[0] - a[0]);
+  for (let [score, q] of made.slice(0, 60)) {
+    if (score <= best) break;
+    const inn = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, .93, n, .08, 12)), out = [0, 1, 2, 3].flatMap(n => strip(f.light, q, w, h, 1.08, n, .08, 12));
+    if (out.length > 6 && middleOf(inn) / Math.max(1, middleOf(out)) <= .84) continue;
+    const even = Math.min(...[0, 1, 2, 3].map(n => middleOf(strip(f.light, q, w, h, .965, n, .12, 14, true)) / Math.max(1, middleOf(strip(f.light, q, w, h, .74, n, .12, 14, true)))));
+    let all = 0, away = 0;      // рамка, отрезающая написанное, — не край листа
+    if (f.ink.length >= 60) for (const [x, y, v] of f.ink) { all += v; const far = Math.max(...q.map((a, i) => { const b = q[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1]; return -(dx * (y - a[1]) - dy * (x - a[0])) / (Math.hypot(dx, dy) || 1); })); if (far > 2 && far < 11) away += v; }
+    score -= .25 * Math.max(0, .96 - even) + (all ? 1.2 * away / all : 0);
+    if (score > best) { best = score; found = q; }
+  }
+  if (!found) return rough || null;
+  return found.map(p => [Math.min(1, Math.max(0, (p[0] + .5) / w)), Math.min(1, Math.max(0, (p[1] + .5) / h))]);
+}
+function look(pixels, w, h) {  // дерево и кожа тёплые, бумага — нет: сначала смотрим на самый слабый цвет
+  const n = w * h, r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n), least = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) { r[i] = pixels[j]; g[i] = pixels[j + 1]; b[i] = pixels[j + 2]; least[i] = Math.min(r[i], g[i], b[i]); }
+  let one = find(least, w, h);
+  if (!one || one[1] < .93) { const two = find(g, w, h); if (two && (!one || two[1] > one[1])) one = two; }
+  return byEdges([r, g, b], w, h, one && one[0]);
+}
+if (typeof importScripts === "function") onmessage = async e => {
+  const {bmp, send} = e.data, k = LONG / Math.max(bmp.width, bmp.height), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  if (!sheet || sheet.canvas.width !== w || sheet.canvas.height !== h) sheet = new OffscreenCanvas(w, h).getContext("2d", {willReadFrequently:true, alpha:false});
+  sheet.drawImage(bmp, 0, 0, w, h);
+  let jpg = null;
+  const q = look(sheet.getImageData(0, 0, w, h).data, w, h);
+  postMessage({q});
+  if (send) { const big = new OffscreenCanvas(bmp.width, bmp.height); big.getContext("2d", {alpha:false}).drawImage(bmp, 0, 0); jpg = await (await big.convertToBlob({type:"image/jpeg", quality:.62})).arrayBuffer(); postMessage({jpg}, [jpg]); }
+  bmp.close();
+};
+</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id), body = document.body, view = $("view");
@@ -148,11 +353,13 @@ function rounded(q, r) {
   }
   dx.closePath();
 }
+// свечение слоями: размытая тень на весь экран роняла телефону кадры
+function glow(width) { const was = dx.globalAlpha; for (const [wide, light] of [[26, .07], [16, .12], [9, .22]]) { dx.globalAlpha = was * light; dx.lineWidth = width + wide; dx.stroke(); } dx.globalAlpha = was; dx.lineWidth = width; dx.stroke(); }
 let before = 0;
 function paint(now) {
   requestAnimationFrame(paint);
   const dt = Math.min(50, now - before) / 16.7; before = now;
-  const k = devicePixelRatio || 1, w = innerWidth, h = innerHeight;
+  const k = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight;
   if (draw.width !== Math.round(w * k)) { draw.width = Math.round(w * k); draw.height = Math.round(h * k); }
   dx.setTransform(k, 0, 0, k, 0, 0); dx.clearRect(0, 0, w, h);
   const seen = goal && allowed && !fixing;
@@ -169,7 +376,8 @@ function paint(now) {
   // по мере готовности линия цвета программы обегает лист
   if (shownShare > .01) {
     let len = 0; for (let i = 0; i < 4; i++) len += Math.hypot(q[i][0]-q[(i+1)%4][0], q[i][1]-q[(i+1)%4][1]);
-    rounded(q, round); dx.setLineDash([len * shownShare, len]); dx.lineWidth = 5; dx.strokeStyle = accent; dx.shadowColor = accent; dx.shadowBlur = 18; dx.stroke(); dx.setLineDash([]); dx.shadowBlur = 0;
+    rounded(q, round); dx.setLineDash([len * shownShare, len]); dx.strokeStyle = accent;
+    glow(5); dx.setLineDash([]);
   }
   // уголки
   dx.lineWidth = 5; dx.strokeStyle = "#fff";
@@ -181,7 +389,7 @@ function paint(now) {
   if (sweep >= 0) {
     sweep = Math.min(1, sweep + .028 * dt);
     const y = sweep, l = [mix(q[0][0], q[3][0], y), mix(q[0][1], q[3][1], y)], r = [mix(q[1][0], q[2][0], y), mix(q[1][1], q[2][1], y)];
-    dx.lineWidth = 4; dx.strokeStyle = accent; dx.shadowColor = accent; dx.shadowBlur = 30; dx.beginPath(); dx.moveTo(...l); dx.lineTo(...r); dx.stroke(); dx.shadowBlur = 0;
+    dx.strokeStyle = accent; dx.beginPath(); dx.moveTo(...l); dx.lineTo(...r); glow(4);
     if (sweep >= 1) sweep = -1;
   }
   dx.globalAlpha = 1;
@@ -206,10 +414,54 @@ async function camera() {
 const pack = (kind, buffer) => { const out = new Uint8Array(buffer.byteLength + 1); out[0] = kind; out.set(new Uint8Array(buffer), 1); return out; };
 const jpeg = (canvas, q) => new Promise(done => canvas.toBlob(done, "image/jpeg", q));
 
+/* Лист ищет сам телефон в отдельном потоке: контур идёт за бумагой без задержки, а рисование не ждёт.
+   Компьютеру уходит несколько кадров в секунду: он судит о резкости, свете и о том, новая ли это страница. */
+let eye = null, looking = false, sending = false, sentAt = 0, cost = 0, can = false, canAt = 0, holdOff = 0, seenAt = 0, still = 0, trail = [];
+function wake() {
+  if (eye || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) return;
+  try {
+    eye = new Worker(URL.createObjectURL(new Blob([$("eye").textContent], {type:"text/javascript"})));
+    eye.onmessage = e => { if (e.data.jpg) ship(e.data.jpg); else { looking = false; follow(e.data.q); } };
+    eye.onerror = blind;
+  } catch (e) { blind(); }
+}
+function blind() { if (eye) eye.terminate(); eye = null; looking = sending = false; window.OffscreenCanvas = undefined; if (allowed) ready(); }
+const ready = () => tell({t:"ready", auto, own:!!eye});
+async function ship(buffer) { try { if (allowed) await push(1, buffer); } catch (e) {} finally { sending = false; } }
+function follow(q) {
+  const now = performance.now();
+  if (fixing) return;
+  if (!q) { if (now - seenAt > 350) { goal = null; trail = []; still = 0; if (!shooting) share = 0; } return; }
+  const gap = Math.min(120, now - seenAt); seenAt = now;
+  // мелкую дрожь самого поиска глушим, большое движение пускаем сразу
+  const far = goal ? Math.max(...q.map((p, i) => Math.hypot(p[0] - goal[i][0], p[1] - goal[i][1]))) : 1, pull = Math.min(1, .3 + far * 12);
+  goal = goal ? q.map((p, i) => p.map((v, j) => mix(goal[i][j], v, pull))) : q;
+  trail.push([now, goal]); while (trail.length > 2 && now - trail[1][0] > 170) trail.shift();
+  const old = trail[0], moved = Math.max(...goal.map((p, i) => Math.hypot(p[0] - old[1][i][0], p[1] - old[1][i][1])));
+  if (shooting) return;
+  const good = can && now - canAt < 1200 && now > holdOff && now - old[0] > 90;
+  still = good && moved < .011 ? still + gap : Math.max(0, still - gap * (good ? 1.5 : 6));
+  share = auto ? Math.min(1, still / 480) : 0;
+  if (can && now - canAt < 1200 && now > holdOff) hint(still > 60 ? "ok" : "hold");
+  if (auto && share >= 1) { still = 0; shoot(); }
+}
 async function frames(now) {
   requestAnimationFrame(frames);
-  if (!allowed || encoding || shooting || !view.videoWidth || now - last < 62) return;
-  if (!posting && (!ws || ws.readyState !== 1 || inflight >= 2 || ws.bufferedAmount > 200000)) return;
+  if (!allowed || shooting || !view.videoWidth) return;
+  const line = posting || ws && ws.readyState === 1 && inflight < 2 && ws.bufferedAmount < 200000;
+  if (eye) {
+    if (looking || now - last < Math.max(30, cost * 4)) return;
+    last = now; looking = true;
+    const send = line && !sending && now - sentAt > 150, k = Math.min(1, (send ? 1080 : 360) / Math.max(view.videoWidth, view.videoHeight));
+    if (send) { sending = true; sentAt = now; }
+    try {
+      const t = performance.now(), wait = createImageBitmap(view, {resizeWidth:Math.round(view.videoWidth * k), resizeHeight:Math.round(view.videoHeight * k), resizeQuality:"medium"});
+      cost = mix(cost, performance.now() - t, .2);          // слабому телефону — реже, зато без рывков
+      const bmp = await wait; if (!eye) return bmp.close(); eye.postMessage({bmp, send}, [bmp]);
+    } catch (e) { blind(); }
+    return;
+  }
+  if (encoding || !line || now - last < 90) return;
   last = now; encoding = true;
   const k = Math.min(1, 1080 / Math.max(view.videoWidth, view.videoHeight)), w = Math.round(view.videoWidth * k), h = Math.round(view.videoHeight * k);
   if (small.width !== w || small.height !== h) { small.width = w; small.height = h; }
@@ -221,7 +473,7 @@ async function frames(now) {
 }
 async function push(kind, buffer) {
   const data = pack(kind, buffer);
-  if (posting) { await fetch(base + "/up?id=" + id, {method:"POST", body:data}); if (kind === 1) await tell({t:"hi"}); }
+  if (posting) { const list = await (await fetch(base + "/up?talk=1&id=" + id, {method:"POST", body:data})).json(); if (Array.isArray(list)) list.forEach(got); }
   else if (ws.readyState === 1) { if (kind === 1) inflight++; ws.send(data); }
 }
 
@@ -244,11 +496,12 @@ async function shoot() {
       full.getContext("2d", {alpha:false}).drawImage(view, 0, 0); blob = await jpeg(full, .92);
     }
     hint("send");
+    if (eye && goal && !fixing) await tell({t:"quad", q:goal});
     await push(3, await blob.arrayBuffer());
   } catch (e) { shooting = false; body.classList.remove("busy"); }
   setTimeout(rest, 6000);
 }
-function rest() { shooting = false; share = 0; body.classList.remove("busy"); }
+function rest() { shooting = false; share = still = 0; can = false; holdOff = performance.now() + 450; body.classList.remove("busy"); }
 
 /* ---------- страница снята: летит в стопку ---------- */
 function landed(m) {
@@ -285,9 +538,12 @@ function tell(message) {
 }
 function got(m) {
   if (m.t === "wait") hint("wait");
-  else if (m.t === "ok") { allowed = true; inflight = 0; tell({t:"ready", auto}); hint("page"); }
+  else if (m.t === "ok") { allowed = true; inflight = 0; sending = false; wake(); ready(); hint("page"); }
   else if (m.t === "a") inflight = Math.max(0, inflight - 1);
-  else if (m.t === "see") { goal = m.q; if (!shooting) { share = m.share; hint(m.hint); } }
+  else if (m.t === "see") {
+    if (eye && !fixing) { can = !!m.can; canAt = performance.now(); if (!shooting && !can) hint(goal && m.hint === "page" ? "hold" : m.hint); }
+    else { goal = m.q; if (!shooting) { share = m.share; hint(m.hint); } }
+  }
   else if (m.t === "shoot") { if (auto) shoot(); }
   else if (m.t === "page") landed(m);
   else if (m.t === "fix") ask(m);
@@ -329,6 +585,6 @@ $("start").onclick = async () => {
 $("shot").onclick = () => { if (!shooting) { tell({t:"hand"}); shoot(); } };
 $("done").onclick = () => tell({t:"done"});
 $("skip").onclick = () => { ask({spots:[]}); tell({t:"skip"}); hint("next"); };
-$("auto").onclick = () => { auto = !auto; $("auto").classList.toggle("on", auto); tell({t:"ready", auto}); };
+$("auto").onclick = () => { auto = !auto; $("auto").classList.toggle("on", auto); ready(); };
 $("torch").onclick = () => { torch = !torch; $("torch").classList.toggle("on", torch); track.applyConstraints({advanced:[{torch}]}).catch(() => {}); };
 </script></body></html>

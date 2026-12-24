@@ -160,7 +160,7 @@ class Session(base.Session):
 
     def take(self, image):
         by_hand, self.by_hand = self.by_hand, False
-        quad = self.seen["quad"]
+        quad = self.live_quad()
         page = self.add(image, None if quad is None else quad.copy())
         if page.soft and not by_hand and self.blurs < 2:        # рука дрогнула: снимаем ещё, человек и не заметит
             self.blurs += 1

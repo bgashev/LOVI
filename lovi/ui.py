@@ -66,6 +66,7 @@ from .orbit import Orbit
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
 from .screentext import service as screentext
+from . import taskdock
 from .taskdock import TaskDock
 from . import switcher
 from .llm import ready as llm_ready, swarm
@@ -1054,13 +1055,50 @@ class Window(QWidget):
         # подписи — на главных страницах (LOVI AI, «Инструменты» вместе с категориями и выбором
         # для брошенного файла); сворачиваемся только внутри самого инструмента
         inside = self.section != TOOLS or (page is not None and not chat)
-        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
+        self.switch_inside = inside
+        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside or self.head_tight)
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
         self.switch.place()
         self.switch.raise_()
         self.home_back.setVisible(self.section != TOOLS and self.state == "home"
                                   and not self.peek and self.gate is None and not self.intro)
         self.home_back.raise_()
+
+    head_tight = switch_inside = False
+
+    def head_moved(self):
+        self.after.place()
+        self.fit_head()
+
+    def fit_head(self):
+        """Соседи справа не должны доезжать до переключателя: сначала он сворачивается в значки,
+        потом уведомление об обновлении становится кружком. Считаем по местам, куда все едут, а не
+        по тем, где они сейчас, — иначе шапка дёргалась бы туда-сюда."""
+        if not hasattr(self, "switch") or not hasattr(self, "head") or self.switch.isHidden():
+            return
+        line, moon = self.update_line, self.after.moon
+        taken = 0.0
+        for widget, slot in self.head.slots.items():
+            if slot.goal and slot.gap is not None and slot.spot is None and widget is not line:
+                taken += widget.width() + slot.gap
+        if self.head.slots[moon].goal:
+            taken += moon.width() + 8
+        told, middle = self.head.slots[line].goal > 0, self.width() / 2
+        room = self.head.anchor - taken - 14 - middle           # от середины окна до первого соседа
+        wide = line.full_width() + 8 if told else 0
+        tight = room - wide < self.switch.width_when(False) / 2
+        was = line.width()
+        line.squeeze(told and room - wide < self.switch.width_when(True) / 2)
+        aside = max(0, round(self.switch.width_when(True) / 2 - (room - (line.width() + 8 if told else 0)))) if tight else 0
+        if aside != self.switch.aside:
+            self.switch.aside = aside
+            self.switch.place()
+        if tight != self.head_tight:
+            self.head_tight = tight
+            self.switch.set(self.switch.current, self.switch_inside or tight)
+        if line.width() != was:
+            self.head.slots[line].span = float(line.width())    # соседи смыкаются сразу, места и так мало
+            self.head.arrange()
 
     def switch_tab(self, tab):
         self.set_section(TOOLS)
@@ -1072,7 +1110,7 @@ class Window(QWidget):
 
     def build_head(self):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
-        self.head = HeadRow(self, self.after.place)
+        self.head = HeadRow(self, self.head_moved)
         for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
                             (self.login_pill, 8), (self.taskdock.button, 8)):
             self.head.slots.pop(widget, None)
@@ -2890,7 +2928,7 @@ class Window(QWidget):
                 self.tray.set_links(bool(self.settings.get("links", True)))
                 self.paint_tray()
                 self.tray.show_window.connect(self.wake)
-                self.tray.quit.connect(self.really_quit)
+                self.tray.quit.connect(self.ask_quit)
                 self.watcher = clip.Watcher(self)
                 self.watcher.found.connect(self.offer_link)
                 self.watcher.shots = bool(self.settings.get("shots", True))
@@ -3152,6 +3190,22 @@ class Window(QWidget):
         # открыли окно: заодно смотрим обновление, но не чаще раза в минуту
         if appupdate.enabled() and time.monotonic() - self.release_checked >= 60:
             self.check_release()
+
+    def ask_quit(self):
+        """«Выйти» в трее: если что-то делается, сначала показываем что и переспрашиваем."""
+        from . import leaving
+        try:
+            running = taskdock.collect(self)
+        except Exception:
+            running = []                # не смогли посчитать — человека в программе не запираем
+        if not running:
+            return self.really_quit()
+        window = getattr(self, "leaving", None)
+        if window is not None and window.isVisible():
+            window.raise_()
+            return window.activateWindow()
+        self.leaving = leaving.Leaving(lambda: taskdock.collect(self), self.really_quit)
+        self.leaving.ask()
 
     def really_quit(self):
         self.quitting = True
@@ -4678,10 +4732,9 @@ class Window(QWidget):
             self.hide()
             self.tray.hint()
             return
-        if (self.torrents and not self.quitting and not app.isSavingSession() and self.torrents.busy()
-                and not sheet.confirm(self, "Загрузки идут", "Торренты остановятся до следующего "
-                                  "запуска. Всё равно выйти?", "Выйти", "Остаться", safe=True)):
+        if not self.quitting and not app.isSavingSession() and taskdock.collect(self):
             event.ignore()
+            self.ask_quit()
             return
         if not self.close_viewers():
             event.ignore()

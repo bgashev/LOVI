@@ -414,7 +414,8 @@ class _Handler(BaseHTTPRequestHandler):
             hub.media(data)
             if client:
                 client.seen = time.monotonic()
-            return self.reply(200, b"{}", "application/json", keep=True)
+            back = client.take() if client and args.get("talk") else {}     # ответы едут сразу, без второй дороги
+            return self.reply(200, json.dumps(back).encode(), "application/json", keep=True)
         try:
             message = json.loads(data)
             kind = message.get("t")

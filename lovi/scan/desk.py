@@ -56,7 +56,7 @@ class Desk(base.Desk):
         self.default = ink.look_of((options or {}).get("look"))       # вид, с которым приходят новые листы
         self.session.look = self.default
         self.zoom, self.pan, self.drag = 1.0, QPointF(0, 0), None
-        self.curtain = None             # доля ширины листа, до которой виден снимок; None — шторки нет
+        self.curtain = None             # доля видимой части листа, до которой показан снимок; None — шторки нет
         self.frame, self.frame_page = None, None        # четыре угла в правке
         self.gear = False
         self.result, self.result_at = None, 0.0
@@ -276,8 +276,10 @@ class Desk(base.Desk):
         if active:
             self.hot.append((leaf.intersected(view), "sheet"))
             if self.curtain is not None:
-                x = leaf.left() + leaf.width() * self.curtain
-                self.hot.append((QRectF(x - 22, leaf.top(), 44, leaf.height()), "curtain"))
+                seen = leaf.intersected(view)
+                x = seen.left() + seen.width() * self.curtain
+                self.curtain_box = seen
+                self.hot.append((QRectF(x - 22, seen.top(), 44, seen.height()), "curtain"))
         self.paint_tools(p, page, active)
 
     def paint_reveal(self, p, page, leaf, view, part, t, first):
@@ -300,7 +302,8 @@ class Desk(base.Desk):
             p.drawLine(QPointF(leaf.left(), y), QPointF(leaf.right(), y))
 
     def paint_curtain(self, p, page, leaf, view, part, show):
-        x = leaf.left() + leaf.width() * self.curtain_was
+        seen = leaf.intersected(view)           # лист под шторкой ездит, а сама она стоит на месте
+        x = seen.left() + seen.width() * self.curtain_was
         pix, _ = self.shot("before", page.before, (page.id, "c", page.before.cacheKey()), leaf, view)
         p.save()
         p.setOpacity(p.opacity() * show)
@@ -830,6 +833,8 @@ class Desk(base.Desk):
         return any(key == "card" and box.contains(at) for box, key in self.hot)
 
     def mouseMoveEvent(self, event):
+        if self.carried:
+            return super().mouseMoveEvent(event)
         at, key = event.position(), self.pressed or ""
         if key.startswith("knob."):
             return self.turn_knob(at, False)
@@ -839,8 +844,8 @@ class Desk(base.Desk):
                                         min(1.0, max(0.0, (at.y() - box.top()) / box.height()))]
             return
         if key == "curtain" and self.picked:
-            leaf = self.leaf(self.picked)
-            self.curtain = min(.995, max(.005, (at.x() - leaf.left()) / leaf.width()))
+            seen = self.curtain_box
+            self.curtain = min(.995, max(.005, (at.x() - seen.left()) / max(1.0, seen.width())))
             return
         if key == "sheet" and self.drag and self.zoom > 1:
             self.pan = self.drag[1] + at - self.drag[0]
@@ -853,6 +858,8 @@ class Desk(base.Desk):
             self.setCursor(Qt.SizeHorCursor)
 
     def mouseReleaseEvent(self, event):
+        if self.carried:
+            return super().mouseReleaseEvent(event)
         key = self.pressed or ""
         if key.startswith("knob."):
             self.pressed = None
