@@ -42,7 +42,10 @@ def share(names, part, parts):
 
 def run(name):
     began = time.monotonic()
-    code = START.format(root=os.path.dirname(HERE), here=HERE, name=name)
+    with open(os.path.join(HERE, name + ".py"), encoding="utf-8") as file:
+        other = "import pytest" in file.read()
+    code = f"import sys, pytest; sys.path[:0] = [{os.path.dirname(HERE)!r}, {HERE!r}]; sys.exit(pytest.main(['-q', 'tests/{name}.py']))" \
+        if other else START.format(root=os.path.dirname(HERE), here=HERE, name=name)
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
     try:
         made = subprocess.run([sys.executable, "-X", "faulthandler", "-c", code], cwd=os.path.dirname(HERE), env=env, timeout=LIMIT,

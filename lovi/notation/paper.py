@@ -85,6 +85,24 @@ class Row:
         return points[-1][0]
 
 
+def forward(points):
+    """Ход бегунка только вперёд. Одна уехавшая вправо головка не должна утаскивать его за собой и
+    держать там, пока музыка не догонит: выбрасываем её, а не всё, что после неё. Это самая длинная
+    цепочка точек, где и время, и место растут."""
+    best, back = [], []
+    for i, (_, x) in enumerate(points):
+        far = max((k for k in range(i) if points[k][1] < x), key=lambda k: best[k], default=None)
+        best.append(1 if far is None else best[far] + 1)
+        back.append(far)
+    if not points:
+        return []
+    at, out = max(range(len(points)), key=lambda k: best[k]), []
+    while at is not None:
+        out.append(points[at])
+        at = back[at]
+    return out[::-1]
+
+
 def fine(score):
     """Насколько мельче гравируется партитура со струнными."""
     count = len(score.rows)
@@ -243,11 +261,7 @@ class Press:
         for bar, box in row.bars:
             at.setdefault(starts[bar], box.left() + 3.2 * row.space + (
                 (8 + abs(score.key(bar)[0])) * row.space if bar == row.first else 0))
-        out, high = [], -1.0
-        for t in sorted(at):
-            if at[t] > high:
-                out.append((t, at[t]))
-                high = at[t]
+        out = forward(sorted(at.items()))
         # до тактовой черты — ещё немного места, чтобы последняя доля не липла к ней
         full = []
         edges = {starts[bar + 1]: box.right() for bar, box in row.bars}

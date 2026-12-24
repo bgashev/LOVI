@@ -533,7 +533,7 @@ class Piano(QObject):
         self.want(soon, True)
         # струнные достаются с диска дольше рояля: начинаем, когда первые звуки готовы, иначе вступление съестся
         self.hold, self.held = ({k for start, k, _ in self.queue if start < self.zero + .8 * RATE} if band else set()), 0
-        self.on = True
+        self.on, self.heard = True, 0.0
         return True
 
     def stop(self):
@@ -556,7 +556,7 @@ class Piano(QObject):
         if size >= 64:
             self.device.write(self.mix(size))
         if self.on:
-            now = self.where()
+            now = self.heard = max(self.heard, self.where())     # часы звуковой карты порой отступают на миг: бегунок — нет
             self.moved.emit(min(now, self.finish))
             if now >= self.finish + .05:
                 self.on = False

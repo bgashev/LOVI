@@ -179,8 +179,26 @@ def _staves(syms: list[Sym]) -> list[Staff]:
                    and st.y0 - 0.5 * st.sp <= s.cy <= st.y1 + 0.5 * st.sp)
         if held >= 3:
             staves.append(st)
-    staves.sort(key=lambda st: st.mid)
-    return staves
+    return sorted(staves, key=lambda st: st.mid)
+
+
+def single(staves: list[Staff], syms: list[Sym]) -> list[Staff]:
+    """LOVI: на выгнутом листе левая и правая половины одной строки читались как два стана со сдвигом
+    в несколько точек, а порой стан находился дважды. Из двух строк рояля выходило четыре партии.
+    Станы ближе двух промежутков друг к другу — это один стан."""
+    kept: list[Staff] = []
+    for st in sorted(staves, key=lambda one: one.x0):
+        for k in kept:
+            if abs(st.mid - k.mid) < 2.2 * min(st.sp, k.sp) and st.x0 - k.x1 < 12 * k.sp:
+                a, b = k.x1 - k.x0, st.x1 - st.x0
+                k.y0, k.y1 = ((one * a + two * b) / (a + b) for one, two in ((k.y0, st.y0), (k.y1, st.y1)))
+                k.sp = (k.sp * a + st.sp * b) / (a + b)
+                k.x0, k.x1 = min(k.x0, st.x0), max(k.x1, st.x1)
+                k.bars = sorted(set(k.bars) | set(st.bars), key=lambda i: syms[i].cx)
+                break
+        else:
+            kept.append(st)
+    return sorted(kept, key=lambda one: one.mid)
 
 
 def _rows(bars: list[Sym]) -> list[Staff]:
@@ -733,6 +751,7 @@ def _ink_staves_from(page, gray, syms: list[Sym]) -> list[Staff] | None:
         return None                               # the lines were found on too few staves: the box path
     staves = [Staff(bars=[], sp=max(1.0, st.spacing), y0=st.top, y1=st.bottom, x0=float(st.x0), x1=float(st.x1))
               for st in found]
+    staves = single(staves, syms)
     claimed = set()
     for s in syms:
         if s.fam != "measure" or s.p < MEASURE_LOW_P:

@@ -473,6 +473,8 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
     """Events per voice, in time order. A chord member (chord head > 0.5) joins the root nearest it in x within
     1.5 staff spaces in its voice (a root is a note the model did not call a member); without one it stands alone."""
     vs: dict[int, list[Event]] = {}
+    if ONSET_GAPS and RHYTHM_DECODE and square.FINAL:      # при выборе размера ноты не двигаем
+        square.settle(events, bar_len, sp, _duration)       # LOVI: ноты по своим голосам, чтобы такт сложился
     for e in sorted(events, key=lambda e: e.x):
         vs.setdefault(e.voice, []).append(e)
     for v, evs in list(vs.items()):
@@ -490,10 +492,14 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
         if ONSET_GAPS and RHYTHM_DECODE:
             # one voice on a one-staff part (a string, a singer): its events cannot overlap; a keyboard staff's
             # notes may sit in voices the reading merged
-            sc = _decode_rhythm(order, strict=single_staff_part and len(vs) == 1, bar_len=bar_len)
+            done = square.FINAL and square.whole(order, bar_len, _duration)
+            sc = 0.0 if done else _decode_rhythm(order, strict=single_staff_part and len(vs) == 1, bar_len=bar_len)
             if score is not None and sc is not None:
                 score.append(sc)
-            square.straighten(order, bar_len, _duration)        # LOVI: ложные триоли от цифр аппликатуры
+            # LOVI: ложные триоли от цифр аппликатуры; триоли, у которых цифры нет
+            if not square.straighten(order, bar_len, _duration) and square.FINAL:
+                square.regroup(order, bar_len, _duration)
+                square.tidy(order)
         elif ONSET_GAPS:
             _tuplets_from_onsets(order)
         out = []
@@ -1340,7 +1346,10 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
             built.append(measures)
         return built, all_durs, fit
 
-    built, all_durs, _ = build(_page_meter(rd, build))
+    square.FINAL = False
+    meter = _page_meter(rd, build)
+    square.FINAL = True
+    built, all_durs, _ = build(meter)
 
     # ties: a tied note's partner is the next note of its voice with the same step and octave (this bar or next);
     # the page then has to agree (_drawn_ties)
