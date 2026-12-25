@@ -259,6 +259,16 @@ class Row(QWidget):
             QPainter(self).fillRect(0, 0, self.width(), 1, line())
 
 
+def twins(*pairs):
+    """Кнопки одного ряда: значок, слово, действие. Все одной высоты и ширины."""
+    from ..account.parts import Soft
+    made = [Soft(sign, text, slot) for sign, text, slot in pairs]
+    wide = max(item.width() for item in made)
+    for item in made:
+        item.setFixedSize(wide, 36)
+    return made
+
+
 class PathRow(Row):
     """Строка с настоящим путём на диске."""
 

@@ -375,7 +375,7 @@ class Soft(QAbstractButton):
         p.setBrush(QColor(T["soft"]))
         p.drawRoundedRect(QRectF(self.rect()), 19, 19)
         if self.kind:
-            half.sign(p, self.kind, QRectF(15, 10, 18, 18), ink)
+            half.sign(p, self.kind, QRectF(15, (self.height() - 18) / 2, 18, 18), ink)
         p.setFont(letters(13, 600))
         p.setPen(ink)
         p.drawText(QRectF(self.rect()).adjusted(40 if self.kind else 0, 0, -14 if self.kind else 0, 0),

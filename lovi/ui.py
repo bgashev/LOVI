@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
+from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
@@ -381,6 +381,20 @@ def gpu_note(on):
 def stats_note(on):
     return (f"Без ссылок и имён файлов · номер {stats.short_id()}" if on else
             "Выключена, прошлые данные будут удалены")
+
+
+class TroubleLine(QLabel):
+    """Строка о неполадке: пустая не занимает места."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWordWrap(True)
+        self.hide()
+
+    def setText(self, text):
+        super().setText(text)
+        self.setStyleSheet(f"color: {T['bad']}; font-size: 12px")
+        self.setVisible(bool(text))
 
 
 class Window(QWidget):
@@ -4028,27 +4042,31 @@ class Window(QWidget):
         page = sheet.add_page("Папка")
         tone = prefs.kit.TONES["folder"]
         card = prefs.Card("folder", "Загрузки", "Папка, куда ложится всё скачанное", tone)
-        self.folder_label = Elided(self.settings["folder"], "bigPath")
-        card.add(self.folder_label)
-        card.gap(12)
-        card.add_layout(row(button("Выбрать папку…", "go", self.choose_folder),
-                            button("Открыть", "soft", self.open_folder)))
-        self.folder_note = label("Сюда складываются загрузки.", "muted")
+        self.folder_label = Elided(self.settings["folder"], "mpath")
+        self.folder_label.setStyleSheet("font-size: 14px")
+        line = QHBoxLayout()
+        line.setSpacing(12)
+        line.addWidget(self.folder_label, 1)
+        for item in prefs.kit.twins(("open", "Открыть", self.open_folder),
+                                    ("folder", "Сменить", self.choose_folder)):
+            line.addWidget(item)
         card.gap(6)
+        card.add_layout(line)
+        self.folder_note = TroubleLine()   # говорит, только когда с папкой что-то не так
         card.add(self.folder_note)
-        card.gap(12)
+        card.gap(10)
         page.addWidget(card)
         card = prefs.Card("box", "Модели", "Где лежат нейросети", tone)
         self.llm_path = prefs.PathRow(
             "box", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
             "При смене папки модели не переезжают",
-            button("Сменить…", "soft", self.choose_llm_folder),
-            button("Открыть", "soft", lambda: self.reveal_folder(self.llm_path.path.full)), top=False)
+            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(self.llm_path.path.full)),
+                             ("folder", "Сменить", self.choose_llm_folder)), top=False)
         card.add(self.llm_path)
         tool_models = store.data_dir() / "models"
         card.add(prefs.PathRow(
             "tool", "Модели инструментов", str(tool_models), "Фон, звук, апскейл",
-            button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
+            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(tool_models)))))
         page.addWidget(card)
         card = prefs.Card("disk", "Диск", None, tone, header=False)
         self.disk_label = label("", "muted")
@@ -4272,6 +4290,7 @@ class Window(QWidget):
         if path:
             self.set_option("folder", path)
             self.folder_label.set(path)
+            self.folder_note.setText("")
 
     def refresh_login(self):
         done = cookiejar.logged_in(cookiejar.load())
