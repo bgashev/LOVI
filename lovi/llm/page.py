@@ -3037,6 +3037,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.tuner_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "timer":
             return self.timer_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "hotkey":
+            return self.hotkey_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] in ("app_settings", "photo_show", "dictation"):
             key, args = steps[0]
             if key == "photo_show":
@@ -3296,6 +3298,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             window.slideshow()
         self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Photo.")
 
+    def hotkey_here(self, args):
+        """«Создай сценарий…», «запусти рабочее место»: карточка LOVI HotKey. Собранное само не включается."""
+        from ..hotkey import ready, service, words
+        mine, asked = service.shared(self.window()), str(args.get("text") or "")
+        act = args.get("act")
+        if act == "run":
+            one = words.named(asked, mine.all)
+            if one is None:
+                return self.note_here("Такого сценария нет. Скажи, что он должен делать, и я соберу.")
+            mine.go(one)
+            return self.note_here(f"Запустил «{one['name']}».")
+        if act == "open":
+            self.note_here("Открываю LOVI HotKey.")
+            return self.box.open("hotkey")
+        self.lens_here("hotkey", asked=asked, one=words.build(asked))
+
     def timer_here(self, args):
         """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
         до отбоя таймер сам предупредит и даст отменить."""
@@ -3450,7 +3468,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         names = ", ".join(map(os.path.basename, made["files"][:5]))
         words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
                  "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
-                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде",
+                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде", "hotkey": "сценарий LOVI HotKey",
                  "tool": ("открыл инструмент " if extra.get("opened") else "карточка инструмента ")
                  + skills.PLACES.get(extra.get("tool"), "")}[card]
         self.chat["messages"].append({"role": "assistant", "media": made,

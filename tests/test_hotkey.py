@@ -1,0 +1,238 @@
+"""LOVI HotKey: работа с текстом, понимание просьб, цепочка шагов, запуск по папке, сторож раскладки и экран."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from lovi.hotkey import formats, guard, page, ready, service, steps, system, textwork, words
+from lovi.llm import skills
+
+
+class Text(unittest.TestCase):
+    def test_letters(self):
+        self.assertEqual(textwork.swap_layout("ghbdtn"), "привет")
+        self.assertEqual(textwork.swap_layout("руддщ"), "hello")
+        self.assertEqual(textwork.accent("о"), ("add", ""))
+        self.assertEqual(textwork.accent("дом"), ("put", "до\u0301м"))
+        self.assertEqual(textwork.accent("замок")[0], "no")             # две гласные: не гадаем
+        self.assertEqual(textwork.accent("о\u0301"), ("take", "о"))
+        self.assertEqual(textwork.wrap(" 20 ", "", "°"), " 20° ")
+        self.assertEqual(textwork.wrap("«а»", "«", "»"), "а")
+
+    def test_numbers(self):
+        self.assertEqual(textwork.count("1200*3+15%"), "4 140")
+        self.assertIsNone(textwork.count("__import__('os')"))
+        self.assertEqual(textwork.money("Итого 1 122 001 тг"), "1\u00a0122\u00a0001 (один миллион сто двадцать две тысячи один) тенге 00 тиын")
+        self.assertEqual(textwork.phones("8 (705) 123-45-67, +7 705 123 45 67"), "+7 705 123-45-67")
+
+    def test_every_tool_survives_any_text(self):
+        for name, (_, _, work) in textwork.TOOLS.items():
+            for sample in ("", "а", "Привет, мир!\n\n- раз\n- два 12 000", "\u0301", "😀 <b>х</b>"):
+                self.assertIsInstance(work(sample), str, name)
+
+    def test_strike_is_different_everywhere(self):
+        self.assertEqual(formats.way("strike", "telegram", ""), ("keys", "ctrl+shift+x"))
+        self.assertEqual(formats.way("strike", "whatsapp.root", ""), ("wrap", "~"))
+        self.assertEqual(formats.way("strike", "chrome", "Instagram"), ("signs", ""))
+        self.assertEqual(formats.signs("super", "120 м2"), "120 м²")
+        self.assertIsNone(formats.signs("bold", "Скидка"))
+        for table in [t for _, t in formats.APPS + formats.SITES]:
+            for way in table.values():
+                if not way.endswith("_"):
+                    [system.code_of(key) for key in way.split("+")]
+
+
+class Words(unittest.TestCase):
+    def test_requests(self):
+        for asked, combo, want in (("Создай сценарий: скачай песню и сделай минус", "", ["download", "minus", "reveal"]),
+                                   ("по ctrl+alt+D ставь знак тенге после выделенного", "custom:ctrl+alt:D", ["wrap"]),
+                                   ("на ctrl+Lalt+Space на выделенную букву ставилось ударение", "custom:ctrl+alt:SPACE", ["accent"]),
+                                   ("сделай хоткей: спрячь все окна и выключи звук, вторым нажатием верни всё обратно", "", ["hide", "mute", "second", "show"])):
+            self.assertEqual(words.wants(asked), "make", asked)
+            made = words.build(asked)
+            self.assertEqual([s["do"] for s in made["steps"]], want, asked)
+            self.assertEqual(made["when"]["combo"], combo)
+        made = words.build("сделай сочетание чтобы вставлять «ИП Бгашев, г. Павлодар»")
+        self.assertEqual(made["steps"], [{"do": "type", "text": "ИП Бгашев, г. Павлодар"}])
+        made = words.build("когда в загрузках появится pdf, сожми его автоматически")
+        self.assertEqual((made["when"]["kind"], made["when"]["mask"], made["steps"][0]["do"]), ("file", "*.pdf", "press"))
+        for asked in ("как сделать сценарий?", "какая сегодня погода", "сделай видео по центру", "убери фон"):
+            self.assertIsNone(words.wants(asked), asked)
+
+    def test_chat_understands(self):
+        self.assertEqual(skills.understand("создай сценарий рабочее место")[0][0], "hotkey")
+        self.assertEqual(skills.understand("запусти сценарий рабочее место")[0][1]["act"], "run")
+        self.assertNotEqual((skills.understand("запусти таймер на час") or [("",)])[0][0], "hotkey")
+
+    def test_model_cannot_add_commands(self):
+        made = words.from_answer('Вот: {"name": "Х", "steps": [{"do": "command", "line": "format c:"}, {"do": "kill", "app": "a"}, {"do": "volume", "level": 30}, {"do": "нет"}]}', "тише")
+        self.assertEqual([s["do"] for s in made["steps"]], ["volume"])
+        self.assertIsNone(words.from_answer("не знаю", "х"))
+
+    def test_templates(self):
+        combos = [ready.template(r[1])["when"].get("combo") for r in ready.READY]
+        self.assertEqual(len([c for c in combos if c]), len({c for c in combos if c}))
+        for row in ready.READY:
+            self.assertEqual(len(ready.template(row[1])["steps"]), len(row[6]), row[1])
+
+    def test_broken_file_does_not_break(self):
+        self.assertEqual(ready.tidy({"steps": [{"do": "нет"}, {"do": "wait", "seconds": "много"}], "when": {"kind": "time", "at": "99:99"}})["steps"], [{"do": "wait", "seconds": 1}])
+
+
+class Guard(unittest.TestCase):
+    def test_judge(self):
+        good = "привет как дела завтра спасибо пожалуйста макет визитки клиенту нужно хорошо сегодня вечером объявление".split()
+        self.assertGreaterEqual(sum(guard.judge(textwork.swap_layout(w)) == w for w in good), len(good) - 1)
+        good += ("hello design ok wifi url pdf css nginx bgashev lovi voob iphone gmail whatsapp rgb cmyk ctrl хз спс вк ооо тоо қазақша рахмет ghz xml brrr rhythm "
+                 "Павлодар Иртыш coreldraw github photoshop.com test@mail.ru user_name iPhone").split()
+        self.assertEqual([w for w in good if guard.judge(w)], [])
+        self.assertEqual((guard.judge("ghbdtn!"), guard.judge("Ghbdtn")), ("привет!", "Привет"))
+
+
+class Host(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.settings, self.sent = {}, []
+
+    def to_phone(self, files):
+        self.sent += files
+
+
+class Chain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        patch = mock.patch.dict(os.environ, {"LOVI_DATA": self.home})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.host = Host()
+        self.mine = service.shared(self.host)
+        self.addCleanup(self.mine.shutdown)
+        for name in ("Ears", "MacEars"):                # настоящие клавиши тестам не нужны
+            patch = mock.patch.object(service, name, mock.Mock(return_value=mock.Mock(taken=set())))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def until(self, done, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end and not done():
+            self.app.processEvents()
+            time.sleep(.01)
+        return done()
+
+    def go(self, *chain, **start):
+        one = ready.tidy({"name": "проверка", "steps": list(chain)})
+        self.mine.all.append(one)
+        said, lines = [], []
+        self.mine.ended.connect(lambda name, line, good: said.append((line, good)) if name == one["id"] else None)
+        self.mine.said.connect(lambda name, line: lines.append(line) if name == one["id"] else None)
+        with mock.patch.object(service.Context, "ask", lambda *_: "Мия"), mock.patch.object(self.mine, "show_hud"):
+            self.assertTrue(self.mine.go(one, **start))
+            self.assertTrue(self.until(lambda: said))
+        return said[0], lines
+
+    def test_new_order(self):
+        made, _ = self.go({"do": "ask"}, {"do": "folders", "tree": "{ответ}\n{ответ}/Макет: 1", "folder": self.home})
+        self.assertTrue(made[1], made)
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "Мия", "Макет  1")))
+
+    def test_files_are_never_overwritten(self):
+        a, b = os.path.join(self.home, "а.txt"), os.path.join(self.home, "б.txt")
+        for path in (a, b):
+            open(path, "w").write(path)
+        made, _ = self.go({"do": "rename", "name": "итог"}, files=[a, b])
+        self.assertTrue(made[1], made)
+        self.assertEqual(sorted(n for n in os.listdir(self.home) if n.startswith("итог")), ["итог (2).txt", "итог.txt"])
+
+    def test_trouble_stops_and_explains(self):
+        made, lines = self.go({"do": "trash"}, {"do": "say", "text": "сюда не дойдёт"})
+        self.assertEqual((made[1], lines), (False, []))
+        self.assertIn("файл", made[0])
+
+    def test_condition_is_not_a_mistake(self):
+        self.assertTrue(self.go({"do": "if", "what": "file"}, {"do": "trash"})[0][1])
+
+    def test_second_press_goes_on(self):
+        one = ready.tidy({"name": "пара", "steps": [{"do": "second"}, {"do": "say", "text": "вернул"}]})
+        self.mine.all.append(one)
+        lines, waits = [], []
+        self.mine.said.connect(lambda _, line: lines.append(line))
+        self.mine.waits.connect(waits.append)
+        with mock.patch.object(self.mine, "show_hud"):
+            self.mine.pressed(one["id"])
+            self.assertTrue(self.until(lambda: waits))
+            self.mine.pressed(one["id"])
+            self.assertTrue(self.until(lambda: lines == ["вернул"]))
+
+    def test_file_in_folder_starts_it_once(self):
+        folder = os.path.join(self.home, "вход")
+        os.makedirs(folder)
+        open(os.path.join(folder, "старый.pdf"), "w").write("1")
+        one = ready.tidy({"name": "папка", "on": True, "when": {"kind": "file", "folder": folder, "mask": "*.pdf"}, "steps": [{"do": "say", "text": "{имя}"}]})
+        lines = []
+        self.mine.said.connect(lambda _, line: lines.append(line))
+        with mock.patch.object(self.mine, "show_hud"):
+            self.mine.put(one)
+            self.until(lambda: False, 2.6)
+            open(os.path.join(folder, "новый.pdf"), "w").write("2")
+            open(os.path.join(folder, "новый.pdf.crdownload"), "w").write("2")
+            self.assertTrue(self.until(lambda: lines, 9))
+            self.until(lambda: False, 2.4)
+        self.assertEqual(lines, ["новый"])
+
+    def test_screen(self):
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        view.adopt("minus")
+        self.assertEqual(len(view.now["steps"]), 3)
+        view.append("volume")
+        view.panel.one["steps"][3]["level"] = 15
+        view.keep()
+        self.assertEqual(ready.load()[0]["steps"][3]["level"], 15)
+        view.move_step(3, 0)
+        view.keep()
+        self.assertEqual([s["do"] for s in ready.load()[0]["steps"]], ["volume", "download", "minus", "reveal"])
+        view.remove(0)
+        view.scenario_act("copy")
+        self.assertEqual(len(self.mine.all), 2)
+        self.assertEqual(view.now["when"]["combo"], "")          # у копии своих клавиш ещё нет
+        view.adopt("send")
+        for key in steps.STEPS:                                  # настройки каждого узла рисуются
+            view.now["steps"] = [steps.STEPS[key].start()]
+            view.pick(0)
+        for kind in ("keys", "time", "file", "app", "words"):
+            view.now["when"] = ready.when_of({"kind": kind, "at": "9:00", "folder": "", "app": ""})
+            view.pick(-1)
+        view.turn("keyboard")
+        view.grab()
+        name = next(n for n, _ in view.keyboard.boxes() if n == "J")
+        at = dict(view.keyboard.boxes())[name].center()
+        QTest.mouseClick(view.keyboard, Qt.LeftButton, Qt.NoModifier, at.toPoint())
+        self.assertEqual(view.now["when"]["combo"], "custom:ctrl+alt:J")
+        view.grab()
+        self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
+
+    @unittest.skipUnless(sys.platform == "win32", "только Windows")
+    def test_windows_answers(self):
+        self.assertTrue(system.screens())
+        self.assertIsInstance(system.windows(), list)
+        self.assertIn("python", " ".join(system.processes()))
+        self.assertIn(system.registry(system.LOOK, "AppsUseLightTheme"), (None, 0, 1))
+        self.assertIsInstance(guard.secret(), bool)
+
+
+if __name__ == "__main__":
+    unittest.main()

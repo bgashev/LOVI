@@ -3590,6 +3590,8 @@ class Window(QWidget):
         QTimer.singleShot(0, self.dictate.start)
         if self.settings.get("screentext_key", "off") != "off":
             QTimer.singleShot(100, lambda: screentext.shared(self).apply_hotkey())
+        from .hotkey import service as hotkey
+        QTimer.singleShot(250, lambda: hotkey.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -4747,6 +4749,8 @@ class Window(QWidget):
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
         if timer._shared:
             timer._shared.shutdown()
+        if getattr(self, "hotkey", None):
+            self.hotkey.shutdown()
         if self.editor:
             self.editor.shutdown()
         if self.tray:

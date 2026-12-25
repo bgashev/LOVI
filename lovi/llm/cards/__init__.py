@@ -8,7 +8,8 @@ WHERE = {"player": ("player", "PlayerCard"), "torrent": ("torrent", "TorrentCard
          "record": ("record", "RecordCard"), "phone": ("phone", "PhoneCard"),
          "trim": ("trim", "TrimCard"), "develop": ("develop", "DevelopCard"),
          "track": ("track", "TrackCard"), "tool": ("tool", "ToolCard"),
-         "settings": ("tool", "SettingsCard"), "dictate": ("tool", "DictateCard")}
+         "settings": ("tool", "SettingsCard"), "dictate": ("tool", "DictateCard"),
+         "hotkey": ("hotkey", "HotKeyCard")}
 
 
 def __getattr__(name):
