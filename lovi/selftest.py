@@ -555,10 +555,89 @@ def run_selftest(report_path) -> int:
             raise RuntimeError(f"озвучка не загрузилась: {out.returncode}")
         return "озвучка на месте"
 
+    def desk_side():  # Dock и «Чинить раскладку»: всё, что просит у Windows, отвечает на настоящей системе
+        from .hotkey import spell
+        if spell.judge("ghbdtn/") != "привет.":
+            raise RuntimeError("словари раскладки не читаются")
+        if os.name != "nt":
+            return "словари на месте"
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QApplication, QWidget
+        from .dock import keeper, service, win
+        from .dock.extra import Preview
+        from .hotkey import guard, system
+        app, said = QApplication.instance(), []
+
+        def spin(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                app.processEvents()
+                time.sleep(.01)
+        keys = guard.Board()
+        letter = keys.sign(0x47, 0x22, False, False, keys.of("en"))
+        if letter != "g":
+            raise RuntimeError(f"клавиша G дала {letter!r}, раскладки: {[hex(h & 0xFFFFFFFF) for h in keys.layouts()]}")
+        said.append(f"раскладка {keys.current() or '?'}, поле {guard.field()}, полный экран {keys.playing()}")
+        listener = guard.Guard()
+        listener.start()
+        spin(.4)
+        if not listener.thread.is_alive():
+            raise RuntimeError("клавиатуру слушать не получилось")
+        listener.stop()
+
+        class Host(QWidget):
+            settings, tools = {}, None
+        note = subprocess.Popen(["notepad.exe"])
+        spin(3)
+        found = [one for one in win.opened() if "notepad" in one[2].lower()]
+        if not found:
+            raise RuntimeError(f"Блокнот открыт, а в списке окон его нет: {win.opened()[:5]}")
+        show = Preview()
+        show.open("k", [(found[0][0], found[0][1])], QRectF(400, 500, 50, 50), "b", app.primaryScreen().geometry())
+        spin(.3)
+        said.append(f"миниатюра {show.live[0].size()}")
+        if not show.live[0].handle or not all(show.live[0].size()):
+            raise RuntimeError("живая миниатюра окна не завелась")
+        show.shut()
+        dock = service.Dock(Host())
+        dock.set(on=True, media=True, clock=True)
+        spin(2)
+        if dock.bar is None or not dock.bar.others:
+            raise RuntimeError("док не увидел открытую программу")
+        dock.set(pos="l")
+        spin(.5)
+        dock.set(on=False)
+        dock.shutdown()
+        said.append(f"звук {win.Meter().now():.2f}, корзина {win.bin_full()}")
+        note.kill()
+        if keeper.bars():                                           # панель спрятали, «программа» умерла — сторож вернул
+            was = keeper.state()
+            dummy = subprocess.Popen(["ping", "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=0x08000000)
+            own = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "main.py"]
+            dog = subprocess.Popen([*own, "--dock-keeper", str(dummy.pid), str(was)], creationflags=0x08000000)
+            keeper.show(False)
+            spin(2)
+            hidden = not keeper.seen()
+            dummy.kill()
+            end = time.monotonic() + 25
+            while not keeper.seen() and time.monotonic() < end:
+                spin(.2)
+            back = keeper.seen()
+            if not back:
+                keeper.show(True, was)
+            dog.kill()
+            if not hidden or not back:
+                raise RuntimeError(f"панель задач: спряталась {hidden}, вернулась {back}")
+            said.append("панель задач прячется и возвращается")
+        else:
+            said.append("панели задач на этой машине нет")
+        return ", ".join(said)
+
     check("llm", llm_check)
     check("media", voice_check)
     check("probe", probe_child)
     check("window", window)
+    check("deskside", desk_side)
     check("qr", qr)
     check("editor", editor)
     check("analysis", analysis)
