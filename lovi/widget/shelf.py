@@ -9,6 +9,7 @@ NAMES = {"S": "S", "M": "M", "L": "L", "T": "Полоса", "X": "XL"}
 CELL, GAP = 170, 10            # клетка вместе с промежутком: все размеры ложатся ровно
 EDGE = 22                      # от края рабочей области
 LOOKS = (("glass", "Стекло"), ("black", "Чёрное"), ("card", "Карточка"))
+STYLES = (("gauge", "Приборы"), ("thing", "Предметы"), ("scene", "Картины"))
 FILE = "widgets.json"
 CODE = 1_400_000               # знаков: больше окно браузера не принимает
 
@@ -35,7 +36,7 @@ def load():
             continue
     mine = [{"id": str(m.get("id", "")), "name": str(m.get("name", ""))[:60], "code": m["code"], "fit": m["fit"], "part": m.get("part"), "s": m["s"], "shot": str(m.get("shot", ""))}
             for m in (body.get("mine") if isinstance(body.get("mine"), list) else []) if isinstance(m, dict) and isinstance(m.get("code"), str) and isinstance(m.get("fit"), dict) and m.get("s") in SIZES]
-    return {"mine": mine, "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "on": bool(body.get("on", True)), "all": kept}
+    return {"mine": mine, "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "on": bool(body.get("on", True)), "all": kept}
 
 
 def save(state):

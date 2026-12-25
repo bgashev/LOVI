@@ -11,13 +11,15 @@ from .. import voiceparts
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Flip, scroller
+from ..pace import tune
 from ..studio import TOP, FullPage, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
-from ..widgets import T, animate
+from ..widgets import T, animate, reduced_motion
 from . import ask, shelf
 from .desk import plate, shared
 from .kinds import KINDS, Look
+from .styles import inks
 
 SIDE, GAP = 22, 14
 
@@ -51,7 +53,10 @@ class Gallery(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
-        self.shots, self.flash = {}, {}
+        self.shots, self.flash, self.phase = {}, {}, 0.0
+        self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
+        tune(self.alive)
+        self.alive.timeout.connect(self.live)
         self.setMouseTracking(True)
         self.setAccessibleName("Галерея виджетов")
 
@@ -101,14 +106,25 @@ class Gallery(QWidget):
     def mouseMoveEvent(self, event):
         hot = self.hit(event.position())
         if hot != self.hot:
+            if not hot or not self.hot or hot[0] != self.hot[0]:
+                self.phase = 0.0
             self.hot = hot
+            if hot and not reduced_motion():
+                self.alive.start()
             self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
             self.setToolTip({"add": "Поставить на стол", "gone": "Удалить из своих"}.get(hot[1], "") if hot else "")
             self.update()
 
     def leaveEvent(self, _):
         self.hot = None
+        self.alive.stop()
         self.update()
+
+    def live(self):
+        if not self.hot or not self.isVisible():
+            return self.alive.stop()
+        self.phase += self.alive.interval() / 1000
+        self.update(self.cell(self.hot[0]).toAlignedRect())
 
     def mouseReleaseEvent(self, event):
         found = self.hit(event.position())
@@ -145,7 +161,7 @@ class Gallery(QWidget):
             w, h = shelf.SIZES[size]
             k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
             on = self.hot and self.hot[0] == n
-            look = Look(look_name, sort == "kind" and one.hero)
+            look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"])
             p.save()
             p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - (2 if on else 0))
             p.scale(k, k)
@@ -163,11 +179,11 @@ class Gallery(QWidget):
                     p.drawImage(inner, shot)
             else:
                 demo = self.demos[one.key]
-                demo.spots, demo.hot = {}, ""
+                demo.spots, demo.hot, demo.phase = {}, "", self.phase if on else 0.0
                 demo.paint(p, inner, size, look)
-                for name, place, hint, many in demo.fields(inner, size):
+                for name, place, hint, many in demo.fields(inner, size, look.style):
                     if not many:
-                        text(p, place.adjusted(12, 0, -8, 0), hint, 14, look.mu, 600, align=LEFT, elide=True)
+                        text(p, place.adjusted(12, 0, -8, 0), hint, 14, (inks(look.style, one.key) or ("", look.mu))[1], 600, align=LEFT, elide=True)
             p.restore()
             zones = self.zones(n, item)
             room = min(b.left() for key, b in zones.items() if key != "gone") - box.left() - 28
@@ -577,6 +593,9 @@ class WidgetPage(FullPage):
         self.looks = voiceparts.Segments(shelf.LOOKS, self.desk.state["look"], 96, 38, True)
         self.looks.setParent(self)
         self.looks.changed.connect(self.dress)
+        self.styles = voiceparts.Segments(shelf.STYLES, self.desk.state["style"], 104, 38, True)
+        self.styles.setParent(self)
+        self.styles.changed.connect(lambda style: self.dress(None, style))
         self.shown = Flip("На столе", self.desk.state["on"], self.desk.turn)
         self.shown.setParent(self)
         self.shown.setToolTip("Спрятать все виджеты разом и вернуть как стояли")
@@ -603,8 +622,11 @@ class WidgetPage(FullPage):
         place_header(self, TOP, SIDE)
         w, h = self.width(), self.height()
         self.tabs.move((w - self.tabs.width()) // 2, TOP + 1)
-        self.looks.move(w - SIDE - self.looks.width(), TOP + 1)
-        top = TOP + 58
+        ready = self.where == "ready"
+        self.styles.setVisible(ready)
+        self.styles.move(SIDE, TOP + 56)
+        self.looks.move(w - SIDE - self.looks.width() - (6 if ready else 0), TOP + (56 if ready else 1))
+        top = TOP + (108 if ready else 58)
         self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
         self.gallery.setFixedWidth(w - 2 * SIDE - 6)
         self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
@@ -649,8 +671,8 @@ class WidgetPage(FullPage):
         self.arrange()
         self.update()
 
-    def dress(self, look):
-        self.desk.restyle(look)
+    def dress(self, look=None, style=None):
+        self.desk.restyle(look, style)
         self.gallery.update()
         if self.shop:
             self.shop.stage.update()

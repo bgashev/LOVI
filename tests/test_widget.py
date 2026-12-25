@@ -54,24 +54,62 @@ class Grid(unittest.TestCase):
 
 
 class Ready(unittest.TestCase):
-    def test_every_kind_draws_in_every_size_and_look(self):
+    def draw(self, one, size, look, style):
+        w, h = shelf.SIZES[size]
+        image = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        p = QPainter(image)
+        one.paint(p, QRectF(0, 0, w, h), size, kinds.Look(look, one.hero, style))
+        p.end()
+        box = QRectF(0, 0, w, h)
+        for key, spot in one.spots.items():
+            self.assertTrue(box.contains(spot), (style, one.key, size, key))
+        for _, spot, _, _ in one.fields(box, size, style):
+            self.assertTrue(box.contains(spot), (style, one.key, size))
+        return image
+
+    def test_every_kind_draws_in_every_size_look_and_style(self):
         host = Host()
-        for kind in kinds.KINDS.values():
-            for size in kind.sizes:
-                for look in dict(shelf.LOOKS):
-                    for demo in (True, False):
-                        one = kind(host, {}, demo)
-                        one.look_up()
-                        w, h = shelf.SIZES[size]
-                        image = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-                        image.fill(0)
-                        p = QPainter(image)
-                        one.paint(p, QRectF(0, 0, w, h), size, kinds.Look(look, kind.hero))
-                        p.end()
-                        for key, box in one.spots.items():
-                            self.assertTrue(QRectF(0, 0, w, h).contains(box), (kind.key, size, key))
-                        for _, box, _, _ in one.fields(QRectF(0, 0, w, h), size):
-                            self.assertTrue(QRectF(0, 0, w, h).contains(box), (kind.key, size))
+        for style in dict(shelf.STYLES):
+            for kind in kinds.KINDS.values():
+                for size in kind.sizes:
+                    for look in dict(shelf.LOOKS):
+                        for demo in (True, False):
+                            one = kind(host, {}, demo)
+                            one.look_up()
+                            still = self.draw(one, size, look, style)
+                            one.phase = 1.3
+                            self.draw(one, size, look, style)
+                            self.assertFalse(still.isNull())
+
+    def test_every_state_draws(self):
+        """Пусто, много, неизвестно сколько, выключено: рисунок есть для каждого случая."""
+        host = Host()
+        long = "Очень длинное название, которое никуда не влезет"
+        for style in dict(shelf.STYLES):
+            for size in ("M", "L"):
+                for rows in ([], [(long, None)], [(long, 0.0), ("б", 1.0)], [(long, .5)] * 9):
+                    one = kinds.Jobs(host, {})
+                    one.rows = rows
+                    self.draw(one, size, "black", style)
+            for size in ("M", "T"):
+                for rows in ([], [(long, "Спит", False, True, None)], [(long, "Занят, 100%", True, False, 1.0)] * 5):
+                    one = kinds.Computers(host, {})
+                    one.rows = rows
+                    self.draw(one, size, "glass", style)
+            for off in (None, True, False):
+                one = kinds.Mic(host, {})
+                one.off = off
+                self.draw(one, "S", "black", style)
+            for size in ("S", "M"):
+                for n in range(6):
+                    one = kinds.Scene(host, {"n": 3})
+                    one.plans = lambda n=n: [{"id": str(i), "name": long, "steps": [{"do": "sites"}, {"do": "нет такого"}]} for i in range(n)]
+                    self.draw(one, size, "black", style)
+                one = kinds.Disk(host, {})
+                one.free, one.total, one.share = 12345.0, 24000.0, .999
+                one.look_up = lambda: None
+                self.draw(one, size, "black", style)
 
     def test_timer(self):
         from lovi.timer import engine

@@ -7,12 +7,14 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QPainte
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from ..hotkey import art
+from ..pace import tune
 from ..smart import halt
 from ..studio import menu, text
 from ..toolparts import painter
-from ..widgets import animate
+from ..widgets import T, animate, reduced_motion
 from . import shelf
 from .kinds import KINDS, Look
+from .styles import inks
 
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 ROUND = 28
@@ -196,6 +198,9 @@ class Tile(QWidget):
             self.view = View(self, ROUND)
             self.view.installEventFilter(self)
         self.handles = Handles(self)
+        self.alive = QTimer(self)
+        tune(self.alive)
+        self.alive.timeout.connect(self.live)
         self.fit()
 
     def title(self):
@@ -205,7 +210,7 @@ class Tile(QWidget):
         return tuple(shelf.SIZES) if self.own else self.kind.sizes
 
     def look(self):
-        return Look(self.desk.state["look"], bool(self.kind and self.kind.hero))
+        return Look(self.desk.state["look"], bool(self.kind and self.kind.hero), self.desk.state["style"])
 
     # --- размер и место ---
     def fit(self):
@@ -222,7 +227,8 @@ class Tile(QWidget):
             from .web import place
             self.view.put(data["code"], place(data["fit"], self.one["s"], tuple(data["part"]) if data.get("part") else None))
         else:
-            wanted = self.kind.fields(box, self.one["s"])
+            style = self.desk.state["style"]
+            wanted = self.kind.fields(box, self.one["s"], style)
             for name in [n for n in self.inputs if n not in [w[0] for w in wanted]]:
                 self.inputs.pop(name).deleteLater()
             look = self.look()
@@ -238,11 +244,12 @@ class Tile(QWidget):
                         item.returnPressed.connect(lambda name=name: self.enter(name))
                 item.setPlaceholderText(hint)
                 item.setGeometry(place_.toRect())
-                ink, mute = look.fg.name(), QColor(look.mu)
+                own = inks(style, self.kind.key)
+                ink, mute = (own[0], QColor(own[1])) if own else (look.fg.name(), QColor(look.mu))
                 palette = item.palette()
                 palette.setColor(palette.ColorRole.PlaceholderText, mute)
                 item.setPalette(palette)
-                item.setStyleSheet(f"background: transparent; border: 0; color: {ink}; font-size: 14px; font-weight: 600; padding: 0 {0 if many else 12}px; selection-background-color: {look.accent.name()};")
+                item.setStyleSheet(f"background: transparent; border: 0; color: {ink}; font-size: 14px; font-weight: 600; padding: 0 {0 if many else 12}px; selection-background-color: {T["ac"]};")
                 item.show()
         self.handles.place()
         self.update()
@@ -270,10 +277,26 @@ class Tile(QWidget):
 
     def enterEvent(self, _):
         self.handles.appear(True)
+        if self.kind and not reduced_motion():
+            self.alive.start()
+
+    def live(self):
+        """Под мышью рисунок оживает; без неё виджет стоит и ничего не тратит."""
+        if not self.isVisible():
+            return self.alive.stop()
+        self.kind.phase += self.alive.interval() / 1000
+        self.update()
+
+    def rest(self):
+        self.alive.stop()
+        if self.kind and self.kind.phase:
+            self.kind.phase = 0.0
+            self.update()
 
     def leaveEvent(self, _):
         if not self.rect().contains(self.mapFromGlobal(self.cursor().pos())):
             self.handles.appear(False)
+            self.rest()
         if self.kind and self.kind.hot:
             self.kind.hot = ""
             self.update()
@@ -454,9 +477,9 @@ class Desk(QObject):
             if one["id"] in self.tiles:
                 self.tiles[one["id"]].move(self.corner(one))
 
-    def restyle(self, look=None):
-        if look:
-            self.state["look"] = look
+    def restyle(self, look=None, style=None):
+        if look or style:
+            self.state["look"], self.state["style"] = look or self.state["look"], style or self.state["style"]
             shelf.save(self.state)
         for tile in self.tiles.values():
             tile.dress()
