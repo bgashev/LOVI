@@ -14,7 +14,7 @@ LIMIT = 420         # секунд на файл: дольше — завис
 # самые долгие файлы, секунд: по ним части делятся поровну
 LONG = {"test_notes_chat": 144, "test_compress": 50, "test_notes_screen": 40, "test_editor": 32, "test_docscan": 30,
         "test_convert": 15, "test_notation_signs": 14, "test_voice_piano": 14, "test_genfill": 14, "test_player_4k": 9,
-        "test_scanner": 8, "test_photo_flow": 8, "test_audiotrim_live": 7, "test_notation": 7}
+        "test_scanner": 8, "test_photo_flow": 8, "test_soundlab": 20, "test_notation": 7}
 START = """import sys, unittest
 sys.path[:0] = [{root!r}, {here!r}]
 from PySide6.QtWidgets import QApplication

@@ -50,7 +50,7 @@ setkey CFBundleVersion "$VERSION"
 setkey LSApplicationCategoryType public.app-category.utilities
 setkey NSAppleEventsUsageDescription "LOVI спрашивает у Finder, какие файлы выделены, чтобы отправить их через Drop."
 setkey NSLocalNetworkUsageDescription "TouchPad и Drop принимают соединения от телефона в твоей сети Wi-Fi."
-setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только для диктовки в LOVI AI и записи экрана с голосом."
+setkey NSMicrophoneUsageDescription "LOVI слушает микрофон только когда ты диктуешь, записываешь голос или экран со звуком."
 # «Открыть с помощью → LOVI»: любой файл уходит в «Мост»; программой по умолчанию не становимся
 for step in "Add :CFBundleDocumentTypes array" "Add :CFBundleDocumentTypes:0 dict" \
   "Add :CFBundleDocumentTypes:0:CFBundleTypeName string File" \
