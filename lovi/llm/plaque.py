@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import songname, voiceparts
 from ..widgets import T
-from . import chips, dots, lens, miniplayer, resultparts, roles, trust
+from . import chips, dots, lens, miniplayer, resultparts, roles, shots, trust
 from .deed import Deed
 from .diskcard import disk_card
 from .cards import kit
@@ -112,6 +112,9 @@ class Files:
         self.note.setText(text)
         self.note.setVisible(bool(text))
 
+    def pictures(self):
+        return [p for p in (getattr(self, "last", None) or {}).get("files", []) if shots.shown(p)]
+
     def row(self, path, role=None):
         """Строка файла: значок, имя и размер, справа кнопки на одной капсуле.
 
@@ -121,8 +124,11 @@ class Files:
         row = QHBoxLayout(widget)
         row.setContentsMargins(10, 6, 6, 6)
         row.setSpacing(10)
-        row.addWidget(chips.Badge(path, icon=role[0] if role else None,
-                                  quiet=bool(role) and role[1] == roles.ORIGINAL[1]))
+        if there and shots.shown(path):         # фото и видео показываем картинкой: нажал — открылось крупно
+            row.addWidget(shots.Shot(path, 54, self.pictures, 13))
+        else:
+            row.addWidget(chips.Badge(path, icon=role[0] if role else None,
+                                      quiet=bool(role) and role[1] == roles.ORIGINAL[1]))
         names = QVBoxLayout()
         names.setSpacing(0)
         size = _size(path) if there else "удалён"

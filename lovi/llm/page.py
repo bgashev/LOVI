@@ -53,7 +53,7 @@ from ..screentext import engine as screenengine
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
-from . import after, ahead, greeting, hero, swarm, voyage
+from . import after, ahead, greeting, hero, shots, swarm, voyage
 from .swarm import Swarm
 from .wait import LOADING, Wait
 from ..viewers import sheet
@@ -522,6 +522,23 @@ def slim(info):
 
 class Message(QFrame):
     after = None        # «что дальше» под готовой работой
+    album = None        # вложенные фото и видео картинками
+
+    def show_pictures(self, paths):
+        """Вложения-картинки и ролики показываем самими собой, а не именем файла."""
+        if self.album is not None or self.made:
+            return
+        left, seen = list(self.chips), []
+        for path in paths or []:
+            chip = next((c for c in left if c.name == os.path.basename(path)), None)
+            if chip is not None and shots.shown(path) and os.path.isfile(path):
+                left.remove(chip)
+                chip.hide()
+                seen.append(path)
+        if seen:
+            self.album = shots.Album(seen)
+            self.layout().insertWidget(0, self.album, 0, Qt.AlignLeft)
+            self.layout().insertSpacing(1, 4)
 
     def show_next(self, rows):
         if self.after is not None or not rows or self.page is None:
@@ -551,8 +568,9 @@ class Message(QFrame):
         self.thought = Markdown("mu")
         self.text = Markdown("fg")
         found = chips.parse(attached) if role == "user" else []
-        for row in found:
-            box.addWidget(chips.Chip(*row))
+        self.chips = [chips.Chip(*row) for row in found]
+        for chip in self.chips:
+            box.addWidget(chip)
         if found:
             box.addSpacing(2)
         else:  # не вложения, а обычная подпись
@@ -1648,7 +1666,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.shown_files = names
         self.clean(self.tray)
         for index, (name, size) in enumerate(names):
-            self.tray.addWidget(lens.FileChip(name, size, lambda i=index: self.detach(i)))
+            chip = lens.FileChip(name, size, lambda i=index: self.detach(i))
+            path = next((p for p in self.loose if os.path.basename(p) == name and shots.shown(p)), "")
+            if path:                # фото и видео в лотке тоже видно в лицо
+                small = shots.Shot(path, 32, lambda: list(self.loose), 9)
+                small.setParent(chip)
+                small.move(5, 5)
+                chip.bare = True
+            self.tray.addWidget(chip)
 
     def act(self, key):
         if self.loading == key:
@@ -2101,9 +2126,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     RECENT, BATCH = 24, 6
 
     def make_message(self, message):
-        return Message(message["role"], message.get("shown", message["content"]),
+        made = Message(message["role"], message.get("shown", message["content"]),
                        message.get("thought", ""), message.get("files", ""),
                        message.get("media"), self)
+        if message["role"] == "user":
+            made.show_pictures(message.get("paths"))
+        return made
 
     def fill_older(self, token, old, done):
         """Порция старых реплик над уже показанными: от новых к старым."""
@@ -2259,6 +2287,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец).
         fade — новая плашка мягко проявляется, а не выскакивает разом."""
         message.equip(self)
+        if message.role == "user" and fade and self.chat["messages"] and message.album is None:
+            message.show_pictures(self.chat["messages"][-1].get("paths"))
         if message.page is None:
             message.page = self
         if at < 0:
