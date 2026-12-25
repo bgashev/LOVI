@@ -16,6 +16,7 @@ from . import art, ready, service, share, steps as nodes, system, words
 from .board import Board
 from .keyboard import Keyboard
 from .panel import Flat, Flip, Panel, Shelf, Store, scroller
+from .fixpage import FixPage
 from .shortpage import Shorts
 
 SIDE, LIST, INFO = 22, 262, 276
@@ -45,12 +46,10 @@ class HotKeyPage(FullPage):
         self.shorts = Shorts(self.service, self)
         self.store = Store(self.board)
         self.together = share.wake(self.service)
-        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Клавиатура", "key"), ("shorts", "Сокращения", "short")), "threads", 124)
+        self.tabs = voiceparts.Marked((("threads", "Нити", "threads"), ("keyboard", "Клавиатура", "key"), ("shorts", "Сокращения", "short"), ("fix", "Раскладка", "swap")), "threads", 124)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
-        self.guard = Flip("Чинить раскладку", self.service.guarding, self.service.watch_layout)
-        self.guard.setParent(self)
-        self.guard.setToolTip("«ghbdtn» само станет «привет». LOVI помнит только слово, которое ты печатаешь, и ничего не сохраняет.\nПароли, игры и терминалы пропускает. Backspace сразу после исправления вернёт как было.")
+        self.fix = FixPage(self.service, self)
         self.new = Flat("Новый сценарий", "plus", slot=self.fresh, high=42)
         self.try_ = Flat("Проба", "play", True, self.trial, 42)
         self.undo_ = Flat("Вернуть", "undo", slot=self.take_back, high=42)
@@ -94,7 +93,6 @@ class HotKeyPage(FullPage):
         w, h = self.width(), self.height()
         top, low = TOP + 58, h - 84
         self.tabs.move((w - self.tabs.width()) // 2, TOP + 1)
-        self.guard.setGeometry(w - SIDE - 196, TOP + 3, 196, 34)
         self.new.move(SIDE, top)
         wide_ = self.grip.fit(self.grip.value)
         edge = SIDE + wide_ + AIR + BAR
@@ -108,6 +106,7 @@ class HotKeyPage(FullPage):
         self.panel.setGeometry(w - SIDE - INFO, top, INFO, low - top)
         self.keyboard.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
         self.shorts.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
+        self.fix.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 22)
         self.everywhere.setGeometry(SIDE + 6, h - 60, wide_ - 6, 34)
         left = edge                     # строка просьбы стоит под полотном, справа от неё «Вернуть» и «Проба»
         right = w - SIDE - self.try_.width() - 8 - self.undo_.width() - 16
@@ -125,12 +124,13 @@ class HotKeyPage(FullPage):
         super().retheme()
         self.dress()
         self.shorts.dress()
+        self.fix.dress()
         self.panel.show_what(self.now, self.panel.what if self.now else None)
 
     def paintEvent(self, _):
         p = painter(self)
         header(p, self.title, self.status(), TOP, SIDE, max(120, self.tabs.x() - SIDE - 70))
-        if hasattr(self, "field") and self.where != "shorts":
+        if hasattr(self, "field") and self.where not in ("shorts", "fix"):
             p.setPen(QPen(QColor(T["line"]), 1.2))
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(self.field, 25, 25)
@@ -140,6 +140,8 @@ class HotKeyPage(FullPage):
         if self.note:
             return self.note
         on = sum(one["on"] for one in self.service.all)
+        if self.where == "fix":
+            return "Слова под присмотром" if self.service.guarding else "Сейчас выключено"
         if self.where == "shorts":
             return "Пишешь коротко, вставляется целиком" if self.service.live_short() else "Клавиатуру сейчас никто не слушает"
         return f"Включено сценариев: {on}" if on else "Одно нажатие, цепочка дел"
@@ -156,8 +158,10 @@ class HotKeyPage(FullPage):
         self.panel.setVisible(threads and self.now is not None)
         self.keyboard.setVisible(self.where == "keyboard")
         self.shorts.setVisible(self.where == "shorts")
+        self.fix.setVisible(self.where == "fix")
+        self.everywhere.setVisible(self.where != "fix")
         for item in (self.ask, self.send):
-            item.setVisible(self.where != "shorts")
+            item.setVisible(self.where not in ("shorts", "fix"))
         self.sync_undo()
         running = self.now is not None and self.now["id"] in self.service.running
         self.try_.setVisible(threads and self.now is not None)
@@ -169,7 +173,7 @@ class HotKeyPage(FullPage):
 
     def sync_undo(self):
         run = self.service.journal.last()
-        self.undo_.setVisible(run is not None and self.where != "shorts")
+        self.undo_.setVisible(run is not None and self.where not in ("shorts", "fix"))
         self.undo_.setToolTip(f"Вернуть, что сделал «{run['name']}»" if run else "")
 
     def take_back(self):

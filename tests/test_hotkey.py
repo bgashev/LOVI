@@ -111,6 +111,13 @@ class Guard(unittest.TestCase):
         good += ("hello design ok wifi url pdf css nginx bgashev lovi voob iphone gmail whatsapp rgb cmyk ctrl хз спс вк ооо тоо қазақша рахмет ghz xml brrr rhythm "
                  "Павлодар Иртыш coreldraw github photoshop.com test@mail.ru user_name iPhone").split()
         self.assertEqual([w for w in good if guard.judge(w)], [])
+        short_ = {"blb": "иди", "yf": "на", "yt": "не", "jy": "он", "vs": "мы", "nj": "то", "еру": "the", "ащк": "for"}
+        self.assertEqual({w: guard.judge(w) for w in short_}, short_)
+        for w in "ok vk pdf psd cdr jpg ai tg css ui the and but not тз тоо ип он вы их".split():
+            self.assertIsNone(guard.judge(w), w)
+        self.assertEqual(guard.look_back(["hello", "blb"], "yf"), [("blb", "иди")])       # оглянулись на одно слово назад
+        self.assertEqual(guard.look_back(["blb"], "yf", {"blb"}), [])                       # белый список сильнее
+        self.assertEqual(guard.look_back(["pdf"], "yf"), [])
         self.assertEqual((guard.judge("ghbdtn!"), guard.judge("Ghbdtn")), ("привет!", "Привет"))
 
 
@@ -241,6 +248,54 @@ class Chain(unittest.TestCase):
         self.assertEqual(view.now["when"]["combo"], "custom:ctrl+alt:J")
         view.grab()
         self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
+
+    def test_layout_page(self):
+        """Вкладка «Раскладка»: проба правит вместе с прошлым словом, белый список живёт и сильнее всего."""
+        self.host.set_option = self.host.settings.__setitem__
+        self.host.settings["hotkey_layout"] = True
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        box.resize(1240, 780)
+        self.host.resize(1240, 780)
+        self.host.show()
+        view.show()
+        view.tabs.select("fix")
+        view.turn("fix")
+        fix = view.fix
+        shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
+
+        def type_(words):
+            for sign in words:
+                fix.try_.insertPlainText(sign)
+        type_("blb yf ghbdtn ")
+        self.assertEqual(fix.try_.text(), "иди на привет ")
+        fix.word.setText("Коворк, ghbdtn")
+        fix.add()
+        self.assertEqual(self.mine.white, ["Коворк", "ghbdtn"])
+        fix.try_.setText("")
+        type_("ghbdtn ")
+        self.assertEqual(fix.try_.text(), "ghbdtn ")
+        self.mine.count(3)
+        self.mine.spare("ntrcn")
+        self.assertEqual((self.mine.counted(), self.mine.white[0]), ((2, 2), "ntrcn"))
+        self.until(lambda: False, 1.9)
+        shot("fix_1.png")
+        drop = next(b for w, b in zip(fix.white.words, fix.white.boxes) if w == "ghbdtn")
+        QTest.mouseClick(fix.white, Qt.LeftButton, Qt.NoModifier, fix.white.cross(drop).center().toPoint())
+        self.assertEqual(self.mine.white, ["ntrcn", "Коворк"])
+        view.resize(1020, 660)
+        self.until(lambda: False, .2)
+        for one in (fix.try_, fix.word, fix.plus, fix.area, fix.switch):
+            self.assertTrue(fix.rect().contains(one.geometry()), one)
+        self.assertGreaterEqual(fix.area.height(), 60)
+        self.assertFalse(fix.word.geometry().intersects(fix.plus.geometry()))
+        shot("fix_2.png")
+        fix.flip(False)
+        self.assertFalse(self.mine.guarding)
+        self.assertEqual(self.mine.trying, False)
+        self.host.hide()
 
     def test_list_drops_and_stretches(self):
         """Корзинка в строке с вопросом, список тянется вбок и помнит ширину, плитка не липнет к ползунку."""

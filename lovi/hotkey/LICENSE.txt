@@ -1,0 +1,1 @@
+letters.json, разделы ru_short и en_short: частоты коротких слов из набора wordfreq (Robyn Speer, github.com/rspeer/wordfreq), лицензия данных CC BY-SA 4.0. Отобраны слова до четырёх букв, частоты округлены.

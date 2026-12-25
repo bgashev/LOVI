@@ -329,6 +329,7 @@ class Service(QObject):
         self.journal = undo.Journal()
         self.running, self.shared, self.ours = {}, {}, set()
         self.ears, self.taken, self.fired_at = None, set(), {}
+        self.trying = False                 # печатают в поле пробы: там правит сама страница
         self.quiet = False                  # записывают новое сочетание: старые молчат
         self.over = threading.Event()
         self.press.connect(self.pressed)
@@ -352,6 +353,36 @@ class Service(QObject):
         store.save_settings(self.host.settings)
         self.sync_layout()
 
+    @property
+    def white(self):
+        """Белый список: слова, которые не исправляем."""
+        return [str(w) for w in self.host.settings.get("layout_white") or []]
+
+    def keep_white(self, words):
+        from .guard import plain
+        words = list({plain(w): w.strip()[:40] for w in reversed(words) if plain(w)}.values())[::-1][:400]
+        self.host.settings["layout_white"] = words
+        store.save_settings(self.host.settings)
+        if self.layout is not None:
+            self.layout.leave = {plain(w) for w in words}
+        self.changed.emit()
+
+    def spare(self, word):
+        """Вернули слово клавишей Backspace: в белый список, и из счёта долой."""
+        self.count(-1)
+        self.keep_white([word, *self.white])
+
+    def counted(self):
+        """(сегодня, всего) — сколько слов исправили."""
+        kept = self.host.settings.get("layout_count") or {}
+        return int(kept.get("day", 0)) if kept.get("date") == time.strftime("%Y-%m-%d") else 0, int(kept.get("all", 0))
+
+    def count(self, more):
+        day, whole = self.counted()
+        self.host.settings["layout_count"] = {"date": time.strftime("%Y-%m-%d"), "day": max(0, day + more), "all": max(0, whole + more)}
+        store.save_settings(self.host.settings)
+        self.changed.emit()
+
     def live_short(self):
         return [one for one in self.short if one["on"] and not short.why_not(one, self.short)]
 
@@ -363,6 +394,10 @@ class Service(QObject):
             from .hud import Drop
             self.layout, self.drop_ = Guard(self), Drop()
             self.layout.fixed.connect(self.drop_.play)
+            self.layout.fixed.connect(lambda was, _: self.count(len(was.split())))
+            self.layout.spared.connect(self.spare)
+            from .guard import plain
+            self.layout.leave = {plain(w) for w in self.white}
             self.layout.expand = self.expand
         if self.layout is not None:
             self.layout.layout, self.layout.short = self.guarding, live

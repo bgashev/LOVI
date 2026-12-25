@@ -1,7 +1,7 @@
 """Сторож раскладки: «ghbdtn» само становится «привет». Включает его только человек.
 
-Тем же слухом живут сокращения: «=адрес» разворачивается в полный адрес. В памяти живёт одно текущее слово, на диск и в сеть не уходит ничего. Поля паролей, терминалы, редакторы кода и игры
-пропускаем. Backspace сразу после исправления возвращает как было, и это слово больше не трогаем."""
+Тем же слухом живут сокращения: «=адрес» разворачивается в полный адрес. В памяти живут текущее слово и три перед ним, в сеть не уходит ничего. Поля паролей, терминалы, редакторы кода и игры
+пропускаем. Backspace сразу после исправления возвращает как было, и слово ложится в белый список: он один и хранится на диске."""
 import ctypes
 import json
 import queue
@@ -32,6 +32,57 @@ def data():
     return _data
 
 
+OFTEN, GAP = 33, 12          # короткое слово: насколько частым должно быть исправленное и насколько чаще набранного
+EDGE = " .,!?…:;()\"«»"
+
+
+def plain(word):
+    """Слово для белого списка: без знаков по краям и без разницы в буквах."""
+    return word.strip(EDGE).lower()
+
+
+def often(word, lang):
+    """Как часто слово встречается: 0 — не знаем, 70 — на каждом шагу."""
+    return data()[lang + "_short"].get(word, 0)
+
+
+def turned(word):
+    """(язык, другой язык, слово в другой раскладке) или None, если это не цельное слово."""
+    if len(word) < 2 or len(word) > 32 or re.search(r"\d|https?:|www|@|\\|_", word):
+        return None
+    latin, russian = bool(re.search("[a-zA-Z]", word)), bool(re.search("[а-яёА-ЯЁ]", word))
+    if latin == russian or word.isupper() and len(word) < 6 or re.search(r"[a-zа-я][A-ZА-Я]", word):
+        return None
+    lang, other = ("en", "ru") if latin else ("ru", "en")
+    made = textwork.swap_layout(word)
+    return (lang, other, made) if re.fullmatch("[а-яё-]+" if other == "ru" else "[a-z'-]+", made.lower()) else None
+
+
+def lean(word):
+    """Само по себе слово не убедило, но следующее оказалось из другой раскладки. Правим, если своим языком оно не звучит."""
+    found = turned(word)
+    if found is None:
+        return None
+    lang, other, made = found
+    own, clean = word.lower(), made.lower()
+    if own in data()[lang + "_words"] or often(own, lang) >= 45:
+        return None
+    if len(clean) <= 4:
+        return made if often(clean, other) or clean in data()[other + "_words"] else None
+    return made if odd(clean, other) < odd(re.sub(r"[^a-zа-яё]", "", own) or "ъъъ", lang) else None
+
+
+def look_back(trail, word, white=()):
+    """Слова прямо перед исправленным, которые тоже набраны не той раскладкой: [(было, стало)], от дальнего к ближнему."""
+    latin, out = bool(re.search("[a-zA-Z]", word)), []
+    for was in reversed(trail):
+        made = None if plain(was) in white or bool(re.search("[a-zA-Z]", was)) != latin else judge(was) or lean(was)
+        if not made:
+            break
+        out.insert(0, (was, made))
+    return out
+
+
 def odd(word, lang):
     """Насколько слово чужое для языка: средняя «цена» тройки букв."""
     table, line = data()[lang], f"^{word}$"
@@ -57,7 +108,9 @@ def judge(word):
             continue
         mine, theirs = odd(re.sub(r"[^a-zа-яё]", "", part.lower()) or "ъъъ", lang), odd(clean, other)
         if len(clean) <= 4:
-            good = clean in data()[other + "_words"] and part.lower() not in data()[lang + "_words"] and mine - theirs > 1.5
+            own = part.lower()
+            known = clean in data()[other + "_words"] and mine - theirs > 1.5
+            good = own not in data()[lang + "_words"] and (known or often(clean, other) >= OFTEN) and often(clean, other) - often(own, lang) >= (0 if known else GAP)
         else:
             good = mine - theirs > SURE and theirs < 14.5
         if good and (best is None or theirs < best[0]):
@@ -93,13 +146,15 @@ class Guard(QObject):
     """Слушает слово, пока человек его печатает, и на пробеле решает, той ли раскладкой оно набрано."""
     fixed = Signal(str, str)            # было, стало
     grown = Signal(str)                 # развернули сокращение
+    spared = Signal(str)                # человек вернул слово: больше не трогаем
     ENDS = {0x20: " ", 0x0D: "\n", 0x09: "\t"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.thread, self.thread_id, self.on = None, 0, False
         self.word, self.window, self.last = "", None, None      # last: (было, стало, чем кончилось, когда)
-        self.leave = set()
+        self.leave = set()              # белый список
+        self.trail = []                 # до трёх слов подряд перед текущим
         self.jobs = queue.Queue()
         self.layout, self.short, self.expand = True, [], None       # чинить ли раскладку; сокращения и кто их вставляет
         self.busy = False               # печатаем сами: себя не слушаем (Mac своих нажатий не помечает)
@@ -179,12 +234,15 @@ class Guard(QObject):
         """Слово кончилось."""
         word, self.word = self.word, ""
         if not word:
+            self.trail = []
             return
         found = match(word, self.short, True) if self.short and sign == " " else None
         if found:
             self.jobs.put(("grow", found, word, sign, window))
-        elif self.layout and system.WINDOWS and word.lower() not in self.leave:
-            self.jobs.put(("fix", word, sign, window))
+        elif self.layout and system.WINDOWS and not getattr(self.parent(), "trying", False):       # в поле пробы LOVI правит сама
+            if plain(word) not in self.leave:
+                self.jobs.put(("fix", word, sign, window, list(self.trail)))
+        self.trail = [*self.trail, word][-3:] if sign == " " and not found else []
 
     def listen(self):
         from ctypes import wintypes
@@ -209,7 +267,7 @@ class Guard(QObject):
 
         def mouse(code, w, l):
             if code >= 0 and w in (0x201, 0x204):       # щелчок: курсор уже в другом месте
-                self.word, self.last = "", None
+                self.word, self.last, self.trail = "", None, []
             return user.CallNextHookEx(None, code, w, l)
         self.kept = kind(key), kind(mouse)
         hooks = [user.SetWindowsHookExW(13, self.kept[0], None, 0), user.SetWindowsHookExW(14, self.kept[1], None, 0)]
@@ -226,19 +284,21 @@ class Guard(QObject):
         if vk in (0x10, 0xA0, 0xA1, 0x14):              # Shift и Caps слово не рвут
             return
         if down(0x11) or down(0x12) or down(0x5B) or down(0x5C):
-            self.word, self.last = "", None
+            self.word, self.last, self.trail = "", None, []
             return
         window = user.GetForegroundWindow()
         if window != self.window:
-            self.window, self.word, self.last = window, "", None
+            self.window, self.word, self.last, self.trail = window, "", None, []
         if vk == 0x08:
             if self.last and not self.word and time.monotonic() - self.last[3] < 4:
                 self.jobs.put(("back", *self.last[:3]))
+            if not self.word:                           # стирают уже прошлые слова: что перед курсором, больше не знаем
+                self.trail = []
             self.last, self.word = None, self.word[:-1]
             return
         self.last = None
         if vk in self.ENDS:
-            self.end(self.ENDS[vk], window) if vk != 0x09 else setattr(self, "word", "")
+            self.end(self.ENDS[vk], window) if vk != 0x09 else (setattr(self, "word", ""), self.trail.clear())
             return
         state = (ctypes.c_char * 256)()
         if down(0x10):
@@ -251,7 +311,7 @@ class Guard(QObject):
         if got == 1:
             self.letter(out.value[:1])
         else:
-            self.word = ""
+            self.word, self.trail = "", []
 
     def allowed(self, window, short=False):
         if system.MAC:
@@ -275,19 +335,24 @@ class Guard(QObject):
             try:
                 if job[0] == "back":
                     _, was, now, end = job
-                    self.leave.add(was.lower())
+                    for one in was.split():
+                        self.leave.add(plain(one))
+                        self.spared.emit(plain(one))
                     self.retype(len(now), was + end, "en" if re.search("[a-zA-Z]", was) else "ru")      # пробел человек стёр сам
                     continue
                 if job[0] == "grow":
                     self.grow(*job[1:])
                     continue
-                _, word, end, window = job
+                _, word, end, window, trail = job
                 made = judge(word)
                 if not made or end == "\n" or not self.allowed(window):         # после Enter сообщение уже ушло
                     continue
                 time.sleep(.02)
                 if self.word or system.user.GetForegroundWindow() != window:    # человек уже печатает дальше: не мешаем
                     continue
+                before = look_back(trail, word, self.leave)
+                self.trail = []
+                word, made = " ".join([a for a, _ in before] + [word]), " ".join([b for _, b in before] + [made])
                 self.retype(len(word) + len(end), made + end, "ru" if re.search("[а-яёА-ЯЁ]", made) else "en")
                 self.last = word, made, end, time.monotonic()
                 self.fixed.emit(word, made)
