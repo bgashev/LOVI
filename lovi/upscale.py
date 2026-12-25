@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from . import photoframe, stats, store, toolwork
+from . import layershow, photoframe, stats, store, toolwork
 from .compare import qimage
 from .neural import redraw, upscaler
 from .shutterpage import ShutterPage
@@ -106,6 +106,8 @@ class UpscalePage(ShutterPage):
         self.whole_btn.hide()
         self.controls_list = [*self.cards, self.factors, self.formats, self.probe_btn]
         self.view.bare = True
+        self.show_ = layershow.Show(self.view)      # «Слои»: снизу мутный снимок, сверху по строкам проступает чёткий
+        self.show_.over.connect(self.unveil)
         self.folds = photoframe.Folds(self)
         self.handle = photoframe.Handle(self)
         self.sizes = QLabel()
@@ -221,6 +223,32 @@ class UpscalePage(ShutterPage):
         if hasattr(self, "whole_btn"):
             self.whole_btn.hide()
 
+    def unveil(self):
+        self.view.veiled = False
+        self.view.update()
+
+    def start_job(self, job, caption, layers=True):
+        super().start_job(job, caption)
+        photo = self.view.before
+        if layers and photo is not None:
+            self.view.set_images(photo)
+            self.show_.setGeometry(self.view.rect())
+            self.view.veiled = self.show_.start(photo, self.view.target(), middle=lambda: layershow.sketch(photo), top=photo, rows="down",
+                                                base=lambda: layershow.blurred(photo))
+            self.view.update()
+
+    def on_progress(self, share, caption):
+        super().on_progress(share, caption)
+        if self.show_.playing:
+            self.view.set_sweep(None)       # «Слои» уже показывают работу: сканер поверх не нужен
+        self.show_.push(share if caption.startswith("Увелич") else 0.0)
+
+    def pick(self, index):
+        if self.show_.playing:          # ушли к другой картинке: досматривать нечего
+            self.show_.drop()
+            self.unveil()
+        super().pick(index)
+
     def whole(self):
         self.pick(self.current)
         self.show_state()
@@ -312,7 +340,7 @@ class UpscalePage(ShutterPage):
                                     lambda s: progress(s, "Пробую на кусочке"), cancelled)
             return ("probe", qimage(piece), qimage(made), model, rate)
 
-        self.start_job(job, "Готовлюсь")
+        self.start_job(job, "Готовлюсь", False)
 
     def run(self):
         if self.work.running or not self.items:
@@ -357,6 +385,8 @@ class UpscalePage(ShutterPage):
     def finished_job(self, result, error, stopped):
         if error:
             stats.track("tool.fail")
+        if not result or result[0] == "run" and not result[1]:
+            self.show_.stop()
         if not result:
             return
         if result[0] == "probe":
@@ -369,7 +399,11 @@ class UpscalePage(ShutterPage):
             if done:
                 stats.track("tool.upscale")
                 self.note = f"Готово: {done}" + (f" · не вышло: {len(failed)}" if failed else "")
-                self.pick(self.current)
+                if self.show_.state == "run" and self.item()["out"]:
+                    self.show_item(self.item())
+                    self.show_.finish(flat=self.view.target(), floor=self.view.after)
+                else:
+                    self.pick(self.current)
             if failed and not done:
                 self.note = failed[0]
         if rate:

@@ -36,6 +36,7 @@ class CompareView(QWidget):
     так видно честную разницу в деталях."""
     zoomed = Signal(float)
     bare = False      # без плашки: снимок лежит прямо на странице
+    veiled = False    # картинку сейчас показывают «Слои»
 
     def __init__(self, parent=None, labels=("ДО", "ПОСЛЕ")):
         super().__init__(parent)
@@ -159,6 +160,8 @@ class CompareView(QWidget):
         text(p, box, label, 11, "#FFFFFF", 800)
 
     def paintEvent(self, _):
+        if self.veiled:
+            return
         p = painter(self)
         if self.bare and self.before is not None:
             p.setClipPath(rounded(self.target().intersected(QRectF(self.rect())), 18))

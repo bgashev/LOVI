@@ -10,7 +10,6 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
                            QRadialGradient, QTransform)
 
-from .studio import face
 from .widgets import T, reduced_motion
 
 LAND, RISE, FOLD, GO = 1.45, 1.1, .6, .95           # лёг на стёкла, слои поднялись, слои сошлись, улетел в ленту; секунд
@@ -545,6 +544,7 @@ class Caption:
 
     def paint(self, p, centre, now, dt, words, kind, share=None, going=0.0):
         """kind: idle, fly, fix, read, ok. share — доля для процентов или None. going — доля всего пути для нити."""
+        from .studio import face        # здесь, а не наверху: studio сам берёт раскладку у toolbox
         if words != self.text:
             self.was, self.text, self.at = self.text, words, 0.0 if self.text else 1.0
         self.at += dt / .5
@@ -579,7 +579,7 @@ class Caption:
         self.thread += (float(kind != "idle") - self.thread) * easy(7)
         if self.thread > .02:
             half = (self.wide / 2 + 110) * .86
-            self.line(p, QRectF(centre.x() - half, y + 21, 2 * half, 2), going)
+            self.line(p, QRectF(centre.x() - half, y + 29, 2 * half, 2), going)
         p.restore()
 
     @staticmethod

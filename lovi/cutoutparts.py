@@ -459,6 +459,7 @@ class Stage(Compare):
     """Плашка с фото: «до и после» с линзой, Сияние, разбор на слои и стекло поверх."""
     touched = Signal()
     bare = False                     # без плашки: снимок лежит прямо на странице, как в редакторе
+    veiled = False                   # фото сейчас показывают «Слои»: своё не рисуем
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -554,6 +555,30 @@ class Stage(Compare):
         return (self.after is not None and self.mode == "" and self.cut > .02 and not self.held_before
                 and not self.exploding)
 
+    def finished_look(self):
+        """Готовое ровно так, как оно ляжет на странице, картинкой: на него сходятся «Слои»."""
+        area, ratio = self.fitted(), self.devicePixelRatioF()
+        image = QImage(max(2, round(area.width() * ratio)), max(2, round(area.height() * ratio)), QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        p = QPainter(image)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(ratio, ratio)
+        shape = QPainterPath()
+        shape.addRoundedRect(QRectF(0, 0, area.width(), area.height()), 16, 16)
+        p.setClipPath(shape)
+        self.checker(p, QRectF(0, 0, area.width(), area.height()))
+        p.drawPixmap(QRectF(0, 0, area.width(), area.height()), self.after, QRectF(self.after.rect()))
+        p.end()
+        return image
+
+    def unveil(self):
+        """Слои сошлись: показываем готовое, черта плавно встаёт на место."""
+        self.veiled = False
+        if self.after is not None and self.mode == "":
+            self.anim = animate(self, 0.0, .42, 600, self._settle, QEasingCurve.InOutCubic)
+            self.anim.destroyed.connect(self._forget)
+        self.update()
+
     # разбор на слои
     def toggle_layers(self):
         goal = 0.0 if self.exploding and self.explode > .5 else 1.0
@@ -638,7 +663,7 @@ class Stage(Compare):
             p.setPen(QPen(QColor(T["line"]), 1))
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(plate, 26, 26)
-        if self.before is None or self.before.isNull():
+        if self.before is None or self.before.isNull() or self.veiled:
             return
         flat = 1 - min(self.explode * 3.6, 1.0) if self.exploding else 1.0  # плоский вид гаснет быстрее
         if flat > 0:

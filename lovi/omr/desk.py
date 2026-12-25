@@ -504,7 +504,7 @@ class Desk(QWidget):
         else:
             words, going = "Готово", 1.0
         self.going = going if part != "idle" else 0.0
-        self.caption.paint(p, QPointF(stage.center().x(), stage.bottom() - 30), now, self.gap_, words, part, share, going)
+        self.caption.paint(p, QPointF(stage.center().x(), stage.bottom() - 37), now, self.gap_, words, part, share, going)
         fixing = session.fixing
         show = self.to("fix", 1.0 if fixing else 0.0, 0.0)
         if fixing:

@@ -18,7 +18,8 @@ from .rail import HomeBack, NoNav
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
-from .blade import Blade
+from . import layershow
+from .voicelayers import VoiceLayers
 from .brushview import Canvas
 from .compressor import Player
 from .consent import Consent
@@ -1213,6 +1214,8 @@ class Cutout(Studio):
         self.view.touched.connect(self.hide_menus)
         self.view.bare = True
         self.handle = photoframe.Handle(self)
+        self.show_ = layershow.Show(self.view)      # «Слои»: пока нейросеть ищет человека, и когда он поднимается с фона
+        self.show_.over.connect(self.view.unveil)
         self.tools = Tools(self.view)
         self.tools.layers.connect(self.toggle_layers)
         self.tools.hold.connect(self.view.hold)
@@ -1823,11 +1826,22 @@ class Cutout(Studio):
                                                  edits=self.edits.get(path)))
                 if path not in self.cutouts:
                     self.cutouts[path] = self.object_thumb(image, self.masks[path])
+            if after is not None and reveal and self.show_.state == "run":      # предмет поднимается с фото, фон тает
+                clear = qpixmap(toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
+                                                 edits=self.edits.get(path)))
+                self.view.show_pair(self.view.before or qpixmap(image), after)
+                self.view.cut = 0.0
+                self.show_.finish(clear.toImage(), True, self.view.fitted(), self.view.finished_look())
+                self.view.think(False)
+                self.show_film()
+                self.write_notes()
+                return self.update()
             if after is not None and reveal:  # предмет: по нему идёт свет и пробегает блик
                 clear = toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
                                          edits=self.edits.get(path))
                 subject, shape = qpixmap(clear), clear.getchannel("A")
         except Exception as problem:
+            self.unshow()
             self.view.show_pair(None)
             self.box.say(str(problem).capitalize())
             return
@@ -1836,13 +1850,30 @@ class Cutout(Studio):
             self.fill_stack()
             self.view.update()
         else:
+            if moved or not self.show_.playing:
+                self.unshow()
             self.view.collapse()
             self.tools.split.set_on(False)
             self.view.show_pair(qpixmap(image), after, reveal, subject, shape)
-        self.view.think(self.work.running and after is None)
+        self.think(self.work.running and after is None)
         self.show_film()
         self.write_notes()
         self.update()
+
+    def think(self, on):
+        """Пока нейросеть думает, фото лежит на стёклах; если анимации выключены — прежнее сияние по кромке."""
+        if on and not self.show_.playing and self.view.before is not None and self.view.after is None:
+            self.view.zoom, self.view.pan = 1.0, QPointF()
+            photo = self.view.before.toImage()
+            self.show_.setGeometry(self.view.rect())
+            self.view.veiled = self.show_.start(photo, self.view.fitted(), top=lambda: layershow.sketch(photo))
+        elif not on and self.show_.state == "run":
+            self.show_.stop()           # остановили или не вышло: фото ложится обратно
+        self.view.think(on and not self.show_.playing)
+
+    def unshow(self):
+        self.show_.drop()
+        self.view.veiled = False
 
     @staticmethod
     def object_thumb(image, mask):
@@ -1924,6 +1955,7 @@ class Cutout(Studio):
         if self.work.running:
             word = "Убираю…" if caption == "Убираю фон" else caption
             self.go_btn.run(share, caption=f"{word} {share * 100:.0f}%")
+            self.show_.push(share)
         if self.ready_here() and self.view.after is None:
             self.show_at(self.index, True)
         else:
@@ -1945,7 +1977,7 @@ class Cutout(Studio):
         for item in (self.backs, self.where):
             item.setEnabled(not on)
         self.tools.setVisible(not on and here and not self.brushing)
-        self.view.think(on and bool(self.paths) and not here)
+        self.think(on and bool(self.paths) and not here)
 
     def forget(self):
         self.close_brush()
@@ -3314,7 +3346,7 @@ class VoiceSplit(Page):
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
-        self.scene = Blade(self)  # «Лезвие»: пока считаем
+        self.scene = VoiceLayers(self)  # «Слои»: голос поднимается из песни, пока считаем
         self.scene.cancel.connect(self.work.cancel)
         self.refresh()
 
