@@ -181,6 +181,24 @@ class Desktop(unittest.TestCase):
         self.assertEqual(tile.one["data"]["way"], "phone")
 
 
+class Tone(unittest.TestCase):
+    def test_own_theme(self):
+        """Тема виджетов не зависит от темы программы и переживает перезапуск."""
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        d = desk.Desk(Host())
+        was = d.tones()
+        self.assertEqual(d.state["tone"], "lovi")
+        for tone, dark in (("light", False), ("dark", True)):
+            d.restyle(tone=tone)
+            self.assertEqual(kinds.Look("card", tones=d.tones()).dark, dark)
+            self.assertEqual(shelf.load()["tone"], tone)
+        d.restyle(tone="system")
+        self.assertIn("ac", d.tones())
+        d.restyle(tone="lovi")
+        self.assertEqual(d.tones(), was)
+        d.shutdown()
+
+
 class Own(unittest.TestCase):
     def test_answer_of_ai_is_cleaned(self):
         code = "<!DOCTYPE html><html><b>7</b></html>"

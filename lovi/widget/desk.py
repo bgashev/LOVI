@@ -11,7 +11,8 @@ from ..pace import tune
 from ..smart import halt
 from ..studio import menu, text
 from ..toolparts import painter
-from ..widgets import T, animate, reduced_motion
+from .. import accent
+from ..widgets import T, THEMES, animate, reduced_motion
 from . import shelf
 from .kinds import KINDS, Look
 from .styles import inks
@@ -210,7 +211,7 @@ class Tile(QWidget):
         return tuple(shelf.SIZES) if self.own else self.kind.sizes
 
     def look(self):
-        return Look(self.desk.state["look"], bool(self.kind and self.kind.hero), self.desk.state["style"])
+        return Look(self.desk.state["look"], bool(self.kind and self.kind.hero), self.desk.state["style"], self.desk.tones())
 
     # --- размер и место ---
     def fit(self):
@@ -415,7 +416,12 @@ class Desk(QObject):
         app = QGuiApplication.instance()
         app.screenRemoved.connect(lambda _: QTimer.singleShot(600, self, self.gather))
         app.screenAdded.connect(lambda _: QTimer.singleShot(600, self, self.gather))
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.show_all()
+
+    def system_changed(self, *_):
+        if self.state["tone"] == "system":
+            self.restyle()
 
     # --- экран и сетка ---
     def screen(self, one):
@@ -477,9 +483,17 @@ class Desk(QObject):
             if one["id"] in self.tiles:
                 self.tiles[one["id"]].move(self.corner(one))
 
-    def restyle(self, look=None, style=None):
-        if look or style:
-            self.state["look"], self.state["style"] = look or self.state["look"], style or self.state["style"]
+    def tones(self):
+        """Краски виджетов: у них может быть своя тема, не та, что в программе."""
+        mode = self.state["tone"]
+        if mode == "lovi":
+            return dict(T)
+        dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark if mode == "system" else mode == "dark"
+        return {**THEMES["dark" if dark else "light"], **accent.palette((getattr(self.host, "settings", None) or {}).get("hue"), not dark)}
+
+    def restyle(self, look=None, style=None, tone=None):
+        if look or style or tone:
+            self.state.update(look=look or self.state["look"], style=style or self.state["style"], tone=tone or self.state["tone"])
             shelf.save(self.state)
         for tile in self.tiles.values():
             tile.dress()

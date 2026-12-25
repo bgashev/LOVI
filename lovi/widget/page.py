@@ -3,7 +3,7 @@ import base64
 import time
 import uuid
 
-from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
@@ -12,7 +12,7 @@ from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat, Flip, scroller
 from ..pace import tune
-from ..studio import TOP, FullPage, text
+from ..studio import TOP, FullPage, menu, text
 from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
@@ -147,7 +147,7 @@ class Gallery(QWidget):
 
     def paintEvent(self, event):
         p = painter(self)
-        look_name, paper = self.page.desk.state["look"], self.page.paper()
+        look_name, paper, tones = self.page.desk.state["look"], self.page.paper(), self.page.desk.tones()
         for n, item in enumerate(self.items()):
             box = self.cell(n)
             if not box.intersects(QRectF(event.rect())):
@@ -161,7 +161,7 @@ class Gallery(QWidget):
             w, h = shelf.SIZES[size]
             k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
             on = self.hot and self.hot[0] == n
-            look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"])
+            look = Look(look_name, sort == "kind" and one.hero, self.page.desk.state["style"], tones)
             p.save()
             p.translate(stage.center().x() - w * k / 2, stage.center().y() - h * k / 2 - (2 if on else 0))
             p.scale(k, k)
@@ -291,7 +291,7 @@ class Stage(QWidget):
             if paper is not None:
                 s = max(box.width() / paper.width(), box.height() / paper.height())
                 spot = QRectF(paper.width() / 2 - place.width() / s / 2, paper.height() / 2 - place.height() / s / 2, place.width() / s, place.height() / s)
-            plate(p, place, Look(page.desk.state["look"]), paper, spot, 28)
+            plate(p, place, Look(page.desk.state["look"], tones=page.desk.tones()), paper, spot, 28)
             return
         note = QRectF(box.center().x() - 190, box.center().y() - 46, 380, 92)
         p.setPen(Qt.NoPen)
@@ -397,7 +397,8 @@ class Shop(QWidget):
 
     # --- задание ---
     def colours(self):
-        return self.page.desk.state["look"], QColor(T["bg"]).lightness() < 128, QColor(T["ac"]).name().upper(), QColor(T["card"]).name().upper()
+        tones = self.page.desk.tones()
+        return self.page.desk.state["look"], QColor(tones["bg"]).lightness() < 128, QColor(tones["ac"]).name().upper(), QColor(tones["card"]).name().upper()
 
     def copy_task(self):
         QGuiApplication.clipboard().setText(ask.words(self.idea.text(), self.want, *self.colours()))
@@ -596,6 +597,7 @@ class WidgetPage(FullPage):
         self.styles = voiceparts.Segments(shelf.STYLES, self.desk.state["style"], 104, 38, True)
         self.styles.setParent(self)
         self.styles.changed.connect(lambda style: self.dress(None, style))
+        self.name_tone()
         self.shown = Flip("На столе", self.desk.state["on"], self.desk.turn)
         self.shown.setParent(self)
         self.shown.setToolTip("Спрятать все виджеты разом и вернуть как стояли")
@@ -626,6 +628,8 @@ class WidgetPage(FullPage):
         self.styles.setVisible(ready)
         self.styles.move(SIDE, TOP + 56)
         self.looks.move(w - SIDE - self.looks.width() - (6 if ready else 0), TOP + (56 if ready else 1))
+        self.tone.move(w - SIDE - self.tone.width() - 6, TOP + 1)
+        self.tone.setVisible(ready)
         top = TOP + (108 if ready else 58)
         self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
         self.gallery.setFixedWidth(w - 2 * SIDE - 6)
@@ -671,8 +675,28 @@ class WidgetPage(FullPage):
         self.arrange()
         self.update()
 
-    def dress(self, look=None, style=None):
-        self.desk.restyle(look, style)
+    def name_tone(self):
+        """Кнопка темы показывает, что выбрано сейчас."""
+        _, words, icon = next(t for t in shelf.TONES if t[0] == self.desk.state["tone"])
+        fresh = Flat(words, icon, slot=self.pick_tone, high=38)
+        if hasattr(self, "tone"):
+            self.tone.deleteLater()
+        self.tone = fresh
+        fresh.setParent(self)
+        fresh.setToolTip("Светлые или тёмные виджеты, отдельно от темы программы")
+        fresh.show()
+
+    def pick_tone(self):
+        now = self.desk.state["tone"]
+        rows = [(words, lambda key=key: self.dress(tone=key), "ok" if key == now else icon) for key, words, icon in shelf.TONES]
+        box = menu(self, [(words, slot, lambda p, place, ink, icon=icon: art.sign(p, icon, place, ink)) for words, slot, icon in rows])
+        box.exec(self.tone.mapToGlobal(self.tone.rect().bottomLeft()) + QPoint(self.tone.width() - box.sizeHint().width(), 6))
+
+    def dress(self, look=None, style=None, tone=None):
+        self.desk.restyle(look, style, tone)
+        if tone:
+            self.name_tone()
+            self.arrange()
         self.gallery.update()
         if self.shop:
             self.shop.stage.update()

@@ -8,8 +8,9 @@ SIZES = {"S": (160, 160), "M": (330, 160), "L": (330, 330), "T": (670, 160), "X"
 NAMES = {"S": "S", "M": "M", "L": "L", "T": "Полоса", "X": "XL"}
 CELL, GAP = 170, 10            # клетка вместе с промежутком: все размеры ложатся ровно
 EDGE = 22                      # от края рабочей области
-LOOKS = (("glass", "Стекло"), ("black", "Чёрное"), ("card", "Карточка"))
+LOOKS = (("glass", "Стекло"), ("black", "Сплошное"), ("card", "Карточка"))
 STYLES = (("gauge", "Приборы"), ("thing", "Предметы"), ("scene", "Картины"))
+TONES = (("lovi", "Как в LOVI", "ai"), ("system", "Как в системе", "pc"), ("light", "Светлые", "sun"), ("dark", "Тёмные", "moon"))
 FILE = "widgets.json"
 CODE = 1_400_000               # знаков: больше окно браузера не принимает
 
@@ -36,7 +37,7 @@ def load():
             continue
     mine = [{"id": str(m.get("id", "")), "name": str(m.get("name", ""))[:60], "code": m["code"], "fit": m["fit"], "part": m.get("part"), "s": m["s"], "shot": str(m.get("shot", ""))}
             for m in (body.get("mine") if isinstance(body.get("mine"), list) else []) if isinstance(m, dict) and isinstance(m.get("code"), str) and isinstance(m.get("fit"), dict) and m.get("s") in SIZES]
-    return {"mine": mine, "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "on": bool(body.get("on", True)), "all": kept}
+    return {"mine": mine, "look": body.get("look") if body.get("look") in dict(LOOKS) else "glass", "style": body.get("style") if body.get("style") in dict(STYLES) else "thing", "tone": body.get("tone") if body.get("tone") in [t[0] for t in TONES] else "lovi", "on": bool(body.get("on", True)), "all": kept}
 
 
 def save(state):

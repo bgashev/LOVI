@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFontMetricsF
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..studio import face, text
-from ..widgets import T
+from ..widgets import T as theme
 from . import styles
 
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
@@ -20,14 +20,20 @@ def rgba(r, g, b, a):
     return QColor(r, g, b, round(a * 255))
 
 
+def on_top(tones):
+    """Чем писать на главном цвете: белым, а на совсем светлом (монохром) тёмным."""
+    return QColor(tones["on"]) if QColor(tones["ac"]).lightnessF() > .86 else QColor("#FFFFFF")
+
+
 class Look:
     """Краски одного вида: чем залито, чем писать."""
 
-    def __init__(self, name, hero=False, style="thing"):
+    def __init__(self, name, hero=False, style="thing", tones=None):
+        T = self.tones = tones or theme              # краски: программы или свои у виджетов
         self.style = style
         dark = QColor(T["bg"]).lightness() < 128
         self.name, self.dark = name, dark
-        self.edge, self.accent, self.on_accent = None, QColor(T["ac"]), QColor("#FFFFFF")
+        self.edge, self.accent, self.on_accent = None, QColor(T["ac"]), on_top(T)
         if name == "glass":
             self.fill = rgba(38, 33, 32, .46) if dark else rgba(255, 252, 247, .62)
             self.edge = rgba(255, 255, 255, .17 if dark else .5)
@@ -44,7 +50,7 @@ class Look:
     def vivid(self):
         """Те же краски, но главный цвет обычный: для сцен со своим фоном."""
         out = Look.__new__(Look)
-        out.__dict__.update(self.__dict__, accent=QColor(T["ac"]), on_accent=QColor("#FFFFFF"))
+        out.__dict__.update(self.__dict__, accent=QColor(self.tones["ac"]), on_accent=on_top(self.tones))
         return out
 
 
