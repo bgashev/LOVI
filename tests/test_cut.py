@@ -4,6 +4,7 @@ import random
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication, QRectF, Qt
@@ -203,6 +204,190 @@ class Making(unittest.TestCase):
         self.assertEqual([round(anim.joined(two, t), 2) for t in (1.0, 1.25, 1.5, 1.9)], [0, .5, 1, 1])
         self.assertEqual(q(1.0), 1.0)
         self.assertTrue(QColor("#fff").isValid())
+
+
+class Screen(unittest.TestCase):
+    """Страница целиком: стартовый экран, три режима, правки, сохранение."""
+
+    def spin(self, seconds, until=None):
+        import time
+        end = time.time() + seconds
+        while time.time() < end and not (until and until()):
+            app.processEvents()
+            time.sleep(.005)
+
+    def shot(self, name):
+        if os.environ.get("SHOT"):
+            self.page.grab().save(os.environ["SHOT"] + name + ".png")
+
+    def setUp(self):
+        from PySide6.QtWidgets import QWidget
+        from lovi.editor import page, shelfstore
+        self.home = tempfile.mkdtemp()
+        patch = unittest.mock.patch.object(shelfstore, "data_dir", lambda: __import__("pathlib").Path(self.home))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.store = shelfstore
+        self.host = QWidget()
+        self.host.settings = {}
+        self.box = QWidget(self.host)
+        self.box.host, self.box.back = self.host, lambda: None
+        self.page = page.CutPage(self.box)
+        self.host.resize(1240, 820)
+        self.box.resize(1240, 820)
+        self.page.setGeometry(0, 0, 1240, 820)
+        self.host.show()
+        self.page.show()
+        self.addCleanup(self.page.shutdown)
+        for name, tone, more in (("Рассвет", "0xE08050", "testsrc2=s=960x540:r=30:d=6"), ("Кофе", "0x80503A", "mandelbrot=s=960x540:r=30"), ("Улица", "0x4080A0", "testsrc=s=960x540:r=30:d=5")):
+            subprocess.run([convert.tool(), "-v", "error", "-y", "-f", "lavfi", "-i", more, "-f", "lavfi", "-i", "sine=330:d=5", "-t", "5", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-c:a", "aac", os.path.join(self.home, name + ".mp4")], check=True)
+        subprocess.run([convert.tool(), "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='.5*sin(2*PI*110*t)*exp(-6*mod(t,.5))':d=30", os.path.join(self.home, "Бит.mp3")], check=True)
+
+    def file(self, name):
+        return os.path.join(self.home, name)
+
+    def test_whole_way(self):
+        page = self.page
+        self.spin(.8)
+        self.shot("start")
+        self.assertTrue(page.starting)
+        page.take([self.file("Рассвет.mp4")], ("main", 0.0))           # бросили на стартовый экран: проект родился сам
+        self.spin(10, lambda: page.project.clips)
+        self.assertEqual((page.starting, page.project.fmt), (False, "16:9"))
+        for name in ("Кофе.mp4", "Улица.mp4"):
+            count = len(page.project.clips)
+            page.take([self.file(name)], ("main", 99.0))
+            self.spin(10, lambda: len(page.project.clips) > count)
+        page.take([self.file("Бит.mp3")], ("sound", 0.0))
+        self.spin(10, lambda: page.project.on("sound"))
+        project = page.project
+        check(self, project)
+        self.assertAlmostEqual(project.on("sound")[0].end, project.duration(), delta=.05)
+        first = project.on("main")[0]
+        project.speech[first.path] = [["Доброе", .4, .8], ["утро,", .85, 1.2], ["эм,", 1.3, 1.5], ["город.", 2.6, 3.1]]
+        project.beats[project.on("sound")[0].path] = [n * .5 for n in range(60)]
+        page.scrub(1.0)
+        page.add_title("plate")
+        page.typed(page.ribbon.selected, "С 7 утра")
+        page.scrub(6.0)
+        page.put(self.file("Улица.mp4"), "over", 6.0)
+        page.set_join("circle")
+        page.engine.pause()
+        self.spin(.2)
+        page.set_captions(on=True)
+        self.spin(1.2)
+        for mode in ("table", "film", "reel"):
+            page.modes.select(mode)
+            page.turn_mode(mode)
+            page.pick(project.on("main")[1].id)
+            page.scrub(5.3)
+            self.spin(1.0)
+            self.shot(mode)
+            for tab in ("text", "trans", "fx", "music", "say", "film"):
+                page.shelf_asked(tab)
+                self.spin(.25)
+                if tab in ("text", "say", "fx") and mode != "reel":
+                    self.shot(f"{mode}_{tab}")
+        page.modes.select("table")
+        page.turn_mode("table")
+        words, total = len(project.words()), project.duration()
+        page.do_tight()
+        self.assertLess(page.project.duration(), total)
+        self.assertEqual(len(page.project.words()), words - 1)
+        check(self, page.project)
+        page.do_undo()
+        self.assertAlmostEqual(page.project.duration(), total, places=3)
+        page.do_redo()
+        page.scrub(1.0)
+        page.pick(None)
+        page.do_split()
+        page.do_copy()
+        page.do_delete()
+        check(self, page.project)
+        page.tweak(page.project.on("main")[0].id, "bright", 1.3)
+        steps = len(page.history.past)
+        page.tweak(page.project.on("main")[0].id, "bright", 1.4)
+        self.spin(.6)
+        self.assertEqual(len(page.history.past), steps + 1)              # ползунок — один шаг истории
+        page.to_beat()
+        page.duck()
+        self.assertTrue(any(c.volume < .5 for c in page.project.on("sound")))
+        clip = page.project.on("main")[-1]
+        for size in ((980, 680), (1600, 980)):
+            page.setGeometry(0, 0, *size)
+            for mode in ("table", "film", "reel"):
+                page.turn_mode(mode)
+                self.spin(.1)
+                items = [i for i in (page.view, page.ribbon, page.play_bar, page.edit_bar, page.look_bar, page.smart_bar) if i.isVisible()]
+                if mode != "film":
+                    items += [page.shelf, page.props]
+                for n, a in enumerate(items):
+                    self.assertTrue(page.rect().contains(a.geometry()), (mode, size, a, a.geometry()))
+                    for b in items[n + 1:]:
+                        self.assertFalse(a.geometry().intersects(b.geometry()), (mode, size, a, b, a.geometry(), b.geometry()))
+        out = self.file("out.mp4")
+        page.make(out, "small")
+        self.spin(90, lambda: not page.work.running)
+        self.assertAlmostEqual(convert.probe(out)["duration"], page.project.duration(), delta=.15)
+        self.assertTrue(clip.id)
+        self.assertTrue(page.escape())
+        self.assertFalse(page.escape())
+        self.spin(.7)
+        self.shot("recent")
+        self.assertEqual(len(page.start.rows), 1)
+        ident = page.start.rows[0][0]
+        kept = page.project.to_json()
+        page.open(ident)
+        self.assertEqual(Project.from_json(page.project.to_json()).duration(), Project.from_json(kept).duration())
+        page.escape()
+        self.store.place(ident).write_text("{обрыв", encoding="utf-8")
+        page.open(ident)
+        self.assertTrue(page.starting and "не открывается" in page.message)
+
+    def test_ribbon_hand(self):
+        """Мышь на ленте: тянем край, несём клип, стык и отмена."""
+        from PySide6.QtCore import QEvent, QPointF
+        from PySide6.QtGui import QMouseEvent
+        page = self.page
+        page.new("16:9")
+        for name in ("Рассвет.mp4", "Кофе.mp4", "Улица.mp4"):
+            page.take([self.file(name)], ("main", 99.0))
+            count = len(page.project.clips)
+            self.spin(10, lambda: len(page.project.clips) > count)
+        self.spin(.3)
+        tape = page.ribbon
+        tape.fit()
+
+        def mouse(kind, at):
+            event = QMouseEvent(kind, at, tape.mapToGlobal(at), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+            {QEvent.MouseButtonPress: tape.mousePressEvent, QEvent.MouseMove: tape.mouseMoveEvent, QEvent.MouseButtonRelease: tape.mouseReleaseEvent}[kind](event)
+        names = lambda: [os.path.basename(c.path)[:-4] for c in page.project.on("main")]
+        self.assertEqual(names(), ["Рассвет", "Кофе", "Улица"])
+        box = tape.box(page.project.on("main")[0])
+        edge = QPointF(box.right() - 3, box.center().y() + 12)
+        mouse(QEvent.MouseButtonPress, edge)
+        for n in range(1, 6):
+            mouse(QEvent.MouseMove, edge - QPointF(tape.scale * .4 * n, 0))
+        mouse(QEvent.MouseButtonRelease, edge - QPointF(tape.scale * 2, 0))
+        self.assertAlmostEqual(page.project.on("main")[0].dur, 3.0, delta=.15)
+        check(self, page.project)
+        box = tape.box(page.project.on("main")[2])
+        at = box.center() + QPointF(0, 14)
+        mouse(QEvent.MouseButtonPress, at)
+        mouse(QEvent.MouseMove, at - QPointF(40, 0))
+        mouse(QEvent.MouseMove, QPointF(tape.x(.2), at.y()))
+        page.grab()
+        mouse(QEvent.MouseButtonRelease, QPointF(tape.x(.2), at.y()))
+        self.assertEqual(names(), ["Улица", "Рассвет", "Кофе"])
+        check(self, page.project)
+        page.do_undo()
+        self.assertEqual(names(), ["Рассвет", "Кофе", "Улица"])
+        page.do_undo()
+        self.assertAlmostEqual(page.project.on("main")[0].dur, 5.0, delta=.1)
+        joint = page.project.on("main")[1]
+        top, high = tape.lanes()["main"]
+        mouse(QEvent.MouseButtonPress, QPointF(tape.x(joint.start), top + high / 2))
+        self.assertEqual((page.shelf.key, page.ribbon.selected), ("trans", joint.id))
 
 
 if __name__ == "__main__":

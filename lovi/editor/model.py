@@ -273,6 +273,31 @@ class Project:
                     clip.dur = q(total - clip.start)
         return long
 
+    def trim_main(self, ident, edge, t):
+        """Потянули край клипа главной дорожки: остальное едет следом, дыр не бывает. t — куда привели край."""
+        clip = self.get(ident)
+        if not clip:
+            return
+        end = clip.end
+        if edge == "b":
+            most = 1e9 if clip.still else (clip.length - clip.src) / clip.speed
+            dur = q(max(LEAST, min(t - clip.start, most)))
+            while not clip.still and clip.src + dur * clip.speed > clip.length + 1e-6 and dur > LEAST:
+                dur = q(dur - 1 / FPS)
+        else:
+            least = -1e9 if clip.still else -clip.src / clip.speed
+            cut = q(max(least, min(t - clip.start, clip.dur - LEAST)))
+            if not clip.still:
+                while clip.src + cut * clip.speed < -1e-6:
+                    cut = q(cut + 1 / FPS)
+                clip.src = max(0.0, q(clip.src + cut * clip.speed))
+            dur = q(clip.dur - cut)
+        shift = q(dur - clip.dur)
+        clip.dur = max(dur, q(LEAST))
+        for other in self.clips:
+            if other is not clip and not self.music(other) and other.start >= end - 1e-6:
+                other.start = q(max(0.0, other.start + shift))
+
     def reorder(self, ident, t):
         """Перенести клип главной дорожки на другое место: остальные смыкаются и расступаются.
         Титры и вставки, стоявшие над ним, едут с ним."""

@@ -95,13 +95,6 @@ def collect(host):
                 seen = getattr(getattr(host.tools, "ask", None), "mode", "") == "loading"
             found.append((job, home and seen))
 
-    editor = getattr(host, "editor", None)
-    if editor is not None and getattr(editor, "exporting", None):
-        job = Job(("editor",), "Экспорт видео", "editor", getattr(editor, "share_out", 0.0), "",
-                  editor.stop_export.set, editor.show,
-                  lambda editor=editor: getattr(editor, "outcome", "done"))
-        found.append((job, editor.isActiveWindow()))
-
     torrents = getattr(host, "torrents", None)
     if torrents is not None and getattr(torrents, "alive", False):
         window = getattr(host, "viewers", {}).get("torrent")

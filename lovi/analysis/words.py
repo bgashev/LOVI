@@ -169,6 +169,15 @@ def _sherpa(language, folder):
         found.decode_stream(stream)
         return stream.result.text.strip()
 
+    def timed(audio):
+        """(кусочки слов, их начало в секундах). У Whisper времени нет — пусто."""
+        stream = found.create_stream()
+        stream.accept_waveform(RATE, audio)
+        found.decode_stream(stream)
+        return list(stream.result.tokens), [float(t) for t in stream.result.timestamps]
+
+    if language == "ru":
+        recognize.timed = timed
     return recognize
 
 

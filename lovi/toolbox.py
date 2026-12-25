@@ -59,7 +59,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Редактор фото", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "Cut", "В разработке", "tool.editor"),
+         ("editor", "Cut", "Монтаж: три режима, титры, слова", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Аудиоредактор", "Резать, клеить, голос под музыку", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
@@ -88,7 +88,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("viewarchive", "Архив", "ZIP, 7z, RAR", "tool.view_archive"),
          ("viewtorrent", "Торрент", "Загрузки", "tool.view_torrent"))
 INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «Photo», отдельных карточек нет
-SOON = ("editor",)  # капсула «В разработке»
+SOON = ()  # капсула «В разработке»: сейчас таких нет
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
            "viewarchive": "archive", "viewtorrent": "torrent"}
@@ -3722,7 +3722,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "viewpdf": ("office.pdfpage", "PdfPage"),
         "viewplayer": ("viewers.inside", "PlayerPage"), "viewcdr": ("viewers.inside", "CdrPage"), "viewarchive": ("viewers.inside", "ArchivePage"),
         "viewtorrent": ("viewers.inside", "TorrentPage"), "lookphoto": ("viewers.inside", "PhotoPage"),
-        "editor": ("soon", "CutPage")}
+        "editor": ("editor.page", "CutPage")}
 ANNOUNCED = ()  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",) + (("dock",) if sys.platform == "darwin" else ())  # режимы внутри других инструментов, не на витрине; у Mac свой Dock
 

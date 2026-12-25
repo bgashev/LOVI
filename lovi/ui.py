@@ -425,7 +425,6 @@ class Window(QWidget):
         self.missing = components.missing()
         self.installing = False
         self.browser = self.logout_veil = None
-        self.editor = None  # окно видеоредактора, так же
         self.viewers, self.pending_view = {}, []  # отдельные окна: просмотрщики, архив, торрент
         self.packing = []
         self.torrents = None  # движок торрентов, запускается по требованию
@@ -4331,13 +4330,10 @@ class Window(QWidget):
         self.about.open(source)
 
     def open_editor(self, paths=()):
-        if self.editor is None:
-            try:
-                from .editor.window import EditorWindow
-            except ImportError:
-                return self.notice("Не хватает модулей видео. Переустанови компоненты через run.bat")
-            self.editor = EditorWindow(self)
-        self.editor.open(paths)
+        """Файлы — сразу в Cut на ленту."""
+        self.open_target("editor")
+        if paths and self.tools.page is not None and self.tools.page.key == "editor":
+            self.tools.page.add(list(paths))
 
     def ensure_browser(self):
         if self.browser is None:
@@ -4463,8 +4459,6 @@ class Window(QWidget):
         self.radar.arrange()
         if self.browser and self.browser.isVisible():
             self.browser.open()
-        if self.editor:
-            self.editor.retheme()
         self.tools.retheme()
         if getattr(self, "desk", None):
             self.desk.restyle()
@@ -4902,8 +4896,6 @@ class Window(QWidget):
             self.desk.shutdown()
         if getattr(self, "dock", None):
             self.dock.shutdown()
-        if self.editor:
-            self.editor.shutdown()
         if self.tray:
             self.watcher.set_on(False)
             self.drop.vanish()
