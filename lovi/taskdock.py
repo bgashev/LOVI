@@ -95,6 +95,11 @@ def collect(host):
                 seen = getattr(getattr(host.tools, "ask", None), "mode", "") == "loading"
             found.append((job, home and seen))
 
+    wish = getattr(host, "wish", None)
+    if wish is not None and wish.running:                       # докачиваем то, что отметили в установщике
+        found.append((Job(("wish", wish.key), "Скачиваю: " + wish.title, "llm", wish.share, "", wish.cancel, lambda: None,
+                          lambda: wish.outcome or "stopped"), False))
+
     torrents = getattr(host, "torrents", None)
     if torrents is not None and getattr(torrents, "alive", False):
         window = getattr(host, "viewers", {}).get("torrent")

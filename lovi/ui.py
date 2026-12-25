@@ -3620,6 +3620,8 @@ class Window(QWidget):
         self.late_done = True
         QTimer.singleShot(0, self.dictate.start)
         QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
+        from .firstwish import Wish
+        self.wish = Wish(self)                   # умные функции, отмеченные в установщике
         from .hotkey import service as hotkey
         QTimer.singleShot(250, lambda: hotkey.wake(self))
         from .widget import desk
@@ -4885,6 +4887,8 @@ class Window(QWidget):
         self.spot.shutdown()
         self.radar.shutdown()
         self.tools.shutdown()
+        if getattr(self, "wish", None):
+            self.wish.shutdown()
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
         if timer._shared:
             timer._shared.shutdown()

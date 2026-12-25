@@ -150,7 +150,8 @@ jobs:
         run: |
           choco upgrade innosetup -y --no-progress
           $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
-          & $iscc.FullName "/DVersion=$env:VERSION" installer/lovi.iss
+          $need = [math]::Ceiling((Get-ChildItem dist/LOVI -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+          & $iscc.FullName "/DVersion=$env:VERSION" "/DNeed=$need" installer/lovi.iss
           if ($LASTEXITCODE) { exit 1 }
           $hash = (Get-FileHash release/LOVI-Setup.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  LOVI-Setup.exe" | Out-File -Encoding ascii release/LOVI-Setup.exe.sha256

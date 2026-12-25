@@ -2,6 +2,10 @@
 #ifndef Version
   #define Version "0.0"
 #endif
+; сколько мегабайт займёт программа: сборка считает по настоящей папке
+#ifndef Need
+  #define Need "1536"
+#endif
 
 [Setup]
 AppId={{7B3E0C52-9A41-4E6F-B0D8-2C5A91F4E7A3}
@@ -44,6 +48,7 @@ Type: filesandordirs; Name: "{app}\ffmpeg"
 Type: filesandordirs; Name: "{app}\llm"
 
 [Files]
+Source: "half\half.dll"; Flags: dontcopy
 Source: "..\dist\LOVI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -920,6 +925,8 @@ Filename: "{app}\LOVI.exe"; Description: "{cm:LaunchProgram,LOVI}"; Flags: nowai
 Filename: "{app}\LOVI.exe"; Flags: nowait; Check: RelaunchWanted
 
 [Code]
+#include "half\code.iss"
+
 function RelaunchWanted: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:NORUN|0}') <> '1');
