@@ -405,7 +405,7 @@ class Desk(QObject):
 
     def __init__(self, host):
         super().__init__(host)
-        self.host, self.state, self.tiles, self.paper = host, shelf.load(), {}, Paper()
+        self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, Paper(), None
         self.pulse = QTimer(self)
         self.pulse.setInterval(BEAT)
         self.pulse.timeout.connect(self.beat)
@@ -418,10 +418,38 @@ class Desk(QObject):
         app.screenAdded.connect(lambda _: QTimer.singleShot(600, self, self.gather))
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.show_all()
+        self.pet_sync()
 
     def system_changed(self, *_):
         if self.state["tone"] == "system":
             self.restyle()
+
+    # --- персонаж ---
+    def pet_sync(self):
+        """Выпустить на стол или убрать."""
+        if self.state["pet"]["on"] and self.pet is None:
+            from ..pet.roam import Roam
+            self.pet = Roam(self)
+            self.pet.show()
+            desktop_level(self.pet)
+        elif self.pet is not None:
+            if self.state["pet"]["on"]:
+                return self.pet.refresh()
+            self.pet.farewell()
+            self.pet = None
+
+    def pet_set(self, **what):
+        self.state["pet"].update(what)
+        shelf.save(self.state)
+        self.pet_sync()
+        self.changed.emit()
+
+    def pet_open(self):
+        self.open_tool()
+        page = self.host.tools.page
+        if page is not None and page.key == "widget":
+            page.tabs.select("pet")
+            page.turn("pet")
 
     # --- экран и сетка ---
     def screen(self, one):
@@ -594,6 +622,10 @@ class Desk(QObject):
         if self.later.isActive():
             shelf.save(self.state)
         self.pulse.stop()
+        if self.pet is not None:
+            self.pet.timer.stop()
+            self.pet.close()
+            self.pet = None
         for tile in self.tiles.values():
             tile.close()
         self.tiles = {}
@@ -608,5 +640,5 @@ def shared(host):
 def wake(host):
     """При запуске программы: поднимаем стол, только если на нём что-то стоит."""
     state = shelf.load()
-    if state["on"] and state["all"]:
+    if state["on"] and state["all"] or state["pet"]["on"]:
         shared(host)

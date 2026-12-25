@@ -186,6 +186,25 @@ class Icons(Segments):
             p.restore()
 
 
+class Marked(Segments):
+    """Переключатель «Стекло», где у каждого слова свой значок. options: (ключ, слово, значок)."""
+
+    def __init__(self, options, current, wide):
+        super().__init__([(key, "     " + word) for key, word, _ in options], current, wide, 38, True)
+        self.marks = [(word, mark) for _, word, mark in options]
+        for item, (word, _) in zip(self.buttons, self.marks):
+            item.setAccessibleName(word)
+
+    def paintEvent(self, event):
+        from .hotkey import art
+        super().paintEvent(event)
+        p = painter(self)
+        for n, (item, (_, mark)) in enumerate(zip(self.buttons, self.marks)):
+            wide = item.fontMetrics().horizontalAdvance(item.text())
+            x = n * self.cell + (self.cell - wide) / 2 - 2
+            art.sign(p, mark, QRectF(x, (self.height() - 16) / 2, 16, 16), T["fg" if n == self.index else "mu"], 2)
+
+
 def capsule(parent, *items):
     """Капсула с кнопками-значками."""
     cap = Pill(parent)

@@ -17,6 +17,7 @@ from ..toolparts import painter
 from ..voiceparts import cool, header, place_header
 from ..widgets import T, animate, reduced_motion
 from . import ask, shelf
+from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
 from .kinds import KINDS, Look
 from .styles import inks
@@ -588,17 +589,17 @@ class WidgetPage(FullPage):
         self.consent.hide()
         self.desk = shared(box.host)
         self.note, self.where = "", "ready"
-        self.tabs = voiceparts.Segments((("ready", "Готовые"), ("own", "Свой")), "ready", 112, 38, True)
+        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 118)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
-        self.looks = voiceparts.Segments(shelf.LOOKS, self.desk.state["look"], 96, 38, True)
+        self.looks = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.LOOKS], self.desk.state["look"], 118)
         self.looks.setParent(self)
         self.looks.changed.connect(self.dress)
-        self.styles = voiceparts.Segments(shelf.STYLES, self.desk.state["style"], 104, 38, True)
+        self.styles = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.STYLES], self.desk.state["style"], 122)
         self.styles.setParent(self)
         self.styles.changed.connect(lambda style: self.dress(None, style))
         self.name_tone()
-        self.shown = Flip("На столе", self.desk.state["on"], self.desk.turn)
+        self.shown = Flip("На столе", self.desk.state["on"], self.flip_all)
         self.shown.setParent(self)
         self.shown.setToolTip("Спрятать все виджеты разом и вернуть как стояли")
         self.back_one = Flat("Вернуть", "undo", slot=self.restore, high=38)
@@ -606,7 +607,7 @@ class WidgetPage(FullPage):
         self.back_one.hide()
         self.gallery = Gallery(self)
         self.area = scroller(self.gallery, self)
-        self.shop = None
+        self.shop = self.room = None
         self.gallery.put.connect(self.put)
         self.gallery.put_mine.connect(self.put_mine)
         self.gallery.forget.connect(self.forget)
@@ -627,6 +628,7 @@ class WidgetPage(FullPage):
         ready = self.where == "ready"
         self.styles.setVisible(ready)
         self.styles.move(SIDE, TOP + 56)
+        self.looks.setVisible(self.where != "pet")
         self.looks.move(w - SIDE - self.looks.width() - (6 if ready else 0), TOP + (56 if ready else 1))
         self.tone.move(w - SIDE - self.tone.width() - 6, TOP + 1)
         self.tone.setVisible(ready)
@@ -635,16 +637,22 @@ class WidgetPage(FullPage):
         self.gallery.setFixedWidth(w - 2 * SIDE - 6)
         self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
         self.back_one.move(w - SIDE - self.back_one.width(), h - 52)
+        if self.room:
+            self.room.setGeometry(SIDE, TOP + 56, w - 2 * SIDE, h - TOP - 56 - 62)
         if self.shop:
             self.shop.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 62)
 
     def paintEvent(self, _):
         p = painter(self)
         header(p, self.title, self.status(), TOP, SIDE, max(120, self.tabs.x() - SIDE - 70))
-        text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать", 12, T["ac"] if self.note else T["mu"], 500,
+        text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
              align=LEFT, elide=True)
 
     def status(self):
+        if self.where == "pet":
+            from ..pet import body, roam
+            kept = self.desk.state["pet"]
+            return f"По столу гуляет {body.HEROES[roam.index(kept['who'])].name}" if kept["on"] else "Персонаж спрятан"
         n = len(self.desk.state["all"])
         return "Поставь первый виджет" if not n else f"На столе: {n}" if self.desk.state["on"] else f"Спрятано: {n}"
 
@@ -657,19 +665,35 @@ class WidgetPage(FullPage):
 
     def sync(self):
         self.shown.blockSignals(True)
-        self.shown.setChecked(self.desk.state["on"])
-        self.shown.t = float(self.desk.state["on"])
+        pet = self.where == "pet"
+        on = self.desk.state["pet"]["on"] if pet else self.desk.state["on"]
+        self.shown.setText("Гуляет" if pet else "На столе")
+        self.shown.setToolTip("Выпустить персонажа на стол или спрятать" if pet else "Спрятать все виджеты разом и вернуть как стояли")
+        self.shown.setChecked(on)
+        self.shown.t = float(on)
+        if self.room:
+            self.room.sync()
         self.shown.blockSignals(False)
-        self.back_one.setVisible(bool(getattr(self.desk, "gone", None)))
+        self.back_one.setVisible(self.where == "ready" and bool(getattr(self.desk, "gone", None)))
         self.gallery.fit()
         self.update()
+
+    def flip_all(self, on):
+        """Тумблер внизу: на вкладке персонажа прячет его, на остальных виджеты."""
+        self.desk.pet_set(on=on) if self.where == "pet" else self.desk.turn(on)
 
     def turn(self, where):
         self.where, self.note = where, ""
         if where == "own" and self.shop is None:
             self.shop = Shop(self)
             self.shop.done.connect(self.keep)
+        if where == "pet" and self.room is None:
+            from ..pet.room import Room
+            self.room = Room(self)
         self.area.setVisible(where == "ready")
+        if self.room:
+            self.room.setVisible(where == "pet")
+        self.sync()
         if self.shop:
             self.shop.setVisible(where == "own")
         self.arrange()
