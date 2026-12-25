@@ -140,8 +140,10 @@ def staves(gray):
         run = max(runs, key=len)
         half = (xs[1] - xs[0]) / 2
         mid = float(np.average(way[run], weights=weight[run]))
-        out.append((mid - 2 * sp, mid + 2 * sp, float(xs[run[0]] - half), float(xs[run[-1]] + half)))
-    return out
+        out.append((mid - 2 * sp, mid + 2 * sp, float(xs[run[0]] - half), float(xs[run[-1]] + half), float(weight.sum())))
+    # ряд высоких нот на добавочных линейках похож на стан, но станы впритык не печатают
+    kept = [a for a in out if not any(b is not a and abs(a[0] - b[0]) < 5.5 * sp and b[4] > a[4] for b in out)]
+    return [one[:4] for one in kept]
 
 
 def straight(image):

@@ -40,6 +40,7 @@ def mend(rd, image=None):
     heights(rd)
     pedals(rd)
     odd_groups(rd)
+    naturals(rd)
     cancelled(rd)
     if image is not None:
         import numpy as np
@@ -246,8 +247,9 @@ def steady(grey, line, sp):
     dark = grey < np.median(grey) - .25 * (np.median(grey) - np.percentile(grey, 1))
     for a, b in ((-.95, -.45), (.45, .95)):
         side = dark[max(0, int(line[2] + a * sp)):max(1, int(line[2] + b * sp)) + 1, x0:x1]
-        if side.any(axis=0).mean() > .35:
-            return False
+        inked = side.any(axis=0)
+        if inked.mean() > .35 and np.count_nonzero(np.diff(inked.astype(np.int8))) > .25 * (x1 - x0) / sp:
+            return False                    # буквы то есть, то нет; сплошная черта рядом (вилка) мешать не должна
     band, best = grey[max(0, y - 3):y + 5, x0:x1].astype(float), 0.0
     for r in range(1, len(band) - 1):
         wave = band[r - 1:r + 2].min(0)
@@ -355,6 +357,30 @@ def cancelled(rd):
                 one = rd.tok.get(b)
                 if one is not None and "key" in one and one["key"]["v"] is not None:
                     held[i] = one["key"]["v"]
+
+
+def naturals(rd):
+    """Бекары при ключе посреди строки сеть читает как те же диезы: «снова четыре диеза». Тот же ключ второй раз
+    подряд не печатают, значит, это отмена. Заодно голова строки: один стан не спорит с остальными."""
+    L, held = rd.layout, {}
+    for sy in L.systems:
+        heads = [rd.tok.get(L.staves[k].bars[0], {}) if L.staves[k].bars else {} for k in sy.staves]
+        keys = [h["key"]["v"] for h in heads if "key" in h]
+        if len(keys) >= 3 and sum(k is None for k in keys) >= len(keys) - 1:
+            for h in heads:
+                if "key" in h and h["key"]["v"] is not None and h["key"].get("p", 1) < .8:
+                    h["key"] = {**h["key"], "v": None}
+        count = max((len(L.staves[k].bars) for k in sy.staves), default=0)
+        for j in range(count):
+            now = [(i, rd.tok.get(L.staves[k].bars[j], {})) for i, k in enumerate(sy.staves) if j < len(L.staves[k].bars)]
+            now = [(i, r) for i, r in now if "key" in r]
+            again = [i for i, r in now if r["key"]["v"] and r["key"]["v"] == held.get(i)]
+            if j and len(again) >= max(1, .6 * len(now)):
+                for i, r in now:
+                    r["key"] = {**r["key"], "v": 0}
+            for i, r in now:
+                if r["key"]["v"] is not None:
+                    held[i] = r["key"]["v"]
 
 
 def change(rd, sy):
