@@ -68,6 +68,20 @@ class SmoothInput(QPlainTextEdit):
             marks.append(mark)
         self.setExtraSelections(marks)
 
+    def mark(self, words):
+        """Понятые слова — цветом программы."""
+        marks = []
+        for said in words:
+            cursor = self.document().find(said)
+            if cursor.isNull():
+                continue
+            one = QTextEdit.ExtraSelection()
+            look = QTextCharFormat()
+            look.setForeground(QColor(T["ac"]))
+            one.format, one.cursor = look, cursor
+            marks.append(one)
+        self.setExtraSelections(marks)
+
     # --- курсор ------------------------------------------------------------------------
     def wake(self):
         self.touched = time.monotonic()

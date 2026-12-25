@@ -159,7 +159,7 @@ class Switcher(QWidget):
                       first.width() + (second.width() - first.width()) * k, first.height())
         if night:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#2D2C2B"))
+            p.setBrush(QColor("#242322"))
             p.drawRoundedRect(pill, 9, 9)
         else:
             thumb(p, pill, 9)
