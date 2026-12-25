@@ -449,7 +449,8 @@ class Card(QFrame):
             self.note = note(under)
             words.addWidget(self.title)
             words.addWidget(self.note)
-            self.note.setVisible(bool(under))
+            if not under:                     # setVisible(True) до вставки в экран открыл бы подпись отдельным окном
+                self.note.hide()
             top.addLayout(words, 1)
             top.setSizeConstraint(QHBoxLayout.SetMinimumSize)
             holder = QWidget()

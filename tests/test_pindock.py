@@ -98,10 +98,47 @@ class Pinned(unittest.TestCase):
             self.box.arrange()
             self.assertEqual(self.box.sight, "inside")
 
+    def test_offer_once_for_life(self):
+        """Второй раз тот же инструмент: предлагаем закрепить. Отказался, и больше никогда, ни для какого."""
+        box, pins = self.box, self.pins
+        def visit(key):
+            box.open(key)
+            self.spin(.1)
+            box.back(False)
+            box.enter("other")
+            self.spin(1.3)
+        visit("timer")
+        self.assertIsNone(pins.offer)
+        visit("hotkey")
+        self.assertIsNone(pins.offer)                                # два разных по разу — ещё не повод
+        visit("timer")
+        self.assertEqual(pins.offer.key, "timer")
+        one = pins.offer
+        self.assertGreaterEqual(one.x(), 0)
+        self.assertFalse(one.geometry().intersects(box.ask.geometry()))
+        self.assertGreaterEqual(one.yes.x(), 56)
+        if os.environ.get("SHOT"):
+            self.window.grab().save(os.environ["SHOT"] + "offer.png")
+        QTest.mouseClick(one.no, Qt.LeftButton)
+        self.spin(.4)
+        for key in ("timer", "hotkey", "hotkey", "qr", "qr"):
+            visit(key)
+            self.assertIsNone(pins.offer, key)
+        self.assertTrue(self.window.settings["pin_told"])
+        self.window.settings.update(pin_told=False, pin_seen={"timer": 1})
+        visit("timer")
+        QTest.mouseClick(pins.offer.yes, Qt.LeftButton)
+        self.spin(.8)
+        self.assertEqual(self.window.settings["pinned"], ["timer"])
+        self.assertIsNone(pins.offer)
+        self.window.settings.update(pin_told=False, pin_seen={"qr": 5})
+        visit("qr")
+        self.assertIsNone(pins.offer)                                # док уже не пуст: человек и так знает
+
     def test_pin_opens_nothing_and_is_remembered(self):
         self.assertFalse(self.dock.isVisible())                      # на главном пустой док не мешает
         self.box.enter("other")
-        self.assertTrue(self.dock.isVisible())                       # а в разделе подсказывает, как закрепить
+        self.assertFalse(self.dock.isVisible())                      # и в разделе тоже: никаких вечных плашек
         self.pin("hotkey")
         self.pin("qr")
         self.assertIsNone(self.box.page)                             # булавка не открывает инструмент

@@ -112,7 +112,7 @@ class Opened:
         if page is None:
             return False
         runner = getattr(page, "runner", None) if key == "clicker" else None
-        return bool(page.work.running or hasattr(page, "viewer") and page.busy() or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
+        return bool(page.work.running or hasattr(page, "viewer") and callable(getattr(page, "busy", None)) and page.busy() or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
 
     def state(self, key):
         host = self.host

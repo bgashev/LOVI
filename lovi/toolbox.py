@@ -2052,7 +2052,8 @@ class NeedNet(QWidget):
         if self.work.running:
             return
         lack = self.missing()
-        self.setVisible(bool(lack))
+        if lack and self.parent() is not None or not lack:      # до вставки в страницу показ открыл бы её отдельным окном
+            self.setVisible(bool(lack))
         size = sum(net[2] for net in lack) / 1e6
         self.text.setText("Нейросеть ещё не скачана")
         self.go.setText(f"Скачать · {size:.0f} МБ")
@@ -4070,6 +4071,7 @@ class Toolbox(QWidget):
         files = [p for p in self.waiting if suits(key, p)]
         self.waiting = []
         self.page = page
+        self.pins.visited(key)
         if self.group and key not in next(c[4] for c in CATEGORIES if c[0] == self.group):
             self.group = None
         self.arrange()
