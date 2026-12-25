@@ -159,6 +159,36 @@ class Desktop(unittest.TestCase):
         d.back()
         self.assertEqual(len(d.tiles), 2)
 
+    def test_grid_shows_where_it_lands(self):
+        from unittest import mock
+        from lovi.widget import field
+        d = self.desk
+        d.add("clock", "S")
+        d.add("note", "M")
+        clock, note = d.tiles.values()
+        self.assertIsNone(d.field)                              # пока ничего не несут, сетки нет вовсе
+        for calm in (False, True):
+            with mock.patch.object(field, "reduced_motion", lambda calm=calm: calm):
+                note.grab_it(QPoint(0, 0))
+                note.move(clock.pos() + QPoint(30, 40))
+                d.carry(note)
+                grid = d.field
+                spin(.5)
+                self.assertTrue(grid.isVisible() and grid.testAttribute(Qt.WA_TranslucentBackground))
+                self.assertTrue(grid.windowFlags() & Qt.WindowTransparentForInput)
+                goal = grid.goal.translated(QPointF(grid.pos())).toRect()
+                self.assertFalse(goal.intersects(clock.geometry()))       # на занятое место не зовёт
+                self.assertEqual(grid.slot, grid.goal)
+                self.assertTrue(3 < len([1 for dot in grid.dots() if dot[4]]) < 60)          # только рядом, не весь стол
+                shot = QImage(grid.size(), QImage.Format_ARGB32_Premultiplied)
+                shot.fill(0)
+                grid.render(shot)
+                d.settle(note)
+                spin(1.0)
+                self.assertEqual(note.geometry(), goal)                   # встал ровно туда, куда показывали
+                self.assertFalse(grid.isVisible() or grid.timer.isActive())
+                self.assertIs(d.field, grid)
+
     def test_full_desk_says_so(self):
         while not (line := self.desk.add("drop", "L")):
             pass

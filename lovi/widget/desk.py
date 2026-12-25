@@ -313,6 +313,7 @@ class Tile(QWidget):
                 self.moved = True
                 self.move(self.held[1] + shift)
                 self.update()
+                self.desk.carry(self)
             return
         hot = self.spot_at(event.position())
         if self.kind and hot != self.kind.hot:
@@ -406,6 +407,7 @@ class Desk(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, Paper(), None
+        self.field = None                  # сетка появляется с первым переносом
         self.pulse = QTimer(self)
         self.pulse.setInterval(BEAT)
         self.pulse.timeout.connect(self.beat)
@@ -594,18 +596,44 @@ class Desk(QObject):
             if self.resize(tile, sizes[(at + n) % len(sizes)]):
                 return
 
-    def settle(self, tile):
-        """Отпустили: виджет доезжает до ближайшей свободной клетки того экрана, над которым его отпустили."""
+    def aim(self, tile):
+        """Куда виджет встанет, если отпустить его сейчас: (экран, клетка или None)."""
         one, centre = tile.one, tile.geometry().center()
         screen = QGuiApplication.screenAt(centre) or self.screen(one)
-        origin, grid = self.origin(screen), self.grid(screen)
+        origin = self.origin(screen)
         near = (tile.x() - origin.x()) / shelf.CELL, (tile.y() - origin.y()) / shelf.CELL
-        was, one["screen"] = one["screen"], screen.name()
-        place = shelf.spot(self.state["all"], one, one["s"], grid, near)
+        rest = [o for o in self.state["all"] if o is not one]
+        return screen, shelf.spot(rest, dict(one, screen=screen.name()), one["s"], self.grid(screen), near)
+
+    def carry(self, tile):
+        """Виджет несут: рядом с ним проступает сетка и видно, куда он встанет."""
+        screen, place = self.aim(tile)
+        if self.field is None:
+            from .field import Field
+            self.field = Field()
+        origin = self.origin(screen)
+        goal = QRect(origin + QPoint(place[0], place[1]) * shelf.CELL, tile.size()) if place else None
+        if self.field.follow(screen.availableGeometry(), origin, self.grid(screen), tile.geometry(), goal, ROUND, self.ink(screen, tile.geometry())):
+            desktop_level(self.field)              # сетка под всеми виджетами, даже под тем, что несут
+            if not WINDOWS:
+                tile.raise_()
+
+    def ink(self, screen, box):
+        """Краска сетки: тёмная, если обои под виджетом светлые."""
+        paper = self.paper.under(screen)
+        if paper is None:
+            return "#ffffff"
+        k, at = paper.width() / max(1, screen.geometry().width()), box.center() - screen.geometry().topLeft()
+        spot = QPoint(max(0, min(paper.width() - 1, int(at.x() * k))), max(0, min(paper.height() - 1, int(at.y() * k))))
+        return "#1d1b18" if QColor(paper.pixel(spot)).lightness() > 158 else "#ffffff"
+
+    def settle(self, tile):
+        """Отпустили: виджет доезжает до ближайшей свободной клетки того экрана, над которым его отпустили."""
+        one, (screen, place) = tile.one, self.aim(tile)
         if place:
-            one["x"], one["y"] = place
-        else:
-            one["screen"] = was
+            one.update(screen=screen.name(), x=place[0], y=place[1])
+        if self.field is not None:
+            self.field.land()
         tile.glide(self.corner(one))
         shelf.save(self.state)
 
@@ -626,6 +654,10 @@ class Desk(QObject):
             self.pet.timer.stop()
             self.pet.close()
             self.pet = None
+        if self.field is not None:
+            self.field.leave()
+            self.field.close()
+            self.field = None
         for tile in self.tiles.values():
             tile.close()
         self.tiles = {}
