@@ -1,4 +1,4 @@
-"""LOVI HotKey: большое окно инструмента. Полотно «Нити», рядом раздел «Клавиатура», внизу строка «опиши словами»."""
+"""HotKey: большое окно инструмента. Полотно «Нити», рядом раздел «Клавиатура», внизу строка «опиши словами»."""
 import threading
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
@@ -20,7 +20,7 @@ SIDE, LIST, INFO = 22, 262, 276
 
 
 class HotKeyPage(FullPage):
-    key, title, empty = "hotkey", "LOVI HotKey", ""
+    key, title, empty = "hotkey", "HotKey", ""
     want, least = (1240, 780), (1020, 660)
     thought = Signal(object, str)
 

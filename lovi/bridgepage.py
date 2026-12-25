@@ -66,7 +66,7 @@ EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".a
        "video": (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"),
        "audio": (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"),
        "pdf": (".pdf",)}
-ACTIONS = (("photo", "LOVI Photo"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
+ACTIONS = (("photo", "Photo"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
            ("audio", "Обрезать звук"), ("voice", "Удалить голос"),
            ("convert", "Конвертер"),
            ("compress", "Сжать"))

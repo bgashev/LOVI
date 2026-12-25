@@ -120,7 +120,6 @@ RULES = (
     (r"(минус(овк\w*)?\b|убер\w* голос|удал\w* голос|без голоса|караоке)", lambda m, t: s("minus", keep="minus")), (r"(только голос|остав\w* голос|акапел)\w*", lambda m, t: s("minus", keep="voice")),
     (r"(сожми|сжать|сожм|сжима|уменьш\w* вес)\w*", lambda m, t: s("press")), (r"(убер\w*|удал\w*|выреж\w*) фон", lambda m, t: s("bg")), (r"(увелич\w*) (фото|картинк|изображ)\w*", lambda m, t: s("up")),
     (r"(в|формат\w*) (jpg|png|webp|mp3|wav|mp4|gif)\b", lambda m, t: s("convert", format=m[2].upper())),
-    (r"(текст с экрана|прочита\w* (с )?экран|считай с экрана)", lambda m, t: s("screen")),
     (r"(отправ|скин|перекин|пошл)\w*[^,.]{0,20}(телефон|айфон)\w*|на телефон", lambda m, t: s("phone")),
     (r"(спря(ч|т)|скр(ой|ы)|сверн)\w*[^,.]{0,16}(вс[её]|окн|стол)\w*", lambda m, t: s("hide")), (r"(верн\w*|вторым нажатием)[^,.]{0,20}(окн|обратно|вс[её]|назад)\w*", lambda m, t: [s("second"), s("show")]),
     (r"(выключ\w*|отключ\w*|вырубь?|заглуш\w*)( весь| мой)? (звук|музык)\w*|тишин[ау]", lambda m, t: s("mute", what="sound", mode="on")), (r"(микрофон)\w*", lambda m, t: s("mute", what="mic", mode="switch")),
@@ -201,8 +200,6 @@ def shaped(steps, when):
         steps = [s("picked"), *steps]
     if steps and steps[-1]["do"] in ("press", "convert", "bg", "up", "minus", "glue", "pack", "download"):
         steps = [*steps, s("reveal", folder="")]
-    if "screen" in names and names[-1] == "screen":
-        steps = [*steps, s("copy", text="{текст}")]
     return steps
 
 

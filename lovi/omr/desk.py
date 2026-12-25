@@ -89,7 +89,7 @@ class Desk(QWidget):
         self.slow = QTimer(self)
         self.slow.setInterval(400)
         self.slow.timeout.connect(self.tick)
-        self.guide = guide.Guide(self, lambda: None, "LOVI " + self.NAME)
+        self.guide = guide.Guide(self, lambda: None, self.NAME)
 
     # --- жизнь ------------------------------------------------------------------------
     def start(self):

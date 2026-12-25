@@ -1,4 +1,4 @@
-"""Одна рамка на все режимы «LOVI Photo»: снимок слева, справа колонка складок, снизу главная кнопка."""
+"""Одна рамка на все режимы «Photo»: снимок слева, справа колонка складок, снизу главная кнопка."""
 from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainterPath, QRegion
 from PySide6.QtWidgets import QAbstractButton, QScrollArea, QFrame, QVBoxLayout, QWidget

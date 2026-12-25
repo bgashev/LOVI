@@ -1,4 +1,4 @@
-"""«LOVI Память» в плашке результата, по эталону «Линза», вариант «Кольцо»: кольцо видов файлов
+"""«Память» в плашке результата, по эталону «Линза», вариант «Кольцо»: кольцо видов файлов
 с итогом в середине, легенда со значками, сколько свободно на диске, тяжёлые папки и файлы
 с мини-полосками и поиск одинаковых файлов. Действия лежат на одной капсуле."""
 import math
@@ -237,7 +237,7 @@ def disk_card(data, open_tool=None):
         group.add(resultparts.FindDupes(data["path"], lambda g: data.__setitem__("dupes", g),
                                         slot.addWidget))
     if open_tool:
-        group.add(lens.Capsule("Открыть LOVI Память", lambda *_: open_tool(data["path"]), "ink", "open"))
+        group.add(lens.Capsule("Открыть Память", lambda *_: open_tool(data["path"]), "ink", "open"))
     if group.layout().count():
         lay.addWidget(group, 0, Qt.AlignLeft)
     return box

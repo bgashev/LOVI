@@ -193,7 +193,7 @@ class Context:
     def folder(self):
         host = self.service.host
         base = host.settings.get("folder") or QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
-        path = os.path.join(base, "LOVI HotKey")
+        path = os.path.join(base, "HotKey")
         os.makedirs(path, exist_ok=True)
         return path
 
@@ -237,22 +237,6 @@ class Context:
             raise Trouble("LOVI AI ответила не тем, текст не тронут") from None
         except engine.Cancelled:
             raise Stopped from None
-
-    def read_screen(self):
-        from ..screentext import service as reader
-        box, ready_ = {}, threading.Event()
-
-        def then(text, codes, _image, error=None):
-            box.update(text=text or "\n".join(str(c) for c in codes or ()), error=error)
-            ready_.set()
-        self.gui(lambda: reader.shared(self.service.host).capture(then=then))
-        while not ready_.wait(.2):
-            if self.stop.is_set():
-                raise Stopped
-        if box.get("error") or not box["text"]:
-            raise Trouble(box.get("error") or "на этом куске нет текста")
-        self.back()
-        return box["text"]
 
     def wait_lovi(self):
         host = self.service.host

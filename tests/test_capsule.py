@@ -103,7 +103,7 @@ class PhotoTest(unittest.TestCase):
     def test_menu_has_lovi_tools(self):
         names = [entry[0] for entry in self.view.lovi_entries() if entry]
         self.assertIn("Удалить фон", names)
-        self.assertIn("Править в LOVI Photo", names)
+        self.assertIn("Править в Photo", names)
 
 
 class PlayerTest(unittest.TestCase):

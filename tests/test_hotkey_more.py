@@ -1,4 +1,4 @@
-"""LOVI HotKey: откат, сокращения и один набор сценариев на компьютерах с Windows и Mac."""
+"""HotKey: откат, сокращения и один набор сценариев на компьютерах с Windows и Mac."""
 import os
 import tempfile
 import time

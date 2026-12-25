@@ -1,4 +1,4 @@
-"""LOVI Timer: большое окно инструмента."""
+"""Timer: большое окно инструмента."""
 from PySide6.QtCore import QRect, Qt
 
 from ..studio import TOP, FullPage
@@ -11,7 +11,7 @@ SIDE = 22
 
 
 class TimerPage(FullPage):
-    key, title, empty = "timer", "LOVI Timer", ""
+    key, title, empty = "timer", "Timer", ""
     want, least = (1040, 620), (900, 560)
 
     def __init__(self, box):

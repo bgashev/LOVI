@@ -1,4 +1,4 @@
-"""LOVI CDR: чёткий вид через CorelDRAW (сам CorelDRAW подменён)."""
+"""CDR: чёткий вид через CorelDRAW (сам CorelDRAW подменён)."""
 import os
 import subprocess
 import sys

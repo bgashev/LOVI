@@ -13,11 +13,11 @@ from .widgets import T, animate, thumb
 
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "qr")),
-    ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner", "screentext")),
+    ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "metro", "tuner", "notes")),
-    ("Документы", ("viewpdf", "viewcdr", "dictate")),
-    ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
+    ("Документы", ("llm", "viewpdf", "viewcdr", "dictate")),
+    ("Прочее", ("touchpad", "webcam", "disk", "timer", "hotkey", "viewarchive", "viewtorrent")),
 )
 WIDE, HIGH = 660, 336
 GAP = 88          # от низа окна: капсула и воздух над ней

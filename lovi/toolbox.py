@@ -39,14 +39,14 @@ from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Laye
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
-SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «LOVI Photo»: ширина ячейки и число режимов
+SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «Photo»: ширина ячейки и число режимов
 
 
-ORIGIN = {}   # временная копия, перенесённая между режимами «LOVI Photo» → исходное фото: «рядом» значит рядом с ним
+ORIGIN = {}   # временная копия, перенесённая между режимами «Photo» → исходное фото: «рядом» значит рядом с ним
 
 
 def hub_room(page):
-    """Сколько места у подсказки шапки слева от переключателя режимов «LOVI Photo»; вне него ограничения нет."""
+    """Сколько места у подсказки шапки слева от переключателя режимов «Photo»; вне него ограничения нет."""
     if not getattr(page, "in_hub", False):
         return None
     return max(120, (page.width() - SWITCH_CELL * SWITCH_COUNT) // 2 - (SIDE + 52) - 16)
@@ -55,7 +55,7 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Редактор фото", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "LOVI Cut", "В разработке", "tool.editor"),
+         ("editor", "Cut", "В разработке", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
          ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
@@ -68,20 +68,19 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI AI", "Свой чат", "tool.llm"),
-         ("touchpad", "LOVI TouchPad", "Мышь в телефоне", "tool.touchpad"),
-         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
-         ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
-         ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
-         ("hotkey", "LOVI HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
+         ("touchpad", "TouchPad", "Мышь в телефоне", "tool.touchpad"),
+         ("webcam", "Камера", "Телефон: вебка и микрофон", "tool.webcam"),
+         ("disk", "Память", "Что занимает диск", "tool.disk"),
+         ("timer", "Timer", "Выключить, сон, не спать", "tool.timer"),
+         ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
-         ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
-         ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
-         ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Листы, подпись, пометки", "tool.view_pdf"),
-         ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
-         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
-         ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
-INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
+         ("viewphoto", "Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
+         ("viewplayer", "Плеер", "Видео и звук", "tool.view_player"),
+         ("viewpdf", "PDF", "Листы, подпись, пометки", "tool.view_pdf"),
+         ("viewcdr", "CDR", "Макеты", "tool.view_cdr"),
+         ("viewarchive", "Архив", "ZIP, 7z, RAR", "tool.view_archive"),
+         ("viewtorrent", "Торрент", "Загрузки", "tool.view_torrent"))
+INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «Photo», отдельных карточек нет
 SOON = ("editor",)  # капсула «В разработке»
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
@@ -92,14 +91,13 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
-         "screentext": "текст с экрана распознать ocr считать скопировать скриншот qr кьюар что зашито казахский",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
          "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
-         "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
+         "qr": "считать прочитать с экрана что зашито кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
          "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut",
          "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
          "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
@@ -124,16 +122,16 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
-    ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "screentext", "viewcdr", "convert", "compress")),
+    ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
     ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey")))
 # не инструменты, но лежат рядом с ними
-EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
+EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "screentext"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -1179,8 +1177,8 @@ class Cutout(Studio):
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
     WIDE = photoframe.WIDE        # колонка «Слои»: та же, что у остальных режимов
-    ONWARD = (("photo", "photo", "Редактор · LOVI Photo"), ("convert", "conv", "Конвертер"),
-              ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · LOVI Drop"))
+    ONWARD = (("photo", "photo", "Редактор · Photo"), ("convert", "conv", "Конвертер"),
+              ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · Drop"))
     PLACES = (("near", "image", "Рядом с фото"), ("lovi", "folder", "В папку LOVI"),
               ("pick", "plus", "Выбрать папку…"))
 
@@ -1559,7 +1557,7 @@ class Cutout(Studio):
     def photo_area(self):
         return photoframe.stage(self, TOP, SIDE, len(self.paths) > 1)
 
-    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Photo»
+    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «Photo»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
 
     def arrange(self):
@@ -2106,7 +2104,7 @@ def fill_icon(closing, colour="#ffffff"):
 class PhotoEdit(Studio):
     key, title, empty = "photo", "Фоторедактор", "Брось сюда фото"
     SIDE_VIEW = 900  # до какого размера уменьшать для показа
-    new_head = True  # шапка как у остальных режимов «LOVI Photo»: одно место названия и подсказки
+    new_head = True  # шапка как у остальных режимов «Photo»: одно место названия и подсказки
 
     def __init__(self, box):
         super().__init__(box)
@@ -3674,7 +3672,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "scanner": ("scan.page", "ScanPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
@@ -3981,17 +3979,17 @@ class Toolbox(QWidget):
 
     def open(self, key, start=False):
         mode = None
-        if key == "viewphoto":  # «LOVI Photo» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
+        if key == "viewphoto":  # «Photo» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
             key = "lphoto"
         elif key in INSIDE_PHOTO:  # правки, увеличение и фон — режимы одного инструмента
             key, mode = "lphoto", key
         self.pin_mode(False)
         self.search.clear()
-        if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
+        if key in PDF_OLD:   # бывшие PDF-инструменты ведут в PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in SOON:   # LOVI Cut в разработке: ничего не открываем
+        if key in SOON:   # Cut в разработке: ничего не открываем
             return
-        if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; LOVI PDF живёт внутри
+        if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; PDF живёт внутри
             files = [p for p in self.waiting if suits(key, p)]
             if self.waiting:
                 self.back(False)

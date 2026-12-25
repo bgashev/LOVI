@@ -1,4 +1,4 @@
-"""LOVI PDF: читать, править листы, пометки, подпись и защита — внутри программы, в стиле LOVI.
+"""PDF: читать, править листы, пометки, подпись и защита — внутри программы, в стиле LOVI.
 
 Режимы сверху (как в макете «A · Режимы»): Читать · Листы · Пометки · Подпись · Защита · LOVI AI.
 Правки копит pikepdf во временных копиях (viewers.pdf.Edits): отмена бесплатная, исходник меняется
@@ -445,7 +445,7 @@ class SignPad(QDialog):
 
 # --- страница -------------------------------------------------------------------------------------
 class PdfPage(FullPage):
-    key, title = "viewpdf", "LOVI PDF"
+    key, title = "viewpdf", "PDF"
     empty = "Открыть PDF"
     masks = "PDF (*.pdf)"
     want, least = (1200, 800), (1100, 680)
@@ -466,7 +466,7 @@ class PdfPage(FullPage):
         self.modes.changed.connect(self.open_mode)
         self.ribbon = Ribbon(self.act, self.pick, self)
         self.cap = Capsule((("undo", "Отменить", "Ctrl+Z", self.undo), ("open", "Открыть PDF", "Ctrl+O", self.browse),
-                            ("share", "Отправить · LOVI Drop", "", self.to_drop)), self)
+                            ("share", "Отправить · Drop", "", self.to_drop)), self)
         self.save_btn = button("Сохранить", "acc", self.save)
         self.save_btn.setParent(self)
         self.canvas = Canvas(self)
@@ -1125,7 +1125,7 @@ class PdfPage(FullPage):
         self.box.say("Готово: PDF под паролем")
 
     def unlock(self):
-        self.box.say("Пароль снят: LOVI PDF открыл файл и при сохранении запишет его без пароля") \
+        self.box.say("Пароль снят: PDF открыл файл и при сохранении запишет его без пароля") \
             if self.edits else None
         if self.edits:
             self.edits.apply(lambda d: None)

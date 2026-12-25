@@ -513,10 +513,6 @@ def download(ctx, args):
     ctx.files = ctx.skill("download", {"url": link[0], "what": args.get("what", "video")})
 
 
-def screen_text(ctx, args):
-    ctx.text = ctx.read_screen()
-
-
 APP, SPOT = ("app", "Программа", "app", ""), ("spot", "Куда", "choice", "left", SPOTS)
 ONOFF = (("switch", "Переключить"), ("on", "Включить"), ("off", "Выключить"))
 STEPS = {s.key: s for s in (
@@ -607,8 +603,7 @@ STEPS = {s.key: s for s in (
     Step("glue", "lovi", "file", "Склеить PDF", "в один файл", lovi("pdf_join")),
     Step("pack", "lovi", "dir", "Упаковать в архив", "ZIP", lovi("pack")),
     Step("transcribe", "lovi", "text", "Расшифровать речь", "в документ", lovi("transcribe")),
-    Step("phone", "lovi", "phone", "На телефон", "LOVI Drop", lovi("to_phone")),
-    Step("screen", "lovi", "crop", "Прочитать с экрана", "обведи мышкой", screen_text))}
+    Step("phone", "lovi", "phone", "На телефон", "Drop", lovi("to_phone")))}
 
 
 def check(steps):

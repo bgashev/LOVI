@@ -87,7 +87,7 @@ TUNE = """
 собери в один пдф | pp | convert/pdf_join
 сравни их | pp | photo_show
 покажи слайдшоу | pp | photo_show
-что здесь написано | p | screen_text/pdf_ocr/transcribe
+что здесь написано | p | pdf_ocr/transcribe
 нужен jpg | p | convert
 сделай эскиз в вебп | p | convert
 соедини их вместе | dd | pdf_join
@@ -123,7 +123,6 @@ TUNE = """
 найди одинаковые файлы | - | disk_usage
 сделай qr на сайт lovi.voob.kz | - | make_qr
 запиши экран | - | record_screen
-прочитай текст с экрана | - | screen_text
 включи тёмную тему | - | app_settings
 как сделать минусовку? | - | нет
 чем отличается mp3 от wav | - | нет
@@ -203,7 +202,6 @@ CONTROL = """
 куда делось место на диске | - | disk_usage
 кьюар на инстаграм instagram.com/voob | - | make_qr
 сделай запись экрана со звуком | - | record_screen
-считай надпись с экрана | - | screen_text
 поставь светлую тему | - | app_settings
 включи диктовку | - | dictation
 перекинь с телефона файлы | - | to_phone

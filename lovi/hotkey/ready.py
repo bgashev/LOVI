@@ -47,8 +47,8 @@ READY = (
     ("file", "deliver", "Сдать макет", "Свежий PDF лёгким и с датой", "press", "ctrl+alt+P", [s("newest", folder="~/Downloads", mask="*.pdf", count=1), s("press"), s("rename", name="{имя} {дата-файл}"), s("phone")]),
     ("file", "names", "Имена по порядку", "Выделенные файлы: 01, 02, 03", "save", "ctrl+alt+R", [s("picked"), s("ask", question="Общее имя?"), s("rename", name="{ответ} {номер}")]),
     ("lovi", "minus", "Ссылка в минус", "Из буфера сразу в минусовку", "mic", "ctrl+alt+M", [s("download", what="audio"), s("minus", keep="minus"), s("reveal", folder="")]),
-    ("lovi", "read", "Прочитай экран", "Обвёл, перевёл, скопировал", "crop", "ctrl+alt+T", [s("screen"), s("ai", how="to:ru", back=False), s("copy", text="{текст}"), s("say", text="Перевод в буфере")]),
-    ("lovi", "send", "На телефон", "Выделенные файлы в LOVI Drop", "phone", "ctrl+alt+V", [s("picked"), s("phone")]),
+    ("text", "translate", "Переведи", "Выделенное на русский, в буфер", "globe", "ctrl+alt+T", [s("take"), s("ai", how="to:ru", back=False), s("copy", text="{текст}"), s("say", text="Перевод в буфере")]),
+    ("lovi", "send", "На телефон", "Выделенные файлы в Drop", "phone", "ctrl+alt+V", [s("picked"), s("phone")]),
 )
 SHELVES = (("text", "Текст"), ("system", "Компьютер"), ("file", "Файлы"), ("lovi", "С LOVI"))
 

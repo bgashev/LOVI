@@ -122,7 +122,7 @@ class MiniPlayer(QWidget):
         self.time.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row.addWidget(self.time)
         if in_player:
-            row.addWidget(lens.Round("open", "Открыть в LOVI Плеер", self.hand_over, 30, "glass"))
+            row.addWidget(lens.Round("open", "Открыть в Плеер", self.hand_over, 30, "glass"))
         column.addLayout(row)
         self.player.positionChanged.connect(self.moved)
         self.player.durationChanged.connect(lambda _: self.moved(self.player.position()))

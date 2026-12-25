@@ -13,7 +13,7 @@ from .. import convert, pdfmaker, shadow, stats
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
 from ..playlist import clock
 from ..store import data_dir
-from ..typeface import DISPLAY, LOGO
+from ..typeface import DISPLAY
 from ..widgets import T, Segmented, button, label, round_menu
 from . import export, inspector, media, titles
 from .controls import IconButton
@@ -165,7 +165,7 @@ class EditorWindow(QWidget):
         head.setSpacing(6)
         title = label("")
         title.setTextFormat(Qt.RichText)  # «LOVI» — фирменным шрифтом
-        title.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> · Видеоредактор")
+        title.setText("Видеоредактор")
         title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 14px; font-weight: 800;")
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
         head.addWidget(title)

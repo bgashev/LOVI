@@ -66,7 +66,6 @@ from .intro import Intro
 from .orbit import Orbit
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
-from .screentext import service as screentext
 from . import taskdock
 from .taskdock import TaskDock
 from . import switcher
@@ -936,7 +935,7 @@ class Window(QWidget):
     # --- нижняя капсула: три своих пункта и «Инструменты» -----------------
     def pins(self):
         saved = self.settings.get("pins")
-        if isinstance(saved, list):  # три PDF-инструмента переехали в LOVI PDF
+        if isinstance(saved, list):  # три PDF-инструмента переехали в PDF
             saved = ["viewpdf" if key in ("split", "join", "order") else key for key in saved]
         known = [key for key in saved if key in SHORT] if isinstance(saved, list) else []
         known = list(dict.fromkeys(known))
@@ -959,7 +958,7 @@ class Window(QWidget):
 
     def open_target(self, key):
         """Раздел или инструмент по ключу."""
-        if key in SOON:   # LOVI Cut в разработке: никуда не переходим
+        if key in SOON:   # Cut в разработке: никуда не переходим
             return
         if key in KEYS:
             self.set_section(KEYS.index(key))
@@ -2898,6 +2897,14 @@ class Window(QWidget):
             return
         self.set_option("autostart", on)
 
+    def screen_qr(self):
+        """Из трея: обвести QR-код на экране."""
+        self.wake()
+        self.tools.open("qr")
+        page = self.tools.pages.get("qr")
+        if page is not None:
+            page.capture()
+
     def catch_links(self, on):
         """Трей, слежение за буфером и режим «крестик прячет окно»."""
         app = QApplication.instance()
@@ -2909,7 +2916,7 @@ class Window(QWidget):
                 self.tray.shots.connect(self.set_shots)
                 self.tray.recording = self.recording
                 self.tray.record.connect(self.tray_record)
-                self.tray.screen_text.connect(lambda: screentext.shared(self).capture())
+                self.tray.screen_qr.connect(self.screen_qr)
                 self.tray.update.connect(self.tray_update)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.tray.links.connect(self.set_links)
@@ -3098,7 +3105,7 @@ class Window(QWidget):
 
     def torrent_ready(self, name):
         if self.tray:
-            self.tray.icon.showMessage("LOVI Торрент", f"Скачано: {name}")
+            self.tray.icon.showMessage("Торрент", f"Скачано: {name}")
 
     def resume_torrents(self):
         """С прошлого раза остались загрузки — продолжаем сами."""
@@ -3161,7 +3168,7 @@ class Window(QWidget):
                 self.go_home()
             order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
             self.take_files(section, list(order.values()))
-        if phone:  # «LOVI Drop» из меню: радар поверх всего
+        if phone:  # «Drop» из меню: радар поверх всего
             self.open_radar(sorted(dict.fromkeys(phone), key=natural), errand=True,
                             hide_after=tucked and not batches and bool(self.tray))
 
@@ -3462,7 +3469,7 @@ class Window(QWidget):
         if not os.path.isfile(path):
             return self.notice("Файл перемещён или удалён")
         kind = viewers.kind_of(path)
-        if kind and kind != "pdf":   # LOVI PDF пока в разработке
+        if kind and kind != "pdf":   # PDF пока в разработке
             return viewers.open_viewer(self, kind, path)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
             self.reveal_path(Path(path))
@@ -3498,7 +3505,7 @@ class Window(QWidget):
 
     # --- мост с телефоном -------------------------------------------------
     def open_radar(self, paths=(), errand=False, hide_after=False):
-        """LOVI Drop: соседние компьютеры и вход для телефона."""
+        """Drop: соседние компьютеры и вход для телефона."""
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
@@ -3524,7 +3531,7 @@ class Window(QWidget):
         self.setFocus()
 
     def phone_arrived(self, name):
-        text = f"Прилетел файл по LOVI Drop: {name}"
+        text = f"Прилетел файл по Drop: {name}"
         if self.tray and (not self.isVisible() or self.gate):
             self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
         else:
@@ -3578,8 +3585,6 @@ class Window(QWidget):
             return
         self.late_done = True
         QTimer.singleShot(0, self.dictate.start)
-        if self.settings.get("screentext_key", "off") != "off":
-            QTimer.singleShot(100, lambda: screentext.shared(self).apply_hotkey())
         from .hotkey import service as hotkey
         QTimer.singleShot(250, lambda: hotkey.wake(self))
         if self.settings.get("nearby_always", True):
@@ -3899,7 +3904,7 @@ class Window(QWidget):
             self.toggle_max()
 
     def build_drop_settings(self, page):
-        """Точка LOVI Drop поверх системы: где она и чем вызывается."""
+        """Точка Drop поверх системы: где она и чем вызывается."""
         able = dropspot.supported()
         tone = prefs.kit.TONES["drop"]
         where = prefs.Card("dot", "Где ждать файлы", "Нажми на точку на экране", tone)
@@ -4026,7 +4031,7 @@ class Window(QWidget):
         card.add(prefs.Row("disk", "Свободно на диске", None, self.disk_label, top=False))
         page.addWidget(card)
 
-        self.build_drop_settings(sheet.add_page("LOVI Drop"))
+        self.build_drop_settings(sheet.add_page("Drop"))
 
         page = sheet.add_page("Трей")
         tone = prefs.kit.TONES["tray"]

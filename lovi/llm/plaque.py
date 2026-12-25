@@ -30,7 +30,7 @@ DONE = {
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
-    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл LOVI Photo", "disk_usage": "Диск разобран",
+    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл Photo", "disk_usage": "Диск разобран",
 }
 
 
@@ -68,7 +68,7 @@ class Files:
 
     def files_setup(self, box, compare=None, listen=None, disk_open=None, in_player=None):
         self.disk_open = disk_open
-        self.in_player = in_player   # открыть файл в окне «LOVI Плеер»: in_player(путь, мс)
+        self.in_player = in_player   # открыть файл в окне «Плеер»: in_player(путь, мс)
         self.players = {}
         self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)

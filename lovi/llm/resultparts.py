@@ -177,7 +177,7 @@ class Dupes(QWidget):
                 rows.addLayout(row)
             box.addWidget(group)
         if len(groups) > MOST_SHOWN:
-            box.addWidget(kit.Elide(f"Ещё групп: {len(groups) - MOST_SHOWN}. Все — в LOVI Память",
+            box.addWidget(kit.Elide(f"Ещё групп: {len(groups) - MOST_SHOWN}. Все — в Память",
                                     11, muted=True))
         foot = QHBoxLayout()
         foot.setSpacing(10)

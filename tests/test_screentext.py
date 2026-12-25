@@ -4,15 +4,16 @@ from lovi.llm import skills
 from lovi.screentext import engine
 
 
-class Phrases(unittest.TestCase):
-    def test_capture_is_asked(self):
-        for text in ("/текст", "текст", "считай текст с экрана", "Прочитай, что на экране", "скопируй это с экрана",
-                     "распознай текст с экрана.", "текст с экрана"):
-            self.assertEqual(skills.understand(text, []), [("screen_text", {})], text)
-
-    def test_other_talk_is_left_alone(self):
-        for text in ("как скопировать текст с экрана?", "запиши экран", "сократи текст", "напиши текст про экран"):
-            self.assertNotIn(("screen_text", {}), skills.understand(text, []), text)
+class Gone(unittest.TestCase):
+    def test_tool_is_removed(self):
+        """Инструмента «Текст с экрана» больше нет ни на витрине, ни в чате, ни в сценариях."""
+        from lovi import toolbox
+        from lovi.hotkey import ready, steps as nodes
+        self.assertNotIn("screentext", [t[0] for t in toolbox.TOOLS])
+        self.assertNotIn("screen_text", skills.SKILLS)
+        self.assertNotIn("screen", nodes.STEPS)
+        self.assertFalse([1 for r in ready.READY for st in r[6] if st["do"] not in nodes.STEPS])
+        self.assertNotIn(("screen_text", {}), skills.understand("считай текст с экрана", []))
 
 
 class Inside(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""«LOVI Память»: что занимает место на диске. Карта, список, крупные файлы, виды, дубликаты."""
+"""«Память»: что занимает место на диске. Карта, список, крупные файлы, виды, дубликаты."""
 import csv
 import os
 import subprocess
@@ -65,7 +65,7 @@ class ShareBar(QStyledItemDelegate):
 
 
 class DiskPage(FullPage):
-    key, title, empty = "disk", "LOVI Память", "Папка"
+    key, title, empty = "disk", "Память", "Папка"
     want, least = (1140, 780), (940, 660)
 
     def __init__(self, box):
@@ -665,7 +665,7 @@ QHeaderView {{ background: transparent; }}
         self.trash(nodes)
 
     def confirm(self, text):
-        return sheet.confirm(self.window(), "LOVI Память", text, "Убрать", safe=True)
+        return sheet.confirm(self.window(), "Память", text, "Убрать", safe=True)
 
     def trash(self, nodes):
         if self.work.running:

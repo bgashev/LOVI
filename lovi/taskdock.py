@@ -368,7 +368,7 @@ class TaskDock(QWidget):
         return head if head is not None and self.button in head.slots else None
 
     def settle_button(self, head, want):
-        """Показать или убрать капсулу. На другое место (в строку LOVI Drop) не прыгает: тает там и
+        """Показать или убрать капсулу. На другое место (в строку Drop) не прыгает: тает там и
         проступает тут. Возвращает, должна ли она сейчас быть видна."""
         slot, radar = head.slots[self.button], getattr(self.host, "radar", None)
         spot = None

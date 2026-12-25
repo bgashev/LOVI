@@ -135,7 +135,7 @@ class PlayerCard(kit.Card):
         self.player.setAudioOutput(self.output)
         self.output.setVolume(.7)
         self.list_key = kit.Glyph("list", "Очередь", self.toggle_list)
-        self.actions(self.list_key, kit.Glyph("open", "Открыть в LOVI Плеер", self.hand_over))
+        self.actions(self.list_key, kit.Glyph("open", "Открыть в Плеер", self.hand_over))
 
         self.disc, self.wave = Disc(), Wave()
         self.now, self.long = kit.Elide("0:00", 11, muted=True), kit.Elide("", 11, muted=True)

@@ -11,7 +11,7 @@ from . import photo, store, toolwork
 
 FILE = "drafts.json"
 TTL = 7 * 24 * 3600
-NAMES = {"photo": "LOVI Photo", "audio": "Обрезать звук", "video": "Быстрая обрезка",
+NAMES = {"photo": "Photo", "audio": "Обрезать звук", "video": "Быстрая обрезка",
          "vector": "Растр в вектор"}
 CLEAN = "clean"   # файл открыт, но беречь нечего: сохранён или ничего не меняли
 

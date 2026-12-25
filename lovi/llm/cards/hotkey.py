@@ -1,4 +1,4 @@
-"""Карточка LOVI HotKey в разговоре: собранный сценарий ниткой узлов. Включается только кнопкой человека."""
+"""Карточка HotKey в разговоре: собранный сценарий ниткой узлов. Включается только кнопкой человека."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -45,7 +45,7 @@ class Thread(QWidget):
 class HotKeyCard(kit.Card):
     def __init__(self, made, page, fresh):
         one = ready.tidy(made["one"]) if made.get("one") else None
-        super().__init__("auto", one["name"] if one else "LOVI HotKey", "Готов, осталось включить" if one else "Продумываю сценарий")
+        super().__init__("auto", one["name"] if one else "HotKey", "Готов, осталось включить" if one else "Продумываю сценарий")
         self.made, self.page, self.thread = made, page, None
         self.service = service.shared(page.box.host)
         self.on = lens.Capsule("Включить", self.take, "ink", "check", 34)

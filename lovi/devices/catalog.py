@@ -126,7 +126,7 @@ def magnet(path):
     if params.ti is None:
         raise Wrong("это не торрент-файл")
     if params.ti.priv():
-        raise Wrong("Закрытый трекер: по magnet такая раздача не скачается. Передай сам файл через LOVI Drop")
+        raise Wrong("Закрытый трекер: по magnet такая раздача не скачается. Передай сам файл через Drop")
     params.name = params.ti.name()
     line = engine.lt.make_magnet_uri(params)
     if len(line) > LIMIT:            # десятки трекеров: хватит первых

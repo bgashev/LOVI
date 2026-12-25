@@ -48,7 +48,7 @@ def frame(p, rect, radius=26, glow=True):
 
 
 class TimerCard(QWidget):
-    """LOVI Timer в разговоре: кольцо, обратный отсчёт, «+10 мин» и «Отменить». Живёт от общего таймера."""
+    """Timer в разговоре: кольцо, обратный отсчёт, «+10 мин» и «Отменить». Живёт от общего таймера."""
 
     def __init__(self, host):
         super().__init__()
@@ -117,7 +117,7 @@ class TimerCard(QWidget):
             seconds, total = t.left(), max(1.0, t.total)
             share = 1 - min(1.0, seconds / total)
             name = dial.ACT_ICONS.get(t.act, "power")
-            head = "LOVI TIMER"
+            head = "TIMER"
             line = {"off": "Выключу компьютер", "sleep": "Усыплю компьютер",
                     "restart": "Перезагружу компьютер"}[t.act]
             big = dial.fmt(seconds)
@@ -129,7 +129,7 @@ class TimerCard(QWidget):
             big = dial.fmt(seconds) if t.awake_minutes else "∞"
             line = "Компьютер не заснёт" + ("" if t.awake_minutes else ", пока не остановишь")
         else:
-            share, name, head = 0.0, "clock", "LOVI TIMER"
+            share, name, head = 0.0, "clock", "TIMER"
             big = "Готово" if not self.gone else "Отменён"
             line = "Компьютер остаётся как есть" if self.gone else "Таймер закончил работу"
         if share > 0:

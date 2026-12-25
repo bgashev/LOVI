@@ -55,7 +55,7 @@ class Phrases(unittest.TestCase):
                     "photo_show", "dictation", "edit_document", "pdf_password", "pdf_ocr"):
             self.assertIn(key, names)
         self.assertNotIn("draw", names)   # рисования больше нет
-        self.assertEqual(skills.PLACES["phone"], "LOVI Drop")
+        self.assertEqual(skills.PLACES["phone"], "Drop")
         self.assertIn("dictate", skills.PLACES)
 
 
