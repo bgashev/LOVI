@@ -1115,7 +1115,6 @@ class Window(QWidget):
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
         self.sync_switch()
-        self.tool_look(self.settings.get("notes_look") if page is not None and page.key == "notes" else None)
         self.sync_logins()
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)

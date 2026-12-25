@@ -1,6 +1,6 @@
 """Значки в выпадающих меню: один набор на всю программу. Значок берётся по названию строки."""
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
 from .widgets import T
 
@@ -40,6 +40,8 @@ LOOK = "QMenu::item { padding: 8px 22px 8px 12px; } QMenu::icon { padding-left: 
 
 def name_of(title):
     title = title.split("\t")[0]
+    if title.startswith("lens:") or title in ("qr", "exit"):
+        return title                # значок назван прямо
     return SIGNS.get(title) or next((sign for start, sign in STARTS if title.startswith(start)), None)
 
 
@@ -55,7 +57,13 @@ def sign(title, ratio=1.0, colour=None):
         tone = QColor(colour or T["mu"])
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        if name.startswith("lens:"):
+        if name == "exit":
+            p.setPen(QPen(tone, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline(QPolygonF([QPointF(11.5, 3.5), QPointF(4, 3.5), QPointF(4, 16.5), QPointF(11.5, 16.5)]))
+            p.drawPolyline(QPolygonF([QPointF(13.5, 6.8), QPointF(16.8, 10), QPointF(13.5, 13.2)]))
+            p.drawLine(QPointF(8.5, 10), QPointF(16.5, 10))
+        elif name.startswith("lens:"):
             lens.draw(p, name[5:], QPointF(10, 10), 18, tone)
         else:
             draw_icon(p, name, QPointF(10, 10), 18, tone, 1.3)

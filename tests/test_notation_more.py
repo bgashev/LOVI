@@ -133,13 +133,18 @@ class Tools(test_notation_page.Screen):
         self.assertEqual([e.pitches[0].midi for e in line[2:4]], [e.pitches[0].midi for e in line[:2]])
 
     def test_own_look(self):
-        page, host = self.page, self.page.box.host
-        before = T["bg"]
-        if hasattr(host, "tool_look"):
-            page.toggle_look()
-            self.assertNotEqual(T["bg"], before)
-            page.toggle_look()
-        self.assertEqual(T["bg"], before)
+        from lovi.notation import sheet
+        page, before = self.page, T["bg"]
+        page.toggle_look()
+        self.assertFalse(page.looks.isHidden())
+        for mode in ("dark", "light"):
+            page.looks.paper.changed.emit(mode)
+            self.assertEqual((sheet.dark(), T["bg"]), (mode == "dark", before))     # вокруг листа ничего не поменялось
+            page.sheet.grab()
+        page.looks.paper.changed.emit("same")
+        self.assertEqual(page.box.host.settings["notes_look"], "")
+        page.escape()
+        self.assertTrue(page.looks.isHidden())
 
     def test_waiting_paints(self):
         from lovi.notation import warm

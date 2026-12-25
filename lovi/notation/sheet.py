@@ -15,8 +15,17 @@ INK, HAND = "#E2401C", "#2F6FA8"
 MAGNET = 34                  # px: с какого расстояния конец лиги прилипает к ноте
 
 
+OWN = ""                    # своя тема листа: "light", "dark"; пусто — как у программы
+
+
+def dress(mode):
+    """Тема самого листа. Всё вокруг него живёт в теме программы."""
+    global OWN
+    OWN = mode if mode in ("light", "dark") else ""
+
+
 def dark():
-    return QColor(T["bg"]).lightness() < 128
+    return OWN == "dark" if OWN else QColor(T["bg"]).lightness() < 128
 
 
 def look():

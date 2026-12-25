@@ -21,8 +21,8 @@ from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .paper import FIELDS, said
-from .parts import Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
-from .sheet import Sheet
+from .parts import Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
+from .sheet import Sheet, dress
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
 
 PAPER = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif")   # это читает сканер
@@ -141,6 +141,9 @@ class NotesPage(FullPage):
         self.card.asked.connect(self.on_card)
         self.song = Song(self)
         self.song.asked.connect(self.on_song)
+        self.looks = Looks(self)
+        self.looks.sheet.connect(self.sheet_look)
+        self.looks.whole.connect(lambda mode: self.box.host.set_theme(mode))
         self.mixer = Mixer(self)
         self.mixer.moved.connect(lambda key, value: self.mix(lambda: edit.set_setup(self.score, mix={**self.score.setup.get("mix", {}), key: value})))
         self.mixer.mute.connect(lambda key: self.mix(lambda: self.flip("mute", key)))
@@ -1678,12 +1681,24 @@ class NotesPage(FullPage):
         self.show_caret()
 
     def toggle_look(self):
-        """Своя тема инструмента: светлая или тёмная, какой бы ни была вся программа."""
+        """Плашка «Тема»: лист и программа меняются в одном месте и друг другу не мешают."""
+        if not self.looks.isHidden():
+            return self.looks.hide()
+        self.mixer.hide()
+        self.close_song()
+        at = self.look_btn.geometry()
         host = self.box.host
-        look = "light" if QColor(T["bg"]).lightness() < 128 else "dark"
-        same = hasattr(host, "dark_now") and host.dark_now() == (look == "dark")
-        host.set_option("notes_look", "" if same else look)
-        host.tool_look(None if same else look)
+        right = min(self.width() - 16, max(self.looks.WIDE + 16, at.center().x() + self.looks.WIDE / 2))
+        self.looks.show_at(right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system"))
+
+    def sheet_look(self, mode):
+        self.box.host.set_option("notes_look", "" if mode == "same" else mode)
+        self.dress_sheet()
+
+    def dress_sheet(self):
+        """Тема листа из настроек. Картинка листа зависит от цвета чернил, поэтому перерисуется сама."""
+        dress(self.box.host.settings.get("notes_look", ""))
+        self.sheet.update()
 
     def escape(self):
         if self.linking and self.entry.isHidden():
@@ -1701,6 +1716,8 @@ class NotesPage(FullPage):
             self.check.shut()
         elif self.taking:
             self.end_take()
+        elif not self.looks.isHidden():
+            self.looks.hide()
         elif not self.mixer.isHidden():
             self.mixer.hide()
         elif not self.song.isHidden():
@@ -1814,9 +1831,9 @@ class NotesPage(FullPage):
                                   f"QScrollBar::handle:vertical {{ background: {T['line']}; border-radius: 4px; min-height: 48px; }}"
                                   "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
                                   "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
-        dark = QColor(T["bg"]).lightness() < 128
-        self.look_btn.set_icon("sun" if dark else "moon")
-        self.look_btn.setToolTip("Светлый лист" if dark else "Тёмный лист")
+        self.dress_sheet()
+        self.look_btn.set_icon("sun" if QColor(T["bg"]).lightness() < 128 else "moon")
+        self.look_btn.setToolTip("Тема листа и программы")
         self.look_btn.setAccessibleName(self.look_btn.toolTip())
         self.arrange()
 
