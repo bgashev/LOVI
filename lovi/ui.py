@@ -55,6 +55,7 @@ from . import dropclip, dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
 from .loader import Capsule, Chips, Choice, Levels
 from .headrow import HeadRow
+from .devices.strip import Strip
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
 from . import prefs
@@ -495,6 +496,10 @@ class Window(QWidget):
         self.phone_page.opened.connect(self.open_received)
         self.radar = Radar(self)
         self.radar.phone.connect(self.to_phone)
+        self.strip = Strip(self)            # мои компьютеры; пока второго нет, полоски не видно
+        self.strip.picked.connect(self.open_devices)
+        self.strip.resized.connect(self.place_drops)
+        self.devices = self.devices_page = None
         self.spot = dropspot.Spot(self)
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
@@ -689,6 +694,8 @@ class Window(QWidget):
         self.caption.move(60, 15)
         self.phone_page.setGeometry(self.rect())
         self.radar.setGeometry(self.rect())
+        if self.devices_page:
+            self.devices_page.setGeometry(self.rect())
         self.place_drops()
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
@@ -1110,11 +1117,11 @@ class Window(QWidget):
     def build_head(self):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
         self.head = HeadRow(self, self.head_moved)
-        for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
+        for widget, gap in ((self.phone_btn, 0), (self.strip, 8), (self.catcher, 6), (self.update_line, 8),
                             (self.login_pill, 8), (self.taskdock.button, 8)):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
-            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher, self.taskdock.button) else 12
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.strip, self.catcher, self.taskdock.button) else 12
         for widget in (self.gear_btn, self.caption, self.after.moon):
             self.head.add(widget)
         for widget in (self.gear_btn, self.caption, self.phone_btn):
@@ -3595,6 +3602,51 @@ class Window(QWidget):
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
+        QTimer.singleShot(1200, self.wake_devices)
+
+    # --- мои устройства -------------------------------------------------------
+    def wake_devices(self):
+        from .devices import service as devices
+        devices.wake(self)
+        if self.devices and self.strip.service is None:
+            self.strip.attach(self.devices)
+            self.devices.changed.connect(self.sync_strip)
+
+    def sync_strip(self):
+        self.head.want(self.strip, bool(self.strip.items()))
+        if self.sheet.opened and not self.id_page.flow:
+            self.id_page.refresh()
+
+    def devices_line(self):
+        if not self.devices or not self.devices.devices:
+            return ""
+        many = list(self.devices.devices.values())
+        return f"{len(many)}, на связи {sum(d.on for d in many)}" if len(many) > 1 else "Пока только этот"
+
+    def open_devices(self, ident=""):
+        """Экран выбранного компьютера; пустая строка — закрыть."""
+        if not ident:
+            return self.devices_page.tuck() if self.devices_page else None
+        self.wake_devices()
+        if not self.devices or ident not in self.devices.devices:
+            return self.notice("Список устройств ещё не загрузился")
+        if self.devices_page is None:
+            from .devices.page import DevicesPage
+            self.devices_page = DevicesPage(self, self.devices)
+            self.devices_page.turned.connect(self.strip.show_current)
+            self.devices_page.closed.connect(self.raise_chrome)
+        self.skip_intro()
+        self.close_drawer()
+        self.sheet.set_open(False)
+        self.logins.dismiss()
+        self.phone_page.tuck()
+        self.radar.tuck()
+        self.devices_page.open(ident)
+        self.raise_chrome()
+
+    def open_my_devices(self):
+        self.wake_devices()
+        self.open_devices(self.devices.ident if self.devices else "") if self.devices else self.notice("Сначала войди в LOVI ID")
 
     def play_intro(self):
         self.home_shown = 0.0
@@ -3656,6 +3708,8 @@ class Window(QWidget):
 
     def gates_passed(self):
         self.focus_main()
+        if self.late_done:
+            QTimer.singleShot(1500, self.wake_devices)
         waiting, self.pending_view = self.pending_view, []
         for section, paths in waiting:
             self.view(paths, section)
@@ -3746,6 +3800,9 @@ class Window(QWidget):
             self.require_account()
 
     def account_left(self):
+        if self.devices:
+            self.open_devices()
+            self.devices.forget_all()
         if account.enforced():
             self.show_gate("login")
 
@@ -3762,6 +3819,9 @@ class Window(QWidget):
             self.drawer.raise_()
         if not self.phone_page.isHidden():
             self.phone_page.raise_()
+        if self.devices_page and not self.devices_page.isHidden():
+            for widget in (self.devices_page, self.phone_btn, self.strip, self.edge):
+                widget.raise_()
         if not self.radar.isHidden():
             self.radar.raise_()
         if self.radar.card and self.radar.card.done:
@@ -3879,6 +3939,9 @@ class Window(QWidget):
         self.id_page = AccountPage()
         self.id_page.sign_in.connect(lambda: self.show_gate("login"))
         self.id_page.left.connect(self.account_left)
+        self.id_page.open_devices.connect(self.open_my_devices)
+        self.id_page.devices_now = self.devices_line
+        self.id_page.leaving = lambda: self.devices and self.devices.left()
         self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
         page.addWidget(self.id_page)
@@ -4749,6 +4812,8 @@ class Window(QWidget):
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
         if timer._shared:
             timer._shared.shutdown()
+        if self.devices:
+            self.devices.shutdown()
         if getattr(self, "hotkey", None):
             self.hotkey.shutdown()
         if self.editor:

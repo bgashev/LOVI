@@ -334,12 +334,15 @@ class AccountPage(QWidget):
     sign_in = Signal()   # открыть окно входа
     left = Signal()      # вышли или удалили аккаунт
     open_models = Signal()   # перейти к списку моделей
+    open_devices = Signal()  # «Мои устройства»
+    devices_now = None       # функция: строка вроде «3, на связи 2»
+    leaving = None           # что сделать на сервере до выхода (из фона)
     models_size = None       # функция: строка вроде «13,8 ГБ»
 
     def __init__(self):
         super().__init__()
         self.setFixedWidth(WIDTH)
-        self.setFixedHeight(620)
+        self.setFixedHeight(682)
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.body, self.flow, self.busy = None, "", False
@@ -416,6 +419,8 @@ class AccountPage(QWidget):
         safe.add(Path("mail", "Почта", who.get("email") or "", lambda: self.go("email"), top=False))
         safe.add(Path("key", "Пароль", "Код для смены придёт на почту", self.start_password))
         size = self.models_size() if callable(self.models_size) else ""
+        devices = self.devices_now() if callable(self.devices_now) else ""
+        safe.add(Path("pc", "Мои устройства", devices or "Где ещё открыт этот LOVI ID", self.open_devices.emit))
         safe.add(Path("chip", "Модели LOVI AI", size or "Пока нет", self.open_models.emit))
         box.addWidget(safe)
         leave = kit.Card("exit", "", header=False)
@@ -596,7 +601,12 @@ class AccountPage(QWidget):
             self.refresh()
             self.left.emit()
 
-        self.run(session.sign_out, done)
+        def work():
+            if callable(self.leaving):
+                self.leaving()
+            session.sign_out()
+
+        self.run(work, done)
 
     def delete(self):
         password = self.fields["pass"].text()

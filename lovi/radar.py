@@ -287,6 +287,7 @@ class Radar(QWidget):
                 self.host.set_option("nearby_id", ident)
             self.service = nearby.Service(self.name(), ident, self.folder(), self.ask,
                                           lambda paths, name: self.arrived.emit(paths, name))
+            self.service.own = lambda token: bool(getattr(self.host, "devices", None)) and self.host.devices.hear_near(token)
         self.service.folder, self.service.name = self.folder(), self.name()[:60]
         try:
             self.service.start()

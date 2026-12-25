@@ -240,6 +240,10 @@ class _Handler(BaseHTTPRequestHandler):
                 if not token:
                     return self.reply(403, {"error": "получатель отказался"})
                 return self.reply(200, {"token": token})
+            if pieces == ["own"] and 0 < length <= 64 * 1024:   # строка от моего же компьютера, см. devices
+                own = getattr(service, "own", None)
+                good = bool(own and own(self.rfile.read(length).decode("ascii", "ignore")))
+                return self.reply(200 if good else 403, {"ok": good})
             if len(pieces) == 3 and pieces[0] == "file":
                 index = int(pieces[2])
                 grant = service.grant(pieces[1], index)
