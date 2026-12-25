@@ -82,6 +82,7 @@ class Desk(QWidget):
         self.line, self.line_at = ("page", "page"), 0.0
         self.fly = None                 # страница летит в ленту: (Page, откуда, когда)
         self.held_, self.scroll_ = None, 0.0
+        self.warned = ()                # о каких потерянных страницах уже сказали
         self.wish = False               # собрать, как только всё дочитается
         self.note, self.note_at = "", 0.0
         self.born, self.last = time.monotonic(), time.monotonic()
@@ -190,6 +191,12 @@ class Desk(QWidget):
         self.wish = False
         if not session.good:
             return self.sorry("Ни одна страница не прочиталась")
+        lost = session.lost
+        if lost and self.warned != tuple(lost):         # молча терять страницу нельзя: показываем её и ждём второго нажатия
+            self.warned = tuple(lost)
+            self.picked = session.pages[lost[0] - 1]
+            which = f"Страница {lost[0]} не прочиталась" if len(lost) == 1 else f"Не прочитались страницы {', '.join(map(str, lost))}"
+            return self.sorry(f"{which}. Повтори её или нажми ещё раз, соберу без неё")
         try:
             score, places = session.gather()
         except Exception as problem:

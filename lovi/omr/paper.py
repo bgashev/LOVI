@@ -9,6 +9,7 @@ from scipy import ndimage
 LIVE = 1080                     # длинная сторона живого кадра для разбора
 CELLS = (20, 14)                # клеток качества по высоте и ширине листа
 GOOD, SOFT, DARK, GLARE, EMPTY = 0, 1, 2, 3, 4
+BLUR = .42                    # край линейки к промежутку: при .24 разбор держит 91% тактов без ошибок, при .52 уже 25%
 WORDS = {SOFT: "размыто", DARK: "темно", GLARE: "блик"}
 
 
@@ -451,7 +452,7 @@ def quality(image):
                 out[r, c] = DARK
                 continue
             wides[r, c] = (light - ink) / max(.5, np.percentile(steep[cut], 99.3)) / space
-            out[r, c] = SOFT if wides[r, c] > .62 else GOOD
+            out[r, c] = SOFT if wides[r, c] > BLUR else GOOD
     # белое пятно — блик, только если через него шли линейки: слева и справа стан виден, а здесь пропал
     for r, c in zip(*np.nonzero(out == GLARE)):
         y0, y1 = high * r / CELLS[0], high * (r + 1) / CELLS[0]

@@ -140,9 +140,20 @@ def cut(image, quad):
     полоска тени или линейка стана, и лист терял целую систему."""
     data = paper.grey(image, 1400)
     rows = paper.staves(data, 15)
+    rows = steady(rows, data.shape[0])      # стол, тень и клавиатура тоже дают «линейки», но не ровным рядом через лист
     y = [corner[1] * data.shape[0] for corner in quad]
     out = sum(not min(y) < row[1] < max(y) for row in rows)
     return len(rows) >= 12 and out > .2 * len(rows)
+
+
+def steady(rows, high, least=5):
+    """Только настоящие станы: одинаковый промежуток и продолжение хотя бы в пяти полосках рядом по высоте."""
+    if not rows:
+        return rows
+    best = max(rows, key=lambda r: sum(abs(o[2] - r[2]) < .18 * r[2] for o in rows))[2]
+    rows = [r for r in rows if abs(r[2] - best) < .25 * best]
+    near = max(5 * best, high * .012)
+    return [r for r in rows if len({o[0] for o in rows if abs(o[1] - r[1]) < near}) >= least]
 
 
 def straight(image, quad=None):
@@ -455,7 +466,14 @@ class Session(QObject):
             try:
                 if not reading.ready():
                     reading.prepare(lambda s, _="": progress(s * .5, f"Качаю нейросеть · {s * 100:.0f}%"), halted)
-                page.result = reading.page(page.clean, progress, halted)
+                try:
+                    page.result = reading.page(page.clean, progress, halted)
+                except toolwork.Cancelled:
+                    raise
+                except toolwork.Failed:
+                    raise                           # на листе правда нет нот: второй раз не поможет
+                except Exception:                   # сбой на ровном месте (память, упал помощник): пробуем ещё раз сами
+                    page.result = reading.page(page.clean, progress, halted)
                 page.state, page.share = "done", 1.0
             except toolwork.Cancelled:
                 page.state = "wait"
@@ -471,6 +489,11 @@ class Session(QObject):
     @property
     def good(self):
         return [p for p in self.pages if p.result]
+
+    @property
+    def lost(self):
+        """Номера страниц, которые не прочитались: без них партитура будет с дырой."""
+        return [n + 1 for n, p in enumerate(self.pages) if not p.result]
 
     def gather(self):
         """(партитура, места по тактам: (Page, рамка, уверенность, правки не по листу))"""

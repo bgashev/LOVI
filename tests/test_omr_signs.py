@@ -95,6 +95,44 @@ class Sheet(unittest.TestCase):
         image = Image.fromarray(data)
         self.assertTrue(session.cut(image, [(0, .5), (1, .5), (1, 1), (0, 1)]))
         self.assertFalse(session.cut(image, [(.02, .02), (.98, .02), (.98, .98), (.02, .98)]))
+        for y in (20, 24, 28, 32, 36, 1340, 1344, 1348, 1352, 1356):       # «линейки» на столе: короткие и с другим промежутком
+            data[y:y + 2, 40:360] = 0
+        self.assertFalse(session.cut(Image.fromarray(data), [(.02, .05), (.98, .05), (.98, .93), (.02, .93)]))
+
+    def test_blur_is_noticed_before_reading_breaks(self):
+        """Мягкий снимок программа теперь замечает сама, чёткий не трогает."""
+        from PIL import Image, ImageFilter
+
+        from lovi.omr import paper
+        data = np.full((1800, 1270, 3), 235, np.uint8)
+        for top in range(120, 1700, 190):
+            for n in range(5):
+                data[top + 12 * n:top + 12 * n + 2, 80:1190] = 40
+            for x in range(120, 1160, 70):
+                data[top + 14:top + 25, x:x + 15] = 30
+        sharp = Image.fromarray(data)
+        self.assertEqual(paper.spots(paper.quality(sharp)[0]), [])
+        self.assertTrue(paper.spots(paper.quality(sharp.filter(ImageFilter.GaussianBlur(4)))[0]))
+
+    def test_unread_page_is_never_lost_silently(self):
+        """Не прочиталась вторая страница: первое нажатие показывает её, собираем без неё только по второму."""
+        import types
+
+        from lovi.omr import desk, session
+        good, bad = types.SimpleNamespace(result={"bars": []}), types.SimpleNamespace(result=None)
+        gone, said = [], []
+        shot = types.SimpleNamespace(pages=[good, bad, good], busy=False, resting=False, good=[good, good],
+                                     gather=lambda: ("ноты", []), close_link=lambda **_: None)
+        shot.lost = session.Session.lost.fget(shot)
+        self.assertEqual(shot.lost, [2])
+        view = types.SimpleNamespace(session=shot, wish=False, warned=(), picked=None, sorry=said.append, shutdown=lambda: None,
+                                     done=types.SimpleNamespace(emit=lambda *a: gone.append(a)))
+        cls = next(c for c in vars(desk).values() if isinstance(c, type) and "gather" in vars(c) and c is not desk.Session)
+        cls.gather(view)
+        self.assertEqual((gone, view.picked), ([], bad))
+        self.assertIn("Страница 2", said[0])
+        cls.gather(view)
+        self.assertEqual(len(gone), 1)
 
 
 class Trace(unittest.TestCase):
