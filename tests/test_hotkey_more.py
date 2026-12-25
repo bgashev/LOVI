@@ -326,6 +326,82 @@ class Together(Base):
             self.sync(self.win, self.mac)
         self.assertFalse(self.mac.find(calm["id"])["on"])            # стал опаснее, чем тот, который включали
 
+    def test_only_here_or_cloud(self):
+        """Рабочий сценарий остаётся на рабочем, а домой не попадает; передумать можно в обе стороны."""
+        self.start()
+        with self.at(self.win):
+            work = self.win.put({"name": "Рабочее", "local": True, "steps": [{"do": "say"}]})
+            both = self.win.put({"name": "Общее", "steps": [{"do": "say"}]})
+        self.sync(self.win, self.mac)
+        self.assertEqual([o["name"] for o in self.mac.all], ["Общее"])
+        self.assertNotIn(work["id"], self.win.together.state["items"])
+        self.sync(self.mac, self.win)
+        self.assertEqual({o["name"] for o in self.win.all}, {"Рабочее", "Общее"})       # чужой набор местный не стёр
+        with self.at(self.win):
+            self.assertTrue(self.win.together.place(work["id"], True))
+            self.assertTrue(self.win.together.place(both["id"], False))
+        self.sync(self.win, self.mac)
+        self.assertEqual([o["name"] for o in self.mac.all], ["Рабочее"])
+        self.assertEqual({o["name"] for o in self.win.all}, {"Рабочее", "Общее"})
+        with self.at(self.win):
+            self.win.together.place(both["id"], True)                                    # и сразу обратно, в ту же секунду
+        self.sync(self.win, self.mac)
+        self.assertEqual({o["name"] for o in self.mac.all}, {"Рабочее", "Общее"})
+
+    def test_first_one_to_cloud_leaves_the_rest_home(self):
+        with self.at(self.win):
+            a = self.win.put({"name": "Первый", "steps": [{"do": "say"}]})
+            self.win.put({"name": "Второй", "steps": [{"do": "say"}]})
+            with mock.patch.object(session, "signed_in", lambda: False):
+                self.assertFalse(self.win.together.place(a["id"], True))
+            self.assertFalse(any(o["local"] for o in self.win.all))
+            self.assertTrue(self.win.together.place(a["id"], True))
+        with self.at(self.mac):
+            self.mac.together.turn(True)
+        self.sync(self.win, self.mac)
+        self.assertEqual([o["name"] for o in self.mac.all], ["Первый"])
+
+    def test_hidden_on_one_computer_lives_on_the_other(self):
+        self.start()
+        with self.at(self.win):
+            one = self.win.put({"name": "Макет", "steps": [{"do": "say"}]})
+        self.sync(self.win, self.mac)
+        with self.at(self.mac):
+            self.mac.together.hide(one["id"])
+            self.assertEqual(self.mac.all, [])
+        self.sync(self.mac, self.win, self.mac)
+        self.assertEqual([o["name"] for o in self.win.all], ["Макет"])
+        self.assertEqual(self.mac.all, [])
+        with self.at(self.mac):
+            self.assertEqual([n for n, _ in self.mac.together.hidden()], [one["id"]])
+            self.mac.together.bring(one["id"])
+            self.assertEqual([o["name"] for o in self.mac.all], ["Макет"])
+            self.assertEqual(self.mac.together.hidden(), [])
+        with self.at(self.win):
+            self.win.drop(one["id"])
+        with self.at(self.mac):
+            self.mac.together.hide(one["id"])
+        self.sync(self.win, self.mac)
+        with self.at(self.mac):
+            self.assertEqual(self.mac.together.hidden(), [])                             # удалили везде: и прятать нечего
+
+    def test_no_such_program_here(self):
+        """Программы на этом компьютере нет: сценарий не падает, а лежит выключенным и говорит почему."""
+        self.mac.together.listed = [("Google Chrome", "/Applications/Google Chrome.app")]
+        self.start()
+        with self.at(self.win):
+            one = self.win.put({"name": "Работа", "when": ready.by_keys("ctrl+alt+W"), "steps": [{"do": "app", "app": "C:\\Пуск\\Google Chrome.lnk"}]})
+        self.sync(self.win, self.mac)
+        self.assertTrue(self.mac.find(one["id"])["on"])
+        with mock.patch.object(share.time, "time", lambda: time.monotonic() + 4e9):
+            with self.at(self.win):
+                self.win.put({**self.win.find(one["id"]), "steps": [{"do": "app", "app": "C:\\Пуск\\CorelDRAW 2024.lnk"}]})
+            self.sync(self.win, self.mac)
+        there = self.mac.find(one["id"])
+        self.assertFalse(there["on"])
+        with self.at(self.mac):
+            self.assertEqual(self.mac.together.places(there)[1][2], "Нет программы CorelDRAW 2024")
+
     def test_economy(self):
         self.start()
         with self.at(self.win):

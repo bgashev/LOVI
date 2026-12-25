@@ -130,7 +130,9 @@ def unpack(name, item, mine, here, apps):
         if field in when:
             when[field] = into(kind, when[field], now.get(field), here, apps)
     made = ready.tidy({"id": name, **{k: item.get(k) for k in ("name", "note", "icon", "from")}, "when": when, "steps": steps})
-    made["on"] = bool(mine["on"]) and not worse(mine, made) if mine else not (risky(made) or made["when"]["kind"] not in ("keys", "words") or needs(made, item, here, apps))
+    lacks = needs(made, item, here, apps)
+    # включённый остаётся включённым, пока ему всего хватает: новый шаг с программой, которой тут нет, выключит
+    made["on"] = bool(mine["on"]) and not worse(mine, made) and not (lacks and lacks != needs(mine, item, here, apps)) if mine else not (risky(made) or made["when"]["kind"] not in ("keys", "words") or lacks)
     return made
 
 
@@ -200,7 +202,7 @@ class Share(QObject):
 
     @staticmethod
     def empty():
-        return {"rev": 0, "user": "", "items": {}, "gone": {}, "dirty": False}
+        return {"rev": 0, "user": "", "items": {}, "gone": {}, "dirty": False, "skip": []}         # skip: из облака, но на этом компьютере убраны
 
     # --- состояние ---
     @property
@@ -261,6 +263,10 @@ class Share(QObject):
         """Сравнить нынешнее с общим. True — есть что отправить. Включение и выключение сюда не попадает: оно своё у каждого."""
         now, items, seen, new = round(time.time()), self.state["items"], set(), False
         for one in self.service.all:
+            if one["local"]:                                # живёт только здесь: в облаке его быть не должно
+                continue
+            if one["id"] in self.state["gone"]:             # вернули в облако: прежняя отметка об удалении больше не в силе
+                now = max(now, self.state["gone"].pop(one["id"]) + 1)
             was = items.get(one["id"])
             made = pack(one, was and was["v"], self.here)
             seen.add(one["id"])
@@ -273,7 +279,7 @@ class Share(QObject):
             if items.get(one["id"], {}).get("v") != made:
                 items[one["id"]] = {"k": "short", "at": now, "v": made}
                 new = True
-        for name in [n for n in items if n not in seen]:
+        for name in [n for n in items if n not in seen and n not in self.state["skip"]]:
             del items[name]
             self.state["gone"][name] = now
             new = True
@@ -282,6 +288,41 @@ class Share(QObject):
             ready.save(self.service.all)                    # у шагов появились постоянные имена
         self.keep()
         return new
+
+    # --- где живёт сценарий ---
+    def place(self, name, cloud):
+        """Только здесь или в облаке. Возвращает False, если для облака сначала нужен вход."""
+        one = self.service.find(name)
+        if cloud and not self.on:
+            for other in self.service.all:                  # облако включают ради этого сценария: остальные пусть остаются дома
+                other["local"] = other["id"] != name
+            if not self.turn(True):
+                for other in self.service.all:
+                    other["local"] = False
+                return False
+        one["local"] = not cloud
+        self.service.put(one)
+        self.turned.emit()
+        return True
+
+    def hide(self, name):
+        """Убрать с этого компьютера, а в облаке и на остальных оставить."""
+        self.state["skip"] = [*self.state["skip"], name]
+        self.keep()
+        self.service.drop(name)
+
+    def hidden(self):
+        """[(ключ, сценарий)]: в облаке есть, здесь убраны."""
+        if not self.on:
+            return []
+        items = self.state["items"]
+        self.state["skip"] = [n for n in self.state["skip"] if n in items]
+        return [(n, items[n]["v"]) for n in self.state["skip"]]
+
+    def bring(self, name):
+        self.state["skip"] = [n for n in self.state["skip"] if n != name]
+        self.keep()
+        self.apply()
 
     def edited(self):
         if self.allowed() and self.note():
@@ -326,8 +367,11 @@ class Share(QObject):
             if item["k"] == "short":
                 pieces[name] = short.tidy({**item["v"], "id": name, "on": shorts.get(name, {}).get("on", True)})
                 continue
+            if name in self.state["skip"]:
+                continue
             old = mine.get(name) or self.took.get(name)
             fresh[name] = unpack(name, item["v"], old, self.here, self.apps)
+        fresh.update({n: one for n, one in mine.items() if one["local"]})
         order = [n for n in mine if n in fresh]
         self.took = {}
         self.service.all = [fresh[n] for n in fresh if n not in order] + [fresh[n] for n in order]

@@ -86,7 +86,8 @@ def when_of(value):
 
 def tidy(one):
     return {"id": str(one.get("id") or uuid.uuid4().hex[:10]), "from": str(one.get("from", "")), "name": str(one.get("name") or "Мой сценарий")[:60], "note": str(one.get("note", ""))[:90],
-            "icon": str(one.get("icon") or "bolt"), "on": bool(one.get("on", True)), "when": when_of(one.get("when")), "steps": nodes.check(one.get("steps"))}
+            "icon": str(one.get("icon") or "bolt"), "on": bool(one.get("on", True)), "local": bool(one.get("local")),        # local: только этот компьютер, в облако не уходит
+            "when": when_of(one.get("when")), "steps": nodes.check(one.get("steps"))}
 
 
 def when_text(when):

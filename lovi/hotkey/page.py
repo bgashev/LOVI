@@ -2,11 +2,11 @@
 import threading
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QColor, QCursor, QPen
 from PySide6.QtWidgets import QLineEdit
 
 from .. import voiceparts
-from ..studio import TOP, FullPage, text
+from ..studio import TOP, FullPage, menu, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
@@ -217,6 +217,9 @@ class HotKeyPage(FullPage):
         return one
 
     def adopt(self, key):
+        if key.startswith("cloud:"):
+            self.together.bring(key[6:])
+            return self.open(key[6:])
         self.add_one(ready.template(key))
 
     def fresh(self):
@@ -288,6 +291,23 @@ class HotKeyPage(FullPage):
         self.board.scroll = max(0, self.board.tall() - self.board.height())
 
     def scenario_act(self, what):
+        if what in ("here", "cloud"):
+            name = self.now["id"]
+            if not self.together.place(name, what == "cloud"):
+                self.note = "Облако заработает после входа в LOVI ID"
+            else:
+                self.note = "Останется только на этом компьютере" if what == "here" else "Появится на остальных компьютерах"
+            note = self.note
+            self.everywhere.setChecked(self.together.on)
+            self.open(name)
+            self.note = note
+            return self.update()
+        if what == "drop" and self.together.on and not self.now["local"] and len(self.together.devices()) > 1:
+            name = self.now["id"]
+            after = lambda: self.open(self.service.all[0]["id"] if self.service.all else None)
+            self.choice = menu(self, [("Убрать только отсюда", lambda: (self.together.hide(name), self.shelf.refresh(), after()), lambda p, box, ink: art.sign(p, "pc", box, ink)),
+                                      ("Удалить на всех компьютерах", lambda: (self.service.drop(name), after()), lambda p, box, ink: art.sign(p, "bin", box, ink))])
+            return self.choice.popup(QCursor.pos())
         if what == "drop":
             gone = self.now["id"]
             self.service.drop(gone)

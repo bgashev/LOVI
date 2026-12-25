@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLin
 from ..dictate import keys
 from ..prefs.kit import glass_switch
 from ..studio import drop_menu, face, menu, text
-from ..voiceparts import cool
+from ..voiceparts import Segments, cool
 from ..widgets import T, animate
 from . import art, ready, steps as nodes, system
 from .board import blend
@@ -281,7 +281,14 @@ class Panel(QWidget):
         self.column.addSpacing(6)
         self.put(Flip("Включён", one["on"], lambda v: self.set(one, "on", v)), 6)
         together = self.service.together
-        if together is not None and together.on and together.devices():
+        cloud = together is not None and together.on and not one["local"]
+        if together is not None:
+            self.label("Где хранить")
+            where = Segments((("here", "Только здесь"), ("cloud", "В облаке")), "cloud" if cloud else "here", 118, 38, True)
+            where.setToolTip("Только здесь: сценарий не уходит с этого компьютера.\nВ облаке: появится на всех твоих компьютерах, где включено «На всех компьютерах».")
+            where.changed.connect(lambda key: QTimer.singleShot(0, self, lambda: self.act.emit(key)))
+            self.put(where, 6)
+        if cloud and together.devices():
             self.label("Где работает")
             self.put(Places(together.places(one)), 6)
         else:
@@ -522,6 +529,14 @@ class Shelf(QWidget):
                 self.rows.append(("mine", one["id"], QRectF(0, y, 0, 56), one))
                 y += 62
             y += 8
+        away = self.service.together.hidden() if getattr(self.service, "together", None) else []
+        if away:
+            self.rows.append(("head", "", QRectF(6, y, 240, 26), "В облаке, здесь убраны"))
+            y += 28
+            for name, one in away:
+                self.rows.append(("ready", "cloud:" + name, QRectF(0, y, 0, 50), (one["name"], "вернуть на этот компьютер", one["icon"])))
+                y += 54
+            y += 8
         mine = {one["from"] for one in self.service.all}
         for shelf, title in ready.SHELVES:
             fresh = [r for r in ready.READY if r[0] == shelf and r[1] not in mine]
@@ -535,6 +550,11 @@ class Shelf(QWidget):
             y += 8
         self.setFixedHeight(round(y + 10))
         self.update()
+
+    def lives(self, one):
+        """Пометка у тех, что не уходят в облако: видно, только когда облако включено."""
+        together = getattr(self.service, "together", None)
+        return " · только здесь" if one["local"] and together is not None and together.on else ""
 
     def place(self, box):
         return QRectF(box.left(), box.top(), self.width() - 8 - box.left(), box.height())
@@ -575,7 +595,7 @@ class Shelf(QWidget):
             p.setBrush(blend(T["card"], T["fg"], .05 if lit else 0))
             p.setPen(QPen(tinted(T["ac"], .6), 1.6) if self.now == key and mine else Qt.NoPen)
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 18, 18)
-            name, note, icon = (data["name"], ready.when_text(data["when"]), data["icon"]) if mine else data
+            name, note, icon = (data["name"], ready.when_text(data["when"]) + self.lives(data), data["icon"]) if mine else data
             art.sign(p, icon, QRectF(box.left() + 15, box.center().y() - 10, 20, 20), T["ac"] if on or not mine else T["mu"])
             text(p, QRectF(box.left() + 46, box.center().y() - 19, box.width() - 104, 19), name, 13, T["fg"] if on or not mine else T["mu"], 700, align=LEFT, elide=True)
             bad = mine and data["on"] and key in self.service.taken
