@@ -1,45 +1,47 @@
-"""Смена темы «Капля»: капля срывается с переключателя и расходится новой темой."""
+"""Смена темы «Рассвет»: светлая встаёт снизу, как утро, тёмная опускается сверху, как вечер, по кромке идёт тёплый свет."""
 import math
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-from .widgets import T, animate, window_shape
+from .widgets import animate, reduced_motion
 
-DURATION, FALL = 1500, .34  # вся анимация, мс; доля на падение капли
+DURATION, SOFT, AWAY = 1100, 150, 190     # мс; полуширина мягкой кромки; откуда кромка приходит за краем окна
+MORNING, EVENING = ("#FFD696", "#FF8A5C"), ("#9A8FD8", "#FF785A")
 
 
 def _ease(t):
     return 4 * t ** 3 if t < .5 else 1 - (2 - 2 * t) ** 3 / 2
 
 
-def _part(t, a, b):
-    return max(0.0, min(1.0, (t - a) / (b - a)))
-
-
-class ThemeDrop(QWidget):
-    """Старая тема снимком лежит сверху; капля пробивает в ней растущий круг.
+class Dawn(QWidget):
+    """Оба вида окна сняты заранее, и живое окно под ними во время показа не перерисовывается: кадр стоит копейки.
 
     Создаётся до перекраски окна, start() вызывается после."""
 
-    def __init__(self, window, origin):
+    def __init__(self, window):
         super().__init__(window)
-        self.origin, self.t, self.anim, self.done = origin, 0.0, None, None
-        self.old = window.grab()
+        self.t, self.anim, self.done, self.light = 0.0, None, None, True
+        self.old, self.new = window.grab(), None
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.setGeometry(window.rect())
+        self.hide()
 
-    def start(self, done):
-        self.done = done
-        self.accent = QColor(T["ac"])
+    def start(self, light, done):
+        """light — встаёт ли светлая тема."""
+        self.light, self.done = light, done
+        self.new = self.parentWidget().grab()
+        self.band = QPixmap()
         self.show()
         self.raise_()
-        self.anim = animate(self, 0.0, 1.0, DURATION, self._step, QEasingCurve.Linear, self.finish)
+        self.anim = animate(self, 0.0, 1.0, 180 if reduced_motion() else DURATION, self._step, QEasingCurve.Linear, self.finish)
 
     def finish(self):
         if self.done is None:
-            return
+            self.hide()
+            return self.deleteLater()
         done, self.done = self.done, None
         if self.anim:
             try:
@@ -54,70 +56,51 @@ class ThemeDrop(QWidget):
         self.t = value
         self.update()
 
+    def edge(self):
+        run = (self.height() + 2 * AWAY) * _ease(self.t)
+        return self.height() + AWAY - run if self.light else run - AWAY
+
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        frame = window_shape(self.rect())
-        p.setClipPath(frame)
-        w, h, t = self.width(), self.height(), self.t
-        start = self.origin
-        hit = QPointF(w / 2, h * .34)
-        full = math.hypot(w, h)
-        k = _part(t, FALL, 1)
-        radius = full * _ease(k) if t >= FALL else 0.0
-
-        old = QPainterPath(frame)
-        if radius:
-            hole = QPainterPath()
-            hole.addEllipse(hit, radius, radius)
-            old = frame.subtracted(hole)
-        p.save()
-        p.setClipPath(old)
-        p.drawPixmap(0, 0, self.old)
-        p.restore()
-
-        if t < FALL:
-            self._falling(p, t / FALL, start, hit)
-        else:
-            self._waves(p, k, hit, full)
-
-    def _falling(self, p, k, start, hit):
-        eased = 1 - (1 - k) ** 3
-        x = start.x() + (hit.x() - start.x()) * eased
-        y = start.y() + (hit.y() - start.y()) * k * k
-        # хвост смотрит назад по траектории
-        vx = 3 * (1 - k) ** 2 * (hit.x() - start.x())
-        vy = 2 * k * (hit.y() - start.y())
-        r = 8 + 14 * k
-        tip = r * (1.2 + 1.3 * k * k)
-        shape = QPainterPath(QPointF(0, -tip))
-        shape.cubicTo(r * .5, -r, r, -r * .5, r, 0)
-        shape.arcTo(QRectF(-r, -r, 2 * r, 2 * r), 0, -180)
-        shape.cubicTo(-r, -r * .5, -r * .5, -r, 0, -tip)
-        p.save()
-        p.translate(x, y)
-        p.rotate(math.degrees(math.atan2(vy, vx)) - 90)
-        p.fillPath(shape, self.accent)
-        p.restore()
-
-    def _waves(self, p, k, hit, full):
-        for index, delay in enumerate((0, .09, .18)):
-            q = _part(k, delay, delay + .75)
-            if 0 < q < 1:
-                color = QColor(self.accent)
-                color.setAlphaF((1 - q) * (1 - index * .25))
-                p.setPen(QPen(color, 14 * (1 - q) + 1))
-                p.setBrush(Qt.NoBrush)
-                r = full * _ease(max(0.0, k - delay))
-                p.drawEllipse(hit, r, r)
-        q = _part(k, 0, .45)
-        if q >= 1:
+        if self.new is None:
             return
-        p.setPen(Qt.NoPen)
-        p.setBrush(self.accent)
-        for n in range(14):  # брызги
-            angle = math.pi + n / 13 * math.pi
-            far = 190 * (1 - (1 - q) ** 3) * (.6 + (n % 3) * .28)
-            size = (7 - n % 4) * (1 - q)
-            p.drawEllipse(hit + QPointF(math.cos(angle) * far,
-                                        math.sin(angle) * far + 150 * q * q), size, size)
+        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode_Source)       # углы окна прозрачные, их тоже надо перерисовать
+        wide, high, scale = self.width(), self.height(), self.old.devicePixelRatio()
+        at = self.edge()
+        top, low = max(0, math.floor(at - SOFT)), min(high, math.ceil(at + SOFT))
+
+        def piece(shot, a, b):
+            if b > a:
+                p.drawPixmap(QRectF(0, a, wide, b - a), shot, QRectF(0, a * scale, wide * scale, (b - a) * scale))
+        above, below = (self.old, self.new) if self.light else (self.new, self.old)
+        piece(above, 0, min(top, high))
+        piece(below, max(low, 0), high)
+        if low > top:                       # только эта полоса смешивается из двух снимков
+            piece(self.new, top, low)
+            if self.band.isNull():
+                self.band = QPixmap(math.ceil(wide * scale), math.ceil(2 * (SOFT + 2) * scale))
+                self.band.setDevicePixelRatio(scale)
+            self.band.fill(Qt.transparent)
+            q = QPainter(self.band)
+            q.drawPixmap(QRectF(0, 0, wide, low - top), self.old, QRectF(0, top * scale, wide * scale, (low - top) * scale))
+            veil = QLinearGradient(0, at - SOFT - top, 0, at + SOFT - top)
+            for n in range(9):
+                k = n / 8
+                k = k * k * (3 - 2 * k)
+                veil.setColorAt(n / 8, QColor(0, 0, 0, round(255 * (1 - k if self.light else k))))
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(QRectF(0, 0, wide, low - top), veil)
+            q.end()
+            p.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+            p.drawPixmap(QRectF(0, top, wide, low - top), self.band, QRectF(0, 0, wide * scale, (low - top) * scale))
+        glow = math.sin(math.pi * self.t)
+        p.setCompositionMode(QPainter.CompositionMode_SourceAtop)   # свет не вылезает за скруглённые углы
+        centre = QPointF(wide / 2, at + (60 if self.light else -60))
+        first, second = (QColor(c) for c in (MORNING if self.light else EVENING))
+        ball = QRadialGradient(centre, max(700, wide * .7))
+        for spot, colour, power in ((0, first, .42 if self.light else .2), (.35, second, .2 if self.light else .13), (1, second, 0)):
+            colour = QColor(colour)
+            colour.setAlphaF(power * glow)
+            ball.setColorAt(spot, colour)
+        p.fillRect(self.rect(), ball)
+        p.end()

@@ -79,13 +79,14 @@ from . import account
 from .account import later as account_later, session as account_session
 from .account.api import online as account_online
 from .account.gate import PassGate
+from .account.face import sheet as id_style
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
 from .rail import GearButton, HomeBack
-from .themedrop import ThemeDrop
+from .dawn import Dawn
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Pill, Segmented, animate, button, label,
                       style, window_shape)
 from .viewers import sheet
 
@@ -469,7 +470,7 @@ class Window(QWidget):
         self.island.reordered.connect(lambda keys: self.tools.reorder_pins(keys))
         self.tools.moved.connect(self.mark_island)
         self.tools.moved.connect(self.sync_page)
-        self.theme_drop, self.drop_from = None, None
+        self.theme_drop = None
         self.taskdock = TaskDock(self, store=Drafts())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
@@ -4365,11 +4366,9 @@ class Window(QWidget):
         show = animated and self.isVisible()
         if self.theme_drop:
             self.theme_drop.finish()
-        drop = fade = None
-        if show and self.drop_from is not None:
-            drop = self.theme_drop = ThemeDrop(self, self.drop_from)
-        elif show:
-            fade = Fade(self)
+        light, drop = not self.look_dark(), None
+        if show and light != (QColor(T["bg"]).lightness() > 128):
+            drop = self.theme_drop = Dawn(self)     # сменилась сама тема; цвет программы меняется без зари
         T.update(THEMES["dark" if self.look_dark() else "light"])
         T.update(accent.palette(self.settings.get("hue"), not self.look_dark()))
         app = QApplication.instance()
@@ -4383,6 +4382,8 @@ class Window(QWidget):
         self.theme_pick.select(self.settings["theme"])
         self.theme_pick.update()
         self.sync_file_icons()
+        if getattr(self, "id_page", None) is not None and self.id_page.isVisible():
+            self.id_page.setStyleSheet(id_style())      # раздел LOVI ID открыт прямо сейчас
         if hasattr(self, "tray_pick"):
             self.tray_pick.tint(self.tray_tone())
             self.paint_tray()
@@ -4399,24 +4400,15 @@ class Window(QWidget):
                 page.retheme()
         self.update()
         title_bar(self, self.look_dark())
-        if fade:
-            fade.start()
         if drop:
-            drop.start(self.theme_dropped)
+            drop.start(light, self.theme_dropped)
 
     def theme_dropped(self):
         self.theme_drop = None
 
     def set_theme(self, mode):
-        was = self.dark_now()
         self.set_option("theme", mode)
-        pick = self.theme_pick
-        if pick.isVisible() and was != self.dark_now():  # «Капля» падает из переключателя
-            self.drop_from = QPointF(pick.mapTo(self, pick.pick_point()))
-        try:
-            self.apply_theme()
-        finally:
-            self.drop_from = None
+        self.apply_theme()
 
     def hue_picked(self, hue):
         self.settings["hue"] = hue
