@@ -16,7 +16,7 @@ const document = {body:thing("body"), hidden:false, documentElement:{}, getEleme
 Object.assign(document.getElementById("view"), {videoWidth:3000, videoHeight:4000, play: async () => {}});
 const sent = [], ws = {readyState:1, bufferedAmount:0, send: m => sent.push(typeof m === "string" ? JSON.parse(m) : {photo:m[0]}), close() { this.readyState = 3; }};
 const world = {document, window:{}, location:{pathname:"/x/", host:"x"}, navigator:{mediaDevices:{getUserMedia: async () => stream()}, wakeLock:{request: async () => ({release: async () => {}})}}, localStorage:{getItem: () => "me"},
-  getComputedStyle: () => ({getPropertyValue: () => "#fff"}), requestAnimationFrame() {}, addEventListener() {}, innerWidth:400, innerHeight:800, devicePixelRatio:1,
+  getComputedStyle: () => ({getPropertyValue: () => "#fff"}), Image: class { set src(v) { this.width = this.height = 1; } }, requestAnimationFrame() {}, addEventListener() {}, innerWidth:400, innerHeight:800, devicePixelRatio:1,
   setInterval: f => loops.push(f), fetch: async () => { throw new Error("нет сети"); }, WebSocket: function () { return ws; }};
 const steps = fs.readFileSync(process.argv[3], "utf8");
 const run = new Function(...Object.keys(world), "sent", "wire", "lights", "loops", code + `

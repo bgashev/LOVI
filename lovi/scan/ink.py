@@ -27,14 +27,14 @@ class Look:
     light: int = 0
     sharp: int = 40
     colour: int = 0
-    smart: bool = True          # чёткость нейросетью
+    dust: bool = True           # убрать крапинки: грязь от ксерокса и пыль
 
     def turned(self, view):
         """Другой вид: ползунки встают в его начальные места."""
-        return replace(Look(view=view, smart=self.smart), **START[view])
+        return replace(Look(view=view, dust=self.dust), **START[view])
 
     def moved(self, name, value):
-        return replace(self, **{name: value if name == "smart" else int(value)})
+        return replace(self, **{name: value if name == "dust" else int(value)})
 
     def fresh(self):
         return self == self.turned(self.view)
@@ -118,18 +118,39 @@ class Sheet:
     picture: np.ndarray         # 1 — картинка на листе, 0 — бумага
     black: float                # насколько тёмные на листе буквы
     reach: float                # размер мелочи: от него радиус резкости
-    clear: np.ndarray = None    # яркость после нейросети чёткости: считается один раз, когда понадобится
+    clear: np.ndarray = None    # яркость без крапинок: считается один раз, когда понадобится
 
-    def light(self, smart):
-        if not smart:
+    def light(self, dust):
+        if not dust:
             return self.tone
         if self.clear is None:
-            from . import crisp
-            try:
-                self.clear = crisp.sharpen(self.tone)
-            except Exception:           # нет onnxruntime — лист всё равно выйдет, просто мягче
-                self.clear = self.tone
+            self.clear = dusted(self)
         return self.clear
+
+
+def dusted(sheet):
+    """Без крапинок: стираем мелкие бледные пятна, рядом с которыми нет ничего написанного. Точки, запятые
+    и «ё» стоят у букв, а карандаш и линейки длинные, поэтому остаются."""
+    tone, reach = sheet.tone, sheet.reach
+    marks, count = ndimage.label(tone < .87, np.ones((3, 3)))
+    if not count:
+        return tone
+    size = np.bincount(marks.ravel())
+    deep = np.full(count + 1, 1.0)
+    deep[1:] = ndimage.minimum(tone, marks, range(1, count + 1))
+    small = size <= max(6, (6.5 * reach) ** 2)
+    small[0] = False
+    k = max(1, round(3 * reach))                     # соседей ищем на уменьшенном листе: так в разы быстрее
+    high, wide = tone.shape
+    real = np.pad(~small[marks] & (marks > 0), ((0, -high % k), (0, -wide % k)))
+    real = real.reshape(real.shape[0] // k, k, -1, k).any((1, 3))
+    near = ndimage.binary_dilation(real, np.ones((3, 3)), iterations=3).repeat(k, 0).repeat(k, 1)[:high, :wide]
+    beside = np.zeros(count + 1, bool)
+    beside[np.unique(marks[near])] = True
+    gone = small & ~beside & (deep > .30)
+    gone[0] = False
+    spot = ndimage.binary_dilation(gone[marks], np.ones((3, 3)), iterations=max(1, round(reach))) & ((marks == 0) | gone[marks])
+    return np.where(spot & (sheet.picture < .2), np.maximum(tone, 1), tone).astype(np.float32)
 
 
 def prepare(image):
@@ -219,7 +240,7 @@ def finish(sheet, look, bits=False):
     """Готовая страница. bits — для «Ч/Б» отдать настоящие два цвета (картинки — точками)."""
     if look.view == "photo":
         return photo(sheet, look)
-    tone = edges(sheet.light(look.smart), sheet, look.sharp)
+    tone = edges(sheet.light(look.dust), sheet, look.sharp)
     if look.view in ("fine", "pencil"):
         return Image.fromarray((fine(tone, sheet, look, look.view == "pencil") * 255 + .5).astype(np.uint8))
     if look.view in ("bw", "bold"):
@@ -259,8 +280,8 @@ def photo(sheet, look):
     data = np.asarray(sheet.source, np.float32) / 255
     tone = data @ np.array([.30, .59, .11], np.float32)
     tint = (data - tone[..., None]) * (1 + look.colour / 50)
-    if look.smart:              # сеть смотрит на лист без теней; её поправку переносим на настоящий снимок
-        tone = tone * np.clip(sheet.light(True) / np.maximum(sheet.tone, .05), .5, 1.6)
+    if look.dust:               # крапинки видны на листе без теней; поправку переносим на настоящий снимок
+        tone = tone * np.clip(sheet.light(True) / np.maximum(sheet.tone, .05), 1, 3)
     tone = edges(tone, sheet, look.sharp)
     if look.clean:
         tone = tone / max(.3, 1 - .35 * look.clean / 100 * (1 - float(np.percentile(tone[::9, ::9], 90))) * 2)

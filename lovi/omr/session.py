@@ -16,7 +16,7 @@ from PySide6.QtGui import QImage
 
 from .. import bridge, store, toolwork
 from ..phonecam import cert, server
-from . import edges, join, paper, reading
+from . import join, leaf, paper, reading
 
 PAGE = Path(__file__).with_name("camera.html")
 PHOTO = 16 * 1024 * 1024            # самый большой снимок
@@ -45,7 +45,7 @@ class Page:
         self.clean = paper.whiten(self.flat)
         self.face = paper.face(paper.grey(self.flat, 1100))
         self.stamp += 1                     # картинка сменилась: окно перерисует
-        small = self.flat.convert("RGB")
+        small = self.clean.convert("RGB")            # на экране бумага белая, как и для чтения
         small.thumbnail((1400, 1400), Image.LANCZOS)
         self.wide = picture(small)
 
@@ -82,6 +82,18 @@ class Page:
             if over > .25 * (x1 - x0) * (y1 - y0):
                 return True
         return False
+
+
+def shot_of(image, quad):
+    """Снимок для экрана: маленькая копия и углы листа на ней по кругу от левого верхнего. Боком снятый лист тоже ляжет ровно."""
+    if quad is None:
+        return None, None
+    small = image.convert("RGB")
+    small.thumbnail((1100, 1100), Image.LANCZOS)
+    points = np.asarray(quad, float)
+    around = points[np.argsort(np.arctan2(points[:, 1] - points[:, 1].mean(), points[:, 0] - points[:, 0].mean()))]
+    first = int(np.argmin(around.sum(axis=1)))
+    return picture(small), [tuple(map(float, p)) for p in np.roll(around, -first, axis=0)]
 
 
 def picture(image):
@@ -136,7 +148,7 @@ def cut(image, quad):
 def straight(image, quad=None):
     """Фото или скан → ровный лист. Без углов ищем их сами; не нашлись — лист и так во весь кадр."""
     if quad is None:
-        quad = edges.find(image, paper.find(paper.grey(image, 720)))
+        quad = leaf.find(image)
         if quad is not None and (paper.area(quad) > .96 or cut(image, quad)):
             quad = None
     flat = paper.flatten(image, quad) if quad is not None else image
@@ -187,8 +199,8 @@ class Session(QObject):
             self.hub = server.Hub(self.ip, {"mode": "video"}, self.got_frame, None, pair, page=PAGE,
                                   photo=self.got_photo, heard=self.heard, limit=PHOTO)
             self.hub.accent = accent
-            if self.words:
-                self.hub.words = self.words
+            words = self.words
+            self.hub.words = lambda page: leaf.embed(words(page) if words else page)
         except (OSError, ImportError, ValueError) as error:
             self.problem = f"Не получилось включить камеру: {error}"
         self.changed.emit()
@@ -250,7 +262,6 @@ class Session(QObject):
             first, self.resting = not self.resting, True
             self.tell({"t": "rest"})        # телефон повторяет «Готово», пока не услышит ответ
             if first:
-                self.shown = None
                 self.give_up()
                 self.finished.emit()
 
@@ -269,9 +280,6 @@ class Session(QObject):
             if data is None or hub is None or self.resting:
                 continue
             try:
-                image = QImage.fromData(data, "JPG")
-                if image.isNull():
-                    continue
                 self.watcher.colour = Image.open(io.BytesIO(data)).convert("RGB")
                 grey = paper.grey(self.watcher.colour, paper.LIVE)
                 if self.fixing:
@@ -280,7 +288,7 @@ class Session(QObject):
                     seen = self.watcher.look(grey)
             except Exception:
                 continue                    # один битый кадр съёмку не останавливает
-            self.shown, self.seen = image, seen
+            self.seen = seen
             quad = seen["quad"]
             hub.tell({"t": "see", "q": None if quad is None else [[round(float(v), 4) for v in p] for p in quad],
                       "hint": seen["hint"], "share": round(seen["share"], 2), "can": seen["hint"] in ("ok", "hold")})
@@ -318,10 +326,11 @@ class Session(QObject):
         return self.seen["quad"] if quad is None else quad
 
     def take(self, image):
-        quad, live = edges.find(image, paper.find(paper.grey(image, 720))), self.live_quad()
+        quad, live = leaf.find(image), self.live_quad()
         if quad is None and live is not None:
             quad = live            # на снимке край не нашёлся — берём из живого кадра
         page = Page(straight(image, quad))
+        page.shot, page.corners = shot_of(image, quad)
         if len(paper.staves(paper.grey(page.flat, 1800))) < 3:
             self.watcher.rearm()
             return self.tell({"t": "again", "hint": "music"})

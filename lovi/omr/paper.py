@@ -234,15 +234,14 @@ class Watcher:
     RARE = .06                  # телефон следит за дрожью сам и шлёт кадры реже: между ними лист успевает уплыть
     rare = False
 
-    colour = None               # тот же кадр в цвете: по нему виднее края белого листа на светлом столе
+    colour = None               # тот же кадр в цвете: сеть, которая ищет лист, училась на цветных
+    cropped = False             # лист в кадре есть, но не влез
 
     def spot(self, data):
-        from . import edges
-        if self.colour is None:
-            return find(data)
-        if self.holder is None:
-            self.holder = edges.Holder()
-        return self.holder.look(self.colour, lambda: find(data))
+        from . import leaf
+        seen = leaf.look(self.colour or Image.fromarray(data.clip(0, 255).astype(np.uint8)))
+        self.cropped = seen["there"] and not seen["whole"]
+        return seen["quad"]
 
     def follow(self, data):
         """Новый кадр: рамка идёт за листом. Возвращает (сдвиг рамки, перемена всего кадра)."""
@@ -252,7 +251,7 @@ class Watcher:
         self.last = thumb
         if got is None:
             self.lost += 1
-            if self.lost > 5:
+            if self.lost > 2:
                 self.quad = None
             return wave, wave
         step = 1.0 if self.quad is None else float(np.abs(got - self.quad).max())
@@ -276,7 +275,6 @@ class Watcher:
 
     def __init__(self):
         self.quad, self.calm, self.last, self.lost = None, 0, None, 0
-        self.holder = None      # помнит лист между кадрами, пока кадры цветные
         self.fired = False      # эту страницу уже сняли: ждём, пока её сменят
         self.sign = []
 
@@ -334,7 +332,7 @@ class Watcher:
         if light < 70:
             return "dark"
         if self.quad is None:
-            return "page" if len(rows) < 6 else "edges"
+            return "back" if self.cropped else "page" if len(rows) < 6 else "edges"
         q = self.quad
         if cut(data, q):
             return "back"

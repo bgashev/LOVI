@@ -6,7 +6,7 @@ import threading
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFileDialog
 
 from .. import heavy, toolwork
@@ -29,7 +29,7 @@ SIZES = (("a4", "Лист А4"), ("own", "Как снят"))
 START = {"kind": "pdf", "quality": "normal", "size": "a4", "text": True, "folder": ""}
 TIPS = {"tool.turn": "Повернуть", "tool.frame": "Рамка листа", "tool.curtain": "Сравнить со снимком", "tool.bin": "Убрать лист",
         "tool.out": "Отдалить", "tool.in": "Приблизить", "tool.fit": "Вписать", "back": "Назад к инструментам",
-        "gear": "Формат, качество и папка", "reset": "Вернуть как было", "star": "Сделать этот вид обычным для всех сканов", "smart": "Маленькая нейросеть возвращает буквам и рисунку чёткие края", "plus": "Добавить фото и PDF"}
+        "gear": "Формат, качество и папка", "reset": "Вернуть как было", "star": "Сделать этот вид обычным для всех сканов", "dust": "Стереть грязь от ксерокса и пыль. Точки и запятые останутся", "plus": "Добавить фото и PDF"}
 
 
 def weight(size):
@@ -39,7 +39,9 @@ def weight(size):
 class Desk(base.Desk):
     SESSION, NAME, PICK = Session, "Сканер", "Фото и PDF"
     MASK = "Фото и PDF (*.pdf " + " ".join("*" + e for e in PICTURES) + ")"
-    RAIL, LEAF, RAIL_HEAD = 104, 150, 4
+    LEAF, RAIL_HEAD, FEW = 150, 4, 5
+    READING = "Собираю страницу"
+    SHOW_FILES = False                  # готовый файл сразу открываем с переливом «снимок → страница»
     HINTS = {**base.HINTS, "page": ("page", "Наведи телефон на лист"), "next": ("next", "Снято. Клади следующий лист"),
              "music": ("page", "Не вижу листа")}
     STEPS = (("scan", "Наведи камеру на код", "Телефон и компьютер в одной сети"),
@@ -69,6 +71,20 @@ class Desk(base.Desk):
         self.unpack = False             # телефон закончил: открыть листы, когда последний расправится
 
     # --- разметка ------------------------------------------------------------------------
+    @property
+    def RAIL(self):
+        """Лента слева: одна колонка, а когда листов много — три поменьше."""
+        return round(self.to("rail.w", 104.0 if len(self.session.pages) <= self.FEW else 178.0))
+
+    def columns(self):
+        if len(self.session.pages) <= self.FEW:
+            return 1, self.RAIL, self.LEAF + 10
+        side = (self.RAIL - 16) / 3
+        return 3, side, side * 1.414 + 24
+
+    def progress(self, page):
+        return None if page.state == "done" else 0.0
+
     def shown_rail(self):
         return self.to("rail", 1.0 if self.session.pages or self.session.coming else 0.0, 0.0)
 
@@ -81,10 +97,11 @@ class Desk(base.Desk):
         return QRectF(GAP - away, TOP + 60, self.RAIL, self.height() - TOP - 60 - 78)
 
     def panel(self):
-        return QRectF(self.width() - PANEL - GAP, TOP + 8, PANEL, self.height() - TOP - 8 - 78)
+        return QRectF(self.width() - PANEL - GAP, TOP + 8, PANEL, self.height() - TOP - 8 - 92)
 
     def leaf_spot(self, page, box):
-        return fitted(page.wide.size(), QRectF(box.left() + 9, box.top() + 4, box.width() - 18, box.height() - 32))
+        side = 9 if self.columns()[0] == 1 else 1
+        return fitted(page.wide.size(), QRectF(box.left() + side, box.top() + 4, box.width() - 2 * side, box.height() - (32 if side > 1 else 22)))
 
     @property
     def mode(self):
@@ -102,9 +119,8 @@ class Desk(base.Desk):
     # --- события -------------------------------------------------------------------------
     def on_landed(self, page):
         super().on_landed(page)
-        if self.session.phone:
-            return
-        self.choose(page)
+        if not self.session.phone:
+            self.choose(page)
 
     def choose(self, page):
         if page is not self.picked:
@@ -491,19 +507,19 @@ class Desk(base.Desk):
         p.drawEllipse(cell)
         art.sign(p, "again", QRectF(cell.center().x() - 9, cell.center().y() - 9, 18, 18), tinted(T["fg"], .35 if fresh else 1))
         y += 46
-        high = max(66.0, min(112.0, (box.height() - 46 - 6 * 42 - 8) / 3 - 7))
+        high = max(60.0, min(112.0, (box.height() - 46 - 6 * 42 - 8) / 3 - 7))
         wide = (box.width() - 16) / 3
         for n, (view, name) in enumerate(ink.VIEWS):
             self.paint_view(p, page, QRectF(box.left() + n % 3 * (wide + 8), y + n // 3 * (high + 7), wide, high), view, name)
         y += 3 * (high + 7) + 5
         cell = QRectF(box.left(), y, box.width(), 36)
-        lit = self.spot(cell, "smart")
+        lit = self.spot(cell, "dust")
         p.setPen(Qt.NoPen)
         p.setBrush(blend(cool(), T["card"], .5 * lit))
         p.drawRoundedRect(cell, 18, 18)
-        glow = self.to("smart", float(page.look.smart))
+        glow = self.to("dust", float(page.look.dust))
         sheetart.sign(p, "spark", QRectF(cell.left() + 12, y + 9, 18, 18), blend(T["mu"], T["ac"], glow))
-        text(p, cell.adjusted(38, 0, -60, 0), "Детали нейросетью", 12, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, cell.adjusted(38, 0, -60, 0), "Убрать крапинки", 12, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter)
         from ..prefs.kit import glass_switch
         glass_switch(p, QRectF(cell.right() - 50, y + 6, 42, 24), glow)
         y += 42
@@ -616,18 +632,16 @@ class Desk(base.Desk):
         p.setClipRect(view, Qt.IntersectClip)
         for n, page in enumerate(pages):
             if not (self.held_ and self.held_[0] is page):
-                place = self.to(f"y.{page.id}", float(n), float(n) + .4)
-                self.paint_leaf(p, page, self.leaf_box(place), n, now, view)
+                self.paint_leaf(p, page, self.place(page, n), n, now, view)
         for n in range(self.session.coming):
             self.paint_ghost(p, self.leaf_box(len(pages) + n), now)
-        if self.held_ and self.held_[0] in pages:
-            page, y = self.held_[0], self.held_[1]
-            self.paint_leaf(p, page, QRectF(rail.left(), y, rail.width(), self.LEAF), pages.index(page), now, view, True)
+        self.paint_held(p, now, view)
+        self.melt(p, view)
         p.restore()
 
     def most_scroll(self):
-        count = len(self.session.pages) + self.session.coming
-        return max(0.0, count * (self.LEAF + 10) - self.rail().height())
+        many, _, row = self.columns()
+        return max(0.0, math.ceil((len(self.session.pages) + self.session.coming) / many) * row - self.rail().height())
 
     def paint_ghost(self, p, box, now):
         """Лист ещё расправляется: по пустой карточке идёт блик."""
@@ -643,52 +657,8 @@ class Desk(base.Desk):
         p.fillRect(leaf, veil)
         p.restore()
 
-    def tiny(self, page):
-        ratio = self.devicePixelRatioF()
-        stamp = (page.stamp, ratio)
-        if getattr(page, "small_for", None) != stamp:
-            page.small = page.wide.scaled(QSize(round((self.RAIL - 18) * ratio), round((self.LEAF - 32) * ratio)), Qt.KeepAspectRatio,
-                                          Qt.SmoothTransformation)
-            page.small_for = stamp
-        return page.small
-
     def paint_leaf(self, p, page, box, n, now, view, held=False):
-        if not box.intersects(view) or page.wide is None:
-            return
-        seen = self.to(f"b.{page.id}", 1.0, 0.0)
-        lit = self.spot(box, f"leaf.{page.id}") if view.contains(box.center()) else 0.0
-        chosen = self.to(f"c.{page.id}", 1.0 if self.picked is page else 0.0)
-        leaf = self.leaf_spot(page, box).translated(0, -2 * lit)
-        if self.fly and self.fly[0] is page:
-            return
-        p.save()
-        p.setOpacity(p.opacity() * seen)
-        p.setPen(Qt.NoPen)
-        for grow, alpha in (((12, 14), (5, 30)) if held else ((5, 10), (2, 22))):
-            p.setBrush(QColor(0, 0, 0, alpha))
-            p.drawRoundedRect(leaf.adjusted(-grow, -grow + 3, grow, grow + 3), 5 + grow, 5 + grow)
-        p.save()
-        p.setClipPath(self.rounded(leaf, 5), Qt.IntersectClip)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawImage(leaf, self.tiny(page))
-        if page.state == "wait":
-            p.fillRect(leaf, tinted(T["bg"], .5))
-        p.restore()
-        if chosen > .01:
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(tinted(T["ac"], chosen), 2.2))
-            p.drawRoundedRect(leaf.adjusted(-3.5, -3.5, 3.5, 3.5), 8, 8)
-        bad = bool(page.spots) or page.state == "fail"
-        text(p, QRectF(box.left(), leaf.bottom() + 5 + 2 * lit, box.width(), 18), str(n + 1), 12,
-             "#E8982E" if bad else blend(T["mu"], T["fg"], max(lit, chosen)), 700)
-        if lit > .01 and not held:
-            cell = QRectF(leaf.right() - 13, leaf.top() - 9, 24, 24)
-            hot = self.spot(cell, f"drop.{page.id}")
-            p.setPen(Qt.NoPen)
-            p.setBrush(tinted(blend(T["fg"], T["bad"], hot), lit))
-            p.drawEllipse(cell)
-            art.sign(p, "close", cell.adjusted(6, 6, -6, -6), tinted(T["bg"], lit), 2.4)
-        p.restore()
+        self.paint_thumb(p, page, box, n, now, view, held)
 
     # --- низ ---
     def paint_foot(self, p, now):
@@ -702,43 +672,25 @@ class Desk(base.Desk):
         elif session.pages:
             self.pill(p, QRectF(x, y, 170, 46), "К страницам", "pages", "page")
         box = self.panel()
-        gear = QRectF(box.left(), y, 46, 46)
+        gear = QRectF(box.left() - 46 - GAP / 2, y, 46, 46)
         lit, on = self.spot(gear, "gear"), self.to("gear.on", float(self.gear))
         p.setPen(Qt.NoPen)
         p.setBrush(blend(blend(cool(), T["card"], lit), T["fg"], on))
         p.drawEllipse(gear)
         sheetart.sign(p, "tune", QRectF(gear.center().x() - 11, gear.center().y() - 11, 22, 22), blend(T["fg"], T["bg"], on))
-        main = QRectF(box.left() + 54, y, box.width() - 54, 46)
+        count = len(session.pages)
+        main = QRectF(box.left(), self.height() - 84, box.width(), 72)
         if self.saving:
-            self.paint_saving(p, main, now)
+            share, line = self.saving
+            words = "Остановить" if self.over == "stop" else "Сохраняю"
+            self.paint_go(p, main, words, "stop", line, True, self.to("save", share, 0.0))
         else:
             ready = bool(session.pages or session.coming) and not self.result
-            line = "Дорисовываю…" if self.wish else f"Сохранить {dict(FORMATS)[self.options['kind']]}"
-            self.pill(p, main, line, "gather", "wait" if self.wish else "page", True, ready and not self.wish)
+            note = f"{count} {plural(count, 'лист', 'листа', 'листов')}" if count else "Листов пока нет"
+            self.paint_go(p, main, "Дорисовываю" if self.wish else "Сохранить", "gather", note, ready and not self.wish,
+                          choice="" if self.wish else dict(FORMATS)[self.options["kind"]], dim=not ready)
         if self.wish and not session.busy:
             self.gather()
-
-    def paint_saving(self, p, box, now):
-        share, line = self.saving
-        lit = self.spot(box, "stop")
-        shape = self.rounded(box, box.height() / 2)
-        p.fillPath(shape, cool())
-        p.save()
-        p.setClipPath(shape, Qt.IntersectClip)
-        part = self.to("save", share, 0.0)
-        p.fillRect(QRectF(box.left(), box.top(), box.width() * part, box.height()), QColor(T["ac"]))
-        x = box.left() + box.width() * part * ((now * .7) % 1.4 - .2)
-        veil = QLinearGradient(x - 40, 0, x + 40, 0)
-        for at, alpha in ((0, 0), (.5, .25), (1, 0)):
-            veil.setColorAt(at, tinted("#FFFFFF", alpha))
-        p.fillRect(QRectF(box.left(), box.top(), box.width() * part, box.height()), veil)
-        p.restore()
-        words = "Остановить" if lit > .5 else line
-        text(p, box, words, 13, T["fg"], 700)
-        p.save()
-        p.setClipRect(QRectF(box.left(), box.top(), box.width() * part, box.height()), Qt.IntersectClip)
-        text(p, box, words, 13, T["on"], 700)
-        p.restore()
 
     def paint_gear(self, p, now):
         """Плашка «что получится»: формат, качество, лист, текст внутри и папка."""
@@ -941,6 +893,9 @@ class Desk(base.Desk):
             self.option(name, value)
         elif key == "text":
             self.option("text", not self.options["text"])
+        elif key == "format":
+            kinds = [kind for kind, _ in FORMATS]
+            self.option("kind", kinds[(kinds.index(self.options["kind"]) + 1) % len(kinds)])
         elif key == "gear":
             self.gear = not self.gear
         elif key == "folder":
@@ -962,9 +917,9 @@ class Desk(base.Desk):
             self.starred = time.monotonic()
             self.option("kind", self.options["kind"])
             self.say(f"Новые сканы будут в виде «{dict(ink.VIEWS)[self.default.view]}»")
-        elif key == "smart" and self.shown_page():
+        elif key == "dust" and self.shown_page():
             one = self.shown_page()
-            session.restyle(one, one.look.moved("smart", not one.look.smart))
+            session.restyle(one, one.look.moved("dust", not one.look.dust))
         elif key == "reset" and self.shown_page():
             one = self.shown_page()
             session.restyle(one, one.look.turned(one.look.view))

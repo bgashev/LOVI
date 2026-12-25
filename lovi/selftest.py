@@ -484,7 +484,7 @@ def run_selftest(report_path) -> int:
 
     def phone_camera():
         from .phonecam import cert, server
-        if "LOVI Камера" not in server.PAGE.read_text(encoding="utf-8"):
+        if "Камера" not in server.PAGE.read_text(encoding="utf-8"):
             raise RuntimeError("нет страницы камеры")
         with tempfile.TemporaryDirectory() as folder:
             server.Hub(certificate=cert.ensure(folder, "127.0.0.1")).stop()
@@ -513,8 +513,9 @@ def run_selftest(report_path) -> int:
         """«Сканер» собирает двухцветный и цветной PDF в отдельном процессе."""
         from PIL import Image, ImageDraw
         from . import heavy
-        from .scan import crisp, ink
-        crisp.net()                     # сеть чёткости лежит внутри
+        from .omr import leaf
+        from .scan import ink
+        leaf.net(), leaf.embed(b"")        # сеть, которая ищет лист, лежит внутри
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             source = os.path.join(folder, "page.png")
             page = Image.new("RGB", (700, 990), "white")
