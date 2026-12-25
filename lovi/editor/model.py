@@ -9,11 +9,13 @@ from dataclasses import asdict, dataclass, field, fields
 
 FPS = 30
 FORMATS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "led": (1280, 720)}
-TRACKS = ("text", "over", "main", "sound")  # сверху вниз, как на экране
-SPEEDS = (.25, .5, 1.0, 1.5, 2.0, 4.0)
+TRACKS = ("text2", "text", "over2", "over", "main", "sound", "sound2")  # сверху вниз, как на экране
+LAYERS = ("over", "over2", "text", "text2")                               # что поверх главной дорожки, снизу вверх
+SPEEDS = (.25, .5, .75, 1.0, 1.25, 1.5, 2.0, 4.0)
 STILL = 4.0       # сколько секунд стоит картинка, пока её не растянули
 LEAST = 3 / FPS   # короче трёх кадров клип не делаем
 VERSION = 1
+FILLERS = {"э", "эм", "ээ", "эээ", "мм", "ммм", "хм", "ам", "um", "uh", "erm", "uhm", "hmm", "әә", "әм"}
 
 
 def q(seconds):
@@ -21,7 +23,13 @@ def q(seconds):
     return round(round(float(seconds) * FPS) / FPS, 6)
 
 
+def sort(track):
+    """Вид дорожки: у титров, вставок и звука их по две."""
+    return track.rstrip("2")
+
+
 def accepts(track, kind):
+    track = sort(track)
     if track == "text":
         return kind == "text"
     return kind == "audio" if track == "sound" else kind in ("video", "image")
@@ -57,6 +65,12 @@ class Clip:
     anim_out_dur: float = .6
     text: str = ""          # что написано в клипе-надписи
     look: dict = field(default_factory=dict)  # оформление надписи (titles.BASE)
+    bright: float = 1.0     # цвет: яркость, контраст, насыщенность, теплота (−1…1)
+    contrast: float = 1.0
+    sat: float = 1.0
+    warm: float = 0.0
+    join: str = ""          # переход с прошлого клипа главной дорожки (anim.KEYS) и сколько секунд
+    join_dur: float = .5
 
     @property
     def end(self):
@@ -65,6 +79,11 @@ class Clip:
     @property
     def name(self):
         return os.path.basename(self.path)
+
+    @property
+    def tinted(self):
+        """Меняли ли цвет."""
+        return (self.bright, self.contrast, self.sat, self.warm) != (1.0, 1.0, 1.0, 0.0)
 
     @property
     def still(self):
@@ -99,6 +118,9 @@ class Project:
     clips: list = field(default_factory=list)
     markers: list = field(default_factory=list)  # [секунда, подпись]
     last_id: int = 0
+    speech: dict = field(default_factory=dict)   # файл → [[слово, начало, конец]] в секундах файла
+    beats: dict = field(default_factory=dict)    # файл → [секунды долей]
+    captions: dict = field(default_factory=dict)  # субтитры: {"on", "style", "y"}
 
     # --- чтение ------------------------------------------------------------
     @property
@@ -151,7 +173,7 @@ class Project:
         clip = Clip(self.last_id, track, media["path"], kind, start, dur, src, length,
                     media.get("width", 0), media.get("height", 0), bool(media.get("sound")),
                     media.get("hdr", ""))
-        if track == "over":
+        if sort(track) == "over":
             clip.scale = .5
         self.clips.append(clip)
         return clip
@@ -169,9 +191,178 @@ class Project:
             right.src = q(clip.src + (t - clip.start) * clip.speed)
         clip.dur = q(t - clip.start)
         right.fade_in, clip.fade_out = 0.0, 0.0
-        right.anim_in, clip.anim_out = "", ""
+        right.anim_in, clip.anim_out, right.join = "", "", ""
         self.clips.append(right)
         return right
+
+    # --- магнитная главная дорожка: клипы держатся вместе --------------------
+    def joints(self):
+        """Стыки главной дорожки вместе с началом и концом."""
+        return sorted({0.0, *(c.start for c in self.on("main")), *(c.end for c in self.on("main"))})
+
+    def music(self, clip):
+        """Подложка под весь ролик: её правки речи не режут."""
+        return sort(clip.track) == "sound" and clip.path not in self.speech
+
+    def insert(self, media, t, src=0.0, dur=None):
+        """Умная вставка: в ближайший к t стык, остальное раздвигается вместе с титрами и вставками."""
+        at = min(self.joints(), key=lambda j: abs(j - t))
+        clip = self.add(media, "main", None, src, dur)
+        self.clips.remove(clip)
+        self.push(at, clip.dur)
+        clip.start = at
+        self.clips.append(clip)
+        return clip
+
+    def push(self, at, dur):
+        for other in self.clips:
+            if other.start >= at - 1e-6 and not self.music(other):
+                other.start = q(other.start + dur)
+        self.markers = [[q(m + dur) if m >= at - 1e-6 else m, n] for m, n in self.markers]
+
+    def pack(self):
+        """Убрать дыры главной дорожки. Прицепленное к клипам едет вместе с ними."""
+        now = 0.0
+        for clip in self.on("main"):
+            gap = q(clip.start - now)
+            if gap > .5 / FPS:
+                self.ripple(now, clip.start)
+            now = q(clip.end if clip.start <= now + 1e-6 else now + clip.dur)
+
+    def ripple(self, a, b):
+        """Вырезать промежуток из всего, кроме музыки, и сомкнуть. Сколько секунд убрали."""
+        a, b = q(max(0.0, a)), q(b)
+        for clip in self.on("main"):                        # обрезок в пару кадров не оставляем: он стал бы дырой
+            if clip.start < a < clip.start + LEAST - 1e-6:
+                a = clip.start
+            if clip.end - LEAST + 1e-6 < b < clip.end:
+                b = clip.end
+        long = q(b - a)
+        if long < .5 / FPS:
+            return 0.0
+        for clip in list(self.clips):
+            if self.music(clip) or clip.end <= a + 1e-6:
+                continue
+            if clip.start >= b - 1e-6:
+                clip.start = q(clip.start - long)
+                continue
+            left, right = q(a - clip.start), q(clip.end - b)
+            if left >= LEAST - 1e-6 and right >= LEAST - 1e-6:
+                self.last_id += 1
+                other = Clip(**asdict(clip))
+                other.id, other.start, other.dur = self.last_id, a, right
+                other.src = clip.src if clip.still else q(clip.src + (b - clip.start) * clip.speed)
+                other.fade_in, other.anim_in, other.join = 0.0, "", ""
+                clip.dur, clip.fade_out, clip.anim_out = left, 0.0, ""
+                self.clips.append(other)
+            elif left >= LEAST - 1e-6:
+                clip.dur = left
+            elif right >= LEAST - 1e-6:
+                if not clip.still:
+                    clip.src = q(clip.src + (b - clip.start) * clip.speed)
+                clip.start, clip.dur = a, right
+            else:
+                self.clips.remove(clip)
+        self.markers = [[q(m - long) if m >= b else m, n] for m, n in self.markers if not a < m < b]
+        total = max((c.end for c in self.clips if not self.music(c)), default=0.0)
+        for clip in list(self.clips):                       # музыка не звучит дольше ролика
+            if total and self.music(clip) and clip.end > total:
+                if clip.start >= total - LEAST:
+                    self.clips.remove(clip)
+                else:
+                    clip.dur = q(total - clip.start)
+        return long
+
+    def reorder(self, ident, t):
+        """Перенести клип главной дорожки на другое место: остальные смыкаются и расступаются.
+        Титры и вставки, стоявшие над ним, едут с ним."""
+        clip = self.get(ident)
+        if not clip or clip.track != "main":
+            return False
+        start, end = clip.start, clip.end
+        riders = [c for c in self.clips if c.track in LAYERS and start - 1e-6 <= c.start < end - 1e-6]
+        away = [c for c in self.clips if c is not clip and c not in riders and not self.music(c) and c.start >= end - 1e-6]
+        places = [j for j in self.joints() if not start + 1e-6 < j < end - 1e-6]
+        at = min(places, key=lambda j: abs(j - t))
+        if at in (start, end) or abs(at - start) < 1e-6 or abs(at - end) < 1e-6:
+            return False
+        for other in away:
+            other.start = q(other.start - clip.dur)
+        at = q(at - clip.dur) if at > start else at
+        rest = [c for c in self.clips if c is not clip and c not in riders and not self.music(c) and c.start >= at - 1e-6]
+        for other in rest:
+            other.start = q(other.start + clip.dur)
+        for rider in riders:
+            rider.start = q(rider.start - start + at)
+        clip.start = at
+        first = next(iter(self.on("main")), None)
+        if first is not None:
+            first.join = ""                                 # у первого клипа переходить не с чего
+        return True
+
+    # --- слова ------------------------------------------------------------------
+    def words(self):
+        """Слова речи на ленте: [(слово, начало, конец)]. Вырезали кусок клипа — слова из него ушли сами."""
+        out = []
+        for clip in self.clips:
+            if clip.kind == "text" or clip.kind == "image" or clip.volume <= 0 and clip.kind == "video" and not clip.sound:
+                continue
+            for word, a, b in self.speech.get(clip.path, ()):
+                x, y = clip.start + (a - clip.src) / clip.speed, clip.start + (b - clip.src) / clip.speed
+                middle = (x + y) / 2
+                if clip.start <= middle < clip.end:
+                    out.append((word, max(x, clip.start), min(y, clip.end)))
+        return sorted(out, key=lambda w: w[1])
+
+    def pauses(self, least=.45, leave=.12):
+        """Тишина между словами и слова-паразиты: [(начало, конец)], с конца к началу."""
+        found, last = [], None
+        for word, a, b in self.words():
+            if last is not None and a - last >= least:
+                found.append((last + leave, a - leave))
+            if word.lower().strip(".,!?…-–—") in FILLERS:
+                found.append((a, b))
+            last = b
+        return sorted(found, reverse=True)
+
+    def tighten(self):
+        """Убрать паузы и «эм». (сколько мест, сколько секунд)."""
+        found = self.pauses()
+        return len(found), sum(self.ripple(a, b) for a, b in found)
+
+    def beat_times(self):
+        """Доли музыки на ленте."""
+        out = set()
+        for clip in self.clips:
+            for beat in self.beats.get(clip.path, ()) if clip.kind != "text" else ():
+                t = clip.start + (beat - clip.src) / clip.speed
+                if clip.start <= t < clip.end:
+                    out.add(q(t))
+        return sorted(out)
+
+    def to_beat(self):
+        """Стыки главной дорожки переехать на ближайшие доли. Сколько сдвинули."""
+        beats, moved = self.beat_times(), 0
+        if len(beats) < 2:
+            return 0
+        reach = (beats[-1] - beats[0]) / (len(beats) - 1)
+        for ident in [c.id for c in self.on("main")]:
+            clip = self.get(ident)
+            most = 1e9 if clip.still else (clip.length - clip.src) / clip.speed
+            fits = [b for b in beats if LEAST <= b - clip.start <= most + 1e-6]
+            if not fits:
+                continue
+            goal = min(fits, key=lambda b: abs(b - clip.end))
+            long = q(goal - clip.start)
+            if abs(goal - clip.end) > reach or abs(goal - clip.end) < .5 / FPS:
+                continue
+            shift, end = q(long - clip.dur), clip.end
+            clip.dur = long
+            for other in self.clips:
+                if other is not clip and not self.music(other) and other.start >= end - 1e-6:
+                    other.start = q(other.start + shift)
+            moved += 1
+        return moved
 
     def delete(self, ident, ripple=False):
         """ripple: всё, что правее на этой же дорожке, подтягивается на место удалённого."""
@@ -298,7 +489,7 @@ class Project:
 
     # --- магнит -------------------------------------------------------------
     def stops(self, skip=None, playhead=None):
-        points = {0.0, *(m[0] for m in self.markers)}
+        points = {0.0, *(m[0] for m in self.markers), *(self.beat_times() if self.captions.get("beat", True) else ())}
         for c in self.clips:
             if c.id != skip:
                 points |= {c.start, c.end}
@@ -322,7 +513,8 @@ class Project:
     # --- сохранение ----------------------------------------------------------
     def to_json(self):
         return json.dumps({"version": VERSION, "fmt": self.fmt, "last_id": self.last_id,
-                           "markers": self.markers, "clips": [asdict(c) for c in self.clips]},
+                           "markers": self.markers, "clips": [asdict(c) for c in self.clips],
+                           "speech": self.speech, "beats": self.beats, "captions": self.captions},
                           ensure_ascii=False)
 
     @classmethod
@@ -334,12 +526,16 @@ class Project:
             clips = [Clip(**{k: v for k, v in item.items() if k in known})
                      for item in data["clips"]]
             project = cls(data["fmt"], clips, [[float(t), str(n)] for t, n in data["markers"]],
-                          int(data["last_id"]))
+                          int(data["last_id"]),
+                          {str(k): [[str(w), float(a), float(b)] for w, a, b in v] for k, v in (data.get("speech") or {}).items()},
+                          {str(k): [float(b) for b in v] for k, v in (data.get("beats") or {}).items()},
+                          dict(data.get("captions") or {}))
             if project.fmt not in FORMATS or any(
                     c.track not in TRACKS or not accepts(c.track, c.kind) or not c.dur > 0
                     or c.start < 0 or c.speed not in SPEEDS or c.rotate not in (0, 90, 180, 270)
                     or not isinstance(c.look, dict) or not 0 < c.anim_in_dur <= 10
-                    or not 0 < c.anim_out_dur <= 10 for c in clips):
+                    or not 0 < c.anim_out_dur <= 10 or not 0 < c.join_dur <= 10
+                    or not all(0 <= v <= 4 for v in (c.bright, c.contrast, c.sat)) or not -1 <= c.warm <= 1 for c in clips):
                 raise ValueError
         except (KeyError, TypeError, AttributeError, ValueError):
             raise ValueError("файл проекта повреждён") from None
