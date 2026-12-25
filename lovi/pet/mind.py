@@ -11,6 +11,7 @@ G = 1500
 SPEED = {"lazy": (52, .6), "usual": (92, 1.0), "quick": (165, 1.7)}
 HIGH_DROP = 170                 # с такой высоты уже нужен парашют
 SOFT = 92                       # скорость под куполом
+STROLL = {"lazy": .3, "usual": .5, "quick": .6}        # как часто после занятия на месте идёт размяться
 AWAY = ("squish", "poof", "pop", "held")
 
 
@@ -39,7 +40,7 @@ class Mind:
         self.ph, self.sq, self.sv, self.blink = 0.0, 1.0, 0.0, 2.0
         self.goal, self.look, self.wall, self.tx = None, None, None, 0.0
         self.flip, self.spin, self.fly, self.dur, self.par, self.open, self.may = 0.0, 0, 0.0, 1.0, 0.0, False, False
-        self.mouse, self.rush, self.puffs = None, 0.0, []
+        self.mouse, self.rush, self.puffs, self.rested = None, 0.0, [], False
 
     # --- мир ---
     def world(self, left, top, right, floor, icons, walls):
@@ -113,7 +114,10 @@ class Mind:
     def think(self):
         quick, r, here = SPEED[self.mood][1], self.rnd.random(), self.on
         others = [s for s in self.stands() if s is not here]
-        if r < .4:
+        rested, self.rested = self.rested, False
+        if rested and self.rnd.random() < STROLL[self.mood] and (self.down() or self.stroll()):
+            return
+        if r < (.18 if here is self.floor else .34):    # на полу больше гуляет, чем скачет
             options = [*others, self.floor] if here is not self.floor else others
             self.rnd.shuffle(options)
             for to in options:
@@ -121,23 +125,46 @@ class Mind:
                 found = self.plan(to, clamp(self.x + self.between(-200, 200), a, b) if to is self.floor else self.between(a, b))
                 if found:
                     return self.leap(found)
-        if r < .64:
-            a, b = here.edge
-            self.tx = clamp(self.x + self.between(120, 420) * self.rnd.choice((-1, 1)), a, b) if here is self.floor else self.between(a, b)
-            if abs(self.tx - self.x) > 14:
-                self.dir = 1 if self.tx > self.x else -1
-                return self.go("walk", 9)
-        if r < .7 and others:
+        if r < .66 and self.stroll():
+            return
+        self.rested = True                              # дальше занятия на месте: после них потянет пройтись
+        if r < .76 and others:
             self.look = self.rnd.choice(others)
             self.dir = 1 if self.look.x + self.look.w / 2 > self.x else -1
-            return self.go("sit", self.between(1.4, 3) / quick)
-        if r < .88:
-            return self.go(f"own{self.rnd.randrange(5)}", self.between(3.5, 5))
+            return self.go("sit", self.between(1.2, 2.6) / quick)
         if r < .91:
+            return self.go(f"own{self.rnd.randrange(5)}", self.between(3, 4.4))
+        if r < .935:
             return self.go("dance", self.between(2.5, 4))
-        if r < .94 or self.mood == "quick":
+        if r < .96 or self.mood == "quick":
             return self.go("ball", self.between(3, 5))
-        self.go("sleep", self.between(4, 9) if self.mood == "usual" else self.between(9, 20))
+        self.go("sleep", self.between(4, 8) if self.mood == "usual" else self.between(8, 16))
+
+    def down(self):
+        """На значке не разгуляешься: чаще спрыгнуть на пол и пройтись там."""
+        if self.on is self.floor or self.on.w > 200 or self.rnd.random() < .25:
+            return False
+        for _ in range(3):
+            found = self.plan(self.floor, clamp(self.x + self.between(-200, 200), *self.floor.edge))
+            if found:
+                self.leap(found)
+                return True
+        return False
+
+    def stroll(self):
+        """Пройтись пешком. По полу — далеко, чаще туда, где просторнее; на значке — до края."""
+        here = self.on
+        a, b = here.edge
+        if here is self.floor:
+            right = self.rnd.random() < clamp((b - self.x) / max(1.0, b - a), .15, .85)
+            self.tx = clamp(self.x + self.between(150, 460) * (1 if right else -1), a, b)
+        else:
+            self.tx = self.between(a, b)
+        if abs(self.tx - self.x) <= 14:
+            return False
+        self.dir = 1 if self.tx > self.x else -1
+        self.go("walk", 12)
+        return True
 
     # --- зажали ---
     def squeeze(self):
