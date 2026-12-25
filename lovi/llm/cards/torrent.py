@@ -1,4 +1,4 @@
-"""LOVI Торрент в разговоре целиком: добавить (magnet или .torrent) с выбором файлов, ход и
+"""Торрент в разговоре целиком: добавить (magnet или .torrent) с выбором файлов, ход и
 скорость, список загрузок, файлы, лимиты, убрать или удалить, создать свой .torrent."""
 import os
 from pathlib import Path
@@ -44,7 +44,7 @@ def line(*items):
 
 class TorrentCard(kit.Card):
     def __init__(self, made, page, fresh):
-        super().__init__("magnet", "LOVI Торрент")
+        super().__init__("magnet", "Торрент")
         self.made, self.page = made, page
         self.host = page.box.host
         self.service = self.host.start_torrents()
@@ -54,7 +54,7 @@ class TorrentCard(kit.Card):
         self.folder_key = kit.Glyph("folder", "Показать в папке", self.folder)
         self.drop_key = kit.Glyph("trash", "Убрать или удалить", self.ask_remove)
         self.actions(self.pause_key, self.folder_key, self.drop_key,
-                     kit.Glyph("open", "Открыть LOVI Торрент", self.window_))
+                     kit.Glyph("open", "Открыть Торрент", self.window_))
         if self.service is None:
             for key in (self.pause_key, self.folder_key, self.drop_key):
                 key.setEnabled(False)
@@ -267,13 +267,13 @@ class TorrentCard(kit.Card):
             self.files_for = mark
             numbers = self.paths(item) if item else {}
             self.file_rows = [
-                FileRow(os.path.basename(path), "", wanted,
+                FileRow(os.path.basename(path), "", bool(wanted),
                         lambda on, i=numbers[path], k=item.key: self.service.engine.want(k, i, on),
                         lambda p=os.path.join(item.folder, path): self.open_path(p))
-                for path, _, _, wanted in files]
+                for path, _, _, wanted, _ in files]
             self.file_list.fill(self.file_rows)
             self.updateGeometry()
-        for row, (path, size, done, _) in zip(self.file_rows, files):
+        for row, (path, size, done, *_) in zip(self.file_rows, files):
             full = done >= size and os.path.isfile(os.path.join(item.folder, path))
             row.put(weight(size) if full or not done else f"{done * 100 // max(1, size)}% · {weight(size)}", full)
         self.file_note.put("Сними галочку, чтобы не качать файл" if files else "Список файлов ещё не пришёл")
@@ -347,7 +347,7 @@ class TorrentCard(kit.Card):
         if item.held:
             return self.begin("", held=item.key)
         files = [f for f in self.service.engine.files(item.key) if f[3]]
-        media = [(size, path, done) for path, size, done, _ in files if path.lower().endswith(MEDIA)]
+        media = [(size, path, done) for path, size, done, *_ in files if path.lower().endswith(MEDIA)]
         if item.finished:
             best = max(media)[1] if media else files[0][0] if len(files) == 1 else item.name
             return self.open_path(os.path.join(item.folder, best))

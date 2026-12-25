@@ -1,4 +1,4 @@
-"""LOVI Фото: почти пустое окно. Снимок едет за рукой и летит по инерции, соседние уже загружены,
+"""Фото: почти пустое окно. Снимок едет за рукой и летит по инерции, соседние уже загружены,
 управление — одна всплывающая капсула с лентой миниатюр."""
 import math
 import os
@@ -777,7 +777,7 @@ class Viewer(ViewerWindow):
             self.elide()
 
     def lovi_entries(self):
-        return [self.tool_entry("Править в LOVI Photo", "photo"), self.tool_entry("Удалить фон", "cutout"),
+        return [self.tool_entry("Править в Photo", "photo"), self.tool_entry("Удалить фон", "cutout"),
                 self.tool_entry("Увеличить изображение", "upscale"),
                 self.tool_entry("Растр в вектор", "vector"), None,
                 self.tool_entry("Конвертировать", "convert"), self.tool_entry("Сжать", "compress")]

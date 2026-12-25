@@ -1,4 +1,4 @@
-"""LOVI CDR: быстро посмотреть макет CorelDRAW без самого CorelDRAW."""
+"""CDR: быстро посмотреть макет CorelDRAW без самого CorelDRAW."""
 import os
 import threading
 

@@ -130,6 +130,11 @@ def icon(p, name, c, colour, size=22.0):
         line((4, 15), (7, 15), (4, 20), (7, 20))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
+    elif name == "moon":
+        path.moveTo(20, 14.2)
+        path.cubicTo(14, 16.6, 7.4, 10.6, 9.8, 4)
+        path.cubicTo(1.6, 6.6, 2, 18.6, 10.6, 20.4)
+        path.cubicTo(14.8, 21.2, 18.4, 18.4, 20, 14.2)
     elif name == "timer":
         path.addEllipse(QPointF(12, 13), 8, 8)
         line((12, 13), (12, 9))

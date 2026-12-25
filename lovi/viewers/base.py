@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QV
 
 from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
-from ..typeface import DISPLAY, LOGO
+from ..typeface import DISPLAY
 from ..widgets import T, button, is_full, label, round_menu
 from .. import shadow
 from ..menusigns import dress
@@ -59,7 +59,7 @@ class ViewerWindow(QWidget):
         shadow.attach(self)  # отдельное окно не сливается с тем, что под ним
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setWindowTitle(f"LOVI {TITLES[self.kind]}")
+        self.setWindowTitle(TITLES[self.kind])
         if host is not None:
             self.setWindowIcon(host.windowIcon())
         self.root = QVBoxLayout(self)
@@ -68,11 +68,9 @@ class ViewerWindow(QWidget):
         self.header = QWidget()
         self.header.setFixedHeight(TOP)
         row = QHBoxLayout(self.header)
-        row.setContentsMargins(16, 6, Drops.WIDTH + 18, 6)
+        row.setContentsMargins(16, 9, Drops.WIDTH + 18, 3)      # на одной линии с кнопками окна
         row.setSpacing(4)
-        mark = label("")
-        mark.setTextFormat(Qt.RichText)  # «LOVI» — фирменным шрифтом
-        mark.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> {TITLES[self.kind]}")
+        mark = label(TITLES[self.kind])
         mark.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 13px; font-weight: 800;")
         self.name = label("", "muted")
         self.name.setMinimumWidth(40)
@@ -120,7 +118,7 @@ class ViewerWindow(QWidget):
 
     def opened(self, path):
         self.path = path
-        self.setWindowTitle(f"{os.path.basename(path)} — LOVI {TITLES[self.kind]}")
+        self.setWindowTitle(f"{os.path.basename(path)} — {TITLES[self.kind]}")
         self.elide()
 
     def about(self):

@@ -1,4 +1,4 @@
-"""LOVI Плеер: сцена с обложкой или кадром, ползунки и боковая панель."""
+"""Плеер: сцена с обложкой или кадром, ползунки и боковая панель."""
 import hashlib
 import math
 import time
@@ -67,6 +67,7 @@ class Fader(QWidget):
     def __init__(self, title, low, high, value, show, changed):
         super().__init__()
         self.title, self.low, self.high, self.show_ = title, low, high, show
+        self.mark = ""                  # значок перед подписью
         self.now, self.home = value, value
         self.setFixedHeight(50)
         self.setCursor(Qt.PointingHandCursor)
@@ -85,7 +86,7 @@ class Fader(QWidget):
             self.valueChanged.emit(value)
 
     def take(self, x):
-        share = (x - 13) / max(1, self.width() - 26)
+        share = (x - 22) / max(1, self.width() - 44)
         self.setValue(round(self.low + max(0.0, min(1.0, share)) * (self.high - self.low)))
 
     def mousePressEvent(self, event):
@@ -105,30 +106,27 @@ class Fader(QWidget):
         p = painter(self)
         p.setFont(font(12, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        left = 0
+        if self.mark:
+            from ..screenrec.tiles import icon
+            icon(p, self.mark, QPointF(8, 9), T["mu"], 16)
+            p.setPen(QColor(T["mu"]))
+            left = 23
+        p.drawText(QRectF(left, 0, self.width() - left, 18), Qt.AlignLeft | Qt.AlignVCenter, self.title)
         p.setFont(font(12))
         p.setPen(QColor(T["fg"]))
         p.drawText(QRectF(0, 0, self.width(), 18), Qt.AlignRight | Qt.AlignVCenter,
                    self.show_(self.now))
-        # тонкая дорожка и круглая стеклянная ручка: толстая полоса читалась как заготовка
-        groove = QRectF(2, 32, self.width() - 4, 8)
+        from ..showcase import glass_lens
+        groove = QRectF(0, 22, self.width(), 26)        # эталон «Стекло»: дорожка, тонкая линия и матовая линза
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(groove, 4, 4)
-        x = 13 + (self.width() - 26) * (self.now - self.low) / max(1, self.high - self.low)
-        fill = QLinearGradient(0, 0, max(x, 1), 0)
-        fill.setColorAt(0, alpha("ac", 120))
-        fill.setColorAt(1, QColor(T["ac"]))
-        p.setBrush(fill)
-        p.drawRoundedRect(QRectF(2, 32, max(8, x - 2), 8), 4, 4)
-        grow = 1.5 if self.underMouse() else 0
-        for spread, shade in ((4, 12), (2, 22)):  # мягкая тень ручки
-            p.setBrush(QColor(0, 0, 0, shade))
-            p.drawEllipse(QPointF(x, 37.5), 10 + grow + spread / 2, 10 + grow + spread / 2)
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawEllipse(QPointF(x, 36), 10 + grow, 10 + grow)
+        p.drawRoundedRect(groove, 13, 13)
+        x = 22 + (self.width() - 44) * (self.now - self.low) / max(1, self.high - self.low)
         p.setBrush(QColor(T["ac"]))
-        p.drawEllipse(QPointF(x, 36), 4 + grow / 2, 4 + grow / 2)
+        if self.now > self.low:
+            p.drawRoundedRect(QRectF(13, 33, x - 13, 4), 2, 2)
+        glass_lens(p, QRectF(x - 19, 25, 38, 20), 10)
 
 
 class PlayButton(QAbstractButton):

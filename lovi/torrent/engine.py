@@ -66,6 +66,8 @@ class Item:
         self.queued = bool(status.flags & lt.torrent_flags.paused) and not self.paused
         self.finished = status.is_finished
         self.sequential = bool(status.flags & lt.torrent_flags.sequential_download)
+        self.place = status.queue_position          # какая по счёту в очереди; -1 у готовых
+        self.added = status.added_time
         self.error = status.errc.message() if status.errc.value() else ""
         self.has_info = status.has_metadata
         # встала в список без выбора файлов и ждёт его: ничего не качает
@@ -118,7 +120,9 @@ class Engine:
     def __init__(self, folder, extra=None):
         self.folder = folder
         os.makedirs(folder, exist_ok=True)
-        self.config = {"down_limit": 0, "up_limit": 0, "stop_seeding": False, "save_path": ""}
+        self.config = {"down_limit": 0, "up_limit": 0, "stop_seeding": False, "save_path": "",
+                       "active": 3, "quiet": False, "quiet_from": 18, "quiet_to": 36, "quiet_down": 512,
+                       "order": [], "sort": "queue"}
         try:
             with open(os.path.join(folder, "settings.json"), encoding="utf-8") as file:
                 saved = json.load(file)
@@ -136,8 +140,12 @@ class Engine:
         settings.update(extra or {})
         self.session = lt.session(settings)
         self.handles = {}
+        self.watching = {}          # что смотрят, пока качается: раздача → (файл, докуда уже подряд)
+        self.gone = {}          # убранные, которые ещё можно вернуть: ключ → (загрузка, стояла ли на паузе)
+        self.applied = None
         self.apply_limits()
-        for name in os.listdir(folder):
+        order = {key + ".resume": n for n, key in enumerate(self.config["order"])}
+        for name in sorted(os.listdir(folder), key=lambda name: order.get(name, len(order))):     # очередь та же, что была
             if name.endswith(".resume"):
                 try:
                     with open(os.path.join(folder, name), "rb") as file:
@@ -149,6 +157,8 @@ class Engine:
 
     # --- настройки ---
     def set(self, name, value):
+        if self.config.get(name) == value:
+            return
         self.config[name] = value
         try:
             with open(os.path.join(self.folder, "settings.json"), "w", encoding="utf-8") as file:
@@ -157,9 +167,26 @@ class Engine:
             pass
         self.apply_limits()
 
+    def quiet_now(self, now=None):
+        """Идут ли тихие часы. Время — в получасах от полуночи, через полночь тоже можно."""
+        if not self.config["quiet"]:
+            return False
+        now = now or time.localtime()
+        at, start, end = now.tm_hour * 2 + now.tm_min // 30, self.config["quiet_from"], self.config["quiet_to"]
+        return start <= at < end if start <= end else at >= start or at < end
+
+    def down_limit(self):
+        """Действующий лимит скачивания, КБ/с; 0 — без лимита."""
+        limits = [self.config["down_limit"]] + ([self.config["quiet_down"]] if self.quiet_now() else [])
+        return min((x for x in limits if x), default=0)
+
     def apply_limits(self):
-        self.session.apply_settings({"download_rate_limit": self.config["down_limit"] * 1024,
-                                     "upload_rate_limit": self.config["up_limit"] * 1024})
+        active = max(1, self.config["active"])
+        want = {"download_rate_limit": self.down_limit() * 1024, "upload_rate_limit": self.config["up_limit"] * 1024,
+                "active_downloads": active, "active_seeds": 8, "active_limit": active + 12}
+        if want != self.applied:
+            self.applied = want
+            self.session.apply_settings(want)
 
     # --- заглянуть внутрь magnet до добавления ---
     def peek(self, link):
@@ -205,6 +232,8 @@ class Engine:
     def add(self, params, save_path, priorities=None, paused=False, sequential=False, hold=False):
         """Возвращает ключ. Уже добавленный торрент не дублируется."""
         key = _key(params.ti.info_hashes() if params.ti else params.info_hashes)
+        if key in self.gone:        # только что убрали и добавляют снова
+            self.bring_back(key)
         if key in self.handles:
             return key
         os.makedirs(save_path, exist_ok=True)
@@ -254,16 +283,131 @@ class Engine:
         except OSError:
             pass
 
+    # --- убрать с возможностью вернуть ---
+    def put_away(self, key):
+        """Из списка сразу, насовсем — позже, в let_go. Файлы не трогаем."""
+        handle = self.handles.pop(key)
+        flags = handle.status().flags
+        self.gone[key] = handle, bool(flags & lt.torrent_flags.paused and not flags & lt.torrent_flags.auto_managed)
+        handle.unset_flags(lt.torrent_flags.auto_managed)
+        handle.pause()
+
+    def bring_back(self, key):
+        handle, paused = self.gone.pop(key)
+        self.handles[key] = handle
+        if not paused:
+            self.resume(key)
+
+    def roots(self, key):
+        """Что лежит на диске от этой загрузки: общая папка или отдельные файлы."""
+        handle = self.gone[key][0] if key in self.gone else self.handles[key]
+        ti = handle.torrent_file()
+        if ti is None:
+            return []
+        layout, home = ti.layout(), handle.status().save_path
+        tops = {layout.file_path(i).replace("\\", "/").split("/", 1)[0] for i in range(layout.num_files())}
+        return [os.path.join(home, top) for top in sorted(tops) if top and top not in (".", "..")]
+
+    def let_go(self, key):
+        handle, _ = self.gone.pop(key)
+        home, name = handle.status().save_path, f".{key}.parts"
+        self.session.remove_torrent(handle)
+        for path in (os.path.join(self.folder, key + ".resume"), os.path.join(home, name)):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    # --- очередь ---
+    def queue(self):
+        """Ключи недокачанных по порядку."""
+        places = [(h.status().queue_position, k) for k, h in self.handles.items() if h.is_valid()]
+        return [k for place, k in sorted(places) if place >= 0]
+
+    def reorder(self, keys):
+        """Поставить очередь в таком порядке; кого не назвали, те следом."""
+        keys = [k for k in keys if k in self.handles]
+        for key in keys + [k for k in self.queue() if k not in keys]:
+            self.handles[key].queue_position_bottom()
+        self.set("order", self.queue())
+
+    def first(self, keys):
+        self.reorder([*keys, *(k for k in self.queue() if k not in keys)])
+
+    # --- смотреть, пока качается ---
+    def rank(self, key, index, level):
+        """Важность файла: 0 — не качать, 4 — обычно, 7 — сначала этот."""
+        self.handles[key].file_priority(index, level)
+        self.keep(key)
+
+    def span(self, key, index):
+        layout = self.handles[key].torrent_file().layout()
+        start, size, long = layout.file_offset(index), layout.file_size(index), layout.piece_length()
+        return start // long, (start + max(1, size) - 1) // long, size, long
+
+    def watch(self, key, index):
+        """Файл вперёд всего и по порядку, чтобы смотреть, не дожидаясь конца."""
+        self.rank(key, index, 7)
+        self.watching[key] = index, -1
+        self.lead(key)
+        self.resume(key)
+
+    def need(self, key, index):
+        """Сколько кусочков с начала нужно, чтобы открыть просмотр."""
+        first, last, size, long = self.span(key, index)
+        return min(last - first + 1, max(1, -(-min(16 << 20, max(2 << 20, size // 20)) // long)))
+
+    def lead(self, key):
+        """Высшая важность только у ближайших кусочков (и у конца файла: там оглавление MP4 и MKV).
+
+        Дай её всему файлу, и движок возьмёт кусочки вразброс: он уже весь скачан, а начала всё нет."""
+        index, was = self.watching[key]
+        handle = self.handles[key]
+        first, last, _, _ = self.span(key, index)
+        at = max(first, was)
+        while at <= last and handle.have_piece(at):
+            at += 1
+        if at > last:
+            del self.watching[key]
+        elif at != was:
+            self.watching[key] = index, at
+            ahead = 4 * handle.status().download_payload_rate // handle.torrent_file().piece_length()   # запас на 4 секунды
+            edge = at + max(24, self.need(key, index), ahead)
+            handle.prioritize_pieces([(n, 7 if n < edge or n >= last - 1 else 4) for n in range(at, last + 1)])
+
+    def readiness(self, key, index):
+        """Можно ли уже смотреть: от 0 до 1."""
+        handle = self.handles[key]
+        first, last, _, _ = self.span(key, index)
+        need, got = self.need(key, index), 0
+        while got < need and handle.have_piece(first + got):
+            got += 1
+        return (got + handle.have_piece(last)) / (need + 1)
+
+    def pieces(self, key, cells=160):
+        """Карта кусочков, сжатая до cells долей."""
+        handle = self.handles[key]
+        have = handle.status(lt.torrent_handle.query_pieces).pieces
+        if not have:
+            return []
+        long = len(have)
+        cells = min(cells, long)
+        return [sum(have[i * long // cells:max((i + 1) * long // cells, i * long // cells + 1)])
+                / max(1, (i + 1) * long // cells - i * long // cells) for i in range(cells)]
+
     def set_sequential(self, key, on):
         flag = lt.torrent_flags.sequential_download
         self.handles[key].set_flags(flag) if on else self.handles[key].unset_flags(flag)
         self.keep(key)
 
+    def magnet(self, key):
+        return lt.make_magnet_uri(self.handles[key])
+
     def recheck(self, key):
         self.handles[key].force_recheck()
 
     def files(self, key):
-        """[(путь, размер, скачано, нужен ли)]"""
+        """[(путь, размер, скачано, важность, номер)]"""
         handle = self.handles[key]
         ti = handle.torrent_file()
         if ti is None:
@@ -272,7 +416,7 @@ class Engine:
         done = handle.file_progress()
         wanted = list(handle.get_file_priorities())
         return [(layout.file_path(i), layout.file_size(i), done[i] if i < len(done) else 0,
-                 bool(wanted[i]) if i < len(wanted) else True)
+                 wanted[i] if i < len(wanted) else 4, i)
                 for i in range(layout.num_files())
                 if not layout.file_flags(i) & lt.file_storage.flag_pad_file]
 
@@ -325,7 +469,15 @@ class Engine:
                 for key, handle in self.handles.items():
                     if handle == alert.handle:
                         self.keep(key)
+        for key in list(self.watching):
+            if key in self.handles:
+                self.lead(key)
+            else:
+                del self.watching[key]
+        self.apply_limits()                     # тихие часы начались или кончились
         if time.monotonic() - self.dirty_at > 30:
+            if self.queue() != [k for k in self.config["order"] if k in self.handles]:
+                self.set("order", self.queue())
             self.dirty_at = time.monotonic()
             for key, handle in self.handles.items():
                 if handle.is_valid() and handle.need_save_resume_data():
@@ -346,6 +498,9 @@ class Engine:
 
     def shutdown(self, wait=4.0):
         """Сохранить всё и остановиться."""
+        for key in list(self.gone):
+            self.let_go(key)
+        self.set("order", self.queue())
         self.session.pause()
         waiting = 0
         for handle in self.handles.values():

@@ -1,4 +1,4 @@
-"""Детали «LOVI TouchPad» в стиле эталона: значки, плашки-переключатели, подписи групп."""
+"""Детали «TouchPad» в стиле эталона: значки, плашки-переключатели, подписи групп."""
 from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractButton, QWidget

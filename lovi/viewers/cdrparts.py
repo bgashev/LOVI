@@ -1,4 +1,4 @@
-"""LOVI CDR: лента листов слева, чип состояния над листом, нижняя строка с масштабом."""
+"""CDR: лента листов слева, чип состояния над листом, нижняя строка с масштабом."""
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QHBoxLayout, QWidget
