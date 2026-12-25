@@ -55,7 +55,7 @@ class Pinned(unittest.TestCase):
         end = card.mapFrom(self.box, to)
         QTest.mousePress(card, Qt.LeftButton, pos=start)
         QTest.mouseMove(card, (start + end) / 2)
-        QTest.mouseMove(card, end)
+        QTest.mouseMove(card, card.mapFrom(self.box, to))
         self.spin(.4)                    # карточки разъехались: мышь осталась на месте, а не вместе с карточкой
         QTest.mouseRelease(card, Qt.LeftButton, pos=card.mapFrom(self.box, to))
         self.spin(.8)

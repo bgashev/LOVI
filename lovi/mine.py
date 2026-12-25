@@ -1,5 +1,5 @@
 """«Моё»: маленькая папка под основными. В неё закрепляют инструменты булавкой, рукой или правой кнопкой."""
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt
+from PySide6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -196,7 +196,7 @@ class Mine(QObject):
     def sort(self, card, at):
         """Внутри «Моё» карточки меняются местами."""
         keys = self.names()
-        to = next((k.key for k in self.box.shown() if k.geometry().contains(at.toPoint())), None)
+        to = next((k.key for k in self.box.shown() if QRectF(QPointF(k.home), QSizeF(k.size())).contains(at)), None)   # по местам, а не по едущим карточкам
         if to and to != card.key:
             keys.insert(keys.index(to), keys.pop(keys.index(card.key)))
             self.save(keys)
