@@ -35,8 +35,9 @@ CURVE = curve()
 class Edges(QGraphicsEffect):
     """Вешается на viewport() прокрутки. Край размывается, только если за ним есть продолжение."""
 
-    def __init__(self, scroll):
+    def __init__(self, scroll, deep=DEEP):
         super().__init__(scroll)
+        self.deep = deep
         self.scroll = scroll
         self.bar = scroll.verticalScrollBar()
         self.inside = False
@@ -60,7 +61,7 @@ class Edges(QGraphicsEffect):
         wide, high = port.width(), port.height()
         if wide < 1 or high < 1:
             return self.drawSource(painter)
-        deep = round(min(float(DEEP), high / 3))
+        deep = round(min(float(self.deep), high / 3))
         head, tail = (deep if top else 0), (deep if bottom else 0)
         # середину рисуем напрямую, а в картинку снимаем только две полосы у краёв: снимок всего
         # экрана каждый кадр стоил ~4 мс и не давал прокрутке дотянуть до 144 Гц

@@ -1,12 +1,13 @@
 """Боковые части HotKey: список сценариев слева, настройки узла справа и витрина шагов."""
 import os
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget
 
 from ..dictate import keys
 from ..prefs.kit import glass_switch
+from ..smart import halt
 from ..studio import drop_menu, face, menu, text
 from ..voiceparts import Marked, cool
 from ..widgets import T, animate
@@ -518,10 +519,13 @@ class Shelf(QWidget):
     chosen = Signal(str)
     taken = Signal(str)
     flipped = Signal(str)
+    dropped = Signal(str)
 
     def __init__(self, service):
         super().__init__()
         self.service, self.now, self.over = service, None, None
+        self.asks, self.ask_t, self.bin_t, self.at = None, 0.0, 0.0, ""       # у кого спрашиваем «Точно удалить?»
+        self.ask_anim = self.bin_anim = None
         self.setMouseTracking(True)
         self.rows = []
         service.changed.connect(self.refresh)
@@ -567,30 +571,83 @@ class Shelf(QWidget):
         return "Только здесь · " if one["local"] and together is not None and together.on else ""
 
     def place(self, box):
-        return QRectF(box.left(), box.top(), self.width() - 8 - box.left(), box.height())
+        return QRectF(box.left(), box.top(), self.width() - box.left(), box.height())
+
+    def parts(self, box):
+        """Кнопки строки своего сценария."""
+        y = box.center().y()
+        return {"flip": QRectF(box.right() - 54, box.top(), 54, box.height()), "bin": QRectF(box.right() - 86, y - 15, 30, 30)}
+
+    def answers(self, box):
+        y = box.center().y()
+        return {"no": QRectF(box.right() - 40, y - 15, 30, 30), "yes": QRectF(box.right() - 40 - 6 - 78, y - 16, 78, 32)}
+
+    def question(self, name):
+        """Строка сама спрашивает, точно ли удалить; None — передумали."""
+        halt(self.ask_anim)
+        if name:
+            self.asks, self.ask_t = name, 0.0
+
+        def step(value):
+            self.ask_t = value
+            self.update()
+
+        def done():
+            if not name:
+                self.asks = None
+                self.update()
+        self.ask_anim = animate(self, self.ask_t, float(bool(name)), 200, step, QEasingCurve.OutCubic, done)
 
     def hit(self, at):
         for kind, key, box, _ in self.rows:
-            if kind != "head" and self.place(box).contains(at):
-                return kind, key, at.x() > self.width() - 62
+            box = self.place(box)
+            if kind != "head" and box.contains(at):
+                if kind != "mine":
+                    return kind, key, "open"
+                rows = self.answers(box) if self.asks == key else self.parts(box)
+                return kind, key, next((name for name, spot in rows.items() if spot.contains(at)), "" if self.asks == key else "open")
         return None
 
     def mouseMoveEvent(self, event):
         found = self.hit(event.position())
         self.setCursor(Qt.PointingHandCursor if found else Qt.ArrowCursor)
+        part = found[2] if found else ""
+        if part != self.at:
+            self.at = part
+            self.setToolTip({"bin": "Удалить", "no": "Оставить"}.get(part, ""))
+            self.update()
         if (found and found[:2]) != self.over:
             self.over = found and found[:2]
+            self.bin_t = 0.0
+            halt(self.bin_anim)
+            if self.over and self.over[0] == "mine":
+                self.bin_anim = animate(self, 0.0, 1.0, 170, self.show_bin, QEasingCurve.OutCubic)
             self.update()
 
+    def show_bin(self, value):
+        self.bin_t = value
+        self.update()
+
     def leaveEvent(self, _):
-        self.over = None
+        self.over, self.at = None, ""
         self.update()
 
     def mouseReleaseEvent(self, event):
         found = self.hit(event.position())
         if found:
-            kind, key, edge = found
-            (self.taken if kind == "ready" else self.flipped if edge else self.chosen).emit(key)
+            kind, key, part = found
+            if kind == "ready":
+                self.question(None) if self.asks else None
+                return self.taken.emit(key)
+            if part == "bin":
+                return self.question(key)
+            if self.asks:
+                self.question(None)
+            if part == "yes":
+                self.asks = None
+                return self.dropped.emit(key)
+            if part in ("flip", "open"):
+                (self.flipped if part == "flip" else self.chosen).emit(key)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -605,15 +662,49 @@ class Shelf(QWidget):
             p.setBrush(blend(T["card"], T["fg"], .05 if lit else 0))
             p.setPen(QPen(tinted(T["ac"], .6), 1.6) if self.now == key and mine else Qt.NoPen)
             p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 18, 18)
+            if mine and self.asks == key:
+                self.ask(p, box)
+                if self.ask_t > .98:
+                    continue
+                p.setOpacity(1 - self.ask_t)
+            bin_ = mine and lit and self.asks != key
+            room = 30 if bin_ else 0
             name, note, icon = (data["name"], self.lives(data) + ready.when_text(data["when"]), data["icon"]) if mine else data
             art.sign(p, icon, QRectF(box.left() + 15, box.center().y() - 10, 20, 20), T["ac"] if on or not mine else T["mu"])
-            text(p, QRectF(box.left() + 46, box.center().y() - 19, box.width() - 104, 19), name, 13, T["fg"] if on or not mine else T["mu"], 700, align=LEFT, elide=True)
+            text(p, QRectF(box.left() + 46, box.center().y() - 19, box.width() - 104 - room, 19), name, 13, T["fg"] if on or not mine else T["mu"], 700, align=LEFT, elide=True)
             bad = mine and data["on"] and key in self.service.taken
-            text(p, QRectF(box.left() + 46, box.center().y(), box.width() - (104 if mine else 86), 17), "Клавиши заняты" if bad else note, 11, T["bad"] if bad else T["mu"], 500, align=LEFT, elide=True)
+            text(p, QRectF(box.left() + 46, box.center().y(), box.width() - (104 if mine else 86) - room, 17), "Клавиши заняты" if bad else note, 11, T["bad"] if bad else T["mu"], 500, align=LEFT, elide=True)
             if mine:
                 glass_switch(p, QRectF(box.right() - 48, box.center().y() - 11, 38, 22), float(data["on"]))
+                if bin_:
+                    spot, near = self.parts(box)["bin"], self.at == "bin"
+                    p.setOpacity(self.bin_t)
+                    if near:
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(blend(T["card"], T["fg"], .13))
+                        p.drawEllipse(spot)
+                    art.sign(p, "bin", spot.adjusted(7, 7, -7, -7), T["fg"] if near else T["mu"])
+                p.setOpacity(1.0)
             else:
                 art.sign(p, "plus", QRectF(box.right() - 32, box.center().y() - 9, 18, 18), T["ac"] if lit else T["mu"])
+
+
+    def ask(self, p, box):
+        """«Точно удалить?» прямо в строке."""
+        t, spots = self.ask_t, self.answers(box)
+        p.setOpacity(t)
+        shift = (1 - t) * 14
+        yes, no = spots["yes"].translated(shift, 0), spots["no"].translated(shift, 0)
+        text(p, QRectF(box.left() + 16 + shift, box.top(), yes.left() - box.left() - 22, box.height()), "Точно удалить?", 13, T["fg"], 700, align=LEFT)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(T["ac"], T["fg"], .12 if self.at == "yes" else 0))
+        p.drawRoundedRect(yes, 16, 16)
+        text(p, yes, "Удалить", 12.5, T["on"], 700)
+        p.setPen(Qt.NoPen)
+        p.setBrush(blend(cool(), T["fg"], .1 if self.at == "no" else 0))
+        p.drawEllipse(no)
+        art.sign(p, "x", no.adjusted(9, 9, -9, -9), T["fg"])
+        p.setOpacity(1.0)
 
 
 SHELVES = {"text": "text", "look": "bold", "sign": "quote", "list": "count", "ai": "ai", "window": "wins", "sound": "vol", "power": "pc", "file": "dir", "run": "app", "flow": "fork", "lovi": "bolt"}

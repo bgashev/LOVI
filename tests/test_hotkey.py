@@ -8,7 +8,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -224,6 +225,55 @@ class Chain(unittest.TestCase):
         self.assertEqual(view.now["when"]["combo"], "custom:ctrl+alt:J")
         view.grab()
         self.assertFalse(self.mine.guarding)                     # клавиатуру без спроса никто не слушает
+
+    def test_list_drops_and_stretches(self):
+        """Корзинка в строке с вопросом, список тянется вбок и помнит ширину, плитка не липнет к ползунку."""
+        box = QWidget(self.host)
+        box.host, box.back = self.host, lambda: None
+        self.host.set_option = self.host.settings.__setitem__
+        view = page.HotKeyPage(box)
+        view.resize(1240, 780)
+        view.show()
+        view.adopt("minus")
+        view.adopt("send")
+        shelf, was = view.shelf, view.now["id"]
+        other = next(one["id"] for one in self.mine.all if one["id"] != was)
+        view.arrange()
+        spot = lambda name: shelf.place(next(b for k, key, b, _ in shelf.rows if key == name))
+        shot = lambda name: view.grab().save(os.environ["SHOT"] + name) if os.environ.get("SHOT") else None
+        tap = lambda at: QTest.mouseClick(shelf, Qt.LeftButton, Qt.NoModifier, at.toPoint())
+        self.until(lambda: False, .1)
+        move = lambda at: shelf.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, at, at, Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        move(shelf.parts(spot(other))["bin"].center())
+        self.until(lambda: False, .4)
+        shot("hk_bin.png")
+        parts = shelf.parts(spot(other))
+        self.assertFalse(parts["bin"].intersects(parts["flip"]))
+        tap(parts["bin"].center())                                              # корзинка только спрашивает
+        self.until(lambda: False, .4)
+        self.assertEqual((shelf.asks, len(self.mine.all)), (other, 2))
+        shot("hk_ask.png")
+        tap(shelf.answers(spot(other))["no"].center())
+        self.until(lambda: shelf.asks is None, 1)
+        self.assertEqual(len(self.mine.all), 2)
+        tap(parts["bin"].center())
+        self.until(lambda: False, .4)
+        tap(shelf.answers(spot(other))["yes"].center())
+        self.assertEqual([one["id"] for one in self.mine.all], [was])
+        self.assertEqual(view.now["id"], was)                                   # открытый сценарий на месте
+        for want, got in ((900, 440), (10, 236), (330, 330)):
+            view.grip.take(want)
+            self.assertEqual(shelf.width(), got)
+            bar = view.list.width() - page.BAR
+            self.assertGreaterEqual(bar - spot(was).right(), 8)
+            self.assertGreaterEqual(view.board.width(), 400)
+            self.assertEqual(view.grip.geometry().left(), view.list.geometry().right() + 1)
+            shot(f"hk_{got}.png")
+        view.grip.settled.emit(view.grip.value)
+        self.assertEqual(self.host.settings["hotkey_list"], 330)
+        view.resize(1020, 660)
+        self.assertGreaterEqual(view.board.width(), 380)
+        view.hide()
 
     @unittest.skipUnless(sys.platform == "win32", "только Windows")
     def test_windows_answers(self):
