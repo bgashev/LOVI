@@ -12,7 +12,7 @@ from PySide6.QtGui import QGuiApplication
 
 from .. import store, toolwork
 from ..dictate import keys, typer
-from . import ready, steps as nodes, system
+from . import ready, short, steps as nodes, system, undo
 from .system import Trouble
 
 UNFINISHED = (".crdownload", ".part", ".partial", ".tmp", ".download", ".ytdl", ".!ut")
@@ -42,6 +42,12 @@ class Context:
         self.stop, self.again = threading.Event(), threading.Event()
         self.saved_clip = None
         self.window, self.program, self.title = None, "", ""
+        self.acts, self.lost = [], []           # как всё это вернуть и чего вернуть нельзя
+        if system.MAC:
+            try:
+                self.program = system.front_app()
+            except Trouble:
+                pass
         if system.WINDOWS:
             self.window = system.front()
             self.program = system.owner(self.window)
@@ -63,6 +69,32 @@ class Context:
             if self.stop.is_set():
                 raise Stopped
         self.again.clear()
+
+    # --- откат ---
+    def undo(self, op, **what):
+        self.acts.append({"op": op, **what})
+
+    def folder_made(self, path):
+        """Создать папку и запомнить каждую новую по дороге."""
+        fresh, at = [], os.path.abspath(path)
+        while at and not os.path.exists(at) and os.path.dirname(at) != at:
+            fresh.append(at)
+            at = os.path.dirname(at)
+        os.makedirs(path, exist_ok=True)
+        for one in reversed(fresh):
+            self.undo("folder", now=one)
+
+    def touched(self):
+        """Поменяли текст в чужом окне: оно вернёт его само по Ctrl+Z."""
+        try:
+            mark = system.front_mark()
+        except Trouble:
+            return
+        last = self.acts[-1] if self.acts else {}
+        if last.get("op") == "text" and last["window"] == mark:
+            last.update(times=last["times"] + 1, at=time.time())
+        else:
+            self.undo("text", window=mark, times=1, at=time.time(), session=undo.SESSION)
 
     # --- буфер и ввод ---
     def gui(self, act):
@@ -122,6 +154,7 @@ class Context:
     def type(self, text):
         system.hands_off()
         self.gui(lambda: typer.put(text))
+        self.touched()
 
     def paste(self, text):
         self.keep_clipboard()
@@ -129,6 +162,7 @@ class Context:
         system.hands_off()
         self.sleep(.04)
         system.press("ctrl+v")
+        self.touched()
         self.sleep(.12)
 
     replace = paste             # выделенное стоит, поэтому вставка его заменяет
@@ -169,6 +203,7 @@ class Context:
         if key == "to_phone":
             files = list(nodes.need_files(self))
             self.gui(lambda: host.to_phone(files))
+            self.lost.append("отправленное на телефон")
             return files
         skill = skills.SKILLS[key]
         files = [p for p in self.files if skill.fits(p) and os.path.exists(p)]
@@ -182,6 +217,9 @@ class Context:
         except toolwork.Failed as problem:
             raise Trouble(str(problem)) from None
         self.service.ours.update(os.path.abspath(p) for p in made)
+        for name in made:
+            if os.path.isfile(name):
+                self.undo("made", now=os.path.abspath(name), mark=undo.mark(name))
         return list(made)
 
     def lovi_ai(self, how, text):
@@ -296,11 +334,13 @@ class Service(QObject):
     said = Signal(str, str)
     ended = Signal(str, str, bool)          # сценарий, что сказать, всё ли хорошо
     press = Signal(str)
+    edited = Signal()                       # человек поменял сценарии или сокращения
     call = Signal(object)
 
     def __init__(self, host):
         super().__init__(host)
-        self.host, self.all = host, ready.load()
+        self.host, self.all, self.short = host, ready.load(), short.load()
+        self.journal = undo.Journal()
         self.running, self.shared, self.ours = {}, {}, set()
         self.ears, self.taken, self.fired_at = None, set(), {}
         self.quiet = False                  # записывают новое сочетание: старые молчат
@@ -312,6 +352,7 @@ class Service(QObject):
         self.clock.timeout.connect(self.tick)
         self.guard = None
         self.hud = None
+        self.together = None                        # общий набор с другими компьютерами
         self.layout, self.drop_ = None, None        # сторож раскладки и его капля
 
     # --- сторож раскладки ---
@@ -325,14 +366,75 @@ class Service(QObject):
         store.save_settings(self.host.settings)
         self.sync_layout()
 
+    def live_short(self):
+        return [one for one in self.short if one["on"] and not short.why_not(one, self.short)]
+
     def sync_layout(self):
-        if self.guarding and self.layout is None:
+        """Клавиатуру слушаем, только если человек включил починку раскладки или завёл сокращения."""
+        live = [] if self.quiet else self.live_short()
+        if (self.guarding or live) and self.layout is None:
             from .guard import Guard
             from .hud import Drop
             self.layout, self.drop_ = Guard(self), Drop()
             self.layout.fixed.connect(self.drop_.play)
+            self.layout.expand = self.expand
         if self.layout is not None:
-            self.layout.start() if self.guarding else self.layout.stop()
+            self.layout.layout, self.layout.short = self.guarding, live
+            self.layout.start() if self.guarding or live else self.layout.stop()
+
+    # --- сокращения ---
+    def put_short(self, one):
+        one = short.tidy(one)
+        old = next((o for o in self.short if o["id"] == one["id"]), None)
+        if old is None:
+            self.short.insert(0, one)
+        else:
+            self.short[self.short.index(old)] = one
+        self.keep_short()
+        return one
+
+    def drop_short(self, name):
+        self.short = [o for o in self.short if o["id"] != name]
+        self.keep_short()
+
+    def keep_short(self):
+        short.save(self.short)
+        self.sync_layout()
+        self.changed.emit()
+        self.edited.emit()
+
+    def expand(self, one, end=""):
+        """Вставить полный текст там, где человек печатает. Зовёт сторож из своего потока."""
+        context = Context(self, {"id": "", "name": one["key"], "steps": []})
+        try:
+            text = one["text"]
+            if "{ответ}" in text:
+                context.answer = context.ask(one["note"] and f"{one['note']}: что подставить?" or "Что подставить?")
+            text = nodes.fill(text, context) + end
+            before, spot, after = text.partition("{курсор}")
+            text = before + after
+            context.paste(text) if len(text) > 40 or "\n" in text else context.type(text)
+            for _ in range(min(400, len(after)) if spot else 0):
+                system.press("left")
+        except (Stopped, Trouble):
+            pass
+        finally:
+            context.give_back()
+
+    # --- откат ---
+    def take_back(self, asker=None):
+        if any(c is not asker for c in self.running.values()):
+            raise Trouble("сначала дождись, пока закончится сценарий")
+        return self.journal.back()
+
+    def undo_last(self):
+        """Кнопкой в окне. Возвращает строку человеку."""
+        try:
+            line = self.take_back()
+        except Trouble as problem:
+            line = str(problem)
+        self.changed.emit()
+        return line[:1].upper() + line[1:]
 
     # --- список ---
     def find(self, name):
@@ -340,7 +442,8 @@ class Service(QObject):
 
     def put(self, one):
         """Новый или изменённый сценарий."""
-        one, old = ready.tidy(one), self.find(one["id"])
+        one = ready.tidy(one)
+        old = self.find(one["id"])
         if old is None:
             self.all.insert(0, one)
         else:
@@ -356,6 +459,7 @@ class Service(QObject):
     def keep(self):
         ready.save(self.all)
         self.listen()
+        self.edited.emit()
 
     # --- запуск ---
     def listen(self):
@@ -478,6 +582,8 @@ class Service(QObject):
                 if context.stop.is_set():
                     raise Stopped
                 self.stepped.emit(one["id"], number)
+                if nodes.STEPS[step["do"]].windows and not system.WINDOWS:      # сценарий с Windows на Mac: этот шаг просто пропускаем
+                    continue
                 nodes.STEPS[step["do"]].run(context, step)
         except Done as end:
             line = str(end)
@@ -491,6 +597,7 @@ class Service(QObject):
             context.give_back()
         except Exception:
             pass
+        self.journal.add(one["name"], context.acts, context.lost)
         self.call.emit(lambda: self.close(one["id"], line, good))
 
     def close(self, name, line, good):
@@ -550,6 +657,7 @@ class Service(QObject):
         if on != self.quiet:
             self.quiet = on
             self.listen()
+            self.sync_layout()
 
     def shutdown(self):
         self.over.set()
@@ -564,12 +672,14 @@ class Service(QObject):
 def shared(host):
     if getattr(host, "hotkey", None) is None:
         host.hotkey = Service(host)
+        from . import share
+        share.wake(host.hotkey)
     return host.hotkey
 
 
 def wake(host):
     """При запуске программы: службу поднимаем, только если ей есть что делать."""
-    if host.settings.get("hotkey_layout") or any(one["on"] for one in ready.load()):
+    if host.settings.get("hotkey_layout") or host.settings.get("hotkey_share") or any(one["on"] for one in (*ready.load(), *short.load())):
         mine = shared(host)
         mine.listen()
         mine.sync_layout()

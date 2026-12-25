@@ -18,7 +18,10 @@ REHOOK_MS = 4000
 
 # Своё сочетание хранится как «custom:ctrl+alt:T»: модификаторы и одна клавиша
 # (буква, цифра, F1–F24, пробел). Так его пишут и «Диктовка везде», и «Текст на экране».
-MODS = {"ctrl": ("Ctrl", 0x11), "alt": ("Alt", 0x12), "shift": ("Shift", 0x10), "win": ("Win", 0x5B)}
+if sys.platform == "darwin":
+    MODS = {"ctrl": ("Control", 0x11), "alt": ("Option", 0x12), "shift": ("Shift", 0x10), "win": ("Command", 0x5B)}
+else:
+    MODS = {"ctrl": ("Ctrl", 0x11), "alt": ("Alt", 0x12), "shift": ("Shift", 0x10), "win": ("Win", 0x5B)}
 MAC_KEYS = dict(zip("ASDFHGZXCVBQWERYT123465", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17,
                                                   18, 19, 20, 21, 22, 23)))
 MAC_KEYS.update({"9": 25, "7": 26, "8": 28, "0": 29, "O": 31, "U": 32, "I": 34, "P": 35, "L": 37,

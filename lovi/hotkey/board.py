@@ -324,7 +324,7 @@ class Board(QWidget):
         if n == 0 and self.one["id"] in self.service.taken:
             note = "клавиши уже заняты"
         if n and kind.windows and not system.WINDOWS:
-            note = "только в Windows"
+            note = "на Mac пропустит" if system.MAC else "только в Windows"
         text(p, QRectF(box.left() + 14, box.top() + 51, W - 26, 20), head, 13, T["fg"], 700, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         text(p, QRectF(box.left() + 14, box.top() + 70, W - 26, 18), note, 11, T["bad"] if note.startswith("клавиши уже") else T["mu"], 500, align=Qt.AlignLeft | Qt.AlignVCenter, elide=True)
         if n and lit > .05 and self.held is None:

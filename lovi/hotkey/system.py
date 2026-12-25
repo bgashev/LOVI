@@ -192,6 +192,41 @@ def front():
     return user.GetForegroundWindow()
 
 
+def front_mark():
+    """Что сейчас впереди: номер окна в Windows, имя программы на Mac."""
+    return int(front() or 0) if WINDOWS else front_app()
+
+
+def front_app():
+    """Mac: программа впереди, строчными."""
+    return script('tell application "System Events" to get name of first application process whose frontmost is true').lower() if MAC else ""
+
+
+def hide_apps():
+    """Mac: спрятать всё, вернуть список спрятанного."""
+    names = script('tell application "System Events" to get name of every application process whose visible is true and name is not "Finder"')
+    script('tell application "System Events" to set visible of (every application process whose visible is true and name is not "Finder") to false')
+    return [n.strip() for n in names.split(",") if n.strip() and "lovi" not in n.lower()]
+
+
+def show_apps(names):
+    for name in names:
+        script(f'tell application "System Events" to set visible of application process {quoted(name)} to true')
+
+
+def quoted(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def place_mac(spot, boxes, screen=0, app=""):
+    """Mac: первое окно программы на место. boxes — рабочие области экранов из Qt."""
+    x, y, wide, high = boxes[min(max(0, screen), len(boxes) - 1)]
+    a, b, c, d = SPOTS.get(spot, SPOTS["full"])
+    who = f"application process {quoted(app)}" if app else "first application process whose frontmost is true"
+    script(f'tell application "System Events" to tell window 1 of ({who})\nset position to {{{round(x + a * wide)}, {round(y + b * high)}}}\n'
+           f'set size to {{{round(c * wide)}, {round(d * high)}}}\nend tell')
+
+
 def pin(window):
     """Поверх всех окон и обратно. True — закрепили."""
     on = not user.GetWindowLongW(window, -20) & 0x8
@@ -201,6 +236,11 @@ def pin(window):
 
 def close(window):
     user.PostMessageW(window, 0x0010, 0, 0)     # вежливо: программа сама спросит про сохранение
+
+
+def quit_app(name):
+    """Mac: вежливо закрыть программу, она сама спросит про сохранение."""
+    script(f"tell application {quoted(name)} to quit")
 
 
 def processes():
@@ -242,6 +282,11 @@ KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "enter": 0x0D, "t
         "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "period": 0xBE, "slash": 0xBF, "backslash": 0xDC}
 
 
+MAC_CODES = {"left": 123, "right": 124, "down": 125, "up": 126, "enter": 36, "tab": 48, "esc": 53, "space": 49, "backspace": 51, "delete": 117, "home": 115, "end": 119,
+             "pageup": 116, "pagedown": 121, "plus": 24, "minus": 27, "comma": 43, "period": 47, "slash": 44, "backslash": 42}
+MAC_CODES.update({f"f{n}": c for n, c in zip(range(1, 13), (122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111))})
+
+
 def code_of(name):
     name = name.strip().lower()
     if len(name) == 1 and name.isascii() and name.isalnum():
@@ -259,7 +304,13 @@ def press(combo):
     if MAC:
         names = {"ctrl": "command down", "win": "control down", "alt": "option down", "shift": "shift down"}
         mods, key = [names[p] for p in parts[:-1] if p in names], parts[-1]
-        return script(f'tell application "System Events" to keystroke "{key}" using {{{", ".join(mods)}}}') if len(key) == 1 else None
+        if len(key) != 1 and key not in MAC_CODES:
+            raise Trouble(f"на Mac нет клавиши «{key}»")
+        from ..dictate.keys import MAC_KEYS
+        number = MAC_CODES.get(key, MAC_KEYS.get(key.upper()))     # по месту на клавиатуре: раскладка не важна
+        if number is None:
+            raise Trouble(f"на Mac нет клавиши «{key}»")
+        return script(f'tell application "System Events" to key code {number}' + (f' using {{{", ".join(mods)}}}' if mods else ""))
     only_windows()
     codes = [code_of(p) for p in parts]
     for code in codes:
@@ -270,6 +321,16 @@ def press(combo):
 
 def hands_off(limit=2.0):
     """Подождать, пока человек отпустит Ctrl, Alt, Shift и Win: иначе наши нажатия смешаются с его клавишами."""
+    if MAC:
+        try:                                    # держат ли сейчас Shift, Control, Option или Command
+            state = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices").CGEventSourceFlagsState
+            state.restype, state.argtypes = ctypes.c_uint64, [ctypes.c_int]
+            end = time.monotonic() + limit
+            while time.monotonic() < end and state(1) & 0x1E0000:
+                time.sleep(.02)
+        except (OSError, AttributeError):
+            time.sleep(.25)
+        return
     if not WINDOWS:
         return
     end = time.monotonic() + limit
@@ -335,6 +396,9 @@ def set_volume(percent):
 
 
 def get_volume():
+    if MAC:
+        return int(script("output volume of (get volume settings)"))
+
     def act(v):
         value = ctypes.c_float()
         method(v, 9, ctypes.POINTER(ctypes.c_float))(ctypes.byref(value))
@@ -342,10 +406,23 @@ def get_volume():
     return endpoint(False, act)
 
 
+def muted(mic=False):
+    if MAC and not mic:
+        return script("output muted of (get volume settings)") == "true"
+
+    def act(v):
+        now = ctypes.c_int()
+        method(v, 15, ctypes.POINTER(ctypes.c_int))(ctypes.byref(now))
+        return bool(now.value)
+    return endpoint(mic, act)
+
+
 def set_mute(on=None, mic=False):
     """on: True, False или None — переключить. Возвращает, выключен ли звук теперь."""
     if MAC and not mic:
-        return script("set volume " + ("with" if on is not False else "without") + " output muted")
+        want = not muted() if on is None else bool(on)
+        script("set volume " + ("with" if want else "without") + " output muted")
+        return want
 
     def act(v):
         now = ctypes.c_int()
@@ -379,6 +456,12 @@ def tell_everyone(word):
 LOOK = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 
 
+def theme_now():
+    if MAC:
+        return "dark" if script('tell application "System Events" to tell appearance preferences to get dark mode') == "true" else "light"
+    return "dark" if registry(LOOK, "AppsUseLightTheme") == 0 else "light"
+
+
 def theme(kind):
     """dark, light или switch. Возвращает, что стало."""
     if MAC:
@@ -393,12 +476,21 @@ def theme(kind):
     return "light" if want else "dark"
 
 
+def bright_now():
+    code, out = powershell("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1).CurrentBrightness")
+    return int(out) if not code and out.isdigit() else None
+
+
 def brightness(percent):
     only_windows()
     code, _ = powershell("$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop; "
                          f"Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{{Timeout=1;Brightness={max(0, min(100, int(percent)))}}} -ErrorAction Stop")
     if code:
         raise Trouble("яркость меняется только у экрана ноутбука")
+
+
+def icons_seen():
+    return icons("look")
 
 
 def icons(show=None):
@@ -412,6 +504,8 @@ def icons(show=None):
             raise Trouble("рабочий стол не отвечает")
         view = user.FindWindowExW(behind, None, "SHELLDLL_DefView", None)
     seen = bool(user.IsWindowVisible(user.FindWindowExW(view, None, "SysListView32", None)))
+    if show == "look":
+        return seen
     if show is None or show != seen:
         user.SendMessageW(view, 0x0111, 0x7402, 0)
         return not seen
@@ -427,6 +521,15 @@ def notices(on=None):
     want = not now if on is None else bool(on)
     registry(NOTES, "ToastEnabled", int(want))
     return want
+
+
+def wallpaper_now():
+    if MAC:
+        return script('tell application "System Events" to get picture of desktop 1')
+    only_windows()
+    name = ctypes.create_unicode_buffer(520)
+    user.SystemParametersInfoW(0x73, 520, name, 0)
+    return name.value
 
 
 def wallpaper(path):
@@ -469,6 +572,16 @@ def power(plan):
         raise Trouble("такой схемы питания на этом компьютере нет")
 
 
+def power_now():
+    import re
+    found = re.search(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", quiet(["powercfg", "/getactivescheme"])[1].lower())
+    return found[0] if found else None
+
+
+def power_id(ident):
+    quiet(["powercfg", "/setactive", ident])
+
+
 def empty_bin():
     if MAC:
         return script('tell application "Finder" to empty trash')
@@ -477,10 +590,13 @@ def empty_bin():
 
 
 def to_bin(path):
-    """В корзину, а не насовсем: любую ошибку сценария можно вернуть."""
+    """В корзину, а не насовсем: любую ошибку сценария можно вернуть. Возвращает, где файл лежит теперь (или "")."""
     from PySide6.QtCore import QFile
-    if not QFile.moveToTrash(path):
+    file = QFile(path)
+    if not file.moveToTrash():
         raise Trouble(f"не убралось в корзину: {os.path.basename(path)}")
+    now = file.fileName()
+    return now if now and os.path.abspath(now) != os.path.abspath(path) else ""
 
 
 def sweep_temp(days=2):
@@ -511,7 +627,7 @@ def restart_explorer():
     subprocess.Popen([os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "explorer.exe")])
 
 
-def launch(target, args=""):
+def launch(target, args="", app=False):
     """Открыть программу, файл, папку или сайт так, как двойным щелчком."""
     if WINDOWS:
         try:
@@ -519,7 +635,7 @@ def launch(target, args=""):
         except OSError:
             raise Trouble(f"не открылось: {os.path.basename(target) or target}") from None
         return
-    if quiet(["open", target] if MAC else ["xdg-open", target])[0]:
+    if quiet(["open", "-a", target, *([args] if args else [])] if MAC and app else ["open", target] if MAC else ["xdg-open", target])[0]:
         raise Trouble(f"не открылось: {os.path.basename(target) or target}")
 
 

@@ -37,7 +37,7 @@ class Tip(QWidget):
         area = screen.availableGeometry()
         width, height = self.width(), self.height()
         x = max(area.left(), min(spot.x() - width // 2, area.right() - width + 1))
-        y = spot.y() + 6 - PAD
+        y = spot.y() + 6 - PAD - getattr(source, "tip_lift", 0)
         if y + height > area.bottom():  # снизу не помещается: показываем над кнопкой
             y = spot.y() - source.height() - 6 - height + PAD
         self.move(x, y)

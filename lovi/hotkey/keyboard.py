@@ -14,7 +14,7 @@ from .hud import tinted
 ROWS = ([("F" + str(n), 1.0) for n in range(1, 13)], [(c, 1.0) for c in "1234567890"], [(c, 1.0) for c in "QWERTYUIOP"], [(c, 1.0) for c in "ASDFGHJKL"],
         [("shift", 1.7), *((c, 1.0) for c in "ZXCVBNM"), ("shift2", 1.7)], [("ctrl", 1.5), ("win", 1.3), ("alt", 1.5), ("SPACE", 5.0), ("alt2", 1.5), ("ctrl2", 1.5)])
 RUS = dict(zip("QWERTYUIOPASDFGHJKLZXCVBNM", "ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ"))
-NAMES = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win"}
+NAMES = {name: label for name, (label, _) in keys.MODS.items()}
 # эти сочетания уже держит сама Windows или ими пользуются в каждой программе
 SYSTEM = {"ctrl": set("CVXZASNOPFWTY"), "alt": {"F4", "SPACE"}, "win": set("LDERTISXVAGHKPQUWZN") | {"SPACE"}, "ctrl+shift": set("NTVSZ"), "ctrl+alt": set()}
 

@@ -26,6 +26,7 @@ def s(what, /, **args):
 
 # (раздел, ключ, имя, о чём, значок, клавиши, шаги)
 READY = (
+    ("system", "undo", "Откат", "Вернуть, что сделал сценарий", "undo", "ctrl+alt+Z", [s("undo")]),
     ("text", "accent", "Ударение", "Знак над выделенной буквой", "accent", "ctrl+alt+SPACE", [s("accent")]),
     ("text", "bold", "Жирный везде", "Каждая программа по-своему", "bold", "ctrl+alt+B", [s("look", how="bold")]),
     ("text", "strike", "Зачеркнуть везде", "Даже в Instagram", "strike", "ctrl+alt+X", [s("look", how="strike")]),
@@ -37,7 +38,7 @@ READY = (
     ("text", "contacts", "Достать телефоны", "Из любого текста в буфер", "phone", "ctrl+alt+K", [s("dig", what="phones")]),
     ("system", "work", "Рабочее место", "Программы и окна по местам", "wins", "ctrl+alt+W", [s("app", app=""), s("wait", seconds=3), s("place", spot="left", app=""), s("layout", saved=[]), s("notices", mode="off")]),
     ("system", "hide", "Шапка-невидимка", "Спрятать всё, вторым нажатием вернуть", "eye", "ctrl+alt+H", [s("hide"), s("mute", what="sound", mode="on"), s("icons", mode="off"), s("second"), s("icons", mode="on"), s("mute", what="sound", mode="off"), s("show")]),
-    ("system", "call", "Режим созвона", "Тишина, вторым нажатием обратно", "mic", "ctrl+alt+Z", [s("notices", mode="off"), s("media", what="play"), s("volume", level=60), s("second"), s("notices", mode="on")]),
+    ("system", "call", "Режим созвона", "Тишина, вторым нажатием обратно", "mic", "ctrl+alt+J", [s("notices", mode="off"), s("media", what="play"), s("volume", level=60), s("second"), s("notices", mode="on")]),
     ("system", "mic", "Микрофон", "Выключить в любой программе", "mic", "ctrl+alt+Q", [s("mute", what="mic", mode="switch")]),
     ("system", "split", "Два окна рядом", "Это слева, прошлое справа", "wins", "ctrl+alt+D", [s("place", spot="left", app=""), s("keys", combo="alt+tab"), s("wait", seconds=1), s("place", spot="right", app="")]),
     ("system", "night", "Спокойной ночи", "LOVI доделает, компьютер уснёт", "moon", "ctrl+alt+S", [s("afterlovi"), s("close", app=""), s("wait", seconds=5), s("sleep", act="sleep")]),

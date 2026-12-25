@@ -10,10 +10,11 @@ from ..studio import TOP, FullPage, text
 from ..toolparts import painter
 from ..voiceparts import header, place_header
 from ..widgets import T
-from . import art, ready, service, steps as nodes, system, words
+from . import art, ready, service, share, steps as nodes, system, words
 from .board import Board
 from .keyboard import Keyboard
 from .panel import Flat, Flip, Panel, Shelf, Store, scroller
+from .shortpage import Shorts
 
 SIDE, LIST, INFO = 22, 262, 276
 
@@ -33,8 +34,10 @@ class HotKeyPage(FullPage):
         self.board = Board(self.service, self)
         self.keyboard = Keyboard(self.service, self)
         self.panel = Panel(self.service, self)
+        self.shorts = Shorts(self.service, self)
         self.store = Store(self.board)
-        self.tabs = voiceparts.Segments((("threads", "Нити"), ("keyboard", "Клавиатура")), "threads", 112, 38, True)
+        self.together = share.wake(self.service)
+        self.tabs = voiceparts.Segments((("threads", "Нити"), ("keyboard", "Клавиатура"), ("shorts", "Сокращения")), "threads", 112, 38, True)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
         self.guard = Flip("Чинить раскладку", self.service.guarding, self.service.watch_layout)
@@ -42,7 +45,10 @@ class HotKeyPage(FullPage):
         self.guard.setToolTip("«ghbdtn» само станет «привет». LOVI помнит только слово, которое ты печатаешь, и ничего не сохраняет.\nПароли, игры и терминалы пропускает. Backspace сразу после исправления вернёт как было.")
         self.new = Flat("Новый сценарий", "plus", slot=self.fresh, high=42)
         self.try_ = Flat("Проба", "play", True, self.trial, 42)
-        for item in (self.new, self.try_):
+        self.undo_ = Flat("Вернуть", "undo", slot=self.take_back, high=42)
+        self.everywhere = Flip("На всех компьютерах", self.together.on, self.spread)
+        self.everywhere.setToolTip("Сценарии и сокращения появятся на каждом твоём компьютере, где ты вошёл в LOVI ID и включил это.\nWindows и Mac поймут друг друга. Не держи в сокращениях пароли.")
+        for item in (self.new, self.try_, self.undo_, self.everywhere):
             item.setParent(self)
         self.ask = QLineEdit(self)
         self.ask.setPlaceholderText("Опиши словами: «скачай песню и сделай минус по Ctrl+Alt+M»")
@@ -64,6 +70,8 @@ class HotKeyPage(FullPage):
         self.service.began.connect(lambda *_: self.sync())
         self.service.ended.connect(self.told)
         self.thought.connect(self.made)
+        self.together.turned.connect(self.arrived)
+        self.service.changed.connect(self.sync_undo)
         self.note = ""
         first = self.service.all[0]["id"] if self.service.all else None
         self.open(first)
@@ -86,11 +94,16 @@ class HotKeyPage(FullPage):
         self.store.setGeometry(self.board.rect())
         self.panel.setGeometry(w - SIDE - INFO, top, INFO, low - top)
         self.keyboard.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
-        wide = min(620, w - 2 * SIDE - 260)
-        self.field = QRectF((w - wide) / 2, h - 68, wide, 50)
+        self.shorts.setGeometry(SIDE, top, w - 2 * SIDE, low - top)
+        self.everywhere.setGeometry(SIDE + 6, h - 60, LIST - 14, 34)
+        left = SIDE + LIST + 16                     # строка просьбы стоит под полотном, справа от неё «Вернуть» и «Проба»
+        right = w - SIDE - self.try_.width() - 8 - self.undo_.width() - 16
+        wide = min(620, right - left)
+        self.field = QRectF(left + (right - left - wide) / 2, h - 68, wide, 50)
         self.ask.setGeometry(round(self.field.left()) + 48, h - 68, wide - 48 - 54, 50)
         self.send.move(round(self.field.right()) - 44, h - 62)
         self.try_.move(w - SIDE - self.try_.width(), h - 64)
+        self.undo_.move(w - SIDE - self.undo_.width() - (self.try_.width() + 8 if self.try_.isVisibleTo(self) else 0), h - 64)
 
     def dress(self):
         self.ask.setStyleSheet(f"background: transparent; border: 0; color: {T['fg']}; font-size: 14px; padding: 0;")
@@ -98,12 +111,13 @@ class HotKeyPage(FullPage):
     def retheme(self):
         super().retheme()
         self.dress()
+        self.shorts.dress()
         self.panel.show_what(self.now, self.panel.what if self.now else None)
 
     def paintEvent(self, _):
         p = painter(self)
         header(p, self.title, self.status(), TOP, SIDE, max(120, self.tabs.x() - SIDE - 70))
-        if hasattr(self, "field"):
+        if hasattr(self, "field") and self.where != "shorts":
             p.setPen(QPen(QColor(T["line"]), 1.2))
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(self.field, 25, 25)
@@ -115,10 +129,13 @@ class HotKeyPage(FullPage):
         if self.note:
             return self.note
         on = sum(one["on"] for one in self.service.all)
+        if self.where == "shorts":
+            return "Пишешь коротко, вставляется целиком" if self.service.live_short() else "Клавиатуру сейчас никто не слушает"
         return f"Включено сценариев: {on}. Работают, даже когда окно закрыто" if on else "Одно нажатие, и компьютер делает всё сам"
 
     def refresh(self):
         super().refresh()
+        self.together.glance()
         self.sync()
 
     def sync(self):
@@ -126,7 +143,11 @@ class HotKeyPage(FullPage):
         for item in (self.list, self.board, self.new):
             item.setVisible(threads)
         self.panel.setVisible(threads and self.now is not None)
-        self.keyboard.setVisible(not threads)
+        self.keyboard.setVisible(self.where == "keyboard")
+        self.shorts.setVisible(self.where == "shorts")
+        for item in (self.ask, self.send):
+            item.setVisible(self.where != "shorts")
+        self.sync_undo()
         running = self.now is not None and self.now["id"] in self.service.running
         self.try_.setVisible(threads and self.now is not None)
         self.try_.icon_name = "stop" if running else "play"
@@ -134,6 +155,37 @@ class HotKeyPage(FullPage):
         self.try_.setEnabled(bool(self.now and self.now["steps"]))
         self.arrange()
         self.update()
+
+    def sync_undo(self):
+        run = self.service.journal.last()
+        self.undo_.setVisible(run is not None and self.where != "shorts")
+        self.undo_.setToolTip(f"Вернуть, что сделал «{run['name']}»" if run else "")
+
+    def take_back(self):
+        self.note = self.service.undo_last()
+        self.sync()
+
+    # --- общий набор ---
+    def spread(self, on):
+        if on == self.together.on:
+            return
+        if not self.together.turn(on):
+            self.note = "Сначала войди в LOVI ID в настройках"
+            self.everywhere.setChecked(False)
+            self.update()
+
+    def arrived(self):
+        """Набор обновился: переоткрыть то, что на экране, если сценарий на месте."""
+        self.everywhere.setChecked(self.together.on)
+        if self.together.line:
+            self.note = self.together.line
+        name = self.now and self.now["id"]
+        fresh = self.service.find(name) if name else None
+        if fresh is None or fresh is not self.now and fresh != self.now:
+            focus = self.focusWidget()
+            if not (isinstance(focus, QLineEdit) and focus is not self.ask):
+                self.open(fresh["id"] if fresh else self.service.all[0]["id"] if self.service.all else None)
+        self.sync()
 
     def turn(self, where):
         self.where = where

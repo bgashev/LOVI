@@ -272,7 +272,14 @@ class Service(QObject):
             if said and said.get("t") == "do":
                 self.obey(said)
         self.connect_line()
+        self.keys_news(answer.get("keys"))
         self.changed.emit()
+
+    def keys_news(self, rev):
+        """Номер общего набора HotKey: пришёл с отметкой или от другого компьютера."""
+        hotkey = getattr(self.host, "hotkey", None)
+        if hotkey is not None and hotkey.together is not None and isinstance(rev, int):
+            hotkey.together.news(rev)
 
     def far(self):
         """Есть ли с кем говорить через сервер: не давно забытый и не сосед по комнате."""
@@ -506,6 +513,8 @@ class Service(QObject):
             if d.mac and (self.host.settings.get("devices_mac") or {}).get(d.id) != d.mac:
                 self.host.set_option("devices_mac", {**(self.host.settings.get("devices_mac") or {}), d.id: d.mac})
             self.changed.emit()
+        elif kind == "keys":
+            self.keys_news(said.get("rev"))
         elif kind == "bye":
             d.on, d.sleep, d.jobs, d.bye, d.seen = False, bool(said.get("sleep")), [], 0.0, time.time()
             d.back_by = time.monotonic() + 120 if said.get("again") else 0.0

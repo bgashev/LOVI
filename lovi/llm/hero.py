@@ -1,4 +1,4 @@
-"""Пустой LOVI AI: сфера, «Что сделаем?» и подсказки. Нажатие на сферу открывает выбор её вида."""
+"""Пустой LOVI AI: сфера, приглашение дать задачу. Нажатие на сферу открывает выбор её вида."""
 import math
 import time
 
@@ -23,6 +23,7 @@ class Orb(swarm.Swarm):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip("Выбрать вид сферы")
+        self.tip_lift = 44          # подсказка на самой сфере: ниже стоит текст
         self.setAccessibleName("Выбрать вид сферы")
 
     def set_zoom(self, zoom):
@@ -52,13 +53,13 @@ class Hero(QWidget):
         self.orb = Orb(mood)
         self.orb.pressed.connect(choose)
         column.addWidget(self.orb, 0, Qt.AlignHCenter)
-        title = QLabel("Что придумаем сегодня?")
+        title = QLabel("Скажи, что нужно сделать")
         title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)
         column.addWidget(title)
-        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — проверяй важное."
+        note = QLabel("Возьму нужный инструмент LOVI и сделаю сам: скачаю, обрежу, сожму, распознаю. Файлы остаются на этом компьютере."
                       if ready else
-                      "LOVI AI ещё не скачан. Один раз скачай — дальше работает без интернета")
+                      "Опиши задачу словами, и LOVI сделает её своими инструментами. Для этого один раз скачай LOVI AI")
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)

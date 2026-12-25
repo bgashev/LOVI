@@ -276,7 +276,12 @@ class Panel(QWidget):
             self.label(one["note"])
         self.column.addSpacing(6)
         self.put(Flip("Включён", one["on"], lambda v: self.set(one, "on", v)), 6)
-        self.label("Нажми на узел, чтобы настроить его. Узлы можно перетаскивать.")
+        together = self.service.together
+        if together is not None and together.on and together.devices():
+            self.label("Где работает")
+            self.put(Places(together.places(one)), 6)
+        else:
+            self.label("Нажми на узел, чтобы настроить его. Узлы можно перетаскивать.")
         self.column.addSpacing(4)
         self.put(Flat("Сделать копию", "copy", slot=lambda: self.act.emit("copy")))
         self.put(Flat("Удалить", "bin", slot=lambda: self.act.emit("drop")))
@@ -336,7 +341,7 @@ class Panel(QWidget):
         self.label(kind.title, 15, T["fg"], True)
         self.label(kind.about[0].upper() + kind.about[1:])
         if kind.windows and not system.WINDOWS:
-            self.label("Этот шаг работает только в Windows.", tone=T["bad"])
+            self.label("На Mac такого нет: сценарий пропустит этот шаг и пойдёт дальше." if system.MAC else "Этот шаг работает только в Windows.")
         self.column.addSpacing(4)
         for name, title, sort, usual, *rest in kind.fields:
             value = step.get(name, usual)
@@ -381,6 +386,18 @@ class Panel(QWidget):
                 self.set(place, name, got)
         field = self.line(place.get(name, ""), lambda v: self.set(place, name, v), "не выбрано")
         self.put(Flat("Выбрать", "dir", slot=browse))
+        self.elsewhere(place, name)
+
+    def elsewhere(self, place, name):
+        """Что в этой же настройке на других компьютерах: свой выбор их не меняет."""
+        together = self.service.together
+        if together is None or not together.on or self.one is None:
+            return
+        item = (together.state["items"].get(self.one["id"]) or {}).get("v") or {}
+        shared = item.get("when", {}) if place is self.one["when"] else next((s for s in item.get("steps", []) if s.get("sid") == place.get("sid")), {})
+        from .share import hint
+        for title, value in hint(shared, name, together.devices(), together.here):
+            self.label(f"На «{title}»: {value}")
 
     def app_field(self, place, name):
         field = self.line(place.get(name, ""), lambda v: self.set(place, name, v), "активное окно" if place.get("do") in ("place", "focus", "pin", "close", "kill") else "не выбрана")
@@ -405,6 +422,7 @@ class Panel(QWidget):
                 field.setText(got)
                 self.set(place, name, got)
         button = self.put(Flat("Из списка", "app", slot=choose))
+        self.elsewhere(place, name)
 
     def layout_field(self, step, name):
         note = self.label(f"Запомнено окон: {len(step.get(name) or [])}" if step.get(name) else "Расставь окна как любишь и нажми кнопку", tone=T["fg"])
@@ -417,6 +435,29 @@ class Panel(QWidget):
             self.set(step, name, saved)
             note.setText(f"Запомнено окон: {len(saved)}")
         self.put(Flat("Запомнить окна", "wins", True, remember))
+
+
+class Places(QWidget):
+    """Компьютеры человека: на каком сценарий готов, а где чего-то не хватает."""
+
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+        self.setFixedHeight(len(rows) * 50)
+        self.setToolTip("\n".join(f"{name}: {line}" for name, _, line, _ in rows))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        for n, (name, os_, line, good) in enumerate(self.rows):
+            box = QRectF(0, n * 50, self.width(), 44)
+            p.setPen(Qt.NoPen)
+            p.setBrush(cool())
+            p.drawRoundedRect(box, 14, 14)
+            art.sign(p, "pc", QRectF(12, box.center().y() - 9, 18, 18), T["fg"] if good else T["ac"])
+            text(p, QRectF(40, box.top() + 5, box.width() - 104, 18), name, 12, T["fg"], 700, align=LEFT, elide=True)
+            text(p, QRectF(40, box.top() + 22, box.width() - 50, 16), line, 11, T["mu"] if good else T["ac"], 500, align=LEFT, elide=True)
+            text(p, QRectF(box.right() - 66, box.top() + 5, 56, 18), {"macOS": "Mac"}.get(os_, os_), 10, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
 
 
 class Days(QWidget):

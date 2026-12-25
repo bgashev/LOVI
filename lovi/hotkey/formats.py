@@ -28,8 +28,9 @@ APPS = (
     ("obsidian", {"bold": "ctrl+b", "italic": "ctrl+i", "strike": "~~_", "mark": "==_", "mono": "`_"}),
     ("photoshop", {"bold": "ctrl+shift+b", "italic": "ctrl+shift+i", "under": "ctrl+shift+u", "strike": "ctrl+shift+slash", "bigger": "ctrl+shift+period",
                    "smaller": "ctrl+shift+comma", "left": "ctrl+shift+l", "middle": "ctrl+shift+c", "right": "ctrl+shift+r"}),
-    ("coreldrw", {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "left": "ctrl+l", "middle": "ctrl+e", "right": "ctrl+r"}),
-    ("wordpad", {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "left": "ctrl+l", "middle": "ctrl+e", "right": "ctrl+r"}))
+    ("coreldr", {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "left": "ctrl+l", "middle": "ctrl+e", "right": "ctrl+r"}),
+    ("wordpad", {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "left": "ctrl+l", "middle": "ctrl+e", "right": "ctrl+r"}),
+    ("microsoft word", WORD), ("microsoft powerpoint", {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "left": "ctrl+l", "middle": "ctrl+e", "right": "ctrl+r"}))
 BROWSERS = ("chrome", "msedge", "firefox", "opera", "browser", "brave", "vivaldi", "arc")
 GOOGLE = {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u", "strike": "alt+shift+5", "super": "ctrl+period", "sub": "ctrl+comma", "left": "ctrl+shift+l",
           "middle": "ctrl+shift+e", "right": "ctrl+shift+r", "bigger": "ctrl+shift+period", "smaller": "ctrl+shift+comma", "list": "ctrl+shift+8", "clear": "ctrl+backslash"}
@@ -83,7 +84,7 @@ def way(kind, program, title):
         table = next((t for pattern, t in SITES if re.search(pattern, title.lower())), None)
         if table is None:                   # незнакомый сайт: Ctrl+B понимают почти все редакторы, остальное — нет
             table = {"bold": "ctrl+b", "italic": "ctrl+i", "under": "ctrl+u"} if not re.search(r"instagram|threads|tiktok", title.lower()) else {}
-    if "winword" in program and kind in INSIDE:
+    if ("winword" in program or program == "microsoft word") and kind in INSIDE:
         return "word", INSIDE[kind]
     got = (table or {}).get(kind)
     if got:
@@ -97,10 +98,16 @@ NAMES = dict(KINDS)
 def run(ctx, args):
     kind = args.get("how", "bold")
     how, what = way(kind, ctx.program, ctx.title)
+    if how == "word" and system.MAC:
+        if kind != "strike":
+            raise Trouble(f"«{NAMES[kind]}» в Word на Mac включается только на его панели")
+        how, what = "keys", "ctrl+shift+x"
     if how == "keys":
         system.hands_off()
-        return system.press(what)
+        system.press(what)
+        return ctx.touched()
     if how == "word":
+        ctx.touched()
         code, _ = system.powershell("$a=[Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application'); " + what)
         if code:
             raise Trouble("Word не ответил: щёлкни в документе и попробуй ещё раз")
@@ -108,7 +115,7 @@ def run(ctx, args):
     text = ctx.selection()
     if how == "wrap":
         return ctx.replace(textwork.wrap(text, what, what))
-    if "coreldrw" in ctx.program:
+    if "coreldr" in ctx.program:
         raise Trouble(f"«{NAMES[kind]}» в CorelDRAW включается только на его панели")
     made = signs(kind, text)
     if made is None:

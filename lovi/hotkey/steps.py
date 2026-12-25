@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote_plus
 
-from . import formats, system, textwork
+from . import formats, system, textwork, undo
 from .system import Trouble
 
 GROUPS = (("text", "Текст"), ("look", "Оформление текста"), ("sign", "Знаки и вставки"), ("list", "Достать и посчитать"), ("ai", "Текст с LOVI AI"), ("window", "Окна"), ("sound", "Звук и экран"), ("power", "Система"), ("file", "Файлы и папки"),
@@ -203,28 +203,65 @@ def from_clipboard(ctx, args):
 
 
 # --- окна ---
+def app_name(app):
+    return Step_name(app) if app else ""
+
+
+def before_windows(ctx):
+    """Запомнить, как стояли окна, до первого шага, который их двигает."""
+    if system.WINDOWS and not any(a["op"] == "windows" for a in ctx.acts):
+        ctx.undo("windows", saved=system.layout())
+
+
 def place(ctx, args):
+    if system.MAC:
+        ctx.lost.append("место окна")
+        return system.place_mac(args.get("spot", "left"), ctx.gui(screens_of), int(args.get("screen", 1)) - 1, app_name(args.get("app")))
+    before_windows(ctx)
     system.place(app_windows(ctx, args)[0][0], args.get("spot", "left"), int(args.get("screen", 1)) - 1)
+
+
+def screens_of():
+    from PySide6.QtGui import QGuiApplication
+    return sorted(s.availableGeometry().getRect() for s in QGuiApplication.screens())
 
 
 def layout(ctx, args):
     if not args.get("saved"):
         raise Trouble("открой шаг и нажми «Запомнить окна»")
+    before_windows(ctx)
     system.restore_layout(args["saved"])
 
 
 def hide_all(ctx, args):
+    if system.MAC:
+        ctx.kept["apps"] = system.hide_apps()
+        return ctx.undo("shown", names=ctx.kept["apps"])
+    before_windows(ctx)
     ctx.kept["layout"] = system.layout()
     for window, *_ in system.windows():
         system.user.ShowWindow(window, 7)
 
 
 def show_all(ctx, args):
+    if ctx.kept.get("apps"):
+        system.show_apps(ctx.kept.pop("apps"))
     if ctx.kept.get("layout"):
         system.restore_layout(ctx.kept.pop("layout"))
 
 
+def show_app(ctx, args):
+    if system.MAC:
+        return system.launch(args["app"], app=True) if args.get("app") else None
+    system.focus(app_windows(ctx, args)[0][0])
+
+
 def close_apps(ctx, args):
+    ctx.lost.append("закрытые окна")
+    if system.MAC:
+        if not args.get("app"):
+            raise Trouble("на Mac выбери, какую программу закрыть")
+        return system.quit_app(app_name(args["app"]))
     if args.get("app"):
         for window, *_ in app_windows(ctx, args):
             system.close(window)
@@ -235,8 +272,22 @@ def close_apps(ctx, args):
 
 
 def pin(ctx, args):
-    on = system.pin(app_windows(ctx, args)[0][0])
+    window = app_windows(ctx, args)[0][0]
+    on = system.pin(window)
+    ctx.undo("pin", window=int(window))
     ctx.say("Окно поверх всех" if on else "Окно откреплено")
+
+
+def turn(op, now, act):
+    """Настройка системы: запомнить прежнее, поменять."""
+    def run(ctx, args):
+        try:
+            was = now()
+        except Exception:                       # прежнее не узнали: сам шаг важнее
+            was = None
+        act(ctx, args)
+        ctx.undo(op, was=was) if was is not None else ctx.lost.append(undo.NAMES[op])
+    return run
 
 
 def volume(ctx, args):
@@ -244,8 +295,10 @@ def volume(ctx, args):
 
 
 def mute(ctx, args):
-    mode = {"on": True, "off": False}.get(args.get("mode"))
-    off = system.set_mute(mode, args.get("what") == "mic")
+    mode, mic = {"on": True, "off": False}.get(args.get("mode")), args.get("what") == "mic"
+    was = system.muted(mic)
+    off = system.set_mute(mode, mic)
+    ctx.undo("mute", was=was, mic=mic)
     if args.get("what") == "mic":
         ctx.say("Микрофон выключен" if off else "Микрофон включён")
 
@@ -272,7 +325,7 @@ def make_folders(ctx, args):
         line = fill(line.strip(), ctx)
         if line:
             path = os.path.join(home, *(safe(part) for part in re.split(r"[\\/]", line)))
-            os.makedirs(path, exist_ok=True)
+            ctx.folder_made(path)
             made.append(path)
     if not made:
         raise Trouble("не задано, какие папки создать")
@@ -283,13 +336,18 @@ def carry(ctx, args):
     home, out = args.get("folder") and folder_of(args, ctx) or ctx.kept.get("made"), []
     if not home:
         raise Trouble("не выбрано, куда класть файлы")
-    os.makedirs(home, exist_ok=True)
+    ctx.folder_made(home)
     sources = [fill(args["source"], ctx)] if args.get("source") else need_files(ctx)
     for path in sources:
         if not os.path.exists(path):
             raise Trouble(f"нет файла {os.path.basename(path)}")
         to = free(os.path.join(home, os.path.basename(path)))
-        out.append(shutil.move(path, to) if args.get("how") == "move" else shutil.copy2(path, to))
+        if args.get("how") == "move":
+            out.append(shutil.move(path, to))
+            ctx.undo("move", now=out[-1], was=os.path.abspath(path))
+        else:
+            out.append(shutil.copy2(path, to))
+            ctx.undo("made", now=out[-1], mark=undo.mark(out[-1]))
     ctx.files = out
 
 
@@ -300,6 +358,7 @@ def rename(ctx, args):
         name = safe(fill(args.get("name") or "{имя}", ctx).replace("{номер}", f"{n:02d}"))
         to = free(os.path.join(os.path.dirname(path), name + os.path.splitext(path)[1]))
         os.rename(path, to)
+        ctx.undo("move", now=os.path.abspath(to), was=os.path.abspath(path))
         out.append(to)
     ctx.files = out
 
@@ -314,15 +373,17 @@ def sort_folder(ctx, args):
         ext = os.path.splitext(entry.name)[1].lower().lstrip(".")
         kind = next((k for k, exts in KINDS.items() if ext in exts.split()), None)
         if entry.is_file() and kind and time.time() - entry.stat().st_mtime > 60:      # свежее может ещё качаться
-            os.makedirs(os.path.join(home, kind), exist_ok=True)
-            shutil.move(entry.path, free(os.path.join(home, kind, entry.name)))
+            ctx.folder_made(os.path.join(home, kind))
+            to = shutil.move(entry.path, free(os.path.join(home, kind, entry.name)))
+            ctx.undo("move", now=os.path.abspath(to), was=os.path.abspath(entry.path))
             moved += 1
     ctx.say(f"Разложил файлов: {moved}")
 
 
 def trash(ctx, args):
     for path in need_files(ctx):
-        system.to_bin(path)
+        now = system.to_bin(path)
+        ctx.undo("move", now=now, was=os.path.abspath(path)) if now else ctx.lost.append("файл из корзины")
     ctx.files = []
 
 
@@ -344,6 +405,8 @@ def open_app(ctx, args):
         found = system.matching(Step_name(args["app"]))
         if found and not args.get("with_file"):
             return system.focus(found[0][0])
+    if system.MAC:
+        return system.launch(args["app"], ctx.files[0] if args.get("with_file") and ctx.files else "", app=True)
     system.launch(args["app"], f'"{ctx.files[0]}"' if args.get("with_file") and ctx.files else "")
 
 
@@ -373,10 +436,17 @@ def wait(ctx, args):
     ctx.sleep(float(args.get("seconds", 1)))
 
 
+def is_open(app):
+    if system.WINDOWS:
+        return bool(system.matching(app))
+    name = Step_name(app).lower()
+    return bool(name) and any(name in p for p in system.processes())
+
+
 def wait_app(ctx, args):
     end = time.monotonic() + float(args.get("limit", 30))
     while time.monotonic() < end:
-        if bool(system.matching(args.get("app", ""))) == (args.get("what", "open") == "open"):
+        if is_open(args.get("app", "")) == (args.get("what", "open") == "open"):
             return
         ctx.sleep(.3)
     raise Trouble("не дождался программу")
@@ -389,10 +459,22 @@ def ask(ctx, args):
 def only_if(ctx, args):
     what, value = args.get("what", "link"), args.get("value", "")
     checks = {"link": lambda: bool(re.match(r"https?://\S+$", (ctx.text or ctx.clipboard()).strip())), "text": lambda: bool(ctx.text),
-              "file": lambda: bool(ctx.files), "app": lambda: bool(system.matching(value)),
+              "file": lambda: bool(ctx.files), "app": lambda: is_open(value),
               "word": lambda: value.lower() in (ctx.text or ctx.clipboard()).lower(), "work": lambda: 9 <= datetime.now().hour < 18}
     if not checks[what]():
         ctx.finish("Условие не выполнено, дальше не иду")
+
+
+def sweep(ctx, args):
+    ctx.say(f"Освободил {system.sweep_temp() / 1048576:.0f} МБ")
+    ctx.lost.append("временные файлы")
+    if args.get("bin"):
+        system.empty_bin()
+        ctx.lost.append("корзину")
+
+
+def take_back(ctx, args):
+    ctx.say(ctx.service.take_back(ctx))
 
 
 def second(ctx, args):
@@ -438,58 +520,58 @@ def screen_text(ctx, args):
 APP, SPOT = ("app", "Программа", "app", ""), ("spot", "Куда", "choice", "left", SPOTS)
 ONOFF = (("switch", "Переключить"), ("on", "Включить"), ("off", "Выключить"))
 STEPS = {s.key: s for s in (
-    Step("accent", "text", "accent", "Поставить ударение", "на выделенную букву", accent, windows=True),
-    Step("look", "look", "bold", "Оформить", "жирный, зачеркнуть, маркер", formats.run, (("how", "Как", "choice", "bold", formats.KINDS),), True),
+    Step("accent", "text", "accent", "Поставить ударение", "на выделенную букву", accent),
+    Step("look", "look", "bold", "Оформить", "жирный, зачеркнуть, маркер", formats.run, (("how", "Как", "choice", "bold", formats.KINDS),)),
     Step("change", "text", "swap", "Изменить на месте", "раскладка, регистр, списки", change,
-         (("how", "Что сделать", "choice", "layout", tuple((k, v[1]) for k, v in textwork.TOOLS.items())),), True),
-    Step("swap", "text", "again", "Найти и заменить", "в выделенном", swap, (("find", "Найти", "text", ""), ("to", "Заменить на", "text", ""), ("rule", "Это правило (regex)", "toggle", False)), True),
-    Step("take", "text", "text", "Взять выделенное", "в любой программе", take, windows=True),
-    Step("back", "text", "paste", "Вставить обратно", "вместо выделенного", put_back, windows=True),
-    Step("plain", "text", "paste", "Вставить без оформления", "чистый текст из буфера", lambda c, a: c.paste(c.clipboard()), windows=True),
-    Step("collect", "text", "plus", "В копилку", "собрать куски по одному", collect, windows=True),
+         (("how", "Что сделать", "choice", "layout", tuple((k, v[1]) for k, v in textwork.TOOLS.items())),)),
+    Step("swap", "text", "again", "Найти и заменить", "в выделенном", swap, (("find", "Найти", "text", ""), ("to", "Заменить на", "text", ""), ("rule", "Это правило (regex)", "toggle", False))),
+    Step("take", "text", "text", "Взять выделенное", "в любой программе", take),
+    Step("back", "text", "paste", "Вставить обратно", "вместо выделенного", put_back),
+    Step("plain", "text", "paste", "Вставить без оформления", "чистый текст из буфера", lambda c, a: c.paste(c.clipboard())),
+    Step("collect", "text", "plus", "В копилку", "собрать куски по одному", collect),
     Step("copy", "text", "copy", "Скопировать", "в буфер обмена", copy, (("text", "Что скопировать", "text", "{текст}"),)),
     Step("clip", "text", "clip", "Взять из буфера", "скопированный текст", from_clipboard),
-    Step("accent", "sign", "accent", "Поставить ударение", "на выделенную букву", accent, windows=True),
-    Step("wrap", "sign", "quote", "Добавить к выделенному", "знак до или после", wrap, (("before", "До", "text", ""), ("after", "После", "text", "°")), True),
-    Step("type", "sign", "key", "Напечатать", "заготовку, реквизиты", type_text, (("text", "Текст", "lines", ""),), True),
+    Step("accent", "sign", "accent", "Поставить ударение", "на выделенную букву", accent),
+    Step("wrap", "sign", "quote", "Добавить к выделенному", "знак до или после", wrap, (("before", "До", "text", ""), ("after", "После", "text", "°"))),
+    Step("type", "sign", "key", "Напечатать", "заготовку, реквизиты", type_text, (("text", "Текст", "lines", ""),)),
     Step("invent", "sign", "ai", "Придумать и вставить", "рыба, пароль, дата", invent,
-         (("what", "Что", "choice", "fish", (("fish", "Текст-рыба"), ("password", "Пароль"), ("date", "Дата"), ("stamp", "Дата и время"))), ("size", "Сколько знаков", "number", 300)), True),
+         (("what", "Что", "choice", "fish", (("fish", "Текст-рыба"), ("password", "Пароль"), ("date", "Дата"), ("stamp", "Дата и время"))), ("size", "Сколько знаков", "number", 300))),
     Step("dig", "list", "down", "Достать из текста", "телефоны, почты, ссылки", dig, (("what", "Что", "choice", "phones", tuple((k, v[0]) for k, v in textwork.DIG.items())),)),
-    Step("count", "list", "count", "Посчитать пример", "прямо в тексте", calculate, (("keep", "Оставить сам пример", "toggle", True),), True),
-    Step("percent", "list", "count", "Цены на процент", "выше или ниже", percent, (("share", "Процент, можно с минусом", "number", 10),), True),
-    Step("measure", "list", "text", "Сколько тут знаков", "слова и время чтения", lambda c, a: c.say(textwork.measure(c.selection())), windows=True),
+    Step("count", "list", "count", "Посчитать пример", "прямо в тексте", calculate, (("keep", "Оставить сам пример", "toggle", True),)),
+    Step("percent", "list", "count", "Цены на процент", "выше или ниже", percent, (("share", "Процент, можно с минусом", "number", 10),)),
+    Step("measure", "list", "text", "Сколько тут знаков", "слова и время чтения", lambda c, a: c.say(textwork.measure(c.selection()))),
     Step("ai", "ai", "ai", "LOVI AI с текстом", "исправить, перевести", think,
          (("how", "Что сделать", "choice", "fix", (("fix", "Исправить ошибки"), ("brief", "Сделать короче"), ("expand", "Раскрыть подробнее"), ("formal", "Деловым тоном"), ("warm", "Теплее и проще"),
                                                  ("reply", "Составить ответ"), ("headline", "Придумать заголовок"), ("tags", "Подобрать хэштеги"),
                                                  ("to:ru", "На русский"), ("to:kk", "На казахский"), ("to:en", "На английский"))), ("back", "Сразу вставить на место", "toggle", True))),
-    Step("place", "window", "wins", "Поставить окно", "половина, треть, четверть", place, (SPOT, APP, ("screen", "Монитор", "number", 1)), True),
+    Step("place", "window", "wins", "Поставить окно", "половина, треть, четверть", place, (SPOT, APP, ("screen", "Монитор", "number", 1))),
     Step("layout", "window", "grid", "Вернуть раскладку", "все окна по местам", layout, (("saved", "Окна", "layout", []),), True),
-    Step("hide", "window", "eye", "Спрятать все окна", "одним разом", hide_all, windows=True),
-    Step("show", "window", "wins", "Вернуть окна", "как стояли", show_all, windows=True),
-    Step("focus", "window", "app", "Показать окно", "поверх остальных", lambda c, a: system.focus(app_windows(c, a)[0][0]), (APP,), True),
+    Step("hide", "window", "eye", "Спрятать все окна", "одним разом", hide_all),
+    Step("show", "window", "wins", "Вернуть окна", "как стояли", show_all),
+    Step("focus", "window", "app", "Показать окно", "поверх остальных", show_app, (APP,)),
     Step("pin", "window", "pin", "Закрепить поверх", "и открепить", pin, (APP,), True),
-    Step("close", "window", "x", "Закрыть", "с вопросом о сохранении", close_apps, (APP,), True),
-    Step("icons", "window", "grid", "Значки стола", "спрятать, показать", lambda c, a: system.icons({"on": True, "off": False}.get(a.get("mode"))), (("mode", "Значки", "choice", "switch", ONOFF),), True),
-    Step("volume", "sound", "vol", "Громкость", "ровно столько", volume, (("level", "Громкость", "percent", 40),)),
+    Step("close", "window", "x", "Закрыть", "с вопросом о сохранении", close_apps, (APP,)),
+    Step("icons", "window", "grid", "Значки стола", "спрятать, показать", turn("icons", lambda: system.icons_seen(), lambda c, a: system.icons({"on": True, "off": False}.get(a.get("mode")))), (("mode", "Значки", "choice", "switch", ONOFF),), True),
+    Step("volume", "sound", "vol", "Громкость", "ровно столько", turn("volume", lambda: system.get_volume(), volume), (("level", "Громкость", "percent", 40),)),
     Step("mute", "sound", "mic", "Звук или микрофон", "выключить, включить", mute,
          (("what", "Что", "choice", "mic", (("mic", "Микрофон"), ("sound", "Звук"))), ("mode", "Как", "choice", "switch", (("switch", "Переключить"), ("on", "Выключить"), ("off", "Включить"))))),
     Step("media", "sound", "play", "Музыка", "пауза, дальше", lambda c, a: system.press(a.get("what", "play")),
          (("what", "Кнопка", "choice", "play", (("play", "Играть и пауза"), ("next", "Следующая"), ("prev", "Прошлая"))),), True),
-    Step("theme", "sound", "moon", "Тема Windows", "тёмная, светлая", lambda c, a: system.theme(a.get("kind", "switch")),
+    Step("theme", "sound", "moon", "Тема системы", "тёмная, светлая", turn("theme", lambda: system.theme_now(), lambda c, a: system.theme(a.get("kind", "switch"))),
          (("kind", "Тема", "choice", "switch", (("switch", "Переключить"), ("dark", "Тёмная"), ("light", "Светлая"))),)),
-    Step("bright", "sound", "sun", "Яркость", "экран ноутбука", lambda c, a: system.brightness(a.get("level", 60)), (("level", "Яркость", "percent", 60),), True),
-    Step("notices", "sound", "bell", "Уведомления", "тишина и обратно", lambda c, a: system.notices({"on": True, "off": False}.get(a.get("mode"))), (("mode", "Уведомления", "choice", "off", ONOFF),), True),
+    Step("bright", "sound", "sun", "Яркость", "экран ноутбука", turn("bright", lambda: system.bright_now(), lambda c, a: system.brightness(a.get("level", 60))), (("level", "Яркость", "percent", 60),), True),
+    Step("notices", "sound", "bell", "Уведомления", "тишина и обратно", turn("notices", lambda: system.registry(system.NOTES, "ToastEnabled") in (None, 1), lambda c, a: system.notices({"on": True, "off": False}.get(a.get("mode")))), (("mode", "Уведомления", "choice", "off", ONOFF),), True),
     Step("projector", "sound", "app", "Мониторы", "расширить, повторить", lambda c, a: system.projector(a.get("mode", "extend")),
          (("mode", "Режим", "choice", "extend", (("extend", "Расширить"), ("clone", "Повторить"), ("internal", "Только основной"), ("external", "Только второй"))),), True),
-    Step("wallpaper", "sound", "image", "Обои", "сменить картинку", lambda c, a: system.wallpaper(a.get("file") or (c.files or [""])[0]), (("file", "Картинка", "file", ""),)),
+    Step("wallpaper", "sound", "image", "Обои", "сменить картинку", turn("wallpaper", lambda: system.wallpaper_now(), lambda c, a: system.wallpaper(a.get("file") or (c.files or [""])[0])), (("file", "Картинка", "file", ""),)),
     Step("lock", "power", "lock", "Заблокировать", "экран входа", lambda c, a: system.lock()),
     Step("dark", "power", "eye", "Погасить экран", "компьютер работает", lambda c, a: system.screen_off()),
     Step("sleep", "power", "moon", "Сон и выключение", "спать, перезагрузка", lambda c, a: c.power(a.get("act", "sleep")),
          (("act", "Что", "choice", "sleep", (("sleep", "Усыпить"), ("off", "Выключить"), ("restart", "Перезагрузить"))),)),
-    Step("plan", "power", "bolt", "Режим питания", "тише или мощнее", lambda c, a: system.power(a.get("plan", "max")),
+    Step("plan", "power", "bolt", "Режим питания", "тише или мощнее", turn("plan", lambda: system.power_now(), lambda c, a: system.power(a.get("plan", "max"))),
          (("plan", "Режим", "choice", "max", (("save", "Экономия"), ("normal", "Обычный"), ("max", "Мощность"))),), True),
     Step("kill", "power", "x", "Снять зависшее", "без вопросов", lambda c, a: system.kill(a.get("app") or (app_windows(c, a) or [("", "", "")])[0][2]), (APP,)),
-    Step("sweep", "power", "broom", "Убрать мусор", "временные файлы", lambda c, a: (c.say(f"Освободил {system.sweep_temp() / 1048576:.0f} МБ"), system.empty_bin() if a.get("bin") else None),
+    Step("sweep", "power", "broom", "Убрать мусор", "временные файлы", sweep,
          (("bin", "И очистить корзину", "toggle", False),)),
     Step("explorer", "power", "again", "Оживить панель задач", "перезапуск Проводника", lambda c, a: system.restart_explorer(), windows=True),
     Step("picked", "file", "file", "Выделенные файлы", "в Проводнике", picked),
@@ -504,15 +586,16 @@ STEPS = {s.key: s for s in (
     Step("app", "run", "app", "Открыть программу", "или показать её окно", open_app, (APP, ("with_file", "Открыть в ней файл сценария", "toggle", False))),
     Step("site", "run", "globe", "Открыть сайты", "сразу несколько", site, (("url", "Адреса, по строке", "lines", ""),)),
     Step("command", "run", "code", "Команда", "PowerShell", command, (("line", "Команда", "lines", ""),)),
-    Step("keys", "flow", "key", "Нажать клавиши", "за тебя", keys, (("combo", "Сочетания, по строке", "lines", "ctrl+s"),), True),
+    Step("keys", "flow", "key", "Нажать клавиши", "за тебя", keys, (("combo", "Сочетания, по строке", "lines", "ctrl+s"),)),
     Step("wait", "flow", "clock", "Подождать", "секунды", wait, (("seconds", "Секунд", "seconds", 1),)),
-    Step("waitapp", "flow", "clock", "Дождаться программу", "откроется, закроется", wait_app, (("what", "Когда", "choice", "open", (("open", "Откроется"), ("close", "Закроется"))), APP), True),
+    Step("waitapp", "flow", "clock", "Дождаться программу", "откроется, закроется", wait_app, (("what", "Когда", "choice", "open", (("open", "Откроется"), ("close", "Закроется"))), APP)),
     Step("afterlovi", "flow", "clock", "Дождаться LOVI", "пока всё доделает", after_lovi),
     Step("ask", "flow", "ask", "Спросить", "имя, число, текст", ask, (("question", "Вопрос", "text", "Как назвать?"),)),
     Step("confirm", "flow", "ask", "Переспросить", "да или нет", confirm, (("question", "Вопрос", "text", "Продолжить?"),)),
     Step("if", "flow", "fork", "Только если", "иначе стоп", only_if,
          (("what", "Условие", "choice", "link", (("link", "В буфере ссылка"), ("text", "Есть текст"), ("file", "Есть файл"), ("app", "Открыта программа"), ("word", "В тексте есть слово"), ("work", "Рабочее время"))), ("value", "Слово или программа", "text", ""))),
     Step("second", "flow", "again", "Ждать второго нажатия", "первое сделает, второе вернёт", second),
+    Step("undo", "flow", "undo", "Откатить", "последний сценарий", take_back),
     Step("say", "flow", "bell", "Показать сообщение", "в углу экрана", lambda c, a: c.say(fill(a.get("text") or "Готово", c)), (("text", "Текст", "text", "Готово"),)),
     Step("download", "lovi", "down", "Скачать по ссылке", "видео или звук", download, (("what", "Что", "choice", "video", (("video", "Видео"), ("audio", "Звук"), ("photos", "Фото"))),)),
     Step("minus", "lovi", "mic", "Убрать голос", "минус или вокал", lovi("remove_voice"), (("keep", "Оставить", "choice", "minus", (("minus", "Музыку"), ("voice", "Голос"), ("both", "Обе дорожки"))),)),
@@ -534,5 +617,6 @@ def check(steps):
     for one in steps if isinstance(steps, list) else ():
         if isinstance(one, dict) and one.get("do") in STEPS:
             start = STEPS[one["do"]].start()
-            made.append({k: one.get(k, v) if isinstance(one.get(k, v), type(v)) or isinstance(v, (int, float)) and isinstance(one.get(k), (int, float)) else v for k, v in start.items()})
+            sid = {"sid": one["sid"][:12]} if isinstance(one.get("sid"), str) else {}       # постоянное имя шага, когда сценарий общий для компьютеров
+            made.append({**sid, **{k: one.get(k, v) if isinstance(one.get(k, v), type(v)) or isinstance(v, (int, float)) and isinstance(one.get(k), (int, float)) else v for k, v in start.items()}})
     return made[:20]
