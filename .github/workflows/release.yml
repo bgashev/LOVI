@@ -160,6 +160,14 @@ jobs:
       - name: Install and self-test
         shell: pwsh
         run: |
+          # своё окно установщика: проходит все экраны само и кладёт снимки; первый печатаем сюда, чтобы увидеть глазами
+          $shots = "$env:APPDATA\LOVI"
+          $half = Start-Process release/LOVI-Setup.exe -ArgumentList '/HALFTEST=1' -PassThru
+          if (-not $half.WaitForExit(180000)) { $half.Kill(); throw 'installer window timeout' }
+          Get-ChildItem "$shots\half-*.png" | ForEach-Object { "$($_.Name) $($_.Length)" }
+          if (-not (Test-Path "$shots\half-5.png")) { throw 'installer window did not show all screens' }
+          foreach ($n in 1, 3) { "SHOT$n " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$shots\half-$n.png")) }
+          Remove-Item "$shots\half-*.png"
           $setup = Start-Process release/LOVI-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NORUN=1' -Wait -PassThru
           if ($setup.ExitCode) { throw "setup: $($setup.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\LOVI\LOVI.exe"
