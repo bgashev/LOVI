@@ -6,18 +6,19 @@ import uuid
 
 from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QLinearGradient, QPainterPath, QPen
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from ..hotkey import art
 from ..hotkey.board import blend
 from ..hotkey.panel import LEFT, Flat
+from ..llm.smooth import SmoothInput, SmoothLine
 from ..pace import tune
 from ..smart import halt
 from ..studio import face, text
 from ..toolparts import painter
 from ..voiceparts import cool
 from ..widgets import T, animate, reduced_motion
-from . import ask, shelf
+from . import ask, net, shelf
 from .desk import plate
 from .kinds import Look
 
@@ -324,24 +325,23 @@ class Shop(QWidget):
     def __init__(self, page):
         super().__init__(page)
         self.page, self.found, self.part, self.waits, self.bad, self.ready_code = page, None, None, False, False, ""
+        self.edits = None                              # виджет со стола, который сейчас меняют
         self.hot, self.raw, self.fresh, self.sent, self.glow, self.glow_anim = "", False, False, "", 0.0, None
         self.wish_row, self.size_row = Row(self, "M"), Row(self, "M")
         self.setMouseTracking(True)
-        self.idea = QLineEdit(self)
+        self.idea = SmoothLine(self)
         self.idea.setPlaceholderText("Например: сколько дней до отпуска")
-        self.idea.setMaxLength(400)
         self.idea.returnPressed.connect(self.copy_task)
         self.make = Wide("Создать через ИИ", "ai", True, self.copy_task)
         self.make.setParent(self)
-        self.idea.textChanged.connect(self.weigh)
+        self.idea.typed.connect(self.weigh)
         self.weigh()
-        self.code = QPlainTextEdit(self)
+        self.code = SmoothInput(self)
         self.code.setPlaceholderText("Вставь сюда код, который прислал ИИ")
         self.code.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.paste = Wide("Вставить ответ", "paste", False, self.paste_code)
-        self.wish = QLineEdit(self)
+        self.wish = SmoothLine(self)
         self.wish.setPlaceholderText("Что поправить? Например: цифры крупнее")
-        self.wish.setMaxLength(400)
         self.wish.returnPressed.connect(self.copy_wish)
         self.mend = Wide("Скопировать правку для ИИ", "copy", False, self.copy_wish)
         self.look = Flat("Код", "code", slot=self.flip_raw, high=34)
@@ -377,7 +377,7 @@ class Shop(QWidget):
     def dress(self):
         base = cool().name()
         for field in (self.idea, self.wish):
-            field.setStyleSheet(f"QLineEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 0 14px; font-size: 13.5px; }} QLineEdit:focus {{ border-color: {T['ac']}; }}")
+            field.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 0; font-size: 13.5px; }} QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
         self.code.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 10px 8px; font-family: Consolas, Menlo, monospace; font-size: 12px; }}"
                                 f"QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
 
@@ -448,7 +448,7 @@ class Shop(QWidget):
         key = self.where(event.position())
         if key[:1] == "i":
             self.idea.setText(dict(IDEAS)[key[1:]])
-            self.idea.setCursorPosition(0)
+            self.idea.setFocus()
         elif key[:1] == "w":
             self.wish_row.pick(key[1:])
         elif key[:1] == "s":
@@ -475,6 +475,7 @@ class Shop(QWidget):
     def copy_task(self):
         if not self.make.isEnabled():
             return self.idea.setFocus()
+        self.edits = None
         self.send(ask.words(self.idea.text(), self.want, *self.colours()))
         self.make.tell("Скопировано, вставь в любой ИИ")
 
@@ -487,7 +488,10 @@ class Shop(QWidget):
 
     def copy_fix(self):
         now = self.found["w"], self.found["h"]
-        self.send(ask.remake(self.ready_code, self.size, now, *self.colours()))
+        if self.fake:
+            self.send(ask.real(self.ready_code, self.idea.text(), self.size, *self.colours()))
+        else:
+            self.send(ask.remake(self.ready_code, self.size, now, *self.colours()))
         self.fix.setText("Скопировано")
         self.fix.icon_name = "ok"
         self.fix.update()
@@ -597,6 +601,17 @@ class Shop(QWidget):
     def show_it(self):
         self.stage.show_code(self.ready_code, self.fit_now(), self.size)
 
+    def take(self, one):
+        """Свой виджет со стола: открываем его код, чтобы поправить."""
+        self.edits, self.raw = one, False
+        self.idea.setText("")
+        self.code.setPlainText(one["data"]["code"])
+
+    @property
+    def fake(self):
+        """Числа в виджете выдуманы: он про живые данные, но никуда за ними не ходит."""
+        return bool(self.ready_code) and net.invents(self.ready_code, self.idea.text())
+
     def small(self, size=None):
         """Сколько точек будет самый мелкий текст в этом размере."""
         return round(self.found["m"] * self.fit_now(size)[4])
@@ -623,6 +638,8 @@ class Shop(QWidget):
         """(главное, пояснение, плохо ли)."""
         f, k, px = self.found, self.fit_now()[4], self.small()
         w, h = shelf.SIZES[self.size]
+        if self.fake:
+            return "Данные выдуманы", "Виджет никуда за ними не ходит. Попроси ИИ взять настоящие", True
         if self.part is not None:
             return "Показана часть", "Потяни картинку, чтобы выбрать, какой кусок будет на столе", False
         if self.size in f["ad"]:
@@ -667,6 +684,7 @@ class Shop(QWidget):
         squeezed = good and not self.found["ad"] and (self.fit_now()[4] < .995 or self.part is not None)
         self.piece.setVisible(bool(squeezed))
         self.piece.setText("Уместить" if self.part is not None else "Показать часть")
+        self.go.setText("Обновить" if self.edits else "На рабочий стол")
         self.fix.setVisible(bool(good and self.part is None and self.verdict()[2]))
         x, y = round(self.right.right()) - 18, self.height() - 60
         for item in (self.go, self.piece, self.fix):
@@ -718,7 +736,7 @@ class Shop(QWidget):
             self.receipt(p, top)
         if not self.found:
             text(p, QRectF(self.right.left() + 24, self.height() - 184, self.right.width() - 48, 22), "3. Посмотри и поставь на стол", 15, T["fg"], 700, align=LEFT)
-            for n, words in enumerate(("Примерю ко всем пяти размерам и сам подгоню содержимое", "Работает в закрытом окне: без интернета и доступа к файлам")):
+            for n, words in enumerate(("Примерю ко всем пяти размерам и сам подгоню содержимое", "Без доступа к файлам, погоду и курсы берёт настоящие")):
                 y = self.height() - 150 + n * 30
                 art.sign(p, ("grid", "lock")[n], QRectF(self.right.left() + 25, y + 1, 17, 17), T["mu"])
                 text(p, QRectF(self.right.left() + 52, y, self.right.width() - 76, 20), words, 12.5, T["mu"], 500, align=LEFT, elide=True)
@@ -753,7 +771,7 @@ class Shop(QWidget):
         art.sign(p, "ok" if self.found else "code", disc.adjusted(10, 10, -10, -10), T["ac"], 2.1)
         kb = max(1, round(len(self.ready_code.encode()) / 1024))
         text(p, QRectF(disc.right() + 12, box.center().y() - 21, box.right() - disc.right() - 26, 21), self.title() or "Свой виджет", 14, T["fg"], 700, align=LEFT, elide=True)
-        text(p, QRectF(disc.right() + 12, box.center().y() + 1, box.right() - disc.right() - 26, 18), f"{kb} КБ, " + ("примеряю к размерам" if self.waits else "код принят"), 12, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(disc.right() + 12, box.center().y() + 1, box.right() - disc.right() - 26, 18), f"{kb} КБ, " + ("примеряю к размерам" if self.waits else "данные: " + ", ".join(net.hosts(self.ready_code)) if net.hosts(self.ready_code) else "код принят"), 12, T["mu"], 500, align=LEFT, elide=True)
 
     def sizes(self, p, boxes, row, tag, top=""):
         """Ряд размеров с силуэтами; рамка выбора плавно ездит."""

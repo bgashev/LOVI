@@ -266,7 +266,9 @@ class WidgetPage(FullPage):
         self.gallery.put_mine.connect(self.put_mine)
         self.gallery.forget.connect(self.forget)
         self.desk.changed.connect(self.sync)
+        self.desk.changed.connect(self.summoned)
         self.sync()
+        QTimer.singleShot(0, self, self.summoned)
 
     def paper(self):
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -412,6 +414,15 @@ class WidgetPage(FullPage):
 
     def keep(self, one):
         """Свой готов: ложится в «Готовые» и сразу на стол."""
+        old, self.shop.edits = self.shop.edits, None
+        if old is not None and old in self.desk.state["all"]:
+            was = old["data"]["code"]
+            self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["code"] != was]
+            self.desk.state["mine"].insert(0, one)
+            self.desk.rewrite(old, one)
+            self.tabs.select("ready")
+            self.turn("ready")
+            return
         self.desk.state["mine"].insert(0, one)
         del self.desk.state["mine"][40:]
         shelf.save(self.desk.state)
@@ -419,6 +430,14 @@ class WidgetPage(FullPage):
         self.turn("ready")
         self.put_mine(one["id"])
         self.area.verticalScrollBar().setValue(0)
+
+    def summoned(self):
+        """На столе нажали «Изменить» у своего виджета."""
+        one, self.desk.wanted = self.desk.wanted, None
+        if one is not None:
+            self.tabs.select("own")
+            self.turn("own")
+            self.shop.take(one)
 
     def forget(self, name):
         self.desk.state["mine"] = [m for m in self.desk.state["mine"] if m["id"] != name]

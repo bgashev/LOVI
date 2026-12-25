@@ -267,6 +267,19 @@ class Own(unittest.TestCase):
         for words, good in (("", False), ("таймер", False), ("  а б ", False), ("таймер помодоро", True)):
             shop.idea.setText(words)
             self.assertEqual(shop.make.isEnabled(), good, words)
+        host.activateWindow()
+        shop.idea.setFocus()
+        shop.idea.setText("")
+        shop.idea.insertPlainText("сколько дней до моря")             # QTest кириллицу набирать не умеет
+        QTest.keyClick(shop.idea, Qt.Key_Return)                       # Enter — это кнопка, а не новая строка
+        self.assertEqual(shop.idea.text(), "сколько дней до моря")
+        self.assertTrue(ask.ours(QApplication.clipboard().text()))
+        shop.idea.insertPlainText("")
+        shop.idea.stamp -= .02
+        shop.idea.step()
+        self.assertIsNotNone(shop.idea.spot)                           # курсор свой и едет сам
+        if os.environ.get("SHOT"):
+            one.grab().save(os.environ["SHOT"] + "type.png")
         shop.copy_task()
         self.assertFalse(shop.fresh)                                   # своё задание за ответ не принимаем
         shot = os.environ.get("SHOT")
@@ -311,6 +324,105 @@ class Own(unittest.TestCase):
         words = ask.words("погода", "T", "black", False)
         for part in ("погода", "670×160", "634×124", "без библиотек", "белая плашка".split()[0], "КАК РАБОТАТЬ"):
             self.assertIn(part, words)
+
+    WEATHER = ("<!DOCTYPE html><html><head><title>Погода</title><style>html,body{margin:0;width:100%;height:100vh;overflow:hidden;color:#fff;font:600 30px sans-serif}</style></head>"
+               "<body><div id=t>нет данных</div><script>async function go(){const k=await lovi.load();try{const d=await lovi.get('https://api.open-meteo.com/v1/forecast?latitude=51');"
+               "t.textContent=d.current.t+'/'+(k?k.n:0);await lovi.save({n:(k?k.n:0)+1})}catch(e){t.textContent=e.message}}go()</script></body></html>")
+
+    def test_live_data_are_real(self):
+        """Погода приходит от программы, чужой адрес не пускаем, память переживает перезапуск."""
+        from unittest import mock
+
+        from lovi.widget import net, web
+        self.assertEqual(net.hosts(self.WEATHER), ["api.open-meteo.com"])
+        self.assertFalse(net.invents(self.WEATHER))
+        self.assertTrue(net.invents(self.WEATHER.replace("lovi.get", "fake")))
+        self.assertFalse(net.invents(self.TIMER))
+        view = web.View()
+        view.resize(330, 160)
+        kept, said = [], []
+        view.keep = kept.append
+        run = view.run
+        view.run = lambda line: (said.append(line), run(line))
+        with mock.patch.object(net, "get", lambda url, allowed: '{"current":{"t":-16}}'):
+            view.put(self.WEATHER, (330, 160, 0, 0, 1.0))
+            view.show()
+            spin(15, lambda: kept)
+        self.assertEqual(kept, [{"n": 1}])
+        self.assertTrue(any("-16" in line for line in said))
+        view.deleteLater()
+
+    def test_net_is_strict(self):
+        from unittest import mock
+
+        from lovi.widget import net
+        inside = lambda *a, **k: [(2, 1, 6, "", ("192.168.1.1", 443))]
+        outside = lambda *a, **k: [(2, 1, 6, "", ("8.8.8.8", 443))]
+        mine = ["api.open-meteo.com"]
+        with mock.patch.object(net.socket, "getaddrinfo", outside):
+            for bad in ("http://api.open-meteo.com/a", "https://evil.kz/a", "https://api.open-meteo.com:8080/a", "https://u@api.open-meteo.com/a", "file:///etc/passwd"):
+                with self.assertRaises(net.Refused, msg=bad):
+                    net.check(bad, mine)
+            net.check("https://api.open-meteo.com/v1", mine)
+        with mock.patch.object(net.socket, "getaddrinfo", inside), self.assertRaises(net.Refused):
+            net.check("https://api.open-meteo.com/v1", mine)
+        self.assertIn("%D0%90", net.tidy("https://a.kz/v?name=Астана&x=1"))
+        self.assertIsNone(net.clean("я" * 30_000))
+
+    def test_buttons_stand_outside(self):
+        """Кнопки стоят за краем виджета и ничего в нём не закрывают."""
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        d = desk.Desk(Host())
+        self.assertEqual(d.add("html", "M", {"name": "Погода", "code": self.WEATHER, "fit": {"w": 330, "h": 160, "ad": ["M"], "m": 12, "zoom": {}}, "part": None}), "")
+        self.assertEqual(d.add("clock", "S"), "")
+        for tile in d.tiles.values():
+            tile.handles.appear(True)
+            spin(.4)
+            self.assertFalse(tile.handles.geometry().intersects(tile.geometry()))
+            boxes = list(tile.handles.cells().values())
+            self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+            if os.environ.get("SHOT"):
+                tile.handles.grab().save(os.environ["SHOT"] + f"caps_{tile.one['k']}.png")
+            was = tile.handles.pos()
+            tile.move(tile.pos() + QPoint(40, 200))
+            self.assertNotEqual(tile.handles.pos(), was)                # едет вместе с виджетом
+        d.shutdown()
+
+    def test_edit_keeps_the_place(self):
+        """«Изменить» на столе: новый код встаёт туда же, второй виджет не появляется."""
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        host = Host()
+        host.tools = type("Tools", (), {"open": lambda self, key: None})()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        one = page.WidgetPage(box)
+        one.setGeometry(0, 0, 1180, 780)
+        d = one.desk
+        fake = self.WEATHER.replace("lovi.get", "fake")
+        d.add("html", "M", {"name": "Погода", "code": fake, "fit": {"w": 330, "h": 160, "ad": ["M"], "m": 12, "zoom": {}}, "part": None})
+        tile = next(iter(d.tiles.values()))
+        d.edit(tile)
+        shop = one.shop
+        self.assertEqual(one.where, "own")
+        spin(15, lambda: shop.found is not None)
+        self.assertEqual(shop.verdict()[0], "Данные выдуманы")
+        if os.environ.get("SHOT"):
+            spin(.8)
+            one.grab().save(os.environ["SHOT"] + "fake.png")
+        shop.copy_fix()
+        self.assertIn("Возьми настоящие", QApplication.clipboard().text())
+        shop.code.setPlainText(self.WEATHER)
+        spin(1)
+        spin(15, lambda: shop.found is not None)
+        self.assertNotEqual(shop.verdict()[0], "Данные выдуманы")
+        if os.environ.get("SHOT"):
+            spin(.8)
+            one.grab().save(os.environ["SHOT"] + "real.png")
+        shop.finish()
+        self.assertEqual([t["data"]["code"] for t in d.state["all"]], [self.WEATHER])
+        self.assertEqual(len(d.state["mine"]), 1)
+        d.shutdown()
+        one.shutdown()
 
     def test_whole_way(self):
         (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)

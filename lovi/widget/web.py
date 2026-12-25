@@ -2,20 +2,27 @@
 import json
 import os
 import signal
+import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from . import net
 from .shelf import SIZES
 
 POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:\">")
+# что виджет умеет попросить у программы: данные из сети и память между запусками
+HELP = """<script>(()=>{let n=0;const w={},go=(what,data)=>new Promise((ok,no)=>{const id=++n;w[id]=[ok,no];parent.postMessage({ask:what,id,data},"*")});
+addEventListener("message",e=>{const d=e.data;if(e.source!==parent||!d||!d.reply||!w[d.reply])return;const [ok,no]=w[d.reply];delete w[d.reply];d.bad?no(new Error(d.bad)):ok(d.body)});
+window.lovi={get:u=>go("get",String(u)).then(t=>{try{return JSON.parse(t)}catch(e){return t}}),load:()=>go("load"),save:v=>go("save",JSON.parse(JSON.stringify(v===undefined?null:v)))}})()</script>"""
 # рамка со своим миром: стили и скрипты виджета не достают ни до LOVI, ни до соседей
 FRAME = """<!DOCTYPE html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}
 #w{position:fixed;inset:0;border-radius:%dpx;overflow:hidden}iframe{border:0;position:absolute;transform-origin:0 0;background:transparent;color-scheme:normal}</style>
 <div id="w"><iframe id="f" sandbox="allow-scripts"></iframe></div><script>
-const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source===f.contentWindow&&e.data&&e.data.lovi)window.got=e.data});
+const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source!==f.contentWindow||!e.data)return;if(e.data.lovi)window.got=e.data;if(e.data.ask)console.info("lovi-ask:"+JSON.stringify([e.data.ask,e.data.id,e.data.data===undefined?null:e.data.data]))});
+window.reply=(id,body,bad)=>f.contentWindow.postMessage({reply:id,body,bad},"*");
 window.fit=(w,h,x,y,k)=>{f.style.cssText=`width:${w}px;height:${h}px;left:${x}px;top:${y}px;transform:scale(${k})`};
 window.put=c=>{window.got=null;f.srcdoc=c};</script>"""
 # линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
@@ -80,8 +87,11 @@ class Page(QWebEnginePage):
     def javaScriptPrompt(self, *_):
         return False, ""
 
-    def javaScriptConsoleMessage(self, *_):
-        pass
+    asked = Signal(str)
+
+    def javaScriptConsoleMessage(self, _level, words, *_):
+        if words.startswith("lovi-ask:") and len(words) < 60_000:
+            self.asked.emit(words[9:])
 
 
 def zoom(measure, size):
@@ -119,6 +129,7 @@ def best(measure):
 
 class View(QWebEngineView):
     """Готовый виджет на столе или в предпросмотре."""
+    got = Signal(str)                  # ответ из сети пришёл из другого потока
 
     def __init__(self, parent=None, radius=28):
         super().__init__(parent)
@@ -126,6 +137,9 @@ class View(QWebEngineView):
         self.setContextMenuPolicy(Qt.NoContextMenu)
         self.setPage(Page(self))
         self.up, self.wait = False, []
+        self.memory, self.keep = None, lambda kept: None        # что виджет запомнил и куда это сложить
+        self.page().asked.connect(self.serve)
+        self.got.connect(self.run)
         self.page().loadFinished.connect(self.ready)
         self.page().renderProcessTerminated.connect(self.fell)
         self.falls, self.code, self.fit_ = 0, "", None
@@ -141,10 +155,44 @@ class View(QWebEngineView):
     def run(self, line):
         self.page().runJavaScript(line) if self.up else self.wait.append(line)
 
+    def serve(self, line):
+        """Виджет что-то просит у программы."""
+        try:
+            what, ident, data = json.loads(line)
+            ident = int(ident)
+        except (ValueError, TypeError):
+            return
+        say = lambda body=None, bad="": "reply(%d,%s,%s)" % (ident, json.dumps(body), json.dumps(bad))
+        if what == "load":
+            return self.run(say(self.memory))
+        if what == "save":
+            kept = net.clean(data)
+            if kept is None and data is not None:
+                return self.run(say(None, "Слишком много данных"))
+            self.memory = kept
+            self.keep(kept)
+            return self.run(say(True))
+        if what != "get":
+            return
+        allowed, back = net.hosts(self.code), self.got
+
+        def work():
+            try:
+                line = say(net.get(data, allowed))
+            except net.Refused as error:
+                line = say(None, str(error))
+            except Exception:
+                line = say(None, "Не получилось")
+            try:
+                back.emit(line)
+            except RuntimeError:       # виджет уже убрали
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
     def put(self, code, fit):
         self.code, self.fit_ = code, fit
         self.run("fit(%s)" % ",".join(f"{v:.4f}" for v in fit))
-        self.run("put(%s)" % json.dumps(POLICY + code))
+        self.run("put(%s)" % json.dumps(POLICY + HELP + code))
 
     def move_to(self, fit):
         self.fit_ = fit
@@ -188,7 +236,7 @@ class Measure(QObject):
 
     def probe(self):
         self.left = 60
-        self.view.page().runJavaScript(f"probe({json.dumps(POLICY + self.code + RULER)},{json.dumps(self.sizes)})")
+        self.view.page().runJavaScript(f"probe({json.dumps(POLICY + HELP + self.code + RULER)},{json.dumps(self.sizes)})")
         self.clock.start()
 
     def peek(self):
