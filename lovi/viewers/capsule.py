@@ -462,7 +462,7 @@ class Quiet(QObject):
 
     def look(self):
         point = QCursor.pos()
-        inside = self.window.frameGeometry().contains(point)
+        inside = self.window.rect().contains(self.window.mapFromGlobal(point))
         if point != self.pointer:
             self.pointer = point
             if inside:

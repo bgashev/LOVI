@@ -3364,7 +3364,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                             if os.path.splitext(n)[1].lower() in skills.PHOTO)
             if not photos:
                 return self.note_here("В этой папке нет фото.")
-        window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
+        window = viewers.open_here(self.box.host, "photo", photos[0] if photos else None)
         if action == "slideshow" and photos and not window.slides.isActive():
             window.slideshow()
         self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл Photo.")
@@ -4296,7 +4296,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key.startswith("view") and key != "viewpdf":
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
-            return viewers.open_viewer(host, kind, fit[0] if fit else None)
+            return viewers.open_here(host, kind, fit[0] if fit else None)
         if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь PDF
             key = "viewpdf"
         host.open_target(key)
@@ -4315,7 +4315,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
 
     def open_in_player(self, path, position=0):
         """Из встроенного плеера в окно «Плеер» с того же места."""
-        window = viewers.open_viewer(self.box.host, "player", path)
+        window = viewers.open_here(self.box.host, "player", path)
         seek = getattr(getattr(window, "player", None), "setPosition", None)
         if seek and position:
             QTimer.singleShot(400, lambda: seek(int(position)))

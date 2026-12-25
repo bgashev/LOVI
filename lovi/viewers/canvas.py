@@ -30,6 +30,8 @@ def adjust(pixels, light, contrast, color):
 class Canvas(QWidget):
     clicked = Signal()
     double = Signal()
+    wheeled = Signal(int)
+    asked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -119,6 +121,12 @@ class Canvas(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit()
+        elif event.button() == Qt.RightButton:
+            self.asked.emit()
+
+    def wheelEvent(self, event):
+        if event.angleDelta().y():
+            self.wheeled.emit(5 if event.angleDelta().y() > 0 else -5)
 
     def mouseDoubleClickEvent(self, _):
         self.double.emit()

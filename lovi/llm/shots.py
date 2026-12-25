@@ -214,7 +214,7 @@ class Shot(QAbstractButton):
             return
         if self.kind == "video":
             from .. import viewers
-            return viewers.open_viewer(host_of(self), "player", self.path)
+            return viewers.open_here(host_of(self), "player", self.path)
         row = [p for p in self.near() if shown(p) == "image" and os.path.isfile(p)]
         Look(self, row if self.path in row else [self.path])
 
@@ -413,7 +413,7 @@ class Look(QWidget):
 
     def edit(self):
         from .. import viewers
-        viewers.open_viewer(self.window(), "photo", self.paths[self.at])
+        viewers.open_here(self.window(), "photo", self.paths[self.at])
         self.shut()
 
     def shut(self):

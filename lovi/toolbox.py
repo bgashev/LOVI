@@ -25,7 +25,7 @@ from .voicelayers import VoiceLayers
 from .brushview import Canvas
 from .compressor import Player
 from .consent import Consent
-from .island import COMPRESSOR, CONVERTER, KEYS
+from .island import COMPRESSOR, CONVERTER, KEYS, TOOLS as TOOLS_AT
 from .genfill import GenFill
 from .home import Ask, Folder, Row
 from .parts import ActButton, font
@@ -142,6 +142,8 @@ def suits(key, path):
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
+    if key == "lookphoto":
+        return viewers.kind_of(path) == "photo"
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
@@ -3714,6 +3716,8 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
+        "viewplayer": ("viewers.inside", "PlayerPage"), "viewcdr": ("viewers.inside", "CdrPage"), "viewarchive": ("viewers.inside", "ArchivePage"),
+        "viewtorrent": ("viewers.inside", "TorrentPage"), "lookphoto": ("viewers.inside", "PhotoPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ()  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
@@ -4037,11 +4041,6 @@ class Toolbox(QWidget):
             key = "viewpdf"
         if key in SOON:   # Cut в разработке: ничего не открываем
             return
-        if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; PDF живёт внутри
-            files = [p for p in self.waiting if suits(key, p)]
-            if self.waiting:
-                self.back(False)
-            return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
         if key == "notes":
@@ -4056,6 +4055,8 @@ class Toolbox(QWidget):
                 self.sleepy = warmup.Waking(self, key, name, lambda: self.awake(mode or key, start))
             return
         page = self.screen(key)
+        if hasattr(page, "came"):
+            page.came = None        # открыли с витрины: «Назад» ведёт на витрину
         if mode:
             page.open_mode(mode)
         if start:  # стартовый экран: список моделей сам не выскакивает
@@ -4080,6 +4081,18 @@ class Toolbox(QWidget):
             page.add(files)
         self.update()
         self.moved.emit()
+
+    def show_viewer(self, key):
+        """Открыть просмотрщик страницей и запомнить, откуда пришли: «Назад» вернёт туда."""
+        host = self.host
+        page = self.screen(key)             # сразу, без заставки: следом страница получит файл
+        inside = getattr(host, "section", TOOLS_AT) == TOOLS_AT
+        before = (self.page.key if self.page else None) if inside else host.section
+        if self.page is not page or not inside:
+            host.open_target(key) if hasattr(host, "open_target") else self.open(key)
+            if hasattr(page, "came"):
+                page.came = before
+        return page
 
     def awake(self, key, start):
         veil, self.sleepy = self.sleepy, None
@@ -4122,6 +4135,8 @@ class Toolbox(QWidget):
 
     def back(self, smooth=True):
         """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
+        if smooth and getattr(self.page, "came", None) is not None and self.page.leave():
+            return
         self.search.clear()
         self.drop_ghost()
         leaving = bool(self.page)

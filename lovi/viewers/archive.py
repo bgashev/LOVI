@@ -21,7 +21,7 @@ from ..studio import menu
 from ..toolparts import painter
 from ..touchpad.page import Switch
 from ..widgets import T, button, label
-from . import KINDS, arc, kind_of, open_viewer
+from . import KINDS, arc, kind_of
 from .archive_parts import (Card, Contents, Ghost, Go, Hollow, Passport, entry as ask_text,
                             kind_name)
 from .base import ViewerWindow
@@ -145,8 +145,8 @@ class Viewer(ViewerWindow):
     least = (760, 560)
     usual = (940, 680)
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.found, self.folder, self.password = [], "", ""
         self.stopper, self.thread, self.after = None, None, None
         self.back_to, self.can_write = "", False
@@ -503,7 +503,7 @@ class Viewer(ViewerWindow):
             return self.say("Файл не достался из архива")
         what = kind_of(target)
         if what and what not in OUTSIDE:
-            return open_viewer(self.host, what, target)
+            return self.show_other(what, target)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
             self.say("Нет программы, которая открывает такие файлы")
             if self.host is not None:   # открыть нечем: хотя бы показать, где лежит

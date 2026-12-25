@@ -13,7 +13,7 @@ from ..editor.controls import IconButton
 from ..screenrec.keys import Key, ModeSwitch
 from ..menusigns import dress
 from ..widgets import T, label, round_menu
-from . import kind_of, open_viewer
+from . import kind_of
 from .archive import weight
 from .base import ViewerWindow
 from .dust import Dust
@@ -75,8 +75,8 @@ class Viewer(ViewerWindow):
     least = (800, 600)
     usual = (1000, 700)
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.service, self.problem, self.details_for = None, "", ""
         self.dust = None
         self.asking, self.asked = False, set()  # окно выбора файлов открыто; кого уже спросили
@@ -398,7 +398,7 @@ class Viewer(ViewerWindow):
         """Фото, видео, PDF и прочее наше открываем сами; незнакомое только показываем."""
         what = kind_of(path)
         if os.path.isfile(path) and what and what != "torrent":
-            open_viewer(self.host, what, path)
+            self.show_other(what, path)
         elif self.host is not None:
             self.host.reveal_path(Path(path))
 
@@ -423,6 +423,10 @@ class Viewer(ViewerWindow):
             return self.say("Ещё качается")
         self.open_path(os.path.join(item.folder, wanted[0][0] if len(files) == 1 and wanted
                                     else item.name))
+
+    def take_files(self, paths):
+        for path in paths:
+            self.load(path)
 
     # --- действия ---------------------------------------------------------------
     def act(self, action, keys=None):

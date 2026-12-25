@@ -328,15 +328,15 @@ class TorrentCard(kit.Card):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def window_(self):
-        from ...viewers import open_viewer
-        open_viewer(self.host, "torrent")
+        from ...viewers import open_here
+        open_here(self.host, "torrent")
 
     def open_path(self, path):
         """Фото, видео, PDF и прочее наше открываем сами; незнакомое показываем в папке."""
-        from ...viewers import kind_of, open_viewer
+        from ...viewers import kind_of, open_here
         kind = kind_of(path)
         if os.path.isfile(path) and kind and kind != "torrent":
-            open_viewer(self.host, kind, path)
+            open_here(self.host, kind, path)
         else:
             self.host.reveal_path(Path(path))
 
@@ -358,8 +358,8 @@ class TorrentCard(kit.Card):
         full = os.path.join(item.folder, path)
         if not os.path.isfile(full) or done < min(size, 8 * 1024 * 1024):
             return self.status.put("Качаю по порядку: нажми ещё раз через минуту")
-        from ...viewers import open_viewer
-        open_viewer(self.host, "player", full)
+        from ...viewers import open_here
+        open_here(self.host, "player", full)
 
     # --- скорость и папка ---
     def limit(self, name, kb):

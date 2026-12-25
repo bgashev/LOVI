@@ -3495,7 +3495,7 @@ class Window(QWidget):
             return self.notice("Файл перемещён или удалён")
         kind = viewers.kind_of(path)
         if kind and kind != "pdf":   # PDF пока в разработке
-            return viewers.open_viewer(self, kind, path)
+            return viewers.open_here(self, kind, path)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
             self.reveal_path(Path(path))
 

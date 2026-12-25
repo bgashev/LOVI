@@ -169,8 +169,8 @@ class Viewer(ViewerWindow):
     ready = Signal(str, object, str)
     rendered = Signal(str, str, str)  # файл, PDF, что пошло не так ("busy" | "failed" | "")
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.canvas = VectorCanvas()
         self.canvas.note = "Брось сюда .cdr или нажми «Открыть»"
         self.sharpen = button("Чёткий вид", "acc", lambda: self.make_sharp(True))

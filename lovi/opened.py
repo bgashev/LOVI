@@ -8,7 +8,7 @@ from . import drafts as keep
 from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
 
 SECTIONS = {"loader": LOADER, "convert": CONVERTER, "compress": COMPRESSOR}
-CARD = {"lphoto": "viewphoto"}          # ключ страницы → ключ карточки: имя и рисунок
+CARD = {"lphoto": "viewphoto", "lookphoto": "viewphoto"}          # ключ страницы → ключ карточки: имя и рисунок
 SOFT = ("touchpad", "webcam")           # их же держит карточка в чате: останавливаем, но не разбираем
 
 
@@ -92,6 +92,8 @@ class Opened:
         return CARD.get(key, key)
 
     def name(self, key):
+        if key == "lookphoto":
+            return "Фото"
         card = self.card(key)
         found = next((c.name for c in self.host.tools.cards if c.key == card), None)
         if found:
@@ -110,7 +112,7 @@ class Opened:
         if page is None:
             return False
         runner = getattr(page, "runner", None) if key == "clicker" else None
-        return bool(page.work.running or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
+        return bool(page.work.running or hasattr(page, "viewer") and page.busy() or runner is not None and runner.on or key == "record" and page.state in ("rec", "wait", "saving"))
 
     def state(self, key):
         host = self.host
@@ -125,7 +127,7 @@ class Opened:
             work = page.work
             word = "Записывает экран" if key == "record" else "Нажимает" if key == "clicker" else getattr(work, "caption", "") or "Работает"
             return State(word, True, work.share if work.running else None)
-        if key == "metro" and page.player.on:
+        if key == "metro" and page.player.on or key == "viewplayer" and page.playing():
             return State("Играет")
         read = keep.READ.get(page.key)
         found = read(page) if read else None
@@ -179,6 +181,8 @@ class Opened:
     def stop(self, key, page):
         if key == "clicker":
             page.runner.stop()
+        elif hasattr(page, "viewer"):
+            page.viewer.cancel()
         elif key == "record" and page.state == "rec":
             page.finish()                        # записанное сохраняется
         else:
