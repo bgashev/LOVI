@@ -38,6 +38,19 @@ def enroll():
         art.PATHS.update({f"{kind}:{key}": path for key, path in table.items()})
     for key, five in ACTS.items():
         art.PATHS.update({f"act:{key}{n}": path for n, path in enumerate(five)})
+    from . import body
+    for one in body.HEROES:
+        if one.data:
+            hang(one)
+
+
+def hang(hero):
+    """Значки занятий того, кто описан деталями."""
+    from ..hotkey import art
+    for n, act in enumerate(hero.data["acts"]):
+        name = f"act:{hero.key}{n}"
+        art.PATHS[name] = act["icon"]
+        art._made.pop(name, None)
 
 
 enroll()

@@ -49,10 +49,15 @@ def arc(path, x0, y0, rx, ry, big, sweep, x, y):
 
 
 def shape(name):
-    if name in _made:
-        return _made[name]
+    if name not in _made:
+        _made[name] = trace(PATHS.get(name, PATHS["bolt"]))
+    return _made[name]
+
+
+def trace(words):
+    """Путь SVG → путь Qt."""
     path, x, y, sx, sy, word = QPainterPath(), 0.0, 0.0, 0.0, 0.0, ""
-    bits = re.findall(r"[MmLlHhVvCcSsAaZz]|-?\d*\.?\d+", PATHS.get(name, PATHS["bolt"]))
+    bits = re.findall(r"[MmLlHhVvCcSsQqAaZz]|-?\d*\.?\d+", words)
     n, last = 0, None
     take = lambda: float(bits[n])
     while n < len(bits):
@@ -65,7 +70,7 @@ def shape(name):
             path.closeSubpath()
             x, y = sx, sy
             continue
-        size = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "a": 7}[own]
+        size = {"m": 2, "l": 2, "h": 1, "v": 1, "c": 6, "s": 4, "q": 4, "a": 7}[own]
         v = [float(b) for b in bits[n:n + size]]
         n += size
         if own == "m":
@@ -88,13 +93,16 @@ def shape(name):
             to = ox + v[2], oy + v[3]
             path.cubicTo(*first, *last, *to)
             x, y = to
+        elif own == "q":
+            to = ox + v[2], oy + v[3]
+            path.quadTo(ox + v[0], oy + v[1], *to)
+            x, y = to
         else:
             x = ox + v[0] if own in "lh" else x
             y = oy + v[-1] if own in "lv" else y
             path.lineTo(x, y)
         if own not in "cs":
             last = None
-    _made[name] = path
     return path
 
 

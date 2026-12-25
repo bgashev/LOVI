@@ -565,12 +565,14 @@ class Desk(QObject):
         self.pet_sync()
         self.changed.emit()
 
-    def pet_open(self):
+    def pet_open(self, edit=""):
         self.open_tool()
         page = self.host.tools.page
         if page is not None and page.key == "widget":
             page.tabs.select("pet")
             page.turn("pet")
+            if edit:
+                page.room.change(edit)
 
     # --- экран и сетка ---
     def screen(self, one):

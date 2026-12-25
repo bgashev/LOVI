@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 from .. import pace
 from ..hotkey import art
 from ..studio import menu
-from . import body, looks, mind, signs, things
+from . import body, looks, mind, own, signs, things  # noqa: F401  own добавляет своих
 
 SIZE = 1.25                     # точек экрана в единице рисунка
 BUSY = ("walk", "air", "push", "crouch", "held", "squish", "poof", "pop")
@@ -184,6 +184,7 @@ class Roam(QWidget):
                 ("Другой стиль", lambda: self.desk.pet_set(look=step([k for k, _ in looks.LOOKS], self.state["look"])), sign("look:" + self.state["look"])),
                 ("Пусть поспит", self.mind.nap, sign("moon")),
                 ("Настроить", self.desk.pet_open, sign("gear")),
+                *([("Изменить", lambda: self.desk.pet_open(self.state["who"]), sign("edit"))] if self.state["who"].startswith("own-") else []),
                 ("Спрятать", lambda: self.desk.pet_set(on=False), sign("x"))]
         if things.MAC:                                                 # Finder спросит разрешение, поэтому включают сами
             on = self.state["folders"]

@@ -1,0 +1,263 @@
+"""Свой персонаж: разбор ответа ИИ, мусор, хранение, мастерская."""
+import copy
+import json
+import os
+import tempfile
+import time
+import unittest
+
+home = tempfile.mkdtemp()
+os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
+from PySide6.QtCore import QCoreApplication, Qt
+
+QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
+from lovi.pet import body, five, kin, looks, own, roam, tell
+
+
+def sample():
+    one = copy.deepcopy(tell.SAMPLE)
+    acts = [copy.deepcopy(a) for _, d in five.ALL for a in d["acts"][:1]]
+    for act in acts:                                    # чужие занятия двигают чужие детали: оставим только предметы и самого героя
+        act["parts"] = {"hero": {"y": [[0, 0], [.5, -6], [1, 0]]}}
+        act["props"] = []
+    one["acts"] += acts[:4]
+    return one
+
+
+def draw(hero, st="sit", look="flat", t=1.7, **more):
+    body.HEROES.append(hero)
+    image = QImage(360, 360, QImage.Format_ARGB32_Premultiplied)
+    image.fill(0)
+    p = QPainter(image)
+    try:
+        p.translate(180, 300)
+        p.scale(1.3, 1.3)
+        o = body.Hero(**{**dict(st=st, t=1.0, sq=1.0, dir=1, ph=3.0, blink=1, vx=0, look=True, gz=(1, 0), flip=0.0, par=0.0, x=0, y=0), **more})
+        looks.draw(p, len(body.HEROES) - 1, o, t, look, 1.3)
+    finally:
+        p.end()
+        body.HEROES.pop()
+    return image
+
+
+class Reading(unittest.TestCase):
+    def test_wrapped_answer(self):
+        words = "Держи персонажа!\n```json\n" + json.dumps(sample(), ensure_ascii=False, indent=1)[:-2] + ",\n}\n```\nНравится?"
+        got = own.read(words)
+        self.assertEqual((got["name"], len(got["acts"])), ("Гриша", 5))
+        self.assertEqual(kin.flaws(got), [])
+        self.assertTrue(own.looks_like(words))
+        self.assertFalse(own.looks_like("просто текст" * 100))
+        self.assertEqual(own.read(tell.pack(got)), got)               # чистое описание читается обратно тем же
+
+    def test_every_break_has_words(self):
+        """Любая порча: понятные слова, а не падение."""
+        def cut(change):
+            one = sample()
+            change(one)
+            return json.dumps(one)
+        bad = ["", "привет", "{", "{}", "[1,2]", json.dumps(sample())[:-300], "{" * 5000 + "}" * 5000,
+               cut(lambda o: o.pop("name")), cut(lambda o: o["acts"].pop()), cut(lambda o: o.update(parts=5)), cut(lambda o: o.update(colors={"a": "red"})),
+               cut(lambda o: o["parts"][0]["draw"][0].update(path="M<script>")), cut(lambda o: o["parts"][0]["draw"][0].update(path="M1")), cut(lambda o: o["parts"][0]["draw"][0].update(path="5 5")),
+               cut(lambda o: o["parts"][1].update(**{"in": "wing"})), cut(lambda o: o["parts"][1].update(id="tail")), cut(lambda o: o["acts"][0]["parts"].update(wing={"turn": [[0, 1]]})),
+               cut(lambda o: o["acts"][1].update(parts={}, props=[])), cut(lambda o: o.update(eyes={"x": "left"})), cut(lambda o: o["parts"][1]["draw"][0].update(oval=[0, None, 3, 4]))]
+        for words in bad:
+            with self.assertRaises(kin.Bad, msg=words[:60]) as caught:
+                own.read(words)
+            self.assertRegex(str(caught.exception), "[а-яё]")
+
+    def test_wild_numbers(self):
+        """Огромные числа зажимаются и рисуются без ошибки."""
+        one = sample()
+        one["parts"][1]["draw"][0]["oval"] = [10 ** 400, -1e300, 1e9, 5]
+        one["acts"][0]["loop"] = 10 ** 60
+        one["acts"][0]["parts"]["hero"] = {"turn": [[-5, 1e30], [9, -1e30]], "grow": [[0, 0], [1, -1e9]]}
+        got = own.read(json.dumps(one))
+        for st in ("sit", "own0", "sleep"):
+            draw(kin.hero("own-x", got), st)
+        with self.assertRaises(kin.Bad):
+            own.read(json.dumps(sample()).replace('"loop": 1.6', '"loop": NaN'))
+
+    def test_flaws(self):
+        one = own.read(json.dumps(sample()))
+        for part in one["parts"]:
+            for f in part["draw"]:
+                if "oval" in f:
+                    f["oval"] = [v * 4 for v in f["oval"]]
+        self.assertTrue(kin.flaws(one))
+
+    def test_random_damage(self):
+        """Тысяча случайных порч: либо Bad, либо рисуется."""
+        import random
+        rnd, base = random.Random(4), json.dumps(sample(), ensure_ascii=False)
+        good = 0
+        for n in range(1000):
+            words = list(base)
+            for _ in range(rnd.randrange(1, 5)):
+                at = rnd.randrange(len(words))
+                words[at] = rnd.choice(('', '9', '-', '"', '[', '}', ',', 'M', 'null', ' '))
+            try:
+                got = own.read("".join(words))
+            except kin.Bad:
+                continue
+            good += 1
+            if n % 6 == 0:
+                draw(kin.hero("own-x", got), f"own{n % 5}")
+        self.assertGreater(good, 50)
+
+
+class Drawing(unittest.TestCase):
+    def test_all_states(self):
+        hero = kin.hero("own-x", own.read(json.dumps(sample())))
+        for look, _ in looks.LOOKS:
+            for st in ("idle", "walk", "air", "push", "sleep", "dance", "ball", "held", "squish", "crouch", "own0", "own1", "own4"):
+                image = draw(hero, st, look, par=.8 if st == "air" else 0.0)
+                self.assertTrue(any(image.pixelColor(x, y).alpha() for x in range(120, 240, 6) for y in range(210, 306, 6)), (look, st))
+
+    def test_birth(self):
+        hero = kin.hero("own-x", own.read(json.dumps(sample())))
+        full = sum(draw(hero, born=1.0).pixelColor(x, y).alpha() > 0 for x in range(100, 260, 4) for y in range(180, 310, 4))
+        start = sum(draw(hero, born=0.0).pixelColor(x, y).alpha() > 0 for x in range(100, 260, 4) for y in range(180, 310, 4))
+        self.assertGreater(full, 100)
+        self.assertEqual(start, 0)
+        for n in range(20):
+            draw(hero, born=n / 20)
+
+    def test_loops_close(self):
+        """У пяти новых ни одно движение не прыгает на стыке круга."""
+        for key, data in five.ALL:
+            for act in kin.check(data)["acts"]:
+                moves = [(name, m) for name, m in act["parts"].items()] + [("предмет", q["move"]) for q in act["props"] if q["move"]]
+                for name, m in moves:
+                    for channel in kin.CHANNELS:
+                        rows = m.get(channel)
+                        if not rows or channel == "front" or act["name"] == "Гребёт" and channel == "x":      # волна сдвигается ровно на свой период
+                            continue
+                        jump = abs(kin.value(rows, 0, True) - kin.value(rows, 1, True))
+                        if channel == "turn":
+                            jump = min(jump % 360, 360 - jump % 360)
+                        hidden = m.get("show") and min(kin.value(m["show"], 0, True), kin.value(m["show"], 1, True)) < .05
+                        self.assertTrue(jump < .01 or hidden, (key, act["name"], name, channel, jump))
+
+
+class Keeping(unittest.TestCase):
+    def tearDown(self):
+        for one in list(own.mine()):
+            own.drop(one.key)
+
+    def test_store(self):
+        data = own.read(json.dumps(sample()))
+        key = own.put(data)
+        self.assertEqual(body.HEROES[roam.index(key)].name, "Гриша")
+        kin.top(data)                                                # служебное поле на диск не попадает
+        own.save()
+        self.assertNotIn("_top", own.path().read_text(encoding="utf-8"))
+        own.load()
+        self.assertEqual([h.key for h in own.mine()], [key])
+        own.put({**data, "name": "Боря"}, key)
+        self.assertEqual([h.name for h in own.mine()], ["Боря"])
+        rows = json.loads(own.path().read_text(encoding="utf-8"))
+        own.path().write_text(json.dumps([{"key": "own-bad", "data": {"name": 1}}, 7, None, *rows]), encoding="utf-8")
+        own.load()
+        self.assertEqual([h.name for h in own.mine()], ["Боря"])      # битый сосед не мешает
+        own.path().write_text("{обрыв", encoding="utf-8")
+        own.load()
+        self.assertEqual(own.mine(), [])
+        self.assertEqual(len(body.HEROES), body.READY)
+
+    def test_prompt(self):
+        words = tell.rules("сова, которая не выспалась")
+        self.assertIn("сова, которая не выспалась", words)
+        self.assertTrue(tell.ours(words) and tell.ours(tell.mend("{}", "висит")) and tell.ours(tell.tweak(own.read(json.dumps(sample())), "шляпу")))
+
+
+class Workshop(unittest.TestCase):
+    def wait(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            app.processEvents()
+            time.sleep(.004)
+
+    def shot(self, name):
+        if os.environ.get("SHOT"):
+            self.page.grab().save(os.environ["SHOT"] + name + ".png")
+
+    def test_whole_way(self):
+        from test_widget import Host
+        from PySide6.QtWidgets import QWidget
+        from lovi.widget.page import WidgetPage
+        host, box = Host(), QWidget()
+        host.resize(1180, 780)
+        box.host = host
+        box.setParent(host)
+        box.resize(1180, 780)
+        self.page = page = WidgetPage(box)
+        page.setGeometry(0, 0, 1180, 780)
+        host.show()
+        page.show()
+        page.tabs.select("pet")
+        page.turn("pet")
+        self.wait(.5)
+        self.shot("cast")
+        room = page.room
+        room.create()
+        self.wait(.4)
+        forge = room.forge
+        self.shot("forge0")
+        self.assertFalse(forge.make.isEnabled())
+        forge.idea.setText("сова, которая вечно не выспалась")
+        forge.weigh()
+        forge.copy_task()
+        self.assertTrue(tell.ours(QGuiApplication.clipboard().text()))
+        self.assertFalse(forge.fresh)
+        QGuiApplication.clipboard().setText("{ это не персонаж }" * 5)
+        forge.paste_code()
+        self.wait(.6)
+        self.assertTrue(forge.bad and not forge.fix.isHidden() and forge.go.isHidden())
+        self.shot("forge_bad")
+        QGuiApplication.clipboard().setText(json.dumps(sample(), ensure_ascii=False))
+        forge.sniff()
+        self.assertTrue(forge.fresh)
+        forge.paste_code()
+        for n in range(6):
+            self.wait(.45)
+            self.shot(f"birth{n}")
+        self.wait(.6)
+        self.assertTrue(forge.data and forge.scene.birth is None and not forge.go.isHidden())
+        forge.pose = "own0"
+        self.wait(.3)
+        self.shot("forge1")
+        page.resize(960, 660)
+        self.wait(.3)
+        self.shot("forge_small")
+        page.resize(1180, 780)
+        forge.finish()
+        self.wait(.5)
+        self.assertEqual(len(own.mine()), 1)
+        key = own.mine()[0].key
+        self.assertEqual((page.desk.state["pet"]["who"], page.desk.state["pet"]["on"]), (key, True))
+        self.shot("cast_own")
+        room.change(key)
+        self.wait(.3)
+        self.assertEqual(forge.edits, key)
+        forge.wish.setText("шляпу побольше")
+        forge.copy_wish()
+        self.assertIn("шляпу побольше", QGuiApplication.clipboard().text())
+        forge.finish()
+        self.assertEqual([h.key for h in own.mine()], [key])
+        self.wait(.3)
+        room.gone(key)
+        self.wait(.2)
+        self.assertEqual((own.mine(), page.desk.state["pet"]["who"]), ([], "ball"))
+        page.desk.pet_set(on=False)
+        self.wait(.3)
+        page.close()
+        page.desk.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

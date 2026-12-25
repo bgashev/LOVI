@@ -327,6 +327,8 @@ class WidgetPage(FullPage):
         if self.shop:
             self.shop.dress()
             self.shop.sync()
+        if self.room and self.room.forge:
+            self.room.forge.dress()
         self.gallery.update()
 
     def sync(self):
