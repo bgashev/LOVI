@@ -60,7 +60,7 @@ def pick(tree, quant):
             continue
         name = low.rsplit("/", 1)[-1]
         if name.startswith(("mmproj", "mtp")) or "mmproj" in name or "-mtp" in name \
-                or "draft" in name:
+                or "draft" in name or name.startswith("dflash") or low.startswith("mtp/"):
             continue
         lfs = item.get("lfs") or {}
         found.append((path, int(lfs.get("size") or item.get("size") or 0), lfs.get("oid", "")))

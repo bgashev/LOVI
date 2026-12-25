@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .. import brush, store as appstore, toolwork, voice
 from ..analysis import beatnet, chordnet, pianonet
-from ..llm import catalog, guides, hear, media
+from ..llm import catalog, guides, hear, media, shelf
 from ..llm import store as llmstore
 from ..neural import erasenet, findobject, inpaint, redraw, upscaler
 from ..toolwork import Cancelled
@@ -87,14 +87,14 @@ def folder_size(folder):
 
 def local_models(folder):
     """Скачанные модели LOVI AI: (ключ, имя, роль, вес)."""
-    shelf = llmstore.Store(folder or None)
+    kept = llmstore.Store(folder or None)
     found = [(m["key"], m["name"], "Чат и ответы") for m in catalog.models()]
     roles = {"image": "Картинки", "video": "Видео", "voice": "Озвучка", "music": "Музыка"}
     found += [(m["key"], m["name"], roles[kind]) for kind, items in media.KINDS.items()
               for m in items]
     found.append((hear.KEY, "Распознавание речи", "Микрофон и диктовка"))
-    return [(key, name, role, folder_size(shelf.place(key)))
-            for key, name, role in found if shelf.path(key)]
+    return [(key, name, role, folder_size(kept.place(key)))
+            for key, name, role in found if kept.path(key)]
 
 
 SIGNS = {"bg": "person", "vox": "mic", "lama": "broom", "erase": "bin", "find": "find", "click": "press", "up": "wand",
@@ -137,7 +137,10 @@ class ModelsPage(QWidget):
         self.nets = {n["key"]: n for n in nets}
         made, live = [], self.loading()
         self.seen = live[0] if live else None
+        news = shelf.read(llmstore.Store(self.llm_folder() or None).folder)["state"]
         for key, name, role, size in local_models(self.llm_folder()):
+            if news.get(key) == shelf.UPDATE:
+                role = "Вышла свежая сборка: обнови в LOVI AI, в списке моделей"
             if key != self.seen:
                 guide = guides.find(key)
                 made.append(Row(key, "ai", name, role, size, SIGNS.get(key, "ai"), "have", tip=guide["can"] if guide else ""))

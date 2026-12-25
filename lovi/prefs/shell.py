@@ -379,6 +379,9 @@ class PrefsWindow(QWidget):
         if opened == self.opened:
             return
         self.opened = opened
+        dock = getattr(self.parentWidget(), "taskdock", None)
+        if dock is not None:                       # закреплённые инструменты поверх настроек не висят
+            dock.refresh(time.monotonic())
         if self.anim:
             self.anim.stop()
         if opened and self.snap is None:

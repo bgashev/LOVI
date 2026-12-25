@@ -230,6 +230,77 @@ class Tone(unittest.TestCase):
 
 
 class Own(unittest.TestCase):
+    TIMER = ("<!DOCTYPE html><html><head><title>Таймер</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100vh;overflow:hidden}body{padding:18px;display:flex;"
+             "flex-direction:column;justify-content:space-between;font:600 12px sans-serif;color:#fff}.m{display:flex;justify-content:space-between}#n{font-size:44px;line-height:1}button{width:40px;height:40px}"
+             "</style></head><body><div>ФОКУС</div><div class=m><div id=n>25:00</div><div><button>1</button><button>2</button></div></div><div>Готов к запуску</div></body></html>")
+
+    def test_big_sizes_are_filled(self):
+        """Виджет с твёрдыми пикселями: в больших плитках растёт, а не тонет в пустоте; продуманный автором не трогаем."""
+        from lovi.widget import web
+        got = []
+        ruler = web.Measure()
+        ruler.done.connect(got.append)
+        ruler.take(self.TIMER)
+        spin(20, lambda: got)
+        self.assertGreaterEqual(got[0]["zoom"]["X"], 1.7)
+        self.assertGreater(got[0]["zoom"]["L"], 1.1)
+        w, h, x, y, k = web.place(got[0], "X")
+        self.assertEqual((round(w * k), round(h * k), x, y), (670, 330, 0, 0))
+        self.assertEqual(web.place(got[0], "M")[4], 1.0)
+        ruler.take(self.TIMER.replace("font-size:44px", "font-size:clamp(30px,14vw,120px)"))
+        spin(20, lambda: len(got) > 1)
+        self.assertEqual(got[1]["zoom"], {})
+        ruler.deleteLater()
+
+    def test_answer_is_seen_in_clipboard(self):
+        (shelf.store.data_dir() / shelf.FILE).unlink(missing_ok=True)
+        host = Host()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        host.resize(1180, 780)
+        one = page.WidgetPage(box)
+        one.setGeometry(0, 0, 1180, 780)
+        host.show()
+        one.turn("own")
+        shop = one.shop
+        one.grab()                                                     # раскладка без показа на экране
+        for words, good in (("", False), ("таймер", False), ("  а б ", False), ("таймер помодоро", True)):
+            shop.idea.setText(words)
+            self.assertEqual(shop.make.isEnabled(), good, words)
+        shop.copy_task()
+        self.assertFalse(shop.fresh)                                   # своё задание за ответ не принимаем
+        shot = os.environ.get("SHOT")
+        if shot:
+            spin(.6)
+            one.grab().save(shot + "a.png")
+        QApplication.clipboard().setText("Вот:\n```html\n" + self.TIMER + "\n```")
+        spin(.6)
+        self.assertTrue(shop.fresh and shop.paste.main)
+        if shot:
+            one.grab().save(shot + "b.png")
+        shop.paste_code()
+        spin(15, lambda: shop.found is not None)
+        spin(1.2)
+        self.assertEqual(shop.title(), "Таймер")
+        self.assertEqual((shop.code.isHidden(), shop.wish.isHidden(), shop.raw, bool(shop.ready_code)), (True, False, False, True))
+        shop.size_row.pick("X")
+        shop.show_it()
+        shop.sync()
+        spin(1)
+        self.assertGreater(shop.stage.now[8], shop.stage.zoom() * 1.5)
+        if shot:
+            one.grab().save(shot + "c.png")
+        for size in ((960, 660), (1500, 900)):
+            one.setGeometry(0, 0, *size)
+            spin(.2)
+            boxes = [w.geometry() for w in (shop.idea, shop.make, shop.wish, shop.mend)]
+            self.assertFalse(any(a.intersects(b) for n, a in enumerate(boxes) for b in boxes[n + 1:]))
+            if shot:
+                one.grab().save(shot + f"{size[0]}.png")
+        shop.start_over()
+        spin(.8)
+        self.assertFalse(shop.code.isHidden() or shop.ready_code)
+
     def test_answer_of_ai_is_cleaned(self):
         code = "<!DOCTYPE html><html><b>7</b></html>"
         for words in (code, f"Вот виджет:\n```html\n{code}\n```\nГотово!", f"```\n{code}\n```", f"Держи {code} и пояснение"):

@@ -18,9 +18,17 @@ FRAME = """<!DOCTYPE html><meta charset="utf-8"><style>html,body{margin:0;overfl
 const f=document.getElementById("f");window.got=null;addEventListener("message",e=>{if(e.source===f.contentWindow&&e.data&&e.data.lovi)window.got=e.data});
 window.fit=(w,h,x,y,k)=>{f.style.cssText=`width:${w}px;height:${h}px;left:${x}px;top:${y}px;transform:scale(${k})`};
 window.put=c=>{window.got=null;f.srcdoc=c};</script>"""
-RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect();let m=99;const t=document.createTreeWalker(b,4);
-while(t.nextNode()){const p=t.currentNode.parentElement;if(t.currentNode.data.trim()&&p&&!/SCRIPT|STYLE/.test(p.tagName))m=Math.min(m,parseFloat(getComputedStyle(p).fontSize)||99)}
-parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:innerWidth,ih:innerHeight,m},"*")},150))</script>"""
+# линейка: размер страницы, самый мелкий и самый крупный текст, а ещё сколько строк и сколько «бед»:
+# обрезанный текст, вылезшие за край и наехавшие друг на друга кусочки
+RULER = """<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body,r=b.getBoundingClientRect(),W=innerWidth,H=innerHeight;let m=99,M=0,n=0,bad=0;const L=[];
+const t=document.createTreeWalker(b,4);while(t.nextNode()&&L.length<160){const p=t.currentNode.parentElement;if(!t.currentNode.data.trim()||!p||/SCRIPT|STYLE/.test(p.tagName))continue;const c=getComputedStyle(p);
+if(c.visibility=="hidden"||c.display=="none"||+c.opacity==0)continue;const g=document.createRange();g.selectNodeContents(t.currentNode);const q=g.getBoundingClientRect(),z=parseFloat(c.fontSize)||99;if(!q.width||!q.height)continue;
+m=Math.min(m,z);M=Math.max(M,z);n+=Math.max(1,Math.round(q.height/(z*1.25)));L.push([q,p]);if(p.scrollWidth>p.clientWidth+1&&p.clientWidth&&c.overflowX!="visible")bad++}
+b.querySelectorAll("button,input,select,textarea,svg,canvas,img").forEach(e=>{const q=e.getBoundingClientRect();if(q.width&&q.height&&L.length<240&&getComputedStyle(e).visibility!="hidden")L.push([q,e])});
+for(const [q] of L)if(q.left<-1||q.top<-1||q.right>W+1||q.bottom>H+1)bad++;
+for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const [a,x]=L[i],[c,y]=L[j];if(x===y||x.contains(y)||y.contains(x))continue;const w=Math.min(a.right,c.right)-Math.max(a.left,c.left),h=Math.min(a.bottom,c.bottom)-Math.max(a.top,c.top);if(w>2&&h>3)bad++}
+parent.postMessage({lovi:1,w:Math.max(d.scrollWidth,b.scrollWidth),h:Math.max(d.scrollHeight,b.scrollHeight),bw:r.width,bh:r.height,iw:W,ih:H,m,M,n,bad},"*")},150))</script>"""
+GROW = {"S": (.7, .85), "M": (), "L": (1.15, 1.3, 1.45, 1.6, 1.8), "T": (1.12, 1.25, 1.4), "X": (1.3, 1.5, 1.7, 1.85, 2.0)}      # какие увеличения пробуем
 # измеряем сразу в нескольких рамках: где код поместился сам, а где вылез
 STAND = """<!DOCTYPE html><meta charset="utf-8"><body><script>let list=[];window.res=null;
 addEventListener("message",e=>{if(!e.data||!e.data.lovi)return;const n=list.findIndex(f=>f.contentWindow===e.source);if(n<0)return;res[n]=e.data});
@@ -76,14 +84,20 @@ class Page(QWebEnginePage):
         pass
 
 
+def zoom(measure, size):
+    kept = measure.get("zoom")
+    return max(.5, min(3.0, float(kept.get(size, 1.0)))) if isinstance(kept, dict) else 1.0
+
+
 def place(measure, size, part=None):
-    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad}; part — (x, y) показанного куска."""
+    """Как вписать: (ширина рамки, высота, x, y, масштаб). measure: {w, h, m, ad, zoom}; part — (x, y) показанного куска."""
     w, h = SIZES[size]
     if part is not None:
         k = min(1.0, 11 / max(1, measure["m"]))
         return measure["w"], measure["h"], part[0], part[1], k
     if size in measure["ad"]:
-        return w, h, 0, 0, 1.0
+        k = zoom(measure, size)          # рамка меньше плитки, а картинка увеличена: всё вырастает вместе, пустоты не остаётся
+        return w / k, h / k, 0, 0, k
     a, b = measure["w"], measure["h"]
     if measure["ad"]:                # подстраивается, но в эту плитку сам не влез: берём ближайшую, где влез, и уменьшаем
         a, b = max((SIZES[s] for s in measure["ad"]), key=lambda c: min(1.0, w / c[0], h / c[1]) * c[0] * c[1] / 1e6 + min(1.0, w / c[0], h / c[1]))
@@ -184,7 +198,7 @@ class Measure(QObject):
         if self.left <= 0:
             self.clock.stop()
             self.again()
-            self.finish(None)
+            self.finish(self.kept if stage == 3 else None)
 
     def again(self):
         """Код завис (вечный цикл): снимаем его процесс и заводим чистую страницу."""
@@ -205,10 +219,26 @@ class Measure(QObject):
             stiff = all(abs(one["bw"] - got[0]["bw"]) < 1 for one in got)          # ширина задана в пикселях: окно ему не указ
             fits = [] if stiff else [name for name, one in zip(SIZES, got) if one["w"] <= one["iw"] + 2 and one["h"] <= one["ih"] + 2]
             if fits:
-                return self.finish({"w": SIZES[fits[0]][0], "h": SIZES[fits[0]][1], "m": small, "ad": fits})
+                self.kept = {"w": SIZES[fits[0]][0], "h": SIZES[fits[0]][1], "m": small, "ad": fits, "zoom": {}}
+                by = dict(zip(SIZES, got))
+                self.home = by.get("M") if "M" in fits else by[fits[0]]
+                if by["X"]["M"] > self.home["M"] * 1.25 or by["L"]["M"] > self.home["M"] * 1.25:
+                    return self.finish(self.kept)            # автор сам продумал большие размеры: не вмешиваемся
+                self.tries = [(name, k) for name in fits for k in GROW[name] if k > 1 or by[name]["bad"] > self.home["bad"]]
+                if not self.tries:
+                    return self.finish(self.kept)
+                self.stage, self.sizes = 3, [(round(SIZES[name][0] / k), round(SIZES[name][1] / k)) for name, k in self.tries]
+                return self.probe()
             wide = int(max(1, min(6000, got[0]["w"] if stiff else min(one["w"] for one in got))))
             self.stage, self.sizes = 2, [(wide, 40)]
             return self.probe()
+        if stage == 3:                       # самое большое увеличение, при котором всё цело и строк не прибавилось
+            for (name, k), one in zip(self.tries, got):
+                fine = one["w"] <= one["iw"] + 1 and one["h"] <= one["ih"] + 1 and one["bad"] <= self.home["bad"] and one["n"] <= self.home["n"]
+                old = self.kept["zoom"].get(name)
+                if fine and (old is None or k > old):
+                    self.kept["zoom"][name] = k
+            return self.finish(self.kept)
         self.finish({"w": int(min(6000, max(1, got[0]["w"]))), "h": int(min(6000, max(1, got[0]["h"]))), "m": float(got[0]["m"]), "ad": []})
 
     def finish(self, found):

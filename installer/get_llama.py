@@ -11,7 +11,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-TAG = "b11669"
+TAG = "b13712"
 NAMES = {"win32": f"llama-{TAG}-bin-win-vulkan-x64.zip",       # видеокарта через Vulkan или процессор
          "darwin": f"llama-{TAG}-bin-macos-arm64.tar.gz"}      # Apple Silicon, Metal
 BASE = "https://github.com/ggml-org/llama.cpp/releases/download/"

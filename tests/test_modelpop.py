@@ -32,6 +32,23 @@ class Pop(unittest.TestCase):
         pop = page.panel
         for _ in range(4):
             app.processEvents()
+        self.assertFalse(pop.full)                                      # сначала обычный выбор
+        self.assertTrue(2 <= len(pop.rows) <= 5)
+        self.assertEqual(pop.best, page.starter())
+        self.assertIn("На каждый день", [v[2] for v in pop.simple.values()])
+        self.assertFalse(pop.balance.isVisible() or pop.titles.isVisible())
+        low = pop.body.height()
+        pop.grab().save(os.environ.get("SHOT", "") + "plain.png") if os.environ.get("SHOT") else None
+        pop.modes.select("full")
+        pop.turn("full")
+        for _ in range(60):
+            app.processEvents()
+            __import__("time").sleep(.008)
+        self.assertGreater(len(pop.rows), 10)
+        self.assertGreater(pop.body.height(), low)
+        self.assertTrue(pop.balance.isVisible() and w.settings["llm_models_full"])
+        self.assertFalse({"phi4-mini", "r1-8b"} & {r.row["key"] for r in pop.rows})   # старых не предлагаем
+        pop.grab().save(os.environ["SHOT"] + "full.png") if os.environ.get("SHOT") else None
         places = pop.columns(pop.holder.width())
         order = sorted(places, key=lambda k: places[k][0])
         self.assertEqual(order[:2], ["name", "size"])                   # вес сразу после названия

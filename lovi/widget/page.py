@@ -4,7 +4,7 @@ import time
 import uuid
 
 from PySide6.QtCore import QBuffer, QByteArray, QEasingCurve, QIODevice, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainterPath, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap, QPainter, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QWidget
 
 from .. import voiceparts
@@ -20,28 +20,10 @@ from . import ask, shelf
 from ..pet import signs  # noqa: F401  значки вкладок и стилей
 from .desk import plate, shared
 from .kinds import KINDS, Look
+from .shop import Shop, scene
 from .styles import inks
 
 SIDE, GAP = 22, 14
-
-
-def scene(p, box, paper=None, radius=20):
-    """Кусочек «рабочего стола» под примером: обои человека, а без них спокойный закат."""
-    path = QPainterPath()
-    path.addRoundedRect(box, radius, radius)
-    p.save()
-    p.setClipPath(path, Qt.IntersectClip)
-    if paper is not None:
-        k = max(box.width() / paper.width(), box.height() / paper.height())
-        w, h = box.width() / k, box.height() / k
-        p.drawImage(box, paper, QRectF((paper.width() - w) / 2, (paper.height() - h) / 2, w, h))
-    else:
-        dark = QColor(T["bg"]).lightness() < 128
-        fill = QLinearGradient(box.topLeft(), box.bottomRight())
-        for at, colour in zip((0, .55, 1), ("#5B4152", "#84604F", "#33283A") if dark else ("#E7CDBB", "#D9B7A6", "#B9A3B8")):
-            fill.setColorAt(at, QColor(colour))
-        p.fillRect(box, fill)
-    p.restore()
 
 
 class Gallery(QWidget):
@@ -55,6 +37,7 @@ class Gallery(QWidget):
         super().__init__(page)
         self.page, self.hot, self.pick, self.demos = page, None, {}, {k: kind(page.box.host, {}, True) for k, kind in KINDS.items()}
         self.shots, self.flash, self.phase = {}, {}, 0.0
+        self.frozen, self.until = None, 0.0
         self.alive = QTimer(self)            # карточка под мышью живёт, остальные стоят
         tune(self.alive)
         self.alive.timeout.connect(self.live)
@@ -146,19 +129,48 @@ class Gallery(QWidget):
         self.update()
         QTimer.singleShot(1450, self, self.update)
 
+    def freeze(self):
+        """Страница въезжает: карточки рисуем один раз и двигаем готовую картинку, иначе въезд дёргается."""
+        self.frozen, self.until = None, time.monotonic() + .5
+
     def paintEvent(self, event):
+        if time.monotonic() < self.until:
+            if self.frozen is None or self.frozen[0] != self.size():
+                ratio = self.devicePixelRatioF()
+                seen = self.visibleRegion().boundingRect().united(event.rect())
+                shot = QPixmap(round(seen.width() * ratio), round(seen.height() * ratio))
+                shot.setDevicePixelRatio(ratio)
+                shot.fill(Qt.transparent)
+                p = painter(shot)
+                p.translate(-seen.topLeft())
+                self.draw(p, seen)
+                p.end()
+                self.frozen = self.size(), seen, shot
+                QTimer.singleShot(520, self, self.thaw)
+            if self.frozen[1].contains(event.rect()):
+                p = QPainter(self)
+                p.drawPixmap(self.frozen[1].topLeft(), self.frozen[2])
+                return p.end()
         p = painter(self)
-        look_name, paper, tones = self.page.desk.state["look"], self.page.paper(), self.page.desk.tones()
+        self.draw(p, event.rect())
+
+    def thaw(self):
+        if self.frozen is not None and time.monotonic() >= self.until:
+            self.frozen = None
+            self.update()
+
+    def draw(self, p, area):
+        look_name, paper, clear, tones = self.page.desk.state["look"], self.page.paper(), self.page.clear_paper(), self.page.desk.tones()
         for n, item in enumerate(self.items()):
             box = self.cell(n)
-            if not box.intersects(QRectF(event.rect())):
+            if not box.intersects(QRectF(area)):
                 continue
             (sort, one), size = item, self.size_of(item)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(T["card"]))
             p.drawRoundedRect(box, 26, 26)
             stage = QRectF(box.left() + 8, box.top() + 8, box.width() - 16, self.STAGE)
-            scene(p, stage, paper)
+            scene(p, stage, clear)
             w, h = shelf.SIZES[size]
             k = min(1.0, (stage.width() - 28) / w, (stage.height() - 24) / h)
             on = self.hot and self.hot[0] == n
@@ -218,368 +230,6 @@ class Gallery(QWidget):
         return self.shots[one["id"]]
 
 
-class Stage(QWidget):
-    """Предпросмотр своего виджета на кусочке стола. Если показываем часть, её можно таскать."""
-    dragged = Signal(float, float)
-
-    def __init__(self, shop):
-        super().__init__(shop)
-        self.shop, self.view, self.held = shop, None, None
-
-    def show_code(self, code, fit, size):
-        if self.view is None:
-            from .web import View
-            self.view = View(self, 28)
-            self.view.show()
-        self.size_, self.fit_ = size, fit
-        self.lay()
-        self.view.put(code, self.scaled(fit))
-
-    def move_part(self, fit):
-        self.fit_ = fit
-        self.view.move_to(self.scaled(fit))
-
-    def zoom(self):
-        w, h = shelf.SIZES[self.size_]
-        return min(1.0, (self.width() - 36) / w, (self.height() - 36) / h)
-
-    def scaled(self, fit):
-        k = self.zoom()
-        return fit[0], fit[1], fit[2] * k, fit[3] * k, fit[4] * k
-
-    def lay(self):
-        w, h = shelf.SIZES[self.size_]
-        k = self.zoom()
-        self.view.setGeometry(round(self.width() / 2 - w * k / 2), round(self.height() / 2 - h * k / 2), round(w * k), round(h * k))
-        self.view.setAttribute(Qt.WA_TransparentForMouseEvents, self.shop.part is not None)
-        self.setCursor(Qt.OpenHandCursor if self.shop.part is not None else Qt.ArrowCursor)
-        self.update()
-
-    def clear(self):
-        if self.view is not None:
-            self.view.hide()
-            self.view.deleteLater()
-            self.view = None
-        self.update()
-
-    def resizeEvent(self, _):
-        if self.view is not None:
-            self.lay()
-            self.view.move_to(self.scaled(self.fit_))
-
-    def mousePressEvent(self, event):
-        if self.shop.part is not None:
-            self.held = event.position(), tuple(self.shop.part)
-            self.setCursor(Qt.ClosedHandCursor)
-
-    def mouseMoveEvent(self, event):
-        if self.held:
-            shift, k = event.position() - self.held[0], self.zoom()
-            self.dragged.emit(self.held[1][0] + shift.x() / k, self.held[1][1] + shift.y() / k)
-
-    def mouseReleaseEvent(self, _):
-        self.held = None
-        self.setCursor(Qt.OpenHandCursor if self.shop.part is not None else Qt.ArrowCursor)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        box, page = QRectF(self.rect()), self.shop.page
-        paper = page.paper()
-        scene(p, box, paper, 22)
-        if self.view is not None:
-            place = QRectF(self.view.geometry())
-            spot = None
-            if paper is not None:
-                s = max(box.width() / paper.width(), box.height() / paper.height())
-                spot = QRectF(paper.width() / 2 - place.width() / s / 2, paper.height() / 2 - place.height() / s / 2, place.width() / s, place.height() / s)
-            plate(p, place, Look(page.desk.state["look"], tones=page.desk.tones()), paper, spot, 28)
-            return
-        note = QRectF(box.center().x() - 190, box.center().y() - 46, 380, 92)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(20, 18, 17, 200))
-        p.drawRoundedRect(note, 24, 24)
-        art.sign(p, "code", QRectF(note.left() + 22, note.center().y() - 14, 28, 28), "#FFFFFF")
-        text(p, QRectF(note.left() + 66, note.top() + 14, note.width() - 80, 64), self.shop.empty(), 13, "#FFFFFF", 600, align=Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap)
-
-
-class Shop(QWidget):
-    """Свой виджет: задание для ИИ, код, замер, подгонка и «На рабочий стол»."""
-    done = Signal(dict)
-
-    def __init__(self, page):
-        super().__init__(page)
-        self.page, self.found, self.size, self.part, self.waits, self.bad = page, None, "M", None, False, False
-        self.want = "M"
-        self.hot, self.copied = "", 0.0
-        self.setMouseTracking(True)
-        self.idea = QLineEdit(self)
-        self.idea.setPlaceholderText("Что он показывает? Например: сколько дней до Нового года")
-        self.idea.setMaxLength(400)
-        self.make = Flat("Создать через ИИ", "copy", True, self.copy_task, 44)
-        self.make.setParent(self)
-        self.code = QPlainTextEdit(self)
-        self.code.setPlaceholderText("Вставь сюда код, который прислал ИИ")
-        self.code.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-        self.paste = Flat("Вставить", "paste", slot=self.paste_code, high=36)
-        self.paste.setParent(self)
-        self.stage = Stage(self)
-        self.stage.dragged.connect(self.drag_part)
-        self.go = Flat("На рабочий стол", "ok", True, self.finish, 44)
-        self.piece = Flat("Показать часть", "crop", slot=self.turn_part, high=44)
-        self.fix = Flat("Переделать через ИИ", "copy", slot=self.copy_fix, high=44)
-        for item in (self.go, self.piece, self.fix):
-            item.setParent(self)
-        self.clock = QTimer(self)
-        self.clock.setSingleShot(True)
-        self.clock.setInterval(450)
-        self.clock.timeout.connect(self.measure)
-        self.code.textChanged.connect(self.clock.start)
-        self.ruler = None
-        self.dress()
-        self.sync()
-
-    # --- разметка ---
-    def dress(self):
-        base = cool().name()
-        self.idea.setStyleSheet(f"QLineEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 0 14px; font-size: 13.5px; }} QLineEdit:focus {{ border-color: {T['ac']}; }}")
-        self.code.setStyleSheet(f"QPlainTextEdit {{ background: {base}; color: {T['fg']}; border: 1.5px solid {base}; border-radius: 16px; padding: 10px 8px; font-family: Consolas, Menlo, monospace; font-size: 12px; }}"
-                                f"QPlainTextEdit:focus {{ border-color: {T['ac']}; }}")
-
-    def resizeEvent(self, _):
-        w, h = self.width(), self.height()
-        self.left = min(430, round(w * .38))
-        l = self.left
-        self.ask_box = QRectF(0, 0, l, 236)
-        self.code_box = QRectF(0, 236 + GAP, l, h - 236 - GAP)
-        self.idea.setGeometry(18, 72, l - 36, 46)
-        self.make.setGeometry(18, 176, l - 36, 44)
-        self.code.setGeometry(18, 236 + GAP + 54, l - 36, h - 236 - GAP - 72)
-        self.paste.move(l - 18 - self.paste.width(), 236 + GAP + 10)
-        self.right = QRectF(l + GAP, 0, w - l - GAP, h)
-        low = 214
-        self.stage.setGeometry(round(self.right.left()) + 10, 10, round(self.right.width()) - 20, h - low - 10)
-        self.sync()
-
-    def chips(self, box, y, high):
-        w = (box.width() - 4 * 6) / 5
-        return {size: QRectF(box.left() + n * (w + 6), y, w, high) for n, size in enumerate(shelf.SIZES)}
-
-    def want_chips(self):
-        return self.chips(QRectF(18, 0, self.left - 36, 10), 128, 38)
-
-    def size_chips(self):
-        return self.chips(self.right.adjusted(18, 0, -18, 0), self.height() - 192, 62)
-
-    def where(self, at):
-        for size, box in self.want_chips().items():
-            if box.contains(at):
-                return "w" + size
-        if self.found:
-            for size, box in self.size_chips().items():
-                if box.contains(at):
-                    return "s" + size
-        return ""
-
-    def mouseMoveEvent(self, event):
-        hot = self.where(event.position())
-        if hot != self.hot:
-            self.hot = hot
-            self.setCursor(Qt.PointingHandCursor if hot else Qt.ArrowCursor)
-            self.update()
-
-    def mousePressEvent(self, event):
-        key = self.where(event.position())
-        if key[:1] == "w":
-            self.want = key[1:]
-        elif key[:1] == "s":
-            self.size, self.part = key[1:], None
-            self.show_it()
-        self.sync()
-
-    # --- задание ---
-    def colours(self):
-        tones = self.page.desk.tones()
-        return self.page.desk.state["look"], QColor(tones["bg"]).lightness() < 128, QColor(tones["ac"]).name().upper(), QColor(tones["card"]).name().upper()
-
-    def copy_task(self):
-        QGuiApplication.clipboard().setText(ask.words(self.idea.text(), self.want, *self.colours()))
-        self.tell(self.make, "Скопировано, вставь в любой ИИ", "Создать через ИИ")
-
-    def copy_fix(self):
-        now = self.found["w"], self.found["h"]
-        QGuiApplication.clipboard().setText(ask.remake(self.code.toPlainText(), self.size, now, *self.colours()))
-        self.tell(self.fix, "Скопировано", "Переделать через ИИ")
-
-    def tell(self, item, words, usual):
-        item.setText(words)
-        item.icon_name = "ok"
-        item.update()
-        QTimer.singleShot(2600, item, lambda: (item.setText(usual), setattr(item, "icon_name", "copy"), item.update()))
-
-    def paste_code(self):
-        words = QGuiApplication.clipboard().text()
-        if words.strip():
-            self.code.setPlainText(words)
-
-    # --- код ---
-    @staticmethod
-    def tidy(code):
-        """ИИ любит обернуть код в ``` и дописать пояснение: берём только сам файл."""
-        code = code.strip()
-        if "```" in code:
-            parts = code.split("```")
-            code = max(parts[1::2] or [code], key=len)
-            head, _, rest = code.partition("\n")
-            if head.strip().lower() in ("html", "htm", "xml", ""):
-                code = rest
-        low = code.lower()
-        start, end = low.find("<!doctype"), low.rfind("</html>")
-        if start > 0:
-            code, end = code[start:], end - start if end >= 0 else end
-        return (code[:end + 7] if end > 0 else code).strip()
-
-    def measure(self):
-        code = self.tidy(self.code.toPlainText())
-        self.found, self.part, self.bad = None, None, False
-        if not code:
-            self.stage.clear()
-            return self.sync()
-        if len(code) > shelf.CODE:
-            self.bad = "Код слишком большой: картинки внутри весят больше мегабайта"
-            self.stage.clear()
-            return self.sync()
-        if "<" not in code:
-            self.bad = "Это не похоже на HTML"
-            self.stage.clear()
-            return self.sync()
-        self.waits = True
-        if self.ruler is None:
-            from .web import Measure
-            self.ruler = Measure(self)
-            self.ruler.done.connect(self.measured)
-        self.ready_code = code
-        self.ruler.take(code)
-        self.sync()
-
-    def measured(self, found):
-        self.waits = False
-        self.found, self.bad = found, "" if found else "Код не ответил. Проверь, что это целый HTML"
-        if found:
-            from .web import best
-            self.size = best(found)
-            self.show_it()
-        else:
-            self.stage.clear()
-        self.sync()
-
-    def fit_now(self, size=None):
-        from .web import place
-        size = size or self.size
-        return place(self.found, size, tuple(self.part) if self.part is not None and size == self.size else None)
-
-    def show_it(self):
-        self.stage.show_code(self.ready_code, self.fit_now(), self.size)
-
-    def small(self, size=None):
-        """Сколько точек будет самый мелкий текст в этом размере."""
-        return round(self.found["m"] * self.fit_now(size)[4])
-
-    def turn_part(self):
-        self.part = [0.0, 0.0] if self.part is None else None
-        self.show_it()
-        self.sync()
-
-    def drag_part(self, x, y):
-        w, h = shelf.SIZES[self.size]
-        a, b, _, _, k = self.fit_now()
-        self.part = [min(0.0, max(min(0.0, w - a * k), x)), min(0.0, max(min(0.0, h - b * k), y))]
-        self.stage.move_part(self.fit_now())
-
-    def verdict(self):
-        """(главное, пояснение, плохо ли)."""
-        f, k, px = self.found, self.fit_now()[4], self.small()
-        w, h = shelf.SIZES[self.size]
-        if self.part is not None:
-            return "Показана часть", "Потяни картинку, чтобы выбрать, какой кусок будет на столе", False
-        if self.size in f["ad"]:
-            return "Подходит: подстроится сам", f"Самый мелкий текст {px} px", px < 9
-        if px < 9:
-            return f"Текст станет {px} px, прочитать не выйдет", f"Покажи часть или попроси ИИ переделать под {w}×{h}", True
-        if k < .995:
-            return f"Уменьшу до {round(k * 100)}%", f"Виджет {f['w']}×{f['h']}, самый мелкий текст будет {px} px, читается", False
-        return "Встанет как есть", f"Виджет {f['w']}×{f['h']}, самый мелкий текст {px} px", False
-
-    def empty(self):
-        return "Измеряю, сколько места он занимает" if self.waits else self.bad or "Вставь код слева. Проверю размер и покажу, как он встанет на стол"
-
-    def sync(self):
-        if not hasattr(self, "right"):
-            return
-        good = self.found is not None
-        self.go.setVisible(good)
-        squeezed = good and not self.found["ad"] and (self.fit_now()[4] < .995 or self.part is not None)
-        self.piece.setVisible(bool(squeezed))
-        self.piece.setText("Уместить" if self.part is not None else "Показать часть")
-        self.fix.setVisible(bool(good and self.part is None and self.verdict()[2]))
-        x, y = round(self.right.right()) - 18, self.height() - 60
-        for item in (self.go, self.piece, self.fix):
-            if not item.isHidden():
-                x -= item.width()
-                item.move(x, y)
-                x -= 8
-        self.room = x
-        self.update()
-        self.stage.update()
-
-    def finish(self):
-        if not self.found:
-            return
-        w, h = shelf.SIZES[self.size]
-        shot = self.stage.view.grab().toImage().scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        raw = QByteArray()
-        out = QBuffer(raw)
-        out.open(QIODevice.WriteOnly)
-        shot.save(out, "PNG")
-        name = self.idea.text().strip()
-        self.done.emit({"id": uuid.uuid4().hex[:10], "name": (name[:1].upper() + name[1:])[:60], "code": self.ready_code, "fit": self.found, "part": self.part, "s": self.size,
-                        "shot": base64.b64encode(bytes(raw)).decode()})
-
-    def paintEvent(self, _):
-        if not hasattr(self, "right"):
-            return
-        p = painter(self)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["card"]))
-        for box in (self.ask_box, self.code_box, self.right):
-            p.drawRoundedRect(box, 26, 26)
-        text(p, QRectF(20, 16, self.left - 40, 22), "1. Попроси любой ИИ", 15, T["fg"], 700, align=LEFT)
-        text(p, QRectF(20, 40, self.left - 40, 18), "Скопирую подробное задание: размер, правила и стиль", 12, T["mu"], 500, align=LEFT, elide=True)
-        for size, box in self.want_chips().items():
-            self.chip(p, box, size == self.want, self.hot == "w" + size)
-            text(p, box, shelf.NAMES[size], 12.5, T["fg"], 700)
-        text(p, QRectF(20, self.code_box.top() + 17, self.left - 160, 22), "2. Вставь ответ", 15, T["fg"], 700, align=LEFT)
-        if not self.found:
-            text(p, QRectF(self.right.left() + 24, self.height() - 190, self.right.width() - 48, 22), "3. Посмотри и поставь на стол", 15, T["fg"], 700, align=LEFT)
-            text(p, QRectF(self.right.left() + 24, self.height() - 164, self.right.width() - 48, 20), "Виджет работает в закрытом окне: без интернета, без доступа к файлам и к LOVI", 12, T["mu"], 500, align=LEFT, elide=True)
-            return
-        from .web import best
-        top = best(self.found)
-        for size, box in self.size_chips().items():
-            self.chip(p, box, size == self.size, self.hot == "s" + size)
-            text(p, QRectF(box.left(), box.top() + 9, box.width(), 18), shelf.NAMES[size], 13, T["fg"], 700)
-            px = self.small(size)
-            words = "лучше всего" if size == top else "подстроится" if size in self.found["ad"] else "мелко" if px < 9 else f"{round(self.fit_now(size)[4] * 100)}%"
-            text(p, QRectF(box.left() + 4, box.top() + 31, box.width() - 8, 18), words, 11.5, T["ac"] if size == top else T["mu"], 600, elide=True)
-        title, note, bad = self.verdict()
-        text(p, QRectF(self.right.left() + 24, self.height() - 118, self.right.width() - 48, 22), title, 15, T["ac"] if bad else T["fg"], 700, align=LEFT, elide=True)
-        text(p, QRectF(self.right.left() + 24, self.height() - 94, self.right.width() - 48, 20), note, 12.5, T["mu"], 500, align=LEFT, elide=True)
-
-    def chip(self, p, box, on, hot):
-        p.setPen(QPen(QColor(T["ac"]), 1.6) if on else Qt.NoPen)
-        p.setBrush(blend(cool(), T["fg"], .06 if hot else 0))
-        p.drawRoundedRect(box.adjusted(.8, .8, -.8, -.8), min(16, box.height() / 2), min(16, box.height() / 2))
-
-
 class WidgetPage(FullPage):
     key, title, empty = "widget", "Widget", ""
     want, least = (1180, 780), (960, 660)
@@ -589,13 +239,17 @@ class WidgetPage(FullPage):
         self.consent.hide()
         self.desk = shared(box.host)
         self.note, self.where = "", "ready"
-        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 118)
+        self.tabs = voiceparts.Marked((("ready", "Готовые", "grid"), ("pet", "Персонаж", "tab:pet"), ("own", "Свой", "code")), "ready", 106)
         self.tabs.setParent(self)
         self.tabs.changed.connect(self.turn)
-        self.looks = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.LOOKS], self.desk.state["look"], 118)
+        # подложка — значками: так вся строка управления помещается на одном уровне даже в узком окне
+        self.looks = voiceparts.Marked([(k, "", "shelf:" + k) for k, _ in shelf.LOOKS], self.desk.state["look"], 42)
+        for item, (_, name) in zip(self.looks.buttons, shelf.LOOKS):
+            item.setToolTip(name)
+            item.setAccessibleName(name)
         self.looks.setParent(self)
         self.looks.changed.connect(self.dress)
-        self.styles = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.STYLES], self.desk.state["style"], 122)
+        self.styles = voiceparts.Marked([(k, n, "shelf:" + k) for k, n in shelf.STYLES], self.desk.state["style"], 110)
         self.styles.setParent(self)
         self.styles.changed.connect(lambda style: self.dress(None, style))
         self.name_tone()
@@ -618,33 +272,43 @@ class WidgetPage(FullPage):
         screen = self.screen() or QGuiApplication.primaryScreen()
         return self.desk.paper.under(screen)
 
+    def clear_paper(self):
+        return self.desk.paper.clear(self.screen() or QGuiApplication.primaryScreen())
+
     # --- разметка ---
     def arrange(self):
         if not hasattr(self, "shop"):
             return
         place_header(self, TOP, SIDE)
         w, h = self.width(), self.height()
-        self.tabs.move((w - self.tabs.width()) // 2, TOP + 1)
-        ready = self.where == "ready"
+        # одна строка: слева стиль, посередине вкладки, справа подложка и тема
+        ready, line = self.where == "ready", TOP + 56
         self.styles.setVisible(ready)
-        self.styles.move(SIDE, TOP + 56)
+        self.styles.move(SIDE, line)
         self.looks.setVisible(self.where != "pet")
-        self.looks.move(w - SIDE - self.looks.width() - 6 if ready else SIDE, TOP + 56)
-        self.tone.move(w - SIDE - self.tone.width() - 6, TOP + 1)
         self.tone.setVisible(self.where != "pet")
+        self.tone.move(w - SIDE - self.tone.width(), line)
+        self.looks.move(self.tone.x() - 8 - self.looks.width(), line)
+        middle, wide = (w - self.tabs.width()) // 2, self.tabs.width()
+        if ready:                                   # узко: вкладки сдвигаются, чтобы соседи не задели
+            middle = max(SIDE + self.styles.width() + 10, min(middle, self.looks.x() - 10 - wide))
+        self.tabs.move(middle, line)
         top = TOP + 108
         self.area.setGeometry(SIDE, top, w - 2 * SIDE + 8, h - top - 62)
         self.gallery.setFixedWidth(w - 2 * SIDE - 6)
         self.shown.setGeometry(SIDE + 6, h - 50, 150, 34)
         self.back_one.move(w - SIDE - self.back_one.width(), h - 52)
         if self.room:
-            self.room.setGeometry(SIDE, TOP + 56, w - 2 * SIDE, h - TOP - 56 - 62)
+            self.room.setGeometry(SIDE, line, w - 2 * SIDE, h - line - 62)
+            self.tabs.raise_()              # вкладки стоят в одной строке со стилем и характером
         if self.shop:
             self.shop.setGeometry(SIDE, top, w - 2 * SIDE, h - top - 62)
 
     def paintEvent(self, _):
         p = painter(self)
-        header(p, self.title, self.status(), TOP, SIDE, max(120, self.tabs.x() - SIDE - 70))
+        if self.where != "pet" and self.looks.x() - self.tabs.geometry().right() > 98:      # слово, если перед значками есть место
+            text(p, QRectF(self.looks.x() - 98, self.looks.y(), 86, self.looks.height()), "Подложка", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
+        header(p, self.title, self.status(), TOP, SIDE, self.width() - 2 * SIDE - 70)
         text(p, QRectF(SIDE + 180, self.height() - 50, self.width() - 2 * SIDE - 330, 34), self.note or ("На столе его можно взять мышью и кинуть. Правый клик откроет меню" if self.where == "pet" else "На столе виджет можно таскать. Наведи мышь, чтобы поменять размер или убрать"), 12, T["ac"] if self.note else T["mu"], 500,
              align=LEFT, elide=True)
 
@@ -684,7 +348,7 @@ class WidgetPage(FullPage):
 
     def turn(self, where):
         if where != self.where:
-            voiceparts.melt(self, TOP + 50)
+            voiceparts.melt(self, TOP + 104)
         self.where, self.note = where, ""
         if where == "own" and self.shop is None:
             self.shop = Shop(self)
@@ -768,6 +432,7 @@ class WidgetPage(FullPage):
 
     # --- общее ---
     def refresh(self):
+        self.gallery.freeze()
         super().refresh()
         self.sync()
 

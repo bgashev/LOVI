@@ -25,8 +25,13 @@ class Room(QWidget):
         super().__init__(page)
         self.page, self.desk = page, page.desk
         self.hot, self.act, self.clock, self.still, self.boxes = "", -1, 0.0, {}, {}
-        self.styles = voiceparts.Marked([(k, n, "look:" + k) for k, n in looks.LOOKS], self.kept["look"], 122)
-        self.moods = voiceparts.Marked([(k, n, "mood:" + k) for k, n in MOODS], self.kept["mood"], 118)
+        # значками, со словом рядом: вкладки, стиль и характер стоят на одной строке
+        self.styles = voiceparts.Marked([(k, "", "look:" + k) for k, _ in looks.LOOKS], self.kept["look"], 42)
+        self.moods = voiceparts.Marked([(k, "", "mood:" + k) for k, _ in MOODS], self.kept["mood"], 42)
+        for item, names in ((self.styles, looks.LOOKS), (self.moods, MOODS)):
+            for part, (_, words) in zip(item.buttons, names):
+                part.setToolTip(words)
+                part.setAccessibleName(words)
         for item, name in ((self.styles, "look"), (self.moods, "mood")):
             item.setParent(self)
             item.changed.connect(lambda key, name=name: self.desk.pet_set(**{name: key}))
@@ -46,6 +51,7 @@ class Room(QWidget):
 
     # --- разметка ---
     def resizeEvent(self, _):
+        self.styles.move(round(QFontMetricsF(face(13, 600)).horizontalAdvance("Отрисовка")) + 14, 0)
         self.moods.move(self.width() - self.moods.width(), 0)
         self.still.clear()
         self.measure()
@@ -161,8 +167,11 @@ class Room(QWidget):
     def paintEvent(self, event):
         from ..widget.page import scene
         p, seen = painter(self), QRectF(event.rect())
+        if seen.top() < TOP:
+            text(p, QRectF(2, 0, 120, 38), "Отрисовка", 13, T["mu"], 600, align=LEFT)
+            text(p, QRectF(self.moods.x() - 132, 0, 120, 38), "Характер", 13, T["mu"], 600, align=Qt.AlignRight | Qt.AlignVCenter)
         hero, stage, now = self.boxes["hero"], self.boxes["stage"], body.HEROES[self.who]
-        paper = self.page.paper()
+        paper = self.page.clear_paper()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["card"]))
         p.drawRoundedRect(hero, 26, 26)

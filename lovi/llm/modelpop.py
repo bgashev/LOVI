@@ -1,5 +1,6 @@
-"""Окно моделей LOVI AI, «Таблица»: всё сравнимо с одного взгляда, ползунок «Быстрее — Умнее» в шапке
-расставляет модели по местам, внизу — чем хороша выбранная и одна кнопка.
+"""Окно моделей LOVI AI. «Обычный» выбор — три-четыре варианта простыми словами: быстрая, на каждый день, умная.
+«Расширенный» — таблица всех моделей: ползунок «Быстрее — Умнее» расставляет их по местам.
+Внизу — чем хороша выбранная и одна кнопка.
 
 Интерфейс как у прежней шторки (open_for, build, sync, hide, kind), чтобы страница не менялась."""
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt,
@@ -12,7 +13,8 @@ from ..parts import font
 from ..showcase import glass_lens, sign
 from ..toolparts import heading
 from ..voiceparts import cool, pick
-from ..widgets import T
+from ..widgets import T, animate
+from ..smart import halt
 from . import catalog, fitness, lens
 
 COLUMN = 392           # уже этого окно не бывает
@@ -20,7 +22,8 @@ WIDE = 640             # уже — ползунок встаёт под заг�
 GAP, SIDE = 8, 14
 STEP, TIGHT = 46, 38   # шаг строк: обычный и для невысокого окна
 HEAD, BAR, TITLES, FOOT = 56, 40, 28, 62
-BALANCE = "llm_balance"
+PLAIN = 64             # строка обычного выбора
+BALANCE, FULL = "llm_balance", "llm_models_full"
 
 # --- значки моделей: линии в сетке 24×24 --------------------------------------------------
 LINES = {
@@ -231,6 +234,34 @@ class Row(QAbstractButton):
     def leaveEvent(self, _):
         self.update()
 
+    def paint_plain(self, p, box, on, s):
+        """Обычный выбор: значок, для чего, одной строкой почему, вес."""
+        from ..hotkey import art
+        _, sign_, title, line = self.pop.simple[self.row["key"]]
+        disc = QRectF(box.x() + 12, box.center().y() - 19, 38, 38)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["ac"]) if on else wash(.08, "fg"))
+        p.drawEllipse(disc)
+        art.sign(p, sign_, disc.adjusted(10, 10, -10, -10), T["on"] if on else T["fg"], 2)
+        size = f"{int(s['share'] * 100)}%" if s.get("busy") else "в очереди" if s.get("queued") else \
+            "скачана" if s.get("have") else "начата" if s.get("partial") else self.row["weight"]
+        p.setFont(font(13, True))
+        wide = p.fontMetrics().horizontalAdvance(size) + 4
+        p.setPen(QColor(T["ac"] if s.get("busy") else T["fg"] if s.get("have") else T["mu"]))
+        p.drawText(QRectF(box.right() - 14 - wide, box.y(), wide, box.height()), Qt.AlignRight | Qt.AlignVCenter, size)
+        x, room = disc.right() + 13, box.width() - disc.width() - 12 - 13 - 14 - wide - 16
+        label = "твоя" if s.get("have") and s.get("chosen") else "советую" if self.top else ""
+        p.setFont(font(15, True))
+        p.setPen(QColor(T["fg"]))
+        long = p.fontMetrics().horizontalAdvance(title)
+        p.drawText(QRectF(x, box.center().y() - 21, room, 22), Qt.AlignVCenter, title)
+        if label:
+            tag(p, x + long + 9, box.center().y() - 10, label)
+        p.setFont(font(13, False))
+        p.setPen(QColor(T["mu"]))
+        words = self.note() if s.get("busy") or s.get("queued") or s.get("mark") else line
+        p.drawText(QRectF(x, box.center().y() + 1, room, 20), Qt.AlignVCenter, p.fontMetrics().elidedText(words, Qt.ElideRight, int(room)))
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -249,6 +280,9 @@ class Row(QAbstractButton):
             p.restore()
         gone = not s.get("have") and (self.pop.room(self.row["key"]) == "no" or s.get("mark") == "gone")
         p.setOpacity(.42 if gone and not on else 1)
+        if self.row["key"] in self.pop.simple:
+            self.paint_plain(p, box, on, s)
+            return p.end()
         places = self.pop.columns(self.width())
         middle, high = box.center().y(), box.height()
         x, wide = places["name"]
@@ -422,7 +456,8 @@ class Foot(QWidget):
         self.row, self.state = row, state
         weight, gone = row["weight"], s["mark"] == "gone" and not s["have"]
         if s["busy"]:
-            self.go.set(f"{s['caption'] or 'Качаю'} · {int(s['share'] * 100)}%", s["share"])
+            speed = next((part for part in (s["caption"] or "").split(" · ") if "/с" in part), "")
+            self.go.set(f"{int(s['share'] * 100)}%" + (f" · {speed}" if speed else ""), s["share"])
         elif s.get("queued"):
             self.go.set("Убрать из очереди")
         elif s["have"]:
@@ -458,6 +493,8 @@ class Foot(QWidget):
             bad = f"Нужно от {catalog.memory_for(model['gb'])} ГБ памяти, здесь {self.pop.memory()}"
         elif room == "tight":
             bad = "Впритык по памяти: закрой лишнее"
+        elif key in self.pop.simple:             # в обычном выборе имя модели — справка, а не заголовок
+            bad = self.row["name"]
         return [(name, text) for name, text in (("ok", good), ("note", bad)) if text]
 
     def paintEvent(self, _):
@@ -529,6 +566,9 @@ class ModelPop(QWidget):
         super().__init__(page)
         self.page, self.rows, self.narrow = page, [], False
         self.chosen, self.best = "", ""
+        self.full = bool(page.box.host.settings.get(FULL))
+        self.simple = {}               # обычный выбор: {ключ: (место, значок, для чего, почему)}
+        self.high, self.was, self.k, self.anim = 0, 0, 1.0, None
         self.body = QFrame(self)
         self.body.setObjectName("pop")
         try:
@@ -537,6 +577,9 @@ class ModelPop(QWidget):
             value = .5
         self.balance = Balance(self.body, max(0.0, min(1.0, value)))
         self.balance.moved.connect(self.rebalance)
+        self.modes = voiceparts.Marked((("plain", "Обычный", "ok"), ("full", "Расширенный", "grid")), "full" if self.full else "plain", 136)
+        self.modes.setParent(self.body)
+        self.modes.changed.connect(self.turn)
         self.keep = QTimer(self)       # настройку пишем, когда ползунок остановился
         self.keep.setSingleShot(True)
         self.keep.setInterval(500)
@@ -590,6 +633,8 @@ class ModelPop(QWidget):
             key = row.row["key"]
             return (-fitness.score(key, self.balance.value, self.room(key), notes),
                     not row.state.get("have"))
+        if self.simple:
+            return sorted(self.rows, key=lambda row: self.simple[row.row["key"]][0])
         by, down = self.sorting
         if by:
             def value(row):
@@ -604,6 +649,8 @@ class ModelPop(QWidget):
 
     def advised(self):
         """Кого советовать: решает ползунок, даже если таблицу отсортировали иначе."""
+        if self.simple:
+            return self.page.starter()
         notes = self.notes()
         known = [r.row["key"] for r in self.rows if r.row["key"] in fitness.FACTS]
         return max(known, key=lambda key: fitness.score(key, self.balance.value, self.room(key), notes), default="")
@@ -666,12 +713,28 @@ class ModelPop(QWidget):
         QTimer.singleShot(0, self.place)
         QTimer.singleShot(80, self.place)
 
+    def turn(self, mode):
+        """Обычный выбор ↔ расширенный: окно плавно меняет рост."""
+        self.full = mode == "full"
+        self.page.remember_setting(FULL, self.full)
+        self.was, self.k = self.body.height(), 0.0
+        self.build()
+        halt(self.anim)
+
+        def go(value):
+            self.k = value
+            self.place()
+        self.anim = animate(self, 0.0, 1.0, 260, go, QEasingCurve.OutCubic)
+
     def build(self):
         for row in self.rows:
             row.hide()
             row.deleteLater()
-        self.rows = [Row(self, self.holder, "text", item) for item in self.page.rows("text")
-                     if not item.get("group")]
+        items = [item for item in self.page.rows("text") if not item.get("group")]
+        self.simple = {} if self.full else fitness.plain([i["key"] for i in items], self.page.starter(), self.room, self.mine(), self.notes())
+        if self.simple:
+            items = [item for item in items if item["key"] in self.simple]
+        self.rows = [Row(self, self.holder, "text", item) for item in items]
         for row in self.rows:
             row.move(0, -999)
             row.state = self.page.state(row.row["key"])
@@ -707,24 +770,32 @@ class ModelPop(QWidget):
         inner = wide - 2 * SIDE
         self.narrow = wide < WIDE
         count = max(1, len(self.rows))
-        fixed = 20 + HEAD + (BAR + GAP if self.narrow else 0) + TITLES + 4 + FOOT + 12
+        plain = bool(self.simple)
+        fixed = 20 + HEAD + (BAR + GAP if self.narrow else 0) + (0 if plain else BAR + GAP + TITLES) + 4 + FOOT + 12
         spare = max(2 * TIGHT, top.y() - 18 - fixed)
-        step = max(TIGHT, min(STEP, spare // count))
+        step = PLAIN if plain else max(TIGHT, min(STEP, spare // count))
         tall = min(spare, step * count)
         moved = step != self.step
         self.step = step
         high = fixed + tall
-        self.body.setGeometry(max(8, min(top.x(), self.width() - wide - 8)), max(8, top.y() - high - 10),
-                              wide, high)
+        now = round(self.was + (high - self.was) * self.k) if self.k < 1 else high
+        self.body.setGeometry(max(8, min(top.x(), self.width() - wide - 8)), max(8, top.y() - now - 10),
+                              wide, now)
         y = 20 + HEAD
-        if self.narrow:
+        if self.narrow:                        # узкое окно: переключатель под заголовком
+            self.modes.move(SIDE + 8, y)
+            y += BAR + GAP
+        else:
+            self.modes.move(wide - SIDE - self.modes.width() - 4, 22)
+        self.balance.setVisible(not plain)
+        self.titles.setVisible(not plain)
+        if not plain:
             self.balance.setGeometry(SIDE, y, inner, BAR)
             y += BAR + GAP
-        else:                                  # ползунок в шапке, справа от заголовка
-            slide = min(330, inner - 350)
-            self.balance.setGeometry(wide - SIDE - slide, 20, slide, BAR)
-        self.titles.setGeometry(SIDE, y, inner, TITLES)
-        y += TITLES + 4
+        if not plain:
+            self.titles.setGeometry(SIDE, y, inner, TITLES)
+            y += TITLES
+        y += 4
         self.scroll.setGeometry(SIDE, y, inner, tall)
         self.melt.setGeometry(self.scroll.geometry())
         self.melt.raise_()
@@ -751,7 +822,7 @@ class ModelPop(QWidget):
         p.setBrush(QColor(0, 0, 0) if lens.dark() else QColor(T["card"]))   # как нижняя панель
         p.drawRoundedRect(box, 26, 26)
         x, y = box.x() + SIDE + 13, box.y() + 18
-        room = box.width() - 2 * SIDE - 13 - (0 if self.narrow else self.balance.width() + 16)
+        room = box.width() - 2 * SIDE - 13 - (0 if self.narrow else self.modes.width() + 20)
         p.setPen(QColor(T["fg"]))
         p.setFont(heading(19))
         p.drawText(QRectF(x, y, room, 26), Qt.AlignVCenter, "Какую модель поставить?")
@@ -761,6 +832,8 @@ class ModelPop(QWidget):
         p.end()
 
     def about(self):
+        if self.simple:
+            return "Подобрал под этот компьютер"
         words = f"На этом компьютере {self.memory()} ГБ памяти" if self.page.ram else "Всё работает на этом компьютере"
         seen = (self.notes() or {}).get("seen")
         return words + ("" if seen else ", скорость примерная")

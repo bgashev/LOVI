@@ -51,11 +51,20 @@ def start():
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return None
 
+    from PySide6.QtGui import QGuiApplication
+    screen = QGuiApplication.primaryScreen()
+
     def work():
         for key in ORDER:
             if not ready(key):
                 read(key)
                 time.sleep(BREATH)
+        try:                                 # обои под стекло виджетов: размыть заранее, иначе первый показ с рывком
+            from .widget import desk
+            desk.PAPER.under(screen)
+            desk.PAPER.clear(screen)
+        except Exception:
+            pass
 
     thread = threading.Thread(target=work, name="lovi-warmup", daemon=True)
     thread.start()

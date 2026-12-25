@@ -26,6 +26,23 @@ class Fitness(unittest.TestCase):
         self.assertEqual(best(16, 1), "qwen35-9b")
         self.assertEqual(best(32, 1), "gemma4-26b")   # на 16 ГБ она не влезает
 
+    def test_plain_choice(self):
+        """Обычный выбор: немного, без повторов, влезает в память, казахский есть."""
+        keys = [m["key"] for m in catalog.models() if m["key"] not in catalog.OLD]
+        for ram in (6, 8, 16, 32, 64):
+            room = lambda k, ram=ram: store.fit(catalog.find(k)["gb"], ram)
+            advised = catalog.starter(ram, store.fit)
+            found = fitness.plain(keys, advised, room, "gpt-oss-20b")
+            self.assertIn(advised, found)
+            self.assertIn("gpt-oss-20b", found)
+            self.assertTrue(3 <= len(found) <= 5, (ram, found))
+            self.assertEqual(len({v[0] for v in found.values()}), len(found))
+            for key in found:
+                self.assertTrue(room(key) != "no" or key in (advised, "gpt-oss-20b"), (ram, key))
+        for m in catalog.models():
+            if m["key"] not in catalog.OLD:
+                self.assertTrue(m["key"] in fitness.WORDS and fitness.facts(m["key"]), m["key"])
+
     def test_measured_speed_wins_and_corrects_the_rest(self):
         notes = fitness.remember(None, "qwen35-9b", 27.0, slow=False)
         self.assertEqual(fitness.speed("qwen35-9b", notes), (27.0, True))

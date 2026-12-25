@@ -28,7 +28,7 @@ def _rates(model):
 
 def _option(model, about, have, ram, rec=False):
     return {"key": model["key"], "name": model["name"], "about": about,
-            "size": "есть" if have else _size(model["gb"]), "gb": model["gb"], "have": have,
+            "size": "есть" if have else _size(catalog.disk(model)), "gb": model["gb"], "have": have,
             "fit": store.fit(model["gb"], ram), "rates": _rates(model), "rec": rec}
 
 
@@ -42,6 +42,7 @@ def code(current, has, ram):
     if not mine or mine["gb"] >= 4:
         return None
     better = [m for m in catalog.models() if m["gb"] >= 4.5 and m["key"].startswith("qwen")
+              and (m["key"] not in catalog.OLD or has(m["key"]))
               and (has(m["key"]) or store.fit(m["gb"], ram) == "ok")]
     if not better:
         return None

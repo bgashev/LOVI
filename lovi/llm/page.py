@@ -1554,10 +1554,10 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                      works=("Текст", "Код"),
                      # у модели из свежего списка оценок нет: выдумывать их не будем
                      rate=tuple(zip(catalog.RATE_NAMES, catalog.RATES.get(m["key"], ()))),
-                     weight=size_text(m["gb"]), new=m["key"] in catalog.NEW or m.get("new", False))
+                     weight=size_text(catalog.disk(m)), new=m["key"] in catalog.NEW or m.get("new", False))
                 for m in catalog.models()
-                if m["key"] in (*catalog.TOP, self.starter(), self.model)
-                or self.models.path(m["key"])]
+                if m["key"] not in catalog.OLD or m["key"] == self.model
+                or self.models.path(m["key"]) or self.models.partial(m["key"])]
         for key, name in self.ready_models():
             if key.startswith("file:"):
                 rows.append(dict(key=key, name=name, tag="Своя модель", license="лицензия неизвестна",
@@ -1705,7 +1705,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         model = catalog.find(key) or media.find(key)
         if store.fit(model["gb"], self.ram) == "no" and not self.models.partial(key):
             sure.Ask(self.window(), "Памяти маловато",
-                     f"{model['name']} вряд ли запустится. Всё равно скачать {size_text(model['gb'])}?",
+                     f"{model['name']} вряд ли запустится. Всё равно скачать {size_text(catalog.disk(model) if 'repo' in model else model['gb'])}?",
                      yes="Скачать", no="Не надо", on_yes=lambda: self.begin_download(key),
                      danger=False)
             return

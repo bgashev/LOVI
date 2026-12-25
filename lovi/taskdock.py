@@ -364,7 +364,7 @@ class Strip(QWidget):
         p = painter(self)
         p.setOpacity(ease(self.at))
         box = QRectF(self.rect())
-        p.setPen(QPen(QColor(T["ac"]), 1.5) if self.hasFocus() else Qt.NoPen)
+        p.setPen(Qt.NoPen)
         p.setBrush(QColor("#000000") if QColor(T["bg"]).lightness() < 128 else voiceparts.cool())   # как у переключателя посередине
         p.drawRoundedRect(box, TALL / 2, TALL / 2)
         self.boxes = []
@@ -542,6 +542,8 @@ class TaskDock(QWidget):
         host, head = self.host, getattr(self.host, "head", None)
         if getattr(host, "state", "home") != "home":
             return False
+        if self.covered() is not None:
+            return False
         for name in ("phone_page",):
             page = getattr(host, name, None)
             if page is not None and not page.isHidden():
@@ -549,6 +551,14 @@ class TaskDock(QWidget):
         if getattr(host, "peek", False) or getattr(host, "intro", None) or getattr(host, "gate", None) is not None:
             return False
         return head is None or (head.only is None and head.wanted(host.caption))
+
+    def covered(self):
+        """Окно поверх всей программы (настройки, «О программе», вход): капсуле там не место."""
+        for name in ("sheet", "about", "logins"):
+            page = getattr(self.host, name, None)
+            if page is not None and (getattr(page, "opened", False) is True or getattr(page, "shown", False) is True):
+                return page
+        return None
 
     def refresh(self, now):
         ok = self.allowed()
@@ -576,7 +586,10 @@ class TaskDock(QWidget):
         if self.opened and now - self.weighed > 2:
             self.weighed, self.weight = now, memory()
         self.adapt()
-        if want:
+        over = self.covered()
+        if over is not None:                   # поверх уже настройки: прячемся сразу, а не доигрываем уход над ними
+            self.strip.stackUnder(over)
+        elif want:
             self.strip.raise_()
         if self.busy() and not self.frames.isActive():
             self.stamp = time.monotonic()

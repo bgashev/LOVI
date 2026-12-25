@@ -24,7 +24,7 @@ from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
 from . import caught, pace, warmup
-from . import legal, terms
+from . import legal, scale, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
 from .catcher import Catcher
@@ -3227,6 +3227,16 @@ class Window(QWidget):
         self.leaving = leaving.Leaving(lambda: taskdock.collect(self), self.really_quit)
         self.leaving.ask()
 
+    def start_again(self):
+        """Перезапуск ради нового масштаба. Идёт работа — сначала спросим, как при выходе."""
+        def go():
+            scale.relaunch()
+            self.really_quit()
+        busy = [e for e in taskdock.collect(self)]
+        if busy:
+            return prefs.Confirm(self.sheet, "Перезапустить сейчас?", ["Незаконченная работа прервётся, новый размер включится сразу."], go)
+        go()
+
     def really_quit(self):
         self.quitting = True
         app = QApplication.instance()
@@ -4026,6 +4036,15 @@ class Window(QWidget):
         card.add(prefs.Presets(self.hue_slider), Qt.AlignLeft)
         card.gap(12)
         page.addWidget(card)
+        from .prefs.scalepick import ScalePick
+        now = scale.clean(self.settings.get(scale.KEY)) if os.environ.get("QT_SCALE_FACTOR") else 100
+        card = prefs.Card("zoom", "Масштаб", "Размер всего в программе: окон, текста и кнопок", tone)
+        self.scale_pick = ScalePick(now)
+        self.scale_pick.changed.connect(lambda value: self.set_option(scale.KEY, value))
+        self.scale_pick.again.connect(self.start_again)
+        card.add(self.scale_pick)
+        card.gap(12)
+        page.addWidget(card)
         # перекраска всей программы не чаще раза за кадр-другой
         self.hue_timer = QTimer(self)
         self.hue_timer.setSingleShot(True)
@@ -4219,7 +4238,7 @@ class Window(QWidget):
         model = llm_catalog.find(page.loading) or llm_media.find(page.loading)
         if not model:
             return None
-        return (page.loading, model["name"], int(model["gb"] * (1 << 30)),
+        return (page.loading, model["name"], int(llm_catalog.disk(model) * (1 << 30)),
                 float(page.work.share), page.stage, page.work.cancel)
 
     def confirm_in_settings(self, heading, lines, yes):

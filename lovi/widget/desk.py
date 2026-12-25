@@ -41,10 +41,10 @@ def desktop_level(widget):
 
 
 class Paper:
-    """Размытые обои под стеклом. Считаем один раз на экран, дальше только вырезаем."""
+    """Обои экрана: чёткие для предпросмотра и размытые под стекло. Считаем один раз на экран, дальше только вырезаем."""
 
     def __init__(self):
-        self.kept, self.name, self.asked = {}, None, 0.0
+        self.kept, self.name, self.asked, self.sharp = {}, None, 0.0, {}
 
     def source(self):
         if time.monotonic() - self.asked > 20 or self.name is None:
@@ -55,7 +55,7 @@ class Paper:
             except Exception:
                 name = ""
             if name != self.name:
-                self.name, self.kept = name, {}
+                self.name, self.kept, self.sharp = name, {}, {}
         return self.name
 
     def under(self, screen):
@@ -66,22 +66,51 @@ class Paper:
             self.kept[key] = self.blur(name, size) if name else None
         return self.kept[key]
 
+    def clear(self, screen):
+        """Те же обои без размытия, шириной до 1600 точек, или None."""
+        name, size = self.source(), screen.geometry().size()
+        key = screen.name(), size.width(), size.height()
+        if key not in self.sharp:
+            self.sharp[key] = self.fetch(name, size, min(1.0, 1600 / max(1, size.width()))) if name else None
+        return self.sharp[key]
+
     @staticmethod
-    def blur(name, size):
+    def fetch(name, size, share):
         reader = QImageReader(name)
         reader.setAutoTransform(True)
         full = reader.size()
-        w, h = max(1, size.width() // 4), max(1, size.height() // 4)
+        w, h = max(1, round(size.width() * share)), max(1, round(size.height() * share))
         if full.isValid() and full.width() and full.height():
             k = max(w / full.width(), h / full.height())
             reader.setScaledSize(full * k)
         image = reader.read()
         if image.isNull():
             return None
-        image = image.convertToFormat(QImage.Format_RGB32).copy((image.width() - w) // 2, (image.height() - h) // 2, w, h)
-        for _ in range(2):          # дважды уменьшить и вернуть: мягко и быстро
-            image = image.scaled(max(1, w // 9), max(1, h // 9), Qt.IgnoreAspectRatio, Qt.SmoothTransformation).scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        return image
+        return image.convertToFormat(QImage.Format_RGB32).copy((image.width() - w) // 2, (image.height() - h) // 2, w, h)
+
+    @classmethod
+    def blur(cls, name, size):
+        """Три прохода усреднения по строкам и столбцам: почти гауссово размытие, без квадратов."""
+        import numpy as np
+        image = cls.fetch(name, size, .25)
+        if image is None:
+            return None
+        w, h = image.width(), image.height()
+        field = np.frombuffer(image.constBits(), np.uint8).reshape(h, image.bytesPerLine())[:, :w * 4].reshape(h, w, 4).astype(np.float32)
+        reach = max(2, w // 46)
+        for _ in range(3):
+            for axis in (0, 1):
+                pads = [(0, 0)] * 3
+                pads[axis] = reach + 1, reach
+                total = np.cumsum(np.pad(field, pads, mode="edge"), axis=axis, dtype=np.float64)
+                far, near = [slice(None)] * 3, [slice(None)] * 3
+                far[axis], near[axis] = slice(2 * reach + 1, None), slice(None, -2 * reach - 1)
+                field = ((total[tuple(far)] - total[tuple(near)]) / (2 * reach + 1)).astype(np.float32)
+        out = np.ascontiguousarray(np.clip(field + .5, 0, 255).astype(np.uint8))
+        return QImage(out.data, w, h, w * 4, QImage.Format_RGB32).copy()
+
+
+PAPER = Paper()          # одни на всю программу: размыть обои — самое долгое в открытии виджетов
 
 
 def plate(p, box, look, paper=None, spot=None, radius=ROUND):
@@ -406,7 +435,7 @@ class Desk(QObject):
 
     def __init__(self, host):
         super().__init__(host)
-        self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, Paper(), None
+        self.host, self.state, self.tiles, self.paper, self.pet = host, shelf.load(), {}, PAPER, None
         self.field = None                  # сетка появляется с первым переносом
         self.pulse = QTimer(self)
         self.pulse.setInterval(BEAT)
@@ -421,6 +450,36 @@ class Desk(QObject):
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.system_changed)
         self.show_all()
         self.pet_sync()
+        self.ruler, self.queue = None, []
+        QTimer.singleShot(6000, self, self.refit)
+
+    def refit(self):
+        """Свои виджеты прежних версий: примеряем заново, чтобы большие размеры не пустовали."""
+        self.queue = [one for one in (*self.state["all"], *self.state["mine"]) if one.get("k", "html") == "html"
+                      and isinstance((one.get("data") or one).get("fit"), dict) and (one.get("data") or one)["fit"].get("ad") and "zoom" not in (one.get("data") or one)["fit"]][:12]
+        self.refit_next()
+
+    def refit_next(self):
+        if not self.queue:
+            if self.ruler is not None:
+                self.ruler.deleteLater()
+                self.ruler = None
+            return
+        if self.ruler is None:
+            from .web import Measure
+            self.ruler = Measure(self)
+            self.ruler.done.connect(self.refitted)
+        one = self.queue[0]
+        self.ruler.take((one.get("data") or one)["code"])
+
+    def refitted(self, found):
+        one = self.queue.pop(0)
+        body = one.get("data") or one
+        body["fit"] = found if found and found["ad"] else {**body["fit"], "zoom": {}}
+        self.later.start()
+        if one.get("id") in self.tiles:
+            self.tiles[one["id"]].dress()
+        self.refit_next()
 
     def system_changed(self, *_):
         if self.state["tone"] == "system":

@@ -73,5 +73,7 @@ if __name__ == "__main__":
         attach_streams()
         from lovi.selftest import run_selftest
         sys.exit(run_selftest(sys.argv[2]))
+    from lovi import scale, store
+    scale.early(store.load_settings())
     from lovi.ui import run
     sys.exit(run())
