@@ -1,28 +1,21 @@
-"""Карточка версии в «Свежести»: спокойная «Капля», а с обновлением раскрывается в «Закат»."""
+"""Карточка версии в «Свежести»: спокойная «Капля», а с обновлением становится «Капсулой»."""
 import math
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton
 
 from .brand import NAME
 from .parts import font
-from .smart import halt
 from .toolparts import heading
-from .widgets import T, animate
+from .widgets import T
 
-WIDE, LOW, TALL = 430, 78, 176
+WIDE, LOW = 430, 78
 BUTTON = {"offer": "Скачать обновление", "load": "Качаю…", "ready": "Установить и перезапустить",
           "install": "Обновляю…", "error": "Повторить обновление"}
-HEADS = {"offer": "Вышло обновление", "load": "Качаю обновление", "ready": "Всё скачано",
+HEADS = {"offer": "Вышла", "load": "Качаю обновление", "ready": "Всё скачано",
          "install": "Перезапускаюсь", "error": "Не получилось"}
-
-
-def lens_tint():
-    colour = QColor(T["ac"])
-    colour.setAlpha(60)
-    return colour
 
 
 class VersionCard(QAbstractButton):
@@ -30,13 +23,13 @@ class VersionCard(QAbstractButton):
         super().__init__()
         self.current, self.version, self.stage = current, "", ""
         self.note, self.progress, self.busy = f"Сейчас стоит {current}", 0.0, False
-        self.anim = None
+        self.shown = 0.0  # заливка догоняет загрузку плавно
         self.setFixedSize(WIDE, LOW)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
         self.frames = QTimer(self)
-        self.frames.timeout.connect(self.update)
+        self.frames.timeout.connect(self.tick)
         self.name_it()
 
     def name_it(self):
@@ -54,19 +47,17 @@ class VersionCard(QAbstractButton):
         self.update()
 
     def offer(self, stage, version, note="", progress=0.0):
-        first = not self.stage
+        if stage == "load" and self.stage != "load":
+            self.shown = 0.0
         self.stage, self.version, self.note = stage, version, note
         self.progress, self.busy = progress, False
         self.setEnabled(stage not in ("load", "install"))
         self.name_it()
-        if first:  # карточка раскрывается из строчки в «Закат»
-            halt(self.anim)
-            if self.isVisible():
-                self.anim = animate(self, float(self.height()), float(TALL), 520,
-                                    lambda v: self.setFixedHeight(round(v)), QEasingCurve.OutBack)
-            else:
-                self.setFixedHeight(TALL)
         self.animate_frames()
+        self.update()
+
+    def tick(self):
+        self.shown += (self.progress - self.shown) * .18
         self.update()
 
     def animate_frames(self):
@@ -86,13 +77,14 @@ class VersionCard(QAbstractButton):
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         body = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self.stage:
-            self.paint_sunset(p, body)
+            self.paint_capsule(p, body)
         else:
             self.paint_drop(p, body)
         if self.hasFocus():
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(T["fg"]), 1.5))
-            p.drawRoundedRect(body.adjusted(2, 2, -2, -2), 24, 24)
+            radius = 36 if self.stage else 24
+            p.drawRoundedRect(body.adjusted(2, 2, -2, -2), radius, radius)
 
     def paint_drop(self, p, body):
         p.setPen(QPen(QColor(T["ac"]), 1.5))
@@ -131,60 +123,92 @@ class VersionCard(QAbstractButton):
         p.drawPolyline([QPointF(9, -9), QPointF(9, -4), QPointF(4, -4)])
         p.restore()
 
-    def paint_sunset(self, p, body):
+    def paint_capsule(self, p, body):
+        """Тонкая капсула: свет заливает её слева направо."""
+        accent, radius = QColor(T["ac"]), body.height() / 2
         shape = QPainterPath()
-        shape.addRoundedRect(body, 30, 30)
-        sky = QLinearGradient(body.topLeft(), body.bottomRight())
-        sky.setColorAt(0, QColor("#FF7A4D"))
-        sky.setColorAt(1, QColor("#FF5231"))
-        p.fillPath(shape, sky)
-        p.save()
-        p.setClipPath(shape)
-        grow = 1 + .25 * (.5 - .5 * math.cos(time.monotonic() * math.pi / 3.5))
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 28), 26 * grow))
-        p.drawEllipse(QPointF(body.right() - 36, 6), 72 * grow, 72 * grow)
-        p.restore()
-        white = QColor("#FFFFFF")
-        p.setPen(white)
-        p.setFont(font(15))
-        p.drawText(QPointF(22, 33), HEADS[self.stage])
-        if self.stage == "offer":
-            chip = QRectF(body.right() - 82, 17, 62, 24)
-            p.setPen(Qt.NoPen)
-            p.setBrush(white)
-            p.drawRoundedRect(chip, 12, 12)
-            p.setPen(QColor("#E8431F"))
-            p.setFont(font(11))
-            p.drawText(chip, Qt.AlignCenter, "новое")
-        x = 22.0
-        for text, face, alpha in ((self.current, heading(17), 140), ("→", font(18, False), 180),
-                                  (self.version, heading(32), 255)):
-            p.setFont(face)
-            p.setPen(QColor(255, 255, 255, alpha))
-            shift = 3 * math.sin(time.monotonic() * 4.5) if text == "→" else 0
-            p.drawText(QPointF(x + shift, 82), text)
-            x += QFontMetricsF(face).horizontalAdvance(text) + 13
-        if self.note:
-            p.setFont(font(11, False))
-            p.setPen(QColor(255, 255, 255, 215))
-            room = QRectF(22, 91, body.width() - 40, 18)
-            p.drawText(room, Qt.AlignLeft | Qt.AlignVCenter, QFontMetricsF(p.font()).elidedText(
-                self.note, Qt.ElideRight, room.width()))
-        pill = QRectF(20, body.bottom() - 62 + (0 if not self.underMouse() else -2),
-                      body.width() - 38, 46)
-        round_ = QPainterPath()
-        round_.addRoundedRect(pill, 23, 23)
-        p.fillPath(round_, white)
-        if self.stage == "load":
+        shape.addRoundedRect(body, radius, radius)
+        p.fillPath(shape, QColor(T["card"]))
+        share = {"offer": 0.0, "ready": 1.0, "install": 1.0}.get(self.stage, self.shown)
+        if share > 0:
+            edge = body.left() + body.width() * min(1.0, share)
+            light = QLinearGradient(body.left(), 0, edge, 0)
+            for at, alpha in ((0, 0), (1, 105)):
+                tint = QColor(accent)
+                tint.setAlpha(alpha)
+                light.setColorAt(at, tint)
             p.save()
-            p.setClipPath(round_)
-            p.fillRect(QRectF(pill.left(), pill.top(), pill.width() * self.progress,
-                              pill.height()), lens_tint())
+            p.setClipPath(shape)
+            p.fillRect(QRectF(body.left(), body.top(), edge - body.left(), body.height()), light)
+            if share < .999 and self.stage == "load":  # светящаяся кромка
+                for width, alpha in ((14, 22), (8, 45), (2, 255)):
+                    glow = QColor(accent)
+                    glow.setAlpha(alpha)
+                    p.fillRect(QRectF(edge - width / 2, body.top(), width, body.height()), glow)
             p.restore()
-        p.setPen(QColor("#E8431F"))
-        p.setFont(font(14))
-        label = BUTTON[self.stage]
+        p.setPen(QPen(QColor(T["line"]), 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(body, radius, radius)
+
+        dot = QRectF(body.left() + 10, body.center().y() - 27, 54, 54)
+        p.setPen(Qt.NoPen)
+        if self.underMouse() and self.isEnabled():
+            halo = QColor(accent)
+            halo.setAlpha(60)
+            p.setBrush(halo)
+            p.drawEllipse(dot.adjusted(-5, -5, 5, 5))
+        p.setBrush(accent)
+        p.drawEllipse(dot)
+        self.paint_sign(p, dot.center())
+
+        room = body.right() - 22
         if self.stage == "load":
-            label = f"Качаю… {self.progress * 100:.0f}%"
-        p.drawText(pill, Qt.AlignCenter, label)
+            face, value = heading(28), f"{self.progress * 100:.0f}%"
+            wide = QFontMetricsF(face).horizontalAdvance(value)
+            p.setFont(face)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(room - wide, body.top(), wide + 2, body.height()),
+                       Qt.AlignLeft | Qt.AlignVCenter, value)
+            room -= wide + 14
+        left = dot.right() + 14
+        head = f"{HEADS[self.stage]} {self.version}" if self.stage == "offer" else HEADS[self.stage]
+        note = self.note
+        if self.stage == "offer":
+            note = "Нажми, чтобы скачать"
+        elif self.stage == "load":
+            note = " · ".join(filter(None, (self.version, self.note)))
+        p.setPen(QColor(T["fg"]))
+        p.setFont(font(15))
+        p.drawText(QPointF(left, 34), head)
+        p.setPen(QColor(T["mu"]))
+        p.setFont(font(11, False))
+        p.drawText(QPointF(left, 55), QFontMetricsF(p.font()).elidedText(
+            note, Qt.ElideRight, room - left))
+
+    def paint_sign(self, p, centre):
+        """Значок в круге: стрелка, галочка, вращение или повтор."""
+        now = time.monotonic()
+        p.save()
+        p.translate(centre)
+        p.setPen(QPen(QColor("#FFFFFF"), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        if self.stage in ("offer", "load"):
+            if self.stage == "load":  # стрелка падает снова и снова
+                step = now % 1.1 / 1.1
+                p.translate(0, -6 + 11 * step * step)
+                p.setOpacity(min(1.0, step / .35, (1 - step) / .3))
+            p.drawLine(QPointF(0, -8), QPointF(0, 7))
+            p.drawPolyline([QPointF(-6, 1), QPointF(0, 7), QPointF(6, 1)])
+        elif self.stage == "ready":
+            p.drawPolyline([QPointF(-8, 0), QPointF(-3, 5), QPointF(8, -6)])
+        else:
+            if self.stage == "install":
+                p.rotate(now * 360 % 360)
+            round_ = QRectF(-9, -9, 18, 18)
+            arc = QPainterPath()
+            arc.arcMoveTo(round_, 0)
+            arc.arcTo(round_, 0, -300)
+            p.drawPath(arc)
+            if self.stage == "error":
+                p.drawPolyline([QPointF(9, -8), QPointF(9, -2), QPointF(3, -2)])
+        p.restore()
