@@ -1,9 +1,10 @@
-"""Субтитры из файла (.srt, .vtt). Без Qt."""
+"""Субтитры из файла (.srt, .vtt, .ass). Без Qt."""
 import os
 import re
 from bisect import bisect_right
 
-TYPES = (".srt", ".vtt")
+TYPES = (".srt", ".vtt", ".ass", ".ssa")
+STAMP = re.compile(r"(\d+):(\d{2}):(\d{2})[.:](\d{2})$")
 TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*"
                   r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})")
 
@@ -24,7 +25,9 @@ def _ms(h, m, s, part):
 class Subtitles:
     def __init__(self, text):
         self.cues = []
-        for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        if "[Events]" in text:
+            self.cues = script(text)
+        for block in re.split(r"\n\s*\n", "" if self.cues else text.replace("\r", "")):
             lines = block.split("\n")
             for i, line in enumerate(lines):
                 found = TIME.search(line)
@@ -43,6 +46,25 @@ class Subtitles:
         ms -= shift
         i = bisect_right(self.starts, ms) - 1
         return self.cues[i][2] if i >= 0 and ms < self.cues[i][1] else ""
+
+
+def script(text):
+    """Строки .ass и .ssa: берём слова и время, оформление и рисунки пропускаем."""
+    names, out = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"], []
+    for line in text.split("[Events]", 1)[1].replace("\r", "").split("\n"):
+        kind, _, rest = line.partition(":")
+        if kind.strip() == "Format":
+            names = [n.strip().lower() for n in rest.split(",")]
+        elif kind.strip() == "Dialogue":
+            row = dict(zip(names, (v.strip() for v in rest.split(",", len(names) - 1))))
+            a, b = STAMP.match(row.get("start", "")), STAMP.match(row.get("end", ""))
+            words = row.get("text", "")
+            if not a or not b or re.search(r"\\p[1-9]", words):
+                continue
+            words = re.sub(r"\{[^}]*\}", "", words).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").strip()
+            if words:
+                out.append((_ms(*a.groups()), _ms(*b.groups()), words))
+    return out
 
 
 def load(path):

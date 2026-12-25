@@ -24,6 +24,8 @@ SIGNS = {
     "Остановить слайд-шоу": "lens:stop", "Установить как": "lens:image", "Обои рабочего стола": "lens:screen",
     "Экран блокировки": "lens:phone",
     # плеер
+    "Слова песни": "lens:voice", "Речь и слова": "lens:voice", "Главы и отметки": "lens:list", "Прослушивание": "lens:speaker",
+    "Повторять отрезок": "lens:region",
     "Субтитры": "lens:subs", "Картинка": "lens:contrast", "Повторять": "lens:repeat", "Перемешать очередь": "lens:shuffle",
     "Кадр в PNG": "lens:camera", "Мини-плеер": "lens:window", "Во весь экран": "lens:fit", "Обычное окно": "lens:region",
     "Продолжить": "lens:play", "Пауза": "lens:pause",

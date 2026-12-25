@@ -22,6 +22,7 @@ from .base import ViewerWindow
 from .canvas import NEUTRAL, Canvas
 from .capsule import Capsule, Clock, Dot, Gap, Line, Quiet, Wave, Word
 from .eqpanel import EqPanel, Pipe
+from .helper import Helper
 from .mini import Mini
 from .queuepanel import QueuePanel
 from .stage import Fader, Panel, Stage, link, made_art, pill_button
@@ -64,13 +65,15 @@ class Screen(QVideoWidget):
         self.double.emit()
 
 
-class Viewer(ViewerWindow):
+class Viewer(Helper, ViewerWindow):
     kind = "player"
     floating = True
     least = (620, 480)
     waved = Signal(str, object)
     neared = Signal(str, object)
     known = Signal(str, object)
+    learned = Signal(str, object)
+    framed = Signal()
     blind = set()       # кодеки, которых видеокарта этого компьютера не умеет: узнаём один раз
     usual = (960, 640)
 
@@ -116,6 +119,7 @@ class Viewer(ViewerWindow):
         self.neared.connect(self.keep_cover)
         self.build_panel()
         self.build_controls()
+        self.helper_start()
 
         for item in self.surfaces():
             item.clicked.connect(self.toggle)
@@ -132,7 +136,6 @@ class Viewer(ViewerWindow):
         self.player.playbackStateChanged.connect(self.state_changed)
         self.player.mediaStatusChanged.connect(self.status)
         self.player.errorOccurred.connect(self.failed)
-        self.volume.valueChanged.connect(lambda _: self.pipe.volume())
         for keys, slot in (("E", self.toggle_eq), ("Space", self.toggle), ("K", self.toggle),
                            ("Left", lambda: self.jump(-5)), ("Right", lambda: self.jump(5)),
                            ("J", lambda: self.jump(-10)), ("Shift+Right", lambda: self.jump(30)),
@@ -143,7 +146,9 @@ class Viewer(ViewerWindow):
                            ("Q", self.toggle_queue), ("I", self.enter_mini),
                            ("N", lambda: self.step(1)), ("P", lambda: self.step(-1)),
                            ("[", lambda: self.rate_step(-1)), ("]", lambda: self.rate_step(1)),
-                           (",", lambda: self.frame(-1)), (".", lambda: self.frame(1))):
+                           (",", lambda: self.frame(-1)), (".", lambda: self.frame(1)),
+                           ("A", self.toggle_ab), ("B", self.add_mark), ("T", lambda: self.path and self.open_page("words")),
+                           ("PgDown", lambda: self.next_place(1)), ("PgUp", lambda: self.next_place(-1))):
             QShortcut(QKeySequence(keys), self, activated=slot)
         self.arrange()
 
@@ -158,7 +163,7 @@ class Viewer(ViewerWindow):
             item.setParent(self.stage)
         self.decks = [self.build_deck(True), self.build_deck(False)]
         self.play_button, self.volume = self.decks[0].play, self.decks[0].volume
-        self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
+        self.volume.valueChanged.connect(lambda _: self.loudly())
         self.volume.valueChanged.connect(lambda v: self.decks[1].volume.setValue(v))
         self.decks[1].volume.valueChanged.connect(lambda v: self.volume.setValue(v))
         for deck in self.decks:
@@ -305,13 +310,15 @@ class Viewer(ViewerWindow):
             link("Сбросить", self.reset_picture))
 
         self.sub_name = pill_button("Открыть файл…", self.pick_subs)
+        self.listen_button = pill_button("Расслышать речь", lambda: (self.show_page("words"), self.lines or self.hear_words()))
         self.size_slider = Fader("Размер", 14, 40, 22, str, self.sub_size)
         self.shift_slider = Fader("Сдвиг по времени", -100, 100, 0,
                                   lambda v: f"{v / 10:+.1f} с".replace(".", ",") if v else "0,0 с",
                                   self.sub_shift)
         self.panel.add("subs", "Субтитры",
-                       page(self.sub_name, self.size_slider, self.shift_slider),
+                       page(self.sub_name, self.listen_button, self.size_slider, self.shift_slider),
                        link("Выключить", self.drop_subs))
+        self.helper_pages(page)
 
     # --- боковая панель -----------------------------------------------------------
     def show_page(self, name):
@@ -338,7 +345,7 @@ class Viewer(ViewerWindow):
             self.halo.update()
         self.stage.full = self.isFullScreen()
         self.cap, self.lovi = self.deck.cap, self.deck.lovi
-        allowed = ("queue", "eq", "tone") if self.sound else ("pic", "subs", "tone")
+        allowed = (*(("queue", "eq") if self.sound else ("pic", "subs")), "tone", "words", "marks", "hear")
         self.show_page(self.page if self.path and self.page in allowed else None)
 
     # --- файл ---------------------------------------------------------------
@@ -364,6 +371,7 @@ class Viewer(ViewerWindow):
         self.subs, self.shift_ms = None, 0
         self.sub_name.setText("Открыть файл…")
         self.canvas.say("")
+        self.helper_load(path)
         self.look["turn"] = 0
         self.key = 0  # тон подбирают под конкретную песню
         self.key_slider.setValue(0)
@@ -522,6 +530,11 @@ class Viewer(ViewerWindow):
             if at < self.player.duration() - 8000:
                 self.player.setPosition(at)
                 self.say(f"Продолжаю с {clock(at / 1000)}")
+        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+            self.show_marks()
+        if status == QMediaPlayer.EndOfMedia and self.ab and self.ab[1] is not None:
+            self.player.setPosition(self.ab[0])
+            return self.player.play()
         if status == QMediaPlayer.EndOfMedia:
             self.memory.get("places", {}).pop(self.path, None)
             if self.loop:
@@ -551,7 +564,7 @@ class Viewer(ViewerWindow):
                 places[self.path] = at
         while len(places) > KEEP:
             places.pop(next(iter(places)))
-        self.memory["volume"] = self.audio.volume()
+        self.memory["volume"] = self.volume.value() / 100       # не настоящую: её меняют выравнивание и таймер
         try:
             with open(self.places_file, "w", encoding="utf-8") as file:
                 json.dump(self.memory, file, ensure_ascii=False)
@@ -745,7 +758,7 @@ class Viewer(ViewerWindow):
 
     def pick_subs(self):
         path, _ = QFileDialog.getOpenFileName(self, "Субтитры", self.start_folder(),
-                                              "Субтитры (*.srt *.vtt)")
+                                              "Субтитры (*.srt *.vtt *.ass *.ssa)")
         if path:
             self.load_subs(path)
 
@@ -876,6 +889,7 @@ class Viewer(ViewerWindow):
             self.canvas.say(words)
             if self.mini and self.mini.canvas:
                 self.mini.canvas.say(words)
+        self.helper_moved(at)
 
     def seek_share(self, share):
         self.pipe.clear()
@@ -939,9 +953,13 @@ class Viewer(ViewerWindow):
             else:
                 add("Субтитры", lambda: self.open_page("subs"), self.page == "subs")
                 add("Картинка", lambda: self.open_page("pic"), self.page == "pic")
+            add("Слова песни" if self.sound else "Речь и слова", lambda: self.open_page("words"), self.page == "words")
+            add("Главы и отметки", lambda: self.open_page("marks"), self.page == "marks")
             add("Тон и темп", lambda: self.open_page("tone"), self.page == "tone")
+            add("Прослушивание", lambda: self.open_page("hear"), self.page == "hear")
             menu.addSeparator()
             add("Повторять", self.toggle_loop, self.loop)
+            add("Повторять отрезок", self.toggle_ab, bool(self.ab))
             if self.sound:
                 add("Перемешать очередь", self.shuffle_queue)
             else:
@@ -1029,6 +1047,7 @@ class Viewer(ViewerWindow):
 
     def shutdown(self):
         self.leave_mini(show=False)
+        self.helper_stop()
         self.remember()
         self.watch.stop()
         self.bridge.stop()
