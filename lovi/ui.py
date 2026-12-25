@@ -1036,9 +1036,8 @@ class Window(QWidget):
             self.island.place(self.width(), self.height(), self.home_shown)
 
     def place_drops(self):
-        full = self.drops.height() >= 44
-        self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
-        phone = self.width() - self.drops.width() - (50 if full else 62)
+        self.drops.move(self.width() - self.drops.width() - 18, 6)
+        phone = self.width() - self.drops.width() - 62
         if hasattr(self, "head"):
             self.head.place(phone + self.phone_btn.width())
         self.sync_logins()
@@ -1129,7 +1128,6 @@ class Window(QWidget):
         self.sync_switch()
         self.tool_look(self.settings.get("notes_look") if page is not None and page.key == "notes" else None)
         self.sync_logins()
-        self.drops.big(full)
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)
         if self.isMaximized() or self.isFullScreen():
