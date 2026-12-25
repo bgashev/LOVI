@@ -113,6 +113,8 @@ class Shade(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton:
             return self.taken.emit(None)
+        # по месту нажатия, а не по последнему движению: палец и перо мышь не водят
+        self.over = next((n for n in range(len(self.codes)) if self.area(n).contains(event.position())), -1)
         if self.over >= 0:
             return self.taken.emit([self.codes[self.over][0]])
         self.origin = event.position().toPoint()
