@@ -267,10 +267,11 @@ class FixPage(QWidget):
             return
         words = line.split()
         white = {guard.plain(w) for w in self.service.white}
-        made = guard.judge(words[-1]) if words and guard.plain(words[-1]) not in white else None
-        if not made:
+        found = guard.correct(words[-1], self.kazakh(), words[-2] if len(words) > 1 else "") if words and guard.plain(words[-1]) not in white else None
+        if not found:
             return
-        before = guard.look_back(words[-4:-1], words[-1], white)
+        made = found[0]
+        before = [] if guard.tongue(made) == guard.tongue(words[-1]) else guard.look_back(words[-7:-1], words[-1], white, self.kazakh())
         was = " ".join([a for a, _ in before] + [words[-1]])
         now = " ".join([b for _, b in before] + [made])
         cursor = self.try_.textCursor()
@@ -283,6 +284,11 @@ class FixPage(QWidget):
             self.drop.play(was, now)
             at = self.try_.mapToGlobal(self.try_.rect().topLeft())
             self.drop.move(at.x() + 8, at.y() - self.drop.height() + 6)
+
+    @staticmethod
+    def kazakh():
+        """Есть ли в системе казахская раскладка: без неё казахские слова не предлагаем."""
+        return bool(system.WINDOWS and guard.Board().of("kk"))
 
     def eventFilter(self, item, event):
         if event.type() in (event.Type.FocusIn, event.Type.FocusOut):
@@ -306,7 +312,7 @@ class FixPage(QWidget):
         main = cards["main"]
         room = main.width() - 2 * PAD
         text(p, QRectF(PAD, 24, room - 90, 32), "Чинить раскладку", 23, T["fg"], 800, True, LEFT)
-        text(p, QRectF(PAD, 58, room - 90, 20), "Забыл переключить язык? Слово исправится само, на пробеле" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
+        text(p, QRectF(PAD, 58, room - 90, 20), "Забыл переключить язык? Слово исправится само: на пробеле или перед Enter" if system.WINDOWS or not system.MAC else "Пока работает только на Windows", 13, T["mu"], 500, align=LEFT, elide=True)
         y = main.bottom() - 48
         art.sign(p, "undo", QRectF(PAD + 6, y + 2, 16, 16), T["mu"])
         text(p, QRectF(PAD + 30, y, room - 30, 20), "Исправил зря? Backspace сразу после вернёт слово и запомнит его", 12.5, T["mu"], 500, align=LEFT, elide=True)

@@ -1,0 +1,216 @@
+"""Чинить раскладку: слова, знаки, казахский, быстрая печать, Enter, Backspace, пароль."""
+import threading
+import time
+import unittest
+from unittest import mock
+
+from PySide6.QtWidgets import QApplication
+
+from lovi.hotkey import guard, spell, system, textwork
+
+RU_TO_EN, EN_TO_RU = str.maketrans(textwork.RU, textwork.EN), str.maketrans(textwork.EN, textwork.RU)
+
+
+class Words(unittest.TestCase):
+    def test_missed_before(self):
+        """То, что раньше оставалось: буквы на месте знаков, точка по-русски, начало с кавычки."""
+        for want in "будет больше жизнь лучше сейчас хорошо здесь объект ещё июля частью всё эх боюсь".split():
+            typed = want.translate(RU_TO_EN)
+            if want != "эх":
+                self.assertEqual(spell.judge(typed), want, typed)
+        for was, want in {"ghbdtn/": "привет.", "ghbdtn?": "привет,", "ghbdtn&": "привет?", "Ktynf^": "Лента:", "(gjdht;ltys": "(повреждены", '"nj': "Это", "[jhjij": "хорошо", "rfr-nj": "как-то",
+                          "руддщю": "hello.", "руддщб": "hello,", "Игшде-шт": "Built-in", "GHBDTN": "ПРИВЕТ"}.items():
+            self.assertEqual(spell.judge(was), want, was)
+
+    def test_left_alone(self):
+        for word in ("руку here herb vk.com readme.txt yes,but iPhone README WiFi user@mail.ru C:\\dir https://ya.ru --help css3 b2b qwerty123 Иртыш қазақша бала еді менің ghz brrr "
+                     "git commit nginx kubectl jpeg RGB CMYK DVD тоо ип ндс 100500 :) ;-) ... - …").split():
+            self.assertIsNone(spell.judge(word), word)
+        self.assertIsNone(spell.judge("шт", before="5"))
+
+    def test_caps(self):
+        self.assertEqual(spell.correct("пРИВЕТ"), ("Привет", True))
+        self.assertEqual(spell.correct("gHBDTN"), ("Привет", True))
+        for word in ("iOS", "МИР", "привет"):
+            self.assertIsNone(spell.correct(word), word)
+
+    def test_kazakh(self):
+        keys = {v: k for k, v in spell.KK_KEYS.items()}
+        for want in "қазақ рахмет бүгін жаңа үшін қоңырау бағасы сәлем".split():
+            typed = "".join(keys.get(c) or c.translate(RU_TO_EN) for c in want)
+            self.assertEqual(spell.judge(typed, True), want, typed)
+            self.assertIsNone(spell.judge(want, True))
+            self.assertIsNone(spell.judge(want))
+        self.assertIsNone(spell.judge("0fpf0"))                         # раскладки нет: цифры не трогаем
+
+    def test_look_back(self):
+        self.assertEqual(spell.look_back(["z", "gjikf", "5", "c"], "vfvjq"), [("z", "я"), ("gjikf", "пошла"), ("5", "5"), ("c", "с")])
+        self.assertEqual(spell.look_back(["design", "d"], "ghjuhfvvt"), [("d", "в")])
+        self.assertEqual(spell.look_back(["5"], "ghbdtn"), [])
+
+
+class Fake:
+    """Клавиатура понарошку: печатает в строку, раскладка меняется с опозданием, как в жизни."""
+    LANGS = {"ru": 1, "en": 2, "kk": 3}
+
+    def __init__(self, layout="en", kazakh=False):
+        self.screen, self.layout, self.shift, self.lock, self.window, self.kazakh, self.taps, self.slow = "", layout, False, False, 7, kazakh, [], 0.0
+
+    def down(self, vk):
+        return self.shift if vk == 0x10 else False
+
+    def front(self):
+        return self.window
+
+    def of(self, lang):
+        return lang if lang != "kk" or self.kazakh else None
+
+    def held(self):
+        return self.shift, self.lock
+
+    def sign(self, vk, scan, shift, caps, layout=None):
+        """vk здесь — код английского знака на клавише."""
+        c = chr(scan)
+        if c == " ":
+            return " "
+        if c.isalpha() and shift != caps or not c.isalpha() and shift:
+            c = c.upper()
+        layout = layout or self.layout
+        return c if layout == "en" else c.translate(EN_TO_RU)
+
+    def tap(self, vk, with_=()):
+        self.taps.append(vk)
+        if vk == 0x08:
+            self.screen = self.screen[:-1]
+        elif vk == 0x0D:
+            self.screen += "\n"
+        elif vk == 0x14:
+            self.lock = not self.lock
+
+    def erase(self, count):
+        time.sleep(self.slow)
+        for _ in range(count):
+            self.tap(0x08)
+
+    def put(self, words):
+        self.screen += words
+
+    def switch(self, lang):
+        threading.Timer(.03, lambda: setattr(self, "layout", lang)).start()
+
+    def current(self):
+        return self.layout
+
+    def playing(self):
+        return False
+
+
+class Typing(unittest.TestCase):
+    """Весь путь: клавиша → сторож → строка на экране."""
+
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        patch = mock.patch.object(system, "WINDOWS", True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        spell.data()
+
+    def born(self, known=(True, True), **more):
+        board = Fake(**more)
+        one = guard.Guard(None, board)
+        one.look = lambda window: known
+        threading.Thread(target=one.fix, daemon=True).start()
+        self.addCleanup(one.jobs.put, None)
+        return one, board
+
+    def press(self, one, board, line, pause=.002):
+        """line — клавиши английской раскладки; «⌫» и «⏎» — особые."""
+        for c in line:
+            low = c.lower()
+            vk = {"⌫": 0x08, "⏎": 0x0D, " ": 0x20}.get(c, 0x100 + ord(low))
+            board.shift = c != low
+            if not one.heard(vk, ord(low)):
+                board.tap(vk) if vk in (0x08, 0x0D) else board.put(board.sign(vk, ord(low), *board.held()))
+            one.lifted(vk)
+            board.shift = False
+            time.sleep(pause)
+
+    def rest(self, one):
+        end = time.time() + 2
+        while time.time() < end and (one.hold or not one.jobs.empty()):
+            time.sleep(.005)
+        time.sleep(.05)
+        self.app.processEvents()
+
+    def test_fast_hands(self):
+        """Печатают не останавливаясь: ни одна буква не потерялась и не осталась в чужой раскладке."""
+        for pause in (0, .002, .02):
+            for slow in (0, .05):
+                one, board = self.born()
+                board.slow = slow
+                self.press(one, board, "Z ghbikf dxthf d jabc ", pause)
+                self.rest(one)
+                self.assertEqual(board.screen, "Я пришла вчера в офис ", (pause, slow))
+
+    def test_enter_and_password(self):
+        one, board = self.born()
+        self.press(one, board, "ghbdtn⏎")
+        self.rest(one)
+        self.assertEqual(board.screen, "привет\n")
+        for known in ((True, False), (False, False)):               # не знаем, что за поле, или это пароль: Enter уходит как есть
+            one, board = self.born(known)
+            self.press(one, board, "ghbdtn⏎")
+            self.rest(one)
+            self.assertEqual(board.screen, "ghbdtn\n")
+        one, board = self.born((False, False))
+        self.press(one, board, "ghbdtn rfr ltkf ")
+        self.rest(one)
+        self.assertEqual(board.screen, "ghbdtn rfr ltkf ")
+
+    def test_backspace_returns(self):
+        one, board = self.born()
+        spared = []
+        one.spared.connect(spared.append)
+        self.press(one, board, "ghbdtn ")
+        self.rest(one)
+        self.assertEqual(board.screen, "привет ")
+        self.press(one, board, "⌫")
+        self.rest(one)
+        self.assertEqual((board.screen, spared), ("ghbdtn ", ["ghbdtn"]))
+        board.layout = "en"
+        self.press(one, board, "ghbdtn ")
+        self.rest(one)
+        self.assertEqual(board.screen, "ghbdtn ghbdtn ")
+
+    def test_caps_lock(self):
+        one, board = self.born()
+        board.lock = True
+        self.press(one, board, "Ghbdtn")
+        self.assertEqual(board.screen, "gHBDTN")
+        self.press(one, board, " rfr")
+        self.rest(one)
+        self.assertEqual((board.screen, board.lock), ("Привет как", False))
+
+    def test_right_text_untouched(self):
+        for layout, line, want in (("ru", "Ghbdtn? rfr ltkf& ", "Привет, как дела? "), ("en", "Send the logo in PDF, please. ", None)):
+            one, board = self.born(layout=layout)
+            self.press(one, board, line)
+            self.rest(one)
+            self.assertEqual(board.screen, line.translate(EN_TO_RU) if want else line)
+
+    def test_stuck_worker_lets_go(self):
+        """Правка зависла: клавиши человека всё равно идут."""
+        one, board = self.born()
+        one.LONG = .05
+        gate = threading.Event()
+        board.erase = lambda count: gate.wait(1)
+        self.press(one, board, "ghbdtn ")
+        time.sleep(.1)
+        self.assertFalse(one.heard(0x100 + ord("f"), ord("f")))
+        gate.set()
+        self.rest(one)
+        self.assertFalse(one.hold)
+
+
+if __name__ == "__main__":
+    unittest.main()

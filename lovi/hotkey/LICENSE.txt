@@ -1,1 +1,8 @@
-letters.json, разделы ru_short и en_short: частоты коротких слов из набора wordfreq (Robyn Speer, github.com/rspeer/wordfreq), лицензия данных CC BY-SA 4.0. Отобраны слова до четырёх букв, частоты округлены.
+spell.bin, словари для починки раскладки.
+
+Русский и английский: частоты слов из набора wordfreq (Robyn Speer, github.com/rspeer/wordfreq), лицензия данных CC BY-SA 4.0.
+Отобраны самые частые слова, частоты округлены.
+
+Казахский: слова из словаря hunspell-kk (Alexey Lipchansky, Akmaral Mussayeva, László Németh, Rail Aliev, github.com/taem/hunspell-kk),
+лицензия на выбор GPL 2.0+, LGPL 2.1+ или MPL 1.1+; здесь использован по MPL 1.1 (https://www.mozilla.org/MPL/1.1/).
+Взяты только основы слов без правил окончаний, добавлены частые короткие слова. Собирается скриптом tools/layout/build.py.
