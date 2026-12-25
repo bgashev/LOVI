@@ -1176,11 +1176,20 @@ class LlmPage(FullPage):
         self.forget_ears.timeout.connect(self.ears.forget)
         self.paint_style()
 
+    def settle_rail(self):
+        """Место капсуле даёт шапка: сразу за открытыми инструментами."""
+        head = getattr(self.box.host, "head", None)
+        if head is not None:
+            head.arrange()
+        else:
+            self.rail.move(RAIL_X, 9)
+
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
         self.pulled = time.monotonic()         # окно тянут: рой доплывает, а не прыгает за каждой строкой
-        self.rail.move(RAIL_X, 9)
+        self.rail.move(self.rail.x() or RAIL_X, 9)
+        self.settle_rail()
         self.rail.raise_()
         self.place_drawer()
         room = wide - 140
@@ -1454,6 +1463,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
         self.rail.setFixedSize(100 if talk else 68, 36)
         self.rail.setVisible(not busy)
+        self.settle_rail()
         self.marks_soon()
 
     def paintEvent(self, event):

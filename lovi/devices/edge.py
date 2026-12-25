@@ -13,7 +13,7 @@ from ..widgets import T, WINDOW, animate
 from . import catalog
 
 STAY = 2400          # мс: столько рамка горит после последнего действия
-HIGH = 34
+HIGH = 46            # язычок закрывает переключатель целиком: из-под него ничего не торчит
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 
 
@@ -108,11 +108,34 @@ class Edge(QWidget):
             p.drawRoundedRect(place, min(place.height() / 2, 24), min(place.height() / 2, 24))
         self.tongue(p, box)
 
+    middle, least = 0.0, 0.0
+
+    def between(self, box, need):
+        """Язычок встаёт точно на место переключателя и дальше соседей по шапке не вылезает."""
+        self.middle, self.least = box.center().x(), 0.0
+        head, dock = getattr(self.host, "head", None), getattr(self.host, "taskdock", None)
+        if head is None or dock is None or head.cx is None:
+            return box.left() + 40, box.right() - 40
+        shown = not head.centre.isHidden()
+        if shown:
+            self.middle, self.least = head.cx + head.cw / 2, head.cw + 16
+        strip, rail = dock.strip, dock.rail()
+        low = rail.geometry().right() if rail else strip.geometry().right() if strip.isVisible() else dock.left() - 11
+        row = [slot.x for slot in head.row() if slot.spot is None and slot.x is not None and slot.w > 1]
+        high = min([*row, self.host.drops.x()])
+        low, high = (min(low + 6, head.cx - 6), max(high - 6, head.cx + head.cw + 6)) if shown else (low + 6, high - 6)
+        if high - low < need:                        # тесно: закрываем собой весь ряд до кнопок окна, а не режем слова
+            high = self.host.drops.x() - 4
+            self.least = high - low
+        return low, high
+
     def tongue(self, p, box):
         item = face(13, 700)
-        wide = min(box.width() - 80, QFontMetricsF(item).horizontalAdvance(self.line) + 62)
+        need = QFontMetricsF(item).horizontalAdvance(self.line) + 62
+        low, high = self.between(box, need)
+        wide = min(high - low, max(need, self.least))
         top = -HIGH * (1 - self.drop)
-        plate = QRectF(box.center().x() - wide / 2, top, wide, HIGH)
+        plate = QRectF(min(max(self.middle - wide / 2, low), high - wide), top, wide, HIGH)
         path = QPainterPath()
         path.addRoundedRect(plate.adjusted(0, -20, 0, 0), 17, 17)
         p.save()

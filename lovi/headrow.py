@@ -18,6 +18,7 @@ from .widgets import reduced_motion
 SECONDS = .34     # появиться или уйти
 PACE = 12.0       # как быстро все едут к местам
 AIR = 14          # от ряда до переключателя посередине
+TOUCH = 6         # ближе в пути не подходим
 SPARE = 14        # разворачиваемся обратно, только когда места с запасом: иначе мигали бы на границе
 
 
@@ -145,6 +146,10 @@ class HeadRow(QObject):
             if spare(now) >= (SPARE if was.get(widget) else 0):
                 break
             slot.slim = True
+        if spare(now) < 0:                       # совсем тесно: уходящие не доигрывают, место нужно живым
+            for slot in row:
+                if slot.goal == 0:
+                    slot.at = 0.0
         edge = float(self.anchor)
         for slot in row:
             slot.tw, slot.tg = (slot.width(slot.slim), float(slot.gap)) if self.here(slot) else (0.0, 0.0)
@@ -154,6 +159,23 @@ class HeadRow(QObject):
             self.tcx = max(min(middle - now / 2, edge - AIR - now), left + 8 if left else 0.0)
 
     centre_slim = False
+
+    def guard(self):
+        """Кадр пути не должен быть теснее конца пути: переключатель уступает сразу, а если и так тесно — все на места."""
+        row = [slot for slot in self.row() if slot.spot is None and slot.x is not None and slot.w > 1]
+        if self.only is not None or not row:
+            return
+        edge = min(slot.x for slot in row)
+        left = float(self.left_side()) if self.centre is not None else 0.0
+        if self.centre is None or self.centre.isHidden() or self.cx is None:
+            if edge < left:
+                self.snap()
+            return
+        low, small = left + 8 if left else 0.0, self.centre.width_when(True)
+        self.cw = max(small, min(self.cw, edge - TOUCH - low))
+        if edge - TOUCH - self.cw < low - .5:
+            return self.snap()
+        self.cx = min(max(self.cx, low), edge - TOUCH - self.cw)
 
     def snap(self):
         for slot in self.slots.values():
@@ -197,6 +219,7 @@ class HeadRow(QObject):
         elif self.far() and not self.timer.isActive():
             self.last = time.monotonic()
             self.timer.start()
+        self.guard()
         self.apply()
 
     def tick(self):
@@ -221,6 +244,7 @@ class HeadRow(QObject):
         if not self.far():
             self.snap()
             self.timer.stop()
+        self.guard()
         self.apply()
 
     # --- на экран ---------------------------------------------------------------------

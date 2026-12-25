@@ -50,7 +50,7 @@ class Seamless(unittest.TestCase):
         window = self.window
         window.set_section(ui.TOOLS)
         window.tools.enter("photo")
-        window.taskdock.unfinished = lambda: [1]                    # капсула «Задачи» в шапке
+        window.taskdock.kept.keys = ['convert', 'loader']           # капсула открытых инструментов в шапке
         window.taskdock.refresh(time.monotonic())
         spin(lambda: False, .8)
         self.assertTrue(window.taskdock.button.isVisible())

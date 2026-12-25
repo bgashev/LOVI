@@ -493,7 +493,7 @@ class After(QObject):
             finished, files = job.state == "done", [p for u in job.stage.units for p in u.outputs]
         elif job is window.compressor:
             finished, files = job.state == "done", [job.first_output()]
-        elif job in window.tools.pages.values():  # прерванное не оставляет ни файлов, ни ошибки
+        elif hasattr(job, "outputs"):  # инструмент (его могли уже закрыть); прерванное не оставляет ни файлов, ни ошибки
             finished, files = bool(job.outputs or job.error), job.outputs
         else:
             finished, files = job.status in ("done", "error"), job.files
@@ -581,15 +581,10 @@ class After(QObject):
         if radar is not None and not radar.isHidden():  # в Drop: в правом краю строки заголовка
             corner = radar.corner()
             edge, y = corner.x() + 8, corner.y() + 1
-            tasks = getattr(getattr(window, "taskdock", None), "button", None)
-            if tasks is not None and not tasks.isHidden():
-                edge = min(edge, tasks.x())
             return QPoint(edge - 8, y), "right"
         if getattr(window, "head", None) is not None:   # место в ряду шапки даёт сама шапка
             return QPoint(0, 27), "row"
-        near = [window.drops, getattr(getattr(window, "taskdock", None), "button", None)]   # кружок «Задач»
-        edge = min(w.x() for w in near if w is not None and not w.isHidden())
-        return QPoint(edge - 8, 27), "right"
+        return QPoint(window.drops.x() - 8, 27), "right"
 
     def place(self):
         page = getattr(self.window, "phone_page", None)

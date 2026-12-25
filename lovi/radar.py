@@ -369,7 +369,7 @@ class Radar(QWidget):
             return None
 
     def corner(self):
-        """Правый край строки заголовка и её середина: к ним садятся «Задачи» и «что дальше».
+        """Правый край строки заголовка и её середина: к ним садится «что дальше».
         Строка ниже кнопок окна, поэтому ничего не наезжает на «свернуть» и «закрыть»."""
         return QPoint(self.width() - SPOT[0], SPOT[1] + SPOT[3] // 2)
 
@@ -576,9 +576,9 @@ class Radar(QWidget):
             self.update()
 
     def make_room(self, at_once=False):
-        """Кружки «Задачи» и «что дальше» садятся в правый край, а «Меня видно» отъезжает влево."""
+        """Кружок «что дальше» садится в правый край, а «Меня видно» отъезжает влево."""
         edge = self.corner().x() + 8
-        for owner, name in (("taskdock", "button"), ("after", "moon")):
+        for owner, name in (("after", "moon"),):
             badge = getattr(getattr(self.host, owner, None), name, None)
             if badge is not None and not badge.isHidden():
                 edge = min(edge, badge.x())

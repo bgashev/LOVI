@@ -1102,16 +1102,12 @@ class Window(QWidget):
     def head_moved(self):
         if self.after.menu.isVisible():
             self.after.menu.hide() if not self.head.wanted(self.after.moon) else None
+        self.taskdock.adapt()          # капсула открытых инструментов — на каждом кадре в том месте, что осталось
 
 
     def head_left(self):
-        """Докуда шапка занята слева: название программы, а в чате ещё капсула с историей."""
-        taken = self.caption.geometry().right() + 1 if self.head.wanted(self.caption) else 0
-        page = self.tools.page if self.section == TOOLS else None
-        rail = getattr(page, "rail", None) if page is not None and page.key == "llm" else None
-        if rail is not None and rail.isVisible():
-            taken = max(taken, rail.mapTo(self, QPoint(rail.width(), 0)).x())
-        return taken + 6 if taken else 0
+        """Докуда шапка занята слева: название, открытые инструменты (хотя бы сжатые), а в чате ещё капсула с историей."""
+        return self.taskdock.taken() if self.head.wanted(self.caption) else 0
 
     def switch_tab(self, tab):
         self.set_section(TOOLS)
@@ -1125,15 +1121,15 @@ class Window(QWidget):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
         self.head = HeadRow(self, self.head_moved)
         for widget, gap in ((self.phone_btn, 0), (self.strip, 8), (self.catcher, 6), (self.update_line, 8),
-                            (self.login_pill, 8), (self.taskdock.button, 8)):
+                            (self.login_pill, 8)):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
-            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.strip, self.catcher, self.taskdock.button) else 12
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.strip, self.catcher) else 12
         self.head.add(self.after.moon, 8)
         self.head.slots[self.after.moon].y = 27 - self.after.moon.height() // 2
         for widget in (self.gear_btn, self.caption):
             self.head.add(widget)
-        self.head.squeeze = [self.update_line, self.after.moon, self.login_pill, self.strip, self.taskdock.button]
+        self.head.squeeze = [self.update_line, self.after.moon, self.login_pill, self.strip]
         self.head.middle(self.switch, self.head_left)
         for widget in (self.gear_btn, self.caption, self.phone_btn):
             self.head.want(widget, True)
