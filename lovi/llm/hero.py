@@ -6,6 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAn
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 from . import swarm
@@ -89,7 +90,7 @@ class Chooser(QWidget):
         self.centre = self.own = swarm.Cloud(600)
         self.samples = [(key, name, swarm.Cloud(self.SPARKS, key)) for key, name, _ in swarm.FORMS]
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
         self.way = QVariantAnimation(self)

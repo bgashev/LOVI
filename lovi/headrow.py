@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QGraphicsOpacityEffect
 
+from . import pace
 from .widgets import reduced_motion
 
 SECONDS = .34     # появиться или уйти
@@ -60,7 +61,7 @@ class HeadRow(QObject):
         self.tcx = self.tcw = 0.0
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.setInterval(16)
+        pace.tune(self.timer)
         self.timer.timeout.connect(self.tick)
 
     def add(self, widget, gap=None):
@@ -167,8 +168,19 @@ class HeadRow(QObject):
             return True
         return self.centre is not None and not self.centre.isHidden() and abs(self.cx - self.tcx) + abs(self.cw - self.tcw) > .3
 
+    held = False   # окно раскладывается: посчитаем один раз в конце, а не на каждый повод
+
+    def hold(self):
+        self.held = True
+
+    def release(self):
+        self.held = False
+        self.arrange()
+
     def arrange(self):
         """Что-то изменилось: пересчитать места и поехать."""
+        if self.held:
+            return
         self.solve()
         edge = float(self.anchor)
         for slot in self.row():              # новичок начинает щёлкой между соседями

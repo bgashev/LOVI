@@ -8,6 +8,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .parts import font
 from .typeface import display
 from .widgets import corner, T, button, window_shape
@@ -342,7 +343,7 @@ class ListStage(QWidget):
         self.cancel_btn.show()
         self.layout_buttons()
         self.show()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def work_done(self):
         """Настоящая работа закончена: засекаем время для итога."""

@@ -6,6 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import pace
 from .island import mark
 from .parts import font
 from .toolparts import heading, painter
@@ -192,7 +193,7 @@ class Drop(QWidget):
         self.born = time.monotonic()
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.step)
-        self.clock.start(15)
+        pace.tune(self.clock).start()
         self.show()
         self.raise_()
 

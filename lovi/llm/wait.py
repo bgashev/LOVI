@@ -37,7 +37,7 @@ class Wait(QWidget):
         return f"{spent} с · {note}" if note else f"{spent} с"
 
     def showEvent(self, event):
-        self.tick.start(30)
+        self.tick.start(16)
         super().showEvent(event)
 
     def hideEvent(self, event):

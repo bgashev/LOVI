@@ -416,7 +416,7 @@ class Ask(QWidget):
         self.phase = 0.0
         self.shine = None   # 0…1: свечение по контуру, когда загрузка закончилась
         self.tick = QTimer(self)   # перелив света в заливке
-        self.tick.setInterval(33)
+        self.tick.setInterval(16)
         self.tick.timeout.connect(self.flow)
         self.glow = QVariantAnimation(self)
         self.glow.setDuration(1400)
@@ -475,7 +475,7 @@ class Ask(QWidget):
         self.update()
 
     def flow(self):
-        self.phase = (self.phase + .033 * .55) % 1.6
+        self.phase = (self.phase + .016 * .55) % 1.6
         self.update()
 
     def hideEvent(self, event):

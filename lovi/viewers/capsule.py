@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSiz
 from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
+from .. import pace
 from ..editor.controls import draw_icon
 from ..studio import face
 from ..toolparts import painter
@@ -269,7 +270,7 @@ class Capsule(QWidget):
             host.window().installEventFilter(self)
         self.wanted = not over      # должна ли быть на экране (у отдельного окошка решает плеер)
         self.fading = QTimer(self)
-        self.fading.setInterval(16)
+        pace.tune(self.fading)
         self.fading.timeout.connect(self.hud_step)
 
     def eventFilter(self, _, event):
@@ -441,7 +442,7 @@ class Quiet(QObject):
         self.watch.timeout.connect(self.look)
         self.motion = QTimer(self)
         self.motion.setTimerType(Qt.PreciseTimer)
-        self.motion.setInterval(12)
+        pace.tune(self.motion)
         self.motion.timeout.connect(self.step)
         self.stamp = 0.0
         window.installEventFilter(self)

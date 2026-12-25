@@ -509,7 +509,7 @@ class Gauge(QWidget):
         self.anim = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update)
-        self.timer.start(33)
+        self.timer.start(16)
 
     def target(self):
         count = len(self.names)

@@ -14,6 +14,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .widgets import T
 
 DEPTH = 150   # толщина полосы окна от края внутрь экрана
@@ -81,7 +82,7 @@ class Goo(QWidget):
         self.along = self.coord(QCursor.pos())
         self.last = time.monotonic()
         self.show()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def swallow(self):
         """Файл влетел в точку: карточка раскрывается из неё."""

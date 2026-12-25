@@ -15,6 +15,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
                                QWidgetAction)
 
+from . import pace
 from . import caught, engine
 from .brand import NAME
 from .parts import font
@@ -577,7 +578,7 @@ class Drop(QWidget):
         self.raise_()
         self.anim = animate(self, 0.0, 1.0, 750, self.step, QEasingCurve.Linear)
         self.last = time.monotonic()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def fill(self, info, settings):
         if self.state != "look":

@@ -15,6 +15,7 @@ from .dropline import DropLine
 from .lightpass import LightPass, shots
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
+from . import warmup
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
@@ -4034,6 +4035,11 @@ class Toolbox(QWidget):
                 if self.sleepy is None:
                     self.sleepy = warm.Waiting(self, lambda: self.awake(key, start))
                 return
+        elif key not in self.pages and not warmup.ready(key) and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if self.sleepy is None:     # модуль ещё не прочитан: рой складывается в значок инструмента
+                name = next((card.name for card in self.cards if card.key in (key, mode)), "")
+                self.sleepy = warmup.Waking(self, key, name, lambda: self.awake(mode or key, start))
+            return
         page = self.screen(key)
         if mode:
             page.open_mode(mode)
@@ -4267,9 +4273,11 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def tint(self, crumb):
-        crumb.setStyleSheet(
+        style = (
             f"QPushButton {{ background: transparent; border: none; color: {T['fg' if crumb.key == self.group else 'mu']}; "
             "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
+        if crumb.styleSheet() != style:   # разбор стиля дорог, а при растягивании он тот же
+            crumb.setStyleSheet(style)
 
     def retheme(self):
         """Тема сменилась уже после раскладки (закрыли инструмент со своей темой): перекрасить вкладки."""
@@ -4338,7 +4346,8 @@ class Toolbox(QWidget):
         super().hideEvent(event)
 
     def resizeEvent(self, _):
-        self.arrange()
+        if self.page is None:   # под открытой страницей витрины не видно
+            self.arrange()
         if self.sleepy is not None:
             self.sleepy.setGeometry(self.rect())
         for page in self.pages.values():

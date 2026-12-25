@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .widgets import T
 
 WAIT = ("Стучусь на сервер", "Выбираю дорожки", "Жду первые байты", "Площадка думает")
@@ -137,7 +138,7 @@ class Shine(QWidget):
         self.picture = QPixmap()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.timer = QTimer(self)
-        self.timer.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.timer)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.step)
         label.installEventFilter(self)

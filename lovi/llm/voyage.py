@@ -6,6 +6,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 from shiboken6 import isValid
 
+from .. import pace
 from . import swarm
 
 LONG, PATIENCE = .72, 1.2       # сколько летим и сколько ждём, пока ответ займёт своё место
@@ -24,7 +25,7 @@ class Voyage(QWidget):
         self.over = False
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(12)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
         self.show()
         self.raise_()

@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QIcon, QPainter, QPen, Q
 from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QVBoxLayout,
                                QWidget)
 
+from .. import pace
 from .. import typeface, voiceparts
 from ..llm import lens
 from ..parts import font
@@ -80,7 +81,7 @@ class IdCard(QWidget):
         self.turn.setLoopCount(-1)
         self.turn.valueChanged.connect(lambda _: self.update())
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.glide)
         self.stamp = 0.0
         self.setFixedHeight(self.HIGH)

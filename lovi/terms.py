@@ -4,6 +4,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
 
+from . import pace
 from . import legal
 from .account import face, half
 from .account.parts import Check, Go, Title, stack
@@ -103,7 +104,7 @@ class TermsGate(QWidget):
         self.setStyleSheet(face.sheet())
         self.half, self.cloud = half.Half(), Cloud(600)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
 

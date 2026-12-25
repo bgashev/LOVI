@@ -12,6 +12,7 @@ from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..accent import shades
 from ..widgets import T
 from . import shapes
@@ -296,7 +297,7 @@ class Swarm(QWidget):
         self.setFixedSize(round(240 * zoom), round(210 * zoom))
         self.cloud = Cloud(600)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
 
@@ -310,7 +311,8 @@ class Swarm(QWidget):
     def step(self):
         self.cloud.sign = self.sign()
         self.cloud.advance(self.mood())
-        self.update()
+        if not pace.stretching():   # окно тянут: оно и так рисуется целиком на каждый размер
+            self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)

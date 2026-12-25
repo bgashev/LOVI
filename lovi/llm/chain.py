@@ -491,7 +491,7 @@ class Thread(Files, QFrame):
         self.foot.setVisible(self.mode == "plan")
         self.files_setup(box, compare, listen, disk_open, in_player)
         self.tick = QTimer(self)   # «Рой» у идущего шага
-        self.tick.setInterval(33)
+        self.tick.setInterval(16)
         self.tick.timeout.connect(self.breathe)
         if self.mode == "plan":
             for index, step in enumerate(self.steps):

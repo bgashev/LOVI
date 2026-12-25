@@ -13,6 +13,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen)
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QMenu, QWidget
 
+from . import pace
 from . import stats
 from . import convert, farewell, pdfmaker
 from .clip import round_menu
@@ -177,7 +178,7 @@ class PageList(QWidget):
     # --- состав и порядок ---
     def wake(self):
         if not self.timer.isActive():
-            self.timer.start(16)
+            pace.steady(self.timer).start()
         self.update()
 
     def card_width(self):

@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .parts import font
 from .toolparts import heading, painter
 from .widgets import corner, T, button, window_shape
@@ -65,7 +66,7 @@ class Blade(QWidget):
         self.buttons()
         self.show()
         self.raise_()
-        self.clock.start(30)
+        pace.tune(self.clock).start()
 
     def report(self, share, caption):
         # пока качается нейросеть или читается файл, луч стоит в начале
@@ -91,7 +92,7 @@ class Blade(QWidget):
 
     def showEvent(self, _):
         self.stamp = time.monotonic()
-        self.clock.start(30)
+        pace.tune(self.clock).start()
 
     def hideEvent(self, _):
         self.clock.stop()

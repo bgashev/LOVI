@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+from ... import pace
 from ...widgets import T, reduced_motion
 from .. import lens, skills, toolbook
 from . import kit
@@ -22,7 +23,7 @@ class Art(QWidget):
         self.born, self.lift, self.over = time.monotonic(), 0.0, False
         self.grow = 0.0 if fresh and not reduced_motion() else 1.0
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.steady(self.clock)
         self.clock.timeout.connect(self.step)
         if self.grow < 1:
             self.clock.start()

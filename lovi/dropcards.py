@@ -16,6 +16,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QGuiAp
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QWidget
 
+from . import pace
 from . import dropclip
 from .llm.lens import draw, slab
 from .parts import font
@@ -563,7 +564,7 @@ class Arrived(ActionCard):
             self.move(host.width() - self.width() + 4, bottom - self.height())
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(33)
+        pace.tune(self.timer).start()
         self.show()
         self.raise_()
         animate(self, 0.0, 1.0, 380, self.set_shown)

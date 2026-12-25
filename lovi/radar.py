@@ -13,6 +13,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
+from . import pace
 from . import bridge, dropclip, nearby
 from .accent import shades
 from .account import face, session as account
@@ -343,7 +344,7 @@ class Radar(QWidget):
         self.show()
         self.raise_()
         self.setFocus()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.arrange()
         self.make_room(at_once=True)
         QTimer.singleShot(260, self, self.check_clip)  # после того как экран раскрылся

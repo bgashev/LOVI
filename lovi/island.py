@@ -16,6 +16,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .parts import font
 from .smart import halt
 from .toolparts import draw_icon
@@ -201,7 +202,7 @@ class Island(QWidget):
     def run(self):
         if not self.frames.isActive():
             self.stamp = time.monotonic()
-            self.frames.start(15)
+            pace.tune(self.frames).start()
         self.fit()
 
     def tick(self):
@@ -231,7 +232,7 @@ class Island(QWidget):
             return
         self.editing = value
         if value:
-            self.shake.start(33)
+            self.shake.start(16)
             self.set_open(True)
         else:
             self.drop()

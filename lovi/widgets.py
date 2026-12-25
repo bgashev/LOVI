@@ -294,7 +294,7 @@ class Drop(QWidget):
         self.t0 = time.monotonic()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update)
-        self.timer.start(33)
+        self.timer.start(16)
 
     def gulp(self):
         animate(self, 0.0, 1.0, 700, lambda v: setattr(self, "scale", v))

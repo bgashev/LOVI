@@ -654,7 +654,7 @@ class AnalysisPage(FullPage):
             self.move_head(at)
         self.player.play()
         self.play_btn.set_icon("pause")
-        self.clock.start(33)
+        self.clock.start(16)
 
     def pause(self):
         self.player.pause()

@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
+from .. import pace
 from ..metro.kit import Kit, put, tint
 from ..widgets import T, round_menu
 from . import engine as eng
@@ -54,7 +55,7 @@ class TunerView(Kit, QWidget):
             self.setMinimumSize(640, 440)
         self.mic.failed.connect(self.fail)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
 

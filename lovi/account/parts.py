@@ -6,6 +6,7 @@ from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, QTi
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QLineEdit, QVBoxLayout, QWidget
 
+from .. import pace
 from .. import typeface
 from ..studio import face as letters
 from ..smart import halt
@@ -27,12 +28,13 @@ class Title(QWidget):
     def __init__(self, text="", size=27):
         super().__init__()
         self.text, self.size_ = text, size
+        self.full = size
         self.whole = text   # до сокращения: шире окно — видно больше
         self.births = [0.0] * len(text)
         self.gone, self.gone_at, self.gone_x = "", 0.0, 0.0
         self.setFixedHeight(round(size * 1.35))
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self._step)
         self.setAccessibleName(text)
@@ -41,6 +43,7 @@ class Title(QWidget):
         return typeface.display(self.size_)
 
     def resizeEvent(self, _):
+        self.size_ = self.full if self.width() > 330 else self.full - 4   # узкое окно: чуть мельче
         if self.text != self.whole or self.fit(self.whole) != self.text:
             self.text = self.fit(self.whole)
             self.births = [0.0] * len(self.text)
@@ -283,7 +286,7 @@ class Go(QAbstractButton):
         self.wait, self.warm, self.anim = False, 0.0, None
         self.clicked.connect(lambda _=False: slot())
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.update)
 

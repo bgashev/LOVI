@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QFileDialog, QWidget
 
+from .. import pace
 from .. import layers
 from ..phonecam import guide
 from ..studio import TOP, card, face, text
@@ -87,7 +88,7 @@ class Desk(QWidget):
         self.was = {}                   # когда страница дочиталась: такты загораются волной
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.beat)
         self.slow = QTimer(self)
         self.slow.setInterval(400)

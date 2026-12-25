@@ -315,6 +315,12 @@ class Grip(QWidget):
         self.edges = edges
         self.setCursor(cursor)
         self.held = None  # (мышь, окно) в начале ручного изменения размера
+        self.goal = None  # куда тянут сейчас: мышь шлёт сотни точек в секунду, окну хватит кадра
+        self.beat = QTimer(self)
+        self.beat.setTimerType(Qt.PreciseTimer)
+        self.beat.setSingleShot(True)
+        self.beat.setInterval(7)
+        self.beat.timeout.connect(self.follow)
 
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
@@ -332,10 +338,18 @@ class Grip(QWidget):
             return
         start, box = self.held
         moved = event.globalPosition().toPoint() - start
-        self.window().setGeometry(resized(box, moved.x(), moved.y(), self.edges,
-                                          self.window().minimumSize()))
+        self.goal = resized(box, moved.x(), moved.y(), self.edges, self.window().minimumSize())
+        if not self.beat.isActive():
+            self.beat.start()
+
+    def follow(self):
+        goal, self.goal = self.goal, None
+        if goal is not None and goal != self.window().geometry():
+            self.window().setGeometry(goal)
 
     def mouseReleaseEvent(self, _):
+        self.beat.stop()
+        self.follow()
         self.held = None
 
 

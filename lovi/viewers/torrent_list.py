@@ -6,6 +6,7 @@ from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
+from .. import pace
 from ..loader import card
 from ..parts import font
 from ..screenrec.tiles import icon as draw
@@ -101,7 +102,7 @@ class Rows(QWidget):
         self.setAccessibleName("Загрузки")
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
 
     # --- данные ---

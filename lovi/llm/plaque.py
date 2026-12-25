@@ -10,6 +10,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFontMetrics, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from .. import pace
 from .. import songname, voiceparts
 from ..widgets import T
 from . import chips, dots, lens, miniplayer, resultparts, roles, shots, trust
@@ -43,7 +44,7 @@ class Field(QWidget):
         self.born = time.monotonic()
         self.setFixedHeight(104)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.update)
 
@@ -210,7 +211,7 @@ class Bar(QWidget):
         self.born = time.monotonic()
         self.setFixedHeight(14)
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.tick)
 
     def set(self, share):

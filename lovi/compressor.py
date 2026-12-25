@@ -16,6 +16,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QWidget
 
+from . import pace
 from . import stats
 from . import compress, convert, pdfmaker
 from .converter import files, natural, weight
@@ -169,7 +170,7 @@ class Loupe(QWidget):
         self.before, self.after, self.cache, self.draft = before, after, {}, draft
         self.landed = time.monotonic() - (RESOLVE + .45 if refined else 0) if fresh else -9.0
         if fresh and not self.timer.isActive():
-            self.timer.start(33)
+            pace.tune(self.timer).start()
         self.update()
 
     def hold(self, on):
@@ -189,7 +190,7 @@ class Loupe(QWidget):
             self.since = time.monotonic()
         self.busy = on
         if on and not self.timer.isActive():
-            self.timer.start(33)
+            pace.tune(self.timer).start()
         self.update()
 
     def tick(self):

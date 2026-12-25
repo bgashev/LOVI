@@ -9,6 +9,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import pace
 from . import drafts as keep
 from . import voiceparts
 from .island import COMPRESSOR, CONVERTER, LOADER, TOOLS
@@ -262,7 +263,7 @@ class TaskDock(QWidget):
         self.poll_timer.timeout.connect(self.poll)
         self.poll_timer.start(200)
         self.frames = QTimer(self)
-        self.frames.setInterval(16)
+        pace.tune(self.frames)
         self.frames.timeout.connect(self.step)
 
     # --- данные ---

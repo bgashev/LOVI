@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from .. import tips
+from .. import pace, tips
 from ..accent import shades
 from ..widgets import corner, T, groove, thumb, window_shape
 from . import guides
@@ -137,6 +137,12 @@ def backdrop(p, rect):
     ratio = p.device().devicePixelRatioF()
     key = (round(rect.width()), round(rect.height()), ratio, T["bg"], T["ac"], dark())
     made = _backdrops.get(key)
+    if made is None and pace.stretching():   # размер меняется каждый кадр: без зерна и без запаса
+        p.save()
+        p.fillRect(rect, QColor(T["bg"]))
+        _glow(p, rect)
+        p.restore()
+        return
     if made is None:
         if len(_backdrops) >= 4:
             _backdrops.pop(next(iter(_backdrops)))
@@ -154,7 +160,7 @@ def backdrop(p, rect):
 _backdrops = {}
 
 
-def _backdrop(p, rect):
+def _glow(p, rect):
     p.save()
     p.setClipRect(rect, Qt.IntersectClip)
     p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)
@@ -167,6 +173,10 @@ def _backdrop(p, rect):
     glow.setColorAt(1, tint("ac", 0))
     p.fillRect(QRectF(-100, -100, 200, 200), glow)
     p.restore()
+
+
+def _backdrop(p, rect):
+    _glow(p, rect)
     p.save()
     p.setCompositionMode(QPainter.CompositionMode_Overlay)
     p.setOpacity(.02)
@@ -1363,7 +1373,7 @@ class ModelSheet(QWidget):
         # всплытие считаем своим точным таймером и двигаем готовый снимок шторки: стеклу с зерном
         # и карточкам не приходится перерисовываться на каждом кадре
         self.rise = QTimer(self)
-        self.rise.setInterval(16)
+        pace.tune(self.rise)
         self.rise.setTimerType(Qt.PreciseTimer)
         self.rise.timeout.connect(self.rise_tick)
         self.rise_began = 0.0

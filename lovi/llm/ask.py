@@ -8,6 +8,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen, QPolygonF)
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from .. import engine, voiceparts
 from ..parts import font
 from ..accent import shades
@@ -102,7 +103,7 @@ class Card(QWidget):
                 self.codes, self.problem = [], "Текст слишком длинный для QR-кода"
         self.resize_card()
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.steady(self.clock)
         self.clock.timeout.connect(self.step)
 
     def resize_card(self):

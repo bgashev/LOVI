@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QConicalGradient, QFontMetricsF, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 
@@ -39,7 +40,7 @@ class Sky(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.steady(self.clock)
         self.clock.timeout.connect(self.tick)
         self.words = []
         self.lines = 0

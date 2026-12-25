@@ -11,6 +11,7 @@ from PySide6.QtCore import QFile, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QKeySequence, QMovie, QPainter, QPainterPath, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
+from .. import pace
 from .. import wallpaper
 from ..menusigns import dress
 from ..parts import font
@@ -431,7 +432,7 @@ class Strip(QWidget):
         self.made.connect(self.keep)
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(12)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
 
     def show_files(self, files, path):

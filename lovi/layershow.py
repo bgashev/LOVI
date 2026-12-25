@@ -10,6 +10,7 @@ from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .layers import Caption, Tilt, curtain, dark_theme, part, soft, spring, tinted, warmth
 from .widgets import T, reduced_motion
 
@@ -52,7 +53,7 @@ class Show(QWidget):
         self.words = ""
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.beat)
         self.look, self.keep = [0.0, 0.0], {}
         self.loose = False              # картинки на странице не было: сцена сама появляется и сама тает

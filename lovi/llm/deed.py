@@ -47,7 +47,7 @@ class Deed(QWidget):
         self.setFixedHeight(HIGH)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)
         self.clock.timeout.connect(self.tick)
         self.hide()
 
@@ -72,7 +72,7 @@ class Deed(QWidget):
         self.value = max(0.0, min(1.0, share))
 
     def tick(self):
-        self.shown += (self.value - self.shown) * .14
+        self.shown += (self.value - self.shown) * .0705
         self.update()
 
     def showEvent(self, event):

@@ -32,7 +32,7 @@ class Brush(MaskView):
         super().__init__(parent)
         self.born = time.monotonic()
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        self.clock.setInterval(16)
         self.clock.timeout.connect(self.update)
 
     def colour(self):

@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..widgets import T
 
 COUNT = 2200                # пылинок
@@ -84,7 +85,7 @@ class Dust(QWidget):
         self.colours = [QColor(c) for c in PAL]
         self.since = time.monotonic()
         self.timer = QTimer(self)
-        self.timer.setInterval(16)
+        pace.tune(self.timer)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.show()

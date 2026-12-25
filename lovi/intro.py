@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .brand import SHORT, pill, pill_size
 from .typeface import logo
 from .widgets import T, window_shape
@@ -87,7 +88,7 @@ class Intro(QWidget):
         self.parts = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def step(self):
         if self.started is None:  # отсчёт с первого кадра, а не с создания окна

@@ -11,7 +11,7 @@ from PySide6.QtGui import QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import legal
+from .. import legal, pace
 from ..llm.swarm import Cloud
 from ..showcase import GlassSegmented
 from ..widgets import T, animate, label, window_shape
@@ -55,7 +55,7 @@ class PassGate(QWidget):
         self.body, self.boxes, self.resend_at = None, None, 0.0
         self.pin, self.held = None, None  # место роя и размер окна перед перелётом
         self.clock = QTimer(self)
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         self.setStyleSheet(style())
@@ -599,7 +599,8 @@ class PassGate(QWidget):
         if self.flight is not None:
             return  # кадры перелёта рисует его анимация
         self._countdown()
-        self.update(half.panel(self.width(), self.height()))   # форма слева стоит: её не трогаем
+        if not pace.stretching():
+            self.update(half.panel(self.width(), self.height()))   # форма слева стоит: её не трогаем
 
     def showEvent(self, event):
         super().showEvent(event)

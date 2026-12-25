@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainter, QPai
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QToolTip, QWidget
 from shiboken6 import isValid
 
+from .. import pace
 from .. import widgets
 from ..hotkey import art
 from ..prefs.kit import glass_switch
@@ -78,7 +79,7 @@ class DevicesPage(QWidget):
         self.input.textChanged.connect(lambda _: self.update())
         self.beat = QTimer(self)
         self.beat.setTimerType(Qt.PreciseTimer)
-        self.beat.setInterval(16)
+        pace.steady(self.beat)
         self.beat.timeout.connect(self.step)
         service.changed.connect(self.refresh)
         service.told.connect(self.say)

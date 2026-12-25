@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from . import pdfmaker
 from .parts import font
 from .showcase import GlassSegmented
@@ -194,7 +195,7 @@ class Table(QWidget):
     def wake(self):
         self.scroll_to(self.scroll)
         if not self.timer.isActive():
-            self.timer.start(16)
+            pace.steady(self.timer).start()
         self.update()
 
     def enter(self):

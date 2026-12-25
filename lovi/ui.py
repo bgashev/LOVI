@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
-from . import caught
+from . import caught, pace, warmup
 from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
@@ -521,7 +521,7 @@ class Window(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.painted = (None, QRect())  # что перерисовано в прошлый кадр
-        self.timer.start(16)  # 60 кадров в секунду
+        pace.tune(self.timer).start()
         self.phrase_index = random.randrange(len(PHRASES))
         self.phrase.show_text(PHRASES[self.phrase_index])
         self.field.show_preset(self.settings)
@@ -682,6 +682,17 @@ class Window(QWidget):
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
             return
+        pace.moved()
+        head = getattr(self, "head", None)
+        if head is not None:
+            head.hold()     # шапку раскладываем один раз на размер, а не десять
+        try:
+            self.lay_out()
+        finally:
+            if head is not None:
+                head.release()
+
+    def lay_out(self):
         WINDOW["radius"] = 0 if is_full(self) else 24      # развернуть могла и сама Windows, без нашего ведома
         self.place_home()
         if self.peek:
@@ -779,6 +790,9 @@ class Window(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         shape = window_shape(self.rect())
         p.fillPath(shape, QColor(T["bg"]))
+        if self.section == TOOLS and self.tools.page is not None and self.ghost is None \
+                and not self.rings and self.state == "home" and not self.tools.ghost:
+            return   # открытая страница закрывает стартовый экран целиком
         p.setClipPath(shape)
         now = time.monotonic()
         home = self.drop_home()
@@ -3585,6 +3599,7 @@ class Window(QWidget):
             return
         self.late_done = True
         QTimer.singleShot(0, self.dictate.start)
+        QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
         from .hotkey import service as hotkey
         QTimer.singleShot(250, lambda: hotkey.wake(self))
         if self.settings.get("nearby_always", True):
@@ -3704,6 +3719,7 @@ class Window(QWidget):
         self.gate.agreed.connect(self.accept_terms)
         self.gate.refused.connect(self.really_quit)
         self.gate.show()
+        self.head_for_gate()
         self.raise_chrome()
         return True
 
@@ -3714,8 +3730,14 @@ class Window(QWidget):
         if not self.require_account():
             self.gates_passed()
 
+    def head_for_gate(self):
+        """На экране входа и условий в шапке остаётся только плашка обновления."""
+        self.head.only = {self.update_line} if self.gate else None
+        self.head.arrange()
+
     def drop_gate(self):
         gate, self.gate = self.gate, None
+        self.head_for_gate()
         gate.hide()
         gate.deleteLater()
 
@@ -3758,6 +3780,7 @@ class Window(QWidget):
         self.gate.skipped.connect(self.account_skipped)
         self.gate.refused.connect(self.really_quit)
         self.gate.show()
+        self.head_for_gate()
         self.raise_chrome()
         self.gate.setFocus()
 
@@ -3848,6 +3871,7 @@ class Window(QWidget):
                 self.drops.raise_()
         if self.gate:
             self.gate.raise_()
+            self.update_line.raise_()   # обновиться можно и не войдя
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
             self.intro.raise_()
         for widget in (self.drops, *self.grips):

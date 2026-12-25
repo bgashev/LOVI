@@ -2,6 +2,7 @@
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter
 
+from .. import pace
 from ..mosaic import blurred
 from ..widgets import T
 
@@ -27,7 +28,7 @@ class Hint:
         self.turn.setInterval(EVERY)
         self.turn.timeout.connect(self.next)
         self.frames = QTimer(field)
-        self.frames.setInterval(16)
+        pace.tune(self.frames)
         self.frames.timeout.connect(self.step)
 
     def word(self) -> str:

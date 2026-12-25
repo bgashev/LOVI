@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
+from .. import pace
 from ..widgets import T, round_menu
 from . import engine as eng
 from .kit import Kit, put, tint
@@ -29,7 +30,7 @@ class MetroView(Kit, QWidget):
         if compact:
             self.setFixedSize(430, 346)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.update)
         self.player.changed.connect(self.update)

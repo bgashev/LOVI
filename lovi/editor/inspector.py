@@ -65,11 +65,11 @@ class AnimTile(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(title)
         self.timer = QTimer(self)
-        self.timer.setInterval(30)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
 
     def tick(self):
-        self.step = (self.step + 1) % 40
+        self.step = (self.step + 16 / 30) % 40
         self.update()
 
     def enterEvent(self, _):

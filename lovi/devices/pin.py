@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLineEdit, QWidget
 
+from .. import pace
 from .. import widgets
 from ..hotkey import art
 from ..studio import face
@@ -57,7 +58,7 @@ class PinCard(QWidget):
         self.field.returnPressed.connect(self.next)
         self.beat = QTimer(self)
         self.beat.setTimerType(Qt.PreciseTimer)
-        self.beat.setInterval(16)
+        pace.tune(self.beat)
         self.beat.timeout.connect(self.step)
         self.setGeometry(host.rect())
         self.lay()
@@ -291,7 +292,7 @@ class Nearby(QWidget):
         self.at = QPointF(max(12, min(anchor.x() - self.WIDE, host.width() - self.WIDE - 12)), anchor.y() + 14)
         self.began, self.gone_at = time.monotonic(), 0.0
         self.beat = QTimer(self)
-        self.beat.setInterval(16)
+        pace.tune(self.beat)
         self.beat.timeout.connect(self.step)
         self.beat.start()
         self.show()

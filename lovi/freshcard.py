@@ -57,12 +57,12 @@ class VersionCard(QAbstractButton):
         self.update()
 
     def tick(self):
-        self.shown += (self.progress - self.shown) * .18
+        self.shown += (self.progress - self.shown) * .0917
         self.update()
 
     def animate_frames(self):
         if self.isVisible() and (self.stage or self.busy):
-            self.frames.start(33)
+            self.frames.start(16)
         else:
             self.frames.stop()
 

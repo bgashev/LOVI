@@ -66,7 +66,7 @@ class Phone(QWidget):
         code.setParent(self)
         self.setMinimumSize(280, 330)
         self.timer = QTimer(self)
-        self.timer.setInterval(40)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
 
     def show_mode(self, mode):
@@ -82,7 +82,7 @@ class Phone(QWidget):
         self.timer.stop()
 
     def tick(self):
-        self.clock = (self.clock + .012) % 1
+        self.clock = (self.clock + .0048) % 1
         self.update()
 
     def body(self):

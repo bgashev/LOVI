@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..studio import face, text
 from ..widgets import T, reduced_motion
 from . import art, ready, steps as nodes, system
@@ -34,7 +35,7 @@ class Board(QWidget):
         self.scroll, self.pressed = 0.0, None
         self.setMouseTracking(True)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.beat)
         self.changed_at = 0.0
         service.began.connect(lambda name: self.run(name, None))

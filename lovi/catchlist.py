@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, Qt, QTime
 from PySide6.QtGui import QColor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
+from . import pace
 from . import voiceparts
 from .parts import font
 from .toolparts import heading, painter
@@ -64,7 +65,7 @@ class Catch(QWidget):
         self.setAccessibleName("Список загрузок")
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(12)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.tick)
         self.stamp = 0.0
 

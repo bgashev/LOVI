@@ -68,7 +68,7 @@ class SoonPage(FullPage):
         self.phase = 0.0
         self.note = ""
         self.ticker = QTimer(self)
-        self.ticker.setInterval(33)
+        self.ticker.setInterval(16)
         self.ticker.timeout.connect(self.tick)
         self.arrange()
 
@@ -82,7 +82,7 @@ class SoonPage(FullPage):
         super().hideEvent(event)
 
     def tick(self):
-        self.phase = (self.phase + 0.033 / 4.0) % 1.0   # один проход за четыре секунды
+        self.phase = (self.phase + 0.016 / 4.0) % 1.0   # один проход за четыре секунды
         self.update(self.pill().adjusted(-4, -4, 4, 4).toAlignedRect())
 
     # --- геометрия ---

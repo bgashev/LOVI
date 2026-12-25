@@ -7,6 +7,7 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..studio import card, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
@@ -34,7 +35,7 @@ class Check(QWidget):
         self.over, self.glow = None, {}
         self.rise = 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.beat)
         self.hide()
 

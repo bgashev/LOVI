@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
+from .. import pace
 from ..dictate import typer
 from ..studio import face, text
 from ..widgets import T, reduced_motion
@@ -52,7 +53,7 @@ class Over(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.beat = QTimer(self)
         self.beat.setTimerType(Qt.PreciseTimer)
-        self.beat.setInterval(16)
+        pace.tune(self.beat)
         self.beat.timeout.connect(self.step)
 
     def step(self):

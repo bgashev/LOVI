@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, 
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
+from .. import pace
 from .. import healer, songname, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
@@ -2204,7 +2205,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if clock is None:
             clock = self.mini_clock = QTimer(self)
             clock.setTimerType(Qt.PreciseTimer)
-            clock.setInterval(12)
+            pace.tune(clock)
             clock.timeout.connect(self.swim_step)
         x, y = self.mini_goal
         self.mini.move(x, round(y + self.mini_off))

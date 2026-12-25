@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..widgets import T
 from .swarm import Cloud
 
@@ -28,7 +29,7 @@ class ScanView(QWidget):
         self.sparks = []
         self.setFixedHeight(168)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.steady(self.clock)
         self.clock.timeout.connect(self.tick)
 
     def set(self, share):

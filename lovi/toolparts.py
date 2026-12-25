@@ -7,6 +7,7 @@ from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetricsF, QImag
                            QPainter, QPainterPath, QPen, QPixmap, QTransform)
 from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
 
+from . import pace
 from .parts import font
 from .typeface import DISPLAY, logo
 from .widgets import T, animate
@@ -312,7 +313,7 @@ class DropZone(QAbstractButton):
         self.hot = on
         if not self.frames.isActive():
             self.stamp = time.monotonic()
-            self.frames.start(25)
+            pace.tune(self.frames).start()
 
     def tick(self):
         now = time.monotonic()
