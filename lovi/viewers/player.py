@@ -20,7 +20,7 @@ from ..widgets import round_menu
 from . import KINDS, bridge, peaks, queuelist, subs, tags
 from .base import ViewerWindow
 from .canvas import NEUTRAL, Canvas
-from .capsule import Capsule, Clock, Dot, Gap, Line, Quiet, Wave, Word
+from .capsule import HIGH, Capsule, Clock, Dot, Gap, Line, Quiet, Wave, Word
 from .eqpanel import EqPanel, Pipe
 from .helper import Helper
 from .mini import Mini
@@ -98,6 +98,7 @@ class Viewer(Helper, ViewerWindow):
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
         self.canvas, self.stage = Canvas(), Stage()
+        self.canvas.lift = HIGH + 34.0      # капсула при открытии на виду
         # быстрый вывод рисует система, и в прозрачном окне программы его не видно: внутри показываем холстом
         self.screen_ = None if home else Screen()
         self.player.setVideoOutput(self.screen_ or self.canvas.sink)
@@ -207,6 +208,8 @@ class Viewer(Helper, ViewerWindow):
         self.title.alpha = self.drops.alpha = alpha
         for item in (self.title, self.drops, *self.drops.items):
             item.update()
+        self.canvas.lift = (HIGH + 34) * alpha
+        self.canvas.update()
         blank = alpha < .02
         for item in (self.stage, *self.surfaces()):
             if blank:

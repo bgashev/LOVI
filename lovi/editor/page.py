@@ -489,6 +489,9 @@ class CutPage(FullPage):
         if mode == self.mode:
             return
         voiceparts.melt(self, TOP + 48)
+        self.modes.blockSignals(True)
+        self.modes.select(mode)             # режим мог сменить и LOVI AI
+        self.modes.blockSignals(False)
         self.mode, self.drawer = mode, False
         self.box.host.settings["cut_mode"] = mode
         self.remember()
