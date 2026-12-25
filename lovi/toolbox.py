@@ -75,6 +75,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("disk", "Память", "Что занимает диск", "tool.disk"),
          ("timer", "Timer", "Выключить, сон, не спать", "tool.timer"),
          ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
+         ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
          ("viewphoto", "Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "Плеер", "Видео и звук", "tool.view_player"),
@@ -95,6 +96,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
          "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
+         "clicker": "кликер автокликер кликать нажимать повторять мышь запись действий макрос робот рутина автоматизация clicker",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
@@ -125,7 +127,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey")))
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -133,7 +135,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -3705,7 +3707,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "vi
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),

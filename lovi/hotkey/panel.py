@@ -133,6 +133,10 @@ class Keys(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.clicked.connect(lambda _=False: self.listen(True))
 
+    def caps(self):
+        found = keys.custom(self.combo)
+        return found[0].split(" + ") if found else None
+
     def listen(self, on):
         if on != self.on:
             self.on, self.held = on, ""
@@ -173,11 +177,11 @@ class Keys(QAbstractButton):
         p.setPen(QPen(QColor(T["ac"]), 1.8) if self.on else Qt.NoPen)
         p.setBrush(cool())
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 16, 16)
-        found = keys.custom(self.combo)
+        found = self.caps()
         if self.on or not found:
             words = (self.held + " + …") if self.held else "Нажми сочетание" if self.on else "Задать клавиши"
             return text(p, self.rect(), words, 13, T["ac"] if self.on else T["mu"], 700)
-        caps, size = found[0].split(" + "), face(13, 700)
+        caps, size = found, face(13, 700)
         p.setFont(size)
         wides = [max(34, p.fontMetrics().horizontalAdvance(c) + 20) for c in caps]
         x = (self.width() - sum(wides) - 8 * (len(caps) - 1)) / 2

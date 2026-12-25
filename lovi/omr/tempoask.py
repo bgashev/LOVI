@@ -25,19 +25,20 @@ def close_to(bpm):
 
 
 class Slide(QWidget):
-    """Ползунок «Стекло» от 40 до 208 ударов."""
+    """Ползунок «Стекло», по умолчанию от 40 до 208 ударов."""
     moved = Signal(int)
 
-    def __init__(self, value):
+    def __init__(self, value, low=LOW, high=HIGH, name="Темп, ударов в минуту"):
         super().__init__()
+        self.low, self.high = low, high
         self.value, self.shown, self.anim = value, float(value), None
         self.setFixedHeight(40)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName("Темп, ударов в минуту")
+        self.setAccessibleName(name)
 
     def set(self, value, soft=True):
-        value = max(LOW, min(HIGH, int(value)))
+        value = max(self.low, min(self.high, int(value)))
         if value == self.value:
             return
         self.value = value
@@ -53,7 +54,7 @@ class Slide(QWidget):
         self.update()
 
     def _at(self, x):
-        return round(LOW + (HIGH - LOW) * max(0.0, min(1.0, (x - 24) / max(1, self.width() - 48))))
+        return round(self.low + (self.high - self.low) * max(0.0, min(1.0, (x - 24) / max(1, self.width() - 48))))
 
     def mousePressEvent(self, event):
         self.set(self._at(event.position().x()))
@@ -77,7 +78,7 @@ class Slide(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         box = QRectF(self.rect())
         groove(p, box, 20)
-        x = 24 + (box.width() - 48) * (self.shown - LOW) / (HIGH - LOW)
+        x = 24 + (box.width() - 48) * (self.shown - self.low) / (self.high - self.low)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac"]))
         p.drawRoundedRect(QRectF(20, 18, max(0.0, x - 20), 4), 2, 2)
