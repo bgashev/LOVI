@@ -111,21 +111,8 @@ def things(dark, paper, hole):
     }
 
 
-def mine_thing(inside, dark):
-    """Из папки «Моё» выглядывают сами закреплённые инструменты; пустая показывает булавку."""
-    K, Q = shades()[:2]
-    if not inside:
-        return _line("M42 8h16l-3 14 9 9H36l9-9zM50 31v20", Q, 4.5)
-    body = things(dark, "#e9e4db" if dark_theme() else "#ece6dc", T["card"])
-    places = {1: ((26, 2, 0),), 2: ((4, 5, -8), (50, 5, 8)), 3: ((-6, 8, -10), (58, 8, 10), (26, -1, 0))}[len(inside)]
-    order = inside if len(inside) < 3 else (inside[0], inside[2], inside[1])
-    return "".join(f'<g transform="translate({x} {y}) rotate({turn} 24 24)">{body[key]}</g>' for key, (x, y, turn) in zip(order, places))
-
-
-def folder_thing(key, dark, inside=()):
+def folder_thing(key, dark):
     """То, что выглядывает из папки (поле 100×66)."""
-    if key == "mine":
-        return mine_thing(inside, dark)
     K, Q = shades()[:2]
     W = "#fffdf9"
     return {
@@ -184,7 +171,7 @@ _folders = {}
 FOLDER_ROOM = (10, 32, 146, 150)   # поля картинки вокруг папки 126×108: слева, сверху, ширина, высота
 
 
-def glass_folder(key, lift, inside=()):
+def glass_folder(key, lift):
     """Папка по эталону: предмет выглядывает, за матовым стеклом светится шар акцента.
 
     Тот же рисунок, что у стеклянной папки Загрузчика (loader.folder). Координаты папки 126×108,
@@ -194,7 +181,7 @@ def glass_folder(key, lift, inside=()):
     step = round(max(-.2, min(lift, 1.4)) * 40)   # мелкий шаг: подъём без рывков
     tone = shades()[0]
     dark = dark_theme()
-    cache = (key, inside, step, dark, T["bg"], T["soft"], T["mu"], tone)
+    cache = (key, step, dark, T["bg"], T["soft"], T["mu"], tone)
     if cache in _folders:
         return _folders[cache]
     left, top, wide, high = FOLDER_ROOM
@@ -218,7 +205,7 @@ def glass_folder(key, lift, inside=()):
     p.drawRect(QRectF(0, 16, 14, 18))  # левая грань без стыка ушка с корпусом
     p.setBrush(QColor(tone))
     p.drawEllipse(QRectF(82, 52, 32, 32))   # шар почти целиком за стеклом: светится сквозь него
-    renderer(folder_thing(key, obj_colour(), inside), "100 66").render(p, QRectF(13, 12 - 24 * step / 40, 100, 66))
+    renderer(folder_thing(key, obj_colour()), "100 66").render(p, QRectF(13, 12 - 24 * step / 40, 100, 66))
     p.end()
 
     front = QRectF(0, 56, 126, 52)
@@ -381,7 +368,7 @@ class Row(Lively):
         hot = self.pin_rect().contains(at)
         if hot != self.pin_hot:
             self.pin_hot = hot
-            self.setToolTip(("Убрать из «Моё»" if self.pinned else "Закрепить в «Моё»") if hot else self.note)
+            self.setToolTip(("Открепить" if self.pinned else "Закрепить") if hot else self.note)
             self.update()
         super().mouseMoveEvent(event)
 

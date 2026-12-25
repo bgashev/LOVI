@@ -1,0 +1,141 @@
+"""Док: закрепить булавкой, рукой и правой кнопкой, порядок, предел, память и место на экране."""
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from lovi import pindock
+
+app = QApplication.instance() or QApplication([])
+
+
+class Pinned(unittest.TestCase):
+    def setUp(self):
+        from lovi import ui
+        self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.folder.cleanup)
+        patch = mock.patch.dict(os.environ, {"LOVI_DATA": self.folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.window = ui.Window()
+        self.addCleanup(self.window.close)
+        self.window.resize(900, 700)
+        self.window.show()
+        self.window.open_start()
+        self.window.set_section(ui.TOOLS)
+        self.box = self.window.tools
+        self.box.back(False)
+        self.pins, self.dock = self.box.pins, self.box.pins.dock
+        self.spin(.8)                    # прошлое окно досохраняет свои настройки
+        self.pins.save([])
+        self.box.arrange()
+
+    def spin(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(.004)
+
+    def card(self, key):
+        return next(c for c in self.box.cards if c.key == key)
+
+    def spot(self, key):
+        return next(s for s in self.dock.spots if s.key == key)
+
+    def pin(self, key):
+        card = self.card(key)
+        QTest.mouseClick(card, Qt.LeftButton, pos=card.pin_rect().center().toPoint())
+        self.spin(.7)
+
+    def pull(self, item, to):
+        start = QPoint(20, 30)
+        QTest.mousePress(item, Qt.LeftButton, pos=start)
+        for _ in range(3):
+            QTest.mouseMove(item, item.mapFrom(self.box, to))
+            self.spin(.15)
+        QTest.mouseRelease(item, Qt.LeftButton, pos=item.mapFrom(self.box, to))
+        self.spin(.8)
+
+    def test_pin_opens_nothing_and_is_remembered(self):
+        self.assertFalse(self.dock.isVisible())                      # на главном пустой док не мешает
+        self.box.enter("other")
+        self.assertTrue(self.dock.isVisible())                       # а в разделе подсказывает, как закрепить
+        self.pin("hotkey")
+        self.pin("qr")
+        self.assertIsNone(self.box.page)                             # булавка не открывает инструмент
+        self.assertEqual(self.window.settings["pinned"], ["hotkey", "qr"])
+        self.assertTrue(self.card("qr").pinned)
+        self.assertEqual(self.spot("qr").faint, 0)
+        self.pin("qr")
+        self.assertEqual(self.pins.names(), ["hotkey"])
+
+    def test_spot_opens_and_cross_unpins(self):
+        self.pins.save(["timer", "audio"])
+        self.spin(.4)
+        spot = self.spot("audio")
+        QTest.mouseClick(spot, Qt.LeftButton, pos=spot.cross().center().toPoint())
+        self.assertEqual((self.pins.names(), self.box.page), (["timer"], None))
+        self.spin(.4)
+        QTest.mouseClick(self.spot("timer"), Qt.LeftButton, pos=QPoint(15, 25))
+        self.assertEqual(self.box.page.key, "timer")
+        self.assertFalse(self.dock.isVisible())
+        self.box.back(False)
+        self.assertTrue(self.dock.isVisible())
+
+    def test_hand_brings_in_sorts_and_takes_out(self):
+        self.box.enter("other")
+        self.spin(.6)
+        self.pull(self.card("disk"), self.pins.area().center())
+        self.assertEqual(self.pins.names(), ["disk"])
+        self.pull(self.card("timer"), QPoint(20, 300))               # мимо дока — ничего
+        self.assertEqual(self.pins.names(), ["disk"])
+        self.assertIsNone(self.box.page)
+        self.pins.save(["disk", "timer", "qr"])
+        self.spin(.5)
+        area = self.pins.area()
+        self.pull(self.spot("disk"), QPoint(area.right() - 20, area.center().y()))
+        self.assertEqual(self.pins.names(), ["timer", "qr", "disk"])
+        self.pull(self.card("hotkey"), QPoint(area.x() + 10, area.center().y()))
+        self.assertEqual(self.pins.names()[0], "hotkey")             # встал туда, где отпустили
+        self.pull(self.spot("qr"), QPoint(450, 300))
+        self.assertEqual(self.pins.names(), ["hotkey", "timer", "disk"])
+        self.assertIsNone(self.pins.flight)
+
+    def test_menu_limit_and_unknown(self):
+        self.box.enter("other")
+        menu = self.pins.menu(self.card("widget"), QPoint(0, 0))
+        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Закрепить"])
+        menu.close()
+        keys = [c.key for c in self.box.cards if not c.soon][:pindock.MOST]
+        self.pins.save(keys)
+        menu = self.pins.menu(self.dock.spots[0], QPoint(0, 0))
+        self.assertEqual([a.text() for a in menu.actions()], ["Открыть", "Открепить"])
+        menu.close()
+        self.pin(next(c.key for c in self.box.shown() if c.key not in keys and not c.soon))
+        self.assertEqual(self.pins.names(), keys)
+        self.window.settings["pinned"] = ["нет такого", "qr"]
+        self.assertEqual(self.pins.names(), ["qr"])
+
+    def test_never_covers_anything(self):
+        self.pins.save([c.key for c in self.box.cards if not c.soon][:pindock.MOST])
+        for group in (None, "audio", "other"):
+            if group:
+                self.box.enter(group)
+            for size in ((720, 620), (900, 640), (1500, 950)):
+                self.window.resize(*size)
+                self.spin(.7)
+                dock = self.dock.geometry()
+                self.assertLess(dock.bottom(), self.box.ask.y(), size)
+                self.assertLessEqual(abs(dock.center().x() - self.box.width() // 2), 1)
+                self.assertGreater(dock.top(), max(c.geometry().bottom() for c in self.box.shown()), (group, size))
+
+
+if __name__ == "__main__":
+    unittest.main()
