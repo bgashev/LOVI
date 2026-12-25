@@ -26,7 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from . import square, trace
+from . import square, together, trace
 from .read import Reading
 from .vocab import TYPE_QUARTERS, key_alter
 
@@ -334,7 +334,7 @@ def _bar_state(rd: Reading, staff: int, bar: int, prev: dict) -> dict:
     L = rd.layout
     here = [s for s in L.syms if s.staff == staff and s.bar == bar and _real(rd, s.i)]
     clefs = sorted((s.cx, _clef_of_cls(_cls(rd, s.i))) for s in here if _fam(_cls(rd, s.i)) == "clef")
-    notes = [s.cx for s in here if _fam(_cls(rd, s.i)) in ("note", "rest")]
+    notes = [s.cx for s in here if _fam(_cls(rd, s.i)) in ("note", "rest", "mRest")]
     before = [c for x, c in clefs if not notes or x < min(notes)]
     inside = [c for x, c in clefs if notes and x > min(notes)]
     if notes and before and (inside or len(before) > 1):
@@ -373,7 +373,7 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
     syms = [s for s in L.syms if s.staff == staff and s.bar == bar and _real(rd, s.i) and s.fam != "measure"]
     syms.sort(key=lambda s: s.cx)
     clef_changes = sorted((s.cx, _clef_of_cls(_cls(rd, s.i))) for s in syms if _fam(_cls(rd, s.i)) == "clef")
-    notes_x = [s.cx for s in syms if _fam(_cls(rd, s.i)) in ("note", "rest")]
+    notes_x = [s.cx for s in syms if _fam(_cls(rd, s.i)) in ("note", "rest", "mRest")]
     first_x = min(notes_x) if notes_x else math.inf
     mid_clefs = [(x, c) for x, c in clef_changes if x > first_x]
     events: list[Event] = []
@@ -1224,6 +1224,7 @@ def _sub(parent, tag, text=None, **attrs):
 
 
 METER_LENGTHS = 6                  # bar lengths tried for a page's meter: those of the model's likeliest meters
+SUM_VOTE = 3.0                     # LOVI: вес голоса, который сложился в эту длину сам
 BAR_VOTE_FLOOR = math.log(0.01)    # the most one voice's bar can count against a length: a bar its notes fit under no
                                    # length (a misread) must not outvote the rest of the page
 
@@ -1252,7 +1253,17 @@ def _page_meter(rd: Reading, build) -> str | None:
     for t, ln, pr in sorted(meters, key=lambda m: -m[2]):
         if ln not in lengths and len(lengths) < METER_LENGTHS:
             lengths[ln] = t
-    runs = {ln: build(t)[2] for ln, t in lengths.items()}
+    made = {ln: build(t) for ln, t in lengths.items()}
+    runs = {ln: one[2] for ln, one in made.items()}
+    # LOVI: простая арифметика. Сколько голосов складывается ровно в такую длину, если читать ноты как есть, без подгонки
+    # под размер: сеть, которой размер не показали, подгоняет ноты под любую догадку, а сумма длительностей не обманет
+    sums = Counter()
+    for ms in next(iter(made.values()))[0]:
+        for m in ms:
+            for st in m["staves"]:
+                if st is not None and st["read"]:
+                    sums.update(set(trace.heard(st["read"], st["sp"], _duration)))
+    agree = {ln: SUM_VOTE * sums[ln] for ln in runs}
     # each voice's bar votes: its decode's score at a length against its best length, floored (robust to bars that
     # fit no length); the same bars are decoded under every length, in the same order
     n = min(len(v) for v in runs.values())
@@ -1262,7 +1273,7 @@ def _page_meter(rd: Reading, build) -> str | None:
         for ln in runs:
             fit[ln] += max(runs[ln][i] - best, BAR_VOTE_FLOOR)
     return max((m for m in meters if m[1] in fit),
-               key=lambda m: math.log(max(m[2] / z, 1e-9)) + fit[m[1]])[0]
+               key=lambda m: math.log(max(m[2] / z, 1e-9)) + fit[m[1]] + agree[m[1]])[0]
 
 
 # part names, decoded: which OCR'd text names which part. A label ends left of its part's first symbols (the clef),
@@ -1445,6 +1456,8 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
     meter = _page_meter(rd, build)
     square.FINAL = True
     built, all_durs, _ = build(meter)
+    together.settle(built, _voice_starts, _time_len, Event)     # LOVI: станы такта сверяем друг с другом по столбцам
+    all_durs.update(e.dur for ms in built for m in ms for st in m["staves"] if st for evs in st["voices"].values() for e in evs)
 
     _number_endings(built)
 

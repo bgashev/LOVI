@@ -44,11 +44,13 @@ def nets():
 def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
     """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author},
     fixes: [что решено не по листу, см. reader/trace.py]}"""
+    from . import unbend
     from .reader import fingers, net, revise, signs, write
     progress(.02, "Открываю нейросеть")
     detector, evidence = nets()
     if cancelled():
         raise toolwork.Cancelled()
+    image = unbend.straight(image.convert("L"))         # дальше весь разбор идёт по ровному листу
     dets = net.find(image, detector, lambda s: progress(.08 + s * .72, "Ищу ноты"))
     if cancelled():
         raise toolwork.Cancelled()

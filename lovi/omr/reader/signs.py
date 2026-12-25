@@ -40,9 +40,11 @@ def mend(rd, image=None):
     heights(rd)
     pedals(rd)
     odd_groups(rd)
+    cancelled(rd)
     if image is not None:
         import numpy as np
-        octaves(rd, front.ink_mask(np.asarray(image.convert("L") if hasattr(image, "convert") else image)))
+        grey = np.asarray(image.convert("L") if hasattr(image, "convert") else image)
+        octaves(rd, front.ink_mask(grey), faint(grey, rd.layout.sp), grey)
     return rd
 
 
@@ -192,7 +194,7 @@ def joined(lines, sp):
 
 def eighth(box, x, y, sp):
     """Стоит ли фигура размером с цифру прямо перед началом пунктира."""
-    return -.6 * sp <= x - box[2] <= 2.2 * sp and box[1] - .8 * sp <= y <= box[3] + .8 * sp
+    return -.8 * sp <= x - box[2] <= 2.2 * sp and box[1] - .8 * sp <= y <= box[3] + .8 * sp
 
 
 def over_music(rd, notes, x0, x1, y):
@@ -209,28 +211,87 @@ def over_music(rd, notes, x0, x1, y):
     return len(held) >= 4 and all(s.cy > y for s in held)
 
 
-def octaves(rd, mask):
+def faint(grey, sp):
+    """Две маски для мелкого или бледного листа: тонкие точки (темнее того, что над ними и под ними) и вся краска, даже светлая."""
+    import numpy as np
+    from scipy import ndimage
+    paper_, dark = float(np.median(grey)), float(np.percentile(grey, 1))
+    ink = max(1.0, paper_ - dark)
+    tall = (max(3, int(.7 * sp)) | 1, 1)
+    return ndimage.grey_closing(grey, size=tall).astype(int) - grey > .15 * ink, grey < paper_ - .2 * ink
+
+
+def rows(mask, pale, grey, sp):
+    """Пунктиры с обеих масок, без повторов: [(пунктир, уверены ли, что это черта, а не строка букв)]."""
+    out = []
+    for m in ([mask] if pale is None else [pale[0], mask]):
+        for d in dotted(m, sp):
+            sure = grey is None or steady(grey, d, sp)
+            if m is not mask and not sure:
+                continue
+            if not any(abs(d[2] - o[2]) < .7 * sp and d[0] < o[1] and d[1] > o[0] for o, _ in out):
+                out.append((d, sure))
+    return out
+
+
+def steady(grey, line, sp):
+    """Ровный ли у пунктира шаг по всей длине. У строки мелких букв точки тоже находятся, но ритма у них нет."""
+    import numpy as np
+    from scipy import ndimage
+    x0, x1, y = int(line[0]), int(line[1]), int(line[2])
+    if x1 - x0 < 8 * sp:
+        return False
+    # над чертой и под ней пусто; у строки букв с одной стороны сами буквы
+    dark = grey < np.median(grey) - .25 * (np.median(grey) - np.percentile(grey, 1))
+    for a, b in ((-.95, -.45), (.45, .95)):
+        side = dark[max(0, int(line[2] + a * sp)):max(1, int(line[2] + b * sp)) + 1, x0:x1]
+        if side.any(axis=0).mean() > .35:
+            return False
+    band, best = grey[max(0, y - 3):y + 5, x0:x1].astype(float), 0.0
+    for r in range(1, len(band) - 1):
+        wave = band[r - 1:r + 2].min(0)
+        wave = np.clip(wave - ndimage.uniform_filter1d(wave, int(3 * sp)), -60, 20)
+        power = np.abs(np.fft.rfft(wave * np.hanning(len(wave)), 2 * len(wave))) ** 2
+        rate = np.arange(len(power)) / (2 * len(wave))
+        right = (rate > 1 / (1.4 * sp)) & (rate < 1 / (.25 * sp))
+        top = int(np.argmax(np.where(right, power, 0)))
+        best = max(best, power[max(0, top - 4):top + 5].sum() / max(power[right].sum(), 1e-6))
+    return best >= (.5 if x1 - x0 > 60 * sp else .75)
+
+
+def octaves(rd, mask, pale=None, grey=None):
     """«8» и пунктир за ней: октава держится до последней точки. Сеть видит восьмёрку редко, а длину почти никогда."""
     from scipy import ndimage
     L = rd.layout
     sp = L.sp
-    marks, _ = ndimage.label(mask)
-    figures = [(c.start, r.start, c.stop, r.stop) for r, c in ndimage.find_objects(marks)
+    figures, light = [[(c.start, r.start, c.stop, r.stop) for r, c in ndimage.find_objects(ndimage.label(m)[0])
                if 1.1 * sp <= r.stop - r.start <= 3.2 * sp and .6 * sp <= c.stop - c.start <= 2.6 * sp]
+                      for m in (mask, mask if pale is None else pale[1])]
     notes = [s for s in L.syms if s.staff >= 0 and real(rd, s) and cls(rd, s).startswith("note")]
     seen = [s for s in L.syms if s.staff >= 0 and real(rd, s) and cls(rd, s).startswith("octave")]
     lines = []
     parts = []                          # новая восьмёрка после разрыва — новая октава
-    for x0, x1, y, step, gaps in dotted(mask, sp):
+    for (x0, x1, y, step, gaps), sure in rows(mask, pale, grey, sp):
         starts = [x0] + [x for x in gaps if [b for b in figures if eighth(b, x, y, sp)]]
-        parts += [(a, max(g for g in (b - 2 * sp, a)) if b != x1 else x1, y, step) for a, b in zip(starts, starts[1:] + [x1])]
-    for x0, x1, y, step in parts:
-        if x1 - x0 < 3 * sp or any(st.y0 - .6 * sp < y < st.y1 + .6 * sp and st.x0 - sp < x1 and x0 < st.x1 + sp for st in L.staves):
+        parts += [(a, max(g for g in (b - 2 * sp, a)) if b != x1 else x1, y, step, sure) for a, b in zip(starts, starts[1:] + [x1])]
+    for x0, x1, y, step, sure in parts:
+        eight = [b for b in (figures + light if sure else figures) if eighth(b, x0, y, sp)]
+        if sure and not eight:                   # к началу черты прилипли соседние цифры: восьмёрка висит на черте чуть дальше
+            late = [b for b in figures + light if x0 < b[0] < x0 + 6 * sp and abs(b[1] - y) < .45 * sp and b[3] - b[1] > 1.4 * sp]
+            if late and x1 - x0 > 16 * sp:
+                eight = [max(late)]
+                x0 = eight[0][0]
+        tight = .1 if sure and eight and x1 - x0 > 10 * sp and step < .9 * sp else .6            # с восьмёркой впереди пунктир бывает и впритык к чужому стану
+        if x1 - x0 < 3 * sp or any(st.y0 - tight * sp < y < st.y1 + tight * sp and st.x0 - sp < x1 and x0 < st.x1 + sp for st in L.staves):
             continue                    # пунктир на самом стане — это стёртая линейка
-        eight = [b for b in figures if eighth(b, x0, y, sp)]
         close = [s for s in seen if s.box[0] - sp < x1 and s.box[2] > x0 - sp and abs(s.cy - y) < 2.5 * sp]
+        if not (sure or close or eight and x1 - x0 < 8 * sp):
+            continue                    # шага нет и сеть октавы не видела: это строка букв
         if eight or close or over_music(rd, notes, x0, x1, y):
-            lines.append((min([b[0] for b in eight] + [s.box[0] for s in close] + [x0]), x1 + .5 * step, y, close))
+            if close or x1 - x0 > 10 * sp or step < .9 * sp:         # короткий ряд редких точек — это стаккато
+                lines.append((min([b[0] for b in eight] + [s.box[0] for s in close] + [x0]), x1 + .5 * step, y, close))
+    lines.sort(key=lambda one: one[0] - one[1])
+    taken = []
     for x0, x1, y, close in lines:
         under, over = [], []
         for s in notes:
@@ -240,6 +301,9 @@ def octaves(rd, mask):
             continue
         above = under and (not over or min(under)[0] < 1.5 * min(over)[0])
         staff = min(under if above else over)[1]
+        if not above and not close and x1 - x0 < 10 * sp or any(k == staff and x0 < b and x1 > a for k, a, b in taken):
+            continue                    # две октавы разом на одном стане не ставят
+        taken.append((staff, x0, x1))
         for s in close:
             rd.tok[s.i]["real"]["p"] = 0.0
         add(rd, "octave_8a" if above else "octave_8b", (x0, y - .7 * sp, x1, y + .7 * sp), staff, bar_at(L, staff, x0))
@@ -255,6 +319,60 @@ def octaves(rd, mask):
             one = max(same, key=lambda o: o.p)
             rd.tok[one.i]["real"] = {**rd.tok[one.i]["real"], "p": 1.0}
             rd.tok[one.i]["cls"] = {**rd.tok[one.i]["cls"], "v": "trill"}
+
+
+# --- отмена знаков при ключе --------------------------------------------------------------
+def cancelled(rd):
+    """Знаки при ключе печатают в каждой строке. Строка началась голым ключом, а знаки «ещё действуют» — значит, их
+    отменили раньше: после двойной черты или там, где стоят бекары без нот."""
+    L = rd.layout
+
+    def head(k):
+        one = rd.tok.get(L.staves[k].bars[0]) if L.staves[k].bars else None
+        return one if one is not None and "key" in one and one["clef"]["v"] is not None else None
+    held, printed = {}, []
+    for n, sy in enumerate(L.systems):
+        heads = [head(k) for k in sy.staves]
+        keys = [h["key"]["v"] for h in heads if h is not None]
+        bare = len(keys) == len(sy.staves) and all(k is None for k in keys) and all(h["key"].get("p", 0) > .9 for h in heads)
+        if any(k is not None for k in keys):
+            printed.append(n)
+        if n and bare and any(held.get(i) for i in range(len(sy.staves))) and len(L.systems[n - 1].staves) == len(sy.staves):
+            spot = change(rd, L.systems[n - 1])
+            if spot is None and len(printed) > 1:       # в этом издании ключ печатают в каждой строке, а тут его нет
+                spot = n, 0
+            if spot is not None:
+                where = sy if spot[0] == n else L.systems[n - 1]
+                for i, k in enumerate(where.staves):
+                    if spot[1] < len(L.staves[k].bars) and held.get(i):
+                        one = rd.tok.get(L.staves[k].bars[spot[1]])
+                        if one is not None and "key" in one:
+                            one["key"] = {**one["key"], "v": 0}
+                held = {}
+        for i, k in enumerate(sy.staves):
+            for b in L.staves[k].bars:
+                one = rd.tok.get(b)
+                if one is not None and "key" in one and one["key"]["v"] is not None:
+                    held[i] = one["key"]["v"]
+
+
+def change(rd, sy):
+    """Где в строке отменили знаки: (номер строки, такт). Бекар, за которым нет ноты, или двойная черта."""
+    L, found = rd.layout, []
+    for k in sy.staves:
+        st, sp = L.staves[k], L.staves[k].sp
+        bars = [L.syms[b].box for b in st.bars]
+        mine = [s for s in L.syms if s.staff == k and s.i in rd.tok]
+        notes = [s.cx for s in mine if real(rd, s) and cls(rd, s).startswith("note")]
+        alone = [s.cx for s in mine if s.cls == "accid_natural" and not any(0 < x - s.cx < 3 * sp for x in notes)]
+        heavy = [s.cx for s in mine if real(rd, s) and cls(rd, s).startswith("barLine") and cls(rd, s) != "barLine_single"]
+        for weight, spots in ((2, alone), (1, heavy)):
+            for x in spots:
+                after = next((j for j, b in enumerate(bars) if b[0] > x - 2 * sp and any(b[0] < n < b[2] for n in notes + [
+                    s.cx for s in mine if real(rd, s) and cls(rd, s).startswith(("rest", "mRest"))])), None)
+                if after:
+                    found += [after] * weight
+    return (-1, max(sorted(set(found), reverse=True), key=found.count)) if found else None
 
 
 # --- квинтоли и септоли ------------------------------------------------------------------

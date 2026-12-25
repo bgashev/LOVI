@@ -474,6 +474,21 @@ def _ink_run(mask, x: float, y0: float, y1: float, reach: int = 2) -> float:
     return float(mask[a:b, xa:xb].any(axis=1).mean())
 
 
+def _ink_path(mask, lo: float, hi: float, y0: float, y1: float) -> float:
+    """LOVI: доля строк между станами, которую проходит чернильная линия, если ей можно гулять вбок на точку за строку.
+    На снимке бумага изогнута, и ровная черта системы уходит в сторону: столбец в четыре точки её теряет."""
+    import numpy as np
+    H, W = mask.shape
+    a, b, xa, xb = max(0, int(round(y0))), min(H, int(round(y1))), max(0, int(lo)), min(W, int(hi) + 1)
+    if b - a < 2 or xb - xa < 3:
+        return 0.0
+    part = mask[a:b, xa:xb].astype(np.int32)
+    way = np.zeros(xb - xa + 2, np.int32)
+    for row in part:
+        way[1:-1] = np.maximum(np.maximum(way[:-2], way[1:-1]), way[2:]) + row
+    return float(way.max() / (b - a))
+
+
 def _left_span(a: Staff, b: Staff, page_left: float, lines: bool = False) -> tuple[int, int]:
     """The columns where the line, brace or bracket that opens a system stands, between staves a and b: from the
     page's leftmost staff start (less 3 staff spaces) to a staff space past the earlier of their starts. ``lines``:
@@ -492,9 +507,12 @@ def _ink_links(gray, syms: list[Sym], a: Staff, b: Staff, page_left: float) -> t
     y0, y1 = a.y1 + 1, b.y0 - 1
     lo, hi = _left_span(a, b, page_left)
     left = max((_ink_run(gray, x, y0, y1) for x in range(max(0, lo), hi + 1, 2)), default=0.0)
+    if left < INK_LINK:
+        left = max(left, _ink_path(gray, lo, hi, y0, y1))
     lines = [s for s in syms if s.fam == "barLine" and s.p >= 0.5 and s.staff < 0 and
              a.y0 - sp <= s.cy <= a.y1 + sp and max(a.x0, b.x0) <= s.cx <= min(a.x1, b.x1)]
-    bars = (sum(_ink_run(gray, s.cx, y0, y1) >= INK_LINK for s in lines) / len(lines)) if lines else 0.0
+    bars = (sum(_ink_run(gray, s.cx, y0, y1) >= INK_LINK or _ink_path(gray, s.cx - .5 * sp, s.cx + .5 * sp, y0, y1) >= INK_LINK
+                for s in lines) / len(lines)) if lines else 0.0
     return left, bars
 
 
