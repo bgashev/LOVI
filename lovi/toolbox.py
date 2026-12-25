@@ -1,6 +1,7 @@
 """Раздел «Инструменты»: витрина карточек и экран каждого инструмента."""
 import importlib
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -78,6 +79,7 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
          ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
          ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
+         ("dock", "Dock", "Программы под рукой", "tool.dock"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
          ("viewphoto", "Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
          ("viewplayer", "Плеер", "Видео и звук", "tool.view_player"),
@@ -100,6 +102,7 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
          "clicker": "кликер автокликер кликать нажимать повторять мышь запись действий макрос робот рутина автоматизация clicker",
          "widget": "виджет виджеты рабочий стол часы календарь заметка погода html свой виджет widget",
+         "dock": "док панель запуска ярлыки программы игры закрепить панель задач лаунчер launcher taskbar mac",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
@@ -130,7 +133,7 @@ CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
     ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker", "widget")))
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker", "widget", "dock")))
 # не инструменты, но лежат рядом с ними
 EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
@@ -138,7 +141,7 @@ PHOTO = tuple(pdfmaker.TYPES)
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker", "widget"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker", "widget", "dock"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
@@ -3713,7 +3716,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "dock": ("dock.page", "DockPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
@@ -3721,7 +3724,7 @@ FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), 
         "viewtorrent": ("viewers.inside", "TorrentPage"), "lookphoto": ("viewers.inside", "PhotoPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ()  # карточки-анонсы: инструмента ещё нет
-HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
+HIDDEN = ("eraser",) + (("dock",) if sys.platform == "darwin" else ())  # режимы внутри других инструментов, не на витрине; у Mac свой Dock
 
 
 def full_page(key):
@@ -4362,13 +4365,16 @@ class Toolbox(QWidget):
                 card.setGeometry(left + i * (each + gap), top + 86, each, 170)
                 card.home = card.pos()
             return
-        across = min(3, len(items))
+        across = 4 if len(items) > 12 and wide >= 1000 else min(3, len(items))
+        # много инструментов в низком окне: строки встают плотнее, чтобы не лечь на полку и поле поиска
+        floor = (self.pins.dock.y() if self.pins.dock.spots else self.ask.y()) - 12
+        step = max(58, min(76, (floor - 150) // -(-len(items) // across)))
         each = min((wide - 2 * SIDE - 10 * (across - 1)) // across, 262)
         for i, card in enumerate(items):
             line = i // across
             here = min(len(items) - line * across, across) if len(items) < 3 else across
             left = (wide - here * each - 10 * (here - 1)) // 2
-            card.setGeometry(left + (i % across) * (each + 10), 150 + line * 76, each, 66)
+            card.setGeometry(left + (i % across) * (each + 10), 150 + line * step, each, step - 10)
             card.home = card.pos()
 
     def root_top(self):

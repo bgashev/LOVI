@@ -1,4 +1,4 @@
-"""«Док»: капсула закреплённых инструментов над полем поиска. Закрепить можно булавкой, рукой или правой кнопкой."""
+"""Полка: капсула закреплённых инструментов над полем поиска. Закрепить можно булавкой, рукой или правой кнопкой."""
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QWidget
@@ -364,7 +364,7 @@ class Pins(QObject):
         if key in keys or len(keys) >= MOST:
             self.lose()
             self.place(True)
-            return self.box.say("Уже закреплён" if key in keys else f"В доке уже {MOST} инструментов: сначала убери один")
+            return self.box.say("Уже закреплён" if key in keys else f"На полке уже {MOST} инструментов: сначала убери один")
         keys.insert(len(keys) if at is None else at, key)
         self.save(keys)
         spot = next(s for s in self.dock.spots if s.key == key)

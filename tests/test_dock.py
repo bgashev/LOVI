@@ -1,0 +1,384 @@
+"""Dock: движение, закрепление, открытые окна, действия, панель задач, страница."""
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+home = tempfile.mkdtemp()
+os.environ.update(HOME=home, XDG_DATA_HOME=home, APPDATA=home, QT_QPA_PLATFORM="offscreen")
+from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, QPointF, Qt, QUrl
+
+QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QMouseEvent
+from PySide6.QtWidgets import QApplication, QWidget
+
+app = QApplication.instance() or QApplication([])
+from lovi.dock import bar, faces, keeper, row, service, shelf, win
+from lovi.hotkey import system
+
+
+class Tools:
+    def __init__(self):
+        self.sent, self.opened = [], []
+
+    def send(self, paths, where):
+        self.sent.append((paths, where))
+
+    def open(self, key):
+        self.opened.append(key)
+
+
+class Host(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.settings, self.dock, self.tools, self.words = {}, None, Tools(), []
+
+    def wake(self):
+        pass
+
+    def notice(self, words):
+        self.words.append(words)
+
+
+def spin(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(.004)
+
+
+class Motion(unittest.TestCase):
+    def state(self, **more):
+        return {**shelf.usual(), **more}
+
+    def test_zoom_keeps_point(self):
+        """Под мышью растёт, а точка под ней не уезжает; порядок и зазоры сохраняются."""
+        line, state = row.Row(), self.state()
+        line.put([f"k{n}" for n in range(10)])
+        line.settle(state, 1600)
+        rest = (line.start, line.end)
+        middle = line.cells["k4"].at + line.cells["k4"].size / 2
+        for _ in range(90):
+            line.step(1 / 60, state, 1600, middle, True)
+            cells = [line.cells[k] for k in line.keys]
+            for a, b in zip(cells, cells[1:]):
+                self.assertGreater(b.at, a.at)
+        self.assertEqual(line.under(middle), "k4")
+        self.assertAlmostEqual(line.cells["k4"].at + line.cells["k4"].size / 2, middle, delta=1.5)
+        self.assertGreater(line.cells["k4"].scale, 1.6)
+        for _ in range(240):
+            line.step(1 / 60, state, 1600, None, True)
+        self.assertAlmostEqual(line.start, rest[0], delta=.5)
+        self.assertAlmostEqual(line.end, rest[1], delta=.5)
+        self.assertFalse(line.step(1 / 60, state, 1600, None, True))       # успокоился: рисовать больше нечего
+
+    def test_many_icons_shrink(self):
+        line, state = row.Row(), self.state(size=80, gap=20)
+        line.put([f"k{n}" for n in range(60)])
+        line.settle(state, 1366)
+        self.assertGreaterEqual(line.start, 0)
+        self.assertLessEqual(line.end, 1366)
+
+    def test_hole(self):
+        line, state = row.Row(), self.state()
+        line.put(["a", "b", "c"])
+        line.settle(state, 1000)
+        wide = line.end - line.start
+        line.hole = 1
+        for _ in range(120):
+            line.step(1 / 60, state, 1000, None, True)
+        self.assertGreater(line.cells["b"].at - line.cells["a"].at, state["size"] * 2)
+        self.assertAlmostEqual(line.end - line.start, wide + state["size"] + state["gap"], delta=1)
+
+
+class State(unittest.TestCase):
+    def test_garbage(self):
+        for raw in (None, 5, [], {"size": "big", "style": 7, "items": 3}, {"items": [1, {"k": "app"}, {"k": "gap"}, {"k": "app", "path": "x", "id": "1"}, {"k": "app", "path": "y", "id": "1"}], "size": 9999, "on": "yes"}):
+            made = shelf.tidy(raw)
+            self.assertEqual(set(made), set(shelf.usual()))
+            self.assertFalse(made["on"])
+        self.assertEqual((made["size"], [i["k"] for i in made["items"]]), (80, ["gap", "app"]))
+        usual = shelf.usual()
+        self.assertFalse(usual["bar"] or usual["file"] or usual["on"] or usual["keys"])       # чужое не трогаем, пока не попросят
+
+    def test_pinned(self):
+        box = tempfile.mkdtemp()
+        lnk = os.path.join(box, "Игра.lnk")
+        open(lnk, "wb").write(b"L")
+        item = shelf.pinned(lnk, lambda p: "/games/play.exe")
+        self.assertEqual((item["k"], item["name"], item["target"]), ("app", "Игра", "/games/play.exe"))
+        os.remove(lnk)
+        self.assertTrue(os.path.exists(item["path"]))                       # ярлык стёрли со стола, у дока своя копия
+        shelf.forget(item)
+        self.assertFalse(os.path.exists(item["path"]))
+        doc = os.path.join(box, "Смета.pdf")
+        open(doc, "wb").write(b"1")
+        self.assertEqual(shelf.pinned(doc)["name"], "Смета.pdf")
+        self.assertEqual(shelf.pinned(box)["k"], "folder")
+        self.assertEqual((shelf.pinned("https://www.voob.kz/a")["k"], shelf.pinned("https://www.voob.kz/a")["name"]), ("site", "voob.kz"))
+        self.assertIsNone(shelf.pinned(os.path.join(box, "нет.exe")))
+
+    def test_titles(self):
+        for title, want in {"(3) Telegram": 3, "[12] Почта": 12, "Входящие (7) - Gmail": 7, "Макет (2).cdr — CorelDRAW": 0, "Отчёт 2026": 0, "(99+) Чат": 99}.items():
+            self.assertEqual(win.count_in(title), want, title)
+
+    def test_pictures(self):
+        box = tempfile.mkdtemp()
+        photo = os.path.join(box, "a.png")
+        made = QImage(300, 200, QImage.Format_RGB32)
+        made.fill(0xFF3366)
+        made.save(photo)
+        for kind, path in (("app", "нет"), ("file", photo), ("folder", box), ("site", "https://a.kz"), ("tool", "qr"), ("tool", "нет такого"), ("file", os.path.join(box, "нет.txt"))):
+            image = faces.picture(shelf.one(kind, path, "Имя", path))
+            self.assertEqual((image.width(), image.isNull()), (faces.SIDE, False))
+        self.assertGreater(faces.picture(shelf.one("file", photo, "a.png")).pixelColor(96, 96).red(), 200)
+        small = QImage(256, 256, QImage.Format_ARGB32_Premultiplied)
+        small.fill(0)
+        for x in range(48):
+            for y in range(48):
+                small.setPixel(x, y, 0xFFFF0000)
+        self.assertLess(faces.trimmed(small).width(), 60)                   # мелкий значок на большом листе
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        shelf.path().unlink(missing_ok=True)
+        self.host = Host()
+        self.dock = service.shared(self.host)
+        self.box = tempfile.mkdtemp()
+        self.addCleanup(self.dock.shutdown)
+
+    def file(self, name):
+        path = os.path.join(self.box, name)
+        open(path, "wb").write(b"1")
+        return path
+
+    def items(self):
+        return [i["name"] for i in self.dock.state["items"]]
+
+    def test_drop_pins(self):
+        """Бросили файл на док — он закрепился там, где показывала щель. Файл остался на месте."""
+        d = self.dock
+        for n in range(4):
+            d.pin_paths([self.file(f"{n}.exe")])
+        d.set(on=True)
+        b = d.bar
+        b.row.settle(d.state, b.length())
+        path, data = self.file("Макет.psd"), QMimeData()
+        data.setUrls([QUrl.fromLocalFile(path)])
+        ids = [i["id"] for i in d.state["items"]]
+        at = QPoint(round((b.middle(ids[1]) + b.middle(ids[2])) / 2), b.height() - 40)
+        b.dragEnterEvent(QDragEnterEvent(at, Qt.CopyAction | Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier))
+        self.assertFalse(b.deeds)                                           # действия сначала выключены
+        b.dragMoveEvent(QDragMoveEvent(at, Qt.CopyAction | Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(b.row.hole, 2)
+        drop = QDropEvent(QPointF(at), Qt.CopyAction | Qt.MoveAction, data, Qt.LeftButton, Qt.NoModifier)
+        b.dropEvent(drop)
+        self.assertEqual(self.items(), ["0", "1", "Макет.psd", "2", "3"])
+        self.assertNotEqual(drop.dropAction(), Qt.MoveAction)               # перенос не просим никогда: файл мог бы исчезнуть
+        self.assertTrue(os.path.exists(path))
+        self.assertIsNone(b.row.hole)
+        d.pin_paths([path], 0)                                              # второй раз тот же: переехал, а не задвоился
+        self.assertEqual(self.items(), ["Макет.psd", "0", "1", "2", "3"])
+        d.shutdown()
+        self.assertEqual([i["name"] for i in shelf.load()["items"]], ["Макет.psd", "0", "1", "2", "3"])
+
+    def test_deeds(self):
+        d = self.dock
+        d.set(on=True, file=True)
+        b, path, data = d.bar, self.file("Фото.jpg"), QMimeData()
+        data.setUrls([QUrl.fromLocalFile(path)])
+        b.row.settle(d.state, b.length())
+        at = QPoint(b.width() // 2, b.height() - 40)
+        b.dragEnterEvent(QDragEnterEvent(at, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(len(b.deed_boxes()), 1)                            # сначала одна маленькая кнопка
+        b.dragMoveEvent(QDragMoveEvent(b.deed_boxes()[0].center().toPoint(), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        b.deed_go(1.0)
+        boxes = b.deed_boxes()
+        self.assertEqual(len(boxes), 5)
+        for one, two in zip(boxes, boxes[1:]):
+            self.assertFalse(one.intersects(two))
+        spot = boxes[2].center()
+        b.dragMoveEvent(QDragMoveEvent(spot.toPoint(), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        b.dropEvent(QDropEvent(spot, Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(self.host.tools.sent, [([path], "compress")])
+        self.assertEqual(self.items(), [])
+
+    def mouse(self, kind, at, button=Qt.LeftButton, held=Qt.LeftButton):
+        b = self.dock.bar
+        event = QMouseEvent(kind, QPointF(at), QPointF(b.mapToGlobal(at)), button, held, Qt.NoModifier)
+        {QMouseEvent.MouseButtonPress: b.mousePressEvent, QMouseEvent.MouseMove: b.mouseMoveEvent, QMouseEvent.MouseButtonRelease: b.mouseReleaseEvent}[kind](event)
+
+    def test_carry_and_throw(self):
+        d = self.dock
+        for n in range(4):
+            d.pin_paths([self.file(f"{n}.exe")])
+        d.set(on=True)
+        b = d.bar
+        b.row.settle(d.state, b.length())
+        low, ids = b.height() - 40, [i["id"] for i in d.state["items"]]
+        spot = lambda n: QPoint(round(b.middle(ids[n])), low)
+        self.mouse(QMouseEvent.MouseButtonPress, spot(0))
+        self.mouse(QMouseEvent.MouseMove, spot(0) + QPoint(20, 0))
+        self.mouse(QMouseEvent.MouseMove, spot(2) + QPoint(6, 0))
+        self.mouse(QMouseEvent.MouseButtonRelease, spot(2) + QPoint(6, 0))
+        self.assertEqual(self.items(), ["1", "2", "0", "3"])
+        b.row.settle(d.state, b.length())
+        key = d.state["items"][0]["id"]
+        self.mouse(QMouseEvent.MouseButtonPress, QPoint(round(b.middle(key)), low))
+        self.mouse(QMouseEvent.MouseMove, QPoint(300, 5))
+        self.assertTrue(b.drag["far"])
+        self.mouse(QMouseEvent.MouseButtonRelease, QPoint(300, 5))
+        self.assertEqual(self.items(), ["2", "0", "3"])
+        spin(.7)
+        self.assertFalse(b.ghost.isVisible())
+
+    def test_windows_and_click(self):
+        d, calls = self.dock, []
+        for name in ("Chrome.exe", "Notes.exe"):
+            d.pin_paths([self.file(name)])
+        d.set(on=True)
+        b, (chrome, notes) = d.bar, [i["id"] for i in d.state["items"]]
+        road = lambda name: os.path.join(self.box, name)
+        b.windows([(11, "(4) Чат", road("Chrome.exe")), (12, "Почта", road("Chrome.exe")), (13, "Игра", "/games/Doom.exe")])
+        self.assertEqual({k: len(v) for k, v in b.run.items()}, {chrome: 2, "x:/games/Doom.exe": 1})
+        self.assertIn("x:/games/Doom.exe", b.row.keys)
+        with mock.patch.object(b, "raise_window", calls.append), mock.patch.object(system, "launch", lambda *a, **k: calls.append(a[0])), mock.patch.object(system, "user", mock.Mock(), create=True) as user:
+            b.press(chrome)
+            b.front = 11
+            b.press(chrome)                                                # впереди уже она: следующее окно
+            b.press("x:/games/Doom.exe")
+            b.front = 13
+            b.press("x:/games/Doom.exe")                                   # одно окно и оно впереди: свернуть
+            b.press(notes)
+            b.press(chrome, True)
+        self.assertEqual(calls, [11, 12, 13, road("Notes.exe"), road("Chrome.exe")])
+        user.ShowWindow.assert_called_once_with(13, 6)
+        self.assertIn(notes, b.jumps)
+        b.windows([])
+        self.assertNotIn("x:/games/Doom.exe", b.row.keys)
+        self.assertTrue(b.belongs({"target": "/a/Discord/Update.exe", "path": ""}, "/a/Discord/app-1/Discord.exe"))
+
+    def test_lost_file(self):
+        d = self.dock
+        path = self.file("Был.pdf")
+        d.pin_paths([path])
+        os.remove(path)
+        d.launch(d.state["items"][0])
+        self.assertIn("не нашёлся", self.host.words[-1])
+
+    def test_draws_everything(self):
+        d = self.dock
+        for name in ("a.exe", "b.txt", "c.exe"):
+            d.pin_paths([self.file(name)])
+        d.pin(shelf.one("gap"), 1)
+        d.pin(shelf.one("tool", "qr", "QR-код"))
+        d.set(on=True, media=True, clock=True)
+        b = d.bar
+        b.run = {d.state["items"][0]["id"]: [(1, "(3) x"), (2, "y")]}
+        for style, _ in shelf.STYLES:
+            for pos, _ in shelf.PLACES:
+                for hover, _ in shelf.HOVERS:
+                    for mark, _ in shelf.MARKS:
+                        d.state.update(style=style, pos=pos, hover=hover, mark=mark, mono=mark == "bar")
+                        b.restyle()
+                        b.row.settle(d.state, b.length())
+                        b.jump(d.state["items"][0]["id"], "ring")
+                        b.dwell, b.row.hot = d.state["items"][0]["id"], 1.0
+                        image = b.grab().toImage()
+                        self.assertTrue(any(image.pixelColor(x, y).alpha() > 40 for x in range(0, image.width(), 9) for y in range(0, image.height(), 9)), (style, pos))
+
+    def test_hides(self):
+        d = self.dock
+        d.pin_paths([self.file("a.exe")])
+        d.set(on=True, hide=True)
+        with mock.patch.object(bar.QCursor, "pos", return_value=QPoint(10, 10)):
+            for _ in range(90):
+                d.bar.last -= .03
+                d.bar.tick()
+        self.assertLess(d.bar.row.shown, .02)
+        edge = d.bar.mapToGlobal(QPoint(d.bar.width() // 2, d.bar.height() - 1))
+        with mock.patch.object(bar.QCursor, "pos", return_value=edge):
+            for _ in range(60):
+                d.bar.last -= .03
+                d.bar.tick()
+        self.assertGreater(d.bar.row.shown, .9)
+
+    def test_taskbar(self):
+        """Панель прячем только со сторожем и всегда возвращаем: выключили, закрыли, прошлый раз упали."""
+        calls, dog = [], mock.Mock(poll=mock.Mock(return_value=None))
+        with mock.patch.object(win, "WINDOWS", True), mock.patch.object(service.win, "WINDOWS", True), mock.patch.object(keeper, "show", lambda on, was=0: calls.append((on, was))), \
+                mock.patch.object(keeper, "state", return_value=2), mock.patch.object(keeper, "post", return_value=dog) as post, mock.patch.object(keeper, "seen", return_value=False), \
+                mock.patch.object(service.Dock, "keys"), mock.patch.object(win.Room, "take"), mock.patch.object(win.Room, "give"), mock.patch.object(win, "top"), mock.patch.object(service.Dock, "remember"), \
+                mock.patch.object(win, "opened", return_value=[]), mock.patch.object(win, "covered", return_value=False), mock.patch.object(win, "bin_full", return_value=False), \
+                mock.patch.object(system, "user", mock.Mock(GetForegroundWindow=lambda: 0), create=True), mock.patch.object(win.Meter, "now", return_value=0.0):
+            self.dock.set(on=True, bar=True)
+            self.assertEqual((calls, post.call_count), ([(False, 0)], 1))
+            self.assertEqual(self.host.settings[service.HIDDEN], 2)
+            self.dock.set(size=60)
+            self.assertEqual(post.call_count, 1)                            # второй сторож не нужен
+            calls.clear()
+            self.dock.set(bar=False)
+            self.assertEqual(calls, [(True, 2)])
+            self.assertNotIn(service.HIDDEN, self.host.settings)
+            dog.terminate.assert_called_once()
+            calls.clear()
+            post.side_effect = OSError("нельзя")
+            self.dock.set(bar=True)                                         # сторож не встал: панель не тронута
+            self.assertEqual((calls, self.dock.state["bar"]), ([], False))
+            self.host.settings[service.HIDDEN] = 2                          # прошлый запуск упал
+            self.dock.state["bar"] = False
+            self.dock.heal()
+            self.assertEqual(calls, [(True, 2)])
+            self.dock.set(on=False)
+
+
+class Page(unittest.TestCase):
+    def test_page(self):
+        from lovi.dock.page import DockPage
+        shelf.path().unlink(missing_ok=True)
+        host = Host()
+        box = QWidget(host)
+        box.host, box.back = host, lambda: None
+        host.resize(1180, 780)
+        page = DockPage(box)
+        box.resize(1180, 780)
+        page.setGeometry(0, 0, 1180, 780)
+        host.show()
+        box.show()
+        page.show()
+        folder = tempfile.mkdtemp()
+        for name in ("Макет.exe", "Смета.pdf", "Заметки.txt"):
+            open(os.path.join(folder, name), "wb").write(b"1")
+            page.add([os.path.join(folder, name)])
+        for where in ("look", "move", "act", "mix"):
+            page.tabs.select(where)
+            page.turn(where)
+            spin(.6)
+            if os.environ.get("SHOT"):
+                page.grab().save(os.environ["SHOT"] + where + ".png")
+            self.assertGreater(page.area.height(), 200)
+        item = next(i for i in page.library.rows if i["path"] == "timer")
+        page.toggle(item)
+        self.assertTrue(page.has(item))
+        page.toggle(item)
+        self.assertFalse(page.has(item))
+        page.find.setText("метроном")
+        page.search()
+        self.assertEqual([i["name"] for i in page.library.rows], ["Метроном"])
+        page.power.setChecked(True)
+        self.assertIsNotNone(page.dock.bar)
+        page.power.setChecked(False)
+        self.assertIsNone(page.dock.bar)
+        page.setGeometry(0, 0, *DockPage.least)
+        page.retheme()
+        spin(.2)
+        if os.environ.get("SHOT"):
+            page.grab().save(os.environ["SHOT"] + "small.png")
+        page.dock.shutdown()
+        page.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

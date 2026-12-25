@@ -3625,6 +3625,8 @@ class Window(QWidget):
         QTimer.singleShot(250, lambda: hotkey.wake(self))
         from .widget import desk
         QTimer.singleShot(1500, lambda: desk.wake(self))
+        from .dock import service as dock
+        QTimer.singleShot(1900, lambda: dock.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
@@ -4898,6 +4900,8 @@ class Window(QWidget):
             self.hotkey.shutdown()
         if getattr(self, "desk", None):
             self.desk.shutdown()
+        if getattr(self, "dock", None):
+            self.dock.shutdown()
         if self.editor:
             self.editor.shutdown()
         if self.tray:

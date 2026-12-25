@@ -33,6 +33,9 @@ def run_gallery_dl(args):
 if __name__ == "__main__":
     mac_certificates()
     activate_libs()
+    if len(sys.argv) > 3 and sys.argv[1] == "--dock-keeper":      # сторож: вернёт панель задач, если программа упадёт
+        from lovi.dock.keeper import watch
+        sys.exit(watch(int(sys.argv[2]), int(sys.argv[3])))
     if len(sys.argv) > 2 and sys.argv[1] == "--engine-check":
         attach_streams()
         from lovi.updater import check_engine
