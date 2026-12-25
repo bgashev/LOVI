@@ -13,16 +13,19 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 
 from .dropline import DropLine
 from .lightpass import LightPass, shots
+from . import pindock
 from .widgets import corner, reduced_motion
 from .rail import HomeBack, NoNav
+from . import warmup
 from . import store as appstore
 from . import brush, convert, pdfmaker, photo, photoframe, stats, toolwork, viewers, voice, voiceparts
 from .screentext import glyphs
-from .blade import Blade
+from . import layershow
+from .voicelayers import VoiceLayers
 from .brushview import Canvas
 from .compressor import Player
 from .consent import Consent
-from .island import COMPRESSOR, CONVERTER, KEYS
+from .island import COMPRESSOR, CONVERTER, KEYS, TOOLS as TOOLS_AT
 from .genfill import GenFill
 from .home import Ask, Folder, Row
 from .parts import ActButton, font
@@ -39,14 +42,14 @@ from .cutoutparts import (BACK_NAMES, Backs, Choice, Drop, Film, Glass, Go, Laye
 from .widgets import T, WINDOW, Segmented, animate, button, restyle, window_shape
 
 TOP, BOTTOM, SIDE = 52, 78, 28
-SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «LOVI Photo»: ширина ячейки и число режимов
+SWITCH_CELL, SWITCH_COUNT = 116, 3   # переключатель режимов «Photo»: ширина ячейки и число режимов
 
 
-ORIGIN = {}   # временная копия, перенесённая между режимами «LOVI Photo» → исходное фото: «рядом» значит рядом с ним
+ORIGIN = {}   # временная копия, перенесённая между режимами «Photo» → исходное фото: «рядом» значит рядом с ним
 
 
 def hub_room(page):
-    """Сколько места у подсказки шапки слева от переключателя режимов «LOVI Photo»; вне него ограничения нет."""
+    """Сколько места у подсказки шапки слева от переключателя режимов «Photo»; вне него ограничения нет."""
     if not getattr(page, "in_hub", False):
         return None
     return max(120, (page.width() - SWITCH_CELL * SWITCH_COUNT) // 2 - (SIDE + 52) - 16)
@@ -55,9 +58,9 @@ COLUMN, INNER, EDGE = 260, 224, 20  # «Студия»: колонка наст�
 TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr"),
          ("cutout", "Удалить фон", "Человек, товар, кот", "tool.bg"),
          ("photo", "Редактор фото", "Кадр, цвет, зерно", "tool.photo"),
-         ("editor", "LOVI Cut", "В разработке", "tool.editor"),
+         ("editor", "Cut", "В разработке", "tool.editor"),
          ("video", "Быстрая обрезка", "Без монтажа", "tool.trim_video"),
-         ("audio", "Обрезать звук", "По волне, до десятых", "tool.trim_audio"),
+         ("audio", "Аудиоредактор", "Резать, клеить, голос под музыку", "tool.trim_audio"),
          ("analysis", "Анализ звука", "Аккорды и тональности", "tool.analysis"),
          ("voice", "Удалить голос", "Минус и голос", "tool.voice"),
          ("metro", "Метроном", "Темп, доли, 10 звуков", "tool.metro"),
@@ -68,19 +71,21 @@ TOOLS = (("qr", "QR-код", "Свой стиль и проверка", "tool.qr
          ("upscale", "Увеличить изображение", "×2 и ×4 нейросетью", "tool.upscale"),
          ("vector", "Растр в вектор", "SVG и PDF из картинки", "tool.vector"),
          ("llm", "LOVI AI", "Свой чат", "tool.llm"),
-         ("touchpad", "LOVI TouchPad", "Мышь в телефоне", "tool.touchpad"),
-         ("webcam", "LOVI Камера", "Телефон: вебка и микрофон", "tool.webcam"),
-         ("disk", "LOVI Память", "Что занимает диск", "tool.disk"),
-         ("timer", "LOVI Timer", "Выключить, сон, не спать", "tool.timer"),
+         ("touchpad", "TouchPad", "Мышь в телефоне", "tool.touchpad"),
+         ("webcam", "Камера", "Телефон: вебка и микрофон", "tool.webcam"),
+         ("disk", "Память", "Что занимает диск", "tool.disk"),
+         ("timer", "Timer", "Выключить, сон, не спать", "tool.timer"),
+         ("hotkey", "HotKey", "Одно нажатие, цепочка дел", "tool.hotkey"),
+         ("clicker", "Clicker", "Нажимает вместо тебя", "tool.clicker"),
+         ("widget", "Widget", "Виджеты на рабочем столе", "tool.widget"),
          ("scanner", "Сканер", "Бумага в чистый PDF", "tool.scanner"),
-         ("screentext", "Текст с экрана", "Скопировать откуда угодно", "tool.screentext"),
-         ("viewphoto", "LOVI Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
-         ("viewplayer", "LOVI Плеер", "Видео и звук", "tool.view_player"),
-         ("viewpdf", "LOVI PDF", "Листы, подпись, пометки", "tool.view_pdf"),
-         ("viewcdr", "LOVI CDR", "Макеты", "tool.view_cdr"),
-         ("viewarchive", "LOVI Архив", "ZIP, 7z, RAR", "tool.view_archive"),
-         ("viewtorrent", "LOVI Торрент", "Загрузки", "tool.view_torrent"))
-INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «LOVI Photo», отдельных карточек нет
+         ("viewphoto", "Photo", "Правки, увеличить, убрать фон", "tool.view_photo"),
+         ("viewplayer", "Плеер", "Видео и звук", "tool.view_player"),
+         ("viewpdf", "PDF", "Листы, подпись, пометки", "tool.view_pdf"),
+         ("viewcdr", "CDR", "Макеты", "tool.view_cdr"),
+         ("viewarchive", "Архив", "ZIP, 7z, RAR", "tool.view_archive"),
+         ("viewtorrent", "Торрент", "Загрузки", "tool.view_torrent"))
+INSIDE_PHOTO = ("photo", "cutout", "upscale")  # режимы «Photo», отдельных карточек нет
 SOON = ("editor",)  # капсула «В разработке»
 PDF_OLD = {"split": 1, "join": 1, "order": 1}  # бывшие инструменты: теперь режим «Страницы»
 VIEWERS = {"viewphoto": "photo", "viewplayer": "player", "viewpdf": "pdf", "viewcdr": "cdr",
@@ -91,15 +96,17 @@ WORDS = {"bridge": "мост дроп телефон передать отпра
          "touchpad": "тачпад мышь телефон пульт клавиатура bluetooth управление touchpad",
          "disk": "память диск место занято анализ большие файлы дубликаты очистка windirstat",
          "scanner": "сканер отсканировать скан документ бумага договор чек паспорт телефон камера pdf пдф сфотографировать лист camscanner",
-         "screentext": "текст с экрана распознать ocr считать скопировать скриншот qr кьюар что зашито казахский",
          "timer": "таймер выключение выключить сон спать перезагрузка перезагрузить отбой не спать бодрствование кофеин caffeine",
+         "hotkey": "горячие клавиши хоткей hot key сценарий автоматизация макрос сочетание шорткат раскладка punto пунто ударение жирный зачеркнуть цепочка",
+         "clicker": "кликер автокликер кликать нажимать повторять мышь запись действий макрос робот рутина автоматизация clicker",
+         "widget": "виджет виджеты рабочий стол часы календарь заметка погода html свой виджет widget",
          "llm": "ии нейросеть чат gpt llm ai модель qwen gemma помощник перевод текст",
          "loader": "скачать ссылка youtube instagram tiktok download",
          "convert": "конвертировать формат переделать mp4 mp3 jpg png pdf",
          "compress": "сжать уменьшить вес размер",
-         "qr": "кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
+         "qr": "считать прочитать с экрана что зашито кьюар куар штрихкод", "cutout": "вырезать фон прозрачный png",
          "photo": "картинка обрезать яркость стереть объект ластик", "editor": "монтаж клип ролик текст титры видеоредактор lovi cut",
-         "video": "обрезать ролик mp4", "audio": "обрезать музыка mp3 рингтон",
+         "video": "обрезать ролик mp4", "audio": "обрезать звук музыка mp3 рингтон склеить записать голос подложить музыку сведение",
          "analysis": "bpm темп тональность аккорды лады музыка расшифровка текст речь субтитры стенограмма", "voice": "минус вокал караоке", "metro": "метроном темп ритм bpm такт доли музыка репетиция тап",
          "dictate": "диктовка голос печатать текст микрофон речь распознавание надиктовать горячая клавиша",
          "tuner": "тюнер настроить гитару струны строй нота камертон частота герц питч бас укулеле скрипка вокал",
@@ -122,19 +129,21 @@ SECTIONS = (("loader", "Загрузчик", "Скачать по ссылке")
 CATEGORIES = (
     ("video", "Видео", "", "", ("loader", "editor", "video", "record", "webcam", "viewplayer", "voice", "convert", "compress")),
     ("audio", "Аудио", "", "", ("loader", "audio", "voice", "analysis", "metro", "tuner", "notes", "dictate", "viewplayer", "convert", "compress")),
-    ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "screentext", "viewcdr", "convert", "compress")),
-    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer")))
+    ("photo", "Фото", "", "", ("viewphoto", "scanner", "vector", "viewcdr", "convert", "compress")),
+    ("other", "Прочее", "", "", ("viewpdf", "scanner", "bridge", "qr", "viewarchive", "viewtorrent", "touchpad", "disk", "timer", "hotkey", "clicker", "widget")))
 # не инструменты, но лежат рядом с ними
-EXTRA = (("bridge", "LOVI Drop", "Файлы между устройствами"),)
+EXTRA = (("bridge", "Drop", "Файлы между устройствами"),)
 PHOTO = tuple(pdfmaker.TYPES)
 
 
 def suits(key, path):
     ext = os.path.splitext(path)[1].lower()
-    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "screentext"):  # файлы с витрины не берут
+    if key in ("qr", "record", "llm", "touchpad", "webcam", "disk", "metro", "tuner", "dictate", "timer", "hotkey", "clicker", "widget"):  # файлы с витрины не берут
         return False
     if key in SOON:   # инструмент в разработке: файлы ему не предлагаем
         return False
+    if key == "lookphoto":
+        return viewers.kind_of(path) == "photo"
     if key in VIEWERS:
         return viewers.kind_of(path) == VIEWERS[key]
     if key in ("upscale", "vector"):
@@ -519,7 +528,7 @@ class Page(QWidget):
             from .voiceparts import header
             room = hub_room(self)
             limit = self.head_width() if room is None else min(room, self.head_width())
-            header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle,
+            header(p, self.title, p.fontMetrics().elidedText(self.status(), Qt.ElideRight,
                                                              int(limit)), TOP, SIDE, room)
             return
         p.setPen(QColor(T["fg"]))
@@ -528,7 +537,7 @@ class Page(QWidget):
         p.setPen(QColor(T["mu"]))
         wide = self.head_width()
         p.drawText(QRectF(SIDE + 44, TOP + 32, wide, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.status(), Qt.ElideMiddle, int(wide)))
+                   p.fontMetrics().elidedText(self.status(), Qt.ElideRight, int(wide)))
 
 
 # --- PDF ----------------------------------------------------------------------
@@ -1177,8 +1186,8 @@ class Cutout(Studio):
     key, title, empty = "cutout", "Удалить фон", "Брось сюда фото"
     SIDE_VIEW = 1100  # до какого размера уменьшать для показа
     WIDE = photoframe.WIDE        # колонка «Слои»: та же, что у остальных режимов
-    ONWARD = (("photo", "photo", "Редактор · LOVI Photo"), ("convert", "conv", "Конвертер"),
-              ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · LOVI Drop"))
+    ONWARD = (("photo", "photo", "Редактор · Photo"), ("convert", "conv", "Конвертер"),
+              ("compress", "zip", "Компрессор"), ("phone", "phone", "На телефон · Drop"))
     PLACES = (("near", "image", "Рядом с фото"), ("lovi", "folder", "В папку LOVI"),
               ("pick", "plus", "Выбрать папку…"))
 
@@ -1213,6 +1222,8 @@ class Cutout(Studio):
         self.view.touched.connect(self.hide_menus)
         self.view.bare = True
         self.handle = photoframe.Handle(self)
+        self.show_ = layershow.Show(self.view)      # «Слои»: пока нейросеть ищет человека, и когда он поднимается с фона
+        self.show_.over.connect(self.view.unveil)
         self.tools = Tools(self.view)
         self.tools.layers.connect(self.toggle_layers)
         self.tools.hold.connect(self.view.hold)
@@ -1557,7 +1568,7 @@ class Cutout(Studio):
     def photo_area(self):
         return photoframe.stage(self, TOP, SIDE, len(self.paths) > 1)
 
-    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «LOVI Photo»
+    def head_width(self):   # подсказка не должна заезжать под переключатель режимов «Photo»
         return max(120, (self.width() - 504) // 2 - SIDE - 64)
 
     def arrange(self):
@@ -1823,11 +1834,22 @@ class Cutout(Studio):
                                                  edits=self.edits.get(path)))
                 if path not in self.cutouts:
                     self.cutouts[path] = self.object_thumb(image, self.masks[path])
+            if after is not None and reveal and self.show_.state == "run":      # предмет поднимается с фото, фон тает
+                clear = qpixmap(toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
+                                                 edits=self.edits.get(path)))
+                self.view.show_pair(self.view.before or qpixmap(image), after)
+                self.view.cut = 0.0
+                self.show_.finish(clear.toImage(), True, self.view.fitted(), self.view.finished_look())
+                self.view.think(False)
+                self.show_film()
+                self.write_notes()
+                return self.update()
             if after is not None and reveal:  # предмет: по нему идёт свет и пробегает блик
                 clear = toolwork.compose(image, self.masks[path], **{**self.look(), "back": "clear"},
                                          edits=self.edits.get(path))
                 subject, shape = qpixmap(clear), clear.getchannel("A")
         except Exception as problem:
+            self.unshow()
             self.view.show_pair(None)
             self.box.say(str(problem).capitalize())
             return
@@ -1836,13 +1858,30 @@ class Cutout(Studio):
             self.fill_stack()
             self.view.update()
         else:
+            if moved or not self.show_.playing:
+                self.unshow()
             self.view.collapse()
             self.tools.split.set_on(False)
             self.view.show_pair(qpixmap(image), after, reveal, subject, shape)
-        self.view.think(self.work.running and after is None)
+        self.think(self.work.running and after is None)
         self.show_film()
         self.write_notes()
         self.update()
+
+    def think(self, on):
+        """Пока нейросеть думает, фото лежит на стёклах; если анимации выключены — прежнее сияние по кромке."""
+        if on and not self.show_.playing and self.view.before is not None and self.view.after is None:
+            self.view.zoom, self.view.pan = 1.0, QPointF()
+            photo = self.view.before.toImage()
+            self.show_.setGeometry(self.view.rect())
+            self.view.veiled = self.show_.start(photo, self.view.fitted(), top=lambda: layershow.sketch(photo))
+        elif not on and self.show_.state == "run":
+            self.show_.stop()           # остановили или не вышло: фото ложится обратно
+        self.view.think(on and not self.show_.playing)
+
+    def unshow(self):
+        self.show_.drop()
+        self.view.veiled = False
 
     @staticmethod
     def object_thumb(image, mask):
@@ -1924,6 +1963,7 @@ class Cutout(Studio):
         if self.work.running:
             word = "Убираю…" if caption == "Убираю фон" else caption
             self.go_btn.run(share, caption=f"{word} {share * 100:.0f}%")
+            self.show_.push(share)
         if self.ready_here() and self.view.after is None:
             self.show_at(self.index, True)
         else:
@@ -1945,7 +1985,7 @@ class Cutout(Studio):
         for item in (self.backs, self.where):
             item.setEnabled(not on)
         self.tools.setVisible(not on and here and not self.brushing)
-        self.view.think(on and bool(self.paths) and not here)
+        self.think(on and bool(self.paths) and not here)
 
     def forget(self):
         self.close_brush()
@@ -2104,7 +2144,7 @@ def fill_icon(closing, colour="#ffffff"):
 class PhotoEdit(Studio):
     key, title, empty = "photo", "Фоторедактор", "Брось сюда фото"
     SIDE_VIEW = 900  # до какого размера уменьшать для показа
-    new_head = True  # шапка как у остальных режимов «LOVI Photo»: одно место названия и подсказки
+    new_head = True  # шапка как у остальных режимов «Photo»: одно место названия и подсказки
 
     def __init__(self, box):
         super().__init__(box)
@@ -3314,7 +3354,7 @@ class VoiceSplit(Page):
         self.waves.connect(self.on_wave)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.tick)
-        self.scene = Blade(self)  # «Лезвие»: пока считаем
+        self.scene = VoiceLayers(self)  # «Слои»: голос поднимается из песни, пока считаем
         self.scene.cancel.connect(self.work.cancel)
         self.refresh()
 
@@ -3665,17 +3705,19 @@ class Ghost(QWidget):
 
 
 # большие инструменты живут в своих модулях и подгружаются при первом открытии
-FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("audioedit", "AudioEdit"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"),
+FULL = {"qr": ("qrscreen", "QrScreen"), "audio": ("soundlab.page", "SoundLab"), "video": ("videotrim", "VideoTrim"), "lphoto": ("photohub", "PhotoHub"),
         "analysis": ("analysis.page", "AnalysisPage"),
         "upscale": ("upscale", "UpscalePage"),
         "vector": ("vectorpage", "VectorPage"),
         "eraser": ("eraser", "EraserPage"), "record": ("screenrec.page", "RecordPage"),
         "llm": ("llm.page", "LlmPage"), "touchpad": ("touchpad.page", "TouchPadPage"),
         "webcam": ("phonecam.page", "PhoneCamPage"),
-        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "scanner": ("scan.page", "ScanPage"), "screentext": ("screentext.page", "ScreenTextPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
+        "disk": ("disk.page", "DiskPage"), "timer": ("timer.page", "TimerPage"), "hotkey": ("hotkey.page", "HotKeyPage"), "clicker": ("clicker.page", "ClickerPage"), "widget": ("widget.page", "WidgetPage"), "scanner": ("scan.page", "ScanPage"), "metro": ("metro.page", "MetroPage"), "tuner": ("tuner.page", "TunerPage"),
         "dictate": ("dictate.page", "DictatePage"),
         "notes": ("notation.page", "NotesPage"),
         "viewpdf": ("office.pdfpage", "PdfPage"),
+        "viewplayer": ("viewers.inside", "PlayerPage"), "viewcdr": ("viewers.inside", "CdrPage"), "viewarchive": ("viewers.inside", "ArchivePage"),
+        "viewtorrent": ("viewers.inside", "TorrentPage"), "lookphoto": ("viewers.inside", "PhotoPage"),
         "editor": ("soon", "CutPage")}
 ANNOUNCED = ()  # карточки-анонсы: инструмента ещё нет
 HIDDEN = ("eraser",)  # режимы внутри других инструментов, не на витрине
@@ -3707,6 +3749,10 @@ class Toolbox(QWidget):
                 continue
             card = Row(key, name, note, self, soon=key in SOON)
             card.clicked.connect(lambda _=False, key=key: self.press_card(key))
+            card.pin_asked.connect(lambda card=card: self.pins.toggle(card))
+            card.carried.connect(lambda at, card=card: self.pins.carry(card, at))
+            card.let_go.connect(lambda at, card=card: self.pins.drop(card, at))
+            card.menu_asked.connect(lambda at, card=card: self.pins.menu(card, at))
             self.cards.append(card)
         self.tiles = []  # пять папок; инструменты открываются внутри них
         for key, name, _note, _icon, inside in CATEGORIES:
@@ -3721,6 +3767,7 @@ class Toolbox(QWidget):
             crumb.setFocusPolicy(Qt.TabFocus)
             crumb.clicked.connect(lambda _=False, key=key: self.enter(key))
             self.crumbs.append(crumb)
+        self.pins = pindock.Pins(self)
         self.drop_line = DropLine(self)
         self.light = LightPass(self)
         self.group = None  # открытая категория
@@ -3846,6 +3893,7 @@ class Toolbox(QWidget):
             return
         sideways = bool(was) and self.isVisible() and not (self.page or self.waiting or self.query() or reduced_motion())
         self.light.finish()
+        self.pins.halt()
         if key == "audio" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             from .notation import warm
             warm.start()        # заглянули к звуку — нотный движок просыпается заранее
@@ -3866,6 +3914,10 @@ class Toolbox(QWidget):
         self.back()
         if inside:
             self.rise()
+
+    def showing(self):
+        """Видна сама витрина, а не инструмент поверх неё."""
+        return not self.page and self.picking is None
 
     def shown(self):
         """Что сейчас лежит на витрине."""
@@ -3979,21 +4031,16 @@ class Toolbox(QWidget):
 
     def open(self, key, start=False):
         mode = None
-        if key == "viewphoto":  # «LOVI Photo» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
+        if key == "viewphoto":  # «Photo» на витрине — страница с режимами; окно-просмотрщик остаётся для файлов из системы
             key = "lphoto"
         elif key in INSIDE_PHOTO:  # правки, увеличение и фон — режимы одного инструмента
             key, mode = "lphoto", key
         self.pin_mode(False)
         self.search.clear()
-        if key in PDF_OLD:   # бывшие PDF-инструменты ведут в LOVI PDF (пока плашка «В разработке»)
+        if key in PDF_OLD:   # бывшие PDF-инструменты ведут в PDF (пока плашка «В разработке»)
             key = "viewpdf"
-        if key in SOON:   # LOVI Cut в разработке: ничего не открываем
+        if key in SOON:   # Cut в разработке: ничего не открываем
             return
-        if key in VIEWERS and key != "viewpdf":  # просмотрщики — отдельные окна; LOVI PDF живёт внутри
-            files = [p for p in self.waiting if suits(key, p)]
-            if self.waiting:
-                self.back(False)
-            return viewers.open_viewer(self.host, VIEWERS[key], files[0] if files else None)
         if key == "llm":   # разговор — своя страница, соседняя вкладка
             return self.open_chat(start)
         if key == "notes":
@@ -4002,7 +4049,14 @@ class Toolbox(QWidget):
                 if self.sleepy is None:
                     self.sleepy = warm.Waiting(self, lambda: self.awake(key, start))
                 return
+        elif key not in self.pages and not warmup.ready(key) and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if self.sleepy is None:     # модуль ещё не прочитан: рой складывается в значок инструмента
+                name = next((card.name for card in self.cards if card.key in (key, mode)), "")
+                self.sleepy = warmup.Waking(self, key, name, lambda: self.awake(mode or key, start))
+            return
         page = self.screen(key)
+        if hasattr(page, "came"):
+            page.came = None        # открыли с витрины: «Назад» ведёт на витрину
         if mode:
             page.open_mode(mode)
         if start:  # стартовый экран: список моделей сам не выскакивает
@@ -4027,6 +4081,18 @@ class Toolbox(QWidget):
             page.add(files)
         self.update()
         self.moved.emit()
+
+    def show_viewer(self, key):
+        """Открыть просмотрщик страницей и запомнить, откуда пришли: «Назад» вернёт туда."""
+        host = self.host
+        page = self.screen(key)             # сразу, без заставки: следом страница получит файл
+        inside = getattr(host, "section", TOOLS_AT) == TOOLS_AT
+        before = (self.page.key if self.page else None) if inside else host.section
+        if self.page is not page or not inside:
+            host.open_target(key) if hasattr(host, "open_target") else self.open(key)
+            if hasattr(page, "came"):
+                page.came = before
+        return page
 
     def awake(self, key, start):
         veil, self.sleepy = self.sleepy, None
@@ -4069,6 +4135,8 @@ class Toolbox(QWidget):
 
     def back(self, smooth=True):
         """Назад на витрину: экран инструмента тает и отъезжает, карточки всплывают."""
+        if smooth and getattr(self.page, "came", None) is not None and self.page.leave():
+            return
         self.search.clear()
         self.drop_ghost()
         leaving = bool(self.page)
@@ -4235,9 +4303,11 @@ class Toolbox(QWidget):
 
     # --- вид ---
     def tint(self, crumb):
-        crumb.setStyleSheet(
+        style = (
             f"QPushButton {{ background: transparent; border: none; color: {T['fg' if crumb.key == self.group else 'mu']}; "
             "font-size: 13px; font-weight: 700; padding: 4px 0; min-height: 0; }")
+        if crumb.styleSheet() != style:   # разбор стиля дорог, а при растягивании он тот же
+            crumb.setStyleSheet(style)
 
     def retheme(self):
         """Тема сменилась уже после раскладки (закрыли инструмент со своей темой): перекрасить вкладки."""
@@ -4264,6 +4334,7 @@ class Toolbox(QWidget):
         column = min(460, wide - 2 * SIDE)
         self.ask.setGeometry((wide - column) // 2, high - 82, column, 52)
         self.ask.paint_style()
+        self.pins.place()
         top = self.root_top()
         x = (wide - sum(c.fontMetrics().horizontalAdvance(c.text()) + 26 for c in self.crumbs)) // 2
         for crumb in self.crumbs:
@@ -4298,15 +4369,17 @@ class Toolbox(QWidget):
 
     def root_top(self):
         """Верх блока «заголовок — папки», по центру между шапкой и полем поиска."""
-        return TOP + max(0, (self.height() - TOP - 96 - 256) // 2)
+        return TOP + max(0, (self.height() - TOP - 96 - 256 - (pindock.HIGH + pindock.GAP if self.pins.dock.spots else 0)) // 2)
 
     def hideEvent(self, event):
         self.land()
+        self.pins.halt()
         self.pin_mode(False)
         super().hideEvent(event)
 
     def resizeEvent(self, _):
-        self.arrange()
+        if self.page is None:   # под открытой страницей витрины не видно
+            self.arrange()
         if self.sleepy is not None:
             self.sleepy.setGeometry(self.rect())
         for page in self.pages.values():

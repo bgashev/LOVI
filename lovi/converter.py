@@ -13,6 +13,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QLinearGradient, QPain
                            QPen)
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QMenu, QWidget
 
+from . import pace
 from . import stats
 from . import convert, farewell, pdfmaker
 from .clip import round_menu
@@ -22,7 +23,8 @@ from .loader import card
 from .menusigns import dress
 from .parts import font
 from .showcase import AddKey, GlassSegmented, Strip, glass, glass_lens, sign
-from .sand import COLORS, KIND_NAMES, Stage, Unit
+from .convertlayers import Stage
+from .sand import COLORS, KIND_NAMES, Unit
 from .smart import halt
 from .widgets import corner, T, groove, animate, button, label, window_shape
 
@@ -176,7 +178,7 @@ class PageList(QWidget):
     # --- состав и порядок ---
     def wake(self):
         if not self.timer.isActive():
-            self.timer.start(16)
+            pace.steady(self.timer).start()
         self.update()
 
     def card_width(self):
@@ -1360,7 +1362,9 @@ class Converter(QWidget):
         self.stop_event = stop
         self.say("")
         own = self.dest.key() == "own"
-        self.stage.start(units, "Сохранил в выбранную папку" if own else "Сохранил рядом с оригиналами")
+        found = {item.path: item for item in self.list.items}
+        self.stage.start(units, "Сохранил в выбранную папку" if own else "Сохранил рядом с оригиналами",
+                         [found.get(task.sources[0] if task.sources else "") for task in jobs])
         self.set_state("work")
 
         def work():

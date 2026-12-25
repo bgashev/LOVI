@@ -1,4 +1,4 @@
-"""«LOVI TouchPad»: телефон вместо мыши и тачпада. QR-код, разрешение, настройки."""
+"""«TouchPad»: телефон вместо мыши и тачпада. QR-код, разрешение, настройки."""
 import sys
 import time
 
@@ -19,7 +19,7 @@ from . import inject, server
 from .parts import SWITCH_TEXT, Caption, Plate
 
 IDLE = 45 * 60  # без дела дольше — выключаемся сами
-SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Скорость прокрутки", 3, 30))
+SLIDERS = (("speed", "Скорость курсора", 5, 35), ("scroll", "Прокрутка", 3, 30))
 SWITCHES = (("accel", "Ускорение при резком движении"), ("natural", "Естественная прокрутка"),
             ("pinch", "Масштаб щипком"), ("three", "Жесты тремя и четырьмя пальцами"),
             ("haptic", "Вибрация (только Android)"))
@@ -66,7 +66,7 @@ class Phone(QWidget):
         code.setParent(self)
         self.setMinimumSize(280, 330)
         self.timer = QTimer(self)
-        self.timer.setInterval(40)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
 
     def show_mode(self, mode):
@@ -82,7 +82,7 @@ class Phone(QWidget):
         self.timer.stop()
 
     def tick(self):
-        self.clock = (self.clock + .012) % 1
+        self.clock = (self.clock + .0048) % 1
         self.update()
 
     def body(self):
@@ -164,7 +164,7 @@ class Switch(QAbstractButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumHeight(40)
-        self.share = 0.0
+        self.share, self.mark = 0.0, ""         # mark — значок перед подписью
         self.move_to = QVariantAnimation(self)
         self.move_to.setDuration(220)
         self.move_to.setEasingCurve(QEasingCurve.OutCubic)
@@ -193,17 +193,15 @@ class Switch(QAbstractButton):
         # при blockSignals анимация не запускается: положение берём из состояния
         share = self.share if self.move_to.state() == QVariantAnimation.Running else float(self.isChecked())
         self.share = share
-        pill = QRectF(self.width() - 40, self.height() / 2 - 11, 38, 22)
-        off, on = QColor(T["soft"]), QColor(T["ac"])
-        mixed = QColor(*(round(a + (b - a) * share) for a, b in zip(off.getRgb()[:3], on.getRgb()[:3])))
-        p.setPen(Qt.NoPen)
-        p.setBrush(mixed)
-        p.drawRoundedRect(pill, 8, 8)
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawRoundedRect(QRectF(pill.left() + 3 + 16 * share, pill.top() + 3, 16, 16), 6, 6)
+        from ..prefs.kit import glass_switch
+        glass_switch(p, QRectF(self.width() - 43, self.height() / 2 - 12, 42, 24), share, self.isEnabled(), self.hasFocus())
         p.setPen(QColor(T["fg"]))
-        p.setFont(font(11, False))
-        p.drawText(QRectF(0, 0, self.width() - 48, self.height()),
+        p.setFont(font(12 if self.mark else 11, False))
+        left = 23 if self.mark else 0
+        if self.mark:
+            from ..screenrec.tiles import icon
+            icon(p, self.mark, QPointF(8, self.height() / 2), T["mu"], 16)
+        p.drawText(QRectF(left, 0, self.width() - 54 - left, self.height()),
                    Qt.AlignVCenter | Qt.TextWordWrap, self.text())
         p.end()
 
@@ -241,7 +239,7 @@ class Gestures(QWidget):
 
 
 class TouchPadPage(FullPage):
-    key, title, empty = "touchpad", "LOVI TouchPad", ""
+    key, title, empty = "touchpad", "TouchPad", ""
     want, least = (1040, 760), (900, 640)
 
     def __init__(self, box):

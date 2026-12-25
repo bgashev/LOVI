@@ -533,28 +533,30 @@ def syllables(line):
     return out
 
 
-def sung(score):
+def sung(score, staff=None):
     """Где начинаются ноты, под которыми стоят слова: первый голос вокальной партии или верхнего стана."""
-    return sorted(e.t for e in score.events if e.staff == score.sung and e.voice == 0)
+    return sorted(e.t for e in score.events if e.staff == (score.sung if staff is None else staff) and e.voice == 0)
 
 
-def sing(score, t, line):
+def sing(score, t, line, staff=None):
     """Разложить строку слов по нотам, начиная с t: по слогу на ноту. Возвращает, сколько слогов не поместилось."""
-    places, said = [x for x in sung(score) if x >= t], syllables(line)
+    staff = score.sung if staff is None else staff
+    mine = {id(m) for m in score.words(staff).values()}
+    places, said = [x for x in sung(score, staff) if x >= t], syllables(line)
     if not said:
-        score.marks = [m for m in score.marks if m.kind != "lyric" or m.t != t]
+        score.marks = [m for m in score.marks if id(m) not in mine or m.t != t]
         return 0
     taken = dict(zip(places, said))
-    score.marks = [m for m in score.marks if m.kind != "lyric" or m.t not in taken]
-    score.marks += [Mark(at, "lyric", text[:24], score.sung) for at, text in taken.items() if text.strip("-") != "_"]
+    score.marks = [m for m in score.marks if id(m) not in mine or m.t not in taken]
+    score.marks += [Mark(at, "lyric", text[:24], staff) for at, text in taken.items() if text.strip("-") != "_"]
     score.marks.sort(key=lambda m: m.t)
     return max(0, len(said) - len(places))
 
 
-def sung_line(score, t):
+def sung_line(score, t, staff=None):
     """Слова с этого места до конца фразы (до ноты без слога) одной строкой — чтобы поправить их разом."""
-    here, out = {m.t: m.text for m in score.marks if m.kind == "lyric"}, []
-    for at in sung(score):
+    here, out = {at: m.text for at, m in score.words(staff).items()}, []
+    for at in sung(score, staff):
         if at < t:
             continue
         if at not in here:

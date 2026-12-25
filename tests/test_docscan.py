@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from lovi.llm import route, skills, toolbook
 from lovi.omr import paper
-from lovi.scan import book, crisp, desk, eye, flat, ink, session
+from lovi.omr import leaf as paper_net
+from lovi.scan import book, desk, eye, flat, ink, session
 
 APP = QApplication.instance() or QApplication([])
 
@@ -94,16 +95,17 @@ class Paper(unittest.TestCase):
         self.assertFalse(flat.sideways(page))
         self.assertTrue(flat.sideways(page.rotate(90, expand=True)))
 
-    def test_net_sharpens_and_does_not_invent(self):
-        from scipy import ndimage
-        clean = np.asarray(leaf().convert("L"), np.float32)[200:600, 80:680] / 250
-        seen = np.tile(ndimage.gaussian_filter(clean, .7) + np.random.default_rng(1).normal(0, .02, clean.shape), (2, 2)).astype(np.float32)
-        whole = np.tile(clean, (2, 2))
-        made = crisp.sharpen(seen)
-        self.assertEqual(made.shape, whole.shape)
-        self.assertLess(np.abs(made - whole).mean(), .8 * np.abs(seen - whole).mean())
-        muddy = ndimage.gaussian_filter(whole, 3.2).astype(np.float32)      # буквы не разобрать: сеть не угадывает
-        self.assertLess(np.abs(crisp.sharpen(muddy) - muddy).max(), .02)
+    def test_dust_goes_letters_stay(self):
+        page = leaf()
+        pen, rng = ImageDraw.Draw(page), np.random.default_rng(4)
+        spots = [(int(x), int(y)) for x, y in zip(rng.integers(12, 60, 40), rng.integers(300, 1200, 40))]
+        for x, y in spots:
+            pen.ellipse((x, y, x + 3, y + 3), fill=(150, 150, 150))
+        sheet = ink.prepare(page)
+        clean = sheet.light(True)
+        self.assertGreater(np.mean([clean[y:y + 4, x:x + 4].min() > .9 for x, y in spots]), .9)
+        inside = np.s_[120:-120, 90:-90]
+        self.assertLess(np.abs(clean - sheet.tone)[inside].mean(), .002)         # текст не тронут
 
     def test_star_sets_the_usual_view(self):
         host = QWidget()
@@ -119,8 +121,29 @@ class Paper(unittest.TestCase):
 
     def test_empty_table_is_not_a_sheet(self):
         rng = np.random.default_rng(3)
-        table = np.repeat(rng.normal(80, 9, (160, 1)), 120, 1) + rng.normal(0, 2, (160, 120))
-        self.assertIsNone(paper.find(table.clip(0, 255).astype(np.float32)))
+        table = np.repeat(rng.normal(80, 9, (640, 1)), 480, 1) + rng.normal(0, 2, (640, 480))
+        self.assertIsNone(paper_net.find(Image.fromarray(table.clip(0, 255).astype(np.uint8))))
+
+    def test_empty_shot_and_same_sheet_add_nothing(self):
+        """Снимок без листа в скан не попадает, а второй снимок того же листа не становится новой страницей."""
+        with mock.patch.dict(os.environ, {"LOVI_DATA": tempfile.mkdtemp()}):
+            work = session.Session()
+            self.addCleanup(work.close)
+            told = []
+            work.tell = told.append
+            wall = Image.fromarray(np.random.default_rng(2).normal(170, 4, (1200, 900, 3)).clip(0, 255).astype(np.uint8))
+            for _ in range(4):
+                work.take(wall)
+            self.assertEqual((len(work.pages), {m["t"] for m in told}), (0, {"again"}))
+            work.take(shoot(leaf(1)))
+            work.take(shoot(leaf(1), ((.16, .13), (.90, .12), (.92, .95), (.10, .94))))
+            self.assertEqual(len(work.pages), 1)
+            self.assertEqual(told[-1], {"t": "again", "hint": "next"})
+            work.by_hand = True
+            work.take(shoot(leaf(1)))
+            self.assertEqual(len(work.pages), 1)                 # нажали сами: новый снимок на месте старого
+            work.take(shoot(leaf(2)))
+            self.assertEqual(len(work.pages), 2)
 
 
 class Eye(unittest.TestCase):
@@ -252,7 +275,7 @@ class Screen(unittest.TestCase):
         page = session.phone_words(session.base.PAGE.read_bytes()).decode()
         for gone in ("нот<", "ноты", "партитур", "линеек", "<!--art-->"):
             self.assertNotIn(gone, page)
-        self.assertIn("LOVI Сканер", page)
+        self.assertIn("Сканер", page)
 
 
 class Chat(unittest.TestCase):
@@ -264,7 +287,6 @@ class Chat(unittest.TestCase):
         self.assertEqual(skills.understand("отсканируй документ"), [("open_tool", {"tool": "scanner"})])
         self.assertEqual(skills.understand("открой сканер"), [("open_tool", {"tool": "scanner"})])
         self.assertNotEqual(skills.understand("распознай скан", photo)[0][0], "scan_document")
-        self.assertEqual(skills.understand("отсканируй текст с экрана"), [("screen_text", {})])
         self.assertEqual(toolbook.named("что умеет сканер"), "scanner")
         self.assertEqual(toolbook.named("сканер нот"), "notes")
 

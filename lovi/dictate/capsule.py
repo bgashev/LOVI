@@ -10,6 +10,7 @@ from PySide6.QtGui import (QColor, QCursor, QFontMetricsF, QGuiApplication, QLin
                            QPainter, QPainterPath, QPen, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..parts import font
 
 BOX = (680, 200)        # окно; капсула рисуется внутри и прижата к низу
@@ -96,7 +97,7 @@ class Capsule(QWidget):
         self.until = 0.0
         self.last = time.monotonic()
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
 

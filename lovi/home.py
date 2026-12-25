@@ -3,12 +3,13 @@ import math
 import re
 import time
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
 from .accent import shades
+from .hotkey import art
 from .parts import font
 from .widgets import T
 from . import tips
@@ -100,8 +101,11 @@ def things(dark, paper, hole):
         "llm": _dot(24, 24, 18, Q) + _dot(24, 24, 11, K) + _dot(36, 10, 4, D),
         "scanner": _box(13, 5, 22, 38, 4, D) + _box(18, 11, 12, 3, 1.5, Q) + _box(18, 30, 12, 3, 1.5, Q)
         + _box(18, 35.5, 8, 3, 1.5, Q) + _line("M5 22.500h38", K, 4.500),
-        "screentext": _line("M9 16V9h7M32 9h7v7M39 32v7h-7M16 39H9v-7", D, 4)
-        + _box(15, 17, 18, 3.5, 1.75, K) + _box(15, 23, 18, 3.5, 1.75, Q) + _box(15, 29, 11, 3.5, 1.75, Q),
+        "hotkey": _box(4, 14, 24, 24, 7, D) + _box(9, 18, 14, 13, 4, Q) + _box(30, 27, 14, 14, 5, D) + _line("M28 24q12-1 9 3", Q, 2.6) + _dot(37, 13, 7.5, K)
+        + _line("M37 20.500v6", Q, 2.600) + _dot(37, 34, 3.2, K),
+        "clicker": _box(4, 7, 34, 24, 7, D) + _box(10, 13, 14, 5, 2.5, Q) + _box(10, 21, 9, 4, 2, Q) + _dot(28, 24, 9, Q)
+        + _shape("M25 21l17 7.500-7.200 2.600L31.500 38z", K),
+        "widget": _box(5, 6, 38, 17, 6, D) + _box(5, 26, 17, 17, 6, K) + _box(25, 26, 18, 17, 6, D) + _box(10, 11, 16, 3.5, 1.7, Q) + _box(10, 16, 9, 2.5, 1.2, Q) + _dot(34, 34.5, 4.5, Q),
         "timer": _box(19, 2, 10, 5, 2.5, Q) + _dot(24, 26, 17, D)
         + _shape("M24 26V9a17 17 0 0 1 14.7 25.5z", K) + _dot(24, 26, 5, hole),
     }
@@ -310,12 +314,19 @@ class Row(Lively):
     """Инструмент строкой: предмет слева, название и пояснение справа."""
 
     SOON = "В разработке"
+    pin_asked = Signal()              # нажали булавку
+    carried = Signal(QPointF)         # карточку тянут: место мыши в окне витрины
+    let_go = Signal(QPointF)
+    menu_asked = Signal(object)       # правая кнопка: место на экране
 
     def __init__(self, key, name, note, parent, soon=False):
         super().__init__(key, name, parent)
         self.note = note
         self.soon = soon   # инструмент в разработке: карточка неактивна, вместо пояснения капсула
         self.setToolTip(f"{name}: {self.SOON.lower()}" if soon else note)
+        self.pinned = self.pin_hot = False
+        self.pressed_at, self.pulling = None, False
+        self.setMouseTracking(True)
         tips.own(self)   # капсула сразу, без системного прямоугольника
         if soon:
             self.setCursor(Qt.ArrowCursor)
@@ -328,11 +339,61 @@ class Row(Lively):
     def mousePressEvent(self, event):
         if self.soon:
             return event.accept()
+        if event.button() == Qt.LeftButton:
+            self.pressed_at, self.pulling = event.position(), False
+            if self.pin_rect().contains(event.position()):
+                self.pin_hot = True
+                return event.accept()
         super().mousePressEvent(event)
+
+    def pin_rect(self):
+        return QRectF(self.width() - 42, self.height() / 2 - 17, 34, 34)
+
+    def set_pinned(self, on):
+        if on != self.pinned:
+            self.pinned = on
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        at = event.position()
+        if self.soon:
+            return
+        if self.pressed_at is not None and event.buttons() & Qt.LeftButton:
+            if not self.pulling and (at - self.pressed_at).manhattanLength() > 10:
+                self.pulling, self.pin_hot = True, False
+                self.setDown(False)
+            if self.pulling:
+                self.carried.emit(QPointF(self.mapToParent(at)))
+            return
+        hot = self.pin_rect().contains(at)
+        if hot != self.pin_hot:
+            self.pin_hot = hot
+            self.setToolTip(("Открепить" if self.pinned else "Закрепить") if hot else self.note)
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.pin_hot = False
+        super().leaveEvent(event)
+
+    def contextMenuEvent(self, event):
+        if not self.soon:
+            self.menu_asked.emit(event.globalPos())
 
     def mouseReleaseEvent(self, event):
         if self.soon:
             return event.accept()
+        start, pulling, self.pressed_at, self.pulling = self.pressed_at, self.pulling, None, False
+        if event.button() == Qt.LeftButton and start is not None:
+            if pulling:
+                self.setDown(False)
+                self.lean(0)
+                self.let_go.emit(QPointF(self.mapToParent(event.position())))
+                return event.accept()
+            if self.pin_rect().contains(start):
+                if self.pin_rect().contains(event.position()):
+                    self.pin_asked.emit()
+                return event.accept()
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):
@@ -359,6 +420,17 @@ class Row(Lively):
         room = self.width() - 66
         if self.soon:
             return self.paint_soon(p, room)
+        shown = 1.0 if self.pinned else max(0.0, min(1.0, k))
+        if shown > .02:                      # булавка: у закреплённых горит всегда, у остальных под мышкой
+            box = self.pin_rect()
+            if self.pin_hot:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(T["soft"]))
+                p.drawEllipse(box)
+            p.setOpacity(shown)
+            art.sign(p, "pin", art.around(QRectF(box.center().x(), box.center().y(), 0, 0), 9), T["ac" if self.pinned else "fg" if self.pin_hot else "mu"], 2.1)
+            p.setOpacity(1.0)
+            room -= 34
         for text, size, colour, top, bold in ((self.name, 13, "fg", -19, True),
                                               (self.note, 11, "mu", 1, False)):
             p.setFont(font(size, bold))
@@ -416,7 +488,7 @@ class Ask(QWidget):
         self.phase = 0.0
         self.shine = None   # 0…1: свечение по контуру, когда загрузка закончилась
         self.tick = QTimer(self)   # перелив света в заливке
-        self.tick.setInterval(33)
+        self.tick.setInterval(16)
         self.tick.timeout.connect(self.flow)
         self.glow = QVariantAnimation(self)
         self.glow.setDuration(1400)
@@ -475,7 +547,7 @@ class Ask(QWidget):
         self.update()
 
     def flow(self):
-        self.phase = (self.phase + .033 * .55) % 1.6
+        self.phase = (self.phase + .016 * .55) % 1.6
         self.update()
 
     def hideEvent(self, event):

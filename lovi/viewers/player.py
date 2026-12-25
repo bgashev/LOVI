@@ -1,4 +1,4 @@
-"""LOVI Плеер: почти пустое окно. Обложка или кадр, а управление — одна всплывающая капсула.
+"""Плеер: почти пустое окно. Обложка или кадр, а управление — одна всплывающая капсула.
 Очередь и настройки живут в боковой панели, остальное под «⋯» и «В LOVI»."""
 import json
 import os
@@ -74,8 +74,8 @@ class Viewer(ViewerWindow):
     blind = set()       # кодеки, которых видеокарта этого компьютера не умеет: узнаём один раз
     usual = (960, 640)
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.player, self.audio = QMediaPlayer(self), QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
         self.places_file = os.path.join(str(data_dir()), "player.json")
@@ -94,11 +94,13 @@ class Viewer(ViewerWindow):
         self.page = None  # что открыто в боковой панели
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
-        self.screen_, self.canvas, self.stage = Screen(), Canvas(), Stage()
-        self.player.setVideoOutput(self.screen_)
+        self.canvas, self.stage = Canvas(), Stage()
+        # быстрый вывод рисует система, и в прозрачном окне программы его не видно: внутри показываем холстом
+        self.screen_ = None if home else Screen()
+        self.player.setVideoOutput(self.screen_ or self.canvas.sink)
         if hasattr(self.player, "setPitchCompensation"):
             self.player.setPitchCompensation(True)
-        for item in (self.screen_, self.canvas):
+        for item in self.surfaces():
             self.stack.addWidget(item)
         self.root.addWidget(self.stage, 1)
 
@@ -115,17 +117,16 @@ class Viewer(ViewerWindow):
         self.build_panel()
         self.build_controls()
 
-        self.screen_.clicked.connect(self.toggle)
-        self.canvas.clicked.connect(self.toggle)
+        for item in self.surfaces():
+            item.clicked.connect(self.toggle)
+            item.asked.connect(self.more_menu)
+            item.wheeled.connect(self.louder)
+            item.double.connect(self.toggle_full)
         self.stage.clicked.connect(self.toggle)
         self.stage.doubled.connect(self.toggle_full)
         self.stage.swiped.connect(self.turn)
         self.stage.asked.connect(self.more_menu)
-        self.screen_.asked.connect(self.more_menu)
-        for item in (self.stage, self.screen_):
-            item.wheeled.connect(self.louder)
-        self.screen_.double.connect(self.toggle_full)
-        self.canvas.double.connect(self.toggle_full)
+        self.stage.wheeled.connect(self.louder)
         self.player.positionChanged.connect(self.moved)
         self.player.durationChanged.connect(self.moved)
         self.player.playbackStateChanged.connect(self.state_changed)
@@ -146,6 +147,10 @@ class Viewer(ViewerWindow):
             QShortcut(QKeySequence(keys), self, activated=slot)
         self.arrange()
 
+    def surfaces(self):
+        """Чем показываем видео: быстрый вывод системы и свой холст."""
+        return [item for item in (self.screen_, self.canvas) if item is not None]
+
     def build_controls(self):
         """Две капсулы: над музыкой — часть окна, над видео — своё окошко (видео рисует система)."""
         self.stage.video, self.stage.panel = self.stack, self.panel
@@ -162,7 +167,7 @@ class Viewer(ViewerWindow):
         self.quiet.faded.connect(self.fade)
 
     def build_deck(self, music):
-        cap = Capsule(self.stage, over=not music)
+        cap = Capsule(self.stage, over=not music and self.home is None)
         d = SimpleNamespace(cap=cap, wave=Wave(), clock=Clock(), volume=Line("Громкость"))
         d.play = Dot("play", "Играть", "Пробел", self.toggle, go=True)
         if music:
@@ -175,7 +180,7 @@ class Viewer(ViewerWindow):
             ahead = Dot("ahead10", "Вперёд на 10 секунд", "", lambda: self.jump(10), wide=True)
             d.extra = Dot("full", "Во весь экран", "F", self.toggle_full)
         d.mute = Dot("volume", "Без звука", "M", self.toggle_mute, wide=True)
-        d.lovi = Word("В LOVI", "Отдать файл инструментам LOVI", self.lovi_menu)
+        d.lovi = Word("Дальше" if self.home else "В LOVI", "Отдать файл другому инструменту", self.lovi_menu)
         d.more = Dot("more", "Ещё", "", self.more_menu)
         d.wave.seek.connect(self.seek_share)
         cap.add(back, d.play, ahead, d.wave, d.clock, Gap(), d.mute, d.volume, d.extra, d.lovi, d.more)
@@ -198,7 +203,7 @@ class Viewer(ViewerWindow):
         for item in (self.title, self.drops, *self.drops.items):
             item.update()
         blank = alpha < .02
-        for item in (self.stage, self.screen_, self.canvas):
+        for item in (self.stage, *self.surfaces()):
             if blank:
                 item.setCursor(Qt.BlankCursor)
             elif item.cursor().shape() == Qt.BlankCursor:
@@ -375,7 +380,7 @@ class Viewer(ViewerWindow):
                 self.load_subs(beside, quiet=True)
         if self.bridge.on:
             self.bridge.stop()
-            self.player.setVideoOutput(self.screen_)
+            self.player.setVideoOutput(self.screen_ or self.canvas.sink)
         self.surface()
         self.arrange()
         if not self.sound:
@@ -456,11 +461,11 @@ class Viewer(ViewerWindow):
     def target_now(self):
         if self.mini and self.mini.canvas:
             return self.mini.canvas
-        return self.canvas if self.subs or self.look != NEUTRAL else self.screen_
+        return self.canvas if self.subs or self.look != NEUTRAL or self.screen_ is None else self.screen_
 
     def sink_now(self):
         target = self.target_now()
-        return target.videoSink() if target is self.screen_ else target.sink
+        return target.videoSink() if isinstance(target, Screen) else target.sink
 
     def show_track(self, path):
         data = tags.read(path)
@@ -772,6 +777,8 @@ class Viewer(ViewerWindow):
         self.mini.play_button.icon_name = self.play_button.icon_name
         self.surface()
         self.mini.show()
+        if self.home is not None:
+            return self.home.box.back()     # играет в окошке, а программа свободна
         self.hide()
 
     def leave_mini(self, show=True):
@@ -782,12 +789,56 @@ class Viewer(ViewerWindow):
             self.surface()
         mini.hide()
         mini.deleteLater()
-        if show:
+        if show and self.home is not None:
+            from . import open_here
+            self.main_window()
+            open_here(self.host, self.kind)
+        elif show:
             self.show()
             self.raise_()
             self.activateWindow()
 
+    def left(self):
+        """Музыка играет дальше, видео без зрителя ждёт."""
+        if not self.sound and not self.mini:
+            self.player.pause()
+
+    def hand(self):
+        return {"path": self.path, "at": self.player.position(), "queue": list(self.queue.items), "rate": self.tempo_slider.value(),
+                "paused": self.player.playbackState() != QMediaPlayer.PlayingState}
+
+    def take(self, kept):
+        """Продолжить с того же места, с той же очередью."""
+        if not kept.get("path") or not os.path.isfile(kept["path"]):
+            return
+        self.queue.set(kept["queue"], kept["path"])
+        self.load(kept["path"])
+        self.tempo_slider.setValue(kept["rate"])
+        self.resume_at, self.moving = 0, kept
+
+        def settle():
+            """Перемотать можно, только когда файл открылся."""
+            if self.moving is not kept or self.path != kept["path"]:
+                return
+            if not self.player.duration():
+                return QTimer.singleShot(40, self, settle)
+            self.moving = None
+            self.player.setPosition(kept["at"])
+            if kept["paused"]:
+                self.player.pause()
+        settle()
+
+    moving = None
+
     def present(self):
+        if self.home is not None:
+            mini, self.mini = self.mini, None
+            if mini is not None:
+                mini.hide()
+                mini.deleteLater()
+                if self.path:
+                    self.surface()
+            return super().present()
         self.leave_mini()
         super().present()
 
@@ -944,6 +995,16 @@ class Viewer(ViewerWindow):
         self.place_caps()
         self.quiet.wake()
 
+    def take_files(self, paths):
+        self.queue.set(paths if len(paths) > 1 else [])
+        self.load(paths[0])
+
+    def escape_inside(self):
+        if self.page:
+            self.show_page(None)
+            return True
+        return False
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape and self.page and not self.isFullScreen():
             return self.show_page(None)
@@ -952,7 +1013,7 @@ class Viewer(ViewerWindow):
     # --- «В LOVI» -----------------------------------------------------------------
     def lovi_entries(self):
         if self.sound:
-            first = [self.tool_entry("Обрезать звук", "audio"),
+            first = [self.tool_entry("Аудиоредактор", "audio"),
                      self.tool_entry("Анализ звука", "analysis")]
         else:
             first = [self.tool_entry("Быстрая обрезка", "video"),

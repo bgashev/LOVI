@@ -76,14 +76,15 @@ class Watcher(paper.Watcher):
     CALM, HOLD = .012, 6
     ENOUGH = .8             # с: на медленном компьютере кадров мало, хватит и времени
     MOVED = .05             # угол ушёл дальше этого — лист трогали
+    NEW = 3                 # столько чётких кадров подряд лист должен быть незнакомым: один кадр ошибается
 
     def __init__(self):
         super().__init__()
-        self.away, self.stay, self.since = 0, None, 0.0
+        self.away, self.stay, self.since, self.strange = 0, None, 0.0, 0
 
     def taken(self, faces):
         super().taken(faces)
-        self.away, self.stay = 0, None if self.quad is None else self.quad.copy()
+        self.away, self.strange, self.stay = 0, 0, None if self.quad is None else self.quad.copy()
 
     def look(self, data):
         shake, wave = self.follow(data)
@@ -94,9 +95,12 @@ class Watcher(paper.Watcher):
             self.away += gone
             if self.away >= 2 and hint == "ok" and shake < self.quiet:
                 if self.known(data):
-                    self.away, self.stay = 0, self.quad.copy()      # подвинули тот же лист
+                    self.away, self.strange, self.stay = 0, 0, self.quad.copy()     # подвинули тот же лист
                 else:
-                    self.rearm()
+                    self.strange += 1
+                    if self.strange >= self.NEW:
+                        self.strange = 0
+                        self.rearm()
             if self.fired:
                 return {"quad": self.quad, "hint": "next", "share": 0.0, "staves": 0}
         if hint == "ok":
@@ -119,7 +123,7 @@ class Watcher(paper.Watcher):
         if float(np.percentile(data, 90)) < 62:
             return "dark"
         if self.quad is None:
-            return "page"
+            return "back" if self.cropped else "page"
         if paper.cut(data, self.quad):
             return "back"
         if paper.area(self.quad) < .20:

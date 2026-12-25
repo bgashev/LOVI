@@ -45,16 +45,26 @@ def open_viewer(host, kind, path=None):
     return window
 
 
+INSIDE = {"photo": "lookphoto", "player": "viewplayer", "pdf": "viewpdf", "cdr": "viewcdr", "archive": "viewarchive", "torrent": "viewtorrent"}
+
+
+def open_here(host, kind, path=None):
+    """То же, но страницей внутри программы: так открываем всё, что открыли из самой программы.
+    Возвращает просмотрщик (у PDF — страницу инструмента)."""
+    tools = getattr(host, "tools", None)
+    if tools is None:
+        return open_viewer(host, kind, path)
+    page = tools.show_viewer(INSIDE[kind])
+    if path:
+        page.add([path if path.startswith("magnet:") else os.path.abspath(path)])
+    return getattr(page, "viewer", page)
+
+
 def prepare(host, kind):
-    """Собрать окно просмотрщика заранее, не показывая: первое открытие станет мгновенным."""
-    import importlib
-    windows = getattr(host, "viewers", None)
-    if windows is None:
-        windows = {}
-        if host is not None:
-            host.viewers = windows
-    if kind not in windows:
-        windows[kind] = importlib.import_module(f".{kind}", __package__).Viewer(host)
+    """Собрать страницу просмотрщика заранее, не показывая: первое открытие станет мгновенным."""
+    tools = getattr(host, "tools", None)
+    if tools is not None:
+        tools.screen(INSIDE[kind])
 
 
 def show_here(widget, path):
@@ -63,5 +73,7 @@ def show_here(widget, path):
     kind = kind_of(path)
     if kind not in ("photo", "player", "pdf") or not os.path.isfile(path):
         return False
-    open_viewer(widget.window(), kind, path)
+    host = widget.window()
+    box = getattr(getattr(widget, "page", None), "box", None)
+    open_here(host if hasattr(host, "tools") else getattr(box, "host", host), kind, path)
     return True

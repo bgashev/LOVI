@@ -6,18 +6,19 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import pace
 from .island import mark
 from .parts import font
 from .toolparts import heading, painter
 from .widgets import T, animate, thumb
 
 GROUPS = (
-    ("Главное", ("loader", "convert", "compress", "qr")),
-    ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner", "screentext")),
+    ("Главное", ("loader", "convert", "compress", "viewarchive", "viewtorrent", "qr")),
+    ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner")),
     ("Видео", ("editor", "video", "record", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "metro", "tuner", "notes")),
-    ("Документы", ("viewpdf", "viewcdr", "dictate")),
-    ("Прочее", ("llm", "touchpad", "webcam", "disk", "timer", "viewarchive", "viewtorrent")),
+    ("Документы", ("llm", "viewpdf", "viewcdr", "dictate")),
+    ("Прочее", ("touchpad", "webcam", "disk", "timer", "hotkey", "clicker", "widget")),
 )
 WIDE, HIGH = 660, 336
 GAP = 88          # от низа окна: капсула и воздух над ней
@@ -192,7 +193,7 @@ class Drop(QWidget):
         self.born = time.monotonic()
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.step)
-        self.clock.start(15)
+        pace.tune(self.clock).start()
         self.show()
         self.raise_()
 

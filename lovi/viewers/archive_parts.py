@@ -336,9 +336,9 @@ class Contents(QListWidget):
 class Go(QAbstractButton):
     """Коралловая главная кнопка по ширине подписи."""
 
-    def __init__(self, mark, text, slot):
+    def __init__(self, mark, text, slot, main=True):
         super().__init__()
-        self.mark = mark
+        self.mark, self.main = mark, main
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setAttribute(Qt.WA_Hover)
@@ -356,13 +356,14 @@ class Go(QAbstractButton):
         p.setOpacity(1.0 if self.isEnabled() else .45)
         box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac2"] if self.underMouse() else T["ac"]))
+        ink = "#FFFFFF" if self.main else T["fg"]
+        p.setBrush(QColor(T["ac2" if self.underMouse() else "ac"]) if self.main else QColor(T["soft"]) if self.underMouse() else Qt.NoBrush)
         p.drawRoundedRect(box, 22, 22)
         p.setFont(font(13))
         words = p.fontMetrics().horizontalAdvance(self.text())
         left = box.center().x() - (words + 26) / 2
-        icon(p, self.mark, QPointF(left + 9, box.center().y()), "#FFFFFF", 18)
-        p.setPen(QColor("#FFFFFF"))
+        icon(p, self.mark, QPointF(left + 9, box.center().y()), ink, 18)
+        p.setPen(QColor(ink))
         p.drawText(QRectF(left + 26, 0, words + 6, self.height()), Qt.AlignVCenter, self.text())
         if self.hasFocus():
             ring(p, box, 22)

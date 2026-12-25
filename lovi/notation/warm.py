@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
@@ -57,7 +58,7 @@ class Waiting(QWidget):
         self.setAccessibleName("Открываю нотный редактор")
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
         self.clock.start()
         start()

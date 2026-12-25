@@ -11,6 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .island import GLYPHS, glyph
 from .parts import font
 from .widgets import corner, T, window_shape
@@ -48,7 +49,7 @@ class Portal(QWidget):
         self.now = time.monotonic()
         self.show()
         self.raise_()
-        self.timer.start(33)
+        pace.tune(self.timer).start()
 
     def open(self, section):
         self.wanted, self.swallowed = True, None

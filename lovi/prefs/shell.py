@@ -9,6 +9,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QPainter, QPainterPath, QPen, 
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                                QLabel, QLayout, QScrollArea, QSpacerItem, QVBoxLayout, QWidget)
 
+from .. import pace
 from ..typeface import DISPLAY
 from ..parts import font
 from .. import voiceparts
@@ -26,7 +27,7 @@ PAGES = {
     "Тема": ("theme", "Внешний вид", "Тема, цвет программы и значки файлов."),
     "Папка": ("folder", "Куда складывать", "Всё скачанное и сделанное ложится сюда."),
     "Трей": ("tray", "Всегда под рукой", "LOVI живёт у часов и замечает ссылки и скриншоты."),
-    "LOVI Drop": ("drop", "LOVI Drop", "Быстрая отправка из любого места, пока LOVI запущена."),
+    "Drop": ("drop", "Drop", "Быстрая отправка из любого места, пока LOVI запущена."),
     "AI Модели": ("box", "AI Модели", "Что скачано на этот компьютер и сколько весит."),
     "Система": ("system", "Система", "Версия программы, загрузчики и то, как она работает."),
 }
@@ -93,7 +94,23 @@ class Columns(QVBoxLayout):
         self.column(left, rect.x(), each, rect.y())
         self.column(right, rect.x() + each + self.GAP, each, rect.y())
 
+    known = None
+
+    def invalidate(self):
+        self.known = None
+        super().invalidate()
+
     def heightForWidth(self, width):
+        """Qt спрашивает высоту десятки раз за один размер окна: считаем раз, пока строки те же."""
+        if self.known is None:
+            self.known = {}
+        if width not in self.known:
+            if len(self.known) > 40:
+                self.known.clear()
+            self.known[width] = self.measure(width)
+        return self.known[width]
+
+    def measure(self, width):
         if not self.two(width):
             return sum(self.high(i, min(width, self.ONE) if self.count() < 3 else width)
                        + self.spacing() for i in self.items())
@@ -241,7 +258,7 @@ class PrefsWindow(QWidget):
         self.close_btn.clicked.connect(lambda: self.set_open(False))
         self.version = Signature(self)  # внизу колонки
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.last = 0.0
         self.clock.timeout.connect(self.tick)

@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from PySide6.QtWidgets import QApplication, QWidget
 
-from lovi.omr import edges, paper, reading, session as notes
+from lovi.omr import leaf, paper, reading, session as notes
 from lovi.scan import desk, session as papers
 
 APP = QApplication.instance() or QApplication([])
@@ -64,30 +64,19 @@ class Steady(unittest.TestCase):
         self.assertLess(max(off), .015)             # раньше рамка уходила по столу на 5–9 % кадра
 
     def test_computer(self):
-        hold = edges.Holder()
-        self.check([hold.look(image, lambda: paper.find(paper.grey(image))) for image, _ in self.frames])
+        self.check([leaf.look(image)["quad"] for image, _ in self.frames])
 
     @unittest.skipUnless(shutil.which("node"), "нет Node")
     def test_phone(self):
-        with open(PAGE, encoding="utf-8") as file:
-            source = re.search(r'id="eye">(.*?)</script>', file.read(), re.S)[1].replace('"use strict";', "")
-        with tempfile.TemporaryDirectory() as folder:
-            with open(os.path.join(folder, "all.bin"), "wb") as file:
-                file.write(b"".join(image.convert("RGBA").tobytes() for image, _ in self.frames))
-            script = node(source + "\nconst all = require('fs').readFileSync(require('path').join(__dirname, 'all.bin')), out = [];"
-                          "for (let i = 0; i < all.length; i += 172800) out.push(look(all.subarray(i, i + 172800), 180, 240));"
-                          "console.log(JSON.stringify(out));", folder)
-            made = subprocess.run(["node", script], capture_output=True, encoding="utf-8", timeout=120)
-        self.check(json.loads(made.stdout))
+        from test_scan_edges import on_phone
+        self.check(on_phone([image for image, _ in self.frames]))
 
     def test_new_place_is_noticed(self):
-        """Лист переложили: рамка уходит за ним, а не держится за пустой стол."""
-        hold = edges.Holder()
+        """Лист переложили: рамка сразу на новом месте, а не держится за пустой стол."""
         for shift in (0, 26):
-            for image, quad in self.frames[:14]:
-                moved = Image.fromarray(np.roll(np.asarray(image), (0, -shift), (0, 1)))
-                got = hold.look(moved, lambda: paper.find(paper.grey(moved)))
-            self.assertLess(np.abs(got - quad + [shift / 180, 0]).max(), .03)
+            image, quad = self.frames[3]
+            moved = Image.fromarray(np.roll(np.asarray(image), (0, -shift), (0, 1)))
+            self.assertLess(np.abs(leaf.look(moved)["quad"] - quad + [shift / 180, 0]).max(), .015)
 
     def test_breath_does_not_reset_the_ring(self):
         watch = paper.Watcher()

@@ -6,6 +6,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..studio import text
 from ..toolparts import painter
 from ..widgets import T
@@ -112,7 +113,7 @@ class Countdown(QWidget):
         self.began = time.monotonic()
         self.show()
         self.activateWindow()
-        self.timer.start(30)
+        pace.tune(self.timer).start()
 
     def tick(self):
         if time.monotonic() - self.began >= self.total:

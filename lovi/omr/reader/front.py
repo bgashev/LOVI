@@ -474,6 +474,21 @@ def _ink_run(mask, x: float, y0: float, y1: float, reach: int = 2) -> float:
     return float(mask[a:b, xa:xb].any(axis=1).mean())
 
 
+def _ink_path(mask, lo: float, hi: float, y0: float, y1: float) -> float:
+    """LOVI: доля строк между станами, которую проходит чернильная линия, если ей можно гулять вбок на точку за строку.
+    На снимке бумага изогнута, и ровная черта системы уходит в сторону: столбец в четыре точки её теряет."""
+    import numpy as np
+    H, W = mask.shape
+    a, b, xa, xb = max(0, int(round(y0))), min(H, int(round(y1))), max(0, int(lo)), min(W, int(hi) + 1)
+    if b - a < 2 or xb - xa < 3:
+        return 0.0
+    part = mask[a:b, xa:xb].astype(np.int32)
+    way = np.zeros(xb - xa + 2, np.int32)
+    for row in part:
+        way[1:-1] = np.maximum(np.maximum(way[:-2], way[1:-1]), way[2:]) + row
+    return float(way.max() / (b - a))
+
+
 def _left_span(a: Staff, b: Staff, page_left: float, lines: bool = False) -> tuple[int, int]:
     """The columns where the line, brace or bracket that opens a system stands, between staves a and b: from the
     page's leftmost staff start (less 3 staff spaces) to a staff space past the earlier of their starts. ``lines``:
@@ -492,9 +507,12 @@ def _ink_links(gray, syms: list[Sym], a: Staff, b: Staff, page_left: float) -> t
     y0, y1 = a.y1 + 1, b.y0 - 1
     lo, hi = _left_span(a, b, page_left)
     left = max((_ink_run(gray, x, y0, y1) for x in range(max(0, lo), hi + 1, 2)), default=0.0)
+    if left < INK_LINK:
+        left = max(left, _ink_path(gray, lo, hi, y0, y1))
     lines = [s for s in syms if s.fam == "barLine" and s.p >= 0.5 and s.staff < 0 and
              a.y0 - sp <= s.cy <= a.y1 + sp and max(a.x0, b.x0) <= s.cx <= min(a.x1, b.x1)]
-    bars = (sum(_ink_run(gray, s.cx, y0, y1) >= INK_LINK for s in lines) / len(lines)) if lines else 0.0
+    bars = (sum(_ink_run(gray, s.cx, y0, y1) >= INK_LINK or _ink_path(gray, s.cx - .5 * sp, s.cx + .5 * sp, y0, y1) >= INK_LINK
+                for s in lines) / len(lines)) if lines else 0.0
     return left, bars
 
 
@@ -742,10 +760,15 @@ def _ink_staves(gray, syms: list[Sym]) -> list[Staff] | None:
     """Staves from the staff lines in the ink: the page as it is, and the page cleaned (clean_page) -- a scan's
     tinted, shaded or grainy paper reads as ink to the line finder -- whichever set the detector's confident
     symbols confirm better (the raw page unless the cleaned one is clearly better)."""
+    import numpy as np
     staves = _ink_staves_from(gray, gray, syms)
     other = _ink_staves_from(clean_page(gray), gray, syms)
     if other is not None and (staves is None or _staves_score(other, syms) > 1.02 * _staves_score(staves, syms)):
         staves = other
+    from .. import unbend                       # LOVI: станы, проведённые через весь лист
+    whole = _ink_staves_from(gray, gray, syms, ready=unbend.staves(gray.astype(np.uint8)))
+    if whole is not None and (staves is None or _staves_score(whole, syms) > 1.01 * _staves_score(staves, syms)):
+        staves = whole
     if staves is not None:
         _line_starts(gray, staves)
     return staves
@@ -812,26 +835,31 @@ def _staves_score(staves: list[Staff], syms: list[Sym]) -> float:
                                       st.x0 - st.sp <= b.cx <= st.x1 + st.sp for st in staves))
 
 
-def _ink_staves_from(page, gray, syms: list[Sym]) -> list[Staff] | None:
+def _ink_staves_from(page, gray, syms: list[Sym], ready=None) -> list[Staff] | None:
     """Staves from the staff lines in ``page`` (vision.page.staves: five long thin runs at one spacing), each
     holding the detected measure boxes that sit on it. A row of measure boxes no ink staff explains (a staff the
     line finder missed) is a staff of its own, as on the box path."""
     from PIL import Image
 
     from .staves import find_staves
-    m = find_staves(Image.fromarray(page))
-    if not m.staves or m.spacing <= 0:
-        return None
+    if ready is None:
+        m = find_staves(Image.fromarray(page))
+        if not m.staves or m.spacing <= 0:
+            return None
+        lines = [((st.top, st.bottom, float(st.x0), float(st.x1)), st.spacing) for st in m.staves]
+    else:                                       # LOVI: станы уже найдены по всему листу (unbend.staves)
+        lines = [(one, (one[1] - one[0]) / 4) for one in ready]
+        if not lines:
+            return None
     # the measure boxes' own staff space checks the line finder (a skewed or curved page gives it false staves)
     hs = sorted(s.box[3] - s.box[1] for s in syms if s.fam == "measure" and s.p >= 0.5)
     box_sp = hs[len(hs) // 2] / 4 if hs else None
-    found = [st for st in m.staves if box_sp is None or 0.6 * box_sp <= st.spacing <= 1.6 * box_sp]
+    found = [one for one, space in lines if box_sp is None or 0.6 * box_sp <= space <= 1.6 * box_sp]
     if not found:
         return None
-    if hs and len(found) < 0.8 * len(_rows([s for s in syms if s.fam == "measure" and s.p >= MEASURE_MIN_P])):
+    if ready is None and hs and len(found) < 0.8 * len(_rows([s for s in syms if s.fam == "measure" and s.p >= MEASURE_MIN_P])):
         return None                               # the lines were found on too few staves: the box path
-    staves = [Staff(bars=[], sp=max(1.0, st.spacing), y0=st.top, y1=st.bottom, x0=float(st.x0), x1=float(st.x1))
-              for st in found]
+    staves = [Staff(bars=[], sp=max(1.0, (y1 - y0) / 4), y0=y0, y1=y1, x0=x0, x1=x1) for y0, y1, x0, x1 in found]
     staves = single(staves, syms)
     claimed = set()
     for s in syms:

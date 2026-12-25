@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 from .lens import dark
@@ -61,7 +62,7 @@ class Gate(QWidget):
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName("Скачать LOVI AI")
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
         keep = dock.sizePolicy()
@@ -136,7 +137,8 @@ class Gate(QWidget):
         # скрытое поле не присылает Move/Resize: при растягивании окна сверяемся сами
         if self.geometry() != self.spot():
             self.place()
-        self.update()
+        if not pace.stretching():
+            self.update()
 
     # --- геометрия и мышь ------------------------------------------------------------
     def field(self):

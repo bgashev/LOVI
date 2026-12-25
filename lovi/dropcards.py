@@ -1,4 +1,4 @@
-"""Плашки LOVI Drop по эталону инструментов.
+"""Плашки Drop по эталону инструментов.
 
 ClipCard   — «Ты скопировал ссылку/текст» над полкой: взять из буфера одним нажатием.
 PasteSheet — вставка или набор текста: как текст или как файл .txt, «Добавить на полку».
@@ -16,6 +16,7 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QGuiAp
                            QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QWidget
 
+from . import pace
 from . import dropclip
 from .llm.lens import draw, slab
 from .parts import font
@@ -246,7 +247,7 @@ def shadow(p, card, radius, strength=1.0):
 
 # --- A · «Ты скопировал ссылку» ---
 class ClipCard(ActionCard):
-    """Над полкой LOVI Drop: в буфере ссылка или текст — взять одним нажатием."""
+    """Над полкой Drop: в буфере ссылка или текст — взять одним нажатием."""
     HIGH, EDGE = 64, 14
 
     def __init__(self, parent):
@@ -368,7 +369,7 @@ class Toggle:
 
 
 class PasteSheet(ActionCard):
-    """Лист поверх экрана LOVI Drop: правка текста перед отправкой, как текст или как .txt."""
+    """Лист поверх экрана Drop: правка текста перед отправкой, как текст или как .txt."""
     added = Signal(list)
     WIDE, HIGH = 460, 330
 
@@ -381,7 +382,7 @@ class PasteSheet(ActionCard):
         self.editor.setPlaceholderText("Напиши или вставь текст…")
         self.editor.setFrameShape(QPlainTextEdit.NoFrame)
         self.editor.textChanged.connect(self.update)
-        self.setAccessibleName("Текст для LOVI Drop")
+        self.setAccessibleName("Текст для Drop")
         self.setFocusPolicy(Qt.StrongFocus)
         self.hide()
 
@@ -522,7 +523,7 @@ def add_menu(parent, at, clip_kind):
 
 # --- получатель: «Карточка в углу» ---
 class Arrived(ActionCard):
-    """Пришло по LOVI Drop. Сама уходит через 9 секунд, под курсором ждёт."""
+    """Пришло по Drop. Сама уходит через 9 секунд, под курсором ждёт."""
     WIDE, EDGE, LIFE = 344, 22, 9.0
 
     def __init__(self, host, paths, name, on_close=None):
@@ -543,7 +544,7 @@ class Arrived(ActionCard):
             "link": [("copy", "copy", "Скопировать ссылку", ""), ("open", "open", "Открыть в браузере", "Открыть")],
             "text": [("open", "file", "Открыть как файл", ""), ("copy", "copy", "Скопировать текст", "Скопировать")],
         }[self.kind]
-        self.setAccessibleName(f"LOVI Drop: пришло от «{self.who}»")
+        self.setAccessibleName(f"Drop: пришло от «{self.who}»")
         away = not host.isVisible() or host.isMinimized()
         if away:  # LOVI в трее: карточка сама в углу экрана
             self.setParent(None)
@@ -558,12 +559,12 @@ class Arrived(ActionCard):
         else:
             bottom = host.height() + 4
             radar = getattr(host, "radar", None)
-            if radar is not None and not radar.isHidden():   # над полкой LOVI Drop, не поверх неё
+            if radar is not None and not radar.isHidden():   # над полкой Drop, не поверх неё
                 bottom = min(bottom, radar.shelf.geometry().top() + 4)
             self.move(host.width() - self.width() + 4, bottom - self.height())
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(33)
+        pace.tune(self.timer).start()
         self.show()
         self.raise_()
         animate(self, 0.0, 1.0, 380, self.set_shown)

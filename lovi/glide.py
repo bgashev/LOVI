@@ -1,4 +1,4 @@
-"""Ползунок на своей плашке. Отдельно от audioedit: его берут экраны, которые грузятся раньше toolbox."""
+"""Ползунок на своей плашке. Отдельным файлом: его берут экраны, которые грузятся раньше toolbox."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 

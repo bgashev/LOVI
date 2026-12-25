@@ -68,7 +68,7 @@ class OwnKey(unittest.TestCase):
         from lovi.dictate import keys
         combo = keys.from_qt(Qt.Key_D, Qt.ControlModifier | Qt.AltModifier)
         self.assertEqual(combo, "custom:ctrl+alt:D")
-        self.assertEqual(keys.label(combo), "Ctrl + Alt + D")
+        self.assertEqual(keys.label(combo), "Control + Option + D" if sys.platform == "darwin" else "Ctrl + Alt + D")
         key = keys.Hotkey()
         key.choose(combo)
         self.assertEqual(key.table[key.combo][2], ord("D"))
@@ -92,7 +92,7 @@ class OwnKey(unittest.TestCase):
         QTest.keyClick(chips, Qt.Key_J, ctrl | Qt.ShiftModifier)
         self.assertEqual(got, ["custom:ctrl+shift:J"])
         self.assertEqual(rec, [True, False])
-        self.assertEqual(chips.options[-1][1], "Ctrl + Shift + J")
+        self.assertEqual(chips.options[-1][1], "Control + Shift + J" if sys.platform == "darwin" else "Ctrl + Shift + J")
         chips.pick(len(chips.options) - 1)
         QTest.keyClick(chips, Qt.Key_Escape)
         self.assertFalse(chips.listening)

@@ -101,7 +101,7 @@ if __name__ == "__main__":
 
 
 class EdgeLight(unittest.TestCase):
-    """LOVI Drop «Свет края»: линия у края идёт за файлом и съезжает к точке, кольцо у точки."""
+    """Drop «Свет края»: линия у края идёт за файлом и съезжает к точке, кольцо у точки."""
 
     def test_follows_and_grabs(self):
         from unittest import mock
@@ -203,18 +203,3 @@ class ScreenText(unittest.TestCase):
         self.assertEqual(engine.chosen({"screentext_langs": ["kaz", "eng", "rus"]}), ["rus", "eng", "kaz"])
 
 
-class ScreenTextKey(unittest.TestCase):
-    """Своё сочетание для «Текста на экране»: запись из нажатия и разбор для Windows."""
-
-    def test_record_and_parse(self):
-        from PySide6.QtCore import Qt
-        from lovi.screentext import service
-        combo = service.from_qt(Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier)
-        self.assertEqual(combo, "custom:ctrl+shift:O")
-        self.assertEqual(service.custom(combo), ("Ctrl + Shift + O", (0x11, 0x10), ord("O")))
-        self.assertEqual(service.custom(service.from_qt(Qt.Key_F7, Qt.NoModifier))[2], 0x76)
-        self.assertIsNone(service.from_qt(Qt.Key_O, Qt.NoModifier))   # одна буква мешала бы печатать
-        self.assertEqual(service.from_qt(Qt.Key_O, Qt.MetaModifier, mac=True), "custom:ctrl:O")
-        key = service.Hotkey()
-        key.choose(combo)
-        self.assertEqual((key.combo, key.table[combo][2]), (combo, ord("O")))

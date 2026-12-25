@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, S
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from . import comet
 from .mosaic import (H, MID, W, Eased, around, blurred, box, clamp, clock, color, ease,
                      frac, glow, layer, mix, shape, smooth, text, track, weight)
@@ -108,7 +109,7 @@ class Scene(QWidget):
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.step)
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.show()
         self.raise_()
 
@@ -162,7 +163,7 @@ class Scene(QWidget):
 
     def go(self):
         self.leaving = 0.0
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.cancel_btn.hide()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.home = self.poster_rect()

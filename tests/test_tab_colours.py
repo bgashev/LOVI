@@ -35,7 +35,7 @@ class Tabs(unittest.TestCase):
         box.enter("audio")
         box.page = Page(box)
         window.sync_page()
-        self.assertFalse(window.look_dark())      # ноты на светлом
+        self.assertTrue(window.look_dark())       # своя тема есть только у листа, вокруг него тема программы
         box.back(False)
         window.sync_page()
         self.assertTrue(window.look_dark())

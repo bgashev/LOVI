@@ -1,4 +1,4 @@
-"""LOVI CDR: быстро посмотреть макет CorelDRAW без самого CorelDRAW."""
+"""CDR: быстро посмотреть макет CorelDRAW без самого CorelDRAW."""
 import os
 import threading
 
@@ -169,10 +169,10 @@ class Viewer(ViewerWindow):
     ready = Signal(str, object, str)
     rendered = Signal(str, str, str)  # файл, PDF, что пошло не так ("busy" | "failed" | "")
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.canvas = VectorCanvas()
-        self.canvas.note = "Брось сюда .cdr или нажми «Открыть»"
+        self.canvas.note = "Брось сюда .cdr"
         self.sharpen = button("Чёткий вид", "acc", lambda: self.make_sharp(True))
         self.sharpen.setFocusPolicy(Qt.NoFocus)
         self.sharpen.setStyleSheet("min-height: 28px; max-height: 28px; border-radius: 14px; "
@@ -362,6 +362,7 @@ class Viewer(ViewerWindow):
 
     def update_info(self):
         self.show_state()
+        self.bar.setVisible(bool(self.images or self.about))
         self.bar.percent.setText(f"{round(self.canvas.scale() * 100)}%" if self.images else "")
         if not self.images:
             return self.info.setText(self.about)

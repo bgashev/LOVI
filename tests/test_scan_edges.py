@@ -17,7 +17,7 @@ from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
-from lovi.omr import edges, paper
+from lovi.omr import leaf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUAD = [(200, 180), (1010, 210), (1060, 1420), (150, 1400)]
@@ -41,37 +41,53 @@ CASES = {"светлый стол": desk((222, 214, 190), (212, 218, 226)), "д�
 TRUE = np.array(QUAD) / [1200, 1600]
 
 
+def on_phone(images):
+    """Кадры → углы так, как их видит скрипт eye страницы камеры."""
+    with open(leaf.HOME / "camera.html", "rb") as file:
+        source = re.search(r'id="eye">(.*?)</script>', leaf.embed(file.read()).decode(), re.S)[1].replace('"use strict";', "")
+    raw, sizes = b"", []
+    for image in images:
+        wide, high, left, top = leaf.place(image.size)
+        room = Image.new("RGB", (leaf.WIDE, leaf.HIGH), (114, 114, 114))
+        room.paste(image.convert("RGB").resize((wide, high), Image.BOX), (left, top))
+        raw += room.convert("RGBA").tobytes()
+        sizes.append((wide, high, left, top))
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "all.bin"), "wb") as file:
+            file.write(raw)
+        script = os.path.join(folder, "eye.js")
+        with open(script, "w", encoding="utf-8") as file:
+            file.write(source + "\nmind = wakeMind(Uint8Array.from(Buffer.from(LEAF, 'base64')));"
+                       "const all = require('fs').readFileSync(require('path').join(__dirname, 'all.bin')), step = WIDE * HIGH * 4, out = [];"
+                       "for (let i = 0; i < all.length; i += step) out.push(look(all.subarray(i, i + step))); console.log(JSON.stringify(out));")
+        made = subprocess.run(["node", script], capture_output=True, encoding="utf-8", timeout=120)
+    return [None if q is None else [((x + .5 - l) / w, (y + .5 - t) / h) for x, y in q] for q, (w, h, l, t) in zip(json.loads(made.stdout), sizes)]
+
+
 class Edges(unittest.TestCase):
     def test_sheet_is_found_on_any_desk(self):
         for name, image in CASES.items():
-            quad = edges.find(image, paper.find(paper.grey(image, 720)))
+            quad = leaf.find(image)
             self.assertIsNotNone(quad, name)
-            self.assertLess(np.abs(quad - TRUE).max(), .04, name)
+            self.assertLess(np.abs(quad - TRUE).max(), .012, name)
+
+    def test_lying_frame(self):
+        quad = leaf.look(CASES["дерево"].transpose(Image.ROTATE_90))["quad"]
+        self.assertIsNotNone(quad)
+        turned = leaf.order(np.stack([TRUE[:, 1], 1 - TRUE[:, 0]], 1))
+        self.assertLess(np.abs(quad - turned).max(), .02)
 
     def test_whole_desk_is_not_a_sheet(self):
         flat = Image.fromarray(np.random.default_rng(1).normal(200, 3, (800, 600, 3)).clip(0, 255).astype(np.uint8))
-        self.assertIsNone(edges.find(flat, np.array([(0, 0), (.92, 0), (.9, 1), (0, 1)])))
+        self.assertIsNone(leaf.find(flat))
 
     @unittest.skipUnless(shutil.which("node"), "нет Node")
     def test_phone_sees_the_same(self):
-        with open(os.path.join(HERE, "..", "lovi", "omr", "camera.html"), encoding="utf-8") as file:
-            source = re.search(r'id="eye">(.*?)</script>', file.read(), re.S)[1].replace('"use strict";', "")
-        with tempfile.TemporaryDirectory() as folder:
-            sizes = []
-            for n, image in enumerate(CASES.values()):
-                small = image.resize((180, 240), Image.BOX)
-                sizes.append(small.size)
-                with open(os.path.join(folder, f"{n}.bin"), "wb") as file:
-                    file.write(small.convert("RGBA").tobytes())
-            script = os.path.join(folder, "eye.js")
-            with open(script, "w", encoding="utf-8") as file:
-                file.write(source + f"\nconst fs = require('fs'), path = require('path');console.log(JSON.stringify({json.dumps(sizes)}"
-                           ".map(([w, h], i) => { const see = () => look(new Uint8ClampedArray(fs.readFileSync(path.join(__dirname, i + '.bin'))), w, h);"
-                           " held = null; see(); return see(); })))")
-            made = subprocess.run(["node", script], capture_output=True, encoding="utf-8", timeout=60)
-        for name, quad in zip(CASES, json.loads(made.stdout)):
+        """Программа для телефона и сеть компьютера отвечают одинаково."""
+        made = on_phone(list(CASES.values()))
+        for (name, image), quad in zip(CASES.items(), made):
             self.assertIsNotNone(quad, name)
-            self.assertLess(np.abs(np.array(quad) - TRUE).max(), .045, name)
+            self.assertLess(np.abs(np.array(quad) - leaf.look(image)["quad"]).max(), .002, name)
 
 
 class Shell(unittest.TestCase):

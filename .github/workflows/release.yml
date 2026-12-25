@@ -102,7 +102,7 @@ jobs:
             --collect-submodules lovi --collect-binaries onnxruntime --collect-all vtracer --collect-all soundcard `
             --collect-all tesserocr --collect-all zxingcpp --collect-all py7zr --collect-all pyzipper --collect-all libtorrent --collect-all verovio --collect-all sherpa_onnx --collect-all sentencepiece `
             --exclude-module imageio_ffmpeg --exclude-module deno `
-            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/scan/crisp.onnx;lovi/scan" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
+            --add-binary "$deno;." --add-data "lovi/fonts;lovi/fonts" --add-data "lovi/touchpad/page.html;lovi/touchpad" --add-data "lovi/phonecam/page.html;lovi/phonecam" --add-data "lovi/piano;lovi/piano" --add-data "lovi/strings;lovi/strings" --add-data "lovi/neural/redraw.zip;lovi/neural" --add-data "lovi/neural/erase.zip;lovi/neural" --add-data "lovi/omr/camera.html;lovi/omr" --add-data "lovi/hotkey/letters.json;lovi/hotkey" --add-data "lovi/omr/leaf.onnx;lovi/omr" --add-data "lovi/omr/leaf.bin;lovi/omr" --add-data "lovi/omr/reader/meta.json;lovi/omr/reader" --add-data "lovi/omr/reader/links.json;lovi/omr/reader" --add-data "lovi/omr/reader/instruments.json;lovi/omr/reader" --add-data "lovi/omr/reader/LICENSE;lovi/omr/reader" --add-data "lovi/omr/reader/NOTICE;lovi/omr/reader" --add-data "lovi/screentext/textspots.onnx;lovi/screentext" main.py
           if ($LASTEXITCODE) { exit 1 }
           python installer/launchers.py build $env:VERSION
           if ($LASTEXITCODE) { exit 1 }
@@ -280,23 +280,24 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION уже вышла"; exit 0; fi
           printf '%s\n' "LOVI Studio $VERSION" "" \
             "Новое:" \
-            "- Выход из трея переспрашивает, если что-то ещё идёт: видно, что именно и на сколько процентов готово." \
+            "- HotKey: одно сочетание клавиш запускает цепочку дел. Сценарий можно описать словами, есть сокращения и откат. Хранится только здесь или в облаке, как решишь." \
+            "- Clicker: нажимает и печатает вместо тебя. Записывает действия и ищет кнопку по картинке." \
+            "- Widget: виджеты на рабочем столе: три стиля, своя светлая или тёмная тема. Свой виджет делается через любой ИИ." \
+            "- Персонаж на рабочем столе: десять героев и четыре стиля рисовки. Гуляет по значкам и виджетам, его можно взять мышью и кинуть." \
+            "- Аудиоредактор вместо «Обрезать звук»: лента из кусков, запись голоса, режим «Голос и музыка», где музыка сама тише под словами." \
+            "- Удалённое управление: свои компьютеры через LOVI ID, вход по PIN из четырёх цифр." \
             "" \
-            "Сканер:" \
-            "- Белый лист на светлом столе находится: программа видит края бумаги, а не только яркость. Стол и тень от листа в скан не попадают." \
-            "- Телефон сам ищет лист и сам снимает: контур идёт за бумагой без задержки, анимация плавная, автоспуск не ждёт компьютер." \
-            "- Шторка «снимок и скан» стоит на месте, когда двигаешь увеличенный лист." \
-            "- Маркер не превращается в кляксу в чёрно-белых видах." \
-            "" \
-            "Сканер нот:" \
-            "- Лист вырезается по краям бумаги, поэтому на фото со стола ноты читаются намного точнее." \
-            "- Триоли и секстоли без цифр понимаются по арифметике такта, ноты возвращаются в свои голоса, аккорды не рвутся." \
-            "- Выгнутый лист больше не превращает две строки рояля в четыре партии." \
-            "" \
-            "Исправлено:" \
-            "- В сканерах окно снова таскается за верх, а углы у него скруглённые." \
-            "- В шапке ничего не наезжает друг на друга: в тесном окне уведомление о новой версии становится кружком." \
-            "- Тумблеры: ручка сидит ровно и не мутная в тёмной теме." \
+            "Стало лучше:" \
+            "- Сканер нот заметно точнее, читает слова песен, названия и темп." \
+            "- Торрент: очередь, тихие часы, просмотр во время загрузки, возврат удалённого." \
+            "- LOVI AI понимает на лету и предлагает, что сделать дальше." \
+            "- QR-код читается прямо с экрана." \
+            "- Новая регистрация и вход, код из письма можно вставить из буфера." \
+            "- Окно растягивается плавнее, на быстрых мониторах до 120 кадров." \
+            "- Открытые инструменты видны в шапке: переключайся одним щелчком, под стрелкой список, что идёт и что не сохранено." \
+            "- Закреплённые инструменты: док над поиском, туда можно нажать булавку или перетащить карточку." \
+            "- Плеер, архив, торрент и CDR открываются внутри программы. Файлы из системы, как раньше, отдельным окном." \
+            "- Инструменты открываются быстрее." \
             "" \
             "Windows: LOVI-Setup.exe" \
             "Mac (Apple Silicon): LOVI-mac.dmg, как открыть в первый раз написано внутри образа." > notes.md

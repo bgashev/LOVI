@@ -1,4 +1,4 @@
-"""«LOVI Камера»: телефон вместо веб-камеры и микрофона. «Видоискатель»: картинка во всё окно,
+"""«Камера»: телефон вместо веб-камеры и микрофона. «Видоискатель»: картинка во всё окно,
 под ней капсулы с действиями, настройки выезжают по шестерёнке."""
 import os
 import threading
@@ -60,7 +60,7 @@ class CameraWindow(QWidget):
 
     def __init__(self):
         super().__init__(None, Qt.Window)
-        self.setWindowTitle("LOVI Камера — окно")
+        self.setWindowTitle("Камера — окно")
         self.resize(960, 540)
         self.image = None
 
@@ -73,7 +73,7 @@ class CameraWindow(QWidget):
 
 
 class PhoneCamPage(FullPage):
-    key, title, empty = "webcam", "LOVI Камера", ""
+    key, title, empty = "webcam", "Камера", ""
     want, least = (1100, 760), (900, 640)
 
     def __init__(self, box):

@@ -16,6 +16,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .parts import font
 from .smart import halt
 from .toolparts import draw_icon
@@ -34,8 +35,8 @@ KEYS = ("loader", "convert", "compress")  # разделы по порядку �
 SHORT = {"loader": "Загрузчик", "convert": "Конвертер", "compress": "Компрессор",
          "cutout": "Фон", "photo": "Фото", "video": "Видео", "audio": "Звук", "voice": "Голос",
          "split": "Разделить", "join": "Склеить", "order": "Страницы", "qr": "QR-код", "editor": "Монтаж", "analysis": "Анализ", "metro": "Метроном", "tuner": "Тюнер", "notes": "Ноты", "dictate": "Диктовка",
-         "upscale": "Увеличить", "vector": "Вектор", "record": "Запись", "llm": "AI", "touchpad": "TouchPad", "webcam": "Камера", "disk": "Память", "timer": "Таймер",
-         "scanner": "Сканер", "screentext": "Текст", "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR",
+         "upscale": "Увеличить", "vector": "Вектор", "record": "Запись", "llm": "AI", "touchpad": "TouchPad", "webcam": "Камера", "disk": "Память", "timer": "Таймер", "hotkey": "HotKey", "clicker": "Clicker", "widget": "Widget",
+         "scanner": "Сканер", "viewphoto": "Смотреть", "viewplayer": "Плеер", "viewpdf": "PDF", "viewcdr": "CDR",
          "viewarchive": "Архив", "viewtorrent": "Торрент"}
 ZONES = ((CONVERTER, "Конвертировать"), (COMPRESSOR, "Сжать"))
 REST, ZONE = (192, 44), (164, 52)
@@ -201,7 +202,7 @@ class Island(QWidget):
     def run(self):
         if not self.frames.isActive():
             self.stamp = time.monotonic()
-            self.frames.start(15)
+            pace.tune(self.frames).start()
         self.fit()
 
     def tick(self):
@@ -231,7 +232,7 @@ class Island(QWidget):
             return
         self.editing = value
         if value:
-            self.shake.start(33)
+            self.shake.start(16)
             self.set_open(True)
         else:
             self.drop()

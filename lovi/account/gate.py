@@ -1,135 +1,39 @@
-"""Окно входа в LOVI STUDIO ID «Наполнение».
+"""Окно входа в LOVI STUDIO ID «Половины».
 
-Один вопрос на экране, коралловая жидкость прибывает с каждым шагом, справа живёт рой из
-LOVI AI. После входа форма растворяется, а рой перелетает на своё место в чате."""
+Слева регистрация, вход и код из письма, справа рой из LOVI AI: иногда он складывается в то,
+что умеет программа. После входа форма растворяется, а рой перелетает на своё место в чате."""
 import math
 import re
 import time
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPixmap, QRegion
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect,
-                               QHBoxLayout, QLineEdit, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter, QPixmap, QRegion
+from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from .. import legal, typeface
-from ..llm.swarm import Cloud, paint_halo
-from ..widgets import T, animate, button, label, window_shape
-from . import CODE, PASSWORD, api, backdrop, face, later, session
+from .. import legal, pace
+from ..llm.swarm import Cloud
+from ..showcase import GlassSegmented
+from ..widgets import T, animate, label, window_shape
+from . import CODE, PASSWORD, api, face, half, later, session
 from .codeboxes import CodeBoxes
 from .flight import FLIGHT, Flight
+from .parts import Check, Field, Fold, Go, Soft, Title, stack
 
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-STEPS = {"reg": ("name", "email", "pass"), "login": ("email", "pass"), "forgot": ("email",)}
-# (режим, поле): вопрос, пояснение, подсказка в поле
-ASK = {
-    ("reg", "name"): ("Как тебя зовут?", "Так LOVI будет обращаться к тебе.", "Имя"),
-    ("reg", "email"): ("Куда прислать код?", "Почта нужна для входа и восстановления.",
-                       "ты@почта.kz"),
-    ("reg", "pass"): ("Придумай пароль", f"Не меньше {PASSWORD} знаков.", "пароль"),
-    ("login", "email"): ("С возвращением. Твоя почта?", "Вход в LOVI STUDIO ID.", "ты@почта.kz"),
-    ("login", "pass"): ("И пароль", "Тот, что придумывал при регистрации.", "пароль"),
-    ("forgot", "email"): ("Новый пароль", "Пришлём код на почту.", "ты@почта.kz"),
-}
+ASKED = {"reg": ("name", "email", "pass"), "login": ("email", "pass"), "forgot": ("email",)}
+FIELDS = {"name": ("user", "Имя"), "email": ("mail", "Почта"), "pass": ("lock", "Пароль")}
+HELLO = "Привет! Это LOVI Studio"
+KEEP = "Имя, почту и аватарку храним на сервере LOVI"
 RESEND = 30      # секунд до повторной отправки кода
 TOP = 54         # шапка окна: за неё перетаскивают
 
 
-class Agree(QAbstractButton):
-    """Кружок согласия с галочкой."""
-
-    def __init__(self, on=False):
-        super().__init__()
-        self.setCheckable(True)
-        self.setChecked(on)
-        self.setFixedSize(22, 22)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName("Принимаю оферту и политику конфиденциальности")
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        centre = QPointF(11, 11)
-        p.setPen(QPen(QColor(T["ac" if self.isChecked() or self.hasFocus() else "mu"]), 1.5))
-        p.setBrush(QColor(T["ac" if self.isChecked() else "card"]))
-        p.drawEllipse(centre, 9, 9)
-        if self.isChecked():
-            p.setPen(QPen(QColor("#FFFFFF"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPolyline([QPointF(7, 11.4), QPointF(10, 14.2), QPointF(15.4, 8.4)])
-
-
-class Arrow(QAbstractButton):
-    """Круглая кнопка «дальше»."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(54, 54)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName("Дальше")
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        hot = self.isEnabled() and (self.underMouse() or self.hasFocus())
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["ac" if hot else "fg" if self.isEnabled() else "line"]))
-        p.drawEllipse(QRectF(1, 1, 52, 52))
-        ink = QColor("#FFFFFF" if hot else T["bg"])
-        p.setPen(QPen(ink, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawLine(QPointF(18, 27), QPointF(36, 27))
-        p.drawPolyline([QPointF(29, 20), QPointF(36, 27), QPointF(29, 34)])
-
-
-class Capsule(QAbstractButton):
-    """Белая капсула: «Уже есть аккаунт? Войти»."""
-
-    def __init__(self, question, action):
-        super().__init__()
-        self.question, self.action = question, action
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName(f"{question} {action}")
-        self.setFixedSize(self.sizeHint())
-
-    @staticmethod
-    def _font():
-        return typeface.display(13)
-
-    def sizeHint(self):
-        metrics = QFontMetricsF(self._font())
-        wide = metrics.horizontalAdvance(f"{self.question}  {self.action}")
-        return QSize(math.ceil(wide) + 44, 42)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        dark = QColor(T["bg"]).lightness() < 128
-        hot = self.underMouse() or self.hasFocus()
-        p.setPen(QPen(QColor(T["ac" if hot else "line"]), 1))
-        p.setBrush(QColor(T["card"] if dark else "#FFFFFF"))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 20.5, 20.5)
-        p.setFont(self._font())
-        metrics = QFontMetricsF(self._font())
-        x, base = 22.0, (self.height() + metrics.ascent() - metrics.descent()) / 2
-        p.setPen(QColor(T["mu"]))
-        p.drawText(QPointF(x, base), self.question)
-        p.setPen(QColor(T["ac"]))
-        p.drawText(QPointF(x + metrics.horizontalAdvance(f"{self.question}  "), base),
-                   self.action)
-
-
 def style():
     return face.sheet() + f"""
-QLabel#ask {{ color: {T['fg']}; font-family: '{typeface.DISPLAY}'; font-weight: 800; }}
-QLineEdit#bigfield {{ background: transparent; border: none; color: {T['fg']};
-  font-family: '{typeface.DISPLAY}'; font-size: 28px; font-weight: 800; padding: 0; }}
-QWidget#line {{ border: none; border-bottom: 3px solid {T['fg']}; }}
-QWidget#line[hot="true"] {{ border-bottom: 3px solid {T['ac']}; }}
-QPushButton#chip {{ background: {T['card']}; color: {T['fg']}; border: 1px solid {T['line']};
-  border-radius: 15px; min-height: 28px; max-height: 28px; padding: 0 13px; font-size: 12px;
-  font-weight: 700; }}
-QPushButton#chip:hover {{ border-color: {T['ac']}; }}
+QLineEdit {{ background: transparent; border: none; color: {T['fg']}; font-size: 15px;
+  font-weight: 600; padding: 0; selection-background-color: {T['ac']}; }}
+QPushButton#idlink {{ padding: 4px 6px 4px 1px; font-size: 13px; }}
 """
 
 
@@ -140,22 +44,18 @@ class PassGate(QWidget):
 
     def __init__(self, parent, mode="reg", updated=False, grace=0, consent=False):
         super().__init__(parent)
-        self.mode, self.step, self.index = mode, "form", 0
+        self.mode, self.step = mode, "form"
         self.updated, self.grace = updated, grace
         self.busy = False
         self.consent, self.agreed, self.agree, self.legal = consent, False, None, None
         self.values = {"name": "", "email": "", "pass": ""}
-        self.fields = {}
         self.setAccessibleName("Вход в LOVI STUDIO ID")
-        self.born = time.monotonic()
-        self.cloud, self.typed = Cloud(600), 0.0
-        self.level, self.goal = 0.0, 0.0
+        self.cloud, self.typed, self.half = Cloud(600), 0.0, half.Half()
         self.flight, self.picture = None, None
-        self.body, self.foot, self.boxes, self.go = None, None, None, None
-        self.resend_btn, self.resend_at = None, 0.0
-        self.pin, self.title = None, None  # место роя перед перелётом; крупный вопрос
-        self.clock = QTimer(self)  # волны и рой
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        self.body, self.boxes, self.resend_at = None, None, 0.0
+        self.pin, self.held = None, None  # место роя и размер окна перед перелётом
+        self.clock = QTimer(self)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         self.setStyleSheet(style())
@@ -169,63 +69,54 @@ class PassGate(QWidget):
         """Где рой на экране входа: центр и радиус."""
         if self.pin is not None:  # окно растёт под чат, а рой не должен прыгать
             return self.pin
-        radius = min(124.0, self.width() * .115)
-        return QPointF(self.width() * .79, self.height() * .41), radius
-
-    def column(self):
-        """Левый край и ширина колонки с вопросом."""
-        left = max(48, round(self.width() * .073))
-        centre, radius = self.home()
-        return left, max(360, min(570, round(centre.x() - radius - 22) - left))
+        return half.seat(self.width(), self.height())
 
     def arrange(self):
-        if self.body is None:
-            return
-        if self.title is not None and isValid(self.title):
-            self.title.setStyleSheet(f"font-size: {40 if self.width() >= 900 else 32}px;")
-        left, wide = self.column()
-        self.body.setGeometry(left, TOP + 8, wide, max(200, self.height() - TOP - 82))
-        self.foot.setGeometry(left - 4, self.height() - 66,
-                              self.width() - 2 * left + 8, 46)
+        if self.body is not None:
+            left, wide = half.column(self.width())
+            self.body.setGeometry(left, TOP, wide, max(200, self.height() - TOP - 14))
 
     # --- сборка шага -----------------------------------------------------
     def build(self):
         if self.step == "done":
             self._keep_picture()
-        self.title = None
-        for old in (self.body, self.foot):
-            if old is not None:
-                old.hide()
-                old.deleteLater()
-        self.fields, self.go, self.agree, self.boxes, self.resend_btn = {}, None, None, None, None
-        self.body, self.foot = QWidget(self), QWidget(self)
-        box = QVBoxLayout(self.body)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(12)
-        box.addStretch(2)
+        old = self.body
+        self.fields, self.rows, self.folds = {}, {}, {}
+        self.go = self.agree = self.boxes = self.resend_btn = self.switcher = None
+        self.body = QWidget(self)
+        box = stack(self.body)
+        box.addStretch(1)
+        self.title = Title(size=27)
+        self.title.resize(half.column(self.width())[1], self.title.height())
+        self.error = label("", "muted")
+        self.error.setWordWrap(True)
+        self.error.setMinimumHeight(22)
         self.skip = face.link("", self.skip_now)
-        if self.step == "form":
-            self._form(box)
-        elif self.step == "code":
-            self._code(box)
-        else:
-            self._done(box)
-        self.skip.setVisible(False)
+        self.skip.hide()
+        {"form": self._form, "code": self._code, "new": self._new}.get(self.step, self._done)(box)
+        box.addSpacing(12)
+        box.addWidget(self.error)
         box.addWidget(self.skip, 0, Qt.AlignLeft)
-        box.addStretch(3)
-        self._footer()
+        box.addStretch(1)
         self.arrange()
-        self.goal = self._goal()
+        self.say("")
         self._network(self.offline is not True, None)
-        target = next(iter(self.fields.values()), None) if self.step == "form" else self.boxes
-        self.target = target
-        self.setFocusProxy(target)
+        self.target = self.boxes or next((item for key, item in self.fields.items()
+                                          if key in self.asked() and not self.values[key]),
+                                         next(iter(self.fields.values()), None))
+        self.setFocusProxy(self.target)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
         if self.step != "done":
             self.body.show()
-            self.foot.show()
             self._appear()
-            if self.isVisible() and target:
-                target.setFocus()
+            if self.isVisible() and self.target:
+                self.target.setFocus()
+
+    def asked(self):
+        """Какие поля сейчас спрашиваем."""
+        return ("pass",) if self.step == "new" else ASKED[self.mode] if self.step == "form" else ()
 
     def _appear(self):
         """Новый шаг всплывает снизу и проявляется."""
@@ -233,151 +124,136 @@ class PassGate(QWidget):
         effect = QGraphicsOpacityEffect(body)
         effect.setOpacity(0.0)
         body.setGraphicsEffect(effect)
-        home = body.pos()
 
         def step(value):
             if isValid(body) and isValid(effect):
                 effect.setOpacity(value)
-                body.move(home.x(), home.y() + round(24 * (1 - value)))
+                body.move(body.x(), TOP + round(16 * (1 - value)))
 
         def done():
             if isValid(body):
                 body.setGraphicsEffect(None)  # без эффекта поле печатает без лишней работы
 
-        animate(body, 0.0, 1.0, 460, step, QEasingCurve.OutCubic, done)
+        animate(body, 0.0, 1.0, 340, step, QEasingCurve.OutCubic, done)
 
-    def _goal(self):
-        if self.step == "done":
-            return 1.9
-        if self.step == "code":
-            return .85
-        return (self.index + .4) / (len(STEPS[self.mode]) + 1)
+    def _head(self, box, text, note=""):
+        self.title.set_text(text)
+        box.addWidget(self.title)
+        self.note = label(note, "muted")
+        self.note.setWordWrap(True)
+        if note:
+            box.addSpacing(5)
+            box.addWidget(self.note)
+        box.addSpacing(18)
 
-    def _footer(self):
-        row = QHBoxLayout(self.foot)
-        row.setContentsMargins(4, 0, 4, 0)
-        if self.mode == "reg":
-            capsule, to = Capsule("Уже есть аккаунт?", "Войти"), "login"
-        else:
-            capsule, to = Capsule("Нет аккаунта?", "Создать"), "reg"
-        capsule.clicked.connect(lambda _=False: QTimer.singleShot(0, lambda: self.switch(to)))
-        self.capsule = capsule
-        row.addWidget(capsule)
-        row.addStretch()
-        row.addWidget(face.link("Выйти из программы", self.refused.emit))
+    def _field(self, key, placeholder=""):
+        kind, name = FIELDS[key]
+        row = Field(kind, placeholder or name, self.values[key], key == "pass",
+                    60 if key == "name" else 120)
+        row.input.textChanged.connect(lambda text, key=key: self._typed(key, text))
+        row.input.returnPressed.connect(lambda key=key: self._next(key))
+        self.rows[key], self.fields[key] = row, row.input
+        return row
 
-    def _text(self, box, text, name="muted"):
-        item = label(text, name)
-        item.setWordWrap(True)
-        box.addWidget(item)
-        return item
-
-    def _head(self, box, title, text):
-        head = self.title = label(title, "ask")
-        head.setWordWrap(True)
-        box.addWidget(head)
-        self._text(box, text)
-
-    def _error(self, box):
-        self.error = label("", "bad")
-        self.error.setWordWrap(True)
-        self.error.setMinimumHeight(18)
-        box.addWidget(self.error)
-
-    def _line(self, box, key, placeholder, arrow=True):
-        """Крупное поле с чертой; у пароля — «показать», справа круглая «дальше»."""
-        line = QWidget()
-        line.setObjectName("line")
-        line.setAttribute(Qt.WA_StyledBackground)
-        line.setProperty("hot", False)
-        row = QHBoxLayout(line)
-        row.setContentsMargins(0, 0, 0, 10)
-        row.setSpacing(12)
-        item = Field(line)
-        item.setObjectName("bigfield")
-        item.setPlaceholderText(placeholder)
-        item.setAccessibleName(placeholder)
-        item.setMaxLength(60 if key == "name" else 120)
-        item.setFixedHeight(52)
-        item.setText(self.values[key])
-        item.textChanged.connect(lambda text, key=key: self._typed(key, text))
-        item.returnPressed.connect(self.submit)
-        row.addWidget(item, 1)
-        if key == "pass":
-            item.setEchoMode(QLineEdit.Password)
-
-            def peek():
-                hidden = item.echoMode() == QLineEdit.Password
-                item.setEchoMode(QLineEdit.Normal if hidden else QLineEdit.Password)
-                eye.setText("скрыть" if hidden else "показать")
-                item.setFocus()
-
-            eye = face.link("показать", peek)
-            row.addWidget(eye)
-        if arrow:
-            self.go = Arrow()
-            self.go.clicked.connect(lambda _=False: self.submit())
-            row.addWidget(self.go)
-        box.addWidget(line)
-        self.fields[key] = item
+    def _next(self, key):
+        """Enter ведёт к следующему пустому полю, а когда всё заполнено — дальше."""
+        for other in self.asked():
+            if other != key and not self.values[other].strip():
+                return self.fields[other].setFocus()
+        self.submit()
 
     def _typed(self, key, text):
         self.values[key] = text
         self.typed = time.monotonic()  # рой слушает
+        if self.rows[key].wrong:
+            self.rows[key].mark(False)
+            self.say("")
+        if key == "name" and self.mode == "reg":
+            self.title.set_text(self.greeting())
+
+    def greeting(self):
+        """Имя появляется в приветствии прямо во время набора."""
+        name = " ".join(self.values["name"].split())
+        return f"Привет, {name}!" if name else HELLO
 
     def _form(self, box):
-        mode = self.mode
-        key = STEPS[mode][self.index]
-        if self.index:
-            chips = QHBoxLayout()
-            chips.setSpacing(8)
-            for number, name in enumerate(STEPS[mode][:self.index]):
-                text = self.values[name].strip()
-                text = text if len(text) <= 26 else text[:25] + "…"
-                chips.addWidget(button("✓  " + text.replace("&", "&&"), "chip",
-                                       lambda number=number: QTimer.singleShot(
-                                           0, lambda: self.jump(number))))
-            chips.addStretch()
-            box.addLayout(chips)
-        if self.updated and not self.index:
-            self._text(box, "LOVI обновилась: теперь нужен аккаунт. Файлы и настройки на месте.",
-                       "accent")
-        title, note, placeholder = ASK[(mode, key)]
-        self._head(box, title, note)
-        self._line(box, key, placeholder)
-        self._error(box)
-        last = self.index == len(STEPS[mode]) - 1
-        if last and self._needs_consent():
-            self._consent(box)
-        if last and mode == "login":
-            box.addWidget(face.link("Забыл пароль", lambda: QTimer.singleShot(
-                0, lambda: self.switch("forgot"))), 0, Qt.AlignLeft)
-        elif mode == "forgot":
-            box.addWidget(face.link("Назад ко входу", lambda: QTimer.singleShot(
-                0, lambda: self.switch("login"))), 0, Qt.AlignLeft)
-        elif mode == "reg" and key == "email":
-            self._text(box, "Имя, почту и аватарку храним на сервере LOVI.")
+        if self.mode == "forgot":
+            self._head(box, "Восстановим доступ", "Пришлём код на почту.")
+            box.addWidget(self._field("email"))
+            box.addSpacing(18)
+            self.go = Go("Прислать код", self.submit)
+            box.addWidget(self.go)
+            box.addSpacing(10)
+            box.addWidget(Soft("", "Назад ко входу", self._later(lambda: self.switch("login"))),
+                          0, Qt.AlignLeft)
+            return
+        reg = self.mode == "reg"
+        self._head(box, self.greeting() if reg else "С возвращением",
+                   "LOVI обновилась: теперь нужен аккаунт. Файлы и настройки на месте."
+                   if self.updated else "")
+        self.switcher = GlassSegmented([("reg", "Регистрация"), ("login", "Вход")], self.mode, 118, 40)
+        self.switcher.changed.connect(self.switch)
+        box.addWidget(self.switcher, 0, Qt.AlignLeft)
+        box.addSpacing(14)
+        self.folds["name"] = Fold(self._field("name"))
+        box.addWidget(self.folds["name"])
+        for key in ("email", "pass"):
+            box.addWidget(self._field(key))
+            box.addSpacing(9)
+        self.folds["agree"] = Fold(self._consent(), 0)
+        self.folds["forgot"] = Fold(self._lost(), 0)
+        box.addWidget(self.folds["agree"])
+        box.addWidget(self.folds["forgot"])
+        box.addSpacing(9)
+        self.go = Go("", self.submit)
+        box.addWidget(self.go)
+        self._shape(False)
+
+    def _shape(self, soft):
+        """Регистрация и вход — одна форма: лишние строки сворачиваются на месте."""
+        reg = self.mode == "reg"
+        self.folds["name"].turn(reg, soft)
+        self.folds["agree"].turn(self._needs_consent(), soft)
+        self.folds["forgot"].turn(not reg, soft)
+        self.go.say("Создать аккаунт" if reg else "Войти")
+        self.fields["pass"].setPlaceholderText(f"Пароль, от {PASSWORD} знаков" if reg else "Пароль")
+
+    @staticmethod
+    def _later(work):
+        """Из обработчика кнопки, которая сейчас исчезнет, — отложенно."""
+        return lambda: QTimer.singleShot(0, work)
+
+    def _lost(self):
+        row = QWidget()
+        row.setMinimumHeight(34)
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(face.link("Забыл пароль", self._later(lambda: self.switch("forgot"))))
+        line.addStretch()
+        return row
 
     def _needs_consent(self):
         """Регистрация — всегда с согласием; вход и сброс — пока условия не приняты."""
         return self.mode == "reg" or self.consent
 
-    def _consent(self, box):
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
+    def _consent(self):
+        holder = QWidget()
+        holder.setMinimumHeight(38)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(1, 0, 0, 0)
         row.setSpacing(10)
-        self.agree = Agree(self.agreed)
+        self.agree = Check(self.agreed)
         self.agree.toggled.connect(self._agreed)
         row.addWidget(self.agree, 0, Qt.AlignVCenter)
-        link = f"<a style='color:{T['ac']}; text-decoration:none' href="
-        words = label(f"Принимаю {link}'offer'>оферту</a>, {link}'privacy'>политику "
-                      f"конфиденциальности</a><br>и {link}'rules'>правила</a>", "muted")
+        link = f"<a style='color:{T['fg']}; text-decoration:none; font-weight:700' href="
+        words = label(f"Принимаю {link}'offer'>оферту</a>, {link}'privacy'>политику</a> "
+                      f"и {link}'rules'>правила</a>", "muted")
         words.setTextFormat(Qt.RichText)
         words.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
         words.linkActivated.connect(self.read)
         row.addWidget(words)
         row.addStretch()
-        box.addLayout(row)
+        return holder
 
     def _agreed(self, on):
         self.agreed = on
@@ -388,139 +264,158 @@ class PassGate(QWidget):
         self.legal = legal.LegalSheet(self, key)
 
     def _code(self, box):
-        self._head(box, "Лови код",
-                   f"Отправили {CODE} цифр на {self.values['email'].strip()}. "
-                   "Не видно письма — загляни в «Спам».")
-        wide = self.column()[1]
-        cell = min(72, (wide - 8 - 10 * (CODE - 1)) // CODE)
-        self.boxes = CodeBoxes(cell, 10)
+        self._head(box, "Код из письма", f"Отправили на {self.values['email'].strip()}")
+        wide = half.column(self.width())[1]
+        self.boxes = CodeBoxes(min(50, (wide - 16 - 8 * (CODE - 1)) // CODE), 8)
         self.boxes.changed.connect(self._coded)
-        self.boxes.filled.connect(lambda _: None if self.mode == "forgot" else self.submit())
+        self.boxes.filled.connect(lambda _: self.submit())
         box.addWidget(self.boxes, 0, Qt.AlignLeft)
-        if self.mode == "forgot":
-            self._text(box, f"Новый пароль, не меньше {PASSWORD} знаков")
-            self._line(box, "pass", "новый пароль", arrow=False)
-        self._error(box)
-        self.go = face.ink("Сменить пароль" if self.mode == "forgot" else "Подтвердить",
-                           self.submit)
-        box.addWidget(self.go, 0, Qt.AlignLeft)
-        links = QHBoxLayout()
-        links.setSpacing(10)
-        links.addWidget(face.link("Вставить из буфера", self.paste))
-        self.resend_btn = face.link("", self.again)
-        links.addWidget(self.resend_btn)
-        links.addWidget(face.link("Изменить почту", lambda: QTimer.singleShot(0, self.back)))
-        links.addStretch()
-        box.addLayout(links)
+        box.addSpacing(16)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(Soft("paste", "Вставить", self.paste))
+        self.resend_btn = Soft("again", "Отправить ещё раз", self.again)
+        row.addWidget(self.resend_btn)
+        row.addStretch()
+        box.addLayout(row)
+        box.addSpacing(8)
+        box.addWidget(face.link("Изменить почту", self._later(self.back)), 0, Qt.AlignLeft)
         self.resend_at = time.monotonic() + RESEND
         self._countdown()
 
-    def _coded(self, _):
+    def _new(self, box):
+        self._head(box, "Новый пароль", "Код подошёл. Придумай новый пароль.")
+        box.addWidget(self._field("pass", f"Новый пароль, от {PASSWORD} знаков"))
+        box.addSpacing(18)
+        self.go = Go("Сохранить и войти", self.submit)
+        box.addWidget(self.go)
+
+    def _coded(self, code):
         self.typed = time.monotonic()
+        if code:
+            self.say("")
 
     def paste(self):
         if self.boxes and not self.busy:
-            self.boxes.set(QApplication.clipboard().text())
             self.boxes.setFocus()
+            if not self.boxes.paste() and self.boxes and not self.boxes.code:
+                self.say("В буфере нет кода")
 
     def _countdown(self):
         if self.resend_btn is None:
             return
         left = math.ceil(self.resend_at - time.monotonic())
-        text = f"Ещё раз через {left} с" if left > 0 else "Отправить код ещё раз"
-        if self.resend_btn.text() != text:
-            self.resend_btn.setText(text)
-            self.resend_btn.setEnabled(left <= 0 and not self.busy)
+        self.resend_btn.say(f"Ещё раз через {left} с" if left > 0 else "Отправить ещё раз")
+        self.resend_btn.setEnabled(left <= 0 and not self.busy)
 
     def _done(self, box):
         """Вошли: сразу говорим окну, дальше рой летит в чат."""
-        self.error = label("", "bad")
         QTimer.singleShot(0, self.entered.emit)
 
     # --- действия ----------------------------------------------------------
     def skip_now(self):
         if self.consent and not self.agreed:
-            # галочка живёт на последнем шаге — ведём туда
-            self.index = len(STEPS[self.mode]) - 1
-            self.step = "form"
-            self.build()
-            return self.say("Отметь, что принимаешь оферту и политику.")
+            if self.agree is None:   # галочка живёт на форме
+                self.mode, self.step = "reg", "form"
+                self.build()
+            return self.say("Отметь, что принимаешь условия", True)
         self.skipped.emit()
 
     def switch(self, mode):
         if self.busy:
+            if self.switcher is not None and self.switcher.key() != self.mode:
+                self.switcher.select(self.mode)
             return
-        self.mode, self.step, self.index = mode, "form", 0
-        self.values["pass"] = ""
-        self.build()
-
-    def jump(self, index):
-        if self.busy:
+        if mode == self.mode and self.step == "form":
             return
-        self.index = index
-        self.values["pass"] = ""
-        self.build()
+        soft = self.step == "form" and "forgot" not in (mode, self.mode)
+        self.mode, self.step, self.code = mode, "form", ""
+        self.verified = None
+        if not soft:
+            self.values["pass"] = ""
+            return self.build()
+        if self.switcher.key() != mode:
+            self.switcher.select(mode)
+        for row in self.rows.values():
+            row.mark(False)
+        self._shape(True)
+        self.title.set_text(self.greeting() if mode == "reg" else "С возвращением")
+        self.say("")
+        self.fields["name" if mode == "reg" and not self.values["name"] else "email"].setFocus()
 
     def back(self):
-        if self.busy:
-            return
-        self.step = "form"
-        self.index = STEPS[self.mode].index("email")
-        self.values["pass"] = ""
-        self.build()
+        """К форме, откуда отправляли код."""
+        if not self.busy:
+            self.step = "form"
+            self.build()
+            self.fields["email"].setFocus()
+            self.fields["email"].selectAll()
 
-    def say(self, text):
+    def say(self, text, bad=None):
+        """Строка под формой: подсказка или то, что не так."""
+        bad = bool(text) if bad is None else bad
+        if not text and self.step == "form" and self.mode == "reg":
+            text, bad = KEEP, False
         self.error.setText(text)
-        if text:
+        self.error.setStyleSheet(f"color: {T['bad' if bad else 'mu']}")
+        if bad:
             self._shake()
 
     def _shake(self):
         body = self.body
         if body is None or not self.isVisible() or body.graphicsEffect():
             return
-        left = self.column()[0]
+        left = half.column(self.width())[0]
 
         def step(value):
             if isValid(body):
-                body.move(left + round(10 * math.sin(value * math.pi * 6) * (1 - value)), body.y())
+                body.move(left + round(7 * math.sin(value * math.pi * 5) * (1 - value)), body.y())
 
-        animate(body, 0.0, 1.0, 380, step)
+        animate(body, 0.0, 1.0, 340, step)
 
     def _check(self, key) -> str:
         if key == "name" and not self.values["name"].strip():
-            return "Напиши, как тебя зовут."
+            return "Напиши имя"
         if key == "email" and not EMAIL.match(self.values["email"].strip()):
-            return "Это не похоже на почту."
+            return "Проверь почту"
         if key == "pass":
             if self.mode == "login" and not self.values["pass"]:
-                return "Введи пароль."
+                return "Введи пароль"
             if self.mode != "login" and len(self.values["pass"]) < PASSWORD:
-                return f"Пароль короче {PASSWORD} знаков."
+                return f"Пароль короче {PASSWORD} знаков"
         return ""
 
+    def trouble(self):
+        """(поле, что не так) или ("", "")."""
+        for key in self.asked():
+            wrong = self._check(key)
+            if wrong:
+                return key, wrong
+        if self.step == "form" and self._needs_consent() and not self.agreed:
+            return "", "Отметь, что принимаешь условия"
+        if self.step == "code" and len(self.boxes.code) < CODE:
+            return "", f"Нужны все {CODE} цифр"
+        return "", ""
+
     def problem(self) -> str:
-        """Что не так на этом шаге; пустая строка, если всё в порядке."""
-        if self.step == "form":
-            wrong = self._check(STEPS[self.mode][self.index])
-            if not wrong and self.index == len(STEPS[self.mode]) - 1 \
-                    and self._needs_consent() and not self.agreed:
-                wrong = "Отметь, что принимаешь оферту и политику."
-            return wrong
-        if len(self.boxes.code) < CODE:
-            return f"Нужны все {CODE} цифр кода."
-        return self._check("pass") if self.mode == "forgot" else ""
+        return self.trouble()[1]
 
     def _busy(self, on):
         self.busy = on
-        for item in (self.go, getattr(self, "capsule", None)):
-            if item is not None and isValid(item):
-                item.setEnabled(not on)
+        if self.go is not None and isValid(self.go):
+            self.go.setEnabled(not on)
+            self.go.spin(on)
+        for item in self.fields.values():
+            if isValid(item):
+                item.setReadOnly(on)
+        if self.boxes is not None and isValid(self.boxes):
+            self.boxes.locked = on
 
     def _run(self, work, done):
         if self.busy:
             return
+        self.say("Проверяю…" if self.step == "code" else "", False)
         self._busy(True)
-        self.say("")
 
         def finish(value, error):
             self._busy(False)
@@ -531,12 +426,12 @@ class PassGate(QWidget):
     def submit(self):
         if self.step == "done" or self.busy:
             return
-        wrong = self.problem()
+        key, wrong = self.trouble()
         if wrong:
+            if key:
+                self.rows[key].mark(True)
+                self.fields[key].setFocus()
             return self.say(wrong)
-        if self.step == "form" and self.index < len(STEPS[self.mode]) - 1:
-            self.index += 1  # следующий вопрос; из обработчика поля — отложенно
-            return QTimer.singleShot(0, self.build)
         name, email = self.values["name"].strip(), self.values["email"].strip()
         password, mode = self.values["pass"], self.mode
         if self.step == "form":
@@ -554,21 +449,35 @@ class PassGate(QWidget):
                     session.keep(answer)
                 return bool(answer)
             return self._run(work, self._signed)
-        code = self.boxes.code
-        if mode == "forgot":
+        if self.step == "new":
             def work():
-                answer = api.verify("recovery", email, code) if not self.verified else self.verified
-                self.verified = answer
+                answer = self.verified
                 api.update(answer["access_token"], password=password)
                 session.keep(answer)
                 self._pull()
-        else:
-            def work():
-                session.keep(api.verify("signup", email, code))
-                self._pull()
+            return self._run(work, self._confirmed)
+        code = self.boxes.code
+        if mode == "forgot":
+            return self._run(lambda: api.verify("recovery", email, code), self._recovered)
+
+        def work():
+            session.keep(api.verify("signup", email, code))
+            self._pull()
         self._run(work, self._confirmed)
 
     verified = None  # код сброса принят: повторно его сервер не примет
+
+    def _recovered(self, answer, error):
+        if error or not answer:
+            return self._refused(error)
+        self.verified, self.step = answer, "new"
+        self.values["pass"] = ""
+        self.build()
+
+    def _refused(self, error):
+        self.boxes.refuse()
+        self.boxes.setFocus()
+        self.say(str(error) if error else "Код не подошёл")
 
     @staticmethod
     def _pull():
@@ -589,7 +498,7 @@ class PassGate(QWidget):
     def _sent(self, _, error):
         if error:
             return self.say(str(error))
-        self.step, self.verified = "code", None
+        self.values["pass"], self.step, self.verified = "", "code", None
         self.build()
 
     def _signed(self, inside, error):
@@ -600,8 +509,8 @@ class PassGate(QWidget):
 
     def _confirmed(self, _, error):
         if error:
-            if self.step == "code" and not self.verified:
-                self.boxes.set("")
+            if self.step == "code":
+                return self._refused(error)
             return self.say(str(error))
         who = session.who()
         self.values.update(name=who.get("name") or self.values["name"],
@@ -618,7 +527,7 @@ class PassGate(QWidget):
         self._run(work, self._resent)
 
     def _resent(self, _, error):
-        self.say(str(error) if error else "Отправили новый код.")
+        self.say(str(error) if error else "Отправили новый код", bool(error))
 
     def _network(self, online, error):
         if error is None and self.offline is None and not online:
@@ -635,19 +544,18 @@ class PassGate(QWidget):
         picture = QPixmap(self.size() * self.devicePixelRatioF())
         picture.setDevicePixelRatio(self.devicePixelRatioF())
         picture.fill(Qt.transparent)
-        for part in (self.body, self.foot):
-            part.render(picture, part.pos(), QRegion(), QWidget.DrawChildren)
+        self.body.render(picture, self.body.pos(), QRegion(), QWidget.DrawChildren)
         self.picture = picture
 
     def hold(self):
         """Запомнить, где рой, до того как окно начнёт менять размер."""
         self.pin = self.home()
+        self.cloud.sign, self.half.quiet, self.held = "", True, self.size()
 
     def fly(self, target, done):
         """«Сквозь рой»: ныряем внутрь, искры собираются в орбиты и садятся в target
         (виджет Swarm в чате; None — пустого чата нет), потом done()."""
-        for part in (self.body, self.foot):
-            part.hide()
+        self.body.hide()
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         if target is not None:
             target.ghost = True
@@ -685,20 +593,14 @@ class PassGate(QWidget):
         return "hear" if time.monotonic() - self.typed < .9 else "idle"
 
     def tick(self):
+        if self.held is None:
+            self.cloud.sign = self.half.shape()
         self.cloud.advance(self.mood())
-        self.level += (self.goal - self.level) * .09
         if self.flight is not None:
             return  # кадры перелёта рисует его анимация
         self._countdown()
-        focus = QApplication.focusWidget()
-        for item in self.fields.values():
-            if isValid(item):
-                line, hot = item.parentWidget(), item is focus
-                if line.property("hot") != hot:
-                    line.setProperty("hot", hot)
-                    line.style().unpolish(line)
-                    line.style().polish(line)
-        self.update()
+        if not pace.stretching():
+            self.update(half.panel(self.width(), self.height()))   # форма слева стоит: её не трогаем
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -714,32 +616,22 @@ class PassGate(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setClipPath(window_shape(self.rect()))
         if self.flight is None:
-            self._scene(p)
-            centre, radius = self.home()
-            paint_halo(p, centre, radius * 104 / 72)
-            self.cloud.paint(p, centre, radius, math.sqrt(radius / 72))
+            half.ground(p, self.rect())
+            half.head(p, half.column(self.width())[0])
+            self.half.paint(p, self.held or self.size(), self.devicePixelRatioF(), self.cloud)
             return
+        p.setClipPath(window_shape(self.rect()))
         self.flight.paint_under(p, self.rect())
         left = self.flight.form_left()
-        if left > 0:  # форма и жидкость тают в самом начале
+        if left > 0:  # форма и плашка тают в самом начале
             p.setOpacity(left)
-            self._scene(p)
+            half.head(p, half.column(self.width())[0])
+            self.half.paint(p, self.held or self.size(), self.devicePixelRatioF())
             if self.picture is not None:
                 p.drawPixmap(0, 0, self.picture)
             p.setOpacity(1.0)
         self.flight.paint(p)
-
-    def _scene(self, p):
-        backdrop.paint(p, self.width(), self.height(), time.monotonic() - self.born, self.level)
-        font = typeface.logo(17, QFont.ExtraBold)
-        p.setFont(font)
-        left = self.column()[0]
-        p.setPen(QColor(T["fg"]))
-        p.drawText(QPointF(left, 34), "LOVI")
-        p.setPen(QColor(T["ac"]))
-        p.drawText(QPointF(left + QFontMetricsF(font).horizontalAdvance("LOVI "), 34), "ID")
 
     def hideEvent(self, event):
         self.clock.stop()
@@ -751,12 +643,3 @@ class PassGate(QWidget):
     def mousePressEvent(self, event):
         if event.position().y() < TOP:
             event.ignore()  # за верх окно по-прежнему перетаскивают
-
-
-class Field(QLineEdit):
-    """Поле без рамки: черту под ним рисует строка."""
-
-    def keyPressEvent(self, event):
-        super().keyPressEvent(event)
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            event.accept()

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QPr
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..parts import font
-from .. import tips
+from .. import pace, tips
 from ..accent import shades
 from ..widgets import corner, T, groove, thumb, window_shape
 from . import guides
@@ -137,6 +137,12 @@ def backdrop(p, rect):
     ratio = p.device().devicePixelRatioF()
     key = (round(rect.width()), round(rect.height()), ratio, T["bg"], T["ac"], dark())
     made = _backdrops.get(key)
+    if made is None and pace.stretching():   # размер меняется каждый кадр: без зерна и без запаса
+        p.save()
+        p.fillRect(rect, QColor(T["bg"]))
+        _glow(p, rect)
+        p.restore()
+        return
     if made is None:
         if len(_backdrops) >= 4:
             _backdrops.pop(next(iter(_backdrops)))
@@ -154,7 +160,7 @@ def backdrop(p, rect):
 _backdrops = {}
 
 
-def _backdrop(p, rect):
+def _glow(p, rect):
     p.save()
     p.setClipRect(rect, Qt.IntersectClip)
     p.translate(rect.center().x(), rect.bottom() + rect.height() * .06)
@@ -167,6 +173,10 @@ def _backdrop(p, rect):
     glow.setColorAt(1, tint("ac", 0))
     p.fillRect(QRectF(-100, -100, 200, 200), glow)
     p.restore()
+
+
+def _backdrop(p, rect):
+    _glow(p, rect)
     p.save()
     p.setCompositionMode(QPainter.CompositionMode_Overlay)
     p.setOpacity(.02)
@@ -237,6 +247,8 @@ ICONS = {
     "close": (((6, 6), (18, 18)), ((18, 6), (6, 18))),
     "file": (((6, 3), (14, 3), (19, 8), (19, 21), (6, 21), (6, 3)), ((14, 3), (14, 8), (19, 8))),
     "pack": (((4, 8), (12, 4), (20, 8), (20, 16), (12, 20), (4, 16), (4, 8)), ((4, 8), (12, 12), (20, 8)), ((12, 12), (12, 20))),
+    "left": (((14, 7), (9, 12), (14, 17)),),
+    "right": (((10, 7), (15, 12), (10, 17)),),
     "up": (((7, 14), (12, 9), (17, 14)),),
     "globe": (((21.0, 12.0), (20.86, 13.56), (20.46, 15.08), (19.79, 16.5), (18.89, 17.79), (17.79, 18.89), (16.5, 19.79), (15.08, 20.46), (13.56, 20.86), (12.0, 21.0), (10.44, 20.86), (8.92, 20.46), (7.5, 19.79), (6.21, 18.89), (5.11, 17.79), (4.21, 16.5), (3.54, 15.08), (3.14, 13.56), (3.0, 12.0), (3.14, 10.44), (3.54, 8.92), (4.21, 7.5), (5.11, 6.21), (6.21, 5.11), (7.5, 4.21), (8.92, 3.54), (10.44, 3.14), (12.0, 3.0), (13.56, 3.14), (15.08, 3.54), (16.5, 4.21), (17.79, 5.11), (18.89, 6.21), (19.79, 7.5), (20.46, 8.92), (20.86, 10.44), (21.0, 12.0)), ((16.2, 12.0), (16.09, 14.0), (15.78, 15.9), (15.28, 17.61), (14.62, 19.04), (13.82, 20.11), (12.93, 20.77), (12.0, 21.0), (11.07, 20.77), (10.18, 20.11), (9.38, 19.04), (8.72, 17.61), (8.22, 15.9), (7.91, 14.0), (7.8, 12.0), (7.91, 10.0), (8.22, 8.1), (8.72, 6.39), (9.38, 4.96), (10.18, 3.89), (11.07, 3.23), (12.0, 3.0), (12.93, 3.23), (13.82, 3.89), (14.62, 4.96), (15.28, 6.39), (15.78, 8.1), (16.09, 10.0), (16.2, 12.0)), ((3, 12), (21, 12)),),
     "down": (((7, 10), (12, 15), (17, 10)),),
@@ -815,12 +827,12 @@ class FileChip(QWidget):
 
     def __init__(self, name, size, remove):
         super().__init__()
-        self.name = name
+        self.name, self.bare = name, False      # bare: вместо значка стоит картинка файла
         self.note = size if isinstance(size, str) else f"{size:,} знаков".replace(",", " ")
         metrics = QFontMetrics(font(12))
         self.shown = metrics.elidedText(name, Qt.ElideMiddle, 190)
         small = QFontMetrics(font(11, False)).horizontalAdvance(self.note)
-        self.setFixedSize(max(metrics.horizontalAdvance(self.shown), small) + 74, 42)
+        self.setFixedSize(max(metrics.horizontalAdvance(self.shown), small) + 81, 42)
         self.setToolTip(name)
         self.setAccessibleName(f"Приложен файл {name}")
         self.cross = Round("close", "Убрать файл", remove, 28)
@@ -833,14 +845,15 @@ class FileChip(QWidget):
         p.setPen(QPen(tint("ac", .55), 1))
         p.setBrush(tint("ac", .13))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
-        draw(p, "file", QPointF(20, 21), 18, T["ac"])
+        if not self.bare:
+            draw(p, "file", QPointF(20, 21), 18, T["ac"])
         p.setFont(font(12))
         p.setPen(QColor(T["fg"]))
-        p.drawText(QRectF(36, 5, self.width() - 68, 17), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(43 if self.bare else 36, 5, self.width() - 68, 17), Qt.AlignLeft | Qt.AlignVCenter,
                    self.shown)
         p.setFont(font(11, False))
         p.setPen(QColor(T["mu"]))
-        p.drawText(QRectF(36, 21, self.width() - 68, 16), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(43 if self.bare else 36, 21, self.width() - 68, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    self.note)
         p.end()
 
@@ -1360,7 +1373,7 @@ class ModelSheet(QWidget):
         # всплытие считаем своим точным таймером и двигаем готовый снимок шторки: стеклу с зерном
         # и карточкам не приходится перерисовываться на каждом кадре
         self.rise = QTimer(self)
-        self.rise.setInterval(16)
+        pace.tune(self.rise)
         self.rise.setTimerType(Qt.PreciseTimer)
         self.rise.timeout.connect(self.rise_tick)
         self.rise_began = 0.0

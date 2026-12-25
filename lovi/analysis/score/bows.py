@@ -175,6 +175,9 @@ def track(key, count, notes, length, stop=lambda: False):
                 legato = bool(before) and not before[4] and at - before[0] - before[1] < .03 and before[2] != midi
                 piece = bow("solo" if solo else bank, midi, seconds, loud, legato, spare, cents, rng)
                 begin = at + late - (.03 if legato else .05) + rng.uniform(-.006, .008)
+            if hasattr(loud, "grow"):           # вилка под длинной нотой: звук растёт или тает внутри неё
+                way = np.clip(np.arange(piece.shape[1]) / (loud.size * RATE), 0, 1)
+                piece = piece * (loud.grow ** way).astype(np.float32)
             a = max(0, int(begin * RATE))
             size = min(piece.shape[1], length - a)
             if size > 0:

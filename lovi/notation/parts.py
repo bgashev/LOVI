@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from ..analysis.icons import IconButton, draw
+from ..parts import font
 from ..studio import card, face, text
 from ..toolparts import painter
 from ..voiceparts import cool
@@ -621,6 +622,49 @@ class Song(QWidget):
             else:
                 p.drawRoundedRect(QRectF(self.width() - 150, y + 3, 132, 40), 20, 20)
                 text(p, QRectF(self.width() - 110, y, 50, self.STEP), self.values.get(name, ""), 14, None, 700)
+
+
+class Looks(QWidget):
+    """Тема в одном месте: отдельно у листа с нотами, отдельно у всей программы."""
+    sheet = Signal(str)
+    whole = Signal(str)
+    WIDE, HIGH = 424, 168
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        from ..screenrec.keys import ModeSwitch
+        self.paper = ModeSwitch((("same", "Как в LOVI"), ("light", "Светлый"), ("dark", "Тёмный")), self, name="Тема листа")
+        self.program = ModeSwitch((("system", "Как в системе"), ("light", "Светлая"), ("dark", "Тёмная")), self, name="Тема программы")
+        for one, y, signal in ((self.paper, 40, self.sheet), (self.program, 114, self.whole)):
+            one.setFixedSize(self.WIDE - 32, 38)
+            one.move(16, y)
+            one.setFocusPolicy(Qt.NoFocus)
+            one.changed.connect(lambda key, one=one, signal=signal: (one.select(key), signal.emit(key)))
+        self.hide()
+
+    def show_at(self, right, top, paper, program):
+        self.paper.select(paper or "same")
+        self.program.select(program if program in self.program.keys else "system")
+        self.setGeometry(int(right - self.WIDE), int(top), self.WIDE, self.HIGH)
+        self.show()
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+    def paintEvent(self, _):
+        from ..screenrec.tiles import icon
+        p = painter(self)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(T["line"]), 1.4))
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 24, 24)
+        p.setFont(font(12))
+        for y, sign, words in ((14, "file", "Лист с нотами"), (88, "window", "Вся программа")):
+            icon(p, sign, QPointF(26, y + 9), T["mu"], 17)
+            p.setPen(QColor(T["fg"]))
+            p.drawText(QRectF(42, y, 300, 19), Qt.AlignLeft | Qt.AlignVCenter, words)
+        p.end()
 
 
 class Mixer(QWidget):

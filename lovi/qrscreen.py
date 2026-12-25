@@ -2,7 +2,7 @@
 import json
 import os
 
-from PySide6.QtCore import QMarginsF, QRect, QRectF, QSizeF, Qt, QUrl
+from PySide6.QtCore import QMarginsF, QRect, QRectF, QSizeF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QPageLayout, QPageSize
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
@@ -32,6 +32,39 @@ class QrScreen(FullPage):
         self.bridge, self.channel = qr.Bridge(self), QWebChannel(self)
         self.channel.registerObject("app", self.bridge)
         page.setWebChannel(self.channel)
+        page.renderProcessTerminated.connect(self.fell)
+        self.falls, self.ready, self.later = 0, False, []
+        page.loadFinished.connect(self.loaded)
+        self.eye = None
+        self.destroyed.connect(self.bridge.stop)
+
+    def run(self, line):
+        """Команда странице. Пока она грузится, команды ждут."""
+        self.view.page().runJavaScript(line) if self.ready else self.later.append(line)
+
+    def loaded(self, ok):
+        self.ready = bool(ok)
+        if ok:
+            for line in self.later:
+                self.view.page().runJavaScript(line)
+            self.later = []
+
+    def fell(self, how, _):
+        """Страница упала (память, драйвер): поднимаем её, набранное вернётся само."""
+        if how == QWebEnginePage.RenderProcessTerminationStatus.NormalTerminationStatus:
+            return
+        self.ready, self.falls = False, self.falls + 1
+        if self.falls <= 5:
+            QTimer.singleShot(200 * self.falls, self.view.reload)
+
+    def capture(self):
+        """Найти QR-код на экране."""
+        from . import qreye
+        self.load()
+        if self.eye is None:
+            self.eye = qreye.Eye(self.box.host)
+            self.eye.found.connect(self.bridge.tell)
+        self.eye.look()
 
     def status(self):
         return "Всё рисуется на этом компьютере"
@@ -73,21 +106,32 @@ class QrScreen(FullPage):
         theme = qr.theme_css()
         if theme == self.theme:
             return
-        self.theme = theme
+        first, self.theme = not self.theme, theme
+        self.view.page().setBackgroundColor(QColor(T["bg"]))
+        if not first:                   # сменилась тема: перекрашиваем на месте, страницу не трогаем
+            return self.run(f"setTheme({json.dumps(theme)})")
         # страница из файла, а не setHtml: так ей доступны шрифты программы
         path = os.path.join(str(data_dir()), "qr.html")
         with open(path, "w", encoding="utf-8") as file:
             file.write(qr.html())
-        self.view.page().setBackgroundColor(QColor(T["bg"]))
         self.view.setUrl(QUrl.fromLocalFile(path))
 
     def retheme(self):
         super().retheme()
         self.load()
 
+    def showEvent(self, event):
+        self.view.page().setLifecycleState(QWebEnginePage.LifecycleState.Active)
+        super().showEvent(event)
+
     def hideEvent(self, event):
-        self.view.page().runJavaScript("window.pop=null")
+        """Ушли с экрана: страница засыпает и не тратит процессор."""
         super().hideEvent(event)
+        QTimer.singleShot(1500, self, self.doze)
+
+    def doze(self):
+        if not self.isVisible() and self.ready and self.printer is None:
+            self.view.page().setLifecycleState(QWebEnginePage.LifecycleState.Frozen)
 
     # --- то, что зовёт мост ----------------------------------------------------------
     def folder(self):
@@ -95,7 +139,7 @@ class QrScreen(FullPage):
         return folder if os.path.isdir(folder) else os.path.expanduser("~")
 
     def toast(self, text):
-        self.view.page().runJavaScript(f"toast({json.dumps(text)})")
+        self.run(f"toast({json.dumps(text)})")
 
     def saved(self, text):
         stats.track("tool.qr")

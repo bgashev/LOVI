@@ -9,11 +9,20 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from .widgets import T, is_full, window_shape
 
 GRIP, CORNER = 6, 14
+KANT = 1.5  # тонкая кромка отдельных окон: без неё они сливались с программой
 RIM = 10     # на столько радиус внутренней дуги каймы больше: в углу выходит полоска около 4 px
 
 
+def kant():
+    """Перо кромки отдельного окна: еле видная линия цвета текста."""
+    colour = QColor(T["fg"])
+    colour.setAlphaF(.10)
+    return QPen(colour, KANT)
+
+
 class Corners(QWidget):
-    """Стирает всё за скруглением поверх любых детей окна — со сглаживанием, в отличие от маски."""
+    """Стирает всё за скруглением поверх любых детей окна — со сглаживанием, в отличие от маски.
+    И ведёт по краю тонкую кромку."""
 
     def __init__(self, parent, radius):
         super().__init__(parent)
@@ -29,6 +38,11 @@ class Corners(QWidget):
         outside.addRect(QRectF(self.rect()))
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        half = KANT / 2
+        p.setPen(kant())
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(window_shape(QRectF(self.rect()).adjusted(half, half, -half, -half), self.radius - half))
+        p.setPen(Qt.NoPen)
         p.setCompositionMode(QPainter.CompositionMode_DestinationOut)
         p.fillPath(outside.subtracted(window_shape(QRectF(self.rect()), self.radius)), QColor("black"))
 
@@ -133,12 +147,11 @@ class Edge(QWidget):
 
 
 class Drop(QAbstractButton):
-    SIZE = 18  # размер капли постоянный, под курсором проявляется только значок
+    SIZE = 18  # размер капли один во всей программе, под курсором проявляется только значок
 
     def __init__(self, kind, tip, parent):
         super().__init__(parent)
         self.kind, self.grow = kind, 0.0
-        self.size_ = self.SIZE
         self.setToolTip(tip)
         self.setAccessibleName(tip)
         self.setCursor(Qt.PointingHandCursor)
@@ -170,7 +183,7 @@ class Drop(QAbstractButton):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T["ac" if close else "soft"]))
         c = QPointF(self.width() / 2, self.height() / 2)
-        p.drawEllipse(c, self.size_ / 2, self.size_ / 2)
+        p.drawEllipse(c, self.SIZE / 2, self.SIZE / 2)
         alpha = max(0.0, min(1.0, self.grow))
         if alpha < .05:
             return
@@ -179,7 +192,7 @@ class Drop(QAbstractButton):
         p.setPen(QPen(QColor(T["on" if close else "fg"]), 2, Qt.SolidLine, Qt.RoundCap,
                       Qt.RoundJoin))
         p.translate(c)
-        p.scale(self.size_ / self.SIZE * .8, self.size_ / self.SIZE * .8)
+        p.scale(.8, .8)
         p.translate(-c)
         if self.kind == "min":
             p.drawLine(c + QPointF(-5, 0), c + QPointF(5, 0))
@@ -229,15 +242,6 @@ class Drops(QWidget):
         """Своя подложка под каплями: просмотр фото и плеер."""
         self.glassy = True
         self.setFixedSize(self.WIDTH + 20, self.HEIGHT)
-
-    def big(self, on):
-        """В больших инструментах капли крупнее, а область нажатия 44 пикселя."""
-        step, size, width = (44, 24, 140) if on else (Drop.SIZE + 10, Drop.SIZE, self.WIDTH)
-        self.setFixedSize(width, 44 if on else self.HEIGHT)
-        for i, item in enumerate(self.items):
-            item.size_ = size
-            item.setGeometry(width - (3 - i) * step + (0 if on else 5), 0, step, self.height())
-            item.update()
 
     def _to(self, target):
         if self.anim:
@@ -311,6 +315,12 @@ class Grip(QWidget):
         self.edges = edges
         self.setCursor(cursor)
         self.held = None  # (мышь, окно) в начале ручного изменения размера
+        self.goal = None  # куда тянут сейчас: мышь шлёт сотни точек в секунду, окну хватит кадра
+        self.beat = QTimer(self)
+        self.beat.setTimerType(Qt.PreciseTimer)
+        self.beat.setSingleShot(True)
+        self.beat.setInterval(7)
+        self.beat.timeout.connect(self.follow)
 
     def mousePressEvent(self, event):
         handle = self.window().windowHandle()
@@ -328,10 +338,18 @@ class Grip(QWidget):
             return
         start, box = self.held
         moved = event.globalPosition().toPoint() - start
-        self.window().setGeometry(resized(box, moved.x(), moved.y(), self.edges,
-                                          self.window().minimumSize()))
+        self.goal = resized(box, moved.x(), moved.y(), self.edges, self.window().minimumSize())
+        if not self.beat.isActive():
+            self.beat.start()
+
+    def follow(self):
+        goal, self.goal = self.goal, None
+        if goal is not None and goal != self.window().geometry():
+            self.window().setGeometry(goal)
 
     def mouseReleaseEvent(self, _):
+        self.beat.stop()
+        self.follow()
         self.held = None
 
 

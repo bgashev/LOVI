@@ -14,6 +14,7 @@ from .widgets import WINDOW, is_full
 REACH = 18      # насколько тень выходит за окно, px
 DEPTH = 3       # и насколько сдвинута вниз: свет сверху
 STRENGTH = 46   # самая тёмная точка у края, из 255
+TOOL = 78       # то же у отдельных окон инструментов: они лежат поверх программы того же цвета
 
 
 class Halo(QWidget):
@@ -41,11 +42,11 @@ class Halo(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         inner = QRectF(REACH, REACH + DEPTH, width - 2 * REACH, height - 2 * REACH - DEPTH)
         radius = self.owner.corner_radius if self.rim() else WINDOW["radius"]
-        steps = REACH
+        steps, strength = REACH, TOOL if hasattr(self.owner, "corner_way") else STRENGTH
         for i in range(steps):
             grow = REACH - i               # от дальнего слоя к ближнему
             share = (1 - grow / REACH) ** 2.2
-            colour = QColor(0, 0, 0, max(1, int(STRENGTH * share / 3.2)))
+            colour = QColor(0, 0, 0, max(1, int(strength * share / 3.2)))
             p.setPen(QPen(colour, 1.2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(inner.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow)
@@ -68,6 +69,14 @@ class Halo(QWidget):
             p.setRenderHint(QPainter.Antialiasing)
             box = QRectF(self.rect()).adjusted(REACH, REACH, -REACH, -REACH - DEPTH)
             p.fillPath(rim_shape(box, self.owner.corner_radius), QColor(rim))
+        if getattr(self.owner, "corner_way", "smooth") != "smooth" and not is_full(self.owner):
+            from .frame import KANT, kant       # внутри окна видео или страница: кромка ложится снаружи
+            half = KANT / 2
+            box = QRectF(self.rect()).adjusted(REACH - half, REACH - half, half - REACH, half - REACH - DEPTH)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(kant())
+            p.drawRoundedRect(box, self.owner.corner_radius + half, self.owner.corner_radius + half)
         p.end()
 
     def follow(self):

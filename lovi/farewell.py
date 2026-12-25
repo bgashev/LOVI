@@ -6,6 +6,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .widgets import corner, T, window_shape
 
 GRAIN, SAND_TIME = 6, .9
@@ -70,7 +71,7 @@ class Dust(QWidget):
         self.setGeometry(self.owner.rect())
         self.show()
         self.raise_()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def step(self):
         now = time.monotonic()
@@ -132,7 +133,7 @@ class Collapse(QWidget):
         self.setMask(QRegion(window.rect().adjusted(0, self.TOP, 0, 0)))  # шапка окна остаётся
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.show()
         self.raise_()
         island = getattr(window, "island", None)

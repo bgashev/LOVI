@@ -16,13 +16,13 @@ STEPS = {
     "ios": (
         ("warn", "Нажми «Подробнее»", "Серая ссылка внизу окна. Не «Закрыть страницу»."),
         ("visit", "«Посетить этот веб-сайт»", "Ссылка в конце текста. Подтверди ещё раз, если спросит."),
-        ("start", "«Начать» и «Разрешить»", "Открылась LOVI Камера. Разреши камеру и микрофон."),
+        ("start", "«Начать» и «Разрешить»", "Открылась Камера. Разреши камеру и микрофон."),
         ("pc", "Разреши на компьютере", "Здесь появится вопрос про телефон: нажми «Разрешить»."),
     ),
     "android": (
         ("warn", "Нажми «Дополнительные»", "Кнопка слева внизу. Может называться «Подробнее»."),
         ("visit", "«Перейти на сайт»", "Ссылка в самом низу, с пометкой «небезопасно»."),
-        ("start", "«Начать» и «Разрешить»", "Открылась LOVI Камера. Разреши камеру и микрофон."),
+        ("start", "«Начать» и «Разрешить»", "Открылась Камера. Разреши камеру и микрофон."),
         ("pc", "Разреши на компьютере", "Здесь появится вопрос про телефон: нажми «Разрешить»."),
     ),
 }
@@ -125,13 +125,13 @@ class Shot(QWidget):
         self.address(p)
 
     def draw_start(self, p):
-        self.text(p, QRectF(34, 28, 112, 18), getattr(self, "tool", "LOVI Камера"), size=10, bold=True)
+        self.text(p, QRectF(34, 28, 112, 18), getattr(self, "tool", "Камера"), size=10, bold=True)
         button_box = QRectF(40, 66, 80, 30)
         self.block(p, button_box, "#FF5C39", 15)
         self.text(p, button_box, "Начать", "#FFFFFF", 11, bold=True)
         self.press(p, button_box)
         self.block(p, QRectF(12, 122, 136, 104), "#38393B", 14)
-        self.text(p, QRectF(20, 130, 120, 50), "Разрешить доступ к камере?" if getattr(self, "tool", "") == "LOVI Сканер нот" else "Разрешить доступ к камере и микрофону?", size=10,
+        self.text(p, QRectF(20, 130, 120, 50), "Разрешить доступ к камере?" if getattr(self, "tool", "") == "Сканер нот" else "Разрешить доступ к камере и микрофону?", size=10,
                   bold=True)
         allow = QRectF(84, 188, 56, 26)
         self.text(p, QRectF(20, 188, 56, 26), "Нет", "#B6B6BA", 10)
@@ -160,7 +160,7 @@ class Shot(QWidget):
 class Guide(QFrame):
     """Скруглённая плашка поверх страницы: не отдельное окно."""
 
-    def __init__(self, parent, closed, tool="LOVI Камера"):
+    def __init__(self, parent, closed, tool="Камера"):
         super().__init__(parent)
         self.tool = tool                # как зовётся страница, которую откроет телефон
         self.setObjectName("guide")
@@ -236,8 +236,8 @@ QFrame#guide QLabel[role="note"] {{ font-size: 12px; color: {T['mu']}; }}
         for (shot, head, note), (kind, title, text) in zip(self.steps, STEPS[system]):
             shot.show_step(kind, system, self.ip)
             shot.tool = self.tool
-            if self.tool != "LOVI Камера":        # сканеру микрофон не нужен
-                text = text.replace("LOVI Камера. Разреши камеру и микрофон.", f"{self.tool}. Разреши камеру.")
+            if self.tool != "Камера":        # сканеру микрофон не нужен
+                text = text.replace("Камера. Разреши камеру и микрофон.", f"{self.tool}. Разреши камеру.")
             head.setText(title)
             note.setText(text)
 

@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainterPath, 
 
 from . import cutoutparts, depth, toolbox
 from .analysis.icons import IconButton
-from .audioedit import PAD, RULER, SIDE, Chip, SaveButton, iconize
+from .trimparts import PAD, RULER, SIDE, Chip, SaveButton, iconize
 from .glide import plain
 from .parts import font
 from .toolbox import TOP
@@ -16,7 +16,7 @@ from .widgets import T
 
 
 class Strip(Timeline):
-    """Дорожка из кадров: выбранный кусок лежит на матовой линзе, ручки как у «Обрезать звук»."""
+    """Дорожка из кадров: выбранный кусок лежит на матовой линзе, с двумя ручками."""
 
     def paint_handle(self, p, second, area, middle):
         x = self.x(second)

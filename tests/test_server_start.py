@@ -1,4 +1,4 @@
-"""Серверы LOVI Drop и телефона не должны ждать DNS: иначе на Mac замирает окно."""
+"""Серверы Drop и телефона не должны ждать DNS: иначе на Mac замирает окно."""
 import socket
 import tempfile
 import unittest

@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
+from . import pace
 from .intro import back, clamp, ease_out, mix
 from .sites import draw_mark, face, renderer
 from .widgets import T, button, window_shape
@@ -130,7 +131,7 @@ class LogoutVeil(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     @staticmethod
     def stamp(name):

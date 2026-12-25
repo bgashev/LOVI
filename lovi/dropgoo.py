@@ -1,4 +1,4 @@
-"""«Свет края» LOVI Drop: тонкая полоска света на краю экрана, которая ведёт файл к точке.
+"""«Свет края» Drop: тонкая полоска света на краю экрана, которая ведёт файл к точке.
 
 Пока файл тащат, у края горит тонкая линия акцента напротив файла, с мягким свечением.
 Чем ближе файл, тем она длиннее и ярче. Когда файл подходит к точке, линия сжимается и
@@ -14,6 +14,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from . import pace
 from .widgets import T
 
 DEPTH = 150   # толщина полосы окна от края внутрь экрана
@@ -49,7 +50,7 @@ class Goo(QWidget):
         self.live = False
         self.near = self.pull = 0.0
         self.swallowed = 0.0       # когда файл влетел: кольцо расходится, свет гаснет
-        self.point = QPoint()      # точка LOVI Drop на краю, в координатах экрана
+        self.point = QPoint()      # точка Drop на краю, в координатах экрана
         self.inward = QPointF(-1, 0)
         self.along = 0.0           # где вдоль края сейчас середина линии
         self.span = 1.0            # длина этого края
@@ -81,7 +82,7 @@ class Goo(QWidget):
         self.along = self.coord(QCursor.pos())
         self.last = time.monotonic()
         self.show()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def swallow(self):
         """Файл влетел в точку: карточка раскрывается из неё."""

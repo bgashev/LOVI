@@ -16,14 +16,14 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter, QPalette,
                            QPainterPath, QPen, QPixmap, QRegion, QShortcut)
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
+from PySide6.QtWidgets import (QLabel, QApplication, QFileDialog, QGraphicsOpacityEffect, QStackedWidget,
                                QHBoxLayout, QLineEdit, QScrollArea, QVBoxLayout,
                                QWidget, QSystemTrayIcon)
 
 from . import fileicons
 from . import (__version__, accent, appupdate, components, cookiejar, engine, prober, store,
                trayicon, tips, upkeep, viewers)
-from . import caught
+from . import caught, pace, warmup
 from . import legal, terms
 from .brand import NAME, Caption, icon_pixmap
 from .bridgepage import BridgePage, PhoneButton
@@ -55,6 +55,7 @@ from . import dropclip, dropspot, voiceparts
 from .depth import (IconButton, ModeRow, Poster, Stage, WIDE)
 from .loader import Capsule, Chips, Choice, Levels
 from .headrow import HeadRow
+from .devices.strip import Strip
 from .frame import Drops, Edge, make_grips, place_grips
 from . import typeface
 from . import prefs
@@ -65,7 +66,6 @@ from .intro import Intro
 from .orbit import Orbit
 from .playlist import AUDIO, VIDEO, Deck, VideoList, clock, plural, weight
 from .drafts import Drafts
-from .screentext import service as screentext
 from . import taskdock
 from .taskdock import TaskDock
 from . import switcher
@@ -79,13 +79,14 @@ from . import account
 from .account import later as account_later, session as account_session
 from .account.api import online as account_online
 from .account.gate import PassGate
+from .account.face import sheet as id_style
 from .account.page import AccountPage
 from .loginsheet import LoginPill, LoginSheet
 from .rail import GearButton, HomeBack
-from .themedrop import ThemeDrop
+from .dawn import Dawn
 from .updateline import UpdateLine
 from .zoom import Zoom
-from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Fade, Pill, Segmented, animate, button, label,
+from .widgets import (is_full, FAMILIES, MAC, T, THEMES, WINDOW, Elided, Pill, Segmented, animate, button, label,
                       style, window_shape)
 from .viewers import sheet
 
@@ -382,6 +383,20 @@ def stats_note(on):
             "Выключена, прошлые данные будут удалены")
 
 
+class TroubleLine(QLabel):
+    """Строка о неполадке: пустая не занимает места."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWordWrap(True)
+        self.hide()
+
+    def setText(self, text):
+        super().setText(text)
+        self.setStyleSheet(f"color: {T['bad']}; font-size: 12px")
+        self.setVisible(bool(text))
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -468,8 +483,9 @@ class Window(QWidget):
         self.island.edit.connect(self.edit_pins)
         self.island.reordered.connect(lambda keys: self.tools.reorder_pins(keys))
         self.tools.moved.connect(self.mark_island)
+        self.tools.moved.connect(lambda: self.taskdock.kept.look() if hasattr(self, "taskdock") else None)   # не ждём опроса: и мельком открытое видно
         self.tools.moved.connect(self.sync_page)
-        self.theme_drop, self.drop_from = None, None
+        self.theme_drop = None
         self.taskdock = TaskDock(self, store=Drafts())
         self.catcher = Catcher(self)  # вход в «Улов», только на «Загрузчике»
         self.gear_btn = GearButton("Настройки", 34)
@@ -495,6 +511,10 @@ class Window(QWidget):
         self.phone_page.opened.connect(self.open_received)
         self.radar = Radar(self)
         self.radar.phone.connect(self.to_phone)
+        self.strip = Strip(self)            # мои компьютеры; пока второго нет, полоски не видно
+        self.strip.picked.connect(self.open_devices)
+        self.strip.resized.connect(lambda: self.head.arrange() if hasattr(self, "head") else None)
+        self.devices = self.devices_page = None
         self.spot = dropspot.Spot(self)
         self.late_done = False
         QTimer.singleShot(1500, self.start_late)
@@ -516,7 +536,7 @@ class Window(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.painted = (None, QRect())  # что перерисовано в прошлый кадр
-        self.timer.start(16)  # 60 кадров в секунду
+        pace.tune(self.timer).start()
         self.phrase_index = random.randrange(len(PHRASES))
         self.phrase.show_text(PHRASES[self.phrase_index])
         self.field.show_preset(self.settings)
@@ -677,6 +697,17 @@ class Window(QWidget):
     def resizeEvent(self, _):
         if not hasattr(self, "sheet"):
             return
+        pace.moved()
+        head = getattr(self, "head", None)
+        if head is not None:
+            head.hold()     # шапку раскладываем один раз на размер, а не десять
+        try:
+            self.lay_out()
+        finally:
+            if head is not None:
+                head.release()
+
+    def lay_out(self):
         WINDOW["radius"] = 0 if is_full(self) else 24      # развернуть могла и сама Windows, без нашего ведома
         self.place_home()
         if self.peek:
@@ -684,11 +715,12 @@ class Window(QWidget):
         self.converter.setGeometry(self.rect())
         self.compressor.setGeometry(self.rect())
         self.tools.setGeometry(self.rect())
-        self.switch.place()
         self.gear_btn.move(16, 10)
         self.caption.move(60, 15)
         self.phone_page.setGeometry(self.rect())
         self.radar.setGeometry(self.rect())
+        if self.devices_page:
+            self.devices_page.setGeometry(self.rect())
         self.place_drops()
         self.sync_catcher()
         self.edge.setGeometry(self.rect())
@@ -773,6 +805,9 @@ class Window(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         shape = window_shape(self.rect())
         p.fillPath(shape, QColor(T["bg"]))
+        if self.section == TOOLS and self.tools.page is not None and self.ghost is None \
+                and not self.rings and self.state == "home" and not self.tools.ghost:
+            return   # открытая страница закрывает стартовый экран целиком
         p.setClipPath(shape)
         now = time.monotonic()
         home = self.drop_home()
@@ -930,7 +965,7 @@ class Window(QWidget):
     # --- нижняя капсула: три своих пункта и «Инструменты» -----------------
     def pins(self):
         saved = self.settings.get("pins")
-        if isinstance(saved, list):  # три PDF-инструмента переехали в LOVI PDF
+        if isinstance(saved, list):  # три PDF-инструмента переехали в PDF
             saved = ["viewpdf" if key in ("split", "join", "order") else key for key in saved]
         known = [key for key in saved if key in SHORT] if isinstance(saved, list) else []
         known = list(dict.fromkeys(known))
@@ -953,7 +988,7 @@ class Window(QWidget):
 
     def open_target(self, key):
         """Раздел или инструмент по ключу."""
-        if key in SOON:   # LOVI Cut в разработке: никуда не переходим
+        if key in SOON:   # Cut в разработке: никуда не переходим
             return
         if key in KEYS:
             self.set_section(KEYS.index(key))
@@ -1036,9 +1071,8 @@ class Window(QWidget):
             self.island.place(self.width(), self.height(), self.home_shown)
 
     def place_drops(self):
-        full = self.drops.height() >= 44
-        self.drops.move(self.width() - self.drops.width() - (6 if full else 18), 6)
-        phone = self.width() - self.drops.width() - (50 if full else 62)
+        self.drops.move(self.width() - self.drops.width() - 18, 6)
+        phone = self.width() - self.drops.width() - 62
         if hasattr(self, "head"):
             self.head.place(phone + self.phone_btn.width())
         self.sync_logins()
@@ -1056,49 +1090,25 @@ class Window(QWidget):
         # для брошенного файла); сворачиваемся только внутри самого инструмента
         inside = self.section != TOOLS or (page is not None and not chat)
         self.switch_inside = inside
-        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside or self.head_tight)
+        self.switch.set(switcher.AI if chat else switcher.TOOLS, inside)
         self.switch.setVisible(self.state == "home" and not self.peek and self.gate is None)
-        self.switch.place()
+        self.head.arrange()
         self.switch.raise_()
         self.home_back.setVisible(self.section != TOOLS and self.state == "home"
                                   and not self.peek and self.gate is None and not self.intro)
         self.home_back.raise_()
 
-    head_tight = switch_inside = False
+    switch_inside = False
 
     def head_moved(self):
-        self.after.place()
-        self.fit_head()
+        if self.after.menu.isVisible():
+            self.after.menu.hide() if not self.head.wanted(self.after.moon) else None
+        self.taskdock.adapt()          # капсула открытых инструментов — на каждом кадре в том месте, что осталось
 
-    def fit_head(self):
-        """Соседи справа не должны доезжать до переключателя: сначала он сворачивается в значки,
-        потом уведомление об обновлении становится кружком. Считаем по местам, куда все едут, а не
-        по тем, где они сейчас, — иначе шапка дёргалась бы туда-сюда."""
-        if not hasattr(self, "switch") or not hasattr(self, "head") or self.switch.isHidden():
-            return
-        line, moon = self.update_line, self.after.moon
-        taken = 0.0
-        for widget, slot in self.head.slots.items():
-            if slot.goal and slot.gap is not None and slot.spot is None and widget is not line:
-                taken += widget.width() + slot.gap
-        if self.head.slots[moon].goal:
-            taken += moon.width() + 8
-        told, middle = self.head.slots[line].goal > 0, self.width() / 2
-        room = self.head.anchor - taken - 14 - middle           # от середины окна до первого соседа
-        wide = line.full_width() + 8 if told else 0
-        tight = room - wide < self.switch.width_when(False) / 2
-        was = line.width()
-        line.squeeze(told and room - wide < self.switch.width_when(True) / 2)
-        aside = max(0, round(self.switch.width_when(True) / 2 - (room - (line.width() + 8 if told else 0)))) if tight else 0
-        if aside != self.switch.aside:
-            self.switch.aside = aside
-            self.switch.place()
-        if tight != self.head_tight:
-            self.head_tight = tight
-            self.switch.set(self.switch.current, self.switch_inside or tight)
-        if line.width() != was:
-            self.head.slots[line].span = float(line.width())    # соседи смыкаются сразу, места и так мало
-            self.head.arrange()
+
+    def head_left(self):
+        """Докуда шапка занята слева: название, открытые инструменты (хотя бы сжатые), а в чате ещё капсула с историей."""
+        return self.taskdock.taken() if self.head.wanted(self.caption) else 0
 
     def switch_tab(self, tab):
         self.set_section(TOOLS)
@@ -1111,13 +1121,17 @@ class Window(QWidget):
     def build_head(self):
         """Шапка: всё, что в ней появляется и пропадает, делает это плавно."""
         self.head = HeadRow(self, self.head_moved)
-        for widget, gap in ((self.phone_btn, 0), (self.catcher, 6), (self.update_line, 8),
-                            (self.login_pill, 8), (self.taskdock.button, 8)):
+        for widget, gap in ((self.phone_btn, 0), (self.strip, 8), (self.catcher, 6), (self.update_line, 8),
+                            (self.login_pill, 8)):
             self.head.slots.pop(widget, None)
             self.head.add(widget, gap)
-            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.catcher, self.taskdock.button) else 12
-        for widget in (self.gear_btn, self.caption, self.after.moon):
+            self.head.slots[widget].y = 10 if widget in (self.phone_btn, self.strip, self.catcher) else 12
+        self.head.add(self.after.moon, 8)
+        self.head.slots[self.after.moon].y = 27 - self.after.moon.height() // 2
+        for widget in (self.gear_btn, self.caption):
             self.head.add(widget)
+        self.head.squeeze = [self.update_line, self.after.moon, self.login_pill, self.strip]
+        self.head.middle(self.switch, self.head_left)
         for widget in (self.gear_btn, self.caption, self.phone_btn):
             self.head.want(widget, True)
 
@@ -1127,9 +1141,7 @@ class Window(QWidget):
         full = bool(page and getattr(page, "full", False))
         self.island.muted = full
         self.sync_switch()
-        self.tool_look(self.settings.get("notes_look") if page is not None and page.key == "notes" else None)
         self.sync_logins()
-        self.drops.big(full)
         self.place_drops()
         self.island.place(self.width(), self.height(), self.home_shown)
         if self.isMaximized() or self.isFullScreen():
@@ -2910,6 +2922,14 @@ class Window(QWidget):
             return
         self.set_option("autostart", on)
 
+    def screen_qr(self):
+        """Из трея: обвести QR-код на экране."""
+        self.wake()
+        self.tools.open("qr")
+        page = self.tools.pages.get("qr")
+        if page is not None:
+            page.capture()
+
     def catch_links(self, on):
         """Трей, слежение за буфером и режим «крестик прячет окно»."""
         app = QApplication.instance()
@@ -2921,7 +2941,7 @@ class Window(QWidget):
                 self.tray.shots.connect(self.set_shots)
                 self.tray.recording = self.recording
                 self.tray.record.connect(self.tray_record)
-                self.tray.screen_text.connect(lambda: screentext.shared(self).capture())
+                self.tray.screen_qr.connect(self.screen_qr)
                 self.tray.update.connect(self.tray_update)
                 self.tray.set_shots(bool(self.settings.get("shots", True)))
                 self.tray.links.connect(self.set_links)
@@ -3110,7 +3130,7 @@ class Window(QWidget):
 
     def torrent_ready(self, name):
         if self.tray:
-            self.tray.icon.showMessage("LOVI Торрент", f"Скачано: {name}")
+            self.tray.icon.showMessage("Торрент", f"Скачано: {name}")
 
     def resume_torrents(self):
         """С прошлого раза остались загрузки — продолжаем сами."""
@@ -3173,7 +3193,7 @@ class Window(QWidget):
                 self.go_home()
             order = {os.path.normcase(p): p for p in sorted(paths, key=natural)}
             self.take_files(section, list(order.values()))
-        if phone:  # «LOVI Drop» из меню: радар поверх всего
+        if phone:  # «Drop» из меню: радар поверх всего
             self.open_radar(sorted(dict.fromkeys(phone), key=natural), errand=True,
                             hide_after=tucked and not batches and bool(self.tray))
 
@@ -3474,8 +3494,8 @@ class Window(QWidget):
         if not os.path.isfile(path):
             return self.notice("Файл перемещён или удалён")
         kind = viewers.kind_of(path)
-        if kind and kind != "pdf":   # LOVI PDF пока в разработке
-            return viewers.open_viewer(self, kind, path)
+        if kind and kind != "pdf":   # PDF пока в разработке
+            return viewers.open_here(self, kind, path)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
             self.reveal_path(Path(path))
 
@@ -3510,7 +3530,7 @@ class Window(QWidget):
 
     # --- мост с телефоном -------------------------------------------------
     def open_radar(self, paths=(), errand=False, hide_after=False):
-        """LOVI Drop: соседние компьютеры и вход для телефона."""
+        """Drop: соседние компьютеры и вход для телефона."""
         self.skip_intro()
         self.close_drawer()
         self.sheet.set_open(False)
@@ -3536,7 +3556,7 @@ class Window(QWidget):
         self.setFocus()
 
     def phone_arrived(self, name):
-        text = f"Прилетел файл по LOVI Drop: {name}"
+        text = f"Прилетел файл по Drop: {name}"
         if self.tray and (not self.isVisible() or self.gate):
             self.tray.icon.showMessage(NAME, text, self.tray.icon.icon(), 4000)
         else:
@@ -3590,11 +3610,92 @@ class Window(QWidget):
             return
         self.late_done = True
         QTimer.singleShot(0, self.dictate.start)
-        if self.settings.get("screentext_key", "off") != "off":
-            QTimer.singleShot(100, lambda: screentext.shared(self).apply_hotkey())
+        QTimer.singleShot(3000, warmup.start)    # инструменты читаются с диска, пока человек осматривается
+        from .hotkey import service as hotkey
+        QTimer.singleShot(250, lambda: hotkey.wake(self))
+        from .widget import desk
+        QTimer.singleShot(1500, lambda: desk.wake(self))
         if self.settings.get("nearby_always", True):
             QTimer.singleShot(400, self.radar.wake)
         QTimer.singleShot(800, self.spot.refresh)
+        QTimer.singleShot(1200, self.wake_devices)
+
+    # --- удалённое управление -------------------------------------------------------
+    def wake_devices(self):
+        from .devices import service as devices
+        devices.wake(self)
+        if self.devices and self.strip.service is None:
+            self.strip.attach(self.devices)
+            self.devices.changed.connect(self.sync_strip)
+            self.devices.touched.connect(self.show_touch)
+
+    def show_touch(self, who, line, icon, where):
+        """Программой управляют с другого устройства: сверху зажигается «Свет», на месте переключателя слова."""
+        from .devices.edge import Edge
+        if getattr(self, "live_edge", None) is None:
+            self.live_edge = Edge(self)
+        self.live_edge.tell(who, line, icon)
+
+    def sync_strip(self):
+        self.head.want(self.strip, bool(self.strip.items()))
+        if self.sheet.opened and not self.id_page.flow:
+            self.id_page.refresh()
+
+    def devices_line(self):
+        if not self.devices or not self.devices.devices:
+            return ""
+        many = list(self.devices.devices.values())
+        return f"{len(many)}, на связи {sum(d.on for d in many)}" if len(many) > 1 else "Пока только этот"
+
+    def open_devices(self, ident=""):
+        """Экран выбранного компьютера; пустая строка — закрыть."""
+        if not ident:
+            return self.devices_page.tuck() if self.devices_page else None
+        self.wake_devices()
+        if not self.devices or ident not in self.devices.devices:
+            return self.notice("Список устройств ещё не загрузился")
+        if not self.devices.gate:               # PIN ещё нет: рассказать, зачем он
+            return self.meet_device(self.devices.devices[ident])
+        if self.devices_page is None:
+            from .devices.page import DevicesPage
+            self.devices_page = DevicesPage(self, self.devices)
+            self.devices_page.turned.connect(self.devices_turned)
+            self.devices_page.closed.connect(self.raise_chrome)
+        self.skip_intro()
+        self.close_drawer()
+        self.sheet.set_open(False)
+        self.logins.dismiss()
+        self.phone_page.tuck()
+        self.radar.tuck()
+        self.devices_page.open(ident)
+        self.raise_chrome()
+
+    def meet_device(self, device):
+        from .devices.pin import Nearby
+        if device.me:
+            return self.make_pin()
+        spot = self.strip.geometry().bottomRight()
+        self.nearby = Nearby(self, device, QPointF(spot))
+        self.nearby.make.connect(lambda: self.make_pin(device.id))
+
+    def make_pin(self, then=""):
+        """Задать или сменить PIN. then — чей экран открыть после."""
+        from .devices.pin import PinCard
+        self.wake_devices()
+        if not self.devices:
+            return
+        self.pin_card = PinCard(self, self.devices, "set")
+        self.pin_card.passed.connect(lambda: (self.sync_strip(), self.open_devices(then) if then else None))
+
+    def devices_turned(self, ident):
+        """Открыт экран компьютера: в шапке остаются только полоска и телефон."""
+        self.strip.show_current(ident)
+        self.head.only = {self.strip, self.phone_btn} if ident else None
+        self.head.arrange()
+
+    def open_my_devices(self):
+        self.wake_devices()
+        self.open_devices(self.devices.ident if self.devices else "") if self.devices else self.notice("Сначала войди в LOVI ID")
 
     def play_intro(self):
         self.home_shown = 0.0
@@ -3639,6 +3740,7 @@ class Window(QWidget):
         self.gate.agreed.connect(self.accept_terms)
         self.gate.refused.connect(self.really_quit)
         self.gate.show()
+        self.head_for_gate()
         self.raise_chrome()
         return True
 
@@ -3649,13 +3751,21 @@ class Window(QWidget):
         if not self.require_account():
             self.gates_passed()
 
+    def head_for_gate(self):
+        """На экране входа и условий в шапке остаётся только плашка обновления."""
+        self.head.only = {self.update_line} if self.gate else None
+        self.head.arrange()
+
     def drop_gate(self):
         gate, self.gate = self.gate, None
+        self.head_for_gate()
         gate.hide()
         gate.deleteLater()
 
     def gates_passed(self):
         self.focus_main()
+        if self.late_done:
+            QTimer.singleShot(1500, self.wake_devices)
         waiting, self.pending_view = self.pending_view, []
         for section, paths in waiting:
             self.view(paths, section)
@@ -3691,6 +3801,7 @@ class Window(QWidget):
         self.gate.skipped.connect(self.account_skipped)
         self.gate.refused.connect(self.really_quit)
         self.gate.show()
+        self.head_for_gate()
         self.raise_chrome()
         self.gate.setFocus()
 
@@ -3746,6 +3857,9 @@ class Window(QWidget):
             self.require_account()
 
     def account_left(self):
+        if self.devices:
+            self.open_devices()
+            self.devices.forget_all()
         if account.enforced():
             self.show_gate("login")
 
@@ -3762,6 +3876,9 @@ class Window(QWidget):
             self.drawer.raise_()
         if not self.phone_page.isHidden():
             self.phone_page.raise_()
+        if self.devices_page and not self.devices_page.isHidden():
+            for widget in (self.devices_page, self.phone_btn, self.strip, self.edge):
+                widget.raise_()
         if not self.radar.isHidden():
             self.radar.raise_()
         if self.radar.card and self.radar.card.done:
@@ -3775,6 +3892,7 @@ class Window(QWidget):
                 self.drops.raise_()
         if self.gate:
             self.gate.raise_()
+            self.update_line.raise_()   # обновиться можно и не войдя
         if self.intro:  # заставка закрывает всё, кроме кнопок окна
             self.intro.raise_()
         for widget in (self.drops, *self.grips):
@@ -3812,6 +3930,8 @@ class Window(QWidget):
             for widget in self.findChildren(QWidget):
                 widget.update()
             self.update()
+        if event.type() == event.Type.ActivationChange and self.isActiveWindow() and getattr(self, "devices", None):
+            self.devices.focus()
         super().changeEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -3829,7 +3949,7 @@ class Window(QWidget):
             self.toggle_max()
 
     def build_drop_settings(self, page):
-        """Точка LOVI Drop поверх системы: где она и чем вызывается."""
+        """Точка Drop поверх системы: где она и чем вызывается."""
         able = dropspot.supported()
         tone = prefs.kit.TONES["drop"]
         where = prefs.Card("dot", "Где ждать файлы", "Нажми на точку на экране", tone)
@@ -3879,6 +3999,11 @@ class Window(QWidget):
         self.id_page = AccountPage()
         self.id_page.sign_in.connect(lambda: self.show_gate("login"))
         self.id_page.left.connect(self.account_left)
+        self.id_page.open_devices.connect(self.open_my_devices)
+        self.id_page.devices_now = self.devices_line
+        self.id_page.remote = lambda: self.devices
+        self.id_page.make_pin.connect(lambda: self.make_pin())
+        self.id_page.leaving = lambda: self.devices and self.devices.left()
         self.id_page.open_models.connect(lambda: sheet.show_page(sheet.keys.index("AI Модели")))
         self.id_page.models_size = lambda: self.models_page.status() if hasattr(self, "models_page") else ""
         page.addWidget(self.id_page)
@@ -3924,34 +4049,38 @@ class Window(QWidget):
         page = sheet.add_page("Папка")
         tone = prefs.kit.TONES["folder"]
         card = prefs.Card("folder", "Загрузки", "Папка, куда ложится всё скачанное", tone)
-        self.folder_label = Elided(self.settings["folder"], "bigPath")
-        card.add(self.folder_label)
-        card.gap(12)
-        card.add_layout(row(button("Выбрать папку…", "go", self.choose_folder),
-                            button("Открыть", "soft", self.open_folder)))
-        self.folder_note = label("Сюда складываются загрузки.", "muted")
+        self.folder_label = Elided(self.settings["folder"], "mpath")
+        self.folder_label.setStyleSheet("font-size: 14px")
+        line = QHBoxLayout()
+        line.setSpacing(12)
+        line.addWidget(self.folder_label, 1)
+        for item in prefs.kit.twins(("open", "Открыть", self.open_folder),
+                                    ("folder", "Сменить", self.choose_folder)):
+            line.addWidget(item)
         card.gap(6)
+        card.add_layout(line)
+        self.folder_note = TroubleLine()   # говорит, только когда с папкой что-то не так
         card.add(self.folder_note)
-        card.gap(12)
+        card.gap(10)
         page.addWidget(card)
         card = prefs.Card("box", "Модели", "Где лежат нейросети", tone)
         self.llm_path = prefs.PathRow(
             "box", "Модели LOVI AI", str(llm_store.Store(self.llm_folder() or None).folder),
             "При смене папки модели не переезжают",
-            button("Сменить…", "soft", self.choose_llm_folder),
-            button("Открыть", "soft", lambda: self.reveal_folder(self.llm_path.path.full)), top=False)
+            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(self.llm_path.path.full)),
+                             ("folder", "Сменить", self.choose_llm_folder)), top=False)
         card.add(self.llm_path)
         tool_models = store.data_dir() / "models"
         card.add(prefs.PathRow(
             "tool", "Модели инструментов", str(tool_models), "Фон, звук, апскейл",
-            button("Открыть", "soft", lambda: self.reveal_folder(tool_models))))
+            *prefs.kit.twins(("open", "Открыть", lambda: self.reveal_folder(tool_models)))))
         page.addWidget(card)
         card = prefs.Card("disk", "Диск", None, tone, header=False)
         self.disk_label = label("", "muted")
         card.add(prefs.Row("disk", "Свободно на диске", None, self.disk_label, top=False))
         page.addWidget(card)
 
-        self.build_drop_settings(sheet.add_page("LOVI Drop"))
+        self.build_drop_settings(sheet.add_page("Drop"))
 
         page = sheet.add_page("Трей")
         tone = prefs.kit.TONES["tray"]
@@ -4168,6 +4297,7 @@ class Window(QWidget):
         if path:
             self.set_option("folder", path)
             self.folder_label.set(path)
+            self.folder_note.setText("")
 
     def refresh_login(self):
         done = cookiejar.logged_in(cookiejar.load())
@@ -4286,11 +4416,9 @@ class Window(QWidget):
         show = animated and self.isVisible()
         if self.theme_drop:
             self.theme_drop.finish()
-        drop = fade = None
-        if show and self.drop_from is not None:
-            drop = self.theme_drop = ThemeDrop(self, self.drop_from)
-        elif show:
-            fade = Fade(self)
+        light, drop = not self.look_dark(), None
+        if show and light != (QColor(T["bg"]).lightness() > 128):
+            drop = self.theme_drop = Dawn(self)     # сменилась сама тема; цвет программы меняется без зари
         T.update(THEMES["dark" if self.look_dark() else "light"])
         T.update(accent.palette(self.settings.get("hue"), not self.look_dark()))
         app = QApplication.instance()
@@ -4304,6 +4432,8 @@ class Window(QWidget):
         self.theme_pick.select(self.settings["theme"])
         self.theme_pick.update()
         self.sync_file_icons()
+        if getattr(self, "id_page", None) is not None and self.id_page.isVisible():
+            self.id_page.setStyleSheet(id_style())      # раздел LOVI ID открыт прямо сейчас
         if hasattr(self, "tray_pick"):
             self.tray_pick.tint(self.tray_tone())
             self.paint_tray()
@@ -4315,29 +4445,22 @@ class Window(QWidget):
         if self.editor:
             self.editor.retheme()
         self.tools.retheme()
+        if getattr(self, "desk", None):
+            self.desk.restyle()
         for page in self.tools.pages.values():
             if hasattr(page, "retheme"):
                 page.retheme()
         self.update()
         title_bar(self, self.look_dark())
-        if fade:
-            fade.start()
         if drop:
-            drop.start(self.theme_dropped)
+            drop.start(light, self.theme_dropped)
 
     def theme_dropped(self):
         self.theme_drop = None
 
     def set_theme(self, mode):
-        was = self.dark_now()
         self.set_option("theme", mode)
-        pick = self.theme_pick
-        if pick.isVisible() and was != self.dark_now():  # «Капля» падает из переключателя
-            self.drop_from = QPointF(pick.mapTo(self, pick.pick_point()))
-        try:
-            self.apply_theme()
-        finally:
-            self.drop_from = None
+        self.apply_theme()
 
     def hue_picked(self, hue):
         self.settings["hue"] = hue
@@ -4496,6 +4619,7 @@ class Window(QWidget):
     def show_update(self, detail="", progress=0.0):
         """Одно состояние обновления сразу в строке на главном и в настройках."""
         version = self.release["version"]
+        self.update_share = progress        # видно и с других моих компьютеров
         line, note = {
             "offer": (f"Новая {version}", ""),
             "load": (f"Качаю {progress * 100:.0f}%", detail),
@@ -4749,6 +4873,12 @@ class Window(QWidget):
         from .timer import engine as timer   # «Не спать» отпускаем вместе с программой
         if timer._shared:
             timer._shared.shutdown()
+        if self.devices:
+            self.devices.shutdown()
+        if getattr(self, "hotkey", None):
+            self.hotkey.shutdown()
+        if getattr(self, "desk", None):
+            self.desk.shutdown()
         if self.editor:
             self.editor.shutdown()
         if self.tray:

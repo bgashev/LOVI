@@ -2,6 +2,7 @@
 
 Нейросети copista (KobiMusic, Apache 2.0) в готовом для ONNX виде качаются один раз, 123 МБ."""
 import os
+import re
 import threading
 
 import numpy as np
@@ -44,11 +45,13 @@ def nets():
 def recognise(image, progress=lambda *_: None, cancelled=lambda: False):
     """{xml, bars: [(рамка в долях листа, уверенность)…], head: {title, author},
     fixes: [что решено не по листу, см. reader/trace.py]}"""
+    from . import unbend
     from .reader import fingers, net, revise, signs, write
     progress(.02, "Открываю нейросеть")
     detector, evidence = nets()
     if cancelled():
         raise toolwork.Cancelled()
+    image = unbend.straight(image.convert("L"))         # дальше весь разбор идёт по ровному листу
     dets = net.find(image, detector, lambda s: progress(.08 + s * .72, "Ищу ноты"))
     if cancelled():
         raise toolwork.Cancelled()
@@ -111,27 +114,37 @@ def written(image, rd):
 
 
 def heading(image, rd):
-    """Название и автор над первой строкой: самая крупная надпись и та, что прижата вправо."""
+    """Название и автор над первой строкой: самая крупная надпись посередине и та, что прижата вправо."""
     out = {}
     try:
-        import tesserocr
+        from PIL import Image
 
         from ..screentext import engine
-        langs = [k for k in ("rus", "eng") if k not in engine.missing(["rus", "eng"])]
-        first = min(s.y0 for s in rd.layout.staves)
-        top = image.crop((0, 0, image.width, int(first - 2 * rd.layout.sp))).convert("RGB")
-        if not langs or top.height < 3 * rd.layout.sp or engine.spotter() is None:
+        from . import words
+        langs = [k for k in ("eng", "rus") if k not in engine.missing(["eng", "rus"])]
+        first, sp = min(s.y0 for s in rd.layout.staves), rd.layout.sp
+        top = image.crop((0, 0, image.width, int(first - 2 * sp))).convert("RGB")
+        session = engine.spotter()
+        if not langs or top.height < 3 * sp or session is None:
             return out
-        with tesserocr.PyTessBaseAPI(path=str(engine.folder()) + os.sep, lang="+".join(langs),
-                                     psm=tesserocr.PSM.SINGLE_LINE) as api:
-            seen = []
-            for box in (b for row in engine.spots(top, engine.spotter()) for b in row):
-                api.SetImage(engine.plate(top.crop(tuple(int(v) for v in box))))
-                line = " ".join(api.GetUTF8Text().split()).strip(" |_-—.")
-                if sum(c.isalpha() for c in line) >= 3 and api.MeanTextConf() >= 60:
-                    seen.append((box[3] - box[1], box, line))
-        if seen:
-            tall, box, line = max(seen, key=lambda one: one[0])
+        seen = []
+        with words.Reader(langs) as read:
+            for k in (1.0, .5):             # крупное название искатель видит только на уменьшенном листе
+                small = top if k == 1 else top.resize((max(1, int(top.width * k)), max(1, int(top.height * k))), Image.LANCZOS)
+                for box in (b for row in engine.spots(small, session) for b in row):
+                    box = tuple(v / k for v in box)
+                    line, sure = read.line(top.crop(tuple(int(v) for v in box)))
+                    line = line.strip(" |_-—–.=~")
+                    letters = sum(c.isalpha() for c in line)
+                    if letters < 3 or line[:1] == "(" or letters < .5 * len(line.replace(" ", "")) or sure < 60 or words.direction(line) or re.match(r"[-–—\s]*(page|стр|с)\W*\d", line, re.I):
+                        continue
+                    same = [one for one in seen if words.shared(one[1], box) > .62]
+                    if all(one[3] < sure for one in same):          # одна надпись найдена дважды: верим уверенному чтению
+                        seen = [one for one in seen if one not in same] + [(box[3] - box[1], box, line, sure)]
+        middle = [one for one in seen if .24 < (one[1][0] + one[1][2]) / 2 / image.width < .72 and one[0] > 1.6 * sp]
+        if middle:
+            tall = max(one[0] for one in middle)
+            box, line = min(((b, t) for h, b, t, _ in middle if h > .6 * tall), key=lambda one: one[0][1])      # из крупных верхняя
             out["title"] = line[:90]
             right = [one for one in seen if one[1] is not box and (one[1][0] + one[1][2]) / 2 > .6 * image.width]
             if right:

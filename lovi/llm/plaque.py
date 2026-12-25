@@ -10,9 +10,10 @@ from PySide6.QtGui import (QColor, QDesktopServices, QFontMetrics, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from .. import pace
 from .. import songname, voiceparts
 from ..widgets import T
-from . import chips, dots, lens, miniplayer, resultparts, roles, trust
+from . import chips, dots, lens, miniplayer, resultparts, roles, shots, trust
 from .deed import Deed
 from .diskcard import disk_card
 from .cards import kit
@@ -30,7 +31,7 @@ DONE = {
     "video_edit": "Видео готово", "pack": "Запаковано", "unpack": "Распаковано",
     "transcribe": "Речь расшифрована", "photo_filter": "Фильтр наложен", "photo_adjust": "Фото поправлено",
     "doc_convert": "Документ готов", "edit_document": "Правки внесены", "make_document": "Документ готов",
-    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл LOVI Photo", "disk_usage": "Диск разобран",
+    "cdr_export": "Вектор готов", "to_phone": "Отправлено", "clean_voice": "Голос чистый", "fill_photo": "Открыл Photo", "disk_usage": "Диск разобран",
 }
 
 
@@ -43,7 +44,7 @@ class Field(QWidget):
         self.born = time.monotonic()
         self.setFixedHeight(104)
         self.clock = QTimer(self)
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.update)
 
@@ -68,7 +69,7 @@ class Files:
 
     def files_setup(self, box, compare=None, listen=None, disk_open=None, in_player=None):
         self.disk_open = disk_open
-        self.in_player = in_player   # открыть файл в окне «LOVI Плеер»: in_player(путь, мс)
+        self.in_player = in_player   # открыть файл в окне «Плеер»: in_player(путь, мс)
         self.players = {}
         self.listen = listen     # окно «Послушать»: listen([пути])
         self.compare = compare   # открыть окно «до / после»: compare(до, после)
@@ -112,6 +113,9 @@ class Files:
         self.note.setText(text)
         self.note.setVisible(bool(text))
 
+    def pictures(self):
+        return [p for p in (getattr(self, "last", None) or {}).get("files", []) if shots.shown(p)]
+
     def row(self, path, role=None):
         """Строка файла: значок, имя и размер, справа кнопки на одной капсуле.
 
@@ -121,8 +125,11 @@ class Files:
         row = QHBoxLayout(widget)
         row.setContentsMargins(10, 6, 6, 6)
         row.setSpacing(10)
-        row.addWidget(chips.Badge(path, icon=role[0] if role else None,
-                                  quiet=bool(role) and role[1] == roles.ORIGINAL[1]))
+        if there and shots.shown(path):         # фото и видео показываем картинкой: нажал — открылось крупно
+            row.addWidget(shots.Shot(path, 54, self.pictures, 13))
+        else:
+            row.addWidget(chips.Badge(path, icon=role[0] if role else None,
+                                      quiet=bool(role) and role[1] == roles.ORIGINAL[1]))
         names = QVBoxLayout()
         names.setSpacing(0)
         size = _size(path) if there else "удалён"
@@ -204,7 +211,7 @@ class Bar(QWidget):
         self.born = time.monotonic()
         self.setFixedHeight(14)
         self.clock = QTimer(self)
-        self.clock.setInterval(33)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.tick)
 
     def set(self, share):

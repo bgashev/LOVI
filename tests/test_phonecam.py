@@ -41,7 +41,7 @@ class PhoneCamTest(unittest.TestCase):
     def test_post_path_with_approval(self):
         self.assertIn("https://", self.hub.url)
         page = urllib.request.urlopen(self.hub.url, context=self.context, timeout=5).read()
-        self.assertIn("LOVI Камера", page.decode())
+        self.assertIn("Камера", page.decode())
         said = json.loads(self.post("say?id=me", json.dumps({"t": "hello", "touch": True}).encode()))
         self.assertEqual(said[0]["t"], "wait")
         with self.assertRaises(urllib.error.HTTPError):  # без разрешения кадр не берём

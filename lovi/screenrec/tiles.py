@@ -1,4 +1,5 @@
 """Кнопки «Записи экрана»: плитки, строки с переключателем и сегменты, со своими значками."""
+import math
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton
@@ -130,6 +131,21 @@ def icon(p, name, c, colour, size=22.0):
         line((4, 15), (7, 15), (4, 20), (7, 20))
     elif name == "down":
         line((7, 10), (12, 15), (17, 10))
+    elif name in ("sun", "light"):
+        path.addEllipse(QPointF(12, 12), 4.2, 4.2)
+        for n in range(8):
+            a = n * math.pi / 4
+            line((12 + 7.4 * math.cos(a), 12 + 7.4 * math.sin(a)), (12 + 9.6 * math.cos(a), 12 + 9.6 * math.sin(a)))
+    elif name in ("same", "system"):                    # наполовину светлый, наполовину тёмный круг
+        path.addEllipse(QPointF(12, 12), 8.6, 8.6)
+        line((12, 3.4), (12, 20.6))
+        for y, x in ((8.2, 19.7), (12, 20.6), (15.8, 19.7)):
+            line((12, y), (x, y))
+    elif name in ("moon", "dark"):
+        path.moveTo(20, 14.2)
+        path.cubicTo(14, 16.6, 7.4, 10.6, 9.8, 4)
+        path.cubicTo(1.6, 6.6, 2, 18.6, 10.6, 20.4)
+        path.cubicTo(14.8, 21.2, 18.4, 18.4, 20, 14.2)
     elif name == "timer":
         path.addEllipse(QPointF(12, 13), 8, 8)
         line((12, 13), (12, 9))

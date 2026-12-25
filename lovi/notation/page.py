@@ -21,8 +21,8 @@ from .keys_in import KeysIn
 from .model import CREDITS, LEFT, PARTS, Q, RIGHT, STRINGS, TUNING, VOICES, WHOLE, Pitch, Score, at_place, moved, spell
 from .paper import Layout, Press
 from .paper import FIELDS, said
-from .parts import Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
-from .sheet import Sheet
+from .parts import Looks, Mixer, NoteCard, Signs, Song, Tool, Transport, tiny
+from .sheet import Sheet, dress
 from .sound import Clock, Piano, bowed, gain, notes, pedal_moves
 
 PAPER = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif")   # это читает сканер
@@ -84,6 +84,12 @@ def fade_away(widget):
     animate(ghost, 1.0, 0.0, 380, step, done=ghost.deleteLater)
 
 
+def _still(widget):
+    """Карточка ещё на экране, а не удалена."""
+    from shiboken6 import isValid
+    return isValid(widget)
+
+
 class NotesPage(FullPage):
     key, title, empty = "notes", "Нотный редактор", "Открыть ноты"
     want, least = (1220, 820), (940, 660)
@@ -141,6 +147,9 @@ class NotesPage(FullPage):
         self.card.asked.connect(self.on_card)
         self.song = Song(self)
         self.song.asked.connect(self.on_song)
+        self.looks = Looks(self)
+        self.looks.sheet.connect(self.sheet_look)
+        self.looks.whole.connect(lambda mode: self.box.host.set_theme(mode))
         self.mixer = Mixer(self)
         self.mixer.moved.connect(lambda key, value: self.mix(lambda: edit.set_setup(self.score, mix={**self.score.setup.get("mix", {}), key: value})))
         self.mixer.mute.connect(lambda key: self.mix(lambda: self.flip("mute", key)))
@@ -432,6 +441,31 @@ class NotesPage(FullPage):
         self.arrange()
         if self.check.isHidden():
             self.say(f"Готово: {score.bars} тактов, сомнительных нет")
+        if getattr(score, "paceless", False):
+            self.ask_tempo()
+
+    def ask_tempo(self):
+        """Темп на листе не напечатан: спрашиваем, в каком играть."""
+        from ..omr.tempoask import TempoAsk
+        card = TempoAsk(self, self.score.bpm)
+        before = self.score.bpm
+
+        def play(on):
+            self.piano.stop()
+            if on:
+                self.score.bpm = card.slide.value
+                self.play_from(0)
+
+        def done(bpm):
+            self.piano.stop()
+            self.score.bpm = before
+            if bpm != before:
+                self.do(lambda: setattr(self.score, "bpm", bpm))
+        card.listen.connect(play)
+        card.changed.connect(lambda _: card.playing and play(True))
+        card.done.connect(done)
+        self.piano.stopped.connect(lambda: _still(card) and card.playing and not self.piano.on and card.sound(False))
+        return card
 
     def go_bar(self, bar):
         """Показать такт из сверки: его ноты подсвечены, лист подъехал."""
@@ -1044,7 +1078,7 @@ class NotesPage(FullPage):
             return self.write_mark("bpm", 0, str(self.score.bpm))
         old = next((m for m in self.score.marks if m.name == name), None)
         if old and kind != "dynam":
-            self.write_mark(kind, old.t, edit.sung_line(self.score, old.t) if kind == "lyric" else old.text, old.staff)
+            self.write_mark(kind, old.t, edit.sung_line(self.score, old.t, old.staff if old.staff in self.score.staves else None) if kind == "lyric" else old.text, old.staff)
 
     def write_mark(self, kind, t, line="", staff=0):
         """Строка прямо над нужным местом листа."""
@@ -1082,7 +1116,7 @@ class NotesPage(FullPage):
 
         if kind == "lyric":
             left = []
-            self.do(lambda: left.append(edit.sing(self.score, t, line)))
+            self.do(lambda: left.append(edit.sing(self.score, t, line, staff or None)))
             return self.say(f"Нот не хватило: слогов осталось {left[0]}") if left and left[0] else None
 
         def go():
@@ -1678,12 +1712,25 @@ class NotesPage(FullPage):
         self.show_caret()
 
     def toggle_look(self):
-        """Своя тема инструмента: светлая или тёмная, какой бы ни была вся программа."""
+        """Плашка «Тема»: лист и программа меняются в одном месте и друг другу не мешают."""
+        if not self.looks.isHidden():
+            return self.looks.hide()
+        self.mixer.hide()
+        self.close_song()
+        at = self.look_btn.geometry()
         host = self.box.host
-        look = "light" if QColor(T["bg"]).lightness() < 128 else "dark"
-        same = hasattr(host, "dark_now") and host.dark_now() == (look == "dark")
-        host.set_option("notes_look", "" if same else look)
-        host.tool_look(None if same else look)
+        right = min(self.width() - 16, max(self.looks.WIDE + 16, at.center().x() + self.looks.WIDE / 2))
+        self.looks.show_at(right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system"))
+
+    def sheet_look(self, mode):
+        host = self.box.host
+        getattr(host, "set_option", host.settings.__setitem__)("notes_look", "" if mode == "same" else mode)
+        self.dress_sheet()
+
+    def dress_sheet(self):
+        """Тема листа из настроек. Картинка листа зависит от цвета чернил, поэтому перерисуется сама."""
+        dress(self.box.host.settings.get("notes_look", ""))
+        self.sheet.update()
 
     def escape(self):
         if self.linking and self.entry.isHidden():
@@ -1701,6 +1748,8 @@ class NotesPage(FullPage):
             self.check.shut()
         elif self.taking:
             self.end_take()
+        elif not self.looks.isHidden():
+            self.looks.hide()
         elif not self.mixer.isHidden():
             self.mixer.hide()
         elif not self.song.isHidden():
@@ -1814,9 +1863,9 @@ class NotesPage(FullPage):
                                   f"QScrollBar::handle:vertical {{ background: {T['line']}; border-radius: 4px; min-height: 48px; }}"
                                   "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
                                   "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
-        dark = QColor(T["bg"]).lightness() < 128
-        self.look_btn.set_icon("sun" if dark else "moon")
-        self.look_btn.setToolTip("Светлый лист" if dark else "Тёмный лист")
+        self.dress_sheet()
+        self.look_btn.set_icon("sun" if QColor(T["bg"]).lightness() < 128 else "moon")
+        self.look_btn.setToolTip("Тема листа и программы")
         self.look_btn.setAccessibleName(self.look_btn.toolTip())
         self.arrange()
 

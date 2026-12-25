@@ -3,14 +3,17 @@ import base64
 import json
 import os
 import re
+import threading
 import zlib
 
-from PySide6.QtCore import QFile, QIODevice, QObject, QUrl, Slot
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QFile, QIODevice, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog
 
+from . import qreye
 from .qrlib import DATA
 from .qrpage import PAGE
+from .store import data_dir
 from .voiceparts import fill
 from .widgets import T
 
@@ -52,16 +55,110 @@ def html():
     channel.open(QIODevice.ReadOnly)
     libs = bytes(channel.readAll()).decode() + ";\n" + zlib.decompress(
         base64.b64decode(DATA)).decode()
-    return (PAGE.replace("/*HEAD*/", faces + theme_css(), 1)
+    return (PAGE.replace("/*HEAD*/", faces, 1).replace("/*THEME*/", theme_css(), 1)
             .replace("/*LIBS*/", libs.replace("</script", "<\\/script"), 1))
 
 
 class Bridge(QObject):
     """То, что страница не может сама: диалоги и запись файлов."""
 
+    checked = Signal(int, str)          # проверка: номер, [[имя, прочиталось ли], …]
+    found = Signal(str, str)            # что прочитали: список и примечание
+
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self.want = None                # самая свежая проверка: старые не досчитываем
+        self.bell = threading.Condition()
+        self.alive = True
+        threading.Thread(target=self.work, daemon=True).start()
+        self.found.connect(lambda rows, note: self.window.run(f"scanned({rows},{json.dumps(note)})"))
+
+    # --- проверка и чтение: движком программы, в своём потоке ---
+    def work(self):
+        while True:
+            with self.bell:
+                while self.want is None:
+                    self.bell.wait()
+                ident, picture, text = self.want
+                self.want = None
+            if not self.alive:
+                return
+            res = qreye.exam(picture, text, lambda: self.want is not None)
+            if res is not None:
+                try:
+                    self.checked.emit(ident, json.dumps(res, ensure_ascii=False))
+                except RuntimeError:            # окно уже закрыли
+                    return
+
+    @Slot(int, str, str)
+    def check(self, ident, picture, text):
+        with self.bell:
+            self.want = ident, picture, text
+            self.bell.notify()
+
+    def stop(self):
+        self.alive = False
+        self.check(0, "", "")
+
+    def tell(self, codes, note=""):
+        from .screentext import engine
+        rows = []
+        for raw in codes:
+            kind, lines, url = engine.explain(raw)
+            rows.append({"kind": kind, "rows": lines, "url": url, "raw": raw})
+        self.found.emit(json.dumps(rows, ensure_ascii=False).replace("</", "<\\/"), note)
+
+    @Slot(str)
+    def scan(self, picture):
+        def job():
+            try:
+                self.tell(qreye.read(picture))
+            except Exception:
+                self.tell([], "Это не картинка, открыть не вышло")
+        threading.Thread(target=job, daemon=True).start()
+
+    @Slot()
+    def paste(self):
+        image = QGuiApplication.clipboard().image()
+        if image.isNull():
+            return self.tell([], "В буфере нет картинки. Скопируй её или сними кусок экрана")
+        threading.Thread(target=lambda: self.tell(qreye.read(image)), daemon=True).start()
+
+    @Slot()
+    def capture(self):
+        self.window.capture()
+
+    @Slot(str)
+    def open(self, url):
+        address = QUrl(url)
+        if address.scheme().lower() in ("http", "https", "tel", "mailto"):
+            QDesktopServices.openUrl(address)
+
+    @Slot(str)
+    def copy(self, text):
+        QGuiApplication.clipboard().setText(text)
+
+    # --- память страницы ---
+    def memo(self):
+        return os.path.join(str(data_dir()), "qr.json")
+
+    @Slot(str)
+    def remember(self, text):
+        try:
+            with open(self.memo() + ".new", "w", encoding="utf-8") as file:
+                file.write(text)
+            os.replace(self.memo() + ".new", self.memo())
+        except OSError:
+            pass
+
+    @Slot(result=str)
+    def recall(self):
+        try:
+            with open(self.memo(), encoding="utf-8") as file:
+                return file.read()
+        except OSError:
+            return ""
 
     @Slot(str, str, str, int, int)
     def save(self, kind, name, data, wide, high):

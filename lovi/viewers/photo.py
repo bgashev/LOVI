@@ -1,4 +1,4 @@
-"""LOVI Фото: почти пустое окно. Снимок едет за рукой и летит по инерции, соседние уже загружены,
+"""Фото: почти пустое окно. Снимок едет за рукой и летит по инерции, соседние уже загружены,
 управление — одна всплывающая капсула с лентой миниатюр."""
 import math
 import os
@@ -11,6 +11,7 @@ from PySide6.QtCore import QFile, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QImageReader, QKeySequence, QMovie, QPainter, QPainterPath, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
+from .. import pace
 from .. import wallpaper
 from ..menusigns import dress
 from ..parts import font
@@ -431,7 +432,7 @@ class Strip(QWidget):
         self.made.connect(self.keep)
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(12)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
 
     def show_files(self, files, path):
@@ -521,8 +522,8 @@ class Viewer(ViewerWindow):
     ready = Signal(str, object, str)
     told = Signal(str)                 # чем кончилась работа в фоне
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.told.connect(self.say)
         self.canvas = Canvas()
         self.canvas.note = "Брось сюда фото"
@@ -533,7 +534,7 @@ class Viewer(ViewerWindow):
         self.strip.chosen.connect(self.pick)
         self.back_btn = Dot("prev", "Предыдущее", "←", lambda: self.step(-1), wide=True)
         self.next_btn = Dot("next", "Следующее", "→", lambda: self.step(1), wide=True)
-        self.lovi = Word("В LOVI", "Отдать снимок инструментам LOVI", self.lovi_menu)
+        self.lovi = Word("Дальше" if home else "В LOVI", "Отдать снимок другому инструменту", self.lovi_menu)
         self.more_btn = Dot("more", "Ещё", "", self.more_menu)
         self.cap = Capsule(self)
         self.cap.add(self.back_btn, self.strip, self.next_btn, Gap(),
@@ -777,7 +778,7 @@ class Viewer(ViewerWindow):
             self.elide()
 
     def lovi_entries(self):
-        return [self.tool_entry("Править в LOVI Photo", "photo"), self.tool_entry("Удалить фон", "cutout"),
+        return [self.tool_entry("Править в Photo", "photo"), self.tool_entry("Удалить фон", "cutout"),
                 self.tool_entry("Увеличить изображение", "upscale"),
                 self.tool_entry("Растр в вектор", "vector"), None,
                 self.tool_entry("Конвертировать", "convert"), self.tool_entry("Сжать", "compress")]

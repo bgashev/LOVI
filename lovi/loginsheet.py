@@ -14,6 +14,7 @@ WIDTH = 760
 
 class LoginPill(QAbstractButton):
     """Человечек и «3 из 8» рядом со значком «Моста»."""
+    slim, natural = 30, 30
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -26,7 +27,12 @@ class LoginPill(QAbstractButton):
     def set_logged(self, names, total):
         self.setText(f"{len(names)} из {total}")
         self.setToolTip("Входы на площадки: " + (", ".join(names) if names else "пока нигде"))
-        self.setFixedSize(QFontMetrics(font(12)).horizontalAdvance(self.text()) + 46, 30)
+        self.natural = QFontMetrics(font(12)).horizontalAdvance(self.text()) + 46
+        head = getattr(self.window(), "head", None)
+        if head is not None and self in head.slots:
+            head.arrange()
+        else:
+            self.setFixedSize(self.natural, 30)
         self.update()
 
     def paintEvent(self, _):
@@ -41,7 +47,8 @@ class LoginPill(QAbstractButton):
         box = shape.boundingRect()
         k = 14 / max(box.width(), box.height())
         p.save()
-        p.translate(18, self.height() / 2)
+        told = max(0.0, min(1.0, (self.width() - self.slim) / max(1, self.natural - self.slim)))   # тесно: один человечек
+        p.translate(15 + 3 * told, self.height() / 2)
         p.scale(k, k)
         p.translate(-box.center())
         pen = QPen(QColor(T["fg"]), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
@@ -52,7 +59,8 @@ class LoginPill(QAbstractButton):
         p.restore()
         p.setPen(QColor(T["fg"]))
         p.setFont(font(12))
-        p.drawText(pill.adjusted(30, 0, -8, 0), Qt.AlignCenter, self.text())
+        p.setOpacity(max(0.0, told * 2 - 1))
+        p.drawText(QRectF(pill.x() + 30, pill.y(), self.natural - 38, pill.height()), Qt.AlignCenter, self.text())
 
 
 class _Card(QWidget):

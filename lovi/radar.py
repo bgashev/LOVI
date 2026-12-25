@@ -1,4 +1,4 @@
-"""Экран LOVI Drop: ты в центре, соседние компьютеры вокруг, телефон — по QR-коду."""
+"""Экран Drop: ты в центре, соседние компьютеры вокруг, телефон — по QR-коду."""
 import os
 import secrets
 import shutil
@@ -13,6 +13,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 
+from . import pace
 from . import bridge, dropclip, nearby
 from .accent import shades
 from .account import face, session as account
@@ -36,7 +37,7 @@ def picture(kind):
     if kind == "phone":
         return (_box(6, 6, 15, 15, 4, D) + _box(27, 6, 15, 15, 4, D) + _box(6, 27, 15, 15, 4, D)
                 + _box(27, 27, 7, 7, 2, CORAL) + _box(35, 35, 7, 7, 2, CORAL))
-    if kind == "drop":  # LOVI Drop: точка и две дуги радара
+    if kind == "drop":  # Drop: точка и две дуги радара
         return (_line("M6 30a18 18 0 0 1 36 0", D, 4) + _line("M14 30a10 10 0 0 1 20 0", PEACH, 4)
                 + _dot(24, 30, 5, CORAL))
     if kind == "macOS":
@@ -232,7 +233,7 @@ class Radar(QWidget):
         self.files, self.bubbles, self.sending, self.card = [], {}, set(), None
         self.began = time.monotonic()
         self.errand = self.hide_after = False  # открыли из меню: отдал и убрался
-        self.setAccessibleName("LOVI Drop")
+        self.setAccessibleName("Drop")
         self.setFocusPolicy(Qt.ClickFocus)
         self.offered.connect(self.show_offer)
         self.arrived.connect(self.report)
@@ -242,7 +243,7 @@ class Radar(QWidget):
         # та же «←», что на всех страницах: крестик в углу спорил с кнопками окна
         self.back_btn = HomeBack("Назад · Esc")
         self.back_btn.setParent(self)
-        self.back_btn.setAccessibleName("Закрыть LOVI Drop")
+        self.back_btn.setAccessibleName("Закрыть Drop")
         self.back_btn.clicked.connect(lambda _=False: self.tuck())
         self.photo = None  # аватарка LOVI STUDIO ID, если вошли и она есть
         self.always_btn = Beacon(self)  # «Меня видно»: маячок, раскрывается при наведении
@@ -276,7 +277,7 @@ class Radar(QWidget):
         return str(self.host.settings.get("user_name") or "").strip() or socket.gethostname()
 
     def folder(self):
-        return os.path.join(self.host.settings["folder"], "LOVI Drop")
+        return os.path.join(self.host.settings["folder"], "Drop")
 
     def wake(self):
         """Стать видимым для соседей."""
@@ -287,11 +288,12 @@ class Radar(QWidget):
                 self.host.set_option("nearby_id", ident)
             self.service = nearby.Service(self.name(), ident, self.folder(), self.ask,
                                           lambda paths, name: self.arrived.emit(paths, name))
+            self.service.own = lambda token: bool(getattr(self.host, "devices", None)) and self.host.devices.hear_near(token)
         self.service.folder, self.service.name = self.folder(), self.name()[:60]
         try:
             self.service.start()
         except OSError:
-            self.host.notice("LOVI Drop не смог открыть сеть")
+            self.host.notice("Drop не смог открыть сеть")
 
     def rest(self):
         """Спрятаться, если не просили быть видимым всегда."""
@@ -342,7 +344,7 @@ class Radar(QWidget):
         self.show()
         self.raise_()
         self.setFocus()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.arrange()
         self.make_room(at_once=True)
         QTimer.singleShot(260, self, self.check_clip)  # после того как экран раскрылся
@@ -367,7 +369,7 @@ class Radar(QWidget):
             return None
 
     def corner(self):
-        """Правый край строки заголовка и её середина: к ним садятся «Задачи» и «что дальше».
+        """Правый край строки заголовка и её середина: к ним садится «что дальше».
         Строка ниже кнопок окна, поэтому ничего не наезжает на «свернуть» и «закрыть»."""
         return QPoint(self.width() - SPOT[0], SPOT[1] + SPOT[3] // 2)
 
@@ -574,9 +576,9 @@ class Radar(QWidget):
             self.update()
 
     def make_room(self, at_once=False):
-        """Кружки «Задачи» и «что дальше» садятся в правый край, а «Меня видно» отъезжает влево."""
+        """Кружок «что дальше» садится в правый край, а «Меня видно» отъезжает влево."""
         edge = self.corner().x() + 8
-        for owner, name in (("taskdock", "button"), ("after", "moon")):
+        for owner, name in (("after", "moon"),):
             badge = getattr(getattr(self.host, owner, None), name, None)
             if badge is not None and not badge.isHidden():
                 edge = min(edge, badge.x())
@@ -649,7 +651,7 @@ class Radar(QWidget):
         p.setPen(QColor(T["fg"]))
         p.setFont(heading(24))
         left = SPOT[0] + SPOT[2] + 14  # заголовок рядом с «←», ниже кнопок окна
-        p.drawText(QRectF(left, SPOT[1] - 4, 300, 30), Qt.AlignLeft | Qt.AlignVCenter, "LOVI Drop")
+        p.drawText(QRectF(left, SPOT[1] - 4, 300, 30), Qt.AlignLeft | Qt.AlignVCenter, "Drop")
         p.setPen(QColor(T["mu"]))
         p.setFont(font(12, False))
         p.drawText(QRectF(left, SPOT[1] + 26, 360, 18), Qt.AlignLeft | Qt.AlignVCenter,

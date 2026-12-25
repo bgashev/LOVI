@@ -8,6 +8,7 @@ from PySide6.QtGui import (QColor, QCursor, QGuiApplication, QLinearGradient,
                            QPainter, QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..llm import sky, swarm
 from ..parts import font
 
@@ -55,7 +56,7 @@ class Overlay(QWidget):
                       for _ in range(80)]
         self.note, self.note_until, self.warn, self.note_share = "", 0.0, False, 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
 

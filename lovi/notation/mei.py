@@ -3,6 +3,7 @@ from xml.sax.saxutils import quoteattr
 
 from .model import DRUMS, JUMPS, MARKS, PARTS, STRINGS, RIGHT, TAB, TUNING, VOICES, WHOLE, key_alter, moved
 from .derive import bars as notate
+from .tempi import pace_of
 
 ACCID = {-2: "ff", -1: "f", 0: "n", 1: "s", 2: "x"}
 ARTIC = {"stacc": "stacc", "ten": "ten", "acc": "acc", "marc": "marc"}
@@ -164,7 +165,7 @@ class Writer:
         left = ' left="rptstart"' if "start" in signs else ""
         if not right and "dbl" in signs:
             right = ' right="dbl"'
-        self.lyrics = {m.t: m for m in score.marks if m.kind == "lyric"}
+        self.lyrics = {s: score.words(s) for s in score.staves}
         self.controls = []
         short = ' metcon="false"' if score.early(bar) else ""
         out = [f'<measure n="{bar + 1}"{short} xml:id="b{bar}"{left}{right}>']
@@ -246,10 +247,10 @@ class Writer:
                 if p.finger:
                     place = "below" if staff == 1 or voice else "above"
                     self.controls.append(f'<fing startid="#{names[k]}" staff="{self.no(staff)}" place="{place}">{p.finger}</fing>')
-        verse = self.lyrics.get(event.t) if opening and staff == self.score.sung and voice == 0 else None
+        verse = self.lyrics.get(staff, {}).get(event.t) if opening and voice == 0 else None
         if verse:
             text = quoteattr(verse.text.removesuffix("-"))[1:-1]
-            inside += f'<verse xml:id="{verse.name}" n="1"><syl{self.link(verse)}>{text}</syl></verse>'
+            inside += f'<verse xml:id="{verse.name}" n="1"><syl{self.link(verse, staff)}>{text}</syl></verse>'
         lift = score_shift(self.score, staff, event.t)
         begun = item.part > 0 and names and len(self.names[event.id]) > 1
         tie = ("m" if item.tied else "t") if begun else "i" if item.tied else ""
@@ -292,9 +293,9 @@ class Writer:
             out.append(f'<tabGrp xml:id="f{item.event.id}"{size}>{inside}</tabGrp>')
         return "".join(out)
 
-    def link(self, verse):
+    def link(self, verse, staff):
         """Место слога в слове: по нему между слогами встаёт чёрточка."""
-        before = [m.text for t, m in self.lyrics.items() if t < verse.t][-1:]
+        before = [m.text for t, m in self.lyrics[staff].items() if t < verse.t][-1:]
         joined, goes = bool(before and before[0].endswith("-")), verse.text.endswith("-")
         return (' wordpos="%s" con="d"' % ("m" if joined else "i")) if goes else ' wordpos="t"' if joined else ""
 
@@ -351,6 +352,8 @@ class Writer:
             elif m.kind == "dynam":
                 place = "below"
                 out.append(f'<dynam {at} place="{place}">{words}</dynam>')
+            elif m.kind == "tempo" and any(o.kind == "words" and o.t == m.t and str(pace_of(o.text)) == m.text for o in self.score.marks):
+                continue                    # темп взят из слова, оно уже стоит на листе: числа там нет
             elif m.kind == "tempo":
                 out.append(f'<tempo {at} place="above">♩ = {words}</tempo>')
             elif m.kind == "words":

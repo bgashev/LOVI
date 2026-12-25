@@ -150,13 +150,22 @@ def run_selftest(report_path) -> int:
         from .ui import TOOLS
         return TOOLS
 
+    def awake(main, key):
+        """Открыть инструмент и дождаться его: пока он читается с диска, на его месте заставка."""
+        from PySide6.QtWidgets import QApplication
+        main.tools.open(key)
+        end = time.monotonic() + 60
+        while (main.tools.page is None or main.tools.sleepy is not None) and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(.01)
+
     def qr():  # страница QR открылась, нарисовала код и сама его прочитала
         from PySide6.QtCore import QEventLoop, QTimer
         from .ui import Window
         main = Window()
         main.show()
         main.set_section(main_tools())
-        main.tools.open("qr")
+        awake(main, "qr")
         screen = main.tools.page
         loop, seen = QEventLoop(), []
 
@@ -308,7 +317,7 @@ def run_selftest(report_path) -> int:
         main = Window()
         main.show()
         main.set_section(main_tools())
-        main.tools.open("analysis")
+        awake(main, "analysis")
         page = main.tools.page
         page.path = os.path.join(tempfile.mkdtemp(prefix="lovi-test-"), "pulse.wav")
         write_wav(audio, page.path)
@@ -436,7 +445,7 @@ def run_selftest(report_path) -> int:
             if key == "eraser":
                 main.tools.open_mode(key, path, lambda *_: None)
             else:
-                main.tools.open(key)
+                awake(main, key)
             page = main.tools.page
             QApplication.processEvents()
             page.grab()
@@ -484,7 +493,7 @@ def run_selftest(report_path) -> int:
 
     def phone_camera():
         from .phonecam import cert, server
-        if "LOVI Камера" not in server.PAGE.read_text(encoding="utf-8"):
+        if "Камера" not in server.PAGE.read_text(encoding="utf-8"):
             raise RuntimeError("нет страницы камеры")
         with tempfile.TemporaryDirectory() as folder:
             server.Hub(certificate=cert.ensure(folder, "127.0.0.1")).stop()
@@ -513,8 +522,9 @@ def run_selftest(report_path) -> int:
         """«Сканер» собирает двухцветный и цветной PDF в отдельном процессе."""
         from PIL import Image, ImageDraw
         from . import heavy
-        from .scan import crisp, ink
-        crisp.net()                     # сеть чёткости лежит внутри
+        from .omr import leaf
+        from .scan import ink
+        leaf.net(), leaf.embed(b"")        # сеть, которая ищет лист, лежит внутри
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             source = os.path.join(folder, "page.png")
             page = Image.new("RGB", (700, 990), "white")

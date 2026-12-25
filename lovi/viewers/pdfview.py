@@ -1,4 +1,4 @@
-"""Детали LOVI PDF в стиле эталона: капсулы действий, стол «Страницы» и пустой экран."""
+"""Детали PDF в стиле эталона: капсулы действий, стол «Страницы» и пустой экран."""
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QBoxLayout, QWidget

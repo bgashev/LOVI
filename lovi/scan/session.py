@@ -14,12 +14,12 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import store, toolwork
-from ..omr import paper
+from ..omr import leaf, paper
 from ..omr import session as base
 from . import eye, flat, ink
 
 LOW, HIGH, TILE = 1000, 2300, 260        # предпросмотр: пока тянут ползунок, когда отпустили, плитка вида
-PHONE = {"LOVI Сканер нот": "LOVI Сканер", "<h1>Сканер нот</h1>": "<h1>Сканер</h1>",
+PHONE = {"Сканер нот": "Сканер", "<h1>Сканер нот</h1>": "<h1>Сканер</h1>",
          "Наведи на ноты": "Наведи на лист", "Не вижу нотных линеек": "Не вижу листа", "Нужен весь лист в кадре": "Нужен весь лист в кадре",
          "Положи ноты на стол и наведи телефон.": "Положи лист на стол и наведи телефон.",
          "Ноты на компьютере": "Готово", "Собираю партитуру. Телефон можно убрать.": "Страницы на компьютере. Телефон можно убрать."}
@@ -91,7 +91,7 @@ class Page:
         self.soft = sharp is not None and sharp < .30
         dark = float(np.percentile(grey, 90)) < 70
         self.spots = [(0, 0, 1, 1, "темно" if dark else "мутно")] if dark or self.soft else []
-        self.tiles = {view: base.picture(ink.finish(self.sheets[TILE], ink.Look(smart=False).turned(view))) for view, _ in ink.VIEWS}
+        self.tiles = {view: base.picture(ink.finish(self.sheets[TILE], ink.Look(dust=False).turned(view))) for view, _ in ink.VIEWS}
         self.wide = base.picture(ink.finish(self.sheets[LOW], self.look))
         self.drawn = self.look, LOW
         self.was = self.before
@@ -124,7 +124,7 @@ class Page:
             small = source.convert("RGB")
         small.thumbnail((side, side), Image.LANCZOS)
         out = io.BytesIO()
-        ink.finish(ink.prepare(small), self.look.moved("smart", False)).convert("RGB").save(out, "JPEG", quality=72)
+        ink.finish(ink.prepare(small), self.look.moved("dust", False)).convert("RGB").save(out, "JPEG", quality=72)
         import base64
         return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
 
@@ -146,7 +146,7 @@ class Session(base.Session):
         self.look, self.together = ink.Look(), True      # вид новых листов; менять сразу все
         self.coming = 0                         # листы, которые ещё расправляются
         self.want, self.wake = None, threading.Event()   # (лист, сторона) — что перерисовать
-        self.blurs = 0
+        self.blurs = self.misses = 0
         super().__init__()
 
     # --- новые листы -----------------------------------------------------------------
@@ -161,7 +161,13 @@ class Session(base.Session):
     def take(self, image):
         by_hand, self.by_hand = self.by_hand, False
         quad = self.live_quad()
+        if not by_hand and leaf.look(image)["quad"] is None and (quad is None or self.misses < 2):
+            self.misses += 1            # листа на снимке нет: стол и стену в скан не берём
+            self.watcher.rearm()
+            return self.tell({"t": "again", "hint": "music" if quad is None else "hold"})
+        self.misses = 0
         page = self.add(image, None if quad is None else quad.copy())
+        page.shot, page.corners = base.shot_of(image, page.quad)
         if page.soft and not by_hand and self.blurs < 2:        # рука дрогнула: снимаем ещё, человек и не заметит
             self.blurs += 1
             self.watcher.rearm()
@@ -169,6 +175,11 @@ class Session(base.Session):
             return self.tell({"t": "again", "hint": "blur"})
         self.blurs = 0
         same = next((p for p in self.pages if eye.alike(page.face, p.face) > eye.SAME), None)
+        if same is not None and not by_hand:            # этот лист уже есть: второй раз его не кладём
+            self.forget(page)
+            self.watcher.taken([p.face for p in self.pages])
+            self.changed.emit()
+            return self.tell({"t": "again", "hint": "next"})
         if same is not None:
             page.look, page.id = same.look, same.id             # тот же лист: новый снимок встаёт на место старого
             self.pages[self.pages.index(same)] = page
@@ -277,6 +288,11 @@ class Session(base.Session):
 
     def drop(self, page):
         super().drop(page)
+        self.forget(page)
+
+    @staticmethod
+    def forget(page):
+        """Стереть файлы листа."""
         for path in (page.raw, page.flat):
             try:
                 os.remove(path)

@@ -1,15 +1,14 @@
 """«Текст с экрана»: готовые действия, проверка ответа модели и карточка без разговоров."""
 import os
 import unittest
-from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 
-from lovi.screentext import card, deeds, smart  # noqa: E402
+from lovi.screentext import deeds  # noqa: E402
 
 SOURCE = "Скидка на окна 20 процентов\nЗвоните +7 (701) 123-45-67\nСайт voob.kz, почта mia@mail.kz"
 
@@ -51,43 +50,6 @@ class Deeds(unittest.TestCase):
 
     def test_language(self):
         self.assertEqual([deeds.language(t) for t in ("Привет, мир", "Қалайсың, әлем", "Hello")], ["ru", "kk", "en"])
-
-
-class Window(unittest.TestCase):
-    def words(self, c):
-        return [b.text() for b in c.findChildren(QPushButton) if b.text() and not b.isHidden()
-                and b.isVisibleTo(c)]
-
-    def test_result_buttons_deed_and_undo(self):
-        c = card.Card()
-        c.result(SOURCE, [], False, {"think": True, "refine": "go"})
-        self.assertIn("Точнее", self.words(c))
-        self.assertIn("Перевести", self.words(c))
-        c.begin("to:en")
-        self.assertEqual(self.words(c), ["Стоп"])
-        self.assertEqual(c.edit.toPlainText(), SOURCE)   # пока модель пишет, текст прежний
-        c.end("Windows, 20% off")
-        self.assertEqual((c.edit.toPlainText(), c.title.text()), ("Windows, 20% off", "Перевёл"))
-        c.undo()
-        self.assertEqual(c.edit.toPlainText(), SOURCE)
-        c.begin("fix")
-        c.end("", "LOVI AI ответил не по делу")
-        self.assertEqual((c.edit.toPlainText(), c.title.text()), (SOURCE, "Оставил как было"))
-        c.dismiss()
-
-    def test_without_model_only_instant_buttons(self):
-        c = card.Card()
-        c.result("просто текст", [], False, {})
-        self.assertEqual(self.words(c), ["Копия", "В строку"])
-        c.dismiss()
-
-    def test_quiet_polish_never_touches_edited_text(self):
-        c = card.Card()
-        c.result("исходный текст", [], False, {"think": True, "refine": "go"})
-        c.edit.setPlainText("правлю сам")
-        c.polish("уточнённый текст")
-        self.assertEqual(c.edit.toPlainText(), "правлю сам")
-        c.dismiss()
 
 
 if __name__ == "__main__":

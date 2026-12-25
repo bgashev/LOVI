@@ -62,7 +62,7 @@ class RunStage(QWidget):
         self.units, self.where = units, where
         self.shown = [0.0] * len(units)
         self.began = time.monotonic()
-        self.timer.start(33)
+        self.timer.start(16)
         self.cancel_btn.setEnabled(True)
         self.cancel_btn.show()
         self.show()
@@ -90,7 +90,7 @@ class RunStage(QWidget):
     def step(self):
         for i, unit in enumerate(self.units):
             goal = 1.0 if unit.state in ("done", "fail") else unit.progress
-            self.shown[i] += (goal - self.shown[i]) * .25
+            self.shown[i] += (goal - self.shown[i]) * .13
         self.update()
 
     def recolor(self):

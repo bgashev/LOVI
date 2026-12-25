@@ -8,6 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import QAbstractButton, QFileDialog, QWidget
 
+from . import pace
 from . import bridge, stats, voiceparts
 from .mosaic import blend, clamp, frac, glow, mix, noise, smooth, tile
 from .parts import font
@@ -66,8 +67,8 @@ EXT = {"photo": (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".a
        "video": (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"),
        "audio": (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"),
        "pdf": (".pdf",)}
-ACTIONS = (("photo", "LOVI Photo"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
-           ("audio", "Обрезать звук"), ("voice", "Удалить голос"),
+ACTIONS = (("photo", "Photo"), ("cutout", "Удалить фон"), ("video", "Видеоредактор"),
+           ("audio", "Аудиоредактор"), ("voice", "Удалить голос"),
            ("convert", "Конвертер"),
            ("compress", "Сжать"))
 WORDS = {"wait": ("Наведи камеру", "Или открой адрес в браузере другого компьютера. Сеть должна быть одна"),
@@ -308,7 +309,7 @@ class BridgePage(QWidget):
             self.hub.add(paths)
         self.show()
         self.setFocus()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
         self.tick()
 
     def find_addresses(self):

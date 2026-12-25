@@ -58,7 +58,27 @@ def _link():
     return made
 
 
-LINES = {"sound": _sound, "video": _video, "photo": _photo, "sheet": _sheet, "table": _table, "zip": _zip,
+def _load():
+    return [[(0, -1), (0, .5)], [(-.07, -1), (-.07, .42)], [(.07, -1), (.07, .42)],
+            [(-.56, -.02), (0, .54), (.56, -.02)], [(-.56, .1), (0, .66), (.56, .1)],
+            [(-.86, .98), (.86, .98)], [(-.86, .88), (.86, .88)]]
+
+
+def _mic():
+    return [_box(-.34, -1.05, .68, 1.26, .34), _box(-.24, -.95, .48, 1.06, .24),
+            _arc(0, -.12, .68, 0, PI, 24), _arc(0, -.12, .6, 0, PI, 24),
+            [(0, .56), (0, 1.02)], [(-.36, 1.04), (.36, 1.04)]]
+
+
+def _note():
+    made = [[(-.4, .62), (-.4, -.72), (.86, -.98), (.86, .36)], [(-.4, -.6), (.86, -.86)],
+            [(-.4, -.48), (.86, -.74)]]
+    for x, y in ((-.66, .66), (.6, .4)):
+        made += [_arc(x, y, r, 0, 2 * PI, 20) for r in (.27, .19, .1)]
+    return made
+
+
+LINES = {"load": _load, "mic": _mic, "note": _note, "sound": _sound, "video": _video, "photo": _photo, "sheet": _sheet, "table": _table, "zip": _zip,
          "link": _link}
 
 

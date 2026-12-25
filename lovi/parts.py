@@ -388,7 +388,7 @@ class Loader(QWidget):
         self.born = time.monotonic()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update)
-        self.timer.start(33)
+        self.timer.start(16)
 
     def paintEvent(self, _):
         p = QPainter(self)

@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from .. import typeface
 from ..widgets import T, reduced_motion
 from . import lens
@@ -75,7 +76,7 @@ class Panel(QWidget):
         self.stamp = 0.0
         self.clock = QTimer(self)
         self.clock.setTimerType(Qt.PreciseTimer)
-        self.clock.setInterval(12)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.tick)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)

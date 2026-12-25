@@ -56,9 +56,9 @@ LOOKS = {
     "metro_song": ("Темп песни", "speed", NOTES),
     "tuner": ("Тюнер", "strings", NOTES),
     "timer": ("Таймер", "speed", WEB),
+    "hotkey": ("Сценарий", "star", STUDY),
     "to_phone": ("На телефон", "lens:send", WEB),
     "scan_document": ("Скан из фото", "scan", PDF),
-    "screen_text": ("Текст с экрана", "scan", STUDY),
     "video_edit": ("Собрать видео", "film", SOUND),
     "pdf_stamp": ("Подписать PDF", "lens:pencil", PDF),
     "pdf_password": ("Пароль на PDF", "doc", PDF),
@@ -491,7 +491,7 @@ class Thread(Files, QFrame):
         self.foot.setVisible(self.mode == "plan")
         self.files_setup(box, compare, listen, disk_open, in_player)
         self.tick = QTimer(self)   # «Рой» у идущего шага
-        self.tick.setInterval(33)
+        self.tick.setInterval(16)
         self.tick.timeout.connect(self.breathe)
         if self.mode == "plan":
             for index, step in enumerate(self.steps):

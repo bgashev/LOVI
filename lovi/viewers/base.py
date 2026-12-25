@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QMenu, QV
 
 from ..editor.controls import ICONS, IconButton
 from ..frame import Drops, make_grips, place_grips, prepare_corners, round_corners
-from ..typeface import DISPLAY, LOGO
+from ..typeface import DISPLAY
 from ..widgets import T, button, is_full, label, round_menu
 from .. import shadow
 from ..menusigns import dress
@@ -37,6 +37,7 @@ ICONS.update({
     "up": '<path d="M5 15l7-7 7 7"/>',
     "down": '<path d="M5 9l7 7 7-7"/>',
     "sign": '<path d="M3 18c4-1 5-11 8-11s-1 9 2 9 3-4 4-4 1 3 4 3M3 21h18"/>',
+    "popout": '<path d="M14 4h6v6M20 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/>',
     "extract": '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
     "more": '<circle cx="5" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="19" cy="12" r="1.500"/>',
 })
@@ -44,22 +45,29 @@ ICONS.update({
 
 class ViewerWindow(QWidget):
     kind = ""
-    hint = "Брось сюда файл или нажми «Открыть»"
+    hint = "Брось сюда файл"
     least = (720, 500)
     usual = (1060, 720)
     floating = False      # шапки нет: название и капли плавают поверх и уходят вместе с капсулой
     cap = None
 
-    def __init__(self, host=None):
-        super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
-        self.host, self.path = host, None
+    returning = False     # из программы развернули во весь экран: свернут, вернёмся туда же
+
+    def __init__(self, host=None, home=None):
+        """home — страница инструмента, если показываем внутри программы, а не отдельным окном."""
+        if home is None:
+            super().__init__(None, Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        else:
+            super().__init__(home)
+        self.host, self.home, self.path = host, home, None
         self.press_at = None
-        player = self.kind == "player"
-        prepare_corners(self, RADIUS, native=player, rim=self.backdrop if player else None)
-        shadow.attach(self)  # отдельное окно не сливается с тем, что под ним
+        if home is None:
+            player = self.kind == "player"
+            prepare_corners(self, RADIUS, native=player, rim=self.backdrop if player else None)
+            shadow.attach(self)  # отдельное окно не сливается с тем, что под ним
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setWindowTitle(f"LOVI {TITLES[self.kind]}")
+        self.setWindowTitle(TITLES[self.kind])
         if host is not None:
             self.setWindowIcon(host.windowIcon())
         self.root = QVBoxLayout(self)
@@ -68,11 +76,9 @@ class ViewerWindow(QWidget):
         self.header = QWidget()
         self.header.setFixedHeight(TOP)
         row = QHBoxLayout(self.header)
-        row.setContentsMargins(16, 6, Drops.WIDTH + 18, 6)
+        row.setContentsMargins(16, 9, Drops.WIDTH + 18, 3)      # на одной линии с кнопками окна
         row.setSpacing(4)
-        mark = label("")
-        mark.setTextFormat(Qt.RichText)  # «LOVI» — фирменным шрифтом
-        mark.setText(f"<span style=\"font-family: '{LOGO}'\">LOVI</span> {TITLES[self.kind]}")
+        mark = label(TITLES[self.kind])
         mark.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 13px; font-weight: 800;")
         self.name = label("", "muted")
         self.name.setMinimumWidth(40)
@@ -86,7 +92,7 @@ class ViewerWindow(QWidget):
         row.addLayout(self.actions_row)
         row.addSpacing(6)
         row.addWidget(IconButton("open", "Открыть", "Ctrl+O", self.browse))
-        self.lovi = button("В LOVI", "acc", self.lovi_menu, menu=True)
+        self.lovi = button("Дальше" if home else "В LOVI", "acc", self.lovi_menu, menu=True)
         self.lovi.setFocusPolicy(Qt.NoFocus)
         self.lovi.setStyleSheet("min-height: 34px; max-height: 34px; border-radius: 17px; "
                                 "padding: 0 14px;")
@@ -100,12 +106,21 @@ class ViewerWindow(QWidget):
             self.drops.glass()
         else:
             self.root.addWidget(self.header)
-        self.grips = make_grips(self)
-        self.setMinimumSize(*self.least)
-        room = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(self.usual[0], room.width() - 40), min(self.usual[1], room.height() - 40))
-        self.move(room.center() - QPoint(self.width() // 2, self.height() // 2))
-        for keys, slot in (("Ctrl+O", self.browse), (QKeySequence.Close, self.close),
+        if home is None:
+            self.grips = make_grips(self)
+            self.setMinimumSize(*self.least)
+            room = QApplication.primaryScreen().availableGeometry()
+            self.resize(min(self.usual[0], room.width() - 40), min(self.usual[1], room.height() - 40))
+            self.move(room.center() - QPoint(self.width() // 2, self.height() // 2))
+        else:                   # шапка, кнопки окна и рамка — у самой программы
+            self.grips = []
+            self.drops.hide()
+            row.setContentsMargins(0, 3, 0, 3)
+            mark.hide()
+            self.name.hide()
+            if self.floating:
+                self.title.hide()
+        for keys, slot in (("Ctrl+O", self.browse), *(() if home else ((QKeySequence.Close, self.close),)),
                            ("F11", self.toggle_full)):
             QShortcut(QKeySequence(keys), self, activated=slot)
 
@@ -118,9 +133,16 @@ class ViewerWindow(QWidget):
     def load(self, path):
         raise NotImplementedError
 
+    def take_files(self, paths):
+        """Файлы передала программа."""
+        self.load(paths[0])
+
     def opened(self, path):
         self.path = path
-        self.setWindowTitle(f"{os.path.basename(path)} — LOVI {TITLES[self.kind]}")
+        if self.home is not None:
+            self.home.update()
+            return self.elide()
+        self.setWindowTitle(f"{os.path.basename(path)} — {TITLES[self.kind]}")
         self.elide()
 
     def about(self):
@@ -169,6 +191,8 @@ class ViewerWindow(QWidget):
     def say(self, text):
         if self.cap is not None:
             return self.cap.say(text)
+        if self.home is not None:
+            return self.home.box.say(text)
         self.name.setText(text)
         QTimer.singleShot(3500, self.elide)
 
@@ -227,8 +251,8 @@ class ViewerWindow(QWidget):
         if self.path:
             entries += [None, ("Отправить на телефон", lambda: self.to_tool("phone")),
                         ("Показать в папке", self.reveal)]
-        entries += [("Открывать такие файлы всегда в LOVI…", self.make_default),
-                    ("Окно LOVI Studio", self.main_window)]
+        entries.append(("Открывать такие файлы всегда в LOVI…", self.make_default))
+        entries.append(("В отдельное окно", self.home.out) if self.home is not None else ("В программу", self.go_inside))
         actions = self.fill_menu(menu, entries)
         dress(menu)
         chosen = menu.exec(self.menu_spot(menu, self.lovi))
@@ -247,8 +271,50 @@ class ViewerWindow(QWidget):
         from . import defaults
         defaults.ask(self)
 
+    # --- внутри программы и отдельно --------------------------------------------
+    def hand(self):
+        """Что передать, переезжая между программой и отдельным окном."""
+        return {"path": self.path}
+
+    def take(self, kept):
+        if kept.get("path") and os.path.exists(kept["path"]):
+            self.load(kept["path"])
+
+    def go_inside(self):
+        """Из отдельного окна на страницу программы, на том же месте."""
+        if self.host is None:
+            return
+        if getattr(self, "busy", lambda: False)():
+            return self.say("Сначала закончу, потом перенесу")
+        kept = self.hand()
+        self.returning = False
+        self.close()
+        self.main_window()
+        from . import open_here
+        open_here(self.host, self.kind).take(kept)
+
+    def show_other(self, kind, path):
+        """Файл другого вида: открываем там же, где работаем сами."""
+        from . import open_here, open_viewer
+        return (open_here if self.home is not None else open_viewer)(self.host, kind, path)
+
+    def escape_inside(self):
+        """Esc внутри программы: True, если нашлось что закрыть здесь."""
+        return False
+
+    def left(self):
+        """Со страницы ушли в другой инструмент."""
+
+    def close(self):
+        if self.home is None:
+            return super().close()
+        self.home.box.back()
+        return True
+
     # --- окно ----------------------------------------------------------------
     def present(self):
+        if self.home is not None:
+            return self.show()
         if self.isMinimized():
             self.showNormal()
         self.show()
@@ -260,16 +326,23 @@ class ViewerWindow(QWidget):
         self.showNormal() if self.isMaximized() else self.showMaximized()
 
     def toggle_full(self):
+        if self.home is not None:       # во весь экран — своим окном, а потом обратно сюда
+            return self.home.out(True)
         if self.isFullScreen():
             self.showNormal()
         else:
             self.showFullScreen()
 
     def full_changed(self, full):
+        if not full and self.returning:
+            self.returning = False
+            QTimer.singleShot(0, self, self.go_inside)
         self.header.setVisible(not full and not self.floating)
         self.drops.setVisible(not full)
 
     def shape(self):
+        if self.home is not None:
+            return
         full = is_full(self)
         round_corners(self, full)
         for grip in self.grips:
@@ -300,14 +373,14 @@ class ViewerWindow(QWidget):
         QPainter(self).fillRect(self.rect(), QColor(T["bg"]))
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key_Escape and self.home is None:
             if self.isFullScreen():
                 return self.toggle_full()
             return self.close()
         super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
-        top = event.button() == Qt.LeftButton and event.position().y() < TOP
+        top = self.home is None and event.button() == Qt.LeftButton and event.position().y() < TOP
         self.press_at = event.position() if top else None
 
     def mouseMoveEvent(self, event):
@@ -320,7 +393,7 @@ class ViewerWindow(QWidget):
         self.press_at = None
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().y() < TOP:
+        if self.home is None and event.button() == Qt.LeftButton and event.position().y() < TOP:
             self.press_at = None
             self.toggle_max()
 
@@ -335,8 +408,7 @@ class ViewerWindow(QWidget):
                 if kind_of(path) == self.kind:
                     self.load(path)
                 elif kind_of(path):
-                    from . import open_viewer
-                    open_viewer(self.host, kind_of(path), path)
+                    self.show_other(kind_of(path), path)
                 break
         event.acceptProposedAction()
 

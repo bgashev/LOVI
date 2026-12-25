@@ -7,6 +7,7 @@ from PySide6.QtGui import (QColor, QFontMetricsF, QLinearGradient, QPainter, QPa
                            QTextLayout, QTextOption)
 from PySide6.QtWidgets import QMenu, QSizePolicy, QVBoxLayout, QWidget
 
+from . import pace
 from . import subs
 from .parts import font
 from .smart import Chips, halt
@@ -115,7 +116,7 @@ class Paper(QWidget):
         self.scroll, self.since, self.made = 0.0, time.monotonic(), None
         halt(self.enter_anim)
         self.enter_anim = animate(self, 0.0, 1.0, 480, self._enter, QEasingCurve.OutBack)
-        self.timer.start(30)
+        pace.tune(self.timer).start()
 
     def _enter(self, value):
         self.enter = value

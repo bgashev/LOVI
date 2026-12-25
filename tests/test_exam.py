@@ -47,10 +47,10 @@ class Exam(unittest.TestCase):
         self.assertGreaterEqual(len(got[CLEAR]), clear, {k: v for k, v in got.items() if k != CLEAR})
 
     def test_tune(self):
-        self.check(phrases.TUNE, 112, 0)
+        self.check(phrases.TUNE, 111, 0)
 
     def test_control(self):
-        self.check(phrases.CONTROL, 69, 2)
+        self.check(phrases.CONTROL, 68, 2)
 
     def test_chat_starts_nothing(self):
         self.check(phrases.CHAT, 31, 0)

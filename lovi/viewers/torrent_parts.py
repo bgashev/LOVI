@@ -1,37 +1,24 @@
-"""Детали LOVI Торрент по эталону: скорость, лента загрузок, боковая карточка, лимиты, пустой экран."""
+"""Детали Торрент по эталону: скорость, лимиты, пустой экран."""
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QHBoxLayout, QTreeWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ..loader import card
 from ..parts import font
-from ..screenrec.keys import Key, ModeSwitch
+from ..screenrec.keys import Key
 from ..screenrec.tiles import icon as draw
 from ..toolparts import paint_field, painter
 from ..touchpad.page import Switch
-from ..typeface import DISPLAY
-from ..widgets import T, label, tick
+from ..widgets import T, label
 from .archive import weight
-from .sheet import Group, pill, scrollbar
+from .archive_parts import Go
+from .sheet import Group
 from .stage import Fader
+from .torrent_list import spell
 
-ROW = 84
-BUSY = ("search", "meta", "wait", "check", "load")  # стадии, где полоса живая
 STEPS = [0, 64, 128, 256, 512, 1024, 2048, 3072, 5120, 10240, 20480, 51200]  # КБ/с; 0 — без лимита
-SEARCH = "#6D7BD8"
-
-
-def eta(seconds):
-    if seconds is None or seconds > 30 * 86400:
-        return ""
-    seconds = int(seconds)
-    if seconds >= 86400:
-        return f"ещё {seconds // 86400} д {seconds % 86400 // 3600} ч"
-    if seconds >= 3600:
-        return f"ещё {seconds // 3600} ч {seconds % 3600 // 60} мин"
-    return f"ещё {seconds // 60} мин" if seconds >= 60 else f"ещё {seconds} с"
 
 
 class Speed(QWidget):
@@ -47,10 +34,21 @@ class Speed(QWidget):
         self.setFixedHeight(100)
         self.seen, self.since, self.top = None, 0.0, 0.0
         self.clock = QTimer(self)
+        self.clock.setTimerType(Qt.PreciseTimer)
+        self.clock.setInterval(16)
         self.clock.timeout.connect(self.update)
+        service.updated.connect(self.wake)
+        self.shown = [0.0, 0.0]
+
+    def wake(self):
+        """Ничего не качается и график уже ровный — не перерисовываем зря."""
+        live = self.isVisible() and (any(self.service.down) or any(self.service.up))
+        if live != self.clock.isActive():
+            self.clock.start() if live else self.clock.stop()
+            self.update()
 
     def showEvent(self, _):
-        self.clock.start(33)
+        self.wake()
 
     def hideEvent(self, _):
         self.clock.stop()
@@ -67,9 +65,12 @@ class Speed(QWidget):
         box = QRectF(self.rect()).adjusted(6, 3, -6, -9)
         card(p, box, 20)
         down, up = self.service.down, self.service.up
-        wide = min(170.0, (box.width() - 16) / 2)
+        wide = min(186.0, (box.width() - 16) / 2)
         for i, (mark, colour, value, word) in enumerate((
-                ("arrow_down", T["ac"], down[-2], "загрузка"), ("up", T["ok"], up[-2], "отдача"))):
+                ("arrow_down", T["ac"], down[-2], self.words()), ("up", T["ok"], up[-2], "отдача"))):
+            self.shown[i] += (value - self.shown[i]) * .12      # цифра докатывается, а не прыгает
+            value = value if abs(value - self.shown[i]) < 900 else self.shown[i]
+            value = round(value)
             left = box.left() + 16 + i * wide
             spot = QPointF(left + 17, box.center().y())
             halo = QColor(colour)
@@ -88,6 +89,12 @@ class Speed(QWidget):
         graph = box.adjusted(2 * wide + 20, 8, -10, -8)
         if graph.width() >= self.EDGE + 60:
             p.drawImage(graph.topLeft(), self.chart(graph.width(), graph.height()))
+
+    def words(self):
+        limit, left = self.service.engine.down_limit(), spell(self.service.left())
+        if limit:
+            return ("тихие часы, " if self.service.engine.quiet_now() else "лимит ") + limit_text(limit)
+        return f"ещё {left} на всё" if left else "загрузка"
 
     def chart(self, width, height):
         ratio = self.devicePixelRatioF()
@@ -167,216 +174,6 @@ class Speed(QWidget):
         p.drawEllipse(here, 1.8, 1.8)
 
 
-class Rows(QWidget):
-    """Лента загрузок: карточки рисуем сами, полоса прогресса идёт плавно."""
-    picked = Signal(str)
-    opened = Signal(str)
-    menu = Signal(str, object)
-
-    def __init__(self):
-        super().__init__()
-        self.items, self.current, self.shown = [], "", {}
-        self.note = ""
-        self.coming = ""  # строка, которую пока рисует «пыльца»
-        self.setAccessibleName("Загрузки")
-        self.clock = QTimer(self)
-        self.clock.timeout.connect(self.update)
-
-    def animate(self):
-        """Таймер крутится, только пока что-то происходит и список на экране."""
-        wanted = self.isVisible() and any(i.stage in BUSY for i in self.items)
-        if wanted and not self.clock.isActive():
-            self.clock.start(40)
-        elif not wanted:
-            self.clock.stop()
-
-    def showEvent(self, _):
-        self.animate()
-
-    def hideEvent(self, _):
-        self.clock.stop()
-
-    def set(self, items):
-        self.items = items
-        self.animate()
-        self.setMinimumHeight(max(1, len(items) * ROW))
-        self.update()
-
-    def at(self, y):
-        i = int(y // ROW)
-        return self.items[i] if 0 <= i < len(self.items) else None
-
-    def mousePressEvent(self, event):
-        item = self.at(event.position().y())
-        if item:
-            self.current = item.key
-            self.picked.emit(item.key)
-            self.update()
-            if event.button() == Qt.RightButton:
-                self.menu.emit(item.key, event.globalPosition().toPoint())
-
-    def mouseDoubleClickEvent(self, event):
-        item = self.at(event.position().y())
-        if item:
-            self.opened.emit(item.key)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        if not self.items:
-            p.setPen(QColor(T["mu"]))
-            p.setFont(font(13, False))
-            p.drawText(QRectF(0, 0, self.width(), 90), Qt.AlignCenter, self.note)
-            return
-        for number, item in enumerate(self.items):
-            if item.key != self.coming:
-                self.paint_row(p, item, QRectF(6, number * ROW + 3, self.width() - 12, ROW - 12))
-
-    def paint_row(self, p, item, box):
-        card(p, box, 20)
-        if item.key == self.current:
-            p.setPen(QPen(QColor(T["ac"]), 2))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 19, 19)
-        idle = item.paused or item.queued
-        mark = "pause" if idle else "check" if item.finished else \
-            "probe" if item.stage in ("search", "meta") else "arrow_down"
-        colour = T["bad"] if item.error else T["mu"] if idle else T["ok"] if item.finished else \
-            SEARCH if mark == "probe" else T["ac"]
-        tile = QRectF(box.left() + 14, box.center().y() - 20, 40, 40)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(colour))
-        p.drawRoundedRect(tile, 13, 13)
-        draw(p, mark, tile.center(), "#FFFFFF", 19)
-        side = 112 if box.width() < 520 else 140
-        left = box.left() + 66
-        room = int(box.width() - side - 66 - 20)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(13))
-        p.drawText(QRectF(left, box.top() + 10, room, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(item.name, Qt.ElideMiddle, room))
-        p.setFont(font(11, False))
-        p.setPen(QColor(T["bad" if item.error else "mu"]))
-        parts = [item.error or item.label]
-        if item.stage in ("search", "meta", "wait", "check"):
-            parts[0] += "." * (int(time.monotonic() * 2.5) % 4)
-        if item.has_info:
-            parts.append(f"{weight(item.done)} из {weight(item.size)}")
-        if not (idle or item.stage in ("search", "check")):
-            parts.append(f"пиры {item.peers}, сиды {item.seeds}")
-        p.drawText(QRectF(left, box.top() + 31, room, 16), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText("  ·  ".join(parts), Qt.ElideRight, room))
-        shown = self.shown.get(item.key, item.progress)
-        shown += (item.progress - shown) * .5
-        self.shown[item.key] = shown
-        track = QRectF(left, box.top() + 54, room, 6)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["soft"]))
-        p.drawRoundedRect(track, 3, 3)
-        p.setBrush(QColor(T["mu" if idle else "ok" if item.finished else "ac"]))
-        filled = QRectF(track.left(), track.top(), max(6, track.width() * shown), 6)
-        p.drawRoundedRect(filled, 3, 3)
-        self.paint_stage(p, item.stage, track, filled)
-        right = QRectF(box.right() - side - 14, box.top() + 9, side, 20)
-        p.setPen(QColor(T["fg"]))
-        p.setFont(font(15))
-        p.drawText(right, Qt.AlignRight | Qt.AlignVCenter,
-                   f"{item.progress * 100:.1f}%".replace(".", ","))
-        if idle:
-            return
-        p.setPen(QColor(T["mu"]))
-        p.setFont(font(11, False))
-        p.drawText(right.translated(0, 22), Qt.AlignRight | Qt.AlignVCenter,
-                   f"↑ {weight(item.up)}/с" if item.finished else f"↓ {weight(item.down)}/с")
-        if not item.finished:
-            p.drawText(right.translated(0, 38), Qt.AlignRight | Qt.AlignVCenter, eta(item.eta))
-
-    def paint_stage(self, p, stage, track, filled):
-        """Ищу — бегунок ходит туда-сюда; жду — полоса дышит; качаю — по скачанному бежит блик;
-        проверяю — луч проходит всю дорожку слева направо."""
-        if stage not in BUSY:
-            return
-        now = time.monotonic()
-        glow = QColor(T["ac"])
-        p.save()
-        p.setPen(Qt.NoPen)
-        high = track.height()
-        if stage in ("search", "meta", "check"):
-            share = (now * .6) % 1 if stage == "check" else 1 - abs((now * .8) % 2 - 1)
-            wide = track.width() * .16
-            left = track.left() + (track.width() - wide) * share
-            fade = QLinearGradient(left, 0, left + wide, 0)
-            for stop, alpha in ((0, 0), (.5, 255), (1, 0)):
-                glow.setAlpha(alpha)
-                fade.setColorAt(stop, glow)
-            p.setBrush(fade)
-            p.drawRoundedRect(QRectF(left, track.top(), wide, high), 3, 3)
-        elif stage == "wait":
-            glow.setAlpha(int(30 + 90 * (1 - abs((now * .9) % 2 - 1))))
-            p.setBrush(glow)
-            p.drawRoundedRect(track, 3, 3)
-        else:
-            clip = QPainterPath()
-            clip.addRoundedRect(filled, 3, 3)
-            p.setClipPath(clip)
-            x = filled.left() - 70 + (now / 1.6 % 1) * (filled.width() + 70)
-            light = QLinearGradient(x, 0, x + 70, 0)
-            for stop, alpha in ((0, 0), (.5, 170), (1, 0)):
-                light.setColorAt(stop, QColor(255, 255, 255, alpha))
-            p.fillRect(QRectF(x, filled.top(), 70, high), light)
-        p.restore()
-
-
-class Side(QWidget):
-    """Карточка выбранной загрузки: файлы, пиры, сведения и «по порядку»."""
-
-    def __init__(self, close):
-        super().__init__()
-        box = QVBoxLayout(self)
-        box.setContentsMargins(22, 14, 22, 18)
-        box.setSpacing(10)
-        head = QHBoxLayout()
-        self.title = label("")
-        self.title.setStyleSheet(f"font-family: '{DISPLAY}'; font-size: 15px; font-weight: 800;")
-        self.title.setMinimumWidth(40)
-        self.full = ""
-        head.addWidget(self.title, 1)
-        head.addWidget(Key("close", "Закрыть", close, wide=32, tall=32))
-        box.addLayout(head)
-        self.tab = ModeSwitch((("files", "Файлы"), ("peers", "Пиры"), ("info", "Сведения")),
-                              marks=False, name="Подробности").fit(36)
-        box.addWidget(self.tab, 0, Qt.AlignLeft)
-        self.table = QTreeWidget()
-        self.table.setRootIsDecorated(False)
-        self.table.setHeaderHidden(True)
-        self.table.setTextElideMode(Qt.ElideMiddle)
-        self.table.setStyleSheet(
-            f"QTreeWidget {{ background: transparent; color: {T['fg']}; border: none; "
-            f"outline: none; font-size: 12px; }}"
-            f"QTreeWidget::item {{ height: 30px; border-bottom: 1px solid {T['line']}; }}"
-            f"QTreeWidget::item:selected {{ background: {T['soft']}; color: {T['fg']}; }}"
-            f"QTreeWidget::indicator {{ width: 16px; height: 16px; border-radius: 5px; "
-            f"border: 1px solid {T['line']}; background: {T['card']}; }}"
-            f"QTreeWidget::indicator:checked {{ background: {T['ac']}; border-color: {T['ac']}; "
-            f"image: url({tick()}); }}" + scrollbar())
-        box.addWidget(self.table, 1)
-        self.sequential = Switch("По порядку")
-        self.sequential.setToolTip("Качать по порядку: можно смотреть, пока грузится")
-        box.addWidget(self.sequential)
-
-    def name(self, text):
-        self.full = text
-        self.title.setToolTip(text)
-        self.title.setText(self.title.fontMetrics().elidedText(text, Qt.ElideMiddle,
-                                                              max(60, self.width() - 96)))
-
-    def resizeEvent(self, _):
-        self.name(self.full)
-
-    def paintEvent(self, _):
-        p = painter(self)
-        card(p, QRectF(self.rect()).adjusted(6, 3, -6, -9), 22)
-
-
 def limit_text(value):
     if not value:
         return "без лимита"
@@ -402,6 +199,23 @@ class Limits(QWidget):
             self.faders[name] = fader
             rows.addWidget(fader)
         self.steps = {}
+        self.active = Fader("Качать одновременно", 1, 10, 3, lambda v: str(v), lambda v: self.engine.set("active", v))
+        rows.addWidget(self.active)
+        self.quiet = Switch("Тихие часы: качать медленнее")
+        self.quiet.toggled.connect(self.turn_quiet)
+        rows.addWidget(self.quiet)
+        clock = lambda v: f"{v // 2:02d}:{v % 2 * 30:02d}"
+        self.span = QWidget()
+        line = QHBoxLayout(self.span)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(12)
+        self.since = Fader("С", 0, 47, 18, clock, lambda v: self.engine.set("quiet_from", v))
+        self.till = Fader("До", 0, 47, 36, clock, lambda v: self.engine.set("quiet_to", v))
+        for fader in (self.since, self.till):
+            line.addWidget(fader)
+        rows.addWidget(self.span)
+        self.calm = Fader("Скорость в это время", 0, len(STEPS) - 2, 3, lambda i: limit_text(STEPS[i + 1]), lambda i: self.engine.set("quiet_down", STEPS[i + 1]))
+        rows.addWidget(self.calm)
         self.stop = Switch("Не раздавать после загрузки")
         self.stop.toggled.connect(lambda on: self.engine.set("stop_seeding", on))
         rows.addWidget(self.stop)
@@ -412,9 +226,38 @@ class Limits(QWidget):
         line.addWidget(Key("folder", "Папка для новых загрузок", lambda: (choose(), self.fill()),
                            wide=36, tall=36))
         rows.addLayout(line)
+        for item, mark in ((self.faders["down_limit"], "arrow_down"), (self.faders["up_limit"], "up"), (self.active, "grid"), (self.quiet, "moon"),
+                           (self.calm, "gauge"), (self.stop, "pause"), (self.since, "timer"), (self.till, "timer")):
+            item.mark = mark
         self.hide()
 
+    def turn_quiet(self, on):
+        self.engine.set("quiet", on)
+        self.span.setVisible(on)
+        self.calm.setVisible(on)
+        if self.isVisible():
+            self.settle()
+
+    def settle(self):
+        """Высота по содержимому: тихие часы то есть, то нет."""
+        self.box.layout().activate()
+        high, x, anchor = self.box.sizeHint().height(), self.box.x(), self.anchor
+        self.box.setGeometry(x, max(8, anchor.top() - high - 14), self.WIDE, high)
+        self.update()
+
     def fill(self):
+        config = self.engine.config
+        for fader, value in ((self.active, config["active"]), (self.since, config["quiet_from"]), (self.till, config["quiet_to"]),
+                             (self.calm, max(0, min(range(len(STEPS) - 1), key=lambda i: abs(STEPS[i + 1] - config["quiet_down"]))))):
+            fader.blockSignals(True)
+            fader.now = fader.home = value
+            fader.blockSignals(False)
+            fader.update()
+        self.quiet.blockSignals(True)
+        self.quiet.setChecked(bool(config["quiet"]))
+        self.quiet.blockSignals(False)
+        self.span.setVisible(bool(config["quiet"]))
+        self.calm.setVisible(bool(config["quiet"]))
         for name, fader in self.faders.items():
             now = self.engine.config[name]
             steps = self.steps[name] = sorted(set(STEPS) | {now})
@@ -434,10 +277,12 @@ class Limits(QWidget):
     def open(self, anchor):
         """anchor — прямоугольник кнопки в окне."""
         self.setGeometry(self.parentWidget().rect())
+        self.anchor = anchor
         self.fill()
+        self.box.layout().activate()
         high = self.box.sizeHint().height()
         x = max(10, min(anchor.center().x() - self.WIDE // 2, self.width() - self.WIDE - 10))
-        self.box.setGeometry(x, anchor.top() - high - 14, self.WIDE, high)
+        self.box.setGeometry(x, max(8, anchor.top() - high - 14), self.WIDE, high)
         self.show()
         self.raise_()
         self.setFocus()
@@ -452,8 +297,17 @@ class Limits(QWidget):
         super().keyPressEvent(event)
 
     def paintEvent(self, _):
-        p = painter(self)
-        card(p, QRectF(self.box.geometry()), 22)
+        p, box = painter(self), QRectF(self.box.geometry())
+        p.setPen(Qt.NoPen)
+        for grow, alpha in ((24, 3), (20, 4), (16, 5), (12, 7), (8, 9), (5, 11), (2, 13)):        # карточка стоит над списком того же цвета: нужна тень и кромка
+            p.setBrush(QColor(0, 0, 0, alpha))
+            p.drawRoundedRect(box.adjusted(-grow, -grow + 8, grow, grow + 8), 22 + grow, 22 + grow)
+        card(p, box, 22)
+        edge = QColor(T["fg"])
+        edge.setAlpha(34)
+        p.setPen(QPen(edge, 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(box.adjusted(.7, .7, -.7, -.7), 21.3, 21.3)
 
 
 class Empty(QWidget):
@@ -461,7 +315,7 @@ class Empty(QWidget):
 
     def __init__(self, browse, magnet):
         super().__init__()
-        self.keys = Group(pill("Открыть .torrent", browse, "go"), pill("Magnet", magnet))
+        self.keys = Group(Go("file", "Открыть .torrent", browse), Go("magnet", "Magnet", magnet, main=False))
         self.keys.setParent(self)
 
     def resizeEvent(self, _):
@@ -469,5 +323,5 @@ class Empty(QWidget):
         self.keys.move((self.width() - self.keys.width()) // 2, self.height() // 2 + 50)
 
     def paintEvent(self, _):
-        paint_field(painter(self), self, "cut:layers", "Брось сюда .torrent",
+        paint_field(painter(self), self, "cut:magnet", "Брось сюда .torrent",
                     "или вставь magnet-ссылку: Ctrl+V", lift=30)

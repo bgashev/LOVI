@@ -117,6 +117,8 @@ ICONS = {
                   ((10, 11), (10, 16)), ((14, 11), (14, 16)))),
     "shield": _path((((12, 3), (19.5, 6), (19.5, 11.5), (17.6, 16.4), (12, 21), (6.4, 16.4), (4.5, 11.5), (4.5, 6), (12, 3)),
                      ((8.8, 12), (11.2, 14.4), (15.4, 9.8)))),
+    "pin": _path((((8, 12), (8.1, 12)), ((12, 12), (12.1, 12)), ((16, 12), (16.1, 12))), (), ((3, 7, 18, 10, 3.5),)),
+    "pc": _path((((12, 16), (12, 20)), ((8.5, 20), (15.5, 20))), (), ((3, 4, 18, 12, 2.5),)),
     "doc": _path((((10, 8), (14, 8)), ((10, 12), (14, 12)), ((10, 16), (12, 16))), (),
                  ((6.5, 3, 11, 18, 2.5),)),
 }
@@ -172,7 +174,8 @@ def glass_switch(p, rect, t, enabled=True, focus=False):
     if not enabled:
         p.setOpacity(.42)
     p.setPen(QPen(QColor(T["fg"]), 1.5) if focus else Qt.NoPen)
-    p.setBrush(clip.blend(voiceparts.fill().name(), T["ac"], min(max(t, 0.0), 1.0)))
+    ground = clip.blend(voiceparts.fill().name(), T["fg"], .1 if QColor(T["bg"]).lightness() > 128 else .06)      # выключенный виден и вне карточки
+    p.setBrush(clip.blend(ground, T["ac"], min(max(t, 0.0), 1.0)))
     p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
     size = rect.height() - 6        # ручка от высоты подложки: на низком тумблере она вылезала за край
     knob = QRectF(rect.x() + 3 + (rect.width() - size - 6) * t, rect.y() + 3, size, size)
@@ -255,6 +258,16 @@ class Row(QWidget):
     def paintEvent(self, _):
         if self.top:
             QPainter(self).fillRect(0, 0, self.width(), 1, line())
+
+
+def twins(*pairs):
+    """Кнопки одного ряда: значок, слово, действие. Все одной высоты и ширины."""
+    from ..account.parts import Soft
+    made = [Soft(sign, text, slot) for sign, text, slot in pairs]
+    wide = max(item.width() for item in made)
+    for item in made:
+        item.setFixedSize(wide, 36)
+    return made
 
 
 class PathRow(Row):

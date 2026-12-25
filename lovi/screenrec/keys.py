@@ -164,7 +164,7 @@ class ModeSwitch(QWidget):
             extra = 24 if self.marks else 0
             left = i * cell + (cell - words.horizontalAdvance(name) - extra) / 2
             if self.marks:
-                icon(p, key, QPointF(left + 8, box.center().y()), ink, 16)
+                icon(p, self.marks[key] if isinstance(self.marks, dict) else key, QPointF(left + 8, box.center().y()), ink, 16)
             p.setPen(QColor(ink))
             p.drawText(QRectF(left + extra, 0, cell, box.height()), Qt.AlignVCenter, name)
         if self.hasFocus():

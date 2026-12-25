@@ -399,7 +399,7 @@ class AnalysisPage(FullPage):
     def layout_page(self, area):
         empty = self.result is None
         under = field_rect(self.width(), self.height()) if empty else area
-        self.kind.move((self.width() - self.kind.width()) // 2, TOP + 4)     # в шапке, как режимы LOVI Photo
+        self.kind.move((self.width() - self.kind.width()) // 2, TOP + 4)     # в шапке, как режимы Photo
         if empty:
             self.head_edge = min(self.head_edge, self.kind.x() - 14)       # подпись не заезжает под него
         self.words.setGeometry(under)
@@ -654,7 +654,7 @@ class AnalysisPage(FullPage):
             self.move_head(at)
         self.player.play()
         self.play_btn.set_icon("pause")
-        self.clock.start(33)
+        self.clock.start(16)
 
     def pause(self):
         self.player.pause()

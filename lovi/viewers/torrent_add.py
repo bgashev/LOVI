@@ -61,7 +61,7 @@ class Waiting(QWidget):
         self.setMinimumHeight(190)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.update)
-        self.clock.start(30)
+        self.clock.start(16)
 
     def paintEvent(self, _):
         p = painter(self)

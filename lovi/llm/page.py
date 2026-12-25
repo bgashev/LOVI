@@ -14,11 +14,12 @@ from PySide6.QtGui import (QWindow, QColor, QDesktopServices, QGuiApplication, Q
                            QTextDocument,
                            QKeySequence, QShortcut, QTextLength, QTextTable)
 from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QTextBrowser,
                                QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
+from .. import pace
 from .. import healer, songname, stats, store as appstore
 from .. import engine as loader
 from .. import viewers
@@ -53,7 +54,7 @@ from ..screentext import engine as screenengine
 from .sky import Sky
 from .underrow import UnderRow
 from .livingedge import LivingEdge
-from . import hero, swarm
+from . import after, ahead, greeting, hero, shots, swarm, voyage
 from .swarm import Swarm
 from .wait import LOADING, Wait
 from ..viewers import sheet
@@ -521,6 +522,39 @@ def slim(info):
 
 
 class Message(QFrame):
+    after = None        # «что дальше» под готовой работой
+    album = None        # вложенные фото и видео картинками
+
+    def show_pictures(self, paths):
+        """Вложения-картинки и ролики показываем самими собой, а не именем файла."""
+        if self.album is not None or self.made:
+            return
+        left, seen = list(self.chips), []
+        for path in paths or []:
+            chip = next((c for c in left if c.name == os.path.basename(path)), None)
+            if chip is not None and shots.shown(path) and os.path.isfile(path):
+                left.remove(chip)
+                chip.hide()
+                seen.append(path)
+        if seen:
+            self.album = shots.Album(seen)
+            self.layout().insertWidget(0, self.album, 0, Qt.AlignLeft)
+            self.layout().insertSpacing(1, 4)
+
+    def show_next(self, rows):
+        if self.after is not None or not rows or self.page is None:
+            return
+        self.after = after.After(rows)
+        self.after.said.connect(self.page.wish)
+        self.layout().addWidget(self.after)
+
+    def drop_next(self):
+        """Разговор пошёл дальше: просьбы под прошлым результатом больше не нужны."""
+        if self.after is not None:
+            self.after.hide()
+            self.after.deleteLater()
+            self.after = None
+
     def __init__(self, role, content="", thought="", attached="", made=None, page=None):
         super().__init__()
         self.role, self.made, self.page = role, made, page
@@ -535,8 +569,9 @@ class Message(QFrame):
         self.thought = Markdown("mu")
         self.text = Markdown("fg")
         found = chips.parse(attached) if role == "user" else []
-        for row in found:
-            box.addWidget(chips.Chip(*row))
+        self.chips = [chips.Chip(*row) for row in found]
+        for chip in self.chips:
+            box.addWidget(chip)
         if found:
             box.addSpacing(2)
         else:  # не вложения, а обычная подпись
@@ -1086,16 +1121,25 @@ class LlmPage(FullPage):
                 chatlook.step(way) if way else 100, chatlook.face))
 
         self.unload_btn = lens.Capsule("Выгрузить из памяти", self.unload, "bare")
-        self.drawer = history.Shelf(self.stack, self.open_chat, self.new_chat, self.delete_chat,
+        self.drawer = history.Shelf(self, self.open_chat, self.new_chat, self.delete_chat,
                                     self.rename_chat, self.pin_chat, self.unload_btn)
         self.drawer.solid = True
         self.drawer.hide()
+        self.slide = history.Slide(self)       # пока едет, вместо живой полки — её снимок
         self.toast = history.Toast(self.stack)
         self.drawer_open, self.drawer_share = False, 0.0
         self.drawer_move = QVariantAnimation(self)
-        self.drawer_move.setDuration(340)
+        self.drawer_move.setDuration(420)
         self.drawer_move.setEasingCurve(QEasingCurve.OutCubic)
         self.drawer_move.valueChanged.connect(self.drawer_step)
+        self.drawer_move.finished.connect(self.drawer_rest)
+        self.ahead = ahead.Ahead(self.stack)
+        self.ahead.go.connect(self.press_send)
+        self.ahead.file.connect(self.browse)
+        self.ahead_timer = QTimer(self)
+        self.ahead_timer.setSingleShot(True)
+        self.ahead_timer.timeout.connect(self.look_ahead)
+        self.input.textChanged.connect(lambda: self.ahead_timer.start(70))
         self.slash = slash.Menu(self.stack)
         self.slash.chosen.connect(self.slash_chosen)
         self.net_down = False   # сети нет: плашка модели становится янтарной
@@ -1132,11 +1176,20 @@ class LlmPage(FullPage):
         self.forget_ears.timeout.connect(self.ears.forget)
         self.paint_style()
 
+    def settle_rail(self):
+        """Место капсуле даёт шапка: сразу за открытыми инструментами."""
+        head = getattr(self.box.host, "head", None)
+        if head is not None:
+            head.arrange()
+        else:
+            self.rail.move(RAIL_X, 9)
+
     def place_parts(self):
         """Расставить всё внутри рабочего поля: колонка стоит по центру окна."""
         wide, high = self.stack.width(), self.stack.height()
         self.pulled = time.monotonic()         # окно тянут: рой доплывает, а не прыгает за каждой строкой
-        self.rail.move(RAIL_X, 9)
+        self.rail.move(self.rail.x() or RAIL_X, 9)
+        self.settle_rail()
         self.rail.raise_()
         self.place_drawer()
         room = wide - 140
@@ -1220,59 +1273,23 @@ class LlmPage(FullPage):
         said = ("Доброе утро" if 5 <= hour < 12 else "Добрый день" if 12 <= hour < 18
                 else "Добрый вечер" if 18 <= hour < 23 else "Доброй ночи")
         name = self.user_name()
-        title = QLabel(f"{said}, {name}" if name else said)
-        title.setObjectName("welcome")
-        title.setAlignment(Qt.AlignHCenter)
-        title.setCursor(Qt.PointingHandCursor)
-        title.setToolTip("Нажми, чтобы поменять имя")
-        title.mousePressEvent = lambda _e: self.ask_name(title)
+        title = greeting.Greeting(said, name)
+        title.renamed.connect(self.keep_name)
         return title
 
-    def ask_name(self, title):
-        """Имя правится прямо на месте приветствия, без отдельного окна.
-        Enter или щелчок мимо сохраняют, Esc оставляет как было."""
-        if title.findChild(QLineEdit) is not None:
-            return
-        edit = QLineEdit(self.user_name(), title)
-        edit.setPlaceholderText("Как к тебе обращаться?")
-        edit.setMaxLength(32)
-        edit.setAlignment(Qt.AlignHCenter)
-        edit.setAccessibleName("Твоё имя")
-        title.ensurePolished()
-        edit.setStyleSheet(
-            f"QLineEdit {{ background: {T['bg']}; color: {T['fg']}; border: none; "
-            f"border-bottom: 2px solid {T['ac']}; border-radius: 0; padding: 0; "
-            f"font-size: {title.fontInfo().pixelSize()}px; font-weight: 800; }}")
-        edit.setGeometry(title.rect())
-        state = {"done": False}
-
-        def close(keep):
-            if state["done"]:
-                return
-            state["done"] = True
-            if keep:
-                self.box.host.settings["user_name"] = edit.text().strip()
-                appstore.save_settings(self.box.host.settings)
-            edit.hide()
-            QTimer.singleShot(0, self.show_chat)   # поле внутри заголовка: перестраиваем потом
-
-        def keys(event):
-            if event.key() == Qt.Key_Escape:
-                return close(False)
-            QLineEdit.keyPressEvent(edit, event)
-
-        edit.keyPressEvent = keys
-        edit.editingFinished.connect(lambda: close(True))
-        edit.show()
-        edit.setFocus()
-        edit.selectAll()
+    def keep_name(self, name):
+        self.box.host.settings["user_name"] = name
+        appstore.save_settings(self.box.host.settings)
+        if not name:                    # стёр имя: здороваемся именем из системы, если оно есть
+            self.hero.welcome.name = self.user_name()
+            self.hero.welcome.fit()
 
     def fit_hero(self):
         """Сфера растёт вместе с окном, чтобы приветствие и подписи всегда помещались."""
         card = getattr(self, "hero", None)
         if card is not None and isValid(card):
             low = self.height() < 760   # в низком окне приветствие скромнее, сфере больше места
-            card.welcome.setStyleSheet("font-size: 30px; padding: 0;" if low else "")
+            card.welcome.set_size(30 if low else 40)
             room = self.scroll.viewport().height()   # всё, кроме сферы: приветствие, подписи, кнопка
             card.orb.set_zoom(min(1.08, max(.5, (room - (185 if low else 225)) / 210)))
 
@@ -1327,7 +1344,7 @@ class LlmPage(FullPage):
         self.scroll.setSizePolicy(keep)
         self.scroll.setVisible(False)
         self.chooser.open(QRect(0, top, self.width(), self.holder.mapTo(self, QPoint(0, 0)).y() - top),
-                          start, 72 * orb.zoom, self.form_home)
+                          start, 72 * orb.zoom, self.form_home, orb.cloud if orb is self.hero_sphere() else None)
         self.talk_parts()
 
     def picked_form(self, key):
@@ -1370,7 +1387,6 @@ QFrame#flow {{ background: transparent; border: none; }}
 QFrame#theirs {{ background: {base}; border: 1px solid {edge}; border-radius: 20px; }}
 QLabel#cap {{ color: {T['mu']}; font-size: 10px; font-weight: 800; padding: 0 8px; }}
 QLabel#hello {{ color: {T['fg']}; font-size: 26px; }}
-QLabel#welcome {{ color: {T['fg']}; font-size: 40px; font-weight: 800; padding: 8px 0 0 0; }}
 QPushButton#idea {{ background: {base}; border: 1px solid {edge}; border-radius: 17px;
   min-height: 34px; padding: 0 16px; font-size: 12px; font-weight: 700; color: {T['fg']}; }}
 QPushButton#idea:hover {{ border-color: {T['ac']}; }}
@@ -1447,6 +1463,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.plus_btn.setVisible(talk)   # на пустом экране начинать заново нечего
         self.rail.setFixedSize(100 if talk else 68, 36)
         self.rail.setVisible(not busy)
+        self.settle_rail()
         self.marks_soon()
 
     def paintEvent(self, event):
@@ -1660,7 +1677,14 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.shown_files = names
         self.clean(self.tray)
         for index, (name, size) in enumerate(names):
-            self.tray.addWidget(lens.FileChip(name, size, lambda i=index: self.detach(i)))
+            chip = lens.FileChip(name, size, lambda i=index: self.detach(i))
+            path = next((p for p in self.loose if os.path.basename(p) == name and shots.shown(p)), "")
+            if path:                # фото и видео в лотке тоже видно в лицо
+                small = shots.Shot(path, 32, lambda: list(self.loose), 9)
+                small.setParent(chip)
+                small.move(5, 5)
+                chip.bare = True
+            self.tray.addWidget(chip)
 
     def act(self, key):
         if self.loading == key:
@@ -2024,23 +2048,35 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.drawer_move.setStartValue(float(self.drawer_share))
         self.drawer_move.setEndValue(1.0 if opening else 0.0)
         if opening:
-            self.drawer.restyle_shelf()
+            self.drawer.restyle_shelf(self.stack.styleSheet())
             self.show_history()
-            self.drawer.show()
-            self.drawer.raise_()
+        self.place_drawer()
+        self.slide.take(self.drawer)
+        self.slide.step(self.drawer_share)
+        self.slide.show()
+        self.slide.raise_()
+        self.drawer.hide()
         self.drawer_move.start()
 
     def drawer_step(self, share):
         self.drawer_share = float(share)
-        self.drawer.setVisible(self.drawer_share > .01)
-        self.place_drawer()
+        self.slide.step(self.drawer_share)
+
+    def drawer_rest(self):
+        """Доехала: снимок меняем на живую полку."""
+        self.drawer.setVisible(self.drawer_open)
+        if self.drawer_open:
+            self.drawer.raise_()
+        self.slide.hide()
 
     def place_drawer(self):
         if getattr(self, "drawer", None) is None:
             return
         high = self.stack.height()
         side = history.WIDE
-        self.drawer.setGeometry(int((side + 24) * (self.drawer_share - 1)), 62, side, high - 68)
+        top = self.stack.y() + 62
+        self.drawer.setGeometry(history.GAP, top, side, high - 68)
+        self.slide.setGeometry(0, top, side + history.GAP, high - 68)
         if self.toast.isVisible():
             self.toast.move((self.stack.width() - self.toast.width()) // 2,
                             high - self.toast.height() - 18)
@@ -2054,7 +2090,24 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.gate.nudge()
         self.box.say("Сначала скачай модель — тогда приму файл")
 
+    def set_off(self):
+        """Первая просьба: сфера с пустого экрана летит к месту ответа."""
+        card = getattr(self, "hero", None)
+        if card is None or not isValid(card) or not card.orb.isVisible() or card.orb.ghost or reduced_motion():
+            return
+
+        def landing():
+            mini = getattr(self, "mini", None)
+            if mini is not None:
+                mini.ghost = True       # пока летит большая, маленькой ещё нет
+            ready = mini is not None and mini.isVisible() and getattr(self, "mini_home", None) is not None
+            return mini if ready else None
+
+        voyage.Voyage(self, card.orb, landing)
+
     def clean(self, layout):
+        if layout is self.feed and time.monotonic() - self.launched < 1.5:
+            self.set_off()
         while layout.count():
             widget = layout.takeAt(0).widget()
             if widget:
@@ -2084,9 +2137,12 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     RECENT, BATCH = 24, 6
 
     def make_message(self, message):
-        return Message(message["role"], message.get("shown", message["content"]),
+        made = Message(message["role"], message.get("shown", message["content"]),
                        message.get("thought", ""), message.get("files", ""),
                        message.get("media"), self)
+        if message["role"] == "user":
+            made.show_pictures(message.get("paths"))
+        return made
 
     def fill_older(self, token, old, done):
         """Порция старых реплик над уже показанными: от новых к старым."""
@@ -2117,6 +2173,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         answers = [m for m in shown if m.role != "user"]
         for message in shown:
             latest = bool(answers) and message is answers[-1]
+            if message.after is not None and message is not shown[-1]:
+                message.drop_next()
             if message.latest != latest:
                 message.latest = latest
                 message.show_tools()
@@ -2132,7 +2190,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if mini is None or not mini.isVisible():
             return
         park = self.stack.y() + 6
-        if not answers or not answers[-1].isVisible():
+        # новый ответ пока проявляется снимком: сам он спрятан, но место за ним уже есть
+        there = bool(answers) and (answers[-1].isVisible() or answers[-1].sizePolicy().retainSizeWhenHidden() and answers[-1].height() > 30)
+        if not there:
             self.mini_home = None
             return mini.move(8, park)
         spot = answers[-1].mapTo(self, QPoint(0, 0))
@@ -2155,7 +2215,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if clock is None:
             clock = self.mini_clock = QTimer(self)
             clock.setTimerType(Qt.PreciseTimer)
-            clock.setInterval(12)
+            pace.tune(clock)
             clock.timeout.connect(self.swim_step)
         x, y = self.mini_goal
         self.mini.move(x, round(y + self.mini_off))
@@ -2238,6 +2298,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         """Свои реплики справа, ответы слева. at — куда вставить (по умолчанию в конец).
         fade — новая плашка мягко проявляется, а не выскакивает разом."""
         message.equip(self)
+        if message.role == "user" and fade and self.chat["messages"] and message.album is None:
+            message.show_pictures(self.chat["messages"][-1].get("paths"))
         if message.page is None:
             message.page = self
         if at < 0:
@@ -2305,6 +2367,22 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.slash.setFixedWidth(min(520, self.dock.width()))
             self.slash.move(at.x(), max(0, at.y() - self.slash.height() - 8))
             self.slash.raise_()
+
+    def look_ahead(self):
+        """Человек пишет: сразу показываем, каким инструментом это будет сделано."""
+        said = self.input.toPlainText()
+        files = self.paths + self.loose
+        found = None
+        if self.isVisible() and not self.gate.locked and not self.reply.running and not self.editing and self.slash.isHidden():
+            known = files or ([] if skills.URL.search(said) else self.earlier_files())
+            found = ahead.read(said, known)
+            if found and known and found["steps"] and skills.SKILLS[found["steps"][0][0]].need_files:
+                found["file"] = ahead.named_file(known)
+        words = [w for w, _ in flight.pieces(said, found["steps"])] if found and found["steps"] else []
+        self.input.mark(words)
+        if found or self.ahead.goal:
+            at = self.dock.mapTo(self.stack, QPoint(0, 0))
+            self.ahead.show_for(found, at.x() + 6, at.y())
 
     def slash_chosen(self, name, text):
         if name in (slash.ADD, slash.DROP):
@@ -2577,6 +2655,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             self.send()
 
     def send(self):
+        self.ahead_timer.stop()
+        self.ahead.drop()
         question = self.input.toPlainText().strip()
         files = self.paths + self.loose
         if question and not files and FRESH.match(question):   # «новый разговор»
@@ -2752,9 +2832,9 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
     CODE_ASK = re.compile(r"\bqr\b|кьюар|куар|кюар|зашит", re.I)
     PICTURE = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 
-    # --- «Текст с экрана» ---
-    def screen_ask(self, question="Текст с экрана", image=""):
-        """Реплика человека в разговоре перед захватом или чтением картинки."""
+    # --- текст и QR с приложенной картинки ---
+    def screen_ask(self, question="Прочитай картинку", image=""):
+        """Реплика человека в разговоре перед чтением картинки."""
         self.panel.hide()
         if not self.chat["messages"]:
             self.clean(self.feed)
@@ -2769,9 +2849,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         self.stick = True
         self.screen_for = self.chat["id"]
         self.save_chats()
-
-    def screen_capture(self):
-        screentext.shared(self.box.host).capture(then=self.screen_reply, hide_app=True)
 
     def screen_reply(self, text, codes, image=None, error=""):
         """Прочитанное ложится ответом в разговор: дальше о нём можно спрашивать."""
@@ -2791,7 +2868,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if error:
             parts.append(error[:1].upper() + error[1:])
         elif text is None:
-            parts.append("Отменил, с экрана ничего не брал.")
+            parts.append("Отменил.")
         else:
             if text:
                 parts.append("```\n" + text.replace("```", "ʼʼʼ") + "\n```")
@@ -2800,7 +2877,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                 lines = "\n".join(f"{a}: {b}" for a, b in rows).replace("```", "ʼʼʼ")
                 parts.append(f"**В QR-коде: {kind}**\n```\n{lines}\n```")
             if not parts:
-                parts.append("Текста тут не нашёл. Обведи пошире или покрупнее.")
+                parts.append("Текста тут не нашёл. Попробуй картинку покрупнее.")
         answer = "\n\n".join(parts)
         self.chat["messages"].append({"role": "assistant", "content": answer})
         self.place(Message("assistant", answer, page=self))
@@ -2817,9 +2894,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             (m["key"] for m in media.OCR if self.models.path(m["key"])), "")
         if code or not key:   # QR и обычный текст читает быстрый движок, модель не нужна
             self.screen_ask(question, images[0])
-            service = screentext.shared(self.box.host)
-            service.then, service.image = self.screen_reply, None
-            service.recognize(images[0])
+            screentext.shared(self.box.host).read(images[0], self.screen_reply)
             return True
         if self.reply.running:
             self.box.say("Дождись ответа или нажми «Стоп»")
@@ -2933,10 +3008,6 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         steps = skills.renamed(steps)
         if self.reply.running:
             return self.box.say("Дождись ответа или нажми «Стоп»")
-        if len(steps) == 1 and steps[0][0] == "screen_text":
-            if asked:
-                self.screen_ask(question)
-            return self.screen_capture()
         if asked:
             attached = self.paths + self.loose
         else:
@@ -3037,6 +3108,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             return self.tuner_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] == "timer":
             return self.timer_here(steps[0][1])
+        if len(steps) == 1 and steps[0][0] == "hotkey":
+            return self.hotkey_here(steps[0][1])
         if len(steps) == 1 and steps[0][0] in ("app_settings", "photo_show", "dictation"):
             key, args = steps[0]
             if key == "photo_show":
@@ -3291,13 +3364,29 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                             if os.path.splitext(n)[1].lower() in skills.PHOTO)
             if not photos:
                 return self.note_here("В этой папке нет фото.")
-        window = viewers.open_viewer(self.box.host, "photo", photos[0] if photos else None)
+        window = viewers.open_here(self.box.host, "photo", photos[0] if photos else None)
         if action == "slideshow" and photos and not window.slides.isActive():
             window.slideshow()
-        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл LOVI Photo.")
+        self.note_here("Слайд-шоу запущено." if action == "slideshow" and photos else "Открыл Photo.")
+
+    def hotkey_here(self, args):
+        """«Создай сценарий…», «запусти рабочее место»: карточка HotKey. Собранное само не включается."""
+        from ..hotkey import ready, service, words
+        mine, asked = service.shared(self.window()), str(args.get("text") or "")
+        act = args.get("act")
+        if act == "run":
+            one = words.named(asked, mine.all)
+            if one is None:
+                return self.note_here("Такого сценария нет. Скажи, что он должен делать, и я соберу.")
+            mine.go(one)
+            return self.note_here(f"Запустил «{one['name']}».")
+        if act == "open":
+            self.note_here("Открываю HotKey.")
+            return self.box.open("hotkey")
+        self.lens_here("hotkey", asked=asked, one=words.build(asked))
 
     def timer_here(self, args):
-        """«Выключи комп через час»: ставит LOVI Timer. Время не названо — спрашивает; за минуту
+        """«Выключи комп через час»: ставит Timer. Время не названо — спрашивает; за минуту
         до отбоя таймер сам предупредит и даст отменить."""
         from ..timer import engine as clock
         timer = clock.shared(self.window())
@@ -3318,7 +3407,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             timer.set_awake(True, wait)
             if timer.problem:
                 return say(timer.problem)
-            return say("(LOVI Timer: компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь")
+            return say("(Timer: компьютер не заснёт " + (length(wait) if wait else "пока ты не выключишь")
                        + ")", True)
         if act not in clock.ACTS:
             return say("Что сделать с компьютером: выключить, усыпить или перезагрузить? И через сколько минут?")
@@ -3335,13 +3424,13 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
             else:
                 when, words = "after", "после текущей задачи"
             if timer.start(act, when):
-                return say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер {words})", True)
+                return say(f"(Timer: {clock.ACTS[act][2].lower()} компьютер {words})", True)
             return say(timer.problem or "Таймер не запустился.")
         if not minutes:
             return say(f"Через сколько минут: {clock.ACTS[act][0].lower()} компьютер? Скажи, например: «через 40 минут».")
         timer.set_minutes(min(minutes, clock.LIMIT))
         if timer.start(act, "in"):
-            say(f"(LOVI Timer: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин)", True)
+            say(f"(Timer: {clock.ACTS[act][2].lower()} компьютер через {min(minutes, clock.LIMIT)} мин)", True)
         else:
             say(timer.problem or "Таймер не запустился.")
 
@@ -3393,7 +3482,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         work.start(job)
 
     def fill_here(self, path, args):
-        """«Выдели и залей»: LOVI Photo открывается на этом фото во вкладке «Убрать»; если названо,
+        """«Выдели и залей»: Photo открывается на этом фото во вкладке «Убрать»; если названо,
         что убрать, оно выделяется само, а человеку остаётся нажать на искру."""
         host = self.box.host
         made = {"kind": "tool", "title": "Открываю заливку", "state": "run", "files": [], "notes": []}
@@ -3403,7 +3492,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         host.open_target("photo")
         page = getattr(host.tools, "page", None)
         if page is None or not hasattr(page, "fill"):
-            return self.task_end(made, "fail", error="Не получилось открыть LOVI Photo.")
+            return self.task_end(made, "fail", error="Не получилось открыть Photo.")
         if path not in page.paths:
             page.add([path])
         page.show_at(page.paths.index(path))
@@ -3450,7 +3539,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         names = ", ".join(map(os.path.basename, made["files"][:5]))
         words = {"player": "плеер", "torrent": "загрузки торрента", "record": "запись экрана",
                  "phone": "телефон", "trim": "обрезка", "develop": "проявка фото",
-                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде",
+                 "track": "паспорт трека", "settings": "настройки LOVI", "dictate": "диктовка везде", "hotkey": "сценарий HotKey",
                  "tool": ("открыл инструмент " if extra.get("opened") else "карточка инструмента ")
                  + skills.PLACES.get(extra.get("tool"), "")}[card]
         self.chat["messages"].append({"role": "assistant", "media": made,
@@ -3561,7 +3650,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         made = {"kind": "bridge", "files": [p for p in files if os.path.isfile(p)], "fresh": True}
         names = ", ".join(map(os.path.basename, made["files"]))
         self.chat["messages"].append({"role": "assistant", "media": made,
-                                      "content": f"(открыт LOVI Drop в чате. {names})"})
+                                      "content": f"(открыт Drop в чате. {names})"})
         self.place(Message("assistant", made=made, page=self))
         self.stick = True
         self.status_line.setText("")
@@ -4207,8 +4296,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         if key.startswith("view") and key != "viewpdf":
             kind = key[4:]
             fit = [p for p in files if viewers.kind_of(p) == kind]
-            return viewers.open_viewer(host, kind, fit[0] if fit else None)
-        if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь LOVI PDF
+            return viewers.open_here(host, kind, fit[0] if fit else None)
+        if key in ("split", "join", "order"):  # бывшие PDF-инструменты: теперь PDF
             key = "viewpdf"
         host.open_target(key)
         if key == "disk" and args.get("path") and host.tools.page is not None:
@@ -4225,8 +4314,8 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
                     page.want_brush = True     # откроется, как только фон будет снят
 
     def open_in_player(self, path, position=0):
-        """Из встроенного плеера в окно «LOVI Плеер» с того же места."""
-        window = viewers.open_viewer(self.box.host, "player", path)
+        """Из встроенного плеера в окно «Плеер» с того же места."""
+        window = viewers.open_here(self.box.host, "player", path)
         seek = getattr(getattr(window, "player", None), "setPosition", None)
         if seek and position:
             QTimer.singleShot(400, lambda: seek(int(position)))
@@ -4254,6 +4343,7 @@ QProgressBar::chunk {{ background: {T['ac']}; border-radius: 2px; }}
         made.update(state=state, error=error)
         if self.answer and self.answer.plaque:
             self.answer.plaque.show_made(made)
+            self.answer.show_next(after.offer(made))
         files = ", ".join(map(os.path.basename, made["files"]))
         said = {"done": f"(сделано инструментом LOVI: {made['title']}. {files} "
                         f"{' '.join(made['notes'])})",

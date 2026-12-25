@@ -1,5 +1,5 @@
 """Дорожки «Удалить голос»: волна с перемоткой, прослушивание с паузой и переход в обрезку."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
@@ -10,7 +10,7 @@ from .parts import font
 from .showcase import GlassSegmented, glass_lens, sign
 from .toolparts import DropZone, blend, heading, painter
 from .viewers.pdfview import Cap
-from .widgets import T
+from .widgets import T, animate, reduced_motion
 
 
 def violet():
@@ -57,8 +57,63 @@ def header(p, title, hint, top, side, room=None):
     p.setPen(QColor(T["mu"]))
     wide = 500 if room is None else room
     if room is not None:
-        hint = p.fontMetrics().elidedText(hint, Qt.ElideMiddle, int(room))
+        hint = p.fontMetrics().elidedText(hint, Qt.ElideRight, int(room))
     p.drawText(QRectF(side + 52, top + 25, wide, 16), Qt.AlignLeft | Qt.AlignVCenter, hint)
+
+
+class Melt(QWidget):
+    """Смена вкладки: прежний вид тает поверх нового и чуть уходит вверх. Звать до перемены."""
+
+    def __init__(self, page, top):
+        super().__init__(page)
+        self.t = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        old = getattr(page, "melting", None)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+        page.melting = self
+        area = page.rect().adjusted(0, top, 0, 0)
+        self.was = page.grab(area)
+        self.setGeometry(area)
+        self.show()
+        self.raise_()
+        QTimer.singleShot(0, self, lambda: animate(self, 0.0, 1.0, 190, self.turn, done=self.over))
+
+    def turn(self, value):
+        self.t = value
+        self.raise_()
+        self.update()
+
+    def over(self):
+        page = self.parentWidget()
+        if page is not None and getattr(page, "melting", None) is self:
+            page.melting = None
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setOpacity(1 - self.t)
+        p.drawPixmap(0, round(-6 * self.t), self.was)
+
+
+def melt(page, top):
+    if page.isVisible() and not reduced_motion():
+        Melt(page, top)
+
+
+def nothing(p, box, glyph, title, *lines):
+    """Пустая карточка: стеклянный значок, заголовок и что сделать дальше, всё по середине box."""
+    at = box.center()
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawImage(QRectF(at.x() - 48, at.y() - 112, 96, 96), badge(glyph))
+    p.setFont(heading(19))
+    p.setPen(QColor(T["fg"]))
+    p.drawText(QRectF(box.left() + 16, at.y(), box.width() - 32, 28), Qt.AlignCenter, title)
+    p.setFont(font(13, False))
+    p.setPen(QColor(T["mu"]))
+    p.drawText(QRectF(box.left() + 24, at.y() + 32, box.width() - 48, 66), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, "\n".join(lines))
 
 
 def flat(p, rect, radius):
@@ -118,7 +173,11 @@ def badge(glyph, tone=None):
     p.setPen(QPen(QColor(255, 255, 255, 45 if dark else 230), 1))
     p.setBrush(Qt.NoBrush)
     p.drawPath(pane)
-    (EXTRA.get(glyph) or sign)(p, glyph, QRectF(spot.center().x() - 10, spot.center().y() - 10, 20, 20),
+    draw = EXTRA.get(glyph) or sign
+    if glyph.startswith("art:"):                # значки из набора HotKey, Clicker и Widget
+        from .hotkey import art
+        draw = lambda p, name, rect, colour: art.sign(p, name[4:], rect, colour, 1.9)
+    draw(p, glyph, QRectF(spot.center().x() - 10, spot.center().y() - 10, 20, 20),
                                T["fg"])
     p.end()
     _badges[key] = image
@@ -184,6 +243,26 @@ class Icons(Segments):
                           Qt.RoundCap, Qt.RoundJoin))
             p.drawPath(icon_path(glyph))
             p.restore()
+
+
+class Marked(Segments):
+    """Переключатель «Стекло», где у каждого слова свой значок. options: (ключ, слово, значок)."""
+
+    def __init__(self, options, current, wide, high=38):
+        super().__init__([(key, "     " + word) for key, word, _ in options], current, wide, high, True)
+        self.marks = [(word, mark) for _, word, mark in options]
+        for item, (word, _) in zip(self.buttons, self.marks):
+            item.setAccessibleName(word)
+            item.setFocusPolicy(Qt.NoFocus)        # иначе после нажатия вокруг слова остаётся квадратная рамка
+
+    def paintEvent(self, event):
+        from .hotkey import art
+        super().paintEvent(event)
+        p = painter(self)
+        for n, (item, (_, mark)) in enumerate(zip(self.buttons, self.marks)):
+            wide = item.fontMetrics().horizontalAdvance(item.text())
+            x = n * self.cell + (self.cell - wide) / 2 - 2
+            art.sign(p, mark, QRectF(x, (self.height() - 16) / 2, 16, 16), T["fg" if n == self.index else "mu"], 2)
 
 
 def capsule(parent, *items):

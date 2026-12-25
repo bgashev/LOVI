@@ -8,6 +8,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontMetricsF, QPai
                            QPixmap, QRegion)
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 
@@ -77,7 +78,7 @@ class LivingEdge(QWidget):
         self.changed = 0.0
         self.angle, self.last, self.net = 0.0, time.monotonic(), 0.0
         self.clock = QTimer(self)
-        self.clock.setInterval(16)   # 60 к/с; точный таймер: обычный на Windows ходит шагами по ~15 мс
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.tick)
         dock.installEventFilter(self)

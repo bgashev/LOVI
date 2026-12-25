@@ -141,7 +141,7 @@ class Receipt(QWidget):
         self.open_tile = Tile(self, "play", "Открыть", "посмотреть файл")
         self.folder_tile = Tile(self, "folder", "В папке", "показать, где лежит")
         self.zip_tile = Tile(self, "pack", "Сжать", "открыть в компрессоре")
-        self.drop_tile = Tile(self, "share", "LOVI Drop", "передать на другое устройство")
+        self.drop_tile = Tile(self, "share", "Drop", "передать на другое устройство")
         self.other_tile = Tile(self, "refresh", "Другое качество")
         for tile, signal in ((self.open_tile, self.open_), (self.folder_tile, self.folder),
                              (self.zip_tile, self.squeeze), (self.new_tile, self.new),

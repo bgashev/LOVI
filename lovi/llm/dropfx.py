@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 from . import lens
@@ -48,7 +49,7 @@ class DropField(QWidget):
         self.grid = None
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.setInterval(16)
+        pace.tune(self.timer)
         self.timer.timeout.connect(self.tick)
         self.hide()
 

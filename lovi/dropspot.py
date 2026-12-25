@@ -1,4 +1,4 @@
-"""Точка LOVI Drop поверх всей системы: подтащил файлы или навёл с выделением — выросла карточка.
+"""Точка Drop поверх всей системы: подтащил файлы или навёл с выделением — выросла карточка.
 
 Жест A: тащишь файлы к точке, там появляется кружок, а над файлами он раскрывается в карточку.
 Жест B: выделил в Проводнике или Finder, подержал мышь у края — карточка с этими файлами.
@@ -34,7 +34,7 @@ DEFAULTS = {"drop_drag": True, "drop_hover": True, "drop_place": "r", "drop_dela
 MARGIN, WIDE = 14, 300
 HIGH, CENTRE, BUBBLE = 296, 150, 27      # карточка-радар: высота, центр кругов и радиус устройства
 # где встают устройства вокруг файла: компьютеры — по четырём сторонам, а снизу парой
-# «Телефон» и «LOVI Drop» (большой экран); нижние компьютеры чуть выше и шире, чтобы
+# «Телефон» и «Drop» (большой экран); нижние компьютеры чуть выше и шире, чтобы
 # их подписи не касались нижней пары
 AROUND = ((-94, -40), (94, -40), (-108, 40), (108, 40))
 BELOW = {"phone": (-36, 92), "drop": (36, 92)}
@@ -165,7 +165,7 @@ class Card(QWidget):
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
-        self.setAccessibleName("LOVI Drop: быстрая отправка")
+        self.setAccessibleName("Drop: быстрая отправка")
         self.dot, self.files, self.targets, self.status = True, [], [], {}
         self.lit, self.grown = None, 1.0
         self.opened, self.flight = 0.0, None   # когда раскрылась; (кому, когда) улетели файлы
@@ -334,7 +334,7 @@ class Card(QWidget):
         x, y = body.x(), body.y()
         p.setPen(QColor(T["fg"]))
         p.setFont(font(14))
-        p.drawText(QRectF(x + 16, y + 12, 160, 22), Qt.AlignLeft | Qt.AlignVCenter, "LOVI Drop")
+        p.drawText(QRectF(x + 16, y + 12, 160, 22), Qt.AlignLeft | Qt.AlignVCenter, "Drop")
         p.setPen(QColor(T["fg" if self.lit == "close" else "mu"]))
         p.drawText(QRectF(x + WIDE - 36, y + 8, 28, 28), Qt.AlignCenter, "✕")
         middle = QPointF(x + WIDE / 2, y + CENTRE)
@@ -605,7 +605,7 @@ class Spot(QObject):
         peers = service.peers()[:4] if service and service.running else []
         found = [(p["id"], p["name"], f"LOVI · {p['os']}", p["os"]) for p in peers]
         return found + [(PHONE, "Телефон", "по QR-коду", PHONE),
-                        (FULL, "LOVI Drop", "большой экран", FULL)]
+                        (FULL, "Drop", "большой экран", FULL)]
 
     def follow(self):
         """Пока карточка на экране, соседи появляются в ней по мере нахождения."""
@@ -625,7 +625,7 @@ class Spot(QObject):
         files = [p for p in self.card.files if os.path.exists(p)]
         if not files:
             return self.dismiss()
-        if key == FULL:  # большой экран LOVI Drop с этими файлами, не мост с телефоном
+        if key == FULL:  # большой экран Drop с этими файлами, не мост с телефоном
             self.dismiss()
             self.host.wake()
             return self.host.open_radar(files, errand=True)

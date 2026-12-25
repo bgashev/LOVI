@@ -1,4 +1,4 @@
-"""Пустой LOVI AI: сфера, «Что сделаем?» и подсказки. Нажатие на сферу открывает выбор её вида."""
+"""Пустой LOVI AI: сфера, приглашение дать задачу. Нажатие на сферу открывает выбор её вида."""
 import math
 import time
 
@@ -6,9 +6,11 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAn
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from .. import pace
 from ..parts import font
 from ..widgets import T
 from . import swarm
+from .flow import GUTTER
 
 ZOOM = 1.08
 
@@ -22,6 +24,7 @@ class Orb(swarm.Swarm):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip("Выбрать вид сферы")
+        self.tip_lift = 44          # подсказка на самой сфере: ниже стоит текст
         self.setAccessibleName("Выбрать вид сферы")
 
     def set_zoom(self, zoom):
@@ -43,7 +46,7 @@ class Hero(QWidget):
         """welcome — приветствие по имени; ready — есть ли модель; choose — нажали на сферу."""
         super().__init__()
         column = QVBoxLayout(self)
-        column.setContentsMargins(0, 0, 0, 0)
+        column.setContentsMargins(0, 0, GUTTER - 8, 0)     # переписка слева держит поле под рой, а здесь всё ровно по середине окна
         column.setSpacing(8)
         self.welcome = welcome
         column.addWidget(welcome, 0, Qt.AlignHCenter)
@@ -51,13 +54,13 @@ class Hero(QWidget):
         self.orb = Orb(mood)
         self.orb.pressed.connect(choose)
         column.addWidget(self.orb, 0, Qt.AlignHCenter)
-        title = QLabel("Что придумаем сегодня?")
+        title = QLabel("Скажи, что нужно сделать")
         title.setObjectName("hello")
         title.setAlignment(Qt.AlignHCenter)
         column.addWidget(title)
-        note = QLabel("Всё считается на этом компьютере. Модель может ошибаться — проверяй важное."
+        note = QLabel("Возьму нужный инструмент LOVI и сделаю сам: скачаю, обрежу, сожму, распознаю. Файлы остаются на этом компьютере."
                       if ready else
-                      "LOVI AI ещё не скачан. Один раз скачай — дальше работает без интернета")
+                      "Опиши задачу словами, и LOVI сделает её своими инструментами. Для этого один раз скачай LOVI AI")
         note.setObjectName("muted")
         note.setAlignment(Qt.AlignHCenter)
         note.setWordWrap(True)
@@ -81,12 +84,13 @@ class Chooser(QWidget):
         self.share = 0.0       # 0 — только сфера, 1 — образцы разъехались по кругу
         self.start = QPointF()  # откуда сфера приехала
         self.small = 72 * ZOOM  # каким радиусом она была там
+        self.stay = False       # большая сфера никуда не едет, только чуть приближается
         self.home = None        # где она сейчас (сфера в переписке могла сдвинуться): (центр, радиус)
         self.closing = False
-        self.centre = swarm.Cloud(600)
+        self.centre = self.own = swarm.Cloud(600)
         self.samples = [(key, name, swarm.Cloud(self.SPARKS, key)) for key, name, _ in swarm.FORMS]
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.setTimerType(Qt.PreciseTimer)
         self.clock.timeout.connect(self.step)
         self.way = QVariantAnimation(self)
@@ -96,8 +100,11 @@ class Chooser(QWidget):
         self.way.finished.connect(self.arrived)
         self.hide()
 
-    def open(self, area, start, radius=None, home=None):
+    def open(self, area, start, radius=None, home=None, cloud=None):
+        """cloud — рой большой сферы пустого экрана: остаётся на своём месте и продолжает то же движение."""
         self.setGeometry(area)
+        self.stay = cloud is not None
+        self.centre = cloud or self.own
         self.start = QPointF(start - area.topLeft())
         self.small = float(radius if radius else 72 * ZOOM)
         self.home = home
@@ -144,12 +151,14 @@ class Chooser(QWidget):
         self.update()
 
     def middle(self):
+        if self.stay:
+            return self.start
         return QPointF(self.width() / 2, self.height() / 2 - 8)
 
     def spot(self, i):
         angle = -math.pi / 2 + i * math.tau / len(self.samples)
         rx = min(400.0, self.width() / 2 - 70)
-        ry = min(192.0, self.height() / 2 - 62)
+        ry = min(192.0, self.middle().y() - 50, self.height() - self.middle().y() - 74)
         return self.middle() + QPointF(math.cos(angle) * rx, math.sin(angle) * ry)
 
     def shown(self, i):
@@ -199,7 +208,7 @@ class Chooser(QWidget):
         travel = min(1.0, self.share * 1.25)
         centre = start + (self.middle() - start) * travel
         # размер меняется вместе с дорогой: раньше фигура долетала крупной и потом прыгала в маленькую
-        radius = small + (72 * ZOOM + 8 * self.share - small) * travel
+        radius = small * (1 + .1 * self.share) if self.stay else small + (72 * ZOOM + 8 * self.share - small) * travel
         swarm.paint_halo(p, centre, radius * 1.45)
         self.centre.paint(p, centre, radius, radius / 72)   # точки той же толщины, что у сферы на месте
         for i, (key, name, cloud) in enumerate(self.samples):

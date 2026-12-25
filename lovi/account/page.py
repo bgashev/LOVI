@@ -2,11 +2,12 @@
 import math
 import time
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QIcon, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QVBoxLayout,
                                QWidget)
 
+from .. import pace
 from .. import typeface, voiceparts
 from ..llm import lens
 from ..parts import font
@@ -80,7 +81,7 @@ class IdCard(QWidget):
         self.turn.setLoopCount(-1)
         self.turn.valueChanged.connect(lambda _: self.update())
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.glide)
         self.stamp = 0.0
         self.setFixedHeight(self.HIGH)
@@ -334,12 +335,17 @@ class AccountPage(QWidget):
     sign_in = Signal()   # открыть окно входа
     left = Signal()      # вышли или удалили аккаунт
     open_models = Signal()   # перейти к списку моделей
+    open_devices = Signal()  # «Удалённое управление»
+    devices_now = None       # функция: строка вроде «3, на связи 2»
+    make_pin = Signal()      # задать или сменить PIN
+    remote = None            # функция: служба удалённого управления или None
+    leaving = None           # что сделать на сервере до выхода (из фона)
     models_size = None       # функция: строка вроде «13,8 ГБ»
 
     def __init__(self):
         super().__init__()
         self.setFixedWidth(WIDTH)
-        self.setFixedHeight(620)
+        self.setFixedHeight(682)
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.body, self.flow, self.busy = None, "", False
@@ -418,10 +424,47 @@ class AccountPage(QWidget):
         size = self.models_size() if callable(self.models_size) else ""
         safe.add(Path("chip", "Модели LOVI AI", size or "Пока нет", self.open_models.emit))
         box.addWidget(safe)
+        self._remote(box)
         leave = kit.Card("exit", "", header=False)
         leave.add(Path("exit", "Выйти из аккаунта", "", self.sign_out, top=False))
         leave.add(Path("bin", "Удалить аккаунт", "", lambda: self.go("delete"), bad=True))
         box.addWidget(leave)
+
+    @staticmethod
+    def _sign(name):
+        """Значок для кнопки переключателя."""
+        from ..hotkey import art
+        shot = QPixmap(56, 56)
+        shot.fill(Qt.transparent)
+        p = QPainter(shot)
+        p.setRenderHint(QPainter.Antialiasing)
+        if name in art.PATHS:
+            art.sign(p, name, QRectF(4, 4, 48, 48), T["fg"], 2.2)
+        else:
+            kit.draw_icon(p, name, 4, 4, 48, "fg")
+        p.end()
+        return shot
+
+    def _remote(self, box):
+        """Удалённое управление: PIN, когда его спрашивать и пускает ли этот компьютер."""
+        service = self.remote() if callable(self.remote) else None
+        if service is None or not service.devices:
+            return
+        card = kit.Card("pc", "", header=False)
+        card.add(Path("pin", "PIN удалённого управления", "Задан, действует на всех твоих компьютерах" if service.gate else "Не задан. Создай, чтобы видеть другие компьютеры и управлять ими", self.make_pin.emit, top=False))
+        if service.gate:
+            ask = voiceparts.Segments([("0", "Каждый раз"), ("15", "15 мин"), ("x", "После выхода")], str(service.host.settings.get("remote_ask", "15")), 112, 34, True)
+            ask.changed.connect(lambda key: service.host.set_option("remote_ask", key))
+            for item, icon in zip(ask.buttons, ("again", "clock", "exit")):      # значок слева от слов
+                item.setIcon(QIcon(self._sign(icon)))
+                item.setIconSize(QSize(14, 14))
+            card.add(kit.Row("clock", "Спрашивать", None, ask))
+            allow = kit.SwitchRow("shield", "Этим компьютером можно управлять", "Выключишь, и другие увидят только статус", service.allowed)
+            allow.toggled.connect(service.allow)
+            card.add(allow)
+            line = self.devices_now() if callable(self.devices_now) else ""
+            card.add(Path("pc", "Мои компьютеры", line, self.open_devices.emit))
+        box.addWidget(card)
 
     def _step(self, box, icon, title, text, tone=None):
         """Шаг (почта, пароль, удаление): та же плашка, что в остальных настройках."""
@@ -596,7 +639,12 @@ class AccountPage(QWidget):
             self.refresh()
             self.left.emit()
 
-        self.run(session.sign_out, done)
+        def work():
+            if callable(self.leaving):
+                self.leaving()
+            session.sign_out()
+
+        self.run(work, done)
 
     def delete(self):
         password = self.fields["pass"].text()

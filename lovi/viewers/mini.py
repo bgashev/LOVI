@@ -18,7 +18,7 @@ class Mini(QWidget):
         self.viewer, self.video = viewer, video
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
-        self.setWindowTitle("LOVI Плеер")
+        self.setWindowTitle("Плеер")
         row = QHBoxLayout()
         row.setSpacing(0)
         self.canvas = None

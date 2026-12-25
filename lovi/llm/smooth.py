@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit
 
+from .. import pace
 from ..widgets import T
 
 FADE = .22     # с: за столько буква проступает
@@ -23,7 +24,7 @@ class SmoothInput(QPlainTextEdit):
         self.spot = None        # где курсор нарисован сейчас
         self.touched = self.stamp = time.monotonic()
         self.clock = QTimer(self)
-        self.clock.setInterval(16)
+        pace.tune(self.clock)
         self.clock.timeout.connect(self.step)
         self.document().contentsChange.connect(self.arrived)
         self.cursorPositionChanged.connect(self.wake)
@@ -68,13 +69,27 @@ class SmoothInput(QPlainTextEdit):
             marks.append(mark)
         self.setExtraSelections(marks)
 
+    def mark(self, words):
+        """Понятые слова — цветом программы."""
+        marks = []
+        for said in words:
+            cursor = self.document().find(said)
+            if cursor.isNull():
+                continue
+            one = QTextEdit.ExtraSelection()
+            look = QTextCharFormat()
+            look.setForeground(QColor(T["ac"]))
+            one.format, one.cursor = look, cursor
+            marks.append(one)
+        self.setExtraSelections(marks)
+
     # --- курсор ------------------------------------------------------------------------
     def wake(self):
         self.touched = time.monotonic()
         if self.isVisible():
             if not self.clock.isActive():
                 self.stamp = self.touched
-            self.clock.start(16)
+            pace.tune(self.clock).start()
 
     def goal(self):
         return QRectF(self.cursorRect()).adjusted(0, 1, 0, -1)

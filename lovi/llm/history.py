@@ -3,8 +3,8 @@ import datetime
 import re
 import time
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QScrollArea, QVBoxLayout, QWidget)
 
@@ -13,6 +13,7 @@ from ..widgets import T, button
 from . import lens
 
 WIDE = 276
+GAP = 12          # от края окна до раскрытой полки
 KEEP = 40  # столько разговоров помним, закреплённые сверх этого не теряются
 ENDS = {"video": (".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif"),
         "image": (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".svg", ".heic", ".tif", ".tiff"),
@@ -198,6 +199,49 @@ class Toast(QFrame):
             action()
 
 
+class Slide(QWidget):
+    """Полка в пути: её снимок выплывает из-за края окна, у самого края тая в градиенте."""
+    FADE = 150
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shot, self.share = QPixmap(), 0.0
+        self.hide()
+
+    def take(self, shelf):
+        scale = self.devicePixelRatioF()
+        self.shot = QPixmap(shelf.size() * scale)
+        self.shot.setDevicePixelRatio(scale)
+        self.shot.fill(Qt.transparent)          # углы полки прозрачные, поэтому не grab()
+        shelf.render(self.shot, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+
+    def step(self, share):
+        self.share = share
+        self.update()
+
+    def paintEvent(self, _):
+        if self.shot.isNull():
+            return
+        scale = self.devicePixelRatioF()
+        layer = QPixmap(self.size() * scale)
+        layer.setDevicePixelRatio(scale)
+        layer.fill(Qt.transparent)
+        q = QPainter(layer)
+        q.setRenderHint(QPainter.SmoothPixmapTransform)
+        q.drawPixmap(QPointF(GAP - (WIDE + GAP) * (1 - self.share), 0), self.shot)
+        far = self.FADE * min(1.0, (1 - self.share) * 3)       # доехала: градиента уже нет
+        if far > .5:
+            veil = QLinearGradient(0, 0, far, 0)
+            for n in range(9):
+                t = n / 8
+                veil.setColorAt(t, QColor(0, 0, 0, round(255 * t * t * (3 - 2 * t))))
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(self.rect(), veil)
+        q.end()
+        QPainter(self).drawPixmap(0, 0, layer)
+
+
 class Shelf(lens.Glass):
     def __init__(self, parent, opened, new, remove, rename, pin, unload):
         """opened(chat), new(), remove(chat), rename(chat, имя), pin(chat), unload — кнопка."""
@@ -291,8 +335,9 @@ class Shelf(lens.Glass):
             return True
         return False
 
-    def restyle_shelf(self):
-        self.setStyleSheet(f"""
+    def restyle_shelf(self, base=""):
+        """base — стиль страницы: полка лежит не внутри переписки, а у края окна."""
+        self.setStyleSheet(base + f"""
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QLineEdit#find {{ background: {T['soft']}; border: 1px solid transparent; border-radius: 16px;
   min-height: 32px; padding: 0 12px; font-size: 13px; color: {T['fg']}; }}

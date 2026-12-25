@@ -1,4 +1,4 @@
-"""LOVI PDF: читать, править листы, пометки, подпись и защита — внутри программы, в стиле LOVI.
+"""PDF: читать, править листы, пометки, подпись и защита — внутри программы, в стиле LOVI.
 
 Режимы сверху (как в макете «A · Режимы»): Читать · Листы · Пометки · Подпись · Защита · LOVI AI.
 Правки копит pikepdf во временных копиях (viewers.pdf.Edits): отмена бесплатная, исходник меняется
@@ -15,6 +15,7 @@ from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
                                QMessageBox, QScrollArea, QVBoxLayout, QWidget)
 
+from .. import layershow
 from ..parts import font
 from ..studio import TOP, FullPage
 from ..toolparts import DropZone, field_rect, blend, painter
@@ -445,7 +446,7 @@ class SignPad(QDialog):
 
 # --- страница -------------------------------------------------------------------------------------
 class PdfPage(FullPage):
-    key, title = "viewpdf", "LOVI PDF"
+    key, title = "viewpdf", "PDF"
     empty = "Открыть PDF"
     masks = "PDF (*.pdf)"
     want, least = (1200, 800), (1100, 680)
@@ -466,7 +467,7 @@ class PdfPage(FullPage):
         self.modes.changed.connect(self.open_mode)
         self.ribbon = Ribbon(self.act, self.pick, self)
         self.cap = Capsule((("undo", "Отменить", "Ctrl+Z", self.undo), ("open", "Открыть PDF", "Ctrl+O", self.browse),
-                            ("share", "Отправить · LOVI Drop", "", self.to_drop)), self)
+                            ("share", "Отправить · Drop", "", self.to_drop)), self)
         self.save_btn = button("Сохранить", "acc", self.save)
         self.save_btn.setParent(self)
         self.canvas = Canvas(self)
@@ -497,6 +498,8 @@ class PdfPage(FullPage):
         from ..toolbox import Work
         self.work = Work(self)
         self.work.finished.connect(self.work_done)
+        self.work.progress.connect(self.on_progress)
+        self.show_ = layershow.Show(self, caption=True)     # «Слои»: буквы поднимаются со скана
         self.after = None
         for combo, slot in (("Ctrl+Z", self.undo), ("Ctrl+S", self.save), ("Ctrl+O", self.browse),
                             ("Ctrl+F", lambda: self.search.setFocus()), ("Ctrl+=", lambda: self.set_zoom(self.zoom * 1.15)),
@@ -524,7 +527,7 @@ class PdfPage(FullPage):
 
     def status(self):
         if not self.path:
-            return "Брось сюда PDF или нажми «Открыть»"
+            return "Брось сюда PDF"
         name = os.path.basename(self.path)
         if self.edits and self.edits.changed:
             return f"{name} · есть несохранённые правки"
@@ -1125,7 +1128,7 @@ class PdfPage(FullPage):
         self.box.say("Готово: PDF под паролем")
 
     def unlock(self):
-        self.box.say("Пароль снят: LOVI PDF открыл файл и при сохранении запишет его без пароля") \
+        self.box.say("Пароль снят: PDF открыл файл и при сохранении запишет его без пароля") \
             if self.edits else None
         if self.edits:
             self.edits.apply(lambda d: None)
@@ -1220,16 +1223,42 @@ class PdfPage(FullPage):
 
         def job(progress, cancelled):
             ctx = {"folder": folder, "notes": [], "settings": settings}
-            made = officeskills.pdf_ocr([source], {"format": "docx"}, lambda *a: None, cancelled, ctx)
+            made = officeskills.pdf_ocr([source], {"format": "docx"}, progress, cancelled, ctx)
             return made
 
         def done(result):
+            self.show_.finish()
             files = result if isinstance(result, list) else []
             path = files[0] if files else ""
             if path and os.path.exists(path):
                 self.box.say(f"Текст распознан: {os.path.basename(path)}")
                 QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        if self.work.running:
+            return self.box.say("Подожди, предыдущая работа ещё идёт")
         self.run(job, done)
+        size = self.doc.pagePointSize(self.current_page())
+        k = 1300 / max(size.width(), size.height(), 1)
+        page = self.doc.render(self.current_page(), QSize(max(2, round(size.width() * k)), max(2, round(size.height() * k))))
+        if page.isNull():
+            return
+        sheet = QImage(page.size(), QImage.Format_RGB32)
+        sheet.fill(QColor("white"))
+        p = QPainter(sheet)
+        p.drawImage(0, 0, page)
+        p.end()
+        white = QImage(sheet.size(), QImage.Format_RGB32)
+        white.fill(QColor("white"))
+        room = self.scroll.geometry()
+        self.show_.setGeometry(room)
+        self.show_.ground = T["bg"]
+        high = min(room.height() * .8, room.width() * .8 * sheet.height() / sheet.width())
+        flat = QRectF(0, 0, high * sheet.width() / sheet.height(), high)
+        flat.moveCenter(QRectF(0, 0, room.width(), room.height()).center())
+        self.show_.start(sheet, flat, top=lambda: layershow.ink(sheet), rows="down", base=white, words="Готовлюсь")
+
+    def on_progress(self, share, caption):
+        if self.show_.state == "run":
+            self.show_.push(share, caption or None)
 
     # --- LOVI AI ---
     def text_of(self, pages):
@@ -1302,6 +1331,8 @@ class PdfPage(FullPage):
 
     def work_done(self, result, error, stopped):
         done, self.after = self.after, None
+        if error or stopped:
+            self.show_.stop()
         if error:
             return self.box.say("Не получилось: " + error)
         if stopped or done is None:

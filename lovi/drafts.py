@@ -7,11 +7,11 @@ import time
 
 from PySide6.QtCore import QTimer
 
-from . import photo, store, toolwork
+from . import photo, store
 
 FILE = "drafts.json"
 TTL = 7 * 24 * 3600
-NAMES = {"photo": "LOVI Photo", "audio": "Обрезать звук", "video": "Быстрая обрезка",
+NAMES = {"photo": "Photo", "audio": "Аудиоредактор", "video": "Быстрая обрезка",
          "vector": "Растр в вектор"}
 CLEAN = "clean"   # файл открыт, но беречь нечего: сохранён или ничего не меняли
 
@@ -30,10 +30,9 @@ def _photo(page):
 def _audio(page):
     if not page.path or page.info is None:
         return None
-    start = dict(toolwork.EDIT, a=0.0, b=page.wave.length)
-    if page.outputs or page.wave.edit == start:
+    if page.outputs or page.clean():
         return page.path, CLEAN
-    return page.path, {"edit": dict(page.wave.edit)}
+    return page.path, {"edit": page.snapshot(), "duo": page.duo}
 
 
 def _video(page):
@@ -155,8 +154,12 @@ class Drafts:
             if page.info is None:
                 return QTimer.singleShot(100, page, lambda: apply(left - 1))
             if tool == "audio":
-                page.past, page.future = [dict(page.wave.edit)], []
-                page.restore(dict(state["edit"]))
+                edit = state["edit"]
+                if "tape" not in edit:           # черновик прежнего «Обрезать звук»
+                    from .soundlab import model
+                    edit = {**model.blank(), "tape": [model.piece(path, edit["a"], edit["b"], g=edit["vol"], fi=edit["fi"], fo=edit["fo"])],
+                            "even": edit["norm"], "mono": edit["mono"], "speed": edit["speed"]}
+                page.resume(edit, state.get("duo", False))
             else:
                 page.line.set_end("b", state["b"])
                 page.line.set_end("a", state["a"])

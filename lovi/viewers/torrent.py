@@ -1,19 +1,19 @@
-"""LOVI Торрент: добавить .torrent или magnet, следить за загрузкой, управлять."""
+"""Торрент: добавить .torrent или magnet, следить за загрузкой, управлять."""
 import os
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
                                QLineEdit, QMenu, QPlainTextEdit, QScrollArea,
-                               QStackedWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..editor.controls import IconButton
 from ..screenrec.keys import Key, ModeSwitch
 from ..menusigns import dress
-from ..widgets import label, round_menu
-from . import kind_of, open_viewer
+from ..widgets import T, label, round_menu
+from . import kind_of
 from .archive import weight
 from .base import ViewerWindow
 from .dust import Dust
@@ -21,17 +21,62 @@ from .pdfview import Cap
 from .sheet import Sheet, ask, pill, scrollbar
 from .stage import Pill
 from .torrent_add import BARE, DROP, AddDialog
-from .torrent_parts import ROW, Empty, Limits, Rows, Side, Speed
+from .torrent_list import ROW, Rows
+from .torrent_parts import Empty, Limits, Speed
+from .torrent_side import Offer, Side, Undo, when
+
+SORTS = (("queue", "По очереди"), ("name", "По имени"), ("share", "Почти готовые"), ("size", "Большие"), ("added", "Новые"))
+
+
+class Haze(QWidget):
+    """Лента уходит под кнопки и тает в фоне окна, а не обрывается ровной кромкой."""
+    HIGH = 128
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _):
+        veil, colour = QLinearGradient(0, 0, 0, self.height()), QColor(T["bg"])
+        for n in range(11):                 # плавный разгон: ни начала, ни конца у дымки не видно
+            t = n / 10
+            k = min(1.0, t / .86)
+            colour.setAlphaF(k * k * (3 - 2 * k))
+            veil.setColorAt(t, colour)
+        QPainter(self).fillRect(self.rect(), veil)
+
+
+class Dock(QWidget):
+    """Кнопки внизу висят над лентой. Ширина ровно по кнопкам: рядом с ними строки нажимаются."""
+
+    def __init__(self, parent, *caps):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for cap in caps:
+            row.addWidget(cap)
+
+    def event(self, event):
+        done = super().event(event)
+        if event.type() == QEvent.LayoutRequest:
+            self.fit()
+        return done
+
+    def fit(self):
+        home = self.parentWidget()
+        self.adjustSize()
+        self.move((home.width() - self.width()) // 2, home.height() - self.height() - 6)
 
 
 class Viewer(ViewerWindow):
     kind = "torrent"
     made = Signal(str, str)
-    least = (760, 560)
-    usual = (940, 660)
+    least = (800, 600)
+    usual = (1000, 700)
 
-    def __init__(self, host=None):
-        super().__init__(host)
+    def __init__(self, host=None, home=None):
+        super().__init__(host, home)
         self.service, self.problem, self.details_for = None, "", ""
         self.dust = None
         self.asking, self.asked = False, set()  # окно выбора файлов открыто; кого уже спросили
@@ -51,10 +96,12 @@ class Viewer(ViewerWindow):
         self.build()
         self.service.updated.connect(self.refresh)
         self.made.connect(self.created)
-        for keys, slot in (("Ctrl+M", self.add_magnet), ("Delete", self.remove),
-                           ("Space", self.toggle), (QKeySequence.Paste, self.paste)):
+        self.service.said.connect(self.say)
+        for keys, slot in (("Ctrl+M", self.add_magnet), ("Delete", self.remove), ("Space", self.toggle),
+                           (QKeySequence.Paste, self.paste), ("Ctrl+F", self.find), ("Ctrl+Z", self.bring_back)):
             QShortcut(QKeySequence(keys), self, activated=slot)
         self.refresh()
+        self.rows.setFocus()
 
     def build(self):
         for item in self.header.findChildren(IconButton):
@@ -63,6 +110,10 @@ class Viewer(ViewerWindow):
             Key("plus", "Открыть .torrent · Ctrl+O", self.browse, wide=36, tall=32),
             Key("magnet", "Magnet-ссылка · Ctrl+M", self.add_magnet, wide=36, tall=32),
             Key("box", "Создать торрент", self.create, wide=36, tall=32)))
+
+        # главное здесь — добавить загрузку, а меню «В LOVI» тихое
+        self.lovi.setStyleSheet(f"QPushButton {{ min-height: 34px; max-height: 34px; border-radius: 17px; padding: 0 14px; background: {T['card']}; color: {T['fg']}; }}"
+                                f"QPushButton:hover {{ background: {T['soft']}; }}")
 
         self.pages = QStackedWidget()
         self.pages.setStyleSheet("QStackedWidget { background: transparent; }")
@@ -75,18 +126,42 @@ class Viewer(ViewerWindow):
         column.setSpacing(2)
         self.pulse = Speed(self.service)
         column.addWidget(self.pulse)
+        self.offer = Offer(self.take_offer, self.drop_offer)
+        self.offered, self.refused = "", set()
+        column.addWidget(self.offer)
         self.filter = ModeSwitch((("all", "Все"), ("down", "Качаются"), ("done", "Готовые"),
                                   ("pause", "Пауза")), marks=False, name="Какие загрузки").fit()
+        self.filter.setFocusPolicy(Qt.NoFocus)          # иначе при открытии окна он стоит в рыжей рамке
         self.filter.changed.connect(lambda key: (self.filter.select(key), self.refresh()))
         filters = QHBoxLayout()
-        filters.setContentsMargins(6, 0, 6, 6)
+        filters.setContentsMargins(6, 0, 0, 4)
+        filters.setSpacing(0)
         filters.addWidget(self.filter)
-        filters.addStretch()
+        filters.addSpacing(10)
+        filters.addStretch(1)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Найти")
+        self.search.setAccessibleName("Найти загрузку")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedHeight(38)
+        self.search.setMinimumWidth(90)
+        self.search.setMaximumWidth(200)
+        self.search.setStyleSheet(f"QLineEdit {{ background: {T['soft']}; color: {T['fg']}; border: none; border-radius: 19px; padding: 0 14px; font-size: 13px; }}")
+        self.search.textChanged.connect(lambda _: self.refresh())
+        filters.addWidget(self.search, 20)
+        self.list_cap = Cap(self)
+        self.sort_key = Key("order", "Порядок", self.sort_menu, wide=36, tall=30)
+        self.all_key = Key("pause", "Пауза для всех", self.toggle_all, wide=36, tall=30)
+        self.list_cap.add(self.sort_key, self.all_key)
+        filters.addWidget(self.list_cap)
         column.addLayout(filters)
         self.rows = Rows()
         self.rows.picked.connect(self.pick)
         self.rows.opened.connect(self.open_item)
         self.rows.menu.connect(self.item_menu)
+        self.rows.many.connect(self.chose)
+        self.rows.act.connect(self.row_act)
+        self.rows.moved.connect(lambda keys: (self.service.engine.reorder(keys), self.refresh()))
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.rows)
@@ -96,15 +171,16 @@ class Viewer(ViewerWindow):
         column.addWidget(scroll, 1)
         line.addLayout(column, 1)
         self.details = Side(self.unpick)
-        self.tab, self.table = self.details.tab, self.details.table
-        self.sequential = self.details.sequential
-        self.tab.changed.connect(lambda key: (self.tab.select(key), self.fill_details(True)))
-        self.sequential.toggled.connect(
-            lambda on: self.act(lambda e, k: e.set_sequential(k, on)))
-        self.table.itemChanged.connect(self.toggle_file)
-        self.table.itemDoubleClicked.connect(lambda item, _: self.open_file(item))
-        self.details.hide()
-        line.addWidget(self.details)
+        self.details.tab.changed.connect(lambda key: (self.details.turn(key), self.fill_details()))
+        self.details.files.ranked.connect(self.rank)
+        self.details.files.watch.connect(self.watch)
+        self.details.files.opened.connect(lambda path: self.item() and self.open_path(os.path.join(self.item().folder, path)))
+        self.details.facts.pressed.connect(self.fact)
+        self.watching = {}                  # что готовим к просмотру: (ключ, номер файла) → путь
+        beside = QVBoxLayout()
+        beside.setContentsMargins(0, 0, 0, 80)      # подробности кончаются над кнопками
+        beside.addWidget(self.details)
+        line.addLayout(beside)
         self.pages.addWidget(main)
         self.pages.addWidget(self.empty)
         holder = QVBoxLayout()
@@ -121,16 +197,12 @@ class Viewer(ViewerWindow):
         self.all_cap.add(self.speed_key)
         if self.host is not None and getattr(self.host, "after", None) is not None:
             self.all_cap.add(self.host.after.dock(self))  # «что сделать после загрузки»
-        dock = QHBoxLayout()
-        dock.setContentsMargins(0, 0, 0, 4)
-        dock.setSpacing(0)
-        dock.addStretch()
-        dock.addWidget(self.own_cap)
-        dock.addWidget(self.all_cap)
-        dock.addStretch()
-        self.root.addLayout(dock)
+        self.haze = Haze(self)
+        self.dock = Dock(self, self.own_cap, self.all_cap)
+        self.scroll.viewport().installEventFilter(self)
+        self.toast = Undo(self, self.service)
         self.popup = Limits(self, self.service.engine, self.service.save_folder, self.choose_folder)
-        for item in (*self.header.findChildren(Key), *self.findChildren(Key), self.sequential):
+        for item in (*self.header.findChildren(Key), *self.findChildren(Key)):
             item.setFocusPolicy(Qt.NoFocus)  # иначе пробел «нажимает» кнопку вместо паузы
 
     def make_service(self):
@@ -148,141 +220,186 @@ class Viewer(ViewerWindow):
         key = key or self.rows.current
         return next((i for i in self.service.items if i.key == key), None)
 
+    def listed(self):
+        """Что показать: фильтр, поиск и порядок."""
+        mode, asked, sort = self.filter.key(), self.search.text().strip().casefold(), self.service.engine.config["sort"]
+        items = [i for i in self.service.items if (mode == "all" or mode == "down" and not (i.finished or i.paused)
+                 or mode == "done" and i.finished or mode == "pause" and i.paused) and asked in i.name.casefold()]
+        order = {"name": lambda i: i.name.casefold(), "share": lambda i: (i.finished, -i.progress), "size": lambda i: -i.size, "added": lambda i: -i.added}.get(sort)
+        self.rows.movable = sort == "queue" and mode in ("all", "down") and not asked
+        self.rows.note = "Ничего не нашлось" if asked else "Здесь пока пусто"
+        return sorted(items, key=order) if order else items
+
     def refresh(self):
         if not self.service or not self.isVisible():
             return
+        if self.rows.held:                  # строку тащат мышью: список сейчас главнее движка
+            return
         self.service.refresh()
-        mode = self.filter.key()
-        items = [i for i in self.service.items if mode == "all"
-                 or mode == "down" and not (i.finished or i.paused)
-                 or mode == "done" and i.finished or mode == "pause" and i.paused]
-        self.rows.note = "Здесь пока пусто"
-        self.rows.set(items)
-        self.pages.setCurrentIndex(0 if self.service.items else 1)
+        self.rows.set(self.listed())
+        self.pages.setCurrentIndex(0 if self.service.items or self.rows.rows or self.offered else 1)
+        self.lay_haze()
         self.own_cap.setVisible(bool(self.service.items))
+        self.all_cap.setVisible(bool(self.service.items))       # пустому списку скорость ни к чему
         ready = next((i.key for i in self.service.items
                       if i.held and i.has_info and i.key not in self.asked), "")
         if ready and not self.asking and self.dust is None:
             self.asked.add(ready)  # список пришёл — спросить один раз самим
             QTimer.singleShot(0, lambda: self.ask_files(ready))
-        self.pulse.update()
-        count = len(self.service.items)
-        self.name.setText(f"загрузок: {count}" if count else "")
+        self.fit_search()
         if self.item() is None:
             self.rows.current = ""
-            self.details.hide()
+            self.details.open(False)
         else:
             self.fill_details()
+        self.serve_watching()
         self.sync_keys()
 
+    def fit_search(self):
+        """В узком месте поиск уступает: список с подробностями важнее, а по Ctrl+F он вернётся."""
+        room = self.pulse.width() - self.filter.width() - self.list_cap.sizeHint().width() - 30
+        self.search.setVisible(room >= 90 and (len(self.service.items) > 3 or bool(self.search.text()) or self.search.hasFocus()))
+
+    def chosen(self):
+        """Ключи, к которым относится действие."""
+        keys = [i.key for i in self.rows.items if i.key in self.rows.chosen]
+        return keys or [k for k in (self.rows.current,) if k]
+
+    def picked_items(self):
+        keys = set(self.chosen())
+        return [i for i in self.service.items if i.key in keys]
+
     def sync_keys(self):
-        item = self.item()
-        paused = bool(item and (item.paused or item.held))
+        items, count = self.picked_items(), len(self.service.items)
+        paused = bool(items) and all(i.paused or i.held or i.error for i in items)
         self.pause_key.mark = "play" if paused else "pause"
         self.pause_key.name("Продолжить · Пробел" if paused else "Пауза · Пробел")
         for key in (self.pause_key, self.drop_key):
-            key.setEnabled(bool(item))
+            key.setEnabled(bool(items))
         self.pause_key.update()
+        halted = self.service.all_paused()
+        self.all_key.mark = "play" if halted else "pause"
+        self.all_key.name("Продолжить все" if halted else "Пауза для всех")
+        self.all_key.setEnabled(any(not i.finished for i in self.service.items))
+        self.all_key.update()
+        self.name.setText(f"выбрано: {len(items)} из {count}" if len(items) > 1 else "")
+
+    def chose(self):
+        """Выбрали несколько или никого: подробности — только у одной."""
+        if len(self.rows.chosen) == 1:
+            return self.pick(next(iter(self.rows.chosen)))
+        self.details.open(False)
+        self.sync_keys()
 
     def unpick(self):
         self.rows.current = ""
-        self.details.hide()
-        self.rows.update()
+        self.details.open(False)
         self.sync_keys()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if getattr(self, "dock", None):
+            self.dock.fit()
+            self.lay_haze()
         if getattr(self, "details", None):
-            self.details.setFixedWidth(372 if self.width() >= 1100 else 312)
+            self.details.fit(372 if self.width() >= 1100 else 330)
             self.popup.hide()
+            if self.toast.isVisible():
+                self.toast.fit()
+
+    def lay_haze(self):
+        view = self.scroll.viewport()
+        spot = view.mapTo(self, QPoint(0, 0))
+        self.haze.setGeometry(spot.x() - 4, self.height() - Haze.HIGH, view.width() + 8, Haze.HIGH)
+        self.haze.setVisible(self.pages.currentIndex() == 0 and bool(self.rows.items))
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize:   # выехали подробности: лента уже
+            self.lay_haze()
+        return super().eventFilter(watched, event)
 
     def pick(self, key):
         item = self.item(key)
         if not item:
             return
-        self.details.show()
-        self.sequential.blockSignals(True)
-        self.sequential.setChecked(item.sequential)
-        self.sequential.blockSignals(False)
         self.details.name(item.name)
-        self.fill_details(True)
+        self.fill_details()
+        self.details.open(True)
         self.sync_keys()
 
-    def fill_details(self, fresh=False):
+    def fill_details(self):
         item = self.item()
         if not item:
             return
-        engine, tab = self.service.engine, self.tab.key()
+        engine, side = self.service.engine, self.details
+        tab = side.tab.key()
+        side.name(item.name)
+        side.pieces.put(engine.pieces(item.key))
         if tab == "files":
             found = engine.files(item.key)
             paths = [path.replace("\\", "/") for path, *_ in found]
             # общая папка раздачи уже в заголовке — в узкой карточке её не повторяем
             shared = len({p.split("/", 1)[0] for p in paths}) == 1 and all("/" in p for p in paths)
-            rows = [([name.split("/", 1)[1] if shared else name, weight(size),
-                      f"{done * 100 // max(1, size)}%"], wanted, path)
-                    for name, (path, size, done, wanted) in zip(paths, found)]
+            side.files.put([(name.split("/", 1)[1] if shared else name, path, size, done, rank, index)
+                            for name, (path, size, done, rank, index) in zip(paths, found)],
+                           {n: engine.readiness(key, n) for key, n in self.watching if key == item.key})
         elif tab == "peers":
-            rows = [([ip, client, f"{progress * 100:.0f}%", f"↓ {weight(down)}/с",
-                      f"↑ {weight(up)}/с"], None, None)
-                    for ip, client, progress, down, up in engine.peers(item.key)]
+            side.peers.put([(ip, client, f"↓ {weight(down)}/с" if down >= 1024 else f"{progress * 100:.0f}%", "")
+                            for ip, client, progress, down, _ in sorted(engine.peers(item.key), key=lambda p: -p[3])])
         else:
-            rows = [([a, b], None, None) for a, b in (
-                ("Папка", item.folder), ("Скачано", weight(item.received)),
-                ("Роздано", weight(item.sent)), ("Рейтинг", f"{item.ratio:.2f}"),
-                ("Хэш", item.key))]
-        self.details.name(item.name)
-        if tab == "files":
-            rows = [([texts[0], f"{texts[1]} · {texts[2]}"], wanted, path)
-                    for texts, wanted, path in rows]
-        elif tab == "peers":
-            rows = [([f"{texts[0]}  {texts[1]}", f"{texts[2]} · {texts[3]}"], wanted, path)
-                    for texts, wanted, path in rows]
-        columns = 2
-        same = (not fresh and self.details_for == (item.key, tab)
-                and self.table.topLevelItemCount() == len(rows))
-        self.table.blockSignals(True)
-        if not same:
-            self.table.clear()
-            self.table.setColumnCount(columns)
-            for number, (texts, wanted, path) in enumerate(rows):
-                line = QTreeWidgetItem(texts)
-                for column, text in enumerate(texts):
-                    line.setToolTip(column, text)
-                if tab != "info":
-                    line.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-                if wanted is not None:
-                    line.setCheckState(0, Qt.Checked if wanted else Qt.Unchecked)
-                    line.setData(0, Qt.UserRole, (number, path))
-                self.table.addTopLevelItem(line)
-            head = self.table.header()
-            head.setStretchLastSection(tab == "info")
-            head.setSectionResizeMode(0, head.ResizeMode.Interactive if tab == "info"
-                                      else head.ResizeMode.Stretch)
-            head.setSectionResizeMode(1, head.ResizeMode.Stretch if tab == "info"
-                                      else head.ResizeMode.ResizeToContents)
-            if tab == "info":
-                self.table.setColumnWidth(0, 80)
-        else:
-            for number, (texts, _, _) in enumerate(rows):
-                for column, text in enumerate(texts):
-                    self.table.topLevelItem(number).setText(column, text)
-        self.table.blockSignals(False)
-        self.details_for = (item.key, tab)
+            side.facts.put([(item.folder, "Папка", "", "folder"), (weight(item.size), "Размер", "", ""),
+                            (weight(item.received), "Скачано", "", ""), (weight(item.sent), "Роздано", f"рейтинг {item.ratio:.2f}".replace(".", ","), ""),
+                            (f"{item.peers}, из них с полным набором {item.seeds}", "Участников на связи", "", ""),
+                            (when(item.added), "Добавлено", "", ""),
+                            ("Включено" if item.sequential else "Выключено", "Качать по порядку", "", "order"),
+                            ("Скопировать magnet-ссылку", "Чтобы поделиться", "", "magnet"), ("Перепроверить файлы", "Если что-то не открывается", "", "check")])
 
-    def toggle_file(self, line, column):
-        data = line.data(0, Qt.UserRole)
-        if column or not data:
+    def fact(self, what):
+        item = self.item()
+        if not item:
             return
-        layout = self.service.engine.handles[self.rows.current].torrent_file().layout()
-        for index in range(layout.num_files()):
-            if layout.file_path(index) == data[1]:
-                self.service.engine.want(self.rows.current, index, line.checkState(0) == Qt.Checked)
+        engine = self.service.engine
+        if what == "folder":
+            self.show_folder()
+        elif what == "order":
+            self.act(lambda e, k: e.set_sequential(k, not item.sequential))
+        elif what == "check":
+            self.act(lambda e, k: e.recheck(k))
+        elif what == "magnet":
+            link = engine.magnet(item.key)
+            self.refused.add(link)
+            QApplication.clipboard().setText(link)
+            self.say("Ссылка скопирована")
+
+    # --- файлы: важность и просмотр ---
+    def rank(self, index, level):
+        self.service.engine.rank(self.rows.current, index, level)
+        self.watching = {k: v for k, v in self.watching.items() if k != (self.rows.current, index) or level}
+        self.fill_details()
+
+    def watch(self, index):
+        """Смотреть, пока качается: сначала подтянуть начало и конец файла."""
+        key, engine = self.rows.current, self.service.engine
+        path = next(f[0] for f in engine.files(key) if f[4] == index)
+        engine.watch(key, index)
+        self.watching[key, index] = os.path.join(self.item(key).folder, path)
+        self.serve_watching()
+        self.fill_details()
+
+    def serve_watching(self):
+        engine = self.service.engine
+        for (key, index), path in list(self.watching.items()):
+            if key not in engine.handles:
+                del self.watching[key, index]
+            elif engine.readiness(key, index) >= 1 and os.path.isfile(path):
+                del self.watching[key, index]
+                self.open_path(path)
 
     def open_path(self, path):
         """Фото, видео, PDF и прочее наше открываем сами; незнакомое только показываем."""
         what = kind_of(path)
         if os.path.isfile(path) and what and what != "torrent":
-            open_viewer(self.host, what, path)
+            self.show_other(what, path)
         elif self.host is not None:
             self.host.reveal_path(Path(path))
 
@@ -299,44 +416,142 @@ class Viewer(ViewerWindow):
             return self.ask_files(key)
         files = self.service.engine.files(key)
         wanted = [f for f in files if f[3]]
+        if len(files) == 1 and wanted and not item.finished:       # одно видео: смотрим прямо сейчас
+            if kind_of(files[0][0]) == "player":
+                self.rows.current = key
+                self.pick(key)
+                return self.watch(files[0][4])
+            return self.say("Ещё качается")
         self.open_path(os.path.join(item.folder, wanted[0][0] if len(files) == 1 and wanted
                                     else item.name))
 
+    def take_files(self, paths):
+        for path in paths:
+            self.load(path)
+
     # --- действия ---------------------------------------------------------------
-    def act(self, action):
-        if self.item():
-            action(self.service.engine, self.rows.current)
-            self.refresh()
+    def act(self, action, keys=None):
+        for key in keys or self.chosen():
+            if key in self.service.engine.handles:
+                action(self.service.engine, key)
+        self.refresh()
 
     def pause(self):
-        item = self.item()
-        if item and not item.held:  # ждущая выбора и так ничего не качает
-            self.act(lambda e, k: e.pause(k))
+        self.act(lambda e, k: e.pause(k), [i.key for i in self.picked_items() if not i.held])     # ждущая выбора и так ничего не качает
 
     def resume(self):
-        item = self.item()
-        if item and item.held:
-            return self.ask_files(item.key)
-        self.act(lambda e, k: e.resume(k))
+        items = self.picked_items()
+        if len(items) == 1 and items[0].held:
+            return self.ask_files(items[0].key)
+        self.act(lambda e, k: e.resume(k), [i.key for i in items if not i.held])
 
     def toggle(self):
-        item = self.item()
-        if item:
-            self.resume() if item.paused else self.pause()
+        items = self.picked_items()
+        if items:
+            self.resume() if all(i.paused or i.held or i.error for i in items) else self.pause()
 
-    def remove(self):
-        item = self.item()
-        if not item:
+    def toggle_all(self):
+        self.service.pause_all(not self.service.all_paused())
+        self.refresh()
+
+    def row_act(self, what, key):
+        """Кнопка на строке. Если строка среди выбранных — действие для всех выбранных."""
+        if key not in self.rows.chosen or len(self.rows.chosen) < 2:
+            keys = [key]
+        else:
+            keys = self.chosen()
+        if what == "files":
+            self.ask_files(key)
+        elif what == "open":
+            self.open_item(key)
+        elif what == "folder":
+            self.show_folder(key)
+        elif what == "remove":
+            self.remove(keys)
+        else:
+            self.act(lambda e, k: e.resume(k) if what == "resume" else e.pause(k), keys)
+
+    def remove(self, keys=None):
+        """Без вопросов: убрали сразу, а передумать можно несколько секунд."""
+        keys = keys or self.chosen()
+        items = [i for i in self.service.items if i.key in keys]
+        if not items:
             return
-        choice = ask(self, "Убрать из списка?", item.name,
-                     [("wipe", "И удалить файлы"), ("keep", "Файлы оставить")], "torrent")
-        if choice:
-            self.service.engine.remove(item.key, choice == "wipe")
-            self.rows.current = ""
+        self.service.put_away([i.key for i in items])
+        self.rows.current = ""
+        self.details.open(False)
+        name = f"«{items[0].name}»" if len(items) == 1 else f"загрузок: {len(items)}"
+        self.toast.say(f"Убрал {name}, файлы на месте", any(i.done for i in items))
+        self.refresh()
+
+    def bring_back(self):
+        if self.service.away:
+            self.toast.undo()
+
+    def find(self):
+        if self.width() < 1000 and self.rows.current:
+            self.unpick()
+            self.details.setFixedWidth(0)
+            self.details.hide()
+        self.search.show()
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def sort_menu(self):
+        menu = round_menu(QMenu(self))
+        now = self.service.engine.config["sort"]
+        actions = {}
+        for key, name in SORTS:
+            one = menu.addAction(name)
+            one.setCheckable(True)
+            one.setChecked(key == now)
+            actions[one] = key
+        chosen = menu.exec(self.sort_key.mapToGlobal(QPoint(0, self.sort_key.height() + 6)))
+        if chosen:
+            self.service.engine.set("sort", actions[chosen])
             self.refresh()
 
-    def show_folder(self):
-        item = self.item()
+    # --- magnet в буфере ---
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and self.service and hasattr(self, "offer"):
+            QTimer.singleShot(120, self.look_clipboard)
+
+    def look_clipboard(self):
+        """Человек скопировал magnet и открыл торрент: предложить, но не добавлять самим."""
+        text = QApplication.clipboard().text().strip()
+        if text == self.offered:
+            return
+        good = text.startswith("magnet:?") and len(text) < 20000 and text not in self.refused
+        if good:
+            from ..torrent import engine
+            try:
+                params = engine.parse(text)
+                good = not self.service.engine.known(params)
+            except ValueError:
+                good = False
+        if good:
+            self.offered = text
+            self.pages.setCurrentIndex(0)
+            self.lay_haze()
+            self.offer.open(True, params.name or "Magnet-ссылка")
+        elif self.offered:
+            self.offered = ""
+            self.offer.open(False)
+
+    def drop_offer(self):
+        self.refused.add(self.offered)
+        self.offered = ""
+        self.offer.open(False)
+        self.refresh()
+
+    def take_offer(self):
+        link = self.offered
+        self.drop_offer()
+        self.load(link)
+
+    def show_folder(self, key=None):
+        item = self.item(key)
         if self.host is None:
             return
         folder = Path(item.folder if item else self.service.save_folder())
@@ -344,18 +559,22 @@ class Viewer(ViewerWindow):
         self.host.reveal_path(target if target.exists() else folder)
 
     def item_menu(self, key, point):
-        self.pick(key)
+        self.sync_keys()
+        many, item = len(self.rows.chosen) > 1, self.item(key)
+        if not many:
+            self.pick(key)
         menu = round_menu(QMenu(self))
-        entries = [("Продолжить", self.resume), ("Пауза", self.pause),
-                   ("Открыть", lambda: self.open_item(key)),
-                   ("Показать в папке", self.show_folder),
-                   ("Перепроверить файлы", lambda: self.act(lambda e, k: e.recheck(k))),
-                   ("Скопировать хэш", lambda: QApplication.clipboard().setText(key)),
-                   ("Убрать…", self.remove)]
+        entries = [("Продолжить", self.resume) if all(i.paused or i.held or i.error for i in self.picked_items()) else ("Пауза", self.pause)]
+        if any(not i.finished for i in self.picked_items()):
+            entries.append(("Качать первым", lambda: (self.service.engine.first(self.chosen()), self.refresh())))
+        if not many:
+            entries += [("Открыть", lambda: self.open_item(key)), ("Показать в папке", self.show_folder),
+                        ("Скопировать magnet-ссылку", lambda: self.fact("magnet")), ("Перепроверить файлы", lambda: self.fact("check"))]
+        entries.append(("Убрать", self.remove))
         actions = {menu.addAction(name): slot for name, slot in entries}
         dress(menu)
         chosen = menu.exec(point)
-        if chosen:
+        if chosen and (many or item):
             actions[chosen]()
 
     def limits(self):
@@ -382,6 +601,7 @@ class Viewer(ViewerWindow):
         known = core.known(params)
         if known:
             self.say("Эта загрузка уже в списке")
+            self.search.clear()
             self.rows.current = known
             self.refresh()
             return self.pick(known)
@@ -462,8 +682,10 @@ class Viewer(ViewerWindow):
         number = next((n for n, i in enumerate(self.rows.items) if i.key == key), None)
         if number is None or self.rows.coming != key or not self.isVisible():
             return self.arrived()
-        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2)
-        box = QRect(6, number * ROW + 3, self.rows.width() - 12, ROW - 12)
+        self.scroll.ensureVisible(0, number * ROW + ROW // 2, 0, ROW // 2 + 70)
+        row = self.rows.rows[key]
+        row.y, row.seen = row.goal, 1.0
+        box = QRect(6, number * ROW + 3, self.rows.width() - 12, ROW - 10)
         self.rows.coming = ""
         shot = self.rows.grab(box)
         self.rows.coming = key

@@ -1,4 +1,4 @@
-"""Мелкие детали окна LOVI PDF: пилюля состояния, масштаб «Стекло», капсула значков."""
+"""Мелкие детали окна PDF: пилюля состояния, масштаб «Стекло», капсула значков."""
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
@@ -98,7 +98,7 @@ class ZoomGlass(QWidget):
 
 
 class Capsule(QWidget):
-    """Группа значков на прохладной подложке (отменить, вернуть, LOVI Drop)."""
+    """Группа значков на прохладной подложке (отменить, вернуть, Drop)."""
 
     def __init__(self, items, parent):
         super().__init__(parent)

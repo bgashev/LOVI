@@ -1,6 +1,8 @@
 """Страницы → одна партитура. Каждая страница прочитана отдельно: здесь они встают друг за другом,
 партии сводятся к одному составу, а каждый такт помнит, с какого места бумаги он взялся."""
+import bisect
 import os
+import re
 import tempfile
 from dataclasses import replace
 
@@ -32,6 +34,7 @@ def together(pages):
     for number, page in enumerate(pages):
         lost = []
         one = score_of(page["xml"], lost)
+        neat(one)
         own = trace.together(page.get("fixes", []) + [trace.fix(bar, staff, "gone", [trace.NOTES[step]], why="третий голос на стане записать некуда")
                                                       for bar, staff, step, _ in lost])
         room = page["bars"][:one.bars]
@@ -51,7 +54,46 @@ def together(pages):
         if head.get("author") and not out.author:
             out.author = head["author"]
     edit.tidy(out)
+    out.paceless = not any(re.search(r"<sound[^>]*\btempo=", page["xml"]) for page in pages[:1])      # темп спросим у человека
     return out, [(page, box, min(sure, .4) if odd(out, bar) else sure, own) for bar, (page, box, sure, own) in enumerate(places)]
+
+
+def neat(score):
+    """Голоса такта по порядку: если в верхнем одни паузы, а ноты в нижних, поднимаем их; два голоса, которые идут нота
+    в ноту, это аккорды одного. Лишних пауз и встречных штилей на листе не остаётся."""
+    marks = score.starts()
+    cells, crossing = {}, set()
+    for n, e in enumerate(score.events):
+        bar = bisect.bisect_right(marks, e.t) - 1
+        cells.setdefault((e.staff, bar), {}).setdefault(e.voice, []).append(n)
+        if bar + 1 < len(marks) and e.end > marks[bar + 1]:         # нота через черту держит номер голоса в обоих тактах
+            crossing |= {(e.staff, b) for b in range(bar, bisect.bisect_left(marks, e.end))}
+    gone, busy = set(), {(x.staff, bisect.bisect_right(marks, x.t) - 1) for x in score.tuplets}
+    for (staff, bar), voices in cells.items():
+        if (staff, bar) in crossing or (staff, bar) in busy or list(voices) == [0]:
+            continue
+        rhythm = {}
+        for v in sorted(voices):
+            key = tuple(sorted((score.events[n].t, score.events[n].d) for n in voices[v]))
+            rhythm.setdefault(key, []).append(v)
+        for same in rhythm.values():
+            for extra in same[1:]:
+                mine = {score.events[n].t: n for n in voices[same[0]]}
+                for n in voices.pop(extra):
+                    e, k = score.events[n], mine[score.events[n].t]
+                    host = score.events[k]
+                    have = {p.midi for p in host.pitches}
+                    score.events[k] = edit.moved(host, pitches=tuple(sorted((*host.pitches, *(p for p in e.pitches if p.midi not in have)), key=lambda p: p.midi)),
+                                                 arts=tuple(dict.fromkeys((*host.arts, *e.arts))), grace=host.grace or e.grace)
+                    gone.add(n)
+        high = lambda v: -sum(p.midi for n in voices[v] for p in score.events[n].pitches) / max(1, sum(len(score.events[n].pitches) for n in voices[v]))
+        order = sorted(voices, key=high) if len(voices) > 1 and 0 not in voices else sorted(voices)
+        for to, v in enumerate(order):
+            for n in voices[v]:
+                if score.events[n].voice != to:
+                    score.events[n] = edit.moved(score.events[n], voice=to)
+    if gone:
+        score.events = [e for n, e in enumerate(score.events) if n not in gone]
 
 
 def odd(score, bar):

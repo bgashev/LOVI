@@ -8,8 +8,8 @@ from lovi import toolbox  # noqa: E402
 from lovi.llm import skills  # noqa: E402
 
 # Инструменты, о которых чату знать не нужно (или которые описаны под другим именем)
-NOT_NEEDED = {"llm", "editor", "notes", "photo", "cutout", "upscale"}   # сам чат, «в разработке», режимы LOVI Photo
-SYNONYMS = {"audio": "Обрезать звук", "video": "Быстрая обрезка"}
+NOT_NEEDED = {"llm", "editor", "notes", "photo", "cutout", "upscale"}   # сам чат, «в разработке», режимы Photo
+SYNONYMS = {"audio": "Аудиоредактор", "video": "Быстрая обрезка"}
 
 
 class Fresh(unittest.TestCase):

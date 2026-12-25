@@ -37,7 +37,7 @@ w.set_section(TOOLS)
 wait(900)
 tools = w.tools
 # три раздела, редактор и просмотрщики в своих окнах
-assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1 - 1  # PDF-тройка в LOVI PDF; режимы «LOVI Фото» без своих карточек; сама «LOVI Фото» открывается карточкой просмотрщика; «LOVI PDF» теперь и страница, и просмотрщик
+assert len(tools.cards) == len(PAGES) + len(FULL) - len(HIDDEN) + 6 + len(VIEWERS) - 3 - len(INSIDE_PHOTO) - 1 - 1  # PDF-тройка в PDF; режимы «Фото» без своих карточек; сама «Фото» открывается карточкой просмотрщика; «PDF» теперь и страница, и просмотрщик
 
 def fits():
     items = tools.shown()
@@ -72,7 +72,7 @@ wait(700)
 for key in [k for k in (*PAGES, *FULL) if k not in HIDDEN and k not in ("split", "join", "order")]:
     tools.open(key)
     wait(250)
-    want = "lphoto" if key in INSIDE_PHOTO else key   # правки, увеличение и фон — режимы «LOVI Photo»
+    want = "lphoto" if key in INSIDE_PHOTO else key   # правки, увеличение и фон — режимы «Photo»
     assert tools.page.key == want and tools.page.isVisible(), key
     w.escape()
     wait(700 if key == "llm" else 250)   # разговор сворачивается шторкой, это дольше

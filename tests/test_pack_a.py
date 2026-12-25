@@ -1,5 +1,5 @@
 """Быстрые правки (пакет A): шрифт чата, карточки «В разработке», диктовка без анимаций,
-метроном в среднем темпе, запуск из архива и двойной щелчок в LOVI Drop."""
+метроном в среднем темпе, запуск из архива и двойной щелчок в Drop."""
 import math
 import os
 import random
@@ -59,7 +59,7 @@ class SoonCards(unittest.TestCase):
         holder = QWidget()
         pressed = []
         for soon in (True, False):
-            card = Row("editor", "LOVI Cut", "В разработке", holder, soon=soon)
+            card = Row("editor", "Cut", "В разработке", holder, soon=soon)
             card.resize(240, 64)
             card.clicked.connect(lambda _=False, s=soon: pressed.append(s))
             card.grab()

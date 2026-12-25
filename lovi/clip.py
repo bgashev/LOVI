@@ -15,6 +15,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QMenu, QSystemTrayIcon, QWidget,
                                QWidgetAction)
 
+from . import pace
 from . import caught, engine
 from .brand import NAME
 from .parts import font
@@ -173,7 +174,7 @@ class Tray(QObject):
     stop = Signal()           # отменить всё, что идёт
     shots = Signal(bool)      # ловить ли скриншоты
     record = Signal()         # открыть запись экрана или остановить идущую
-    screen_text = Signal()    # обвести кусок экрана и прочитать текст
+    screen_qr = Signal()      # обвести QR-код на экране и прочитать
     update = Signal()         # скачать и поставить новую версию
 
     def __init__(self, icon, parent=None):
@@ -204,10 +205,10 @@ class Tray(QObject):
             self.menu.addAction(self.row_action)
         self.stop_action = add("Отменить всё", self.stop.emit)
         self.line = self.menu.addSeparator()
-        add(f"Открыть {NAME}", self.show_window.emit)
+        self.open_action = add(f"Открыть {NAME}", self.show_window.emit)
         self.recording = lambda: False  # идёт ли запись; задаёт окно программы
         self.record_action = add("Запись экрана…", self.record.emit)
-        add("Текст с экрана…", self.screen_text.emit)
+        self.qr_action = add("Прочитать QR с экрана…", self.screen_qr.emit)
         self.catching = self.linking = True
         self.update_name = ""  # вышедшая версия: о ней напоминает подсказка значка
         self.link_action = add("", lambda: self.set_links(not self.linking, True))
@@ -215,12 +216,13 @@ class Tray(QObject):
         self.set_links(True)
         self.set_shots(True)
         self.menu.addSeparator()
-        add("Выйти", self.quit.emit)
+        self.quit_action = add("Выйти", self.quit.emit)
         self.status = lambda: None  # (подпись, доля) идущей работы; задаёт окно программы
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.refresh)
         self.watch.start(700)
         self.menu.aboutToShow.connect(self.refresh)
+        self.menu.aboutToShow.connect(self.paint_rows)
         self.refresh()
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self.clicked)
@@ -231,12 +233,14 @@ class Tray(QObject):
         self.shot_action.setText(switch_text("Ловить скриншоты", on))
         if tell:
             self.shots.emit(on)
+            self.paint_rows()
 
     def set_links(self, on, tell=False):
         self.linking = on
         self.link_action.setText(switch_text("Ловить ссылки", on))
         if tell:
             self.links.emit(on)
+            self.paint_rows()
             self.refresh()
 
     def idle_tip(self):
@@ -260,9 +264,20 @@ class Tray(QObject):
         }.get(stage, f"Обновить до {name}"))
         self.update_item.setEnabled(stage not in ("load", "install"))
 
+    def paint_rows(self):
+        """Значки строк. Включённое горит цветом программы. Меню открывают уже в новой теме, поэтому перед показом."""
+        from .menusigns import sign
+        ratio = self.menu.devicePixelRatioF()
+        self.menu.setStyleSheet("QMenu::item { padding: 8px 24px 8px 12px; } QMenu::icon { padding-left: 12px; }")
+        for action, name, on in ((self.stop_action, "lens:close", False), (self.open_action, "lens:window", False),
+                                 (self.record_action, "lens:stop" if self.recording() else "lens:screen", self.recording()),
+                                 (self.qr_action, "qr", False), (self.link_action, "lens:link", self.linking),
+                                 (self.shot_action, "lens:camera", self.catching), (self.quit_action, "exit", False)):
+            action.setIcon(sign(name, ratio, T["ac"] if on else None))
+
     def refresh(self):
         self.show_update_item()
-        self.record_action.setText("■  Остановить запись" if self.recording()
+        self.record_action.setText("Остановить запись" if self.recording()
                                    else "Запись экрана…")
         state = self.status()
         for item in (self.row_action, self.stop_action, self.line):
@@ -563,7 +578,7 @@ class Drop(QWidget):
         self.raise_()
         self.anim = animate(self, 0.0, 1.0, 750, self.step, QEasingCurve.Linear)
         self.last = time.monotonic()
-        self.timer.start(16)
+        pace.tune(self.timer).start()
 
     def fill(self, info, settings):
         if self.state != "look":
