@@ -1,14 +1,14 @@
 """Список моделей «Строки»: сама строка — полоса загрузки, одна круглая кнопка меняется по ходу дела,
-«Точно удалить?» спрашиваем прямо в строке, а удаление стирает её справа налево."""
+«Точно удалить?» спрашиваем прямо в строке, а удалённая строка рассыпается в пыль."""
 import math
-import random
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from .. import pace, voiceparts
+from ..dust import Dust
 from ..hotkey import art
 from ..studio import face, rounded, text
 from ..toolparts import blend
@@ -18,7 +18,7 @@ from ..widgets import T, reduced_motion
 LEFT = Qt.AlignLeft | Qt.AlignVCenter
 RIGHT = Qt.AlignRight | Qt.AlignVCenter
 HIGH, GAP, TOP = 58, 4, 118          # строка, просвет, высота шапки с полосой диска
-ERASE = 1.05                         # секунд стирается строка
+ERASE = Dust.whole                   # секунд рассыпается строка
 VIOLET = "#8D6BD8"
 
 
@@ -221,32 +221,33 @@ class Rows(QWidget):
             self.weights[row.key] = aim if still or abs(aim - was) < 1 << 18 else was + (aim - was) * min(1.0, d * 9)
             busy = busy or self.weights[row.key] != aim
         for one in self.dust:
-            one[6] += d
-            one[0] += one[2] * d
-            one[1] += one[3] * d
-            one[2] *= 1 - 2.2 * d
-            one[3] -= 26 * d
-        self.dust = [one for one in self.dust if one[6] < one[5]]
+            one.step(d)
+        self.dust = [one for one in self.dust if not one.done]
         self.update()
         if not busy and not self.dust:
             self.timer.stop()
 
     def wipe(self, row, d):
-        """Край ластика идёт справа налево и оставляет пыль."""
-        was = self.edge(row)
+        """Пыль летит, вес в шапке тает; долетела — просим удалить файлы."""
         row.erased = min(1.0, row.erased + d / ERASE)
-        now, box = self.edge(row), self.box(row)
-        if not reduced_motion():
-            for _ in range(max(1, int((was - now) / 3))):
-                self.dust.append([random.uniform(now, was + 4), box.top() + random.uniform(9, HIGH - 9), random.uniform(10, 90), random.uniform(-26, 14),
-                                  random.uniform(1.0, 2.3), random.uniform(.35, .8), 0.0, random.random() < .6])
         if row.erased >= 1:
             QTimer.singleShot(0, self, lambda key=row.key: self.erase.emit(key))
 
-    def edge(self, row):
-        t = row.erased
-        t = t * t * (3 - 2 * t)
-        return 8 + (self.width() - 16) * (1 - t)
+    def crumble(self, row):
+        """Снимок строки как она есть сейчас отдаём пыли."""
+        box, ratio = self.box(row), self.devicePixelRatioF()
+        image = QImage(round(box.width() * ratio), round(HIGH * ratio), QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(ratio)
+        image.fill(Qt.transparent)
+        p = QPainter(image)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+        p.translate(-box.topLeft())
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T["card"]))
+        p.drawRoundedRect(box, 18, 18)
+        self.words(p, row, box, row.role, 1.0)
+        p.end()
+        self.dust.append(Dust(image, box.topLeft()))
 
     # --- мышь и клавиши ---
     def hit(self, at):
@@ -316,6 +317,9 @@ class Rows(QWidget):
         row = self.find(key)
         if row is None or row.state != "have":
             return
+        row.asks = 0.0
+        if not reduced_motion():
+            self.crumble(row)
         row.state, row.erased = "erase", 0.0
         self.asked.emit(key)
         self.wake()
@@ -348,12 +352,10 @@ class Rows(QWidget):
         for n, row in enumerate(self.rows):
             if self.box(row).intersects(seen):
                 self.line(p, row, n == self.at and self.hasFocus())
+        for one in self.dust:
+            if one.rect().intersects(seen):
+                one.paint(p)
         p.setPen(Qt.NoPen)
-        for x, y, _, _, r, life, age, warm in self.dust:
-            colour = QColor(T["bad"] if warm else T["mu"])
-            colour.setAlphaF(max(0.0, 1 - age / life) * .9)
-            p.setBrush(colour)
-            p.drawEllipse(QPointF(x, y), r, r)
         if self.problem:
             box = QRectF(0, self.foot, self.width(), 40)
             p.setBrush(blend(T["bg"], T["bad"], .14))
@@ -403,7 +405,7 @@ class Rows(QWidget):
         if row.leaving:
             p.restore()
             return
-        ground = max(row.hot, row.asks, float(row.state in ("load", "erase")))
+        ground = 0.0 if row.state == "erase" else max(row.hot, row.asks, float(row.state == "load"))
         if ground > 0:
             p.setPen(Qt.NoPen)
             p.setBrush(blend(blend(T["bg"], T["card"], ground), T["bad"], .10 * row.asks))
@@ -425,22 +427,11 @@ class Rows(QWidget):
             p.fillRect(QRectF(box.left(), box.top(), wide, box.height()), fill)
             p.fillRect(QRectF(box.left() + wide - 2, box.top(), 2, box.height()), QColor(T["ac"]))
             p.restore()
-        if row.state == "erase":                     # справа от края строка уже пустая
-            edge = self.edge(row)
-            p.save()
-            p.setClipRect(QRectF(edge, box.top(), box.right() - edge, box.height()))
-            self.words(p, row, box, "Не скачана", 0.0)
-            p.restore()
-            glow = QLinearGradient(edge - 70, 0, edge, 0)
-            a, b = QColor(T["bad"]), QColor(T["bad"])
-            a.setAlpha(0)
-            b.setAlpha(70)
-            glow.setColorAt(0, a)
-            glow.setColorAt(1, b)
-            p.setClipPath(rounded(box, 18))
-            p.fillRect(QRectF(edge - 70, box.top(), 70, box.height()), glow)
-            p.setClipRect(QRectF(box.left(), box.top(), edge - box.left(), box.height()), Qt.IntersectClip)
-            self.words(p, row, box, "Удаляю", 1.0)
+        if row.state == "erase":                     # под пылью проступает пустая строка
+            t = max(0.0, min(1.0, (row.erased - .45) / .5))
+            if row.group == "tool" and t > 0:
+                p.setOpacity(t)
+                self.words(p, row, box, "Не скачана", 0.0)
             p.restore()
             return
         role = {"have": row.role, "no": "Не скачана", "wait": "В очереди",
@@ -468,8 +459,7 @@ class Rows(QWidget):
         text(p, QRectF(box.left() + 68, box.top() + 30, room, 18), role, 12.5, T["mu"], 500, align=LEFT, elide=True)
         if row.asks < 1:
             p.setOpacity(base * (1 - row.asks))
-            size = row.size * (1 - row.erased) if row.state == "erase" and full else row.size
-            text(p, QRectF(box.right() - 150, box.top(), 92, box.height()), size_text(size), 13, T["mu"], 500, align=RIGHT)
+            text(p, QRectF(box.right() - 150, box.top(), 92, box.height()), size_text(row.size), 13, T["mu"], 500, align=RIGHT)
             p.setOpacity(base)
 
     def keys(self, p, row, box):
