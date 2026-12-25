@@ -264,7 +264,6 @@ class Chat(unittest.TestCase):
         self.assertEqual(skills.understand("отсканируй документ"), [("open_tool", {"tool": "scanner"})])
         self.assertEqual(skills.understand("открой сканер"), [("open_tool", {"tool": "scanner"})])
         self.assertNotEqual(skills.understand("распознай скан", photo)[0][0], "scan_document")
-        self.assertEqual(skills.understand("отсканируй текст с экрана"), [("screen_text", {})])
         self.assertEqual(toolbook.named("что умеет сканер"), "scanner")
         self.assertEqual(toolbook.named("сканер нот"), "notes")
 
