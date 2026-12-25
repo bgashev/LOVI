@@ -1692,7 +1692,8 @@ class NotesPage(FullPage):
         self.looks.show_at(right, at.bottom() + 10, host.settings.get("notes_look", ""), host.settings.get("theme", "system"))
 
     def sheet_look(self, mode):
-        self.box.host.set_option("notes_look", "" if mode == "same" else mode)
+        host = self.box.host
+        getattr(host, "set_option", host.settings.__setitem__)("notes_look", "" if mode == "same" else mode)
         self.dress_sheet()
 
     def dress_sheet(self):
