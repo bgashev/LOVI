@@ -15,10 +15,10 @@ from .widgets import T, animate, thumb
 GROUPS = (
     ("Главное", ("loader", "convert", "compress", "viewarchive", "viewtorrent", "qr")),
     ("Фото", ("viewphoto", "photo", "cutout", "upscale", "vector", "scanner")),
-    ("Видео", ("editor", "video", "record", "viewplayer")),
+    ("Видео", ("editor", "video", "record", "webcam", "viewplayer")),
     ("Аудио", ("audio", "analysis", "voice", "metro", "tuner", "notes")),
     ("Документы", ("llm", "viewpdf", "viewcdr", "dictate")),
-    ("Прочее", ("touchpad", "webcam", "disk", "timer", "hotkey", "clicker", "widget", "dock")),
+    ("Прочее", ("touchpad", "disk", "timer", "hotkey", "clicker", "widget", "dock")),
 )
 WIDE, HIGH = 660, 336
 GAP = 88          # от низа окна: капсула и воздух над ней

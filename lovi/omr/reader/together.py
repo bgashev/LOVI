@@ -6,6 +6,8 @@
 import math
 from fractions import Fraction
 
+from . import square
+
 NEAR = .85                  # промежутков между линейками: ноты ближе этого стоят в одном столбце
 GRID = 48
 LOST, SILENT, EARLY, SPLIT, ALONE, PAST, SHORT, APART = -1.2, -1.0, -7.0, -1.6, -3.4, -9.0, -.8, -4.0
@@ -192,7 +194,7 @@ def plain(voices):
     for v in voices:
         for e, _ in v.roots:
             odds = (e.dist or {}).get("tup")
-            if e.tup in ("none", "other") or odds is None:
+            if e.tup not in TUPLETS or e.tup in ("none", "other") or odds is None:
                 continue
             a, b = (float(odds[TUPLETS.index(t)]) for t in ("none", e.tup))
             if a < .03 or b > .97:
@@ -226,6 +228,8 @@ def settle(built, starts_of, length_of, blank):
                         voices.append(one)
         if len(voices) < 2 or not bar:
             continue
+        if any("/" in e.tup and e.tup not in square.USUAL for v in voices for e, _ in v.roots):
+            continue                            # пассаж из 10 или 13 нот уже собран по счёту, а в сетку 1/48 он не ложится
         size = round(bar * GRID)
         # каденция или музыка без тактов: черты нет, и такт такой длины, какой его делает самый длинный голос
         whole = sorted(round(starts_of(v.events, bar)[1] * GRID) for v in voices)

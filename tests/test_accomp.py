@@ -35,7 +35,7 @@ class Accompaniment(unittest.TestCase):
     def test_nothing_outside_key_and_chord(self):
         song = [("Куплет", "A", "C Am F G"), ("Припев", "B", "F G Em Am"), ("Бридж", "C", "Dm G C C")]
         white = {0, 2, 4, 5, 7, 9, 11}
-        for flair in (1, 2, 3, 4, 5):
+        for flair in (1, 2, 3):                 # с четвёртой гармония уже наша: доминанта к припеву, минорная IV
             for m in arrange.arrange(result(song, bpm=96, key="C"), 6, flair=flair).measures:
                 for line in (m.left, m.right):
                     self.assertLessEqual({p[0] % 12 for n in line for p in n.pitches}, white)

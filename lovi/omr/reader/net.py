@@ -181,7 +181,79 @@ class Detector:
 
 
 def find(image, detector, progress=lambda share: None):
-    """Все знаки страницы. Размер берём по линейкам и проверяем тем, что нашлось: не сошлось —
+    """Все знаки страницы, со вторым взглядом туда, где краска похожа на головку, а знака не нашлось."""
+    return again(image, seen(image, detector, progress), detector)
+
+
+MANY = 30                           # столько мест на лист перепроверяем
+
+
+def blobs(image, dets, space):
+    """Пятна размером с закрашенную головку возле станов, которые ничем не объяснены: [(x, y)]."""
+    from scipy import ndimage
+    grey = np.asarray(image.convert("L"), np.float32)
+    small = grey[::4, ::4]
+    paper = ndimage.uniform_filter(ndimage.grey_closing(small, size=max(5, int(space))), max(5, int(space)))
+    paper = np.kron(paper, np.ones((4, 4), np.float32))[:grey.shape[0], :grey.shape[1]]
+    paper = np.pad(paper, ((0, grey.shape[0] - paper.shape[0]), (0, grey.shape[1] - paper.shape[1])), mode="edge")
+    dark = grey < paper - .45 * np.maximum(20, paper - np.percentile(grey, 1))
+    a, b = .4 * space, .3 * space
+    ys, xs = np.mgrid[-int(b):int(b) + 1, -int(a):int(a) + 1]
+    core = ndimage.binary_erosion(dark, (ys / max(b, 1)) ** 2 + (xs / max(a, 1)) ** 2 <= 1.05)
+    marks, _ = ndimage.label(core)
+    rows = [d["xyxy"] for d in dets if d["cls"] == "measure" and d["conf"] >= .3]
+    known = [d["xyxy"] for d in dets if d["conf"] >= .2 and d["cls"] not in ("measure", "curve", "hairpin_cres", "hairpin_dim", "ending_1", "ending_2")
+             and not d["cls"].startswith(("octave", "grpSym", "barLine"))]
+    out = []
+    for box in ndimage.find_objects(marks):
+        y, x = (box[0].start + box[0].stop - 1) / 2, (box[1].start + box[1].stop - 1) / 2
+        if box[0].stop - box[0].start > 1.1 * space or box[1].stop - box[1].start > 1.3 * space:
+            continue
+        if not any(r[0] < x < r[2] and r[1] - 4 * space < y < r[3] + 4 * space for r in rows):
+            continue
+        if any(k[0] - .25 * space < x < k[2] + .25 * space and k[1] - .25 * space < y < k[3] + .25 * space for k in known):
+            continue
+        out.append((x, y))
+    return out
+
+
+def again(image, dets, detector):
+    """Нота ровно посередине такта сливается для сети с самим тактом, и она её не называет. Вырезаем такое место так,
+    чтобы середина куска была в стороне, складываем куски на один маленький лист и смотрим ещё раз."""
+    from PIL import Image
+    space = measure_space(dets)
+    spots = blobs(image, dets, space) if space else []
+    if not spots or len(spots) > 4 * MANY:          # всё в пятнах: это не ноты, а плохой лист
+        return dets
+    spots, side = spots[:MANY], int(16 * space)
+    grey, cell = image.convert("L"), int(16 * TARGET_SP) // 8 * 8
+    across = min(6, len(spots))
+    page = Image.new("L", (across * cell, -(-len(spots) // across) * cell), 255)
+    for n, (x, y) in enumerate(spots):
+        left, top = int(x - side * .34), int(y - side * .5)
+        part = grey.crop((left, top, left + side, top + side))
+        page.paste(part.resize((cell, cell), Image.LANCZOS), (n % across * cell, n // across * cell))
+    pixels = np.asarray(page, np.float32) / 255
+    more = []
+    for d in detector(pixels[None, None], 1.0):
+        x, y = (d["xyxy"][0] + d["xyxy"][2]) / 2, (d["xyxy"][1] + d["xyxy"][3]) / 2
+        n = int(y // cell) * across + int(x // cell)
+        if not d["cls"].startswith("note_") or d["conf"] < .5 or n >= len(spots):
+            continue
+        zoom, left, top = side / cell, int(spots[n][0] - side * .34), int(spots[n][1] - side * .5)
+        own = (x % cell * zoom + left, y % cell * zoom + top)
+        if max(abs(own[0] - spots[n][0]), abs(own[1] - spots[n][1])) > .8 * space:
+            continue
+        wide, high = ((d["xyxy"][k + 2] - d["xyxy"][k]) * zoom / 2 for k in (0, 1))
+        box = [round(v, 1) for v in (own[0] - wide, own[1] - high, own[0] + wide, own[1] + high)]
+        if any(o["cls"].startswith("note_") and max(abs((o["xyxy"][0] + o["xyxy"][2]) / 2 - own[0]), abs((o["xyxy"][1] + o["xyxy"][3]) / 2 - own[1])) < .5 * space for o in dets + more):
+            continue
+        more.append({**d, "xyxy": box, "bbox": [box[0], box[1], box[2] - box[0], box[3] - box[1]]})
+    return dets + more
+
+
+def seen(image, detector, progress=lambda share: None):
+    """Все знаки страницы за один взгляд. Размер берём по линейкам и проверяем тем, что нашлось: не сошлось —
     меряем по обзорному проходу и читаем заново."""
     from .staves import find_staves
     ink = find_staves(image).spacing

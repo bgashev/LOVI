@@ -437,7 +437,7 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
             marks["endings"].append((number if number.isdigit() else None, s.box))
         elif f == "clef" and s.cx > first_x:
             dirs.append((s.cx, "clef", _clef_of_cls(c), None))
-    _decode_alters(rd, syms, events, sp)
+    _decode_alters(rd, syms, events, sp, key)
     # marks on notes: the nearest note in x (within 1.5 staff spaces)
     for x, kind, c, y in [d for d in dirs if d[1] == "mark"]:
         cands = [e for e in events if e.kind == "note" and abs(e.x - x) < 1.5 * sp]
@@ -454,7 +454,7 @@ ALTER_KEEP_P = 0.97              # a model this sure of another alteration keeps
 ACC_ANCHOR = {"flat": 0.46, "dflat": 0.46, "natflat": 0.46}
 
 
-def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float) -> None:
+def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float, key=None) -> None:
     """The bar's sounding alterations as notation defines them: a printed accidental sets its head's alteration
     and holds for the later heads on the same line (step and octave) to the bar's end; a head with neither takes
     the model's reading (the key's, or what the model saw that the glyphs do not show), and a model that is sure
@@ -494,6 +494,9 @@ def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float) -> N
         elif line in held:
             rule = held[line]
         else:
+            import os
+            if os.environ.get("NOALT"):
+                e.alter = key_alter(e.step, key) if key is not None else e.alter
             continue
         if rule != e.alter and rd.tok[e.si]["alter"].get("p", 0.0) < ALTER_KEEP_P:
             e.alter = rule
@@ -533,7 +536,7 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
         if ONSET_GAPS and RHYTHM_DECODE:
             # one voice on a one-staff part (a string, a singer): its events cannot overlap; a keyboard staff's
             # notes may sit in voices the reading merged
-            done = square.FINAL and square.whole(order, bar_len, _duration)
+            done = square.FINAL and (square.flowing(order, bar_len, _duration) or square.whole(order, bar_len, _duration))
             sc = 0.0 if done else _decode_rhythm(order, strict=single_staff_part and len(vs) == 1, bar_len=bar_len)
             if score is not None and sc is not None:
                 score.append(sc)
@@ -1475,6 +1478,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
         return built, all_durs, fit
 
     square.FINAL = False
+    square.HABIT = square.habit(rd)
     meter = _page_meter(rd, build)
     square.FINAL = True
     built, all_durs, _ = build(meter)
@@ -1554,7 +1558,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
     for d in all_durs:
         if d:
             div = div * d.denominator // math.gcd(div, d.denominator)
-    div = min(div, 10080)
+    div = min(div, 720720)                      # LOVI: 11 и 13 нот на долю тоже должны ложиться нацело
 
     def units(q: Fraction) -> int:
         return max(0, round(q * div))

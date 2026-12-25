@@ -334,6 +334,9 @@ def arrange(result, level, repeat=False, pedal=True, net="fast", full=None, live
         hands.follow(lead.harmony(bars, [spans(bar, simplify, most=0) for bar in bars]),
                      lambda chord, bass: bass + 12)
     dressed = styles.colour(bars, [spans(bar, simplify, most=1 if level == 1 else 0) for bar in bars], style, flair)
+    if level == 6 and bars:
+        from . import wealth
+        dressed = wealth.enrich([Measure(n + 1, b.beats, b.signs, b.minor, section=b.section) for n, b in enumerate(bars)], dressed, style, flair)
     for n, bar in enumerate(bars):
         measure = Measure(n + 1, bar.beats, bar.signs, bar.minor, section=bar.section,
                           pickup=n == 0 and bar.beats < size)

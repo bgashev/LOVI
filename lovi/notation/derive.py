@@ -87,10 +87,17 @@ def split(a, b, n, d, rest=False):
 def _inside(x, events, start):
     """Содержимое многоли: внутри неё время растянуто в num/den раз."""
     out, at = [], x.t
-    slot = x.d // x.num
-    stretch = lambda length: length * x.num // x.den
+    slot, small = x.d // x.num, WHOLE >> 6
+
+    def stretch(length):
+        """Сколько это внутри многоли. На 11 или 13 тики нацело не делятся: берём ближайшую настоящую длину."""
+        size = length * x.num / x.den
+        near = round(size / small) * small
+        return near if near and abs(near - size) < small / 8 else int(size)
     for e in [*events, None]:
-        until = e.t if e else x.end
+        until = max(e.t, x.t) if e else x.end
+        if until - at <= x.num // 2:                          # расхождение от округления, а не пауза
+            at = max(at, until)
         while at < until:                                     # пустые места — паузами по ячейке
             size = min(until - at, slot)
             for _, base, dots in _plain(stretch(size)):
@@ -100,7 +107,7 @@ def _inside(x, events, start):
                     return out
         if e:
             end = min(e.end, x.end)
-            parts = _plain(stretch(end - e.t))
+            parts = _plain(stretch(end - max(e.t, x.t)))
             for k, (_, base, dots) in enumerate(parts):
                 out.append(Item(at - start, base, dots, e, k, k < len(parts) - 1 or e.end > x.end, x))
                 at += ticks(base, dots) * x.den // x.num
@@ -142,10 +149,10 @@ def bar(score, index, staff, voice, line=None):
     for t, kind, thing in queue:
         if kind == 0:
             rest(t)
-            out.extend(_inside(thing, [e for e in events if thing.t <= e.t < thing.end], start))
+            out.extend(_inside(thing, [e for e in events if thing.t <= e.t < thing.end or e.t < thing.t < e.end], start))
             at = max(at, thing.end)
             continue
-        if any(x.t <= thing.t < x.end for x in tuplets):
+        if any(x.t <= thing.t < x.end for x in tuplets) or at > max(thing.t, start):
             until = min(thing.end, end)                       # хвост ноты, вышедшей из многоли
             if until > at:
                 _sound(out, thing, at, until, start, end, n, d, early)

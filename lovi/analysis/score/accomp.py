@@ -82,6 +82,9 @@ class Player:
         self.kind, self.turn = "verse", 0
         self.voice = None        # последняя нота мелодической линии (bold.py)
         self.frame = None        # (бас, место в плане) прошлой гармонии
+        self.final = False       # идёт последний припев: мелодия октавами
+        self.stop = False        # следующий такт — последний припев: перед ним тишина в басу
+        self.fresh = False       # песня только начинается: первые такты куплета почти пустые
 
     def section(self, title):
         self.kind = mood(title)
@@ -210,12 +213,19 @@ def write(measures, segments, bpm, flair=2, style="pop"):
     player = Player(bpm, flair, style)
     player.hands.follow(lead.harmony(measures, segments), lambda chord, base: bass_tones(chord, base, 127)[2], True)
     player.section(measures[0].section if measures else "")
+    kinds = [mood(m.section) if m.section or not n else None for n, m in enumerate(measures)]
+    choruses = [n for n, kind in enumerate(kinds) if kind == "chorus"]
+    verse = next((n for n, kind in enumerate(kinds) if kind == "verse"), -1)
     chords = [[c for _, _, c in s if c] for s in segments]
     since, places = 0, []
     for n, (measure, parts) in enumerate(zip(measures, segments)):
         if n and measure.section:
             player.section(measure.section)
             since = 0
+        if kinds[n]:
+            player.final = len(choruses) > 1 and n == choruses[-1]
+        player.fresh = verse >= 0 and verse <= n < verse + 4 and not any(verse > c for c in choruses)
+        player.stop = len(choruses) > 1 and n + 1 == choruses[-1]
         since += 1
         places.append((player.kind, player.turn, since - 1))
         total = measure.beats * BEAT

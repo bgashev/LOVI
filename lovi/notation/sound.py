@@ -279,7 +279,7 @@ def notes(score, clock=None):
     marks = [t for t, _ in levels]
     sudden = {m.t: m.text for m in score.marks if m.kind == "dynam" and m.text in ("sfz", "fp")}
     pedals = sorted((s for s in score.spans if s.kind == "pedal"), key=lambda s: s.t)
-    events = sorted((e for e in score.events if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
+    events = sorted((e for e in score.sounding() if e.staff < 2), key=lambda e: e.t)      # струнные — в bowed()
     times = [e.t for e in events]
     after = _after(score) if any("gliss" in e.arts for e in events) else {}
     out = []
@@ -310,7 +310,7 @@ def bowed(score, clock=None):
     out, after = {}, _after(score)
     for staff in range(2, 2 + len(score.parts)):
         drums = score.kind(staff) == "drums"
-        line = sorted((e for e in score.events if e.staff == staff), key=lambda e: e.t)
+        line = sorted((e for e in score.sounding() if e.staff == staff), key=lambda e: e.t)
         times = [e.t for e in line]
         said = sorted((m.t, m.text.lower().startswith("pizz")) for m in score.marks
                       if m.kind == "words" and m.staff == staff and m.text.lower().startswith(("pizz", "arco")))

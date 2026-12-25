@@ -194,6 +194,81 @@ def joined(lines, sp):
     return out
 
 
+def ruled(mask, grey, sp, staves):
+    """«8va» со сплошной чертой, а на снимке и частый пунктир сливается в сплошную: [(начало надписи, конец черты, высота)].
+    Черта тонкая, вне стана, и слева на той же высоте стоит надпись, в которой есть восьмёрка."""
+    import numpy as np
+    from scipy import ndimage
+    flat = ndimage.binary_closing(mask, np.ones((1, max(3, int(.6 * sp)) | 1), bool))
+    flat = ndimage.binary_opening(flat, np.ones((1, int(2 * sp)), bool))
+    marks, _ = ndimage.label(flat, np.ones((3, 3), int))
+    runs = []
+    for n, (rows_, cols) in enumerate(ndimage.find_objects(marks), 1):
+        wide = cols.stop - cols.start
+        if wide < 2.5 * sp:
+            continue
+        own = marks[rows_, cols] == n
+        # надпись прилипла к началу черты: отрезаем столбцы, где краска есть и вдали от неё
+        y = rows_.start + float(np.nonzero(own[:, -max(3, int(sp)):].any(axis=1))[0].mean()) if wide < 12 * sp else \
+            rows_.start + float(np.nonzero(own[:, int(8 * sp):int(10 * sp)].any(axis=1))[0].mean())
+        head = mask[max(0, int(y - 1.3 * sp)):int(y + 1.3 * sp) + 1, cols.start:cols.start + int(8 * sp)].copy()
+        head[max(0, int(1.3 * sp - .38 * sp)):int(1.3 * sp + .38 * sp) + 2] = False
+        tall = np.nonzero(head.any(axis=0))[0]
+        cut = int(tall[-1]) + 1 if len(tall) else 0
+        own, wide = own[:, cut:], wide - cut
+        cols = slice(cols.start + cut, cols.stop)
+        if not own.any():
+            continue
+        high = np.ptp(np.nonzero(own.any(axis=1))[0]) + 1
+        if wide < 2.5 * sp or high > .5 * sp + .035 * wide or own.sum() / wide > .42 * sp:
+            continue
+        left, right = (float(np.nonzero(own[:, part].any(axis=1))[0].mean()) + rows_.start for part in (slice(0, int(sp)), slice(-int(sp), None)))
+        if any(st.y0 - .4 * sp < y < st.y1 + .4 * sp and st.x0 < cols.stop and cols.start < st.x1 for st in staves for y in (left, right)):
+            continue
+        runs.append([cols.start, cols.stop, left, right])
+    lines = []
+    for x0, x1, a, b in sorted(runs):
+        last = next((one for one in lines if 0 <= x0 - one[1] < 3 * sp and abs(a - one[3]) < .35 * sp), None)
+        if last:
+            last[1], last[3] = x1, b
+        else:
+            lines.append([x0, x1, a, b])
+    out = []
+    for x0, x1, a, b in lines:
+        box = max(0, int(a - 1.7 * sp)), int(a + 1.7 * sp), max(0, int(x0 - 6 * sp)), int(x0 - .1 * sp)
+        if x1 - x0 < 3 * sp or box[3] - box[2] < 2 * sp:
+            continue
+        glyph = ndimage.zoom(grey[box[0]:box[1], box[2]:box[3]].astype(float), 3, order=1)
+        near = np.nonzero(ndimage.zoom(mask[box[0]:box[1], box[2]:box[3]].astype(float), (1, 3), order=0).any(axis=0))[0]
+        if not len(near) or glyph.shape[1] - near[-1] > 3 * 2.2 * sp:
+            continue
+        spot = eight_at(glyph, 3 * sp)
+        if spot is not None:
+            out.append((box[2] + spot / 3, float(x1), (a + b) / 2))
+    return out
+
+
+def eight_at(glyph, sp):
+    """Где в надписи восьмёрка: одна фигура с двумя дырками, одна над другой. None — её нет."""
+    import numpy as np
+    from scipy import ndimage
+    paper_, dark = np.percentile(glyph, 80), np.percentile(glyph, 1)
+    for share in (.35, .5, .62):
+        ink = glyph < paper_ - share * (paper_ - dark)
+        marks, _ = ndimage.label(ink, np.ones((3, 3), int))
+        for n, (rows_, cols) in enumerate(ndimage.find_objects(marks), 1):
+            high, wide = rows_.stop - rows_.start, cols.stop - cols.start
+            if not (1.0 * sp < high < 2.6 * sp and .45 * sp < wide < 1.9 * sp):
+                continue
+            own = np.pad(marks[rows_, cols] == n, 1)
+            holes, many = ndimage.label(~own)
+            sizes = [(int((holes == k).sum()), *ndimage.center_of_mass(holes == k)) for k in range(1, many + 1) if k != holes[0, 0]]
+            sizes = [one for one in sizes if one[0] > .012 * high * wide]
+            if len(sizes) == 2 and abs(sizes[0][1] - sizes[1][1]) > .28 * high and abs(sizes[0][2] - sizes[1][2]) < .5 * wide:
+                return cols.start
+    return None
+
+
 def eighth(box, x, y, sp):
     """Стоит ли фигура размером с цифру прямо перед началом пунктира."""
     return -.8 * sp <= x - box[2] <= 2.2 * sp and box[1] - .8 * sp <= y <= box[3] + .8 * sp
@@ -293,6 +368,9 @@ def octaves(rd, mask, pale=None, grey=None):
         if eight or close or over_music(rd, notes, x0, x1, y):
             if close or x1 - x0 > 10 * sp or step < .9 * sp:         # короткий ряд редких точек — это стаккато
                 lines.append((min([b[0] for b in eight] + [s.box[0] for s in close] + [x0]), x1 + .5 * step, y, close))
+    if grey is not None:
+        lines += [(x0, x1, y, [s for s in seen if s.box[0] - sp < x1 and s.box[2] > x0 - sp and abs(s.cy - y) < 2.5 * sp])
+                  for x0, x1, y in ruled(mask, grey, sp, L.staves)]
     lines.sort(key=lambda one: one[0] - one[1])
     taken = []
     for x0, x1, y, close in lines:

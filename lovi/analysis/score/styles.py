@@ -409,6 +409,8 @@ def write_bar(player, measure, parts, bar, level, ahead, opens):
                 else:
                     count = (2 if kind == "chorus" else 1) if n == 0 else 1 if size >= BEAT and level >= 4 else 0
                     chordal = under(top, chord, floor, count, leading)
+                    if player.final and strong and top - 12 > floor:
+                        chordal = [top - 12, *(m for m in chordal if m > top - 10)][:2]
                 roll = style == "lofi" and n == 0 and len(chordal) > 1
                 if style in ("lofi", "bossa") and size >= 8:       # под длинной нотой аккорд отвечает в синкопу
                     inner = beneath(top, classes, floor, 3)
